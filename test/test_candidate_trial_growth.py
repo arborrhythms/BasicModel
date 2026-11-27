@@ -324,8 +324,8 @@ def test_departures_inherit_one_opening_in_independent_mtm_slots(monkeypatch):
     owner.mtm.reserve_relation_trials(1, 4, owner.similarity_codebook.W.device)
     model = SimpleNamespace(explore_paths=2)
     observed = []
-    def look(*_):
-        trial = growth._current_trial.get()
+    def look(*_, forecast=None, binding=None):
+        trial = growth._current_trial
         observed.append(trial.path)
         trial.looks.append({0: ('opening',)})
         stream = growth.GrowthTrial(owner, path=trial.path, stream=0)

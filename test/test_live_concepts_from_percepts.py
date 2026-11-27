@@ -20,6 +20,11 @@ def _space():
     cs.inputShape = cs.outputShape = [2, 4]
     # Four basic percepts, sixteen concepts of order zero.
     cs.order_zero = SparseSigmaLDU(4, 16, 16)
+    # The construction's inventory and room of streams, which the unit
+    # delay's saved state is shaped by (``ConceptualSpace._save_to_state_dict``).
+    from util import TheXMLConfig
+    cs.nVectors = 16
+    cs.nStreams = int(TheXMLConfig.training('batchSize', 1))
     return cs
 
 

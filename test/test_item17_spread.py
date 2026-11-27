@@ -29,7 +29,9 @@ def test_definition_depth_bounds_both_directions_and_rechecks_a_changed_topology
     from dataclasses import replace
     store = SimpleNamespace(_rows=[1, 2, 2], _cols=[0, 1, 3], bias_column=lambda: 3,
                             column_rows={0: (0,), 1: (0, 1), 2: (2,)}.__getitem__)
-    topology = object()
+    # A topology is the store's inventory indices, a tuple whose first
+    # tensor (the edges) names it: the depth is kept until that changes.
+    topology = (torch.tensor([[1, 2, 2], [0, 1, 3]]),)
     depth = ConceptSpread.definition_depth(store, 3, topology)
     assert depth == 4
     # Two definitions above an observed concept, a candidate pair above
@@ -48,7 +50,8 @@ def test_definition_depth_bounds_both_directions_and_rechecks_a_changed_topology
         torch.testing.assert_close(observe(bounded), observe(full), rtol=0, atol=0)
     store._rows.append(0)
     store._cols.append(2)
-    assert ConceptSpread.definition_depth(store, 3, object()) is None
+    changed = (torch.tensor([[1, 2, 2, 0], [0, 1, 3, 2]]),)
+    assert ConceptSpread.definition_depth(store, 3, changed) is None
 
 
 def present(n, at, value=1.):

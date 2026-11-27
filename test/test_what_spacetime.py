@@ -209,6 +209,13 @@ class _TinyWhatModel(BasicModel):
         self._concept = value + 1.0
         return value, value + 2.0, value + 3.0, None
 
+    def _present_input_sentence(self, input_data, executor):
+        # BasicModel's presentation runs BasicModel.forward's host prologue
+        # (lexing, the percept store, the spaces) before calling forward.
+        # This model's forward replaces all of that reading, so it is
+        # presented by its forward alone, through the same execution call.
+        return self._execute_input_sentence(input_data, executor)
+
     def _reconstruction_seed(self):
         return self._concept
 

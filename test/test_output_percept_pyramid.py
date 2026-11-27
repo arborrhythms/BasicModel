@@ -22,7 +22,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         for row in (index >= 0).nonzero().flatten():
             torch.testing.assert_close(state.last_where[row], spans[row, index[row]])
 
-    def read_state(x, previous):
+    def read_state(x, previous, stack=None):
         location = state.last_where.clone()
         endpoints = location.clone()
         endpoints[:, 1] -= 1
@@ -30,7 +30,7 @@ def test_emitted_percepts_charge_content_place_and_silence(tmp_path, monkeypatch
         torch.testing.assert_close(previous[:, :-4], expected)
         torch.testing.assert_close(previous[:, -4:], model.present_code().expand(len(x), -1))
         requests.append(location)
-        return units(x, previous)
+        return units(x, previous, stack)
 
     def scored(output, targets):
         result = score(output, targets)

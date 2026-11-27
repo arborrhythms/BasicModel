@@ -877,9 +877,9 @@ def test_attended_sigma_uses_its_entry_plan_until_rows_or_topology_change(monkey
     cs.add_concept_edge(cats, word, .5)
     seen = []
     calculate = FieldProjection.seated_rung
-    def observe(field, addresses, weights, topology, size, start, end, plan=None):
+    def observe(field, addresses, weights, topology, size, start, end, plan=None, delayed=None):
         seen.append(plan)
-        return calculate(field, addresses, weights, topology, size, start, end, plan)
+        return calculate(field, addresses, weights, topology, size, start, end, plan, delayed=delayed)
     monkeypatch.setattr(FieldProjection, 'seated_rung', observe)
     def bind():
         cs._bind_attended_concepts(torch.ones(1, 2, 1, 2), torch.tensor([word]))

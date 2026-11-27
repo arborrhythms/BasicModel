@@ -283,6 +283,10 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     from Layers import WhatInteractionMemory
     owner.symbolSpace.what_memory = WhatInteractionMemory(batch=1,capacity=32,detach_mode='episode')
     owner.attention_budget = 0
+    # Whether the idea store links each kept idea to the one before it in
+    # its stream: what the model's own property reads from the configuration.
+    if not hasattr(owner, 'idea_transitions'):
+        owner.idea_transitions = BasicModel.idea_transitions.fget(owner)
     from Language import OperationSelectionLayer
     if not hasattr(owner, 'shared_grammar'):
         owner.shared_grammar = OperationSelectionLayer(d_model=width)

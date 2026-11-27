@@ -285,7 +285,9 @@ class TestRelativeTrustPersistence(unittest.TestCase):
     def test_evidence_and_unscaled_argument_identity_survive_checkpoint(self):
         st=_store();edge=part(st,_v(1,1),_v(0,0,1),evidence=(.7,.2))
         state=st.parts.state_dict()
-        self.assertEqual(set(state),{'layout_version','ref_kinds','refs','truth_plus','truth_minus','activity','count'})
+        # 'transitions': the marks of the relation rows that are transitions
+        # between ideas (LTM1.add_transition), saved with the relations.
+        self.assertEqual(set(state),{'layout_version','ref_kinds','refs','truth_plus','truth_minus','activity','count','transitions'})
         fresh=_store();same=part(fresh,_v(1,1),_v(0,0,1),evidence=(0.,0.))
         self.assertEqual(same,edge)
         fresh.parts.load_state_dict(state)
