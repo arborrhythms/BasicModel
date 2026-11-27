@@ -1077,6 +1077,74 @@ makes one output, forced, as the opening's wide look is forced on the
 input; it has no choice of several outputs; an `attend` that happens to be
 taken is kept by learning because the one output is the better for it.
 
+### 9.13 What the code has for §9.11 and §9.12, and a proposed pass (Claude, 2026-11-27; not decided)
+
+Found by a read of the source, before any text for an implementer.
+
+*The stop does nothing today.* `RequestRead.stop` starts at zero, is
+detached wherever it is read (`SentenceLooks.py`, `ReadingMemory.py`) and
+has no loss, so `stop > 0` never holds. With `hardwireReading` on, a model
+reads until nothing is left; with it off, it makes one look for a sentence.
+Reading is wholly hard-wired today.
+
+*Which operators run already has a holder, half used.*
+`LanguageLayer.rule_available` (`Language.py`) is one saved flag for each
+compose and generate rule, set from `SymbolSpace.language.rulesAvailable`
+and raised by `make_available`. Nothing in `bin/` calls `make_available`;
+`interpret` does not consult it; the thought operators are fixed by the
+grammar's `<thought>` section and have no flag. The model's `age` is saved
+and written by `Assessment.assess_age`, and nothing in the model's
+behaviour reads it.
+
+*Every answer in words is several outputs.* The generate walk
+(`_output_generate_walk`) says one word at each STOP up to `generateBudget`;
+with no thought rule the answer is one meaning for each word read
+(`Output.perceived_meanings`); the `output` thought is chosen as many times
+as its chooser likes. The only output made once for a whole sentence is
+the reversal of the opening's field (`SentenceField.reconstruction`), and
+that is scored as reconstruction, not given as the answer.
+
+*The answer's error does not reach the look by gradient.* The answer side
+detaches what it reads (`Output.py`, `Models.reverseOutput`), and the
+look's request is detached where the choice is kept. The one path from the
+answer's cost to the request is the score-function term
+`attention.outcome` (`WholePaths.credit`), on an explore path, for a look
+that had more than one word to take.
+
+Proposed, in the code's names:
+
+1. `rule_available` becomes the running operators: one saved flag for
+   every operator the model holds, `attend`, `interpret` and each thought
+   operator with the compose and generate rules. `interpret`'s choice and
+   the thought candidates consult it. `Assessment` is its one writer after
+   construction (`make_available`), as it is of `age`.
+2. `attend` is declared in the compose grammar as `interpret` is, and one
+   call is one `Looks.step`. An operator can be taken where it runs and is
+   legal; `attend` is legal while a word is left. Where it is the only one
+   that can be taken it is taken, so a model with only `attend` running
+   reads to the end, as it does today, and a fixture needs nothing forced.
+   `RequestRead.stop`, `hardwireReading` and `attentionBudget` as the
+   bound of the reading go; `ReadingMemory._read` takes the same step.
+3. While no generate rule and no thought operator runs, the answer is one
+   pass: the sentence's field reversed once through the percept pyramid to
+   its bytes, in place of one meaning for each word read and the generate
+   walk. This is the forced single output of §9.12.
+4. The lesson is the echo test with something to look away from: a word
+   at varying places among others, the answer that word. Its measure is
+   the 1.00 row of the chart.
+
+To be decided by Alec before the text is written:
+
+- **(a)** Whether item 2's rule is his meaning: `attend` taken wherever it
+  is the only operator that can be, so that what is learned first is where
+  the look goes and how narrow; or `attend` chosen against closing from
+  the first, taken by chance and kept by its use, with tests forcing their
+  looks from outside (`_attention_supplied_reading`).
+- **(b)** How the one output's error is to reach the look: by gradient,
+  the request and the field it narrows left attached through the single
+  reverse pass; or by the score-function term that exists, widened to
+  every look.
+
 ## 10. Added from item 1.6: evidence at order zero is positive, and the Not is an exchange of lanes (Alec, 2026-11-24)
 
 *Alec, while item 1.6 was being built: "Please add this work to 1.4. I am
