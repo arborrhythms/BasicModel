@@ -296,7 +296,6 @@
       <xs:element name="attentionBudget" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="placeCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Pre-unroll attention reading for compiler debugging (1=enabled, 0=disabled). -->
-      <xs:element name="hardwireReading" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="hetTolerance" minOccurs="0">
         <xs:simpleType><xs:restriction base="xs:double">
           <xs:minInclusive value="0"/><xs:maxInclusive value="1"/>

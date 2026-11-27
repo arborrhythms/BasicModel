@@ -16899,7 +16899,6 @@ class BasicModel(BaseModel):
         self.bindingDepth = bindingDepth
         self.attention_budget = int(TheXMLConfig.get('architecture.attentionBudget',default=32))
         if self.attention_budget < 0:raise ValueError('attentionBudget must be nonnegative')
-        self.hardwire_reading = bool(int(TheXMLConfig.get('architecture.hardwireReading', default=1)))
         self.concept_order_limit = max(0,int(TheXMLConfig.get('architecture.conceptLayers'))-1)
 
         # Monotonic SigmaLayer weights (W >= 0). Mirrors PiLayer's monotonic
@@ -17579,6 +17578,10 @@ class BasicModel(BaseModel):
                 TheGrammar))
         object.__setattr__(
             self.symbolSpace, 'grammatical_thoughts', self.grammatical_thoughts)
+        # The thought candidates read which operators run from the language
+        # space's flags (ThoughtStream.candidates); a reference, not a
+        # submodule.
+        object.__setattr__(self.grammatical_thoughts, '_rule_owner', self.languageSpace)
         from MemoryIndex import configure_model_index
         configure_model_index(self, self.symbolSpace.ltm_store)
 
@@ -21867,7 +21870,11 @@ class BasicModel(BaseModel):
                     draw = self._sentence_departure
                     forced = (compose_slots[None] == draw['compose_round'][:,None])
                     self._compose_forced_slots = forced
-                    fork.start(dict(draw, narrowing=draw['narrowing'] | (draw['interpret_round'] >= 0)))
+                    closes = draw.get('close_round', torch.full_like(draw['interpret_round'], -1))
+                    # The rows whose reading runs again from the departure: a
+                    # look's, an interpretation's or a round's of the compose loop.
+                    rereads = draw['narrowing'] | (draw['interpret_round'] >= 0) | (closes >= 0)
+                    fork.start(dict(draw, narrowing=rereads))
                     self._compose_sampling_scale = trace._choice_alternative_counts * (
                         draw['walk_count'] * draw['walk_rounds'])[:,None]
                     if greedy_attention is not None:
@@ -21875,7 +21882,8 @@ class BasicModel(BaseModel):
                         # Look zero is the opening. At interpretation n the first
                         # n attention actions, including the one reaching it, replay.
                         replay_until = torch.where(departure >= 0, departure, torch.where(
-                            draw['interpret_round'] >= 0, draw['interpret_round'], self.attention_budget))
+                            draw['interpret_round'] >= 0, draw['interpret_round'],
+                            torch.where(closes >= 0, closes, self.attention_budget)))
                         reading_walk = self._attention_open(exploit=greedy_attention, departure=departure,
                             replay_until=replay_until, sentence=sid, spent_override=attention_spent)
                 current_stm = current_lang = current_feedback = latches = None
@@ -21889,7 +21897,7 @@ class BasicModel(BaseModel):
                     restored = tuple(_carries_with_grad(bank) for bank in before)
                     if exploit is not None:
                         from SentenceFork import snapshot
-                        restored = select_rows(snapshot(exploit, live=single), restored, draw['narrowing'] | (draw['interpret_round'] >= 0))
+                        restored = select_rows(snapshot(exploit, live=single), restored, rereads)
                     self._restore_sentence_state(restored)
                     self.languageSpace._reference_bank = reference_bank
                     current_stm, current_lang, current_feedback = restored
@@ -21911,7 +21919,7 @@ class BasicModel(BaseModel):
                     compound_field = LiveConstituents(self._sentence_primed_bank.codes,
                         self._sentence_primed_bank.terminal_valid, self.conceptualSpace.stm.capacity)
                     if exploit is not None:
-                        replay=draw['narrowing'] | (draw['interpret_round']>=0)
+                        replay=rereads
                         # A bind-only departure does not repeat composition. Its
                         # inverse field is the whole greedy field, while a compose
                         # fork carries only its own prefix, before the departure.
@@ -22167,7 +22175,14 @@ class BasicModel(BaseModel):
                 interpretations = (None if not look_trials or look_trials[0] is None
                     or not look_trials[0].decisions else
                     torch.stack([decision['eligible'] for decision in look_trials[0].decisions], -1))
-                return eligible, dict(interpretations=interpretations,
+                # The compose loop's rounds where attend and done could both
+                # be taken. With done not running none can be, and a reading
+                # with no look offers no round.
+                rounds = () if not look_trials or look_trials[0] is None else look_trials[0].rounds
+                closings = (None if not rounds or (interpretations is None
+                                                   and not bool(self.languageSpace.runs('done'))) else
+                    torch.stack([choice['eligible'] for choice in rounds], -1))
+                return eligible, dict(interpretations=interpretations, closings=closings,
                     binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),
                     output=None if path.output_trace is None else path.output_trace[1])
 
@@ -22279,6 +22294,20 @@ class BasicModel(BaseModel):
                                 corrections*(draw['walk_count']*draw['walk_rounds'])[:,None],chosen,pair)
                             from ObjectiveOwnership import policy_objective
                             candidate.registry.add('output.interpret_score_function',policy,
+                                category='output',objective=policy_objective(self,'compose','chooser'),side='A')
+                        if looks is not None and looks.rounds and credit.get('close', False):
+                            # The compose loop's choice of attend or done at
+                            # the departing round, by the same score function.
+                            from SentenceCredit import score_function
+                            from ObjectiveOwnership import policy_objective
+                            rounds = looks.rounds
+                            probabilities = torch.stack([entry['probability'] for entry in rounds],-1)
+                            corrections = torch.stack([entry['proposal'] for entry in rounds],-1)
+                            at = draw.get('close_round', torch.full_like(draw['interpret_round'], -1))
+                            chosen = torch.arange(len(rounds),device=words.device)[None] == at[:,None]
+                            policy,_ = score_function(probabilities,
+                                corrections*(draw['walk_count']*draw['walk_rounds'])[:,None],chosen,pair)
+                            candidate.registry.add('output.close_score_function',policy,
                                 category='output',objective=policy_objective(self,'compose','chooser'),side='A')
                         path_credit(self, complete_paths[0], candidate, present, schedule=credit)
                     single_costs, weights = path_objectives(complete_paths, parts, present, draws,

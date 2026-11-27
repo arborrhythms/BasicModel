@@ -62,7 +62,6 @@ def test_sentence_regions_compile_without_graph_breaks(monkeypatch):
     monkeypatch.setattr(RequestRead.RequestRead, "forward", torch.compile(RequestRead.RequestRead.forward, backend="eager", fullgraph=True))
     monkeypatch.setattr(RequestRead.RequestRead, "given", torch.compile(RequestRead.RequestRead.given, backend="eager", fullgraph=True))
     monkeypatch.setattr(RequestRead.RequestRead, "units", torch.compile(RequestRead.RequestRead.units, backend="eager", fullgraph=True))
-    monkeypatch.setattr(RequestRead.RequestRead, "stopping", torch.compile(RequestRead.RequestRead.stopping, backend="eager", fullgraph=True))
     monkeypatch.setattr(LookForecast.OccurrenceCredit, "forecast", torch.compile(LookForecast.OccurrenceCredit.forecast, backend="eager", fullgraph=True))
 
     torch._dynamo.reset()
@@ -80,9 +79,9 @@ def test_sentence_regions_compile_without_graph_breaks(monkeypatch):
 
 def test_whole_sentence_forward_fullgraph_no_breaks(monkeypatch):
     model, optimizer, data = _build_xor_model()
-    # Single-look mode exercises the entire forward() sentence graph in ~75s
-    # while unrolling hardwire_reading=True (attention_budget=32) takes ~38m.
-    model.hardwire_reading = False
+    # A work budget of one round exercises the entire forward() sentence
+    # graph in ~75s, while the default 32 rounds unrolled take ~38m.
+    model.attention_budget = 1
     monkeypatch.setattr(type(model), "forward", torch.compile(type(model).forward, backend="eager", fullgraph=True))
 
     torch._dynamo.reset()
@@ -103,7 +102,6 @@ def test_whole_sentence_forward_fullgraph_over_several_looks(monkeypatch):
     gate above reads one look, so a break from the second look on passes it.
     A budget of two looks keeps the unrolled graph small."""
     model, optimizer, data = _build_xor_model()
-    assert model.hardwire_reading
     model.attention_budget = 2
     monkeypatch.setattr(type(model), "forward", torch.compile(type(model).forward, backend="eager", fullgraph=True))
 

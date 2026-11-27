@@ -7,7 +7,7 @@ WALKS = ('attention', 'compose', 'bind', 'thought', 'output')
 
 
 def departure(narrowing, compose, *, active, sentence_ids=None, sentence=0,
-              compose_round=None, interpretations=None, binds=None,
+              compose_round=None, interpretations=None, closings=None, binds=None,
               thought=None, output=None, used=()):
     """Draw a distinct walk/round, uniformly at each level of the remaining menu."""
     from WalkTrials import departure_at
@@ -17,10 +17,13 @@ def departure(narrowing, compose, *, active, sentence_ids=None, sentence=0,
         owners = sentence_ids.gather(1, narrowing.actions.clamp_min(0))
         attention &= (owners == sentence) & (narrowing.actions >= 0)
     interpretation = empty if interpretations is None else interpretations.clone().bool()
+    # The compose loop's rounds where attend and done could both be taken.
+    closing = empty if closings is None else closings.clone().bool()
     for prior in used:
-        if interpretation.shape[1]:
-            at = prior.get('interpret_round', torch.full_like(active, -1, dtype=torch.long))
-            interpretation &= torch.arange(interpretation.shape[1], device=active.device)[None] != at[:, None]
+        for name, menu in (('interpret_round', interpretation), ('close_round', closing)):
+            if menu.shape[1]:
+                at = prior.get(name, torch.full_like(active, -1, dtype=torch.long))
+                menu &= torch.arange(menu.shape[1], device=active.device)[None] != at[:, None]
     menus = [attention, compose, binds, thought, output]
     menus = [empty if menu is None else menu.clone().bool() for menu in menus]
     for prior in used:
@@ -29,7 +32,7 @@ def departure(narrowing, compose, *, active, sentence_ids=None, sentence=0,
                 at = prior[name + '_round']
                 menu &= torch.arange(menu.shape[1], device=menu.device)[None] != at[:, None]
     counts = torch.stack([menu.sum(-1) for menu in menus], -1) * active[:, None]
-    counts[:, 1] += interpretation.sum(-1) * active
+    counts[:, 1] += (interpretation.sum(-1) + closing.sum(-1)) * active
     walk = departure_at(counts > 0)
     result = dict(walk=walk, rounds=counts.sum(-1), walk_count=(counts > 0).sum(-1),
         walk_rounds=torch.where(walk >= 0, counts.gather(1, walk.clamp_min(0)[:, None]).squeeze(1), 0),
@@ -40,14 +43,21 @@ def departure(narrowing, compose, *, active, sentence_ids=None, sentence=0,
         else:
             at = departure_at(menu) if menu.shape[1] else torch.full_like(walk, -1)
         result[name + '_round'] = torch.where(walk == i, at, -1)
-    # Interpretation is a unary grammar choice in the compose walk. The
-    # existing reservoir samples its other rounds uniformly; select between
-    # those and the interpretation rounds in proportion to their counts.
+    # Interpretation and the compose loop's choice of attend or done are
+    # unary grammar choices in the compose walk. The existing reservoir
+    # samples its other rounds uniformly; select between those and the
+    # interpretation and loop rounds, one menu of both, in proportion to
+    # their counts.
     result['interpret_round'] = torch.full_like(walk, -1)
-    if interpretation.shape[1]:
+    result['close_round'] = torch.full_like(walk, -1)
+    loop = torch.cat((interpretation, closing), 1)
+    if loop.shape[1]:
         pick = torch.rand(len(walk), device=walk.device) * counts[:, 1]
-        chosen = (walk == 1) & (pick < interpretation.sum(-1))
-        result['interpret_round'] = torch.where(chosen, departure_at(interpretation), -1)
+        chosen = (walk == 1) & (pick < loop.sum(-1))
+        at = departure_at(loop)
+        R = interpretation.shape[1]
+        result['interpret_round'] = torch.where(chosen & (at >= 0) & (at < R), at, -1)
+        result['close_round'] = torch.where(chosen & (at >= R), at - R, -1)
         result['compose_round'] = torch.where(chosen, -1, result['compose_round'])
     result['round'] = torch.where(walk == 0, result['attention_round'],
         torch.where(walk == 1, attention.shape[1] + result['compose_round'], -1))
@@ -87,19 +97,19 @@ def credit_schedule(draws):
     if not draws:
         return ()
     if torch.compiler.is_compiling():
-        return [dict(reading=True, bind=True, interpret=True, attention=True, output=True,
+        return [dict(reading=True, bind=True, interpret=True, close=True, attention=True, output=True,
                      thoughts=[-1] * len(draw['thought_round'])) for draw in draws]
     flags = []
     for draw in draws:
         walk = draw['walk']
         flags.append(torch.stack(((walk >= 0) & (walk < 3), draw['bind_round'] >= 0,
-                                  draw['interpret_round'] >= 0, draw['attention_round'] >= 0,
-                                  draw['output_round'] >= 0), 1).any(0))
+                                  draw['interpret_round'] >= 0, draw.get('close_round', walk.new_full(walk.shape, -1)) >= 0,
+                                  draw['attention_round'] >= 0, draw['output_round'] >= 0), 1).any(0))
     thoughts = torch.stack([draw['thought_round'] for draw in draws])
     rows = torch.cat((torch.stack(flags).long(), thoughts), 1).tolist()
-    return [dict(reading=reading, bind=bind, interpret=interpret, attention=attention,
+    return [dict(reading=reading, bind=bind, interpret=interpret, close=close, attention=attention,
                  output=output, thoughts=choices)
-            for reading, bind, interpret, attention, output, *choices in rows]
+            for reading, bind, interpret, close, attention, output, *choices in rows]
 
 
 def describe_comparison(audit):

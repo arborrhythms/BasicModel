@@ -648,6 +648,7 @@ class Grammar:
         # explicit <thought> declarations authorize a boundary action.
         self.thought_rules = []
         self.thought_operations = ()
+        self.compose_operators = ()
         # PartSpace meronymic rule tables. Populated only when a
         # grammar file carries a ``<PartSpace>`` section (Phase 8b,
         # doc/plans/2026-05-30-subsymbolic-analyzer-terminal-emitter.md).
@@ -881,6 +882,7 @@ class Grammar:
         self.ps_rules_downward = []
         self.thought_rules = []
         self.thought_operations = ()
+        self.compose_operators = ()
         self._configured = True
 
         # PS / Symbolic-sectioned form (Phase 8b,
@@ -908,6 +910,7 @@ class Grammar:
                                    ps_block.get('Analyze') or {},
                                    default_space_role='subsymbolic')
             if isinstance(ws_block, dict):
+                self._read_compose_operators(ws_block.get('compose') or {})
                 self._fill_section(self.rules_upward,
                                    ws_block.get('compose') or {})
                 self._fill_thought_section(ws_block.get('thought') or {})
@@ -938,6 +941,7 @@ class Grammar:
                 up = grammar_dict.get('compose') or {}
                 thought = grammar_dict.get('thought') or {}
                 dn = grammar_dict.get('generate') or {}
+                self._read_compose_operators(up)
                 self._fill_section(self.rules_upward, up)
                 self._fill_thought_section(thought)
                 self._fill_section(self.rules_downward, dn)
@@ -1237,6 +1241,21 @@ class Grammar:
             direct = {k: section_dict[k] for k in direct_keys}
             self._fill_rule_list(target, direct, space_role=default_space_role)
 
+    def _read_compose_operators(self, section_dict):
+        """The compose loop's operators declared in ``<compose>`` by
+        ``<operator>name</operator>``: ``attend`` and ``done``, one taken at
+        each round. They are not rules of the chart; the model holds both
+        whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``)."""
+        if not isinstance(section_dict, dict):
+            return
+        declared = section_dict.get('operator') or ()
+        declared = (declared,) if isinstance(declared, str) else tuple(declared)
+        names = tuple(str(name).strip() for name in declared)
+        unknown = [name for name in names if name not in ('attend', 'done')]
+        if unknown:
+            raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
+        self.compose_operators = names
+
     def _fill_thought_section(self, section_dict):
         """Read the declarative `<thought>` allow-list without runtime rules.
 
@@ -1406,7 +1425,9 @@ class Grammar:
         # Legacy syntax: <S>body</S> with nonterminal as tag. Kept for
         # backward compat with tests and older XMLs. 'S' stays implicitly
         # first so existing rule-id ordering is stable.
-        keys = [k for k in rules_dict.keys() if k != 'rule']
+        # <operator> declares a compose loop operator, not a rule
+        # (Grammar._read_compose_operators).
+        keys = [k for k in rules_dict.keys() if k not in ('rule', 'operator')]
         if 'S' in keys:
             keys = ['S'] + [k for k in keys if k != 'S']
         for lhs in keys:
@@ -6405,6 +6426,11 @@ class OperationSelectionLayer(nn.Module):
         self.register_buffer('_reference_leaf', torch.tensor([
             getattr(op, 'rule_name', None) in ('interpret', 'sign') for op in declared
         ], dtype=torch.bool), persistent=False)
+        # attend's and done's rows of the scorer's tool table: two of its
+        # reserved rows past the rules (the fourth is the thought phase's).
+        self.register_buffer('_look_operator_rows', torch.tensor(
+            [self.r_reduce + self.r_apply + 4, self.r_reduce + self.r_apply + 5]), persistent=False)
+        self.register_buffer('_done_only', torch.tensor([False, True]), persistent=False)
         self.register_buffer('_unary_inverse_pairs', torch.tensor(tuple(tuple(
             getattr(candidate, 'inverse_identity', None) is not None
             and getattr(candidate, 'inverse_identity', None) == getattr(previous, 'operation_identity', None)
@@ -6683,8 +6709,64 @@ class OperationSelectionLayer(nn.Module):
                     probability=probabilities.gather(1, action[:, None])[:, 0],
                     alternatives=allowed.long(), proposal=proposal, logits=logits)
 
+    def operator_runs(self, name):
+        """Whether the operator ``name`` runs, a 0-dim bool tensor read from
+        the language space's running flags (:meth:`LanguageSpace.runs`);
+        None for a chooser with no language space, which gates nothing, as
+        its compose menu gates no rule."""
+        owner = getattr(self, '_rule_owner', None)
+        return None if owner is None else owner.runs(name)
+
+    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None):
+        """The compose loop's operator at one round: ``attend`` (action 0,
+        one look) or ``done`` (action 1, the sentence closes). ``attend`` can
+        be taken where ``can_attend`` ``[B]`` (a word is left) and it runs;
+        ``done`` can always be taken where it runs. Where both can be taken
+        the grammar's unary scorer chooses between them, as it chooses
+        interpretation (:meth:`choose_interpret`): ``key`` ``[B, D]`` is the
+        state the round reads, each operator its own reserved row of the
+        scorer's tool table, and neither pays a cost: the choice is the
+        scorer's alone. Where one alone can be taken it is taken; where
+        neither, ``done`` is.
+
+        ``replay_action`` (``-1`` where none) takes the recorded action;
+        ``masked_action`` (``-1`` where none) is a departure from it, which
+        with two operators is the other one, taken with proposal one where
+        it can be taken. Returns the choice: ``action``, ``attend`` ``[B]``
+        bool, ``eligible`` (both could be taken), ``probability`` of the
+        action, ``proposal`` (the departure's inverse proposal, zero where
+        none) and ``logits``."""
+        runs_attend, runs_done = self.operator_runs('attend'), self.operator_runs('done')
+        attend_legal = can_attend if runs_attend is None else can_attend & runs_attend
+        done_legal = torch.ones_like(can_attend) if runs_done is None else runs_done.expand_as(can_attend)
+        key = key.detach()[:, None]
+        _, scores = self.chooser.score_unary(key, key[:, :, None].expand(-1, -1, 2, -1),
+                                             op_indices=self._look_operator_rows)
+        scores = scores[:, 0]
+        logits = torch.stack((scores[:, 0], scores[:, 1]), -1)
+        legal = torch.stack((attend_legal, done_legal), -1)
+        # With neither legal, done closes the sentence.
+        legal = torch.where(legal.any(-1, keepdim=True), legal, self._done_only)
+        logits = logits.masked_fill(~legal, -torch.inf)
+        eligible = legal.all(-1)
+        replay = torch.full_like(can_attend, -1, dtype=torch.long) if replay_action is None else replay_action
+        proposal = logits.new_zeros(len(logits))
+        if masked_action is not None:
+            departing = (masked_action >= 0) & eligible
+            replay = torch.where(departing, 1 - masked_action.clamp(0, 1), replay)
+            proposal = torch.where(departing, 1., proposal)
+        action, probabilities, valid = self.select_logits(
+            logits, structural=(True, True), replay_action=replay)
+        action = torch.where(valid, action, legal.long().argmax(-1))
+        return dict(action=action, attend=action.eq(0), eligible=eligible,
+                    probability=probabilities.gather(1, action[:, None])[:, 0],
+                    proposal=proposal, logits=logits)
+
     def interpret_at_look(self, word, allowed, *, replay_bias=None, **options):
-        """Take a declared call by bias, or consult the learned grammar."""
+        """Take a declared call by bias, or consult the learned grammar.
+        ``interpret`` is taken only where it runs."""
+        runs = self.operator_runs('interpret')
+        allowed = allowed if runs is None else allowed & runs
         if self.interpret_bias == 0.:
             decision = self.choose_interpret(word, allowed, **options)
             decision['biased'] = torch.zeros_like(allowed)
@@ -11266,26 +11348,39 @@ class LanguageSpace(nn.Module):
                 self.generate_policy.bias[-1] = 2.0
         self._configure_rule_availability()
 
+    # The compose loop's two operators: ``attend`` (one look) and ``done``
+    # (the sentence closes). Every model holds both.
+    LOOK_OPERATORS = ('attend', 'done')
+
     def _configure_rule_availability(self):
-        """One availability for each rule of the grammar, by its name, over
-        the compose rules and the walk's generate rules alike (§19.135, 6).
-        A rule that is not available is on neither the compose chooser's
-        menu nor the walk's. The key ``SymbolSpace.language.rulesAvailable``
-        names the rules available at the start (``*``: every rule; empty:
-        none). The values are a persistent buffer, saved and loaded with the
+        """One running flag for each operator the model holds, by its name:
+        the compose rules and the walk's generate rules (§19.135, 6), the
+        compose loop's ``attend`` and ``done``, ``interpret``, and each
+        thought operator of the grammar's ``<thought>`` section. An operator
+        that does not run is never taken: a rule is on neither the compose
+        chooser's menu nor the walk's, ``attend`` and ``done`` are not chosen
+        at a round, ``interpret`` is not taken at a look, and a thought
+        operator is not a thought candidate. The key
+        ``SymbolSpace.language.rulesAvailable`` names the operators that run
+        at the start (``*``: every one; empty: none; ``-name`` leaves one
+        out). The values are a persistent buffer, saved and loaded with the
         model; :meth:`make_available` raises one, and nothing lowers it."""
         groups = (self._compose_binary_rules, self._compose_unary_rules,
                   getattr(self, '_generate_binary_rules', ()), getattr(self, '_generate_unary_rules', ()))
-        names = tuple(dict.fromkeys(rule.method_name for rules in groups for rule in rules))
+        thoughts = tuple(getattr(operation, 'semantic_id', None)
+                         for operation in getattr(TheGrammar, 'thought_operations', ()))
+        names = tuple(dict.fromkeys((*(rule.method_name for rules in groups for rule in rules),
+                                     *self.LOOK_OPERATORS, 'interpret',
+                                     *(name for name in thoughts if isinstance(name, str)))))
         self.rule_names = names
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
-        unknown = [name for name in listed if name != '*' and name not in names]
+        unknown = [name for name in listed if name != '*' and name.removeprefix('-') not in names]
         if unknown:
-            raise ValueError(f'rulesAvailable names rules the grammar does not have: {unknown}')
+            raise ValueError(f'rulesAvailable names operators the model does not have: {unknown}')
         every = '*' in listed
         self.register_buffer('rule_available', torch.tensor(
-            [every or name in listed for name in names], dtype=torch.bool))
+            [(every or name in listed) and '-' + name not in listed for name in names], dtype=torch.bool))
         for label, rules in zip(('compose_binary', 'compose_unary', 'generate_binary', 'generate_unary'), groups):
             self.register_buffer(f'_{label}_availability', torch.tensor(
                 [names.index(rule.method_name) for rule in rules], dtype=torch.long), persistent=False)
@@ -11296,9 +11391,14 @@ class LanguageSpace(nn.Module):
             object.__setattr__(operations, '_rule_owner', self)
 
     def make_available(self, name):
-        """Raise one rule's availability (the curriculum's step); a rule
-        once available stays so."""
+        """Raise one operator's running flag (the curriculum's step); an
+        operator once running stays so."""
         self.rule_available[self.rule_names.index(name)] = True
+
+    def runs(self, name):
+        """Whether the operator ``name`` runs: a 0-dim bool tensor, a view of
+        its flag (no read to the host)."""
+        return self.rule_available[self.rule_names.index(name)]
 
     def available_rules(self, label):
         """``[R]`` bool: which of ``label``'s rules (``compose_binary``,

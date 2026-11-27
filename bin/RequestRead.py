@@ -11,8 +11,9 @@ from torch.nn import functional as F
 
 
 class RequestRead(nn.Module):
-    """Shared request and stopping reads over two fields, one availability
-    flag, the last look's place and the STM stack.
+    """The request's read over two fields, one availability flag, the last
+    look's place and the STM stack. Where the reading ends is not read here:
+    it is the compose loop's choice of ``done`` (:meth:`Language.choose_look`).
 
     ``stack`` is ``(capacity, width)``, the STM's entries and the width of
     an entry's value; the stack is read through ``stack_weight``
@@ -27,7 +28,6 @@ class RequestRead(nn.Module):
         given = 4 * self.rows + 1
         self.first = nn.Linear(given, int(width), device=device)
         self.ask = nn.Linear(int(width), self.rows, device=device)
-        self.stop = nn.Linear(int(width), 1, device=device)
         from BasicPercepts import WHERE_WIRES, WHEN_WIRES
         # Two native place codes and the present.
         self.state_weight = nn.Parameter(self.first.weight.new_zeros(int(width), 2 * WHERE_WIRES + WHEN_WIRES))
@@ -35,7 +35,7 @@ class RequestRead(nn.Module):
         self.stack_weight = nn.Parameter(self.first.weight.new_zeros(int(width), STMChunks.request_width(*self.stack)))
         self.where = nn.Linear(int(width), WHERE_WIRES, device=device)
         self.where_end = nn.Linear(int(width), WHERE_WIRES, device=device)
-        for top in (self.ask, self.stop, self.where, self.where_end):
+        for top in (self.ask, self.where, self.where_end):
             nn.init.zeros_(top.weight)
             nn.init.zeros_(top.bias)
 
@@ -46,6 +46,9 @@ class RequestRead(nn.Module):
         # A checkpoint made before the read took the stack has no
         # ``stack_weight``: it is read at zero, as it starts.
         state_dict.setdefault(prefix + 'stack_weight', torch.zeros_like(self.stack_weight))
+        # A saved read's stop weights are ignored: the read has no stop.
+        for name in ('stop.weight', 'stop.bias'):
+            state_dict.pop(prefix + name, None)
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def units(self, x, state=None, stack=None):
@@ -70,9 +73,6 @@ class RequestRead(nn.Module):
         """One query over concept evidence and the native location band."""
         location = torch.cat((self.where(units), self.where_end(units)), dim=-1).T
         return torch.cat((self.request(units), torch.stack((location, torch.zeros_like(location)), -1)))
-
-    def stopping(self, h):
-        return self.stop(h)[:, 0]
 
 
 def install(model):

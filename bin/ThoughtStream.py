@@ -74,6 +74,20 @@ def query_pattern(goal, kind, left, right, values=None, excluded=()):
 
 
 def candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=()):
+    """The thought operations that can be taken next: those of
+    :func:`_candidates` whose operator runs (``LanguageSpace.runs``, the
+    flags set by ``rulesAvailable`` and raised by ``make_available``)."""
+    requests = _candidates(registry, root, active, current, records, descriptions,
+                           stm=stm, operands=operands)
+    owner = getattr(registry, '_rule_owner', None)
+    if owner is None:
+        return requests
+    running = {name for name in dict.fromkeys(request.semantic_id for request in requests)
+               if bool(owner.runs(name))}
+    return tuple(request for request in requests if request.semantic_id in running)
+
+
+def _candidates(registry, root, active, current, records, descriptions=(), *, stm, operands=()):
     from Queries import ThoughtOperationCandidate
     results = slots(records)
     meanings = tuple(result.evidence.get('meaning') for result in results)

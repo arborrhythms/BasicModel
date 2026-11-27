@@ -124,12 +124,10 @@
     <attentionBudget>32</attentionBudget>
     <!-- Room for the places met (rows of where wires); the host path grows it. -->
     <placeCapacity>1024</placeCapacity>
-    <!-- Pre-unroll attention reading (1=enabled default, 0=disabled). -->
-    <hardwireReading>1</hardwireReading>
     <!-- Retain both overlapping meaning lanes at the mask input. -->
     <hetTolerance>1</hetTolerance>
     <!-- attend's read of the conceptual field (rule 80): its rectified
-         units, shared by the request, the stop and the word said; and the
+         units, shared by the request and the word said; and the
          sharpness of a look's softmax share over the unread words. -->
     <requestReadWidth>64</requestReadWidth>
     <!-- The request's start on every concept, as log-odds: small, so that
@@ -544,13 +542,16 @@
       </grammar>
       <!-- Soft-interpolation weight between forward and generation. -->
       <interpretation>0.5</interpretation>
-      <!-- The grammar's rules available at the start, by name, separated
-           by spaces: "*" is every rule, empty is none. A rule that is not
-           available is on neither the compose chooser's menu nor the
-           walk's; the curriculum makes the rules available one at a time
-           as they are taught (LanguageSpace.make_available), and the
-           availabilities are saved with the model. -->
-      <rulesAvailable>*</rulesAvailable>
+      <!-- The operators that run at the start, by name, separated by
+           spaces: the compose and generate rules, the compose loop's
+           attend and done, interpret, and each thought operator. "*" is
+           every one, empty is none, "-name" leaves one out. An operator
+           that does not run is never taken: a rule is on neither the
+           compose chooser's menu nor the walk's. Where done does not run,
+           the compose loop takes attend while a word is left, then done.
+           The curriculum raises the flags as it teaches
+           (LanguageSpace.make_available); they are saved with the model. -->
+      <rulesAvailable>* -done</rulesAvailable>
     </language>
   </SymbolSpace>
 

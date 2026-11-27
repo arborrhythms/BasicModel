@@ -96,6 +96,10 @@
       <rule operands="field">F = intersection.forward(F)</rule>
       <rule operands="field">F = union.forward(F)</rule>
 
+      <!-- The compose loop's operators, one taken at each round: attend
+           makes one look, done closes the sentence. -->
+      <operator>attend</operator>
+      <operator>done</operator>
       <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
       <rule>sign_argout1 = sign.forward(sign_argin1)</rule>
       <!-- Relations R (the relation family): part / whole / equal are

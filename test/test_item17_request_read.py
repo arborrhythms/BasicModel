@@ -1,6 +1,6 @@
 """``attend``'s read of the conceptual field (sigma-pi §21, rule 80; round
 6d, eleventh pass): one network every use shares, its request a mask in 0
-to 1 at the concepts' rows, the stopping decision; the
+to 1 at the concepts' rows; the
 field placed at the concepts' rows and the last look's field spread once."""
 import pytest
 import torch
@@ -40,7 +40,6 @@ def test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read()
     request = read.request(units)
     assert request.shape == (6, 2, 2) and not request[..., 1].any()
     torch.testing.assert_close(request[..., 0], torch.full((6, 2), torch.sigmoid(torch.tensor(-4.)).item()))
-    assert not read.stopping(units).any()
     # The request is a logistic of a linear read: a cost on it reaches the
     # read's top and, once the top is not nothing, the units below it.
     request[3, 0, 0].backward()

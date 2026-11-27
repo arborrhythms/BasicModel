@@ -93,9 +93,11 @@ def minimal():
 
 def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_overrides=None):
     """The small model of the looks' tests, with room for the lesson's words
-    and its places. ``rules``: the grammar's rules available at the start
-    (the key ``rulesAvailable``: names separated by spaces, empty for none);
-    by default the key's own default, every rule."""
+    and its places. ``rules``: the grammar's compose and generate rules
+    available at the start (the key ``rulesAvailable``: names separated by
+    spaces, empty for none), with ``interpret`` and every operator that is
+    not such a rule, but ``done``, then raised by ``make_available``; by
+    default the key's own default, every operator but ``done``."""
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
@@ -105,6 +107,14 @@ def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_o
         language_overrides=None if rules is None else {'rulesAvailable': rules})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
+    if rules is not None:
+        language = model.languageSpace
+        groups = (language._compose_binary_rules, language._compose_unary_rules,
+                  language._generate_binary_rules, language._generate_unary_rules)
+        grammar = {rule.method_name for group in groups for rule in group}
+        for name in language.rule_names:
+            if (name not in grammar or name == 'interpret') and name != 'done':
+                language.make_available(name)
     return model
 
 

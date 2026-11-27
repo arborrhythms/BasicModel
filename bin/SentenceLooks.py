@@ -306,7 +306,9 @@ class Looks:
     def __init__(self, model, walk, sid, present, *, prior=None, draw=None, kept=None):
         self.model, self.walk, self.sid, self.present = model, walk, sid, present
         self.prior, self.draw, self.kept = prior, draw, kept
-        self.decisions, self.fields, self.stops = [], [], []
+        # One choice of the compose loop at each round (attend or done),
+        # and one decision at each look taken.
+        self.decisions, self.fields, self.rounds = [], [], []
         self._turn_slots = []
         self.look_credit = None
         self.open_forecast = None
@@ -338,7 +340,7 @@ class Looks:
 
     def _look_interpret_and_spread(self, model, owner, bank, state, observation,
                                    look_field, extent, words, rows, index, found,
-                                   anticipated, request, stop, found_where, found_code,
+                                   anticipated, request, found_where, found_code,
                                    own, memory, stream, word_slots, decision, turn, primed=None):
         """Interpret the look's word and update what the next request reads
         of this look: with no unit delay, ``memory``, the field at the
@@ -375,7 +377,7 @@ class Looks:
         choice.update(request=request.detach(),
                       where=torch.where(found[:, None], found_where[stream, taken].detach(), 0.),
                       code=torch.where(found[:, None], found_code[stream, taken].detach(), 0.),
-                      stop=stop.detach(), scores=words.detach())
+                      scores=words.detach())
         interpreted = choice['interpreted'] & found
         from FragmentRead import take
         replayed = None
@@ -419,21 +421,45 @@ class Looks:
     def run(self, arrive, stack=None):
         """The path's looks. ``arrive(word, rows)`` hands a word taken to the
         grammar, which shifts it on the STM stack and reduces; ``stack()``
-        is this path's STM as it stands, which each look's request reads:
-        at the first look as the sentence begins, after it as the last
-        look's reduces left it. :meth:`begin`, then :meth:`step` once per
-        look until it returns False, then :meth:`end`."""
+        is this path's STM as it stands, which each round's choice and each
+        look's request read: at the first round as the sentence begins,
+        after it as the last look's reduces left it. :meth:`begin`, then
+        :meth:`step` once per round until it returns False (``done`` taken
+        in every row), then :meth:`end`. Under a forward compiled whole the
+        loop makes a fixed number of rounds, the walk's work budget
+        (``attentionBudget``), each row's rounds after its ``done`` masked."""
         model = self.model
         self.begin(stack)
         if self._walk_state is not None:
-            compiling = self._walk_state.compiling
-            look_iters = (
-                (range(max(1, int(model.attention_budget))) if compiling else iter(int, 1))
-                if bool(getattr(model, 'hardwire_reading', False)) else range(1))
-            for _ in look_iters:
+            rounds = (range(max(1, int(model.attention_budget))) if self._walk_state.compiling
+                      else iter(int, 1))
+            for _ in rounds:
                 if not self.step(arrive, stack):
                     break
         return self.end()
+
+    def _round_options(self, turn):
+        """What this round's choice replays of the path it departs from
+        (``self.prior``): on the kept path every round; on an explored path
+        every round up to the departure, the round of a departure at this
+        round masked (the other operator taken)."""
+        r = len(self.rounds)
+        if self.prior is None or r >= len(self.prior.rounds):
+            return {}
+        old = self.prior.rounds[r]['action']
+        if self.kept is not None:
+            return dict(replay_action=torch.where(self.present, old, -1))
+        none = torch.full_like(old, -1)
+        at_attention = self.draw['attention_round']
+        at_interpret = self.draw.get('interpret_round', none)
+        at_close = self.draw.get('close_round', none)
+        # The round that takes the departing look (or the look whose
+        # interpretation departs) is replayed: its attend makes that look.
+        replay = (((at_attention < 0) | (turn <= at_attention))
+                  & ((at_interpret < 0) | (r <= at_interpret))
+                  & ((at_close < 0) | (r < at_close)))
+        return dict(replay_action=torch.where(replay, old, -1),
+                    masked_action=torch.where(at_close == r, old, -1))
 
     def begin(self, stack=None):
         """Open the path's looks: the opening's wide look, its forecasts and
@@ -496,7 +522,8 @@ class Looks:
         regions = None if compiling else getattr(model, '_compiled_sentence_regions', None)
         from types import SimpleNamespace
         # Fixed for the path: owner .. look_interpret_fn. Carried from one
-        # look to the next: own, memory, primed, surprise.
+        # round to the next: own, memory, primed, surprise, and closed, the
+        # rows that have taken done.
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live,
             forecasts=forecasts, observation=observation,
@@ -509,14 +536,17 @@ class Looks:
             look_interpret_fn=(regions['look_interpret_and_spread']
                                if (regions and 'look_interpret_and_spread' in regions)
                                else Looks._look_interpret_and_spread),
-            own=own, memory=memory, primed=primed, surprise=surprise)
+            own=own, memory=memory, primed=primed, surprise=surprise,
+            closed=torch.zeros_like(self.present))
 
     def step(self, arrive, stack=None):
-        """One look: the request, the narrowed field, the forecast, the
-        occurrence taken, its interpretation, and the word handed to
-        ``arrive``. False where the walk ends here (nothing left, the read
-        stops it, or nothing is found) or :meth:`begin` left nothing to look
-        at; True otherwise, and always while compiling."""
+        """One round of the compose loop: one operator is taken in each row,
+        ``attend`` or ``done`` (:meth:`Language.choose_look`), and where
+        ``attend`` is taken, one look: the request, the narrowed field, the
+        forecast, the occurrence taken, its interpretation, and the word
+        handed to ``arrive``. False where the walk ends here (``done`` taken
+        in every row, or nothing is found) or :meth:`begin` left nothing to
+        look at; True otherwise, and always while compiling."""
         s = self._walk_state
         if s is None:
             return False
@@ -528,16 +558,20 @@ class Looks:
         own, memory, primed, surprise = s.own, s.memory, s.primed, s.surprise
         from CandidateGrowth import at_look
         turn = state.taken
-        left = self.present & (state.limit > turn) & (live & ~state.accepted).any(-1)
-        # Whether anything is left to find (the toy's "found": nothing
-        # left is what the stop is read from).
+        left = (self.present & ~s.closed & (state.limit > turn)
+                & (live & ~state.accepted).any(-1))
+        # Whether a word is left to find in a row not closed: attend can be
+        # taken only there.
+        held_stack = None if stack is None else stack()
         x = read.given(held, memory, left)
-        units = read.units(x, observation.request_state(model.where_registry),
-                           None if stack is None else stack())
-        stop = read.stopping(units)
-        self.stops.append(stop.detach())
-        # The walk ends where nothing is left, or where the read stops it.
-        rows = left & ~(stop.detach() > 0)
+        units = read.units(x, observation.request_state(model.where_registry), held_stack)
+        chooser = state.chooser
+        operator = chooser.choose_look(round_key(chooser, held_stack, held), left,
+                                       **self._round_options(turn))
+        self.rounds.append(operator)
+        # A row looks where attend is taken; where done is, its walk ends.
+        rows = left & operator['attend']
+        s.closed = s.closed | ~rows
         if not compiling and not bool(rows.any()):
             return False
         if primed is not None:
@@ -609,7 +643,7 @@ class Looks:
         choice, interpreted, own, memory, primed, fragment_leaf = s.look_interpret_fn(
             self, model, owner, bank, state, observation,
             look_field, extent, words, rows, index, found,
-            anticipated, request, stop, found_where, found_code,
+            anticipated, request, found_where, found_code,
             own, memory, stream, word_slots, decision, turn, primed)
         s.own, s.memory, s.primed = own, memory, primed
         if primed is not None:
@@ -692,6 +726,19 @@ class Looks:
         streams = torch.arange(len(winners), device=winners.device)
         Looks._commit(owner, tuple(torch.stack([value[part] for value in held], 1)[streams, winners]
                                    for part in range(3)))
+
+
+def round_key(chooser, stack, like):
+    """The state one round of the compose loop reads, ``[B, D]`` at the
+    chooser's width: the STM stack's entry at position zero, its newest
+    (:meth:`Memory.STMChunks.request_view`); zeros where there is no
+    stack. ``like`` ``[B, ...]`` gives the rows and the device."""
+    D = int(chooser.d_model)
+    if stack is None:
+        return like.new_zeros(len(like), D)
+    from Memory import STMChunks
+    newest = STMChunks.stack_view(tuple(value.detach() for value in stack))[STMChunks.BUFFER][:, 0]
+    return F.pad(newest, (0, max(0, D - newest.shape[-1])))[:, :D].to(like)
 
 
 def handoff_reading(model, state):

@@ -459,10 +459,12 @@ def read(model, bank, concepts):
 
 
 def _read(model, bank, concepts):
-    """Narrow until the request stops, STM fills or nothing is found."""
+    """One round at a time, by the compose loop's rule (``Looks.step``):
+    ``attend`` (one look) or ``done`` is taken in each row, until every row
+    has taken ``done``, the store is full or nothing is found."""
     from Attention import occurrence_probabilities, select_occurrence
     from LookForecast import OccurrenceCredit
-    from SentenceLooks import attend, perceive, request_occurrences
+    from SentenceLooks import attend, perceive, request_occurrences, round_key
     from BasicPercepts import extent_members
     from EpisodicMemory import select, unkept, uncertain
     from SentenceField import inventory
@@ -496,10 +498,16 @@ def _read(model, bank, concepts):
     observation.begin_looks(bank.span, left.any(-1))
     credit = OccurrenceCredit(owner, bank) if model.training and torch.is_grad_enabled() else None
     excluded, ambiguous = unkept(owner), uncertain(owner)
-    for _ in range(min(model.attention_budget, model.conceptualSpace.stm.capacity)):
-        units = reader.units(reader.given(opened, memory, left.any(-1)),
+    chooser = model._stm_reducer()
+    closed = torch.zeros_like(left[:, 0])
+    for taken in range(model.conceptualSpace.stm.capacity):
+        # attend can be taken while a word is left within the work budget.
+        can = left.any(-1) & ~closed & (taken < model.attention_budget)
+        units = reader.units(reader.given(opened, memory, can),
                              observation.request_state(model.where_registry))
-        active = left.any(-1) & (reader.stopping(units).detach() <= 0)
+        operator = chooser.choose_look(round_key(chooser, None, opened), can)
+        active = can & operator['attend']
+        closed = closed | ~active
         if not active.any():
             break
         request = attend(model, units)

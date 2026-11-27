@@ -2,7 +2,8 @@
 6; round 6d of item 1.7, eighteenth pass, item 1). Each rule has one
 availability, by its name, held on the language space and saved with the
 model; the key ``SymbolSpace.language.rulesAvailable`` names the rules
-available at the start (``*`` every rule, the default). A rule not available
+available at the start (the default ``* -done``: every operator but the
+compose loop's ``done``). A rule not available
 is on neither the compose chooser's menu nor the walk's. Measured input to
 output on the lesson's model as it runs."""
 import os
@@ -22,7 +23,7 @@ def test_the_default_is_every_rule_and_the_values_are_saved(tmp_path, monkeypatc
     model = model_for(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
-        assert bool(language.rule_available.all())
+        assert [n for n, a in zip(language.rule_names, language.rule_available.tolist()) if not a] == ['done']
         keys = [key for key in model.state_dict() if key.endswith('languageSpace.rule_available')]
         assert keys, 'the availabilities are in the model state'
         saved = model.state_dict()
@@ -45,7 +46,13 @@ def test_with_no_rule_open_reconstruction_still_puts_back_the_words(tmp_path, mo
     model = model_for(tmp_path, monkeypatch, rules='')
     use_eager_reading(monkeypatch)
     try:
-        assert not bool(model.languageSpace.rule_available.any())
+        language = model.languageSpace
+        groups = (language._compose_binary_rules, language._compose_unary_rules,
+                  language._generate_binary_rules, language._generate_unary_rules)
+        grammar = {rule.method_name for group in groups for rule in group}
+        # interpret, taken at the looks, is the one rule that runs.
+        assert [n for n, a in zip(language.rule_names, language.rule_available.tolist())
+                if a and n in grammar] == ['interpret']
         one, _, _ = minimal()
         nominate(model, one)
         language, held = model.languageSpace, dict(rules=[], errors=[], surfaces=[])
