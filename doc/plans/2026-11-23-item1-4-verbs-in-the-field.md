@@ -1145,6 +1145,85 @@ To be decided by Alec before the text is written:
   reverse pass; or by the score-function term that exists, widened to
   every look.
 
+### 9.14 `attend` or `done`, one operator at each round (Alec, 2026-11-27)
+
+To (a) of §9.13, Alec:
+
+> either attend() is chosen, or done() or something to close the sentence.
+> is some operator always chosen per round? yes.
+
+Decided by this: the compose loop chooses one operator at every round;
+`attend` is one and `done`, which closes the sentence, is another; closing
+is an operator's choice and not a separate stop.
+
+On three failing tests, Alec:
+
+> * `test_cert_a`: change the certificate.
+> * `test_batched_sigma`: Convert none to zero if we find it. Comment the code
+> * `test_text_uses_the_same_percept_collection_reader`: the test should make
+>   its data supervised. This may work soon since we require one
+>   open-attention output per trial.
+
+The last confirms §9.12: one output for each trial, made as the opening's
+wide look is made.
+
+Claude's reading, not his words:
+
+- `done` has a running flag as every operator has. With §9.11 (`attend`
+  alone runs first) this gives: where `done` does not run it is taken only
+  when no running operator can be, which is how a fixture with `attend`
+  alone reads to the end; where it runs it is chosen against `attend` at
+  every round, and that choice is what the lesson teaches.
+- (b) of §9.13 was not answered. The second pass is written for the
+  gradient, to be corrected if he says otherwise.
+
+**First pass (text for the implementer).**
+
+1. *The running operators.* `LanguageSpace.rule_available`
+   (`_configure_rule_availability`) covers every operator the model holds:
+   the compose and generate rules as now, `attend`, `done`, `interpret`,
+   and each executable thought operator (`Queries.executable_operation_ids`).
+   `interpret_at_look` / `choose_interpret` and the thought candidates
+   (`ThoughtStream`, `run_selected_thought`) take only operators that run.
+   `rulesAvailable` accepts `-name` after `*` to leave one out; the default
+   in `data/model.xml` is `* -done`. `make_available` stays the one way a
+   flag is raised.
+2. *`attend` and `done`.* Declared in the compose section of
+   `data/complete.grammar` as `interpret` is. Every model that reads by
+   looks holds both, whatever its grammar file declares. One call of
+   `attend` is one `Looks.step`. At each round one operator is taken:
+   `attend` can be taken while a word is left (`left` in `Looks.step`);
+   `done` can always be taken. Where both run, the compose chooser scores
+   the two as it scores `interpret`'s two options (`choose_interpret`,
+   `chooser.score_unary`, `select_logits`), the choice and its probability
+   recorded with the look's decision so the paths' credit can reach it
+   (`WholePaths.credit`), and replayed on an exploit path as the look's
+   other choices are. Where `done` does not run, `attend` is taken while it
+   can be, then `done`.
+3. *What goes.* `RequestRead.stop`, `stopping`, `Looks.stops` and the
+   `stop` passed on from the look; `architecture.hardwireReading`
+   (`model.xml`, the xsd, `doc/Params.md`, `Models.hardwire_reading`); the
+   `range(attention_budget)` bound in `Looks.run`. `attentionBudget` stays
+   as the walk's work budget (`state.limit`), the thought budget and the
+   preallocation sizes. `ReadingMemory._read` takes the same step by the
+   same rule, with no loop bound of its own beyond the store's capacity.
+   A saved model's `stop` weights are ignored on load, with no other
+   compatibility path.
+4. *Under a forward compiled whole* the loop keeps today's fixed number of
+   rounds with rows masked; `torch.while_loop` is the pass after.
+5. *Tests.* `test/test_item14_one_step.py` extended: with `* -done` a
+   sentence of three words is read to its end and closed by `done`; with
+   `done` running the round's choice is drawn, recorded and replayed; a
+   flag raised by `make_available` is saved and loaded; `interpret` and a
+   thought operator not running are not taken. Tests that read
+   `hardwireReading` or `stopping` are brought up to date.
+
+**Second pass (after the first is reviewed).** The single output of §9.12:
+while no generate rule and no thought operator runs, the answer is the
+sentence's field reversed once to its bytes, its cost reaching the look's
+request by gradient; then the echo lesson with something to look away
+from, and `Assessment` raising `done` and the later operators.
+
 ## 10. Added from item 1.6: evidence at order zero is positive, and the Not is an exchange of lanes (Alec, 2026-11-24)
 
 *Alec, while item 1.6 was being built: "Please add this work to 1.4. I am
