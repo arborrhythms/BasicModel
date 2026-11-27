@@ -342,7 +342,9 @@ state of STM, so as to find the next word not yet read; reading the words of
 a sentence in order is taught by the reading lesson
 ([Training](Training.md)), and its test gates the grammar's tests. A look
 with the same request gives the same result whatever was looked at before
-it. A walk has one act of attention, `attend` ("you can
+it; the looks before reach it through the request, which reads the trace
+they left and the whole STM stack
+([Architecture](Architecture.md#one-attention)). A walk has one act of attention, `attend` ("you can
 just use attend() , I don't see a need for explicit focus and unfocus
 operators"): moving on to the next word is a request, and so is returning
 to the whole sentence. The current focus supplies context for the next request, which can move

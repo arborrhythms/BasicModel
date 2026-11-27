@@ -885,14 +885,20 @@ concept is a member of, with a Not entry on the space character, so that
 asking for words lowers a part that holds a space. A concept "objects", one
 that every object's concept is a member of (an object being what `interpret`
 finds or makes for a word), is declared beside it.
-`attend` reads the context it reads today (`AttentionContext.context`: the
-understood prefix with its places and times, the heat of the spaces, the
-surprise) and maps it to the request. It asks for the word level in general
+`attend` reads four things and maps them to the request (`RequestRead`):
+the sentence's open field; the trace, which is what the looks before left
+("The look cycle" below); the place of the last look; and the whole STM
+stack as the last look's shift and reduces left it, each of its entries, the
+top first, with the depth (`STMChunks.request_view`). The stack is read
+through a weight of its own that starts at zero (`RequestRead.stack_weight`),
+so before any teaching the request is what it is without the stack. Each
+path of a sentence reads its own STM. It asks for the word level in general
 and moves the location it asks for with the state of STM, so as to find the
 next word not yet read. No order is built in: reading in order is taught
 (the reading lesson, [Training](Training.md)), and a test of it gates the
 grammar's tests. A look with the same request gives the same result whatever
-was looked at before it.
+was looked at before it; what was looked at before reaches a look only
+through the request, by the trace and the stack.
 
 **A walk has one act of attention, `attend`** ("you can
 just use attend() , I don't see a need for explicit focus and unfocus
@@ -1001,10 +1007,10 @@ here given what was seen elsewhere. A look's activity is the `attention` of
 `Expectation.gain_field`, and the look's forecast is its `expected`: there is
 one gain field for attention and expectation. Its excess (what was read
 beyond what was expected) and its omission (what was expected beyond what was
-read) are the surprise `attend` reads, through the attention context's
-zero-started projection (`AttentionContext.project`), so before any teaching
-it scores as it would without them. The comparison is detached and books no
-loss.
+read) are the look's surprise. The request of `attend` does not read the
+surprise itself: the same gain field meets each concept's new activation
+with what was expected of it in the look cycle below, and the request reads
+the trace that cycle leaves. The comparison is detached and books no loss.
 
 `attentionBudget` meters looks, and attention to symbols in thought and
 recall; it does not meter the words' grammatical restriction of the domain
@@ -1864,6 +1870,14 @@ starts and not a limit, and a concept may come to read any number of rows.
 An entry below zero at order zero is one percept, present at a place,
 telling against the concept at that place; it is never the denial of a
 concept, which needs the Not above.
+With the unit delay (`architecture.perceptDelay`, on by default) the Sigma of
+order zero has a second input for each basic percept: the row's greatest
+activation one step back, where a step is a sentence's opening, so basic
+percepts are compared from opening to opening. The numeric stem has the same
+second input. A concept brought by a row is linked to the row's delayed
+input at zero; learned below zero, the link reads "there now and not
+before". Nothing is subtracted: a change or a sequence of two is learned by
+the ordinary layers from the two inputs.
 A concept reads no
 percept's code, no place and no time, so the concept of a word reads one
 where its row is present and nothing where it is not, whatever letters the
@@ -1926,7 +1940,11 @@ stored as $2n$ unsigned lanes. The rows above that are the symbols, made by
 the Pi or nominated by MTM, read the space of those concepts on its two
 lanes; the Not offers each symbol's value and not-value, and the next Sigma
 reads those. A concept that reads a symbol's not-value has a Not entry on
-it. The Sigma above order zero reads no vector and pools nothing. Order zero, the
+it. With the unit delay each concept's activation one step back is a column
+of the concept store of its own, on which a kind of a higher order may hold
+an entry; for concepts a step is a look, the opening being look zero. What
+was active one step back counts toward what is reached at a look, so a kind
+whose entries are on such columns is computed. The Sigma above order zero reads no vector and pools nothing. Order zero, the
 basic level, is the basic percepts and the first concepts; the symbols over
 those concepts and the concepts over those symbols are first order, and so
 on. An order is a Pi and then a Sigma, and the count rises
@@ -2012,6 +2030,25 @@ field, and writes only the expected field at every order
 with no symbols never runs it over the orders. It also runs at the end of the
 read, before comprehension takes its leaves' objects, so that an object a
 sentence's words primed is preferred.
+
+**The look cycle.** With the unit delay the conceptual field has one update
+at each look, and the opening is look zero (`RequestRead.prime`). In order:
+the trace kept at the look before is reduced by `primingDecay`; the look's
+observed field rises through the structure (the fan up), and each concept's
+new activation is met by expectation (`Expectation.gain_field`, with the
+delayed set as what was expected), so what was expected is damped and what
+is new keeps its weight; the result descends (the share down) masked by
+`attend`'s own prediction for the look, with no mask at the opening, where
+attention is fully open; and what is left is kept as the trace for the next
+look. Priming is this trace, and its spread is the rise and descent of the
+cycle, not a step of its own. Beside the trace the field as it was observed
+is kept unchanged; it is what the layers' delayed inputs read, so that a
+change stays a comparison of two observations. An opening has the last
+opening's field one step back, and a look has the field observed at the look
+before. Each path of a sentence keeps its own, the winning path's is kept at
+the sentence's end, and it carries into the next sentence. A hard reset
+clears it, and a checkpoint saves it. The delay's kept activations are the
+one state held outside STM, MTM and LTM ([STM](STM.md)).
 
 **Expectation is made at each look and learned stage by stage.** There is no
 map of expectation beside the structure. What is expected is what the spread
@@ -2569,7 +2606,7 @@ unresolved reference leaves open. The stores' layout is in [STM](STM.md).
 
 An `LTM0` row is a kept sentence's or a kept thought's idea, in six columns: `slots`, the idea, whose `.when` band holds the row's `time`; `trust`, one signed number ("Trust of a row" above); `referent`, one optional reference to what the idea is of, a concept or another row by its time, written from the reference the close selected and by promotion; the slots, `episodic_concepts` and `episodic_values` (see "When" above); and `activity` ("Activity, forgetting and promotion" below). A row has no origin, kind, stream, document, source text or stored order. Its order is the order of the concept its referent names, and an idea with no referent is concrete. Two ideas can have one extension, as a kind of one member and that member leave equal slots; the referent tells them apart. The working clause keeps the order produced by its grammar. What is pending, an open question's slots, a forward reference, a name awaiting its referent, is held in MTM while it is pending, never in a row. A row is named by its time ("Occurrence addresses" above), so asserting the same content again writes a new row.
 
-**LTM1 relation rows.** An `LTM1` row is one relation, $Part(x, y)$, in five columns: two tagged references (`refs`, `ref_kinds`; each a row by its time, a symbol or another relation), the two trust lanes (`truth_plus`, `truth_minus`) and `activity`. Writing a pair again merges its lanes by per-lane maximum and counts as an access. No kind is stored, and no relation carries an operator. Its readings follow from the types of its two arguments (`LTM1.readings`): two situations give a conditional, a situation and a speech individual an attribution, an object and a word a definition, two kinds a subsumption, a singleton on the right an equality, and two spatial arguments parthood; retrieval context chooses among the readings the arguments permit. A relation over a relation is permitted, and every endpoint is written before the row that uses it (`relation_order`, a cache rebuilt from the rows). Part rows between symbols are the class-membership evidence of the taxonomy (`Priming.part_edges`).
+**LTM1 relation rows.** An `LTM1` row is one relation, $Part(x, y)$, in five columns: two tagged references (`refs`, `ref_kinds`; each a row by its time, a symbol or another relation), the two trust lanes (`truth_plus`, `truth_minus`) and `activity`. Writing a pair again merges its lanes by per-lane maximum and counts as an access. No kind is stored, and no relation carries an operator. Its readings follow from the types of its two arguments (`LTM1.readings`): two situations give a conditional, a situation and a speech individual an attribution, an object and a word a definition, two kinds a subsumption, a singleton on the right an equality, and two spatial arguments parthood; retrieval context chooses among the readings the arguments permit. A relation over a relation is permitted, and every endpoint is written before the row that uses it (`relation_order`, a cache rebuilt from the rows). Part rows between symbols are the class-membership evidence of the taxonomy (`Priming.part_edges`). With `architecture.ideaTransitions` (off by default) each idea kept at a sentence's commit is linked to the idea kept just before it in the same stream, by a row of this same store whose first reference is the earlier idea and whose second is the later. Such a row carries a mark (`LTM1.transition_rows`) and is read as neither a part nor a kind, so it gives no concept an order or a member. It is a relation (M1) over ideas (M0). A hard reset of the stream begins a new chain, a forgotten idea's links are dropped with it, and the marks are saved with a checkpoint. Nothing counts or reads the links yet. They are the order relation over symbols as it is first kept, what followed what ([Orders](Orders.md), §13).
 
 ### Recognition across presentations
 
@@ -2615,7 +2652,7 @@ Before its first event, an MTM identity's actual meaning is computed from its he
 
 A mention associates by content only when one of the two numbers of the one match is exactly one: either the request contains the candidate or the candidate contains the request. One function compares a content with conceptual space for every client (`ConceptualMatch.match`; match the object, not the word): the compiled STM binding menu (`STMChunks.bind_menu`), the closing, arrival and thought scorer (`ReferenceClose`), MTM's link and merge (`MemoryLink`, `MediumTermMemory.merge`), the field read of a point (`FieldProjection.stimulate`) and the scalar part kernel. It returns parthood both ways, two numbers: how much of the candidate is found in the content, and how much of the content is found in the candidate. Over the coordinates furry, meows, barks and black, the description "cat" is (.8, .8, 0, 0), Felix (.8, .8, 0, .8) and Rex (.8, 0, .8, 0). "Cat" and Felix share 1.6, so .67 of Felix is found in "cat" and all of "cat" in Felix: everything the description says is true of Felix, and Felix is offered. "Cat" and Rex share .8, half of each, and Rex is not offered. With Felix as the content and the kind cat as the candidate the first number is 1: a token implies its type. Where the codebook has a form block the function compares only the meaning coordinates after it, and where the mention at the binding menu is a single word it compares that word's staged object (`ReferenceContext.bind_content`). The measure is provisional and kept inside the one function, so that changing it is a change in one place; it is parthood as shared size ([Mereology](Mereology.md#parthood-as-shared-size)). Witnessed incompatibilities remain exclusions. Empty meaning supplies no identity evidence. Named-token reads, stored-identity re-entry and committing a selected re-identification are joins by identity and retain their existing reference paths. No tolerance, distance threshold or word-class rule replaces exact containment.
 
-The whole-sentence forward with a positive concept order limit remains eager: its sparse store, conceptual inventory and percept parse grow while reading. `enable_compiled_step` declares this host work instead of admitting changing graph shapes. Tensor STM writes leave the host depth mirror untouched during compilation; `_forward_per_stage` refreshes that mirror from live depths at the eager whole-sentence boundary. Native `stage_cs_sub` and `stage_cs_sym` word bricks declare two initial phases through `CompileGuard.carried_state_phase`: fresh state with no autograd history, and carried state with at least one differentiable tensor. The phase admits the first graph for each state; further guard changes within either phase still raise. Target word bytes retain the fixed `wordSurfaceCapacity` axis and are never marked as dynamic residual parts.
+A forward compiled whole reads one sentence for each stream and refuses an input with more; inputs of several sentences compile the sentence regions. The whole-sentence forward with a positive concept order limit remains eager: its sparse store, conceptual inventory and percept parse grow while reading. `enable_compiled_step` declares this host work instead of admitting changing graph shapes. Tensor STM writes leave the host depth mirror untouched during compilation; `_forward_per_stage` refreshes that mirror from live depths at the eager whole-sentence boundary. Native `stage_cs_sub` and `stage_cs_sym` word bricks declare two initial phases through `CompileGuard.carried_state_phase`: fresh state with no autograd history, and carried state with at least one differentiable tensor. The phase admits the first graph for each state; further guard changes within either phase still raise. Target word bytes retain the fixed `wordSurfaceCapacity` axis and are never marked as dynamic residual parts.
 
 **Descriptions and the remaining association limits.** A mention's identity reads its whole noun phrase. `ReferenceClose.commit` retains a head word as a reading only for a one-leaf mention (a name, pronoun or bare noun); a longer description reads its own occurrence. `FamiliarTier.promote_identity` uses an introducing reading as a name only when the allocator records that reading as a word. [Native closing and promotion certificates](../test/test_reference_description.py) cover a red ball, a blue-ball request that is not contained in it, a contained mention, and the surviving one-leaf reading. The object being identified is the noun phrase, so an identity need not store that representation: it can be recovered by decoding the identity's references. Decoding is not trivial for an untrained model, so identity and object permanence are expected to bind weakly until the objects themselves stabilize.
 

@@ -33,6 +33,17 @@ holds identities, and what a written row left pending, for as long as they
 are in play; LTM is the one durable history of ideas and relations, read by
 content, with each idea named by its time.
 
+All state is in one of these memories. STM is the state within a sentence:
+the state of `attend` and of everything that changes from word to word. Its
+eight entries are a stack on which the sentence's tree is built, a shift at
+each `attend` and the grammar's reduces after it, down to the one or two
+roots the grammar allows. LTM is the state between sentences: it is written
+at a sentence's end and is cold, so what is wanted from it is brought into
+STM before it is used. The one exception is the unit delay
+([Architecture](Architecture.md), "The look cycle"), whose kept activations
+stay on the conceptual space as a delay on the wires and not as a memory.
+In each memory tier 0 holds ideas and tier 1 the relations over them.
+
 A temporal sequence has one head. A single look can leave one idea.
 With two looks the head is an ordered pair of occurrences. Each further
 look extends the right end. For example, three arrivals A, B, C leave
@@ -223,11 +234,14 @@ sentence's percepts are and where they stand
 ([Architecture](Architecture.md#one-attention),
 [Language](Language.md#the-looks)). STM is what moves the request: `attend`
 asks for the word level in general and changes the place it asks for from the
-state of STM, so as to find the next word not yet read. Its inputs are the
-context it reads (`AttentionContext.context`): the understood prefix with its
-places and times, the heat of the spaces, and the surprise, which is the
-excess and the omission of the one gain field (`Expectation.gain_field`) with
-the look's activity as its attention and the look's forecast as its expected.
+state of STM, so as to find the next word not yet read. Its inputs
+(`RequestRead`) are the sentence's open field, the trace the looks before
+left, the place of the last look, and the whole STM stack: each entry, the
+top first, gives its value, whether it is held, its order and grammar order,
+its activation and the kinds of its two references, and the depth closes it
+(`STMChunks.request_view`). The stack is read through a weight that starts
+at zero, so the reduce after one word can come to inform the look at the
+next. Each path of a sentence reads its own STM.
 A form that was interpreted is lowered in the sentence's percept bank over its
 extent, so a request that did not change finds the next word. Where the
 returned set holds a word concept, the grammar may interpret the occurrence
@@ -615,6 +629,9 @@ of the rows it references. It stores no type, no operator and no composed
 value: if-then and temporal chaining, whole-part, definition and
 type-token are told apart by what the references are, their tags and their
 situations (`.when`, `.where`, symbol; `LTM1.readings`).
+A link from one kept idea to the next (`architecture.ideaTransitions`, off
+by default) is such a row with a mark (`LTM1.transition_rows`); `LTM1.parts`
+and `LTM1.wholes` do not give it.
 A row that references a row is read as `LTM2` (`LTM1.stratum`). `LTM1` has no
 polarity column, so trust-derived evidence on a negative statement is written
 with its two poles exchanged.

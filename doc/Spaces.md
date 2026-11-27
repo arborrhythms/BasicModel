@@ -193,7 +193,9 @@ of the required signature.
 
 A hard reset clears, for the affected rows, the parse stack, `_last_svo`, the
 sentence-completed flag, the codebook commit accumulator, the discourse
-history, `serial_cache`, `_ar_embedded` and `_end_of_stream`.
+history, `serial_cache`, `_ar_embedded` and `_end_of_stream`. It also clears
+what the unit delay keeps (the opening's field, the looks' field and the
+trace), so nothing is one step back across a document's boundary.
 
 A soft reset clears the per-sentence working buffers (the parse, category and
 reconstruction stacks, `_last_svo[b]` and the sentence-completed flag). It
@@ -538,7 +540,8 @@ places.
 - **A place is told by its wires.** A place's row of the first Pi is
   nominated for an image as for a sentence, when occurrences recur at it
   (`Places.meet`), and keeps the what met there; it is a part of an
-  occurrence at its own place alone. XOR's conjunction is over two places'
+  occurrence at its own place alone. The visits to a place are counted for
+  each stream apart, in room for `architecture.placeCapacity` places (1024). XOR's conjunction is over two places'
   rows. The comparison needs the wires at single precision or better.
 - **The aperture.** `architecture.intensityPartSigma` is the width in
   places of the Gaussian aperture about a part's centre: a part holds the

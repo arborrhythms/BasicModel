@@ -982,7 +982,7 @@ store"): the idea store's `parts` is the concept taxonomy's own, so a link is
 written there and takes a concept id as its handle. A link is told apart from
 the other relations by its mark (`LTM1.transition_rows`) and is read as
 neither a part nor a kind: `LTM1.parts` and `LTM1.wholes` do not give it, so
-it gives no concept an order or a member. The marks are not saved in a
+it gives no concept an order or a member. The marks are saved with a
 checkpoint.
 `architecture.intensityLevelsFixed` (true) keeps the levels linear and
 fixed, level k of n at k / (n - 1) on 0 to 1, so that a remembered value
