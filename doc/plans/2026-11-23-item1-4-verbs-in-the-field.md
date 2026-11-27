@@ -1061,6 +1061,22 @@ Claude's reading, not his words:
 - Open: how a test that builds an untaught model and needs it to read is to
   run, now that `hardwireReading` goes (§9.10).
 
+### 9.12 A single output while only `attend` runs (Alec, 2026-11-27)
+
+Claude proposed that a test's fresh model run a grammar in which `attend`
+is the only operator, so that it reads with no bias and no taught
+checkpoint. Alec:
+
+> attend-only grammar is OK as long as we force a single output, similar to
+> the open-attention pass on the input. That would mean taking away the
+> option for multiple output, and letting an adventitious attend() work its
+> magic by bettering the output fidelity.
+
+Decided by this: while `attend` is the only operator that runs, the model
+makes one output, forced, as the opening's wide look is forced on the
+input; it has no choice of several outputs; an `attend` that happens to be
+taken is kept by learning because the one output is the better for it.
+
 ## 10. Added from item 1.6: evidence at order zero is positive, and the Not is an exchange of lanes (Alec, 2026-11-24)
 
 *Alec, while item 1.6 was being built: "Please add this work to 1.4. I am
