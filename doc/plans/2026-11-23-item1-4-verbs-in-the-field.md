@@ -970,6 +970,56 @@ repetition of what is known. A prior on the choice of operation that
 favours `attend` while words are unread (a bias that is learned away, not
 a rule) is the alternative where the curriculum is not enough.
 
+### 9.10 Three grammar loops, and the answers on the one loop (Alec, 2026-11-27)
+
+Asked five things about the rework of §9.9 after the reading and the
+thinking loops were read in the source (thinking opens only at the close,
+on the composed field; `attend` is not among thought's operations; the echo
+of item 1.7 says its word back through the output walk, not through
+thought's `output`). His answers, in his words.
+
+*How many loops.* "We want only three grammar loops; compose, think, and
+generate." And: "we have a compose grammar with attend(), a thinking
+grammar, and a generate grammar with output()." This restates §9.9's "one
+loop": the reading loop that is to go is the loop of looks that runs apart
+from any grammar (`Looks.run`, and the second one in `ReadingMemory._read`).
+`attend` is an operation of the compose grammar, chosen as its other
+operations are, and each call is one look. `output` is an operation of the
+generate grammar.
+
+*What a walk starts from before any word is read:* "the opening's wide
+look".
+
+*Whether `output` may be chosen before the sentence closes:* "yes: if we
+wanted to be analogous to reading, which we probably do, we want a grammar
+with multiple calls to name (to turn objects back into words) and output to
+speak a word at a time (or emit an intensity). To teach that process we had
+been unwinding the tree, but my current feeling is that we should just
+leave it up to the generate grammar."
+
+*Whether the learned stop and the choice to interpret go.* The stop
+(`RequestRead.stopping`) goes: Claude proposed that stopping is the grammar
+not choosing `attend` again, and he did not object. Interpretation stays:
+"Interpretation needs to stay, as does naming, because otherwise how do we
+do the word as reference step instead of just attending to an object?" So
+`attend` finds an object, `interpret` takes it as a word that refers, and
+`name` is its converse in generation.
+
+*`ReadingMemory._read`, and what replaces `attentionBudget` 0 as the switch
+for no reading:* the three loops, as above. Claude's reading, not his words:
+there is no switch of its own; a model reads by looks where its compose
+grammar has `attend`, and `attentionBudget` is left as the work budget of a
+walk.
+
+*Compiling a sentence whole when the number of looks is chosen as it runs:*
+"there are PyTorch while loops". So the compose loop is a
+`torch.while_loop` over a fixed-shape state, as the reconstruction and the
+prepended symbols already are (`Models._reconstruction_while_loop`), and
+not an eager loop over compiled regions.
+
+*The first part, begun the same day:* the body of `Looks.run` as one step,
+its carried state on the path, with no change of behaviour.
+
 ## 10. Added from item 1.6: evidence at order zero is positive, and the Not is an exchange of lanes (Alec, 2026-11-24)
 
 *Alec, while item 1.6 was being built: "Please add this work to 1.4. I am
