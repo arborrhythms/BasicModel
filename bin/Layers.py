@@ -6517,8 +6517,8 @@ class ConceptualAttentionLayer(SparseLayer):
     def square(cls, n_concepts, device=None, *, symbols=None, delayed=False):
         """``n_concepts`` concept rows read things: the rows of the symbols'
         Pi (room for ``symbols``, by default one for each concept row) and
-        the bias (EVERYTHING, whose value is one), one column each. No
-        column is a concept's row. A concept may not read a symbol that
+        the bias (EVERYTHING, whose value is one), one column each; neither
+        is a concept's row. A concept may not read a symbol that
         holds it. With ``delayed`` (the unit delay, item 1.4), each concept
         row has a further column after the bias: that concept one step
         back (:meth:`delayed_column`).

@@ -158,6 +158,9 @@ def test_text_uses_the_same_percept_collection_reader(named_scalar_model, monkey
         store = model.symbolSpace.ltm_store
         row = store.append_idea(read(owner, ('bp', percept), ('bp', percept)))
         identity = observe(owner, word, percept, store.occurrence_of(row), stream=0)
+    # Text reaches the collection reader through the output path
+    # (reverseOutput, then stimulate), which runs on supervised data.
+    monkeypatch.setattr(model.inputSpace.data, 'has_supervised_outputs', True)
     calls = []
     shared = owner.basic_percepts.read_collection
     monkeypatch.setattr(owner.basic_percepts, 'read_collection',

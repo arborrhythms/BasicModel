@@ -91,6 +91,10 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
     from test_mm_xor import _fresh_model, _PROJECT
     from contextlib import nullcontext
     from reading_fixtures import field_text_config
+    from Models import TheData
+    # _fresh_model loads XOR into the shared TheData, which marks it
+    # supervised; give the flag back as it was when this test ends.
+    monkeypatch.setattr(TheData, 'has_supervised_outputs', TheData.has_supervised_outputs)
     # This parameter tests the former field-only word read at the same
     # dimensions; §3.1 now requires its operations to declare that path.
     path = str(Path(_PROJECT) / 'data' / configuration)

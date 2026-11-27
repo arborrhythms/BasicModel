@@ -619,7 +619,8 @@ def test_71_a_checkpoint_drops_the_symbols_made_for_a_concept():
 
 
 # Rule 71: what a kind reads is a row of a Pi, a thing: above order zero, a
-# symbol. The store's columns are the symbols' rows, with the bias.
+# symbol. The store's columns are the symbols' rows, with the bias and,
+# with the unit delay, each concept one step back.
 
 def _store_things(owner):
     """Every entry of the store as (reader row, thing, Not entry)."""
@@ -628,11 +629,14 @@ def _store_things(owner):
             for position, (row, column) in enumerate(zip(store._rows, store._cols))]
 
 
-def test_cert_a_no_column_of_the_store_is_addressed_by_a_concepts_row(lesson_at_start):
-    """(a) No reader in bin/ decodes a column as a concept's row (no column
-    arithmetic over the store's row count), and after the lesson every
-    entry of the store reads a symbol of the table, or the bias; none a
-    basic percept."""
+def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step_back(lesson_at_start):
+    """(a) The store's columns are the symbol table's rows (its capacity),
+    then the bias, then, with the unit delay (``architecture.perceptDelay``),
+    one column for each concept row: that concept one step back. No other
+    column is addressed by a concept's row, and no reader in bin/ decodes a
+    column as a concept's row by arithmetic over the store's row count.
+    After the lesson every entry of the store reads a symbol of the table,
+    the bias, or a concept one step back; none a basic percept."""
     import re
     pattern = re.compile(r'nOutput\s*\+\s*1|\(\s*n\s*\+\s*1\s*\)|_bias\s*\+\s*1')
     readers = ('Layers.py', 'Spaces.py', 'FieldProjection.py', 'CaseSelection.py', 'DefinitionFold.py')
@@ -643,12 +647,25 @@ def test_cert_a_no_column_of_the_store_is_addressed_by_a_concepts_row(lesson_at_
     owner, _ = lesson_at_start
     store = owner._concept_allocator.layer(0)
     table = store.symbol_table
+    delayed = bool(store.__dict__.get('_delayed_columns'))
+    assert delayed == owner.percept_delay
+    rows = store.nOutput if delayed else 0
+    assert store.nInput == table.capacity + 1 + rows
+    columns = [store.thing_of_column(column) for column in range(store.nInput)]
+    assert columns == ([('sym', s) for s in range(table.capacity)] + [None]
+                       + [('delayed', r) for r in range(rows)])
+    assert store.bias_column() == table.capacity
+    assert all(store.column_of_thing(thing) == column for column, thing in enumerate(columns))
     entries = _store_things(owner)
-    on_symbols = [thing for _, thing, _ in entries if thing is not None]
-    assert all(thing[0] == 'sym' and thing[1] < len(table) for thing in on_symbols)
-    assert store.nInput == table.capacity + 1
+    on_symbols = [thing for _, thing, _ in entries if thing is not None and thing[0] == 'sym']
+    on_delayed = [thing for _, thing, _ in entries if thing is not None and thing[0] == 'delayed']
+    on_bias = [thing for _, thing, _ in entries if thing is None]
+    assert len(on_symbols) + len(on_delayed) + len(on_bias) == len(entries)
+    assert all(thing[1] < len(table) for thing in on_symbols)
+    assert all(0 <= thing[1] < rows for thing in on_delayed)
     print(f'\nthe lesson store: {len(entries)} entries, {len(on_symbols)} on symbols, '
-          f'{len(entries) - len(on_symbols)} on the bias; symbols in the table {len(table)}')
+          f'{len(on_delayed)} on concepts one step back, {len(on_bias)} on the bias; '
+          f'symbols in the table {len(table)}')
     assert on_symbols
 
 
@@ -859,16 +876,26 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
             reference.append(signed_lanes(sigma_read(bound, options)))
         expected = torch.stack(reference, dim=1)
         torch.testing.assert_close(read, expected, rtol=0., atol=0.)
-        assert read.requires_grad == expected.requires_grad
-        if read.requires_grad:
-            inputs = (field, store.values)
-            before = torch.autograd.grad(expected.sum(), inputs, allow_unused=True)
-            after = torch.autograd.grad(read.sum(), inputs, allow_unused=True)
+        # A field no entry reads has no gradient in the eager form (None: it
+        # is not in the graph, and where no entry is read at all the read
+        # has no graph) and a zero one in the masked form (every entry's
+        # operands are read from the field under a mask); the two are the
+        # same, so a None gradient is compared as zeros of the other's shape.
+        inputs = (field, store.values)
+        def gradients(result):
+            if not result.requires_grad:
+                return (None,) * len(inputs)
+            return torch.autograd.grad(result.sum(), inputs, allow_unused=True)
+        if read.requires_grad or expected.requires_grad:
+            before, after = gradients(expected), gradients(read)
             for left, right in zip(before, after, strict=True):
+                if left is None and right is None:
+                    continue
                 if left is None:
-                    assert right is None
-                else:
-                    torch.testing.assert_close(left, right)
+                    left = torch.zeros_like(right)
+                if right is None:
+                    right = torch.zeros_like(left)
+                torch.testing.assert_close(left, right)
 
 
 def test_attended_sigma_uses_its_entry_plan_until_rows_or_topology_change(monkeypatch):
