@@ -1020,6 +1020,47 @@ not an eager loop over compiled regions.
 *The first part, begun the same day:* the body of `Looks.run` as one step,
 its carried state on the path, with no change of behaviour.
 
+### 9.11 No bias on `attend`: the grammar that runs grows with the model (Alec, 2026-11-27)
+
+Claude asked whether `attend`, once it is a choice of the compose grammar,
+may carry an `attendBias` as `interpret` carries `interpretBias`, so that an
+untaught model still reads. Alec:
+
+> the solution is not a bias: the solution is incremental learning. There is
+> an assessment tool which we might use to bring a model up to speed. As for
+> attention in particular, I think it is OK to vary the grammar that we run a
+> model with over time; so all models have all operators, but only some of
+> them run. So the assessment tool should make sure that attention works
+> before allowing other operators.
+>
+> My guess on the best way to do that is same word input-output. The output
+> will eventually be spotted in the input, and attention will be advantageous
+> to getting detail from that area to use in reconstruction. If that works,
+> different-word input output, but a consistent mapping accross different
+> locations, perhaps with small detail variation that require zoom.
+>
+> I know this is training heavy, but it beats overdesigning the model.
+
+Decided by this: no `attendBias`; every model holds every operator; which
+operators run is set for the model and widens as the assessment passes it;
+`attend` is the first, and no other operator runs until the assessment finds
+that attention works; the first lesson is the same word in and out, the
+second a different word out by a mapping that holds at every place, with
+small differences of detail that need a narrower look.
+
+Claude's reading, not his words:
+
+- The first lesson is the chart's echo test (`doc/ModelAge.md`, age 1.00),
+  and "a rule is available to the model only once it has been taught" is
+  already written there. What is new is that the set of running operators is
+  a property of the model that the assessment widens, and that `attend`
+  comes before every other operator.
+- While `attend` is the only operator that runs, the chooser has nothing to
+  choose between, so a fresh model reads. What the echo lesson teaches is
+  where the look goes (`RequestRead`), by the reconstruction's error.
+- Open: how a test that builds an untaught model and needs it to read is to
+  run, now that `hardwireReading` goes (§9.10).
+
 ## 10. Added from item 1.6: evidence at order zero is positive, and the Not is an exchange of lanes (Alec, 2026-11-24)
 
 *Alec, while item 1.6 was being built: "Please add this work to 1.4. I am
