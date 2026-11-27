@@ -1218,7 +1218,61 @@ Claude's reading, not his words:
    thought operator not running are not taken. Tests that read
    `hardwireReading` or `stopping` are brought up to date.
 
-**Second pass (after the first is reviewed).** The single output of §9.12:
+The first pass is built (`77be043b5f`). Neither `attend` nor `done` pays
+an operator cost: a cost on `attend` would tilt an untaught choice to
+`done`, and §9.11 refuses a bias.
+
+### 9.15 The single output, and the echo lesson (Claude, 2026-11-27; text for the implementer)
+
+Two points here are Claude's reading and wait on Alec's word (asked
+2026-11-27): that the output's error reaches the look by gradient, and
+that the field reversed is the field as it stands at `done`. The pass is
+built on both and corrected if he says otherwise.
+
+1. *When the single output is made.* While no generate rule and no
+   thought operator runs (`LanguageSpace.runs`, `rule_available`), a
+   sentence's answer is one output. The generate walk
+   (`_output_generate_walk`), the answer of one meaning for each word read
+   (`Output.perceived_meanings`) and the `output` thought are not taken
+   then. Where any of them runs, the answer is made as it is today.
+2. *What it is.* The conceptual field as it stands when `done` is taken
+   (the opening's wide look where no `attend` was taken; after the looks,
+   what the look cycle of §9.5 has left), reversed once through the
+   percept pyramid to the answer's own form: bytes for a text answer, as
+   `SentenceField.reconstruction` reverses the opening's field and
+   `FieldReverse.answer_pyramid_cost` scores bytes. No chooser and no
+   budget is in it, as none is in the opening's wide look
+   (`FamiliarTier.open_sentence`).
+3. *Its cost and where it reaches.* The answer's cost is the one that
+   exists (`_output_target_cost`), on this output. The field it reverses
+   and the request that narrowed it (`RequestRead.request`, the look's
+   `narrow`) stay attached through the reversal, so the cost's gradient
+   reaches the request's weights. The round's choice of `attend` or
+   `done` is discrete: it is reached by the paths' credit that exists
+   (`WholePaths.credit`, the closings menu), with this cost in it.
+4. *The echo lesson.* A lesson of one-word answers in which the word to
+   be said is in the input at a varying place among other words, the
+   answer that word alone, so that the wide look gives it only coarsely
+   and a look on it gives it better. Data beside the existing lessons
+   (`data/lessons`), words from the first lesson's own. The measure is the
+   chart's 1.00 row (`data/lessons/age-chart.json`,
+   `Assessment.assess_age`) on a model whose running operators are
+   `attend` and `done` alone.
+5. *The assessment widens the running operators.* `Assessment` raises
+   `done` (`make_available`) for the lesson, and after the 1.00 row is
+   passed raises the next operators; which ones and in what order follows
+   the chart's stages in `doc/ModelAge.md` ("How the tasks are taught").
+   In this pass only the step from `attend` alone to `attend` and `done`,
+   and the reading of the 1.00 row on such a model, are built.
+6. *Tests.* The single output is made once and no generate step or
+   `output` thought runs when none is running; with a generate rule
+   running the answer is made as before; the answer's cost gives the
+   request's weights a gradient that is not zero on a sentence where a
+   look was taken; one short training run of the echo lesson is recorded
+   (cost before and after, how often `attend` is taken on the word), as a
+   measurement and not as a gate.
+
+**Second pass (superseded by §9.15).** The single output of §9.12:
 while no generate rule and no thought operator runs, the answer is the
 sentence's field reversed once to its bytes, its cost reaching the look's
 request by gradient; then the echo lesson with something to look away
