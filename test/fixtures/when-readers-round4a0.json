@@ -111,7 +111,7 @@
     },
     {
       "file": "bin/FieldReverse.py",
-      "function": "reverse",
+      "function": "_reverse_core",
       "attributes": [
         "nWhen",
         "when",
@@ -119,8 +119,8 @@
       ],
       "role": "order-zero loop",
       "previous_absolute_time": false,
-      "now": "Writes, transports, decodes, reports or identifies a model-time band; no learned scorer receives its absolute phase.",
-      "line": 69,
+      "now": "Encodes the field's model-time band into the reconstructed input; no learned scorer receives its absolute phase. reverse draws the host tie-breakers and calls it.",
+      "line": 523,
       "reads": "absolute"
     },
     {
@@ -305,6 +305,18 @@
     },
     {
       "file": "bin/Models.py",
+      "function": "BasicModel._sentence_observation",
+      "attributes": [
+        "when"
+      ],
+      "role": "binding/closing reader",
+      "previous_absolute_time": false,
+      "now": "Under a forward compiled whole, transports the open field's time band into an empty understanding field; no learned scorer receives it.",
+      "line": 20582,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/Models.py",
       "function": "BasicModel._leaf_distill_loss",
       "attributes": [
         "nWhen"
@@ -411,6 +423,30 @@
       "now": "Reads current model time for a new STM stamp; candidate recency compares event-minus-present differences, never absolute phases.",
       "line": 150,
       "reads": "difference"
+    },
+    {
+      "file": "bin/PrependedSymbols.py",
+      "function": "prepare_host_stage",
+      "attributes": [
+        "when"
+      ],
+      "role": "shared chunk provenance",
+      "previous_absolute_time": false,
+      "now": "The host staging of stage for a forward compiled whole: orders candidates by their latest event time, most recent first, as stage does; recency only, never an absolute phase given to a scorer.",
+      "line": 382,
+      "reads": "difference"
+    },
+    {
+      "file": "bin/PrependedSymbols.py",
+      "function": "_stage_tensor",
+      "attributes": [
+        "symbol_when"
+      ],
+      "role": "shared chunk provenance",
+      "previous_absolute_time": false,
+      "now": "Writes the staged STM stamp into the leading columns of the symbol entries' time band, as stage does; the band is read only to be rewritten.",
+      "line": 469,
+      "reads": "absolute"
     },
     {
       "file": "bin/ReferenceClose.py",

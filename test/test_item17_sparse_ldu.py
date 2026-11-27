@@ -138,7 +138,10 @@ def test_d_the_lessons_sigma_reads_its_entries_and_returns_its_rows(lesson):
     assert isinstance(sigma, SparseSigmaLDU)
     g = _start()
     n = sigma.nnz
-    rows = sorted(set(sigma.entry_input[:n].tolist()))
+    # The basic percepts' rows; with the unit delay (item 1.4) the Sigma also
+    # has an input for each row one step back (past the bank's capacity),
+    # which brings no concept and is not asked for on the way back.
+    rows = sorted({r for r in sigma.entry_input[:n].tolist() if r < int(lesson.basic_percepts.capacity)})
     lanes = torch.rand(len(rows), 3, 2, generator=g) * .5
     concepts = list(range(sigma.nOutput))
     up = sigma(not_(lanes), rows, concepts).detach()
@@ -303,7 +306,9 @@ def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
     from types import SimpleNamespace
     from BasicPercepts import held_at, field_factor, WHERE_WIRES, WHEN_WIRES
     basic = lesson.basic_percepts
-    rows = sorted(set(lesson.order_zero.entry_input[:lesson.order_zero.nnz].tolist()))
+    # The basic percepts' rows, and not their inputs one step back (item 1.4).
+    rows = sorted({r for r in lesson.order_zero.entry_input[:lesson.order_zero.nnz].tolist()
+                   if r < int(basic.capacity)})
     what, where, when = basic.kept_percept(rows)
     R, width = len(rows), basic.width
     assert what.shape == (R, 2, width) and where.shape == (R, WHERE_WIRES, 2) and when.shape == (R, WHEN_WIRES, 2)

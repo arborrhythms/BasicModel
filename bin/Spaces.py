@@ -15019,7 +15019,8 @@ class ConceptualSpace(Space):
             with torch.no_grad():
                 held.copy_(now)
         rows = torch.as_tensor(list(inputs), dtype=torch.long, device=values.device)
-        if publish and keep and P:
+        # With no extents (``E`` zero) nothing is found, so nothing is kept.
+        if publish and keep and P and E:
             with torch.no_grad():
                 found = values.detach().amax(2).to(current)
                 current.index_put_((rows,), torch.maximum(current.index_select(0, rows), found))

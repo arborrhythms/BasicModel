@@ -49,7 +49,11 @@ def test_02_admitted_word_and_basic_percept_are_positive_before_teaching(eager_r
         cs=model._concept_owner()
         concept=next(w for w in captured[-1]['words'] if w['form']=='This')['concepts'][0]
         sigma=cs.order_zero
-        assert sigma.entries(concept['row'])==[(concept['features'][0]['bp'],1.,False)]
+        # With the unit delay (item 1.4) the concept also has an entry on
+        # the percept's row one step back, at zero until it is learned.
+        bp=concept['features'][0]['bp']
+        delayed=[(cs.delayed_input(bp),0.,False)] if cs.percept_delay else []
+        assert sigma.entries(concept['row'])==[(bp,1.,False),*delayed]
         # Since item 1.5 (`53825210c5`) a form's parts code is graded, read
         # live from the table of forms, so the row's value at its own word
         # is high and below one; and since item 1.4 nothing is read against.

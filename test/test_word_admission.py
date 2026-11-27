@@ -149,7 +149,10 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
                             assert not evidence[indices, b, e].any(), (configuration, text, word, lo, hi)
                             checked += 1
                     continue
-                assert [(w, n) for _, w, n in sigma.entries(address)] == [(1., False)], 'an untaught concept reads its own row'
+                # With the unit delay (item 1.4) the concept also has an entry
+                # on its row one step back, at zero until it is learned.
+                delayed = [(0., False)] if cs.percept_delay else []
+                assert [(w, n) for _, w, n in sigma.entries(address)] == [(1., False), *delayed], 'an untaught concept reads its own row'
                 for e, (lo, hi) in enumerate(where[b].tolist()):
                     if word.encode() not in reading[lo:hi]:
                         presence = perception.values[:, b:b + 1, e:e + 1].to(evidence)

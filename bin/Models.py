@@ -2295,6 +2295,10 @@ class BaseModel(Mereology, nn.Module):
             # The definition store is a module of the space from its
             # construction, so a captured forward never sees it added.
             _cs._sparse_families(0)
+            # The unit delay's kept activations likewise, for the room of
+            # streams: made inside a forward, they would change the buffers
+            # of a forward compiled before them.
+            _cs.prepare_delay(_cs.nStreams, _cs.similarity_codebook.W.device)
 
         self.numeric_percepts = None
         from GrammarPhases import SUBSTRATE

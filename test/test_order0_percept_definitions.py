@@ -71,7 +71,10 @@ def test_witnesses_write_alternatives_without_conjoining_their_literals():
     assert {(p, n) for r, p, n in record if r == row} == {(first, False), (second, False)}
     assert not basic.conjunctions
     sigma = cs.order_zero
-    assert sorted(sigma.entries(row)) == [(first, 1., False), (second, 1., False)]
+    # With the unit delay (item 1.4) each alternative also has an entry on
+    # its row one step back, at zero until it is learned.
+    delayed = [(cs.delayed_input(p), 0., False) for p in (first, second)] if cs.percept_delay else []
+    assert sorted(sigma.entries(row)) == sorted([(first, 1., False), (second, 1., False), *delayed])
     before = (store.nnz, len(record), Spaces._concept_alloc_of(cs).next_id)
     weights = sigma.value.detach().clone()
     recurrent_interpretation(cs, [8], [2], key='word')
