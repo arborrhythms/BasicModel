@@ -8808,7 +8808,11 @@ class BasicModel(BaseModel):
                         owner = self._concept_owner()
                         _compiling_exec = self._is_compiled_host_staging(executor)
                         try:
-                            self._staged_in_sub = self._lex_embed_stem(input_data)
+                            if self.numeric_percepts is None:
+                                # NumericPercepts is the numeric model's stem: it reads
+                                # the raw input inside _forward_per_stage, before any
+                                # lex+embed, so there is no InputSpace stem to stage.
+                                self._staged_in_sub = self._lex_embed_stem(input_data)
                             if (hasattr(executor, '_torchdynamo_orig_callable')
                                     or hasattr(type(self).forward, '_torchdynamo_orig_callable')
                                     or hasattr(self.forward, '_torchdynamo_orig_callable')):
