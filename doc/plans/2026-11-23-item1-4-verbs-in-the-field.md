@@ -1553,6 +1553,41 @@ So the three are one mechanism and not alternatives: the trace says what
 was active together, the delayed columns say in what order, and the Pi
 says whose vectors move.
 
+### 9.17.3.1 What pushes the vectors apart; a symbol for every concept is decided (Alec, 2026-11-27)
+
+To the open point of §9.17.3 (what pushes apart), Alec:
+
+> What pushes vectors apart: the second symbol (negative) lane ?
+> I think there may be a C-means EM algorithm here.
+> but since we have a PI, we can probably put some kind of light
+> orthogonalization on the hypercones so that they point in different
+> directions except when pulled together by context.
+
+And: "A symbol for every concept is decided."
+
+Decided by this: every concept has its symbol, so each Sigma has its Pi,
+the Pi keeps its principal concept and covers neighbours (§9.17). The
+member list of step 3 and the meta-concept of step 5 are built on it.
+
+Not decided, his three candidates for what pushes apart, with Claude's
+reading of how they fit together:
+
+- *A light orthogonalization of the hypercones* is the standing push:
+  each Pi's direction is kept apart from the others' where nothing draws
+  them together, a small penalty on the overlap of two Pis' directions
+  that the pull of the trace overcomes. It is local to the Pis and needs
+  no samples.
+- *C-means.* The Pi's graded coverage of concepts is the membership, and
+  the step of §9.17.3 is its two halves: the memberships are read from
+  the activation in the trace, and each Pi's principal vector moves to
+  the mean of what it covers, weighed by membership. Memberships that sum
+  to one across the Pis are themselves a push, since what one Pi takes
+  another gives up.
+- *The negative lane* is the push that has evidence behind it: where one
+  concept tells against another (an entry below zero on another row at
+  the same place, §10), their vectors are moved apart, as co-activity
+  moves them together.
+
 ### 9.17.4 Measured: the wide look loses nothing, and a look on the word gains nothing (Claude, 2026-11-27)
 
 Built for §9.17.2: `SentenceField.contents` is the one content read, and

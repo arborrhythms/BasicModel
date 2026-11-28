@@ -153,9 +153,11 @@ Standing rules:
      explicitly by a stated type relation (plan §9.8). M0 is the tier of ideas and M1 of
      relations, in each memory.
    - **Open for Alec.** How the lesson's answer is scored when its place varies (plan §9.17,
-     Claude's reading: at the place of best match). A symbol for every concept, each Pi with a
-     principal concept and coverage of its neighbours (his thought of 2026-11-27, plan §9.17; not
-     decided). Verbs as the Not on the pair of now and one step back: to be tried on a toy. The
+     Claude's reading: at the place of best match). What pushes the concept vectors apart (plan §9.17.3.1: a light
+     orthogonalization of the Pis, C-means, the negative lane). How a look is made to pay in the
+     lesson (plan §9.17.4). Decided 2026-11-27: "A symbol for every concept is decided" (each
+     Sigma its Pi, with a principal concept and coverage of neighbours; not built; steps 3 and 5
+     are built on it). Verbs as the Not on the pair of now and one step back: to be tried on a toy. The
      slow map's two rates; the Sigma links between neighbouring intensity levels;
      `OrderZero.read_word` still reads a signed match. Closed: the trace's decay is exponential,
      as built.
