@@ -1588,6 +1588,77 @@ reading of how they fit together:
   the same place, §10), their vectors are moved apart, as co-activity
   moves them together.
 
+### 9.17.3.2 A symbol for every concept: what the code has, and what is open (Claude, 2026-11-27)
+
+Read in the source, before any text for an implementer.
+
+*It was built once and taken out.* `7354044dd5` made a symbol for every
+concept the store reads; `e7ec00d7cb` (2026-11-20) removed it, by Alec's
+words then: "the rubric of 'the symbol of a concept' suggests a 1:1
+correspondance that is no longer valid" (sigma-pi plan §19.101, rule 71).
+`Models._SYMBOLS_MADE_FOR_A_CONCEPT` still drops such symbols from old
+checkpoints, and `doc/Architecture.md`, `doc/Spaces.md` and
+`doc/Glossary.md` say there is no symbol of a concept. The decision of
+§9.17.3.1 reverses rule 71, with what was missing then: the Pi covers
+neighbours and not its own concept alone.
+
+*A symbol's Pi is not read as a matrix today.* `SymbolTable.pi`
+(`bin/Symbols.py`, a `SparsePiLDU`) holds every member at one and is
+learned by nothing: it is not a registered module. What runs at each turn
+is a plain product of the members' lanes (`thing_lanes`,
+`FieldProjection.seated_rung`). A symbol of one member, which is what
+every word gets on first reading, passes its concept through unchanged:
+the idempotent case Alec names.
+
+*Room exists.* The table has room for one symbol for each concept row
+already (`square(symbols=None)` sets it to the number of rows). Symbols
+are made on demand, at most eight members each (`ENTRIES_PER_ROW`,
+`MTM1.members`).
+
+*Member lists kept beside the weights:* `SymbolTable.member_of`,
+`concepts`, `brought`, `index`; `MTM1.members`; `ConceptMembers`
+(`order_zero_members`) and `ConceptAllocator.brought`. About twenty
+readers in `bin/` and thirty test files read `order_zero_members`.
+
+*What refuses one concept containing another of its own order:*
+
+1. A reader must be of higher order than what it reads
+   (`_check_thing_order`, `things_reading`, and MTM's `legal` and
+   `promote` in `CandidateGrowth.py`), for the columns one step back too.
+2. A row of order zero may not read the store at all
+   (`add_concept_edge`). The meta-concept test's word and intensity are
+   both of order zero.
+3. A row may not read a column whose sources include itself
+   (`forbid_self_edges`): if a's Pi covers b, b cannot read a's symbol.
+4. Two concepts that each contain the other are a cycle:
+   `definition_depth` and `order_of` give no order for one.
+5. The forward computes one order after another. A row reading a symbol
+   of its own order would read lanes not yet written.
+
+Proposed, for Alec's decision:
+
+- **(a) Containment within an order is read one step back.** The column
+  for a concept one step back exists; a concept's symbol is read from it
+  where the reader is not of higher order. The transmission delay then
+  breaks the cycle of 4 and gives 5 a value to read, and 1 and 3 hold as
+  they are for what is read now. Mutual containment is two entries, a's
+  row on b one step back and b's row on a one step back, and that is the
+  condition the meta-concept looks for.
+- **(b) Rows of order zero may read concepts one step back**, since the
+  word and the intensity of the meta-concept are of order zero.
+- **(c) The Pi is read by its weights.** The symbol of row r is symbol r,
+  its principal concept at one; its coverage of neighbours is further
+  entries, learned, starting at zero in MTM's pool (§9.17, 6). The read
+  is the weighted product a `SparsePiLDU` computes, in place of the
+  plain product, and the Pi is a registered module.
+- **(d) What becomes of the other symbols**: the two-member symbol of a
+  stated identity (`same_thing`) and the symbols MTM nominates for
+  constituents that occur together. Either they are entries of coverage
+  on a principal's Pi, and there are no symbols but the principals; or
+  they are kept beside the principals with room for them.
+- **(e) The lists go** in a later pass of their own (step 3), once the
+  entries are read: `order_zero_members` first, then the table's.
+
 ### 9.17.4 Measured: the wide look loses nothing, and a look on the word gains nothing (Claude, 2026-11-27)
 
 Built for §9.17.2: `SentenceField.contents` is the one content read, and
