@@ -2945,6 +2945,41 @@ place between constituents that holds the unit read there (a space, a newline, a
 says it again at the output; no character is named, and the error of reconstruction teaches it.
 To be specified after the pass above reports.
 
+**Built and measured on the branch (Claude, 2026-11-28).** With nothing learned a row is one
+unit, and the score is the share of bytes in units of two bytes or more read three times.
+
+| Stage of the lesson | How a row is cut | Columns on | Overflow |
+|---|---|---|---|
+| single words | `the` is one unit | none | none |
+| rows of two words | words, each space a unit of its own | atom, on the whitespace property | none |
+| sentences | words and spaces | the same | `candidateThings` (64) in 15 of 24 batches; then "ambiguous definition" for the space unit |
+
+The cold-start test passes on the defaults (rate 1, every 4). Of the 30 tests that failed for
+bytes, 14 pass; 16 assume a cut already learned, and 3 more that asserted the byte start now
+need one. On `doc/Philosophy.md` the defaults turn on the whitespace property alone; faster
+rates turn on letters too, because a begins or ends cut keeps the byte inside a unit and so
+costs nothing, where the toy's boundary byte was its own and cost its coverage. A whole row as
+one unit runs to 44 bytes; from 45 the decoder overflows (it is sized at `wordSurfaceCapacity`
+64 and the atom's name adds 20 bytes to the spelling), and over 64 the surface does. What is
+still given: the whitespace property is one of the nine rows begun by rule, and a tie prefers a
+property's column to a byte's.
+
+Text for the implementer, the next pass on the branch (Claude):
+
+1. *A boundary is a unit of its own, and that is the only move.* A candidate is "the bytes of
+   one column stand as units of their own" (the atom move). The begins and ends moves go, with
+   `begins_weight` and `ends_weight`. Then the measurement on `doc/Philosophy.md` again, at the
+   default rate and at 4 and 32.
+2. *A unit's name is not its spelling.* The atom a unit is stored under is named by its row,
+   so the decoder holds a spelling of `wordSurfaceCapacity` bytes and no prefix. Report what a
+   row longer than that meets, with the options; raise nothing.
+3. *The sentence stage.* Trace why sentences of words and spaces overflow `candidateThings`,
+   and why the space's unit is given two meanings at a reset; repair what is a defect, report
+   what is a choice.
+4. *Tests that assume a learned cut.* One shared fixture that teaches the cut by the lesson of
+   words first, used by the 19 tests named above in place of an untaught model; none is
+   skipped and no weight is set by hand.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
