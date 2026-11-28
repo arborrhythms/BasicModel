@@ -19739,9 +19739,9 @@ class WholeSpace(Space):
         _bt = TheXMLConfig.space(section, "boundaryTypes")
         self.boundary_types = str(_bt).strip().lower()
         self.boundary_learning_rate = float(TheXMLConfig.space(section, "boundaryLearningRate"))
-        self.boundary_density_weight = float(TheXMLConfig.space(section, "boundaryDensityWeight"))
         self.boundary_update_every = int(TheXMLConfig.space(section, "boundaryUpdateEvery"))
-        self.boundary_type_weight = float(TheXMLConfig.space(section, "boundaryTypeWeight"))
+        # A whole recurs once its surface is read as often as a chunk is promoted.
+        self.boundary_recurrence = int(TheXMLConfig.space("PartSpace", "chunkPromotionThreshold"))
         if self.boundary_types != "none":
             raise ValueError(
                 f"WholeSpace.boundaryTypes must be none; got {_bt!r}")
@@ -19873,8 +19873,6 @@ class WholeSpace(Space):
         slab, columns = self._predicate_slab(idx)
         begins_on, ends_on, atom_on, discard_on = (
             self._predicate_masks_host_cached())
-        if not bool(begins_on.any() or ends_on.any() or atom_on.any()):
-            atom_on = torch.ones_like(atom_on)
         fine = _predicate_unit_spans(slab, *(mask[columns] for mask in
             (begins_on, ends_on, atom_on, discard_on)))
         return [(int(a), int(z)) for a, z in fine[0].tolist() if z > a]
@@ -19891,8 +19889,7 @@ class WholeSpace(Space):
         table = table & (torch.arange(table.shape[0], device=table.device) != 0)[:, None]
         begins, ends, atoms = (w.detach().sigmoid() > .5 for w in
                                (self.begins_weight, self.ends_weight, self.atom_level))
-        cold = ~torch.cat((begins, ends, atoms)).any()
-        atomic = torch.where(cold, True, atoms[idx].logical_or((table & atoms[256:]).any(-1)[idx]))
+        atomic = atoms[idx].logical_or((table & atoms[256:]).any(-1)[idx])
         live = idx != 0
         if not idx.shape[1]:
             return span_table(live, live, padded=padded)
@@ -19912,14 +19909,12 @@ class WholeSpace(Space):
         return span_table(live & torch.cat((edge, cut), 1), live & torch.cat((cut, edge), 1), padded=padded)
 
     def _unit_tiling_from_predicates(self, idx):
-        """The unit tiling and the slab; the cold start (no column on) is
-        the atomic tiling, every byte a whole."""
+        """The unit tiling and the slab; with no column on, each run of
+        input between absences is one whole."""
         idx_host = idx.detach().to("cpu")
         slab, columns = self._predicate_slab(idx_host)
         begins_on, ends_on, atom_on, discard_on = (
             m.to("cpu") for m in self._predicate_masks())
-        if not bool(begins_on.any() or ends_on.any() or atom_on.any()):
-            atom_on = torch.ones_like(atom_on)
         spans = _predicate_unit_spans(slab, *(mask[columns] for mask in
             (begins_on, ends_on, atom_on, discard_on)))
         return spans.to(idx.device), (slab, columns)
@@ -19967,11 +19962,11 @@ class WholeSpace(Space):
                         rec["units"] += 1
 
     def _update_boundary_predicates(self):
-        """Score update of the boundary weights (contract 3): a candidate
-        move's tiling is credited by the recurrence of its wholes and
-        debited by its density (wholes per presentation, the
-        working-memory pressure); the weight moves toward on when its
-        score beats the current tiling's, clipped.  A move that changes
+        """Score update of the boundary weights (contract 3): a tiling's
+        score is the share of the bytes read that lie in wholes of two
+        bytes or more whose surface was read at least ``boundary_recurrence``
+        times in the window; a candidate move's weight moves toward on when
+        its score beats the current tiling's, clipped.  A move that changes
         nothing (its tiling equals the current one) earns nothing.  Runs at
         the boundary, outside autograd."""
         tab = self.__dict__.get("_boundary_evidence")
@@ -19985,17 +19980,13 @@ class WholeSpace(Space):
         if base_rec is None or base_rec["presentations"] < every:
             return
         self.__dict__.pop("_boundary_evidence", None)
-        dens_w = float(getattr(self, "boundary_density_weight", 0.05))
-        type_w = float(getattr(self, "boundary_type_weight", 0.25))
+        least = int(self.boundary_recurrence)
         def score(rec):
-            occ = sum(rec["surfaces"].values())
-            if occ <= 0 or rec["presentations"] <= 0:
+            read = sum(len(sk) * c for sk, c in rec["surfaces"].items())
+            if read <= 0:
                 return None
-            recurring = sum(c for c in rec["surfaces"].values() if c >= 2)
-            distinct = len(rec["surfaces"])
-            return (recurring / float(occ)
-                    - dens_w * rec["units"] / float(rec["presentations"])
-                    - type_w * distinct / float(occ))
+            return sum(len(sk) * c for sk, c in rec["surfaces"].items()
+                       if len(sk) >= 2 and c >= least) / float(read)
         base = tab.get(("current",))
         baseline = score(base) if base else None
         if baseline is None:
@@ -20166,7 +20157,7 @@ class WholeSpace(Space):
         """The learned boundary weights over the atomic wholes and the
         property rows (contract 3): ``begins_weight``, ``ends_weight`` and
         ``atom_level``, logits thresholded at 0.5 in the cut. Every weight
-        starts off, so at first each byte is a unit; the recurrence score
+        starts off, so at first a row of input is one unit; the recurrence score
         of ``_update_boundary_predicates`` turns them on."""
         self.begins_weight = None; self.ends_weight = None; self.atom_level = None
         self._predicate_rows = {

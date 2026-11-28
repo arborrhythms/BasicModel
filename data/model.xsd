@@ -1346,12 +1346,10 @@
            false keeps the undivided span (the pre-T3 unattested fallback). -->
       <xs:element name="divideWithinWhole" type="xs:boolean" minOccurs="0"/>
       <!-- The learned boundary predicates (fold-ladder plan, contract 3)
-           start with no boundary (none): at first each byte is a unit, and
-           the recurrence score at boundaryLearningRate turns boundaries on. -->
+           start with no boundary (none): at first a row of input is one unit,
+           and the recurrence score at boundaryLearningRate turns boundaries on. -->
       <xs:element name="boundaryLearningRate" type="nonNegativeFloat" minOccurs="0"/>
-      <xs:element name="boundaryDensityWeight" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="boundaryUpdateEvery" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="boundaryTypeWeight" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="boundaryTypes" minOccurs="0">
         <xs:simpleType>
           <xs:restriction base="xs:string">

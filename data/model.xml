@@ -759,9 +759,7 @@
     <divideWithinWhole>true</divideWithinWhole>
     <boundaryTypes>none</boundaryTypes>
     <boundaryLearningRate>1.0</boundaryLearningRate>
-    <boundaryDensityWeight>0.05</boundaryDensityWeight>
     <boundaryUpdateEvery>4</boundaryUpdateEvery>
-    <boundaryTypeWeight>0.25</boundaryTypeWeight>
     <!-- 0: the unit seed of the codebooks. -->
     <initScale>0</initScale>
     <attention>off</attention>

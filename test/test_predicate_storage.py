@@ -27,10 +27,7 @@ def fixture(tmp_path, mode):
     lookup[0] = False
     dense[..., 256:] = lookup[idx]
     masks = owner._predicate_masks()
-    effective = list(masks)
-    if not bool(effective[0].any() or effective[1].any() or effective[2].any()):
-        effective[2] = torch.ones_like(effective[2])
-    expected = _predicate_unit_spans(dense, *effective)
+    expected = _predicate_unit_spans(dense, *masks)
     return owner, idx, dense, masks, expected
 
 

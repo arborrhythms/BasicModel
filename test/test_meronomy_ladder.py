@@ -291,10 +291,10 @@ def test_tiling_ladder_nests_units_in_space_bounded_wholes(tmp_path):
     clause, coarse, fine = ws._staged_tiling_ladder
     assert [tuple(x) for x in clause[0].tolist() if x[1] > x[0]] == [(0, 5), (6, 9)]   # cut at the comma
     assert [tuple(x) for x in coarse[0].tolist() if x[1] > x[0]] == [(0, 2), (3, 6), (7, 9)]
-    # The cold start: every byte is a unit of the fine rung.
-    assert [tuple(x) for x in fine[0].tolist() if x[1] > x[0]] == [(i, i + 1) for i in range(9)]
-    assert ws._staged_unit_parent[0, :9].tolist() == [0, 0, -1, 1, 1, 1, -1, 2, 2]
-    assert ws._staged_unit_clause[0, :9].tolist() == [0, 0, 0, 0, 0, -1, 1, 1, 1]
+    # The cold start: the row is one unit of the fine rung, inside no coarser whole.
+    assert [tuple(x) for x in fine[0].tolist() if x[1] > x[0]] == [(0, 9)]
+    assert ws._staged_unit_parent[0, :1].tolist() == [-1]
+    assert ws._staged_unit_clause[0, :1].tolist() == [-1]
     assert torch.equal(ws._staged_unit_spans, fine)
     # A learned begins on the whitespace row cuts the fine rung there.
     A = ws._ATOMIC_COLUMNS
@@ -613,16 +613,17 @@ def test_recurring_same_whole_pair_is_proposed_and_admitted_as_a_phrase(tmp_path
 def test_boundary_predicates_start_off_and_read_bytes(ladder):
     """Nothing about the cut is given: every begins, ends and atom weight
     starts off, only the absence of input (byte 0) is discarded, and the
-    cold start reads every byte as a unit."""
+    cold start reads a row of input as one unit."""
     ws = ladder.wholeSpace
     assert ws.boundary_types == "none"
     assert all(torch.is_tensor(getattr(ws, n)) for n in ("begins_weight", "ends_weight", "atom_level"))
     begins_on, ends_on, atom_on, discard_on = ws._predicate_masks()
     assert not bool(begins_on.any() or ends_on.any() or atom_on.any())
     assert discard_on.nonzero().flatten().tolist() == [0]
-    assert ws.unit_spans_of_bytes(b"hi, 12") == [(i, i + 1) for i in range(6)]
+    assert ws.unit_spans_of_bytes(b"hi, 12") == [(0, 6)]
+    assert ws.unit_spans_of_bytes(b"hi\x00 12") == [(0, 2), (3, 6)]
     units, atoms, ids, mask, offsets = _stage(ladder, ["w0 ab1"])
-    assert units[0] == list("w0 ab1")
+    assert units[0] == ["w0 ab1"]
 
 
 # -- Phase 2, step 3: the cold start learns space as the basic boundary ---------
