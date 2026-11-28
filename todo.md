@@ -107,6 +107,16 @@ Standing rules:
         sentences in word order". The measure: one word said back (`attend`, then `output`)
         reliably; then as many `attend`s as words, each on the next word, before `output`.
         `hardwireReading` 0 (one look a sentence) is no target.
+        *Built so far* (plan §9.10 to §9.17): `attend` and `done` are operators of the compose
+        loop, one taken at each round; every operator has a saved running flag (`rulesAvailable`,
+        default `* -done`); the learned stop and `hardwireReading` are gone; where no generate
+        rule and no thought operator runs the answer is one output, the field at `done` reversed
+        once, its error reaching the look by gradient. *Left:* the lesson (the word alone is said
+        back with no look; among other words the model learns `done` first, plan §9.16; the
+        answer's place is to vary); the assessment raising the later operators; `name` as
+        `interpret.reverse` and several outputs in the generate grammar; the compose loop as
+        `torch.while_loop`. `attend` is in the compose grammar only; thought has no perceptual
+        attention (Alec, 2026-11-27).
      2. *Two kinds of input and two of output*, text and intensity, "and parameters on the model
         to specify which to enable" (plan §9.8). Today an intensity is an output only on the
         numeric stem (XOR), and the text model refuses one as an answer.
@@ -142,21 +152,24 @@ Standing rules:
      (plan §9.4). A link is an entry of a sparse Pi or Sigma, made implicitly in MTM's pools or
      explicitly by a stated type relation (plan §9.8). M0 is the tier of ideas and M1 of
      relations, in each memory.
-   - **Open for Alec.** The decay of the trace: "we should have a look at psych literature, and
-     also decide if we want a two-parameter gamma memory" (it uses `primingDecay`, 0.9, today).
-     Whether the same `attend` serves reading and thought's own attention (implied by 1; not
-     said). The slow map's two rates; the Sigma links between neighbouring intensity levels;
-     `OrderZero.read_word` still reads a signed match.
+   - **Open for Alec.** How the lesson's answer is scored when its place varies (plan §9.17,
+     Claude's reading: at the place of best match). A symbol for every concept, each Pi with a
+     principal concept and coverage of its neighbours (his thought of 2026-11-27, plan §9.17; not
+     decided). Verbs as the Not on the pair of now and one step back: to be tried on a toy. The
+     slow map's two rates; the Sigma links between neighbouring intensity levels;
+     `OrderZero.read_word` still reads a signed match. Closed: the trace's decay is exponential,
+     as built.
    - **Tests.** Failing and left so, each with Alec's written ok in `test/failures_ok.txt`:
      `test_32_a_known_word_is_not_read_inside_a_longer_known_word` (how a look uses a link below
      zero), `test_81_expectation_restores_the_omitted_native_word` and
      `test_the_answer_depends_on_the_spoken_request` (with the meta-concept). Failing with no ok
      yet: the meta-concept stages B and C. Marked `intermittent`: `test_partition_isolation`,
      `test_n7_the_corpus`, `test_84`, the MPS timing. `slow`: the compiled lesson step
-     (unmeasured) and the gate over several looks. Last run, 36 files through `make test` on the
-     merged tree: 392 passed, 12 skipped, 5 failed (those five). No complete `make test` has been
-     run since the first sweep of 2026-11-27 (7,807 tests), so there is no log and `make push`
-     will refuse: run `make test` first on the faster machine.
+     (unmeasured) and the gate over several looks. Last complete `make test`, 2026-11-27 on `77be043b5f`
+     (`output/tests/20261127-154424-d145ef`): 7,864 cases, 6 failed: those five and
+     `test_checkpoint_certifies_sampled_and_evaluation_reading` (sampled reading 112 of 122 in
+     the sweep; passes alone). The log was written from a separate checkout, and the commits
+     after it are not covered.
    - **Waiting on this item:** the XOR of intensities, the name formed by MTM, the order of two
      words through grammar training ([item 1.6
      plan](doc/plans/2026-11-18-item1-6-felt-math-world.md), §44).

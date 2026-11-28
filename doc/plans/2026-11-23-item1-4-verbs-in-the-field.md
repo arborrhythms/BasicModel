@@ -1308,6 +1308,134 @@ So Alec's first stage (the same word in and out) holds with no look, and
 the stage with other words fails on place, not on attention. Open, for
 Alec: where the answer's place comes from.
 
+### 9.17 Alec's answers on the rest of item 1.4, and a symbol for every concept (2026-11-27)
+
+*The answer's place* (the open point of §9.16):
+
+> I think the place of the output should vary, since it will force the
+> concept we are producing to be placeless; presumably that is what you
+> want.
+
+*1. How the output's error reaches the look:* "the output is output from a
+NN with percept input, so by gradient".
+
+*2. Which field the single output reverses:*
+
+> Output does not affect cognitive state, it is a function on cognitive
+> state to an output. Thinking alters that cognitive state, so that the
+> output is not merely a map of the state derived from the input, but a
+> function of that state as reacted to by thought.
+
+*3. Whether thought's own attention is the same `attend`:*
+
+> one attend, but I see the compose loop as building input, a thinking loop
+> that effects some transformation of cognitive structure, and then an
+> output process. So I think perceptual attention is not necessary in the
+> thinking grammar, and since it complicates the story, let's keep it in
+> compose as a dual to output() in generate.
+
+*4. What `name` is:* "interpret.reverse is fine."
+
+*5. The keys for text and intensity:*
+
+> four in data/model.xml, one for each kind on each side (text in,
+> intensity in, text out, intensity out), any combination allowed. Input
+> covers one .where space, so let's divide output the same way, read and
+> written by attend() and output()
+
+*6. The weight a new member edge starts at, and what teaches it:*
+
+> MTM should just manage a pool of implicit links on the real sigmas and
+> pi's, so they get exposure to live input automatically. Starting at zero
+> is fine. explicit can start at one, but it will be modified by the trust
+> of the channel; we do not want to immediately add it to sigma and pi.
+
+*7. What a verb's operation is:*
+
+> I gave "24 verb classes or so" because that's how many verb groups there
+> are in one account. Since we now have temporal differences in symbolic
+> space, would the Not operator on that pair produce the exact change that
+> we would want to create on a cluster of concepts, and could we wire that
+> in somehow?
+
+*8. The meta-concept, by degree and the entries:*
+
+> I think if we create the temporary link immediately in the sparse, we can
+> make the keep/reject soon after based on its usefulness (gradient?), as
+> for all other classes. When we then get evidence the other way, that the
+> set is a part of its subset, we have to make them both members of a new
+> set (sigma). So all we are doing is insertion logic; perhaps we can just
+> allow mutual containment of each concept by the other, and look for that
+> condition.
+
+*A symbol for every concept* (his further thought):
+
+> we previously had one symbol for every concept. That does not make a lot
+> of sense if the PI covers only its own concept since the element-wise
+> product becomes idempotent. However, perhaps there can be one Pi for
+> every Sigma, and yet the pi still has coverage over neighboring sigmas.
+> So every pi has a principle concept which remains connected with it, and
+> the hypercone can then be used to distribute similar concept vectors
+> within the same order.
+>
+> In the present context, this is useful because it makes it possible for
+> concepts to contain one another; concept b contains the symbol for a and
+> concept a contains the symbol for b.
+>
+> This would also give a principled reason for addition to existing PIs
+> (location in the hypersphere), wherein distribution could then be via
+> SOM defined by the PI edges. That would give us vertical (Across order)
+> and horizontal connections (within a conceptual space) that covered all
+> concepts, so it becomes a principled traversal on both.
+
+*The decay of the trace:* "The decay of the trace can be exponential."
+It is exponential as built (`primingDecay`); the question is closed.
+
+Decided by these:
+
+- The single output's error reaches the look by gradient, as built.
+- The output is a function of the cognitive state and changes none of it;
+  what it reverses is the state after thought has acted on it. With no
+  thought operator running that is the field at `done`, as built.
+- `attend` is in the compose grammar only, the dual of `output` in the
+  generate grammar. The thinking grammar has no perceptual attention.
+- `name` is `interpret.reverse`.
+- Four keys in `data/model.xml`: text in, intensity in, text out,
+  intensity out, in any combination. The output has one `.where` space,
+  divided as the input's is; `attend` reads the input's and `output`
+  writes the output's.
+- A link is made at once as a temporary entry of the real sparse Sigma or
+  Pi, in a pool MTM manages, at zero; it is kept or rejected soon after by
+  its use. A stated relation starts at one, weighed by the trust of its
+  channel, and is not added to the Sigma and Pi at once.
+- The meta-concept is insertion: each concept may contain the other, and
+  the condition looked for is that mutual containment; both then become
+  members of a new Sigma.
+- In the lesson the answer's place varies, so that what is produced has
+  no place.
+
+Claude's reading, not his words:
+
+- *The answer's place.* If the place of the answer varies and nothing
+  tells the model where, no output can match it at a fixed place. Read
+  as: the cost is taken at the place where the output best matches the
+  answer, so no place is rewarded. Asked of Alec the same day.
+- *Verbs (7).* With the concepts one step back as columns (§9.1), the
+  change between the two is two products: gained, what is now and was
+  not (now and Not before); lost, what was and is not now (before and
+  Not now). A verb class is a concept over the gained and the lost; to
+  perform the verb on a noun is to add the gained and remove the lost on
+  the noun's cluster. The Not is one order up, where §10 leaves it, on
+  the pair of columns that already exists. To be tried on a toy before
+  any text.
+- *A symbol for every concept.* The store already has a column for each
+  concept row one step back (§9.1), so a column for each concept now is
+  the same layout once more, and "concept b contains the symbol for a" is
+  an entry of b's row on a's column. With it the meta-concept's condition
+  is two entries, a on b and b on a. It replaces step 3's question of
+  where a member list lives: there is none, only the entries. Not
+  decided; raised by Alec as a thought.
+
 **Second pass (superseded by §9.15).** The single output of §9.12:
 while no generate rule and no thought operator runs, the answer is the
 sentence's field reversed once to its bytes, its cost reaching the look's
