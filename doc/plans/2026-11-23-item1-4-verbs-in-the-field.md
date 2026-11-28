@@ -2430,7 +2430,8 @@ or from reconstruction, Alec: "Yes, from the answer". Built so
 
 Text for the implementer, the pass that follows (Claude):
 
-1. *The Sigma's way back is full too.* With the setting on, the way back of `SparseSigmaLDU`
+1. *The Sigma's way back is full too.* Alec: "'should be made full both ways.', also under the
+   model parameter." With the setting on, the way back of `SparseSigmaLDU`
    reads the full entries as its way up does, so a request and a reconstruction go down by the
    same matrix. `rows_asked` then needs no separate transpose of its own.
 2. *The second lanes that remain.* The what columns of `PerceptBank.table` and the duplicate
