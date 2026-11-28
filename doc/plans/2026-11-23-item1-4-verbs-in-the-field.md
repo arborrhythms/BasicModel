@@ -2358,6 +2358,72 @@ first-Pi row is written over wires). How a conjunction of two concepts is writte
 **Open, for Alec.** A word's bracket stays a map
 handed over by the lexer. What makes a where-percept placeless is left to teaching.
 
+### 9.17.5.11 Full matrices at the basic level, and the three things held back (2026-11-28)
+
+Alec, on a first-Pi row: "Not 'two', just some number. Pi's weight parts and wholes in the
+mereological space of the item it is intended to identify. And those mereological spaces are
+modal, so the pi's are modal also. Sigmas happen on top of the pi output." And: "To make things
+easier, I wonder if we can temporarily have full matrices at the basic level for both pi's and
+sigma's, so we don't have to worry about getting the sparsity right [during] the implementation."
+And, on going ahead: "hopefully we can implement the other things in the list like heterogenous
+attention, which will probably be blockers for this refactor."
+
+The rest of this section is text for the implementer (Claude). It continues the uncommitted
+build of §9.17.5.10 in the same checkout.
+
+**Part 1. Full matrices at the basic level, behind one setting.** A new setting in
+`data/model.xml` (suggested name `basicFullMatrices`, default off; on in the small
+configurations whose `basicPerceptCapacity` is 256). When it is on:
+
+- The first Pi of each modality holds every entry: percept rows by that modality's wires (the
+  what columns for a what row, the where wires for a place row, the when wires likewise). A row
+  still reads one modality; that is the only place a modality is known.
+- The order-zero Sigma holds every entry: concept rows by basic percepts.
+- An entry begins where it changes nothing (a Pi weight that contributes a factor of one, a
+  Sigma entry of zero), so an untaught model answers as it does with the entry absent. The
+  gradient alone moves them. Nothing is written by rule.
+- MTM still reserves a percept's row and a concept's row. It no longer chooses their entries:
+  with the setting on, `FamiliarTier.promote_candidates` writes no conjunction row and tests
+  no modality or member count (`one_modality`, `len(p) == 1`), and `link_holders` /
+  `bring_concept` begin nothing that the full matrix already holds.
+- If the setting is on and the Sigma would exceed 2^24 entries, raise at construction with the
+  two sizes. With the setting off the code is as it stands.
+
+Tests that check a written structure (the XOR table's exact error, a conjunction's row at
+weight 1, a holder's entry at -1) become tests of what is learned under the setting. Report each
+one changed and how many steps it needs. No test is skipped, expected to fail, or given a seed.
+
+**Part 2. No against value at a percept's reading.** Agreed 2026-11-28: "negation can still
+enter in but only at the symbolic level; animals remain grounded in whatIs". Remove the against
+value written by `read_word` (the "Absence is negative evidence" passage in `Spaces.py`),
+`thing_events` and `read_points` (`ScalarPercepts.holds`) in `BasicPercepts.py`, and then the
+second lanes that are left empty: `PerceptBank.codes`, the what columns of `table`,
+`SparsePiLayer3.value`, the duplicate lane of `PerceptBank.activity`, and comments that speak
+of them. Evidence against a concept is an order-zero Sigma entry learned below zero, and the
+negative lane of a symbol.
+
+**Part 3. The heterogeneous read drives attention.** A symbol has a positive and a negative
+lane; read over the whole field by the greatest per lane (`ConceptEvidence.union`), a symbol lit
+on both lanes is *both*. Alec: "a broad attention will display heterogeneity, and a tight
+attention will scope a single concept and eliminate both. This is the driving mechanism for
+attention."
+
+- After the opening and after each look, each symbol's both (the lesser of its two lanes) is
+  read from the symbols as they stand.
+- That value is one more term of the request over symbols in `Salience.salience`, added to the
+  terms already there. It goes down by the symbols' Pi as the rest of the request does and
+  makes the map. Nothing else is added: no threshold, no forced look, no chosen symbol.
+- Whether a look is taken, and where, is still the model's output. Report, on the test 8 scene
+  and on a scene made to hold one concept for and against, the both of each symbol before and
+  after one look so directed.
+
+**Part 4. Tests and report.** The eight tests of §9.17.5.10 still pass. Add: an untaught model
+answers alike with the setting on and off; a concept's what and where, taught together, each
+come to hold an entry in its Sigma with the setting on, with no rule writing either; the XOR
+lesson is learned with the setting on; no reading returns an against value for a percept; a
+symbol shown for in one place and against in another is both under the whole field and not both
+under a map on one of them. Then run the ten tests that failed after §9.17.5.10 and report each.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
