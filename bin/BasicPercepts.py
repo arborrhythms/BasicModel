@@ -1036,9 +1036,18 @@ class BasicPercepts(nn.Module):
         """Whether the rows ``members`` are all places' or all whats'."""
         return len({int(m) in self.place_rows for m in members}) <= 1
 
+    def by_members(self, row):
+        """Whether ``row`` is read through its members by the sparse first
+        Pi: a conjunction, save one of whats under ``basicFullMatrices``,
+        which holds its own weights on the what columns."""
+        members = self.conjunctions.get(int(row))
+        return members is not None and not (self.full and members[0] not in self.place_rows)
+
     def reserve_conjunction(self, members):
         """A row of the first Pi whose members are basic percepts of one
-        modality: what joins a what to a where is a concept's Sigma."""
+        modality: what joins a what to a where is a concept's Sigma. Under
+        ``basicFullMatrices`` a conjunction of whats is a row of weights on
+        the what columns, begun at its members' (:meth:`reserve`)."""
         members = tuple(sorted(dict.fromkeys(map(int, members))))
         if len(members) < 2 or any(not 0 <= m < len(self.index) for m in members):
             raise ValueError('a conjunction joins two or more basic percepts')
@@ -1082,6 +1091,14 @@ class BasicPercepts(nn.Module):
             if self.full and members is None:
                 # The row's weights on the what columns begin at its code.
                 self.entries.begin('what_entries', row, self.code(row).detach().clamp(0., 1.))
+            elif members is not None and not self.by_members(row):
+                # A conjunction of whats begins at its members' weights: the
+                # greatest of their parts and the least of their wholes, so
+                # that its read is the least of theirs (:func:`held_at`).
+                held = self.what_weights(list(members)).detach()
+                iw = self.identity_width
+                self.entries.begin('what_entries', row,
+                                   torch.cat((held[:, :iw].amax(0), held[:, iw:].amin(0))))
             self.revision += 1
         if word is not None and self.words.get(int(word)) != row:
             self.words[int(word)] = row
@@ -1212,7 +1229,8 @@ class BasicPercepts(nn.Module):
         occurrence alone, and any other row at a pixel's (:meth:`thing_events`)."""
         part, whole = held_at(bank, bank.table)
         rows = [int(row) for row in bank.rows]
-        value = [n for n, row in enumerate(rows) if self.is_value(row)]
+        # A conjunction is read by its weights or through its members.
+        value = [n for n, row in enumerate(rows) if self.is_value(row) and row not in self.conjunctions]
         if value:
             level = self.levels_of(bank).to(part)
             parts, wholes = zip(*(self.occurrences[rows[n]] for n in value))
@@ -1309,10 +1327,11 @@ class BasicPercepts(nn.Module):
     def what_weights(self, rows):
         """Each row's weights on the what columns ``[R, width]``
         (``basicFullMatrices``), read within 0 to 1: a what's row its
-        entries, begun at its code (:meth:`reserve`); a place's no part and
-        every whole, so that its read on the what is one everywhere, and no
-        gradient. A conjunction's are never begun: it is read through its
-        members."""
+        entries, begun at its code (:meth:`reserve`); a conjunction of
+        whats, its entries, begun at its members' weights; a place's no part
+        and every whole, so that its read on the what is one everywhere, and
+        no gradient. A conjunction of places holds none: it is read through
+        its members (:meth:`by_members`)."""
         index = torch.as_tensor(rows if torch.is_tensor(rows) else list(rows),
                                 dtype=torch.long, device=self.where_entries.device)
         held = held_entries(self.entries.what_entries.index_select(0, index)).clamp_max(1.)
@@ -1742,7 +1761,8 @@ class BasicPercepts(nn.Module):
         """The keys of a basic percept's members in the percept tower: its
         run of parts and each of its wholes. A value percept has none."""
         if int(row) in self.conjunctions:
-            return [('bp', member) for member in self.conjunctions[int(row)]]
+            # A conjunction that holds its own weights has no sparse entry.
+            return [('bp', member) for member in self.conjunctions[int(row)]] if self.by_members(row) else []
         if int(row) in self.place_rows:
             return []
         parts, wholes = self.occurrences[int(row)]
@@ -2067,8 +2087,10 @@ class BasicPercepts(nn.Module):
         the row's wholes hold the percept (:func:`held_at`), and nothing
         against (item 1.4, §10.2: evidence at order zero is for); on the
         where and the when, :meth:`place_factor`.
-        A conjunction is the first Pi over its members' rows. A reading's
-        value is the greatest over the attended percepts it holds."""
+        A conjunction is the first Pi over its members' rows, save one that
+        holds its own weights (:meth:`by_members`), read as any what's row.
+        A reading's value is the greatest over the attended percepts it
+        holds."""
         from PerceptField import PerceptField
         basis = bank.read_basis if look is None else None
         if look is None:
@@ -2120,7 +2142,7 @@ class BasicPercepts(nn.Module):
             # Members come before the conjunctions over them.
             members = [('bp', r) for r in rows]
             for n, row in enumerate(rows):
-                if row in self.conjunctions:
+                if self.by_members(row):
                     lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
             events = torch.stack(lanes)
             values = by_reading(events)
@@ -2369,7 +2391,7 @@ class BasicPercepts(nn.Module):
         lanes = list(lanes)
         members = [('bp', r) for r in rows]
         for n, row in enumerate(rows):
-            if row in self.conjunctions:
+            if self.by_members(row):
                 lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
         return torch.stack(lanes)
 

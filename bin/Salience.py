@@ -255,8 +255,8 @@ def rows_read(basic, bank):
     occurrences]``, for alone: a what's row, the percept it keeps matched
     against the occurrence's ``.what`` by shared size (``held_at``); a
     place's row, its share on the where wires (``where_share``, the first
-    Pi's way back to them). A conjunction is read through its members' rows
-    and reads nothing here."""
+    Pi's way back to them). A conjunction read through its members' rows
+    (``BasicPercepts.by_members``) reads nothing here."""
     from BasicPercepts import held_at
     if not bank.rows:
         return bank.table.new_zeros(0, *bank.token.shape)
@@ -265,9 +265,8 @@ def rows_read(basic, bank):
         at = basic.place_factor(bank.table, bank.rows)
     else:
         part, whole, _, at = bank.read_basis
-    conjunctions = getattr(basic, 'conjunctions', {})
     places = getattr(basic, 'place_rows', ())
-    keep = torch.tensor([row not in conjunctions for row in bank.rows], device=at.device)
+    keep = torch.tensor([not basic.by_members(row) for row in bank.rows], device=at.device)
     read = part * whole * at
     place = [n for n, row in enumerate(bank.rows) if row in places]
     if place:
