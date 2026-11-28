@@ -2768,6 +2768,71 @@ them the words, with no class of letter given. Substitution finds the classes, a
 are not the rule's. A "letter" is then what is left between boundaries, or a union of learned
 properties, as he said of attention: "the property that specifies 'letters' as ORd runs".
 
+### 9.17.5.12 The cut learned by recurrence, from nothing given (2026-11-28)
+
+Alec: "Please do write the pass that learns the cut by recurrence. The less A Priori the
+better."
+
+On my saying need cannot drive the first step: "this is not true, we need to return parts and
+properties enough to fill the basic open attention step at the very least. IOW, a mandate to
+return some number of features per look will end up dividing the perceptual space at the basic
+level."
+
+On parts built from attended wholes, against a form being its two parts one shorter: "yes, this
+hurts a bit, I like the algorithm that has a nice deterministic L/R part composition. But It
+was mostly done for efficiency, so if building up parts in terms of attended wholes is better,
+we have opacity on both sides of the basic level, which is more humanistic."
+
+So three things are decided: the cut is learned by recurrence with nothing given; what first
+divides the perceptual space is the look's own quota of rows to return; and a recurrent unit
+may be held directly over its bytes, its inner runs made by need. This section is the text for
+the first (Claude). The second and third get their own text after it.
+
+**Part 1. Nothing about the cut is given.** In `data/model.xml`: `boundaryTypes` is `none`
+(every begins, ends and atom weight starts off, so at first each byte is a unit), and
+`boundaryLearningRate` is above zero. Its value, a power of two, and `boundaryUpdateEvery`
+are the smallest at which `test_cold_start_learns_space_as_the_basic_boundary` passes without
+its own overrides; report what was tried. The `canonical` start and the setting's other values
+are removed.
+
+**Part 2. No rule overrides the learned cut.** Removed from the analysis path:
+`Meronomy.pin_word_table` and `pin_word_spans` (a run of letters is no longer one unit by
+rule); the discarding of whitespace by a list of bytes in `_predicate_masks` and
+`_device_unit_tiling`, and `whitespaceUnits` with it; `digitWholes`; the `word` row fixed to
+the letters (`define_word`); `_analysis_type_lut`'s "everything else is a letter" and the
+fixed `_LUT_ANALYSIS_TYPE`. Byte 0 is still no unit: it is the absence of input, not a
+character. A byte that is a boundary is a unit of its own.
+
+**Part 3. Every unit is a reading.** `WordSurfaces.trimmed_spans`, `reading_forms`,
+`grammar_leaves` and `is_lexical_form` no longer strip whitespace or drop a unit made of it;
+`ModelAttention.stage_input` makes a bracket for every unit, so an occurrence at a space has
+its reading. `test_a_place_concept_asked_lights_its_own_readings_band` is not edited. Going
+out, `OutputOccurrences` writes no space by rule: a space is said because it was read.
+
+**Part 4. The score is recurrence.** The learner's score stays as it is (the share of unit
+occurrences whose surface recurs, less the cost of density and of distinct wholes). Report, on
+`doc/Philosophy.md` read as a corpus, the boundary columns that are on after one pass and the
+share of units that are runs of letters, beside the toy's: space, newline, then punctuation; no
+letter; 94.2%.
+
+**Not in this pass.** The nine property rows begun by rule and their names
+(`_CANONICAL_PROPERTY_ROWS`, `well_known_atoms`); `FormLinks` counting every run inside a unit;
+the regular expression in `util.parse` and the corpus tools. Where a part above needs one of
+them changed to work, report it and stop that part.
+
+**Order and report.** Parts 1 and 2 first, with the tests whose subject is the cut
+(`test_meronomy.py`, `test_meronomy_ladder.py`, `test_type_run_spans.py`,
+`test_within_whole_division.py`, `test_predicate_storage.py`, `test_stem_word_intervals.py`,
+`test_where_run_structure.py`). A test that asserts a rule now removed (a letter run pinned,
+whitespace discarded, the fixed table) is changed to assert what is learned, or removed with
+the rule, and listed. Then Part 3, which enlarges the reading axis for every sentence: run
+`test_item14_unmuxed_read.py`, `test_item14_single_output.py`, `test_item17_places.py`,
+`test_item17_looks.py`, `test_grammar_separator.py`, `test_word_admission.py`,
+`test_reading_pretraining.py`, and report every failure with its cause; do not repair beyond
+the reading path. A model that has not yet learned the cut reads bytes: say which tests assume
+words from the first sentence and what each would need (a taught checkpoint, or teaching
+first).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
