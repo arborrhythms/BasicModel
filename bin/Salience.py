@@ -1,30 +1,40 @@
-"""The salience map: a request over concepts carried down onto every
+"""The salience map: a request over symbols carried down onto every
 occurrence of a sentence's percept bank by the ways back of the layers of
 the way up (rule 79, §19.121).
 
-The way up is the first Pi (a basic percept's row read from the ``.what``,
-``.where`` and ``.when`` of each attended percept of a look's table), the
+The way up is the first Pi (a basic percept's row read from the ``.what`` of
+an occurrence, or, a place's row, from its ``.where`` and ``.when``), the
 Not and the Sigma of order zero, and above it the symbols' Pi and the kinds'
 Sigma (:func:`ConceptSpread.structure`). The way down:
 
-* above order zero the kinds' Sigma has no way back yet, so a request there
-  reaches the order-zero concepts by the transposes of the structure above
-  them (:func:`_down`): a Sigma passed by its weights, a Not entry passing
-  the share to the other lane, a symbol by its weights (by the derivative of
-  its product where the open run's values are given);
-* the order-zero Sigma is passed by its way back (:meth:`Layers.SparseLDULayer.back`),
-  each lane of the concepts' request on its own: what each row of the first
-  Pi is asked, a lane's result below nothing asking the row's other lane;
-* the first Pi's way back is the percept a row keeps: a row's salience at an
-  occurrence is what it is asked times its own read of that occurrence,
-  taken back through the reading (the greatest of its occurrences) and the
-  Not (for less against)
-  (:func:`BasicPercepts.held_at` on the ``.what``,
-  :meth:`BasicPercepts.BasicPercepts.place_factor` on the ``.where`` and the
-  ``.when``), on each lane, over every occurrence of the sentence's field.
+* the request is over symbols (symbol ``r`` is concept row ``r``'s) and goes
+  down by the symbols' Pi on the entries it has (:func:`_through_symbols`):
+  a member's share of a symbol's ask is the ask times the member's weight
+  times the product of the other members' values, each raised to its
+  weight, at the field given;
+* above order zero a concept's ask reaches the order-zero concepts by the
+  transposes of the structure above them (:func:`_down`): a Sigma passed by
+  its weights, a Not entry passing the share to the other lane, a symbol by
+  its weight times the product of its other members' values;
+* the order-zero Sigma is passed by its way back
+  (:meth:`Layers.SparseLDULayer.back`), and its full entries, where it has
+  them, by their transpose, each lane of the concepts' request on its own:
+  what each row of the first Pi is asked, a lane's result below nothing
+  asking the row's other lane;
+* the first Pi's way back: a row's salience at an occurrence is what it is
+  asked for times its read of that occurrence, taken back through the
+  reading (the greatest of its occurrences): a what's row reads the
+  ``.what`` (:func:`BasicPercepts.held_at`), a place's row its share on the
+  where wires (:meth:`BasicPercepts.BasicPercepts.where_share`).
 
-What lands on an occurrence is the sum over the rows, never below zero.
-Nothing here is a parameter of its own, and nothing is read on the host.
+What lands on an occurrence is the sum over the rows, never below zero:
+nothing is multiplied across modalities. Nothing here is a parameter of its
+own, and nothing is read on the host.
+
+The request carries one more term, read from the field as it stands: each
+symbol's both, the lesser of its two lanes over the whole field
+(:func:`both_of`), asked for. A broad map lights a symbol on both lanes; a
+map narrowed to one thing lights one.
 """
 from dataclasses import dataclass, replace
 
@@ -33,28 +43,54 @@ import torch
 
 @dataclass(frozen=True)
 class SalienceMap:
-    events: torch.Tensor      # [B, occurrences, 2] each occurrence's salience, on its two lanes
+    events: torch.Tensor      # [B, occurrences] each occurrence's salience
     rows: torch.Tensor        # [R, B, 2] what each basic percept's row is asked
 
 
-def _down(graph, request, values, readings, depth=8, nodes=None):
+def _product_of_others(parent, value, held, width):
+    """For each edge, the product of ``value`` ``[E, ...]`` over the other
+    held edges of its ``parent`` ``[E]`` (``held`` ``[E]``), one where it has
+    none; a parent has at most ``width`` edges. Each edge's siblings are
+    found in the edges sorted by parent, and their values multiplied."""
+    E = len(parent)
+    if not E:
+        return torch.ones_like(value)
+    big = torch.iinfo(parent.dtype).max
+    key = torch.where(held, parent, big)
+    order = key.argsort(stable=True)
+    ordered = key.index_select(0, order)
+    start = torch.searchsorted(ordered, ordered)
+    end = torch.searchsorted(ordered, ordered, right=True)
+    at = start[:, None] + torch.arange(width, device=parent.device)[None]               # [E, width]
+    sibling = (at < end[:, None]) & (at != torch.arange(E, device=parent.device)[:, None])
+    sibling = sibling & (ordered < big)[:, None]
+    sorted_value = value.index_select(0, order)
+    gathered = sorted_value.index_select(0, at.clamp_max(E - 1).flatten()).reshape(E, width, *value.shape[1:])
+    mask = sibling.reshape(E, width, *([1] * (value.ndim - 1)))
+    product = torch.where(mask, gathered, 1.).prod(1)
+    return torch.ones_like(value).index_copy(0, order, product)
+
+
+def _down(graph, request, values, depth=8, nodes=None):
     """The gradient of the asked concepts at every node of the structure
     above the basic percepts' members, ``[N, B, readings, 2]``. ``request``
-    ``[V, B, 2]``; ``values`` ``[N, B, readings, 2]`` the open run's values
-    (read at the symbols, whose Pi is passed by its derivative). ``depth``
-    steps down, enough for the structure's orders; there is no test on the
-    host for an earlier end. ``nodes`` (sorted) are the structure's nodes
-    that the node axis holds, all of them where not given; a node on no
-    edge passes nothing down."""
-    B = request.shape[1]
+    ``[V, B, readings, 2]``; ``values`` ``[N, B, readings, 2]`` the field's
+    values at the nodes, read at a symbol's members (a symbol passes each
+    member its weight times the product of its other members' values).
+    ``depth`` steps down, enough for the structure's orders; there is no
+    test on the host for an earlier end. ``nodes`` (sorted) are the
+    structure's nodes that the node axis holds, all of them where not given;
+    a node on no edge passes nothing down."""
+    from Symbols import SymbolTable
+    B, readings = request.shape[1], request.shape[2]
     keep = graph.child < graph.part_start
     parent, child = torch.where(keep, graph.parent, 0), torch.where(keep, graph.child, 0)
     weight = torch.where(keep, graph.weight, 0.).detach().to(request)
     negated = graph.negated & keep
-    symbol = ((parent >= graph.concepts) & (parent < graph.percept_start))[:, None, None, None]
+    symbol = (parent >= graph.concepts) & (parent < graph.percept_start) & keep
     # Never below zero; at exactly zero the derivative passes, so that a
     # request that starts at nothing can be taught (as signed_lanes).
-    asked = torch.where(request >= 0, request, 0.)[:, :, None, :].expand(-1, -1, readings, -1)
+    asked = torch.where(request >= 0, request, 0.)
     if nodes is None:
         N = graph.size
         grad = request.new_zeros(N, B, readings, 2)
@@ -64,13 +100,13 @@ def _down(graph, request, values, readings, depth=8, nodes=None):
         concept = (nodes < graph.concepts)[:, None, None, None]
         grad = torch.where(concept, asked.index_select(0, nodes.clamp_max(graph.concepts - 1)), 0.)
         parent, child = torch.searchsorted(nodes, parent), torch.searchsorted(nodes, child)
-    tiny = torch.finfo(request.dtype).tiny
     # Each edge's factor is the same at every step: its weight and, at a Pi,
-    # d child = d row * row / child at the open run's values. It reads no
-    # request, so it is made once.
+    # the product of the other members' values. It reads no request, so it
+    # is made once.
     with torch.no_grad():
-        ratio = values.index_select(0, parent) / values.index_select(0, child).clamp_min(tiny)
-        factor = torch.where(symbol, ratio, 1.) * weight[:, None, None, None]
+        others = _product_of_others(parent, values.index_select(0, child), symbol,
+                                    SymbolTable.ENTRIES_PER_ROW)
+        factor = torch.where(symbol[:, None, None, None], others, 1.) * weight[:, None, None, None]
     return _Walk.apply(grad, factor, parent, child, negated, depth)
 
 
@@ -110,6 +146,44 @@ class _Walk(torch.autograd.Function):
         return h, None, None, None, None, None
 
 
+def _through_symbols(owner, request, values):
+    """Each concept's ask from the request over symbols ``request`` ``[V, B,
+    2]`` (symbol ``r`` is row ``r``'s), ``[V, B, readings, 2]``, by the
+    symbols' Pi on the entries it has: entry ``e`` of symbol ``s`` on
+    member ``m`` passes ``request[s] * w_e * prod_{e' != e} x[m']^w_e'``,
+    ``x`` the field's ``values`` ``[V, B, readings, 2]`` (one where not
+    given). A request with no symbol table, or a table with no entry, is
+    each concept's own."""
+    from Symbols import SymbolTable
+    V, B = request.shape[:2]
+    readings = 1 if values is None else values.shape[2]
+    asked = torch.where(request >= 0, request, 0.)
+    own = asked[:, :, None].expand(-1, -1, readings, -1)
+    alloc = getattr(owner, '_concept_allocator', None)
+    if alloc is None:
+        return own
+    table = alloc.symbol_table()
+    pi = table.pi
+    n = pi.nnz
+    if not n:
+        return own
+    device = request.device
+    rows, inputs = pi.entry_row[:n].to(device), pi.entry_input[:n].to(device)
+    held = (rows >= 0) & (rows < V) & (inputs >= 0) & (inputs < V)
+    rows, inputs = torch.where(held, rows, 0), torch.where(held, inputs, 0)
+    weight = table.weights()[:n].detach().to(device=device, dtype=request.dtype)
+    weight = torch.where(held, weight, 0.)
+    w = weight[:, None, None, None]
+    if values is None:
+        powered = request.new_ones(n, B, readings, 2)
+    else:
+        x = values.detach().to(request).index_select(0, inputs).clamp_min(0.)
+        powered = torch.where(w == 0, 1., x.pow(w))
+    others = _product_of_others(rows, powered, held, SymbolTable.ENTRIES_PER_ROW)
+    share = asked.index_select(0, rows)[:, :, None] * w * others
+    return request.new_zeros(V, B, readings, 2).index_add(0, inputs, share)
+
+
 def concepts_asked(owner, request, field=None):
     from CandidateGrowth import read_streams
     return read_streams(owner, lambda: _concepts_asked(owner, request, field), axis=1)
@@ -117,40 +191,38 @@ def concepts_asked(owner, request, field=None):
 
 def _concepts_asked(owner, request, field=None):
     """Each concept's request with what reaches it from above order zero,
-    ``[V, B, 2]``: :func:`_down` on the structure without the order-zero
-    Sigma's and the first Pi's edges. ``field`` ``[V, B, readings, 2]``, the
-    open run's values, passes a symbol by the derivative of its product
-    there, read at the reading where it is greatest; where it is not given a
-    symbol is passed by its weights."""
+    ``[V, B, 2]``: the request over symbols taken down their Pi
+    (:func:`_through_symbols`), then :func:`_down` on the structure without
+    the order-zero Sigma's and the first Pi's edges. ``field`` ``[V, B,
+    readings, 2]``, the field's values, gives a Pi's members their values,
+    each concept's ask read at the reading where it is greatest; where it
+    is not given a Pi passes each member its weight."""
     import ConceptSpread
     device = request.device
+    V = owner.nVectors
+    values = None
+    if field is not None:
+        width = min(len(field), V)
+        values = request.new_zeros(V, request.shape[1], field.shape[2], 2)
+        values[:width] = field[:width].detach().to(values)
+    asked = _through_symbols(owner, request[:V], values)
     graph = ConceptSpread.structure(owner, device)
     above = (graph.child < graph.percept_start) & (graph.parent < graph.percept_start)
     graph = replace(graph, parent=torch.where(above, graph.parent, 0),
                     child=torch.where(above, graph.child, 0),
                     weight=torch.where(above, graph.weight, 0.), negated=graph.negated & above)
-    V = owner.nVectors
     if not len(graph.parent):
-        return torch.where(request >= 0, request, 0.)[:V]
+        return asked.amax(2)
     # Every concept already had a seat in the compact graph. Symbols have
     # construction-time seats too; use those addresses directly, without a
     # value-dependent unique() result or a remapping after each look.
     nodes = torch.arange(graph.percept_start, device=device)
-    readings = 1 if field is None else field.shape[2]
-    values = request.new_ones(len(nodes), request.shape[1], readings, 2)
-    if field is not None:
-        width = min(len(field), graph.concepts)
-        values = torch.where((nodes < width)[:, None, None, None],
-                             field.detach().to(values).index_select(0, nodes.clamp_max(width - 1)), values)
-        held = (graph.parent >= graph.concepts) & (graph.parent < graph.percept_start)
-        parent = torch.where(held, graph.parent, 0)
-        child = torch.where(held, graph.child, 0)
-        logs = torch.log(values.index_select(0, child).clamp_min(1e-30))
-        product = torch.exp(torch.zeros_like(values).index_add(
-            0, parent, torch.where(held[:, None, None, None], logs, 0.)))
-        is_symbol = (nodes >= graph.concepts) & (nodes < graph.percept_start)
-        values = torch.where(is_symbol[:, None, None, None], product, values)
-    grad = _down(graph, request.to(values), values, readings, 2 * (len(owner._order_caps()) + 1), nodes=nodes)
+    node_values = asked.new_ones(len(nodes), *asked.shape[1:])
+    if values is not None:
+        width = min(V, graph.concepts)
+        node_values = torch.where((nodes < width)[:, None, None, None],
+                                  values.index_select(0, nodes.clamp_max(width - 1)), node_values)
+    grad = _down(graph, asked, node_values, 2 * (len(owner._order_caps()) + 1), nodes=nodes)
     return grad[:V].amax(2)
 
 
@@ -158,96 +230,100 @@ def rows_asked(sigma, rows, concepts):
     """What each of ``rows`` (basic percepts) is asked, ``[R, B, 2]``, by the
     order-zero Sigma's way back of each lane of the concepts' request
     ``concepts`` ``[V, B, 2]``: a lane's result below nothing asks the row's
-    other lane (the Not's). A row no concept reads is asked nothing."""
+    other lane (the Not's). A row no concept reads is asked nothing. The
+    Sigma's full entries (``basicFullMatrices``) pass the request to every
+    row by their transpose."""
     S = sigma.slot_diagonal.numel() if torch.compiler.is_compiling() else sigma.slots
     R, B = len(rows), concepts.shape[1]
-    if not S or not R:
+    full = getattr(sigma, 'full', None)
+    if (not S and full is None) or not R:
         return concepts.new_zeros(R, B, 2)
     n = min(len(concepts), sigma.nOutput)
-    at = sigma.output_slot[:n].to(concepts.device)
-    x = concepts.new_zeros(S + 1, B, 2).index_add(0, torch.where(at >= 0, at, S), concepts[:n])
-    back = sigma.back(x[:S])
-    back = torch.cat((back, back.new_zeros(1, B, 2)))
     rows = torch.as_tensor(rows, dtype=torch.long, device=concepts.device)
-    slot = sigma.input_slot.to(concepts.device).index_select(0, rows.clamp_max(sigma.nInput - 1))
-    asked = back.index_select(0, torch.where((rows < sigma.nInput) & (slot >= 0), slot, S))
+    asked = concepts.new_zeros(R, B, 2)
+    if S:
+        at = sigma.output_slot[:n].to(concepts.device)
+        x = concepts.new_zeros(S + 1, B, 2).index_add(0, torch.where(at >= 0, at, S), concepts[:n])
+        back = sigma.back(x[:S])
+        back = torch.cat((back, back.new_zeros(1, B, 2)))
+        slot = sigma.input_slot.to(concepts.device).index_select(0, rows.clamp_max(sigma.nInput - 1))
+        asked = back.index_select(0, torch.where((rows < sigma.nInput) & (slot >= 0), slot, S))
+    if full is not None:
+        weight = full.detach()[:n].index_select(1, rows.clamp_max(sigma.nInput - 1)).to(concepts)
+        weight = weight * (rows < sigma.nInput).to(concepts)
+        asked = asked + torch.einsum('vr,vbl->rbl', weight, concepts[:n])
     from Layers import signed_lanes
     f, a = signed_lanes(asked[..., 0]), signed_lanes(asked[..., 1])
     return torch.stack((f[..., 0] + a[..., 1], f[..., 1] + a[..., 0]), -1)
 
 
 def rows_read(basic, bank):
-    """Each row's read of every occurrence of the bank, on its two lanes,
-    ``[R, B, occurrences, 2]``: the percept the row keeps matched against
-    the occurrence by shared size (the first Pi's own read: ``held_at`` on
-    the ``.what``, ``place_factor`` on the ``.where`` and the ``.when``). A
-    conjunction is read through its members' rows and reads nothing here."""
+    """Each row's read of every occurrence of the bank, ``[R, B,
+    occurrences]``, for alone: a what's row, the percept it keeps matched
+    against the occurrence's ``.what`` by shared size (``held_at``); a
+    place's row, its share on the where wires (``where_share``, the first
+    Pi's way back to them). A conjunction is read through its members' rows
+    and reads nothing here."""
     from BasicPercepts import held_at
     if not bank.rows:
-        return bank.table.new_zeros(0, *bank.token.shape, 2)
+        return bank.table.new_zeros(0, *bank.token.shape)
     if bank.read_basis is None:
         part, whole = held_at(bank, bank.table)
         at = basic.place_factor(bank.table, bank.rows)
     else:
         part, whole, _, at = bank.read_basis
-    # As the way up reads it (:meth:`BasicPercepts.BasicPercepts.read_bank`):
-    # for alone, nothing against (item 1.4, §10.2).
     conjunctions = getattr(basic, 'conjunctions', {})
+    places = getattr(basic, 'place_rows', ())
     keep = torch.tensor([row not in conjunctions for row in bank.rows], device=at.device)
-    keep = keep[:, None, None].to(at)
-    return torch.stack((part * whole * at * keep, torch.zeros_like(at)), -1)
+    read = part * whole * at
+    place = [n for n, row in enumerate(bank.rows) if row in places]
+    if place:
+        share = basic.where_share(bank.table, [bank.rows[n] for n in place]).to(read)
+        read = read.index_copy(0, torch.tensor(place, device=read.device), share)
+    return read * keep[:, None, None].to(read)
 
 
-def through_the_not(read, token):
-    """A row's read of each occurrence ``[R, B, occurrences, 2]`` taken back
-    through the way up's reading and its Not: a reading's lane is the
-    greatest of its occurrences' (the way up's), the Not makes the reading one
-    value, for less against, and that value's greater lane goes back to the
-    occurrences that hold its greatest. So a row read for at a run inside a
-    longer word and against at the word, in one reading, lights neither. An
-    occurrence of no reading is its own."""
-    from Layers import signed_lanes
-    R, B, O, _ = read.shape
-    K = O + 1
-    slot = torch.where(token >= 0, token, O)[None, :, :, None].expand(R, B, O, 2)
+def through_the_reading(read, token):
+    """A row's read of each occurrence ``[R, B, occurrences]`` taken back
+    through the way up's reading: a reading's value is the greatest of its
+    occurrences' (the way up's), and it goes back to the occurrences that
+    hold it. An occurrence of no reading is its own."""
+    R, B, O = read.shape
+    slot = torch.where(token >= 0, token, O)[None].expand(R, B, O)
     detached = read.detach()
-    greatest = detached.new_zeros(R, B, K, 2).scatter_reduce(2, slot, detached, 'amax')
-    at = greatest.gather(2, slot)                                             # [R, B, O, 2]
-    net = signed_lanes(at[..., 0] - at[..., 1])                               # the reading's one value
+    greatest = detached.new_zeros(R, B, O + 1).scatter_reduce(2, slot, detached, 'amax')
+    at = greatest.gather(2, slot)                                             # [R, B, O]
     held = ((detached >= at) & (detached > 0)).to(read)
-    own = (token < 0)[None, :, :, None]
-    return torch.where(own, signed_lanes(read[..., 0] - read[..., 1]), net * held)
+    own = (token < 0)[None]
+    return torch.where(own, read, at * held)
 
 
-def before_the_sentence(owner, bank):
-    """The priority there before the sentence (the priming surface,
-    ``ConceptualSpace._relevance_priority``, a signed score on each concept)
-    carried onto each occurrence of ``bank`` as a request is
-    (:func:`salience`): for less against, ``[B, occurrences]``. It orders
-    the opening's occurrences of equal size where more are found than a
-    look returns (:func:`BasicPercepts.attended`); ``None`` where there is
-    no priority or the bank fits."""
-    from BasicPercepts import attended_capacity
-    priority = getattr(owner, '_relevance_priority', None)
-    B, O = bank.token.shape
-    if not torch.is_tensor(priority) or O <= attended_capacity() or not bank.rows:
-        return None
-    V = owner.nVectors
-    score = (priority if priority.ndim == 2 else priority[:, None])[:V].to(bank.table).detach()
-    score = torch.nn.functional.pad(score, (0, 0, 0, V - score.shape[0])).expand(-1, B)
-    request = torch.stack((score.clamp_min(0), (-score).clamp_min(0)), -1)          # [V, B, 2]
-    events = salience(owner, bank, request).events
-    return events[..., 0] - events[..., 1]
+def both_of(field, V):
+    """Each symbol's both ``[V, B]`` from the field ``[S, B, readings, 2]``
+    as it stands: its two lanes each the greatest over the readings
+    (:func:`ConceptEvidence.symbols`), the lesser of the two. Nothing for a
+    symbol beyond the field."""
+    from ConceptEvidence import symbols
+    lanes = symbols(field.detach())
+    width = min(len(lanes), V)
+    both = lanes.new_zeros(V, lanes.shape[1])
+    both[:width] = lanes[:width].amin(-1)
+    return both
 
 
 def salience(owner, bank, request, *, field=None):
-    """The salience map of ``request`` ``[V, B, 2]`` (each concept's two
+    """The salience map of ``request`` ``[V, B, 2]`` (each symbol's two
     lanes: asked for, asked against) over every occurrence of ``bank``: each
-    row's ask (:func:`rows_asked`, after :func:`concepts_asked`) times its
-    read of the occurrence (:func:`rows_read`) taken back through the
-    reading and the Not (:func:`through_the_not`), summed over the rows."""
+    row's ask (:func:`rows_asked`, after :func:`concepts_asked` at the field
+    ``field``) for, times its read of the occurrence (:func:`rows_read`)
+    taken back through the reading (:func:`through_the_reading`), summed
+    over the rows. With the field, each symbol's both (:func:`both_of`) is
+    added to what it is asked for."""
+    if field is not None:
+        both = both_of(field, len(request)).to(request)
+        request = request + torch.stack((both, torch.zeros_like(both)), -1)
     concepts = concepts_asked(owner, request, field)
     asked = rows_asked(owner.order_zero, bank.rows, concepts)
-    read = through_the_not(rows_read(owner.basic_percepts, bank).to(asked), bank.token)
-    events = (asked[:, :, None, :] * read).sum(0)
+    read = through_the_reading(rows_read(owner.basic_percepts, bank).to(asked), bank.token)
+    events = (asked[..., 0][:, :, None] * read).sum(0)
     return SalienceMap(torch.where(events >= 0, events, 0.), asked)

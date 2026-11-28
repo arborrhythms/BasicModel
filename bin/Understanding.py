@@ -389,11 +389,11 @@ class ConceptualField:
 
 @dataclass(frozen=True)
 class HeldField(ConceptualField):
-    """The readings STM holds at ``done``, side by side: each occurrence a
-    look returned a reading of its own (:func:`SentenceLooks.occurrence_readings`).
-    Its readings overlap (a word, its letters, the whole input), so on the
-    way back where two paste at one place the stronger stands
-    (:func:`FieldReverse._reverse_core`)."""
+    """The readings STM holds at ``done``, side by side: each slot a look
+    made one reading, of the rows of the first Pi it holds
+    (:func:`SentenceLooks.slot_readings`). Its readings overlap (the
+    opening's and a look's), so on the way back where two paste at one place
+    the stronger stands (:func:`FieldReverse._reverse_core`)."""
 
 
 @dataclass(frozen=True)

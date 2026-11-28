@@ -13,13 +13,21 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     model.train()
     for _ in range(owner.concept_mint_count):
         model.forward(values)
-    optimizer = torch.optim.LBFGS(model.outputSpace.field_readout.parameters(),
+    # The readout, and with basicFullMatrices the order-zero Sigma's full
+    # entries, which begin at zero and are moved by the gradient alone.
+    learned = [*model.outputSpace.field_readout.parameters()]
+    sigma = owner.install_order_zero()
+    if sigma.full is not None:
+        learned.append(sigma.full)
+    optimizer = torch.optim.LBFGS(learned,
         max_iter=iterations,tolerance_grad=1e-10,tolerance_change=1e-12)
+    evaluations = [0]
     def loss():
         optimizer.zero_grad()
         prediction = model.forward(values)[2].reshape(-1)
         error = (prediction-target).square().mean()
         error.backward() if backward is None else backward(model,optimizer,error)
+        evaluations[0] += 1
         return error
     for _ in range(steps):
         optimizer.step(loss)
@@ -28,6 +36,7 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     prediction = understood.execution[2].reshape(-1)
     reconstructed, _ = model.reverseReconstruct(understood)
     torch.testing.assert_close(reconstructed,values,rtol=0,atol=1e-6)
+    model.xor_evaluations = evaluations[0]
     return model, prediction, float((prediction-target).square().mean().detach())
 
 
@@ -37,6 +46,8 @@ def certificate(config='data/MM_xor.xml'):
     torch.testing.assert_close(prediction,torch.tensor([0.,1.,1.,0.]),rtol=0,atol=1e-6)
     owner = model._concept_owner()
     basic = owner.basic_percepts
+    if basic.full:
+        return full_certificate(model, prediction, error)
     conjunction, = basic.conjunctions
     members = basic.conjunctions[conjunction]
     assert len(members) == 2
@@ -56,3 +67,23 @@ def certificate(config='data/MM_xor.xml'):
     print(dict(answers=prediction.detach().tolist(),weights=weights.detach().tolist(),
         against=against.detach().tolist(),promoted_row=int(row),mse=error))
     return model,prediction,error
+
+
+def full_certificate(model, prediction, error):
+    """With basicFullMatrices no conjunction row is written: XOR is learned
+    in the order-zero Sigma's full entries. Each place's concept has come to
+    hold an entry on the other place's row, begun at zero, so each reads the
+    other's presence; the readout reads those concepts."""
+    owner = model._concept_owner()
+    basic = owner.basic_percepts
+    sigma = owner.order_zero
+    assert not basic.conjunctions
+    places = sorted(basic.place_rows)
+    assert len(places) == 2
+    concepts = [owner.concept_of_basic_percept(place) for place in places]
+    full = sigma.full.detach()
+    across = [float(full[concepts[0], places[1]]), float(full[concepts[1], places[0]])]
+    assert all(abs(value) > 1e-3 for value in across)
+    print(dict(answers=prediction.detach().tolist(), learned_across=across, mse=error,
+               evaluations=getattr(model, 'xor_evaluations', None)))
+    return model, prediction, error

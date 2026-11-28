@@ -220,8 +220,9 @@ def _recur(model, values):
 
 def test_v4_a_place_by_its_wires():
     """After an image has recurred as often as nominates a form, each place
-    that held a value has a place's row that keeps that value's .what; the
-    same value at two places is one value's row and two places' rows."""
+    that held a value has a place's row, which keeps no what, and its
+    concept reads that row and the value's row; the same value at two
+    places is one value's row and two places' rows."""
     from dataclasses import replace
     from recon_bench import _build_model
     model = _xor()
@@ -229,19 +230,20 @@ def test_v4_a_place_by_its_wires():
     registry = model.where_registry
     base = registry.slices['numeric'][0]
     places = {}
-    for row, (plus, minus, what) in basic.place_rows.items():
+    for row, (plus, minus) in basic.place_rows.items():
         address = int(registry.decode(plus[None].to(registry.grid))[0])
         places[address - base] = row
-        assert what is not None
     field = model.numeric_percepts.read(torch.tensor([[[1.], [1.]]]))
     value = int(field.percepts[0, 0])
     print(dict(places={a: r for a, r in sorted(places.items())}, value_row=value,
                percepts=field.percepts.tolist()))
     assert sorted(places) == [0, 1]
     assert set(field.percepts[0].tolist()) == {value}
+    sigma = owner.order_zero
+    pairs = set(zip(sigma.entry_row[:sigma.nnz].tolist(), sigma.entry_input[:sigma.nnz].tolist()))
     for address, row in places.items():
-        torch.testing.assert_close(basic.place_rows[row][2], basic.bank_codes([value])[0, 0].cpu())
-        assert owner.concept_of_basic_percept(row) is not None
+        concept = owner.concept_of_basic_percept(row)
+        assert concept is not None and (concept, value) in pairs, "the place's concept reads the value's row"
     # Each place's row holds its own place and not the other.
     bank, _ = _bank(model, torch.tensor([[1., 1.]]))
     bank = replace(bank, rows=(places[0], places[1]), codes=basic.bank_codes([places[0], places[1]]))
@@ -258,13 +260,14 @@ def test_v4_a_place_by_its_wires():
     base = registry.slices['numeric'][0]
     lit = set((image.reshape(-1) > 0).nonzero().flatten().tolist())
     kept = {}
-    for row, (plus, minus, what) in basic.place_rows.items():
-        kept[int(registry.decode(plus[None].to(registry.grid))[0]) - base] = what
+    for row, (plus, minus) in basic.place_rows.items():
+        kept[int(registry.decode(plus[None].to(registry.grid))[0]) - base] = row
     value = basic.perceive_intensity(torch.tensor(1.))
-    code = basic.bank_codes([value])[0, 0].cpu()
+    sigma = owner.order_zero
+    pairs = set(zip(sigma.entry_row[:sigma.nnz].tolist(), sigma.entry_input[:sigma.nnz].tolist()))
     print(dict(lit=len(lit), places=len(kept), values=sorted(set(image.reshape(-1).tolist()))))
     assert set(kept) == lit
-    assert all(torch.equal(what, code) for what in kept.values())
+    assert all((owner.concept_of_basic_percept(row), value) in pairs for row in kept.values())
 
 
 def test_v5_xor_from_input_to_output():
@@ -274,6 +277,13 @@ def test_v5_xor_from_input_to_output():
     from numeric_xor import certificate
     model, prediction, error = certificate()
     basic = model._concept_owner().basic_percepts
+    if basic.full:
+        # basicFullMatrices: no conjunction row; the two places' concepts
+        # learned to read each other (asserted in the certificate).
+        print(dict(conjunctions=basic.conjunctions, places=sorted(basic.place_rows), mse=error,
+                   evaluations=model.xor_evaluations))
+        assert not basic.conjunctions and len(basic.place_rows) == 2
+        return
     (conjunction, members), = basic.conjunctions.items()
     print(dict(conjunction=conjunction, members=members,
                places=all(m in basic.place_rows for m in members), mse=error))
@@ -309,7 +319,9 @@ def test_v6_one_not():
                   conjunctions=sum(r in basic.conjunctions for r in inputs)) for inputs in calls]
     print(dict(calls=len(calls), rows=kinds))
     assert len(calls) == 1
-    assert kinds[0]['values'] and kinds[0]['places'] == 2 and kinds[0]['conjunctions'] == 1
+    # With basicFullMatrices MTM writes no conjunction row.
+    conjunctions = 0 if basic.full else 1
+    assert kinds[0]['values'] and kinds[0]['places'] == 2 and kinds[0]['conjunctions'] == conjunctions
 
 
 def test_v7_the_image_read_and_put_back():
@@ -426,7 +438,7 @@ def test_v10_atomic_over_digits():
     spans = {}
     for row in range(len(basic.index)):
         if row in basic.place_rows:
-            plus, minus, _what = basic.place_rows[row]
+            plus, minus = basic.place_rows[row]
             spans[row] = ('place', int(((wires >= plus - 1e-6) & (1 - wires >= minus - 1e-6)).all(-1).sum()))
         elif row in basic.conjunctions:
             spans[row] = ('conjunction', len(basic.conjunctions[row]))
@@ -435,7 +447,8 @@ def test_v10_atomic_over_digits():
             spans[row] = ('value', 1)
     print(dict(spans=spans))
     assert all(n == 1 for kind, n in spans.values() if kind != 'conjunction')
-    assert [n for kind, n in spans.values() if kind == 'conjunction'] == [2]
+    # With basicFullMatrices no row spans two places: no conjunction is written.
+    assert [n for kind, n in spans.values() if kind == 'conjunction'] == ([] if basic.full else [2])
 
 
 def test_v11_reconstituted_to_the_centroids():

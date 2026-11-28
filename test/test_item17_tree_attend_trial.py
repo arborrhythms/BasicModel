@@ -861,8 +861,8 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
                     if inventory is not None:
                         request = owner.similarity_codebook.W.new_zeros(V, 1, 2)
                         request[inventory, 0, 0] = 1.
-                        share = per_word(salience(owner, bank, request).events[0].sum(-1), token, W)
-                        field, activity = look(model, bank, request, own)
+                        share = per_word(salience(owner, bank, request).events[0], token, W)
+                        field, activity, _ = look(model, bank, request, own)
                         returned = word_activity(field, concepts, self.walk.known,
                                                  extent_of(bank, activity, W), own, bank)[0]
                         record.update(share=margin(share, p, slots), share_taken=int(share.argmax()) == p,

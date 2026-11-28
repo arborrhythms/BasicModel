@@ -239,9 +239,9 @@ class OccurrenceCredit:
         self.choose_extent = choose_extent
         self.terms = []
         # Keep the open sensory reading independent of the request that will
-        # select a region. Channels are the basic percepts' two evidence lanes.
+        # select a region. Channels are the basic percepts' reads, for alone.
         with torch.no_grad():
-            self.observed = rows_read(owner.basic_percepts, bank).permute(1, 2, 0, 3).flatten(2)
+            self.observed = rows_read(owner.basic_percepts, bank).permute(1, 2, 0)
 
     def fork(self):
         # The sensory target belongs to the shared opening. Each path grades
@@ -257,7 +257,7 @@ class OccurrenceCredit:
         from Salience import concepts_asked, rows_asked
         rows = self.owner.nVectors
         concepts = concepts_asked(self.owner, request[:rows])
-        what = rows_asked(self.owner.order_zero, self.bank.rows, concepts).transpose(0, 1).flatten(1)
+        what = rows_asked(self.owner.order_zero, self.bank.rows, concepts)[..., 0].transpose(0, 1)
         where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent)
         return what.clamp(0., 1.)[:, None] * where.sigmoid()[..., None]
 

@@ -8,24 +8,24 @@ import torch
 
 
 def test_nominated_place_definitions_survive_growth_precision_changes_and_restore():
+    """A place's row keeps its where alone, in binary32, through growth, a
+    cast to half precision and a restore; only a place's row reads entries
+    on the where wires."""
     from BasicPercepts import BasicPercepts, WHERE_WIRES
     basic = BasicPercepts(None, 2, 1, 32)
     for n in range(18):
         plus = torch.full((WHERE_WIRES,), .1234567 + n / 32)
-        kept = torch.tensor([.1111111, 0., .7777777]) if n % 2 else None
-        basic.reserve_place(plus, 1 - plus, kept)
-    expected = {row: tuple(None if v is None else v.clone() for v in point)
-                for row, point in basic.place_rows.items()}
+        basic.reserve_place(plus, 1 - plus)
+    expected = {row: tuple(v.clone() for v in point) for row, point in basic.place_rows.items()}
+    assert all(len(point) == 2 for point in expected.values())
     basic.half()
     restored = BasicPercepts(None, 2, 1, 32)
     restored.load_state_dict(basic.state_dict())
     for model in (basic, restored):
         assert list(model.place_rows) == list(expected)
+        assert model.place_mask[:18].all() and not model.place_mask[18:].any()
         for row, point in expected.items():
             torch.testing.assert_close(model.place_rows[row], point, rtol=0, atol=0)
-        actual = model.place_rows.contents[[17, 4, 17]]
-        torch.testing.assert_close(actual, torch.stack((expected[17][2], torch.zeros(3), expected[17][2])),
-                                   rtol=0, atol=0)
 
 
 def test_each_nominated_place_keeps_only_its_prefix(monkeypatch):
@@ -44,10 +44,11 @@ def test_each_nominated_place_keeps_only_its_prefix(monkeypatch):
     bank = SimpleNamespace(registry=object(), token=has, identity_width=2)
     monkeypatch.setattr(Places, 'readings', lambda bank: (c, has, what))
     observed = []
-    def admit(owner, plus, minus, kept, *, key):
+    def admit(owner, plus, minus, *, key, what=None):
+        # A place's row keeps no what; no row of this table holds one.
         assert key[1:3] == tuple(tuple(round(v, 6) for v in wire.tolist()) for wire in (plus, minus))
-        assert key[3] == (() if kept is None else tuple(kept.nonzero().flatten().tolist()))
-        observed.append((plus.clone(), minus.clone(), None if kept is None else kept.clone()))
+        assert key[3] == () and what is None
+        observed.append((plus.clone(), minus.clone()))
         return len(observed)
     monkeypatch.setattr(Places, 'admit', admit)
     cones = {}
@@ -60,7 +61,7 @@ def test_each_nominated_place_keeps_only_its_prefix(monkeypatch):
             entry = torch.minimum(plus, wire), torch.minimum(minus, 1 - wire), torch.cat((
                 torch.minimum(kept[:2], content[:2]), torch.maximum(kept[2:], content[2:])))
             cones[key] = entry
-            expected.append((*entry[:2], entry[2] if entry[2][:2].any() else None))
+            expected.append(entry[:2])
         observed.clear()
         assert Places.meet(owner, bank) == list(range(1, len(expected) + 1))
         torch.testing.assert_close(observed, expected, rtol=0, atol=0)
@@ -169,24 +170,26 @@ def places_of(model):
 
 def test_a_place_is_nominated_by_the_cone_and_brings_a_concept(tmp_path, monkeypatch):
     """The occurrences met at a place are counted under one key; on the count
-    that nominates a form, the cone over them is a row: entries on the where
-    wires, and a what code (the least parts and the greatest wholes over the
-    codes met) only where the occurrences there share a part. Each
-    place's row has a concept of order zero; no content row and no concept
-    has an entry on a where wire."""
+    that nominates a form, the cone over them is a row with entries on the
+    where wires and no what. Each place's row has a concept of order zero;
+    where the occurrences there share a part and a row's code is the what
+    they share, that concept's Sigma reads that row too. No content row and
+    no concept has an entry on a where wire."""
     model = model_for(tmp_path, monkeypatch)
     try:
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)
         basic, concept = places_of(model)
         rows = sorted(basic.place_rows)
-        pure = [row for row in rows if basic.place_rows[row][2] is None]
-        kept = {row: basic.place_rows[row][2] for row in rows if basic.place_rows[row][2] is not None}
-        print(dict(places=len(rows), with_no_what=len(pure),
-                   kept={row: what.nonzero().flatten().tolist() for row, what in kept.items()}))
-        # A kept what holds a part.
-        assert all(bool(what[:basic.identity_width].any()) for what in kept.values())
-        assert pure and set(rows) == set(concept)
+        sigma = model._concept_owner().order_zero
+        pairs = list(zip(sigma.entry_row[:sigma.nnz].tolist(), sigma.entry_input[:sigma.nnz].tolist()))
+        joined = {row: sorted(p for r, p in pairs if r == concept[row] and p != row
+                              and p < len(basic.index) and p not in basic.place_rows) for row in rows}
+        print(dict(places=len(rows), whats=joined))
+        assert all(len(point) == 2 for point in basic.place_rows.values()), 'a place keeps no what'
+        assert set(rows) == set(concept)
+        # Some place's concept reads a what's row beside its own.
+        assert any(joined.values())
         for row in range(len(basic.index)):
             if row in basic.place_rows:
                 continue
@@ -231,7 +234,7 @@ def test_a_place_concept_asked_lights_its_own_readings_band(tmp_path, monkeypatc
             request[inventory, 0, 0] = 1.
             # Ported (eighth pass): the share on the where wires (``band``) is
             # gone (rule 79); the salience, by the ways back, is read instead.
-            band = Salience.salience(owner, bank, request).events[0].sum(-1)
+            band = Salience.salience(owner, bank, request).events[0]
             at = int(band.argmax())
             print(dict(place=row, reading=k, value=round(float(value[k]), 4), band_at=at,
                        band_span=bank.span[0, at].tolist(), start=start[k].item(), share=round(float(band[at]), 4)))
@@ -370,7 +373,6 @@ def test_reading_in_order_before_and_after_the_lesson(tmp_path, monkeypatch):
                                    (band[:, None] - band[None]).abs().amax(-1).max()), 4) if len(codes) else None)
             records.append(dict(start=start, places=len(basic.place_rows), place_codes=place_codes,
                                 first_sentence=asked,
-                                pure=sum(w is None for _, _, w in basic.place_rows.values()),
                                 before=before, after=after))
             print(records[-1])
         finally:

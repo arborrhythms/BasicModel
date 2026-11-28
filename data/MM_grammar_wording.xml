@@ -1,6 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="model.xsd">
   <architecture>
+    <basicFullMatrices>true</basicFullMatrices>
 
     <bindingDepth>4</bindingDepth>
     <conceptBinding>aligned</conceptBinding>

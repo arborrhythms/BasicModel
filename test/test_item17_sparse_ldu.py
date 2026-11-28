@@ -311,7 +311,7 @@ def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
                    if r < int(basic.capacity)})
     what, where, when = basic.kept_percept(rows)
     R, width = len(rows), basic.width
-    assert what.shape == (R, 2, width) and where.shape == (R, WHERE_WIRES, 2) and when.shape == (R, WHEN_WIRES, 2)
+    assert what.shape == (R, width) and where.shape == (R, WHERE_WIRES, 2) and when.shape == (R, WHEN_WIRES, 2)
     read_codes = basic.bank_codes(rows).to(what)
     place_rows = torch.tensor([row in basic.place_rows for row in rows], device=what.device)
     torch.testing.assert_close(what[~place_rows], read_codes[~place_rows])
@@ -321,7 +321,7 @@ def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
     assert torch.count_nonzero(what[place_rows]) == 0
     # Each kept percept as an occurrence of a table: the what on its lanes,
     # then the where and the when wires.
-    table = torch.cat((read_codes.transpose(1, 2), where, when), 1)[None]            # [1, R, columns, 2]
+    table = torch.cat((torch.stack((read_codes, torch.zeros_like(read_codes)), -1), where, when), 1)[None]            # [1, R, columns, 2]
     bank = SimpleNamespace(codes=read_codes, identity_width=basic.identity_width, width=width)
     part, whole = held_at(bank, table)
     place = field_factor(table[..., width:width + WHERE_WIRES, :], where) * \

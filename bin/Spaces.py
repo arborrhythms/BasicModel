@@ -13098,10 +13098,10 @@ class ConceptualSpace(Space):
         whole_valid = torch.logical_and(roles == 1, locations < n_wholes)
         if whole_presence is not None:
             # Staging distinguishes observed property absence (0) from an
-            # unobserved/padded location (-1). Absence is negative evidence;
-            # padding has neither an activation nor a gradient contribution.
+            # unobserved/padded location (-1). Absence reads nothing; padding
+            # has neither an activation nor a gradient contribution.
             presence = F.pad(whole_presence, (0, 0, 0, N - n_wholes), value=-1)
-            w = torch.where(presence > 0, w, -torch.ones_like(w))
+            w = torch.where(presence > 0, w, torch.zeros_like(w))
             whole_valid = torch.logical_and(whole_valid, presence >= 0)
         mask = torch.logical_and(
             torch.logical_or(part_valid, whole_valid), active_rows.reshape(B, 1, 1))
@@ -14761,13 +14761,37 @@ class ConceptualSpace(Space):
         # With the unit delay each basic percept has a second input, its
         # activation one step back (:meth:`delayed_percepts`).
         rows *= 2 if self.percept_delay else 1
-        sigma = SparseSigmaLDU(rows, concepts, self.ORDER_ZERO_ENTRIES * (rows + concepts))
+        full = self.basic_full
+        if full and rows * concepts > self.FULL_SIGMA_LIMIT:
+            raise ValueError(f'basicFullMatrices: the order-zero Sigma of {concepts} concepts by {rows} '
+                             f'basic percepts holds {rows * concepts} entries, above {self.FULL_SIGMA_LIMIT}')
+        sigma = SparseSigmaLDU(rows, concepts, self.ORDER_ZERO_ENTRIES * (rows + concepts), full=full)
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
         self.params.append(sigma.value)
         sigma.value.register_hook(self._zero_frozen_entries)
+        if full:
+            self.params.append(sigma.full)
+            sigma.full.register_hook(self._zero_frozen_full)
         return sigma
+
+    #: The most entries the full order-zero Sigma may hold.
+    FULL_SIGMA_LIMIT = 1 << 24
+
+    @property
+    def basic_full(self):
+        """Whether the first Pi and the order-zero Sigma hold every entry
+        (``architecture.basicFullMatrices``)."""
+        return bool(self.basic_percepts.full)
+
+    def _zero_frozen_full(self, grad):
+        frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
+        if not frozen:
+            return grad
+        grad = grad.clone()
+        grad[torch.tensor(frozen, device=grad.device)] = 0
+        return grad
 
     @property
     def percept_delay(self):
@@ -15127,11 +15151,18 @@ class ConceptualSpace(Space):
         A row brings one concept, the first recorded. The row's holders and
         what it holds are linked with it (:meth:`link_holders`)."""
         _concept_alloc_of(self).brought.setdefault(int(percept), int(row))
-        added = self.add_concept_feature(row, 'bp', percept, 1.)
+        added = self.begin_concept_entry(row, percept)
         self.link_holders(percept)
-        if self.percept_delay:
-            # MTM's link to the row one step back, at zero until it is
-            # learned: below zero it reads "now and not before".
+        return added
+
+    def begin_concept_entry(self, row, percept):
+        """An entry of the order-zero concept ``row`` on basic percept
+        ``percept`` at one, and with the unit delay MTM's link to the row
+        one step back, at zero until it is learned (below zero it reads "now
+        and not before")."""
+        added = self.add_concept_feature(row, 'bp', percept, 1.)
+        # The full Sigma already holds the link to the row one step back.
+        if self.percept_delay and not self.basic_full:
             sigma = self.install_order_zero()
             if int(row) < sigma.nOutput and sigma.find(int(row), self.delayed_input(percept)) is None:
                 sigma.add(int(row), self.delayed_input(percept), 0.)
@@ -15146,7 +15177,10 @@ class ConceptualSpace(Space):
         learned; where ``h`` is found, ``p`` is found too, so it is the entry
         by which finding the holder can come to tell against the held. Both
         ways from ``percept``: the rows it holds and the rows that hold it.
-        Returns the entries written."""
+        Returns the entries written; none where the full Sigma already
+        holds them (``basicFullMatrices``)."""
+        if self.basic_full:
+            return []
         basic, sigma = self.basic_percepts, self.install_order_zero()
         brought = _concept_alloc_of(self).brought
         percept = int(percept)
@@ -15510,12 +15544,9 @@ class ConceptualSpace(Space):
     def _cs_read_bank_impl(self, bank, activity=None, *, publish=True, fixation=None, keep=True):
         if fixation is not None:
             percepts = self.basic_percepts.read_bank(bank, activity, fixation=fixation)
-        elif activity is None:
-            # The opening: no map of this sentence; the priority there
-            # before it orders occurrences of equal size.
-            from Salience import before_the_sentence
-            percepts = self.basic_percepts.read_bank(bank, priority=before_the_sentence(self, bank))
         else:
+            # Every occurrence; at the opening, which has no map, each at
+            # its own activity.
             percepts = self.basic_percepts.read_bank(bank, activity)
         field = self.cs_read_percept_field(percepts, publish=publish, keep=keep)
         if publish:

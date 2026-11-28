@@ -290,6 +290,13 @@
          self-organizing map, very slowly, with its ends fixed at 0 and 1. -->
     <intensityLevelsFixed>true</intensityLevelsFixed>
     <perceptDelay>true</perceptDelay>
+    <!-- true holds every entry of the basic level: each row of the first Pi
+         over its own modality's wires, and each concept of the order-zero
+         Sigma over every basic percept. Each entry begins where it changes
+         nothing (a Pi weight of zero, a Sigma entry of zero) and only the
+         gradient moves it; MTM reserves rows and writes no entries. The
+         Sigma's entries are at most 2^24. -->
+    <basicFullMatrices>false</basicFullMatrices>
     <!-- true links each idea kept in the idea store to the idea kept before
          it in the same stream, as a relation of the idea store over the two
          rows: a graph of transitions, neither counted nor read. -->

@@ -165,6 +165,7 @@
       <xs:element name="intensityPartCardinality" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="intensityLevelsFixed" type="xs:boolean" minOccurs="0"/>
       <xs:element name="perceptDelay" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="basicFullMatrices" type="xs:boolean" minOccurs="0"/>
       <!-- Each kept idea linked to the one kept before it in its stream. -->
       <xs:element name="ideaTransitions" type="xs:boolean" minOccurs="0"/>
       <!-- The width in places of the Gaussian aperture about a part's

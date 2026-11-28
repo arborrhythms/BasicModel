@@ -9,6 +9,7 @@
        discontinuityLambda, impenetrableOverlap, impenetrableVariance)
        apply regardless of mode. -->
   <architecture>
+    <basicFullMatrices>true</basicFullMatrices>
     <!-- subsymbolicOrder=0 keeps this one-pointed grammar out of higher-order
          P/C/S cycles. Parser dispatch is derived from the grammar block. -->
     <bindingDepth>0</bindingDepth>

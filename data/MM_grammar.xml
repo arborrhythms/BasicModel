@@ -7,6 +7,7 @@
        is implicit when <codebook>quantize</codebook> is set
        (the <useVQVAE> knob was retired 2026-05-29). -->
   <architecture>
+    <basicFullMatrices>true</basicFullMatrices>
     <bindingDepth>3</bindingDepth>
     <data>
       <dataType>embedding</dataType>

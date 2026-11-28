@@ -17,7 +17,7 @@ def recreated_what(owner, value, *, places=True):
     basic = owner.basic_percepts
     rows = list(range(len(basic.index)))
     values = sigma.reverse(value, rows)
-    what = basic.kept_percept(rows)[0][:, 0]
+    what = basic.kept_percept(rows)[0]
     if not places:
         what = what * torch.tensor([r not in basic.place_rows for r in rows], dtype=what.dtype)[:, None]
     top = sorted(((round(float(v), 3), r, r in basic.place_rows)

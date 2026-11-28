@@ -107,7 +107,7 @@ def test_46_the_code_is_two_halves_of_64_on_two_lanes():
         # No coordinate is one on both lanes.
         assert not bool((two[0].eq(1) & two[1].eq(1)).any())
         # Read at the lookup as the lanes, from the parts and the wholes.
-        torch.testing.assert_close(basic.bank_codes((row,))[0], two)
+        torch.testing.assert_close(basic.bank_codes((row,))[0], two[0])
         # The parts half's for lane is at or above each of its parts'.
         for part in identity.parts(word):
             assert bool((basic.part_codes([part])[0] <= two[0, :64]).all())
@@ -422,7 +422,7 @@ def test_49_the_numeric_certificate_keeps_its_bar():
     basic = owner.basic_percepts
     values = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]]).unsqueeze(-1)
     field = model.numeric_percepts.read(values)
-    places = [member for members in basic.conjunctions.values() for member in members]
+    places = sorted(basic.place_rows)
     axes = [owner.concept_id_at_row(owner.concept_of_basic_percept(row)) for row in places]
     features = [field.evidence[field.concept_ids == cid][0].amax(1).tolist() for cid in axes]
     print(dict(fx=features[0], fy=features[1], mse=error))

@@ -4,6 +4,7 @@
   <!-- RamsifiedModel: MentalModel with subsymbolicOrder=2.
        Used by test_reasoning.py::TestWriteMask::test_partition_isolation. -->
   <architecture>
+    <basicFullMatrices>true</basicFullMatrices>
     <bindingDepth>2</bindingDepth>
     <!-- Stage 1.E: grammar config (non-substrate rules below) — per-word
          forward dispatch via _forward_body_per_word. -->

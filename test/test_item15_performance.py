@@ -294,6 +294,9 @@ def test_shared_opening_keeps_selected_values_and_gradients(monkeypatch, capacit
     bank = replace(bank, table=bank.table.clone().requires_grad_())
     basic = bare_percepts(bank)
     monkeypatch.setattr(BasicPercepts, 'attended_capacity', lambda: capacity)
+    # Row 1 stands as a place's row: only a place's row reads its entries
+    # on the where and the when wires.
+    basic.place_mask[1] = True
     with torch.no_grad():
         basic.where_entries[:2].uniform_(.1, .7)
         basic.when_entries[:2].uniform_(.1, .7)
@@ -311,9 +314,15 @@ def test_shared_opening_keeps_selected_values_and_gradients(monkeypatch, capacit
     args = (bank.table, activity, basic.where_entries, basic.when_entries)
     if located:
         args += (registry.grid,)
+    # A row that is no place's reads no entry on the where or the when
+    # wires, so those entries take no gradient here.
     left = torch.autograd.grad(expected.values.square().sum() + expected_salience.square().sum(),
-                               args, retain_graph=True)
-    right = torch.autograd.grad(actual.values.square().sum() + actual_salience.square().sum(), args)
+                               args, retain_graph=True, allow_unused=True)
+    right = torch.autograd.grad(actual.values.square().sum() + actual_salience.square().sum(), args,
+                                allow_unused=True)
+    zero = lambda g, x: torch.zeros_like(x) if g is None else g
+    left, right = ([zero(g, x) for g, x in zip(grads, args)] for grads in (left, right))
+    assert not left[2][0].any() and not left[3][0].any()
     for a, b in zip(left, right, strict=True):
         torch.testing.assert_close(a, b)
     if located:
@@ -880,8 +889,12 @@ def test_salience_transpose_fullgraph_preserves_request_gradient(device):
     # than the custom transpose. Include a Not, a silent seat and a part.
     keep = child < graph.part_start
     a, z = parent[keep], child[keep]
-    symbols = ((a >= graph.concepts) & (a < graph.percept_start))[:, None, None, None]
-    factor = torch.where(symbols, values[a] / values[z], 1.) * weight[keep, None, None, None]
+    symbol = (a >= graph.concepts) & (a < graph.percept_start)
+    # A symbol passes each member the product of its other members' values.
+    others = torch.stack([torch.stack([values[z[f]] for f in range(len(a)) if f != e and bool(symbol[f])
+                                       and a[f] == a[e]]).prod(0) if bool(symbol[e]) else torch.ones_like(values[0])
+                          for e in range(len(a))])
+    factor = torch.where(symbol[:, None, None, None], others, 1.) * weight[keep, None, None, None]
     source = F.pad(torch.where(request >= 0, request, 0.)[:, :, None].expand(-1, -1, 2, -1), (0, 0, 0, 0, 0, 0, 0, 3))
     expected = source
     for _ in range(4):
@@ -889,7 +902,7 @@ def test_salience_transpose_fullgraph_preserves_request_gradient(device):
         lanes = torch.where(negated[keep, None, None, None], lanes.flip(-1), lanes)
         expected = source.index_add(0, z, lanes * factor)
     compiled = torch.compile(Salience._down, backend='eager', fullgraph=True)
-    actual = compiled(graph, request, values, 2, 4)
+    actual = compiled(graph, request[:, :, None].expand(-1, -1, 2, -1), values, 4)
     torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     torch.testing.assert_close(torch.autograd.grad(actual.square().sum(), request)[0],
                                torch.autograd.grad(expected.square().sum(), request)[0], rtol=1e-6, atol=1e-6)

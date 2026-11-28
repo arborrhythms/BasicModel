@@ -115,12 +115,11 @@ def _word_percept(model, word):
 
 def test_62_33b_what_is_where(tmp_path, monkeypatch):
     """Certificate 62. (b) A sentence that holds one word twice gives two
-    attended percepts with one what and two wheres. (a) A row that keeps an
-    entry on the where wires of the first reads its what there and less at
-    the second; with the entry at nothing it reads both alike. (c) A request
-    for its concept, carried down, lands most on the attended percept that
-    has both its what and its where; and (33 (b)) a gradient from the row's
-    value there reaches the row of ``WhereRegistry.grid`` at that place."""
+    attended percepts with one what and two wheres. (a) A row of the first
+    Pi has one modality (plan §9.17.5.10, 1): entries written on the where
+    wires of a word's row are not read, so it reads both alike, and its
+    concept's request lands alike on both; what joins its what to a where
+    is a concept's Sigma over a place's row."""
     import Salience
     from BasicPercepts import attended, WHERE_WIRES
     from test_item17_looks import nominated_lesson, held_banks
@@ -148,7 +147,7 @@ def test_62_33b_what_is_where(tmp_path, monkeypatch):
                    where_first=where[first].tolist(), where_second=where[second].tolist()))
         assert torch.equal(what[first], what[second])
         assert not torch.equal(where[first], where[second])
-        # (a) Entries on the where wires of the first: each wire's two lanes.
+        # (a) Entries on the where wires of the first, on the word's row.
         c = where[first].clamp(1e-6, 1 - 1e-6)
         before = perception.events[r, 0]
         slot = {int(o): a for a, o in enumerate(perception.index[0].tolist())}
@@ -156,41 +155,16 @@ def test_62_33b_what_is_where(tmp_path, monkeypatch):
         with torch.no_grad():
             basic.where_entries[row] = torch.cat((c, 1 - c))
         try:
-            look = attended(bank)
-            perception = basic.read_bank(bank, look=look)
+            perception = basic.read_bank(bank, look=attended(bank))
             kept = perception.events[r, 0]
-            print(dict(at_first=kept[slot[first]].tolist(), at_second=kept[slot[second]].tolist(),
-                       before=before[slot[first]].tolist()))
-            # One at its own place, as with the entry at nothing; less at the other.
-            assert torch.allclose(kept[slot[first]], before[slot[first]], atol=1e-5)
-            assert float(kept[slot[first], 0]) > float(kept[slot[second], 0])
-            # (33 (b)) The gradient from the row's value at an attended
-            # percept reaches the where wires' row at its place, at the first
-            # less than at the second: where a wire's lane equals the row's
-            # entry the derivative passes on the lane at the tie alone.
-            code = bank.registry.grid
-            grads = {}
-            for name, at in (('first', first), ('second', second)):
-                code.grad = None
-                perception = basic.read_bank(bank, look=attended(bank))
-                perception.events[r, 0, slot[at], 0].backward()
-                address = bank.registry.slices['text'][0] + int(bank.span[0, at, 0])
-                grad = code.grad.abs().sum(-1)
-                grads[name] = (float(grad[address]), float(grad.sum() - grad[address]))
-            print(dict(gradient_at_place_and_elsewhere=grads))
-            assert grads['second'][0] > 0 and grads['second'][1] == 0
-            assert grads['first'][0] < grads['second'][0]
-            # (c) The request for its concept lands most on the first.
+            print(dict(at_first=kept[slot[first]].tolist(), at_second=kept[slot[second]].tolist()))
+            assert torch.equal(kept, before), "a word's row reads no where"
             request = torch.zeros(int(owner.nVectors), 1, 2)
             request[concept, 0, 0] = 1.
-            # Ported (eighth pass): the share on the where wires (``band``)
-            # was asserted greater at the first too; there is no band since
-            # rule 79, the row's read holding its .what and .where together.
             with torch.no_grad():
-                salient = Salience.salience(owner, bank, request)
-            share = salient.events[0, :, 0] + salient.events[0, :, 1]
+                share = Salience.salience(owner, bank, request).events[0]
             print(dict(share_first=float(share[first]), share_second=float(share[second])))
-            assert float(share[first]) > float(share[second])
+            assert float(share[first]) == float(share[second])
         finally:
             with torch.no_grad():
                 basic.where_entries[row] = 0.
@@ -201,8 +175,8 @@ def test_62_33b_what_is_where(tmp_path, monkeypatch):
 def test_63_what_a_look_reads_is_its_table(tmp_path, monkeypatch):
     """Certificate 63: the bank's tensors have one axis of occurrences and no
     axis of readings beside it; what a look reads of the percepts is
-    ``[.., attended, ..]``, at most ``attendedPercepts`` of them, also where
-    a sentence holds more occurrences than that."""
+    ``[.., attended, ..]``, every occurrence of the bank, also where a
+    sentence holds more occurrences than ``attendedPercepts``."""
     import BasicPercepts
     from test_item17_looks import nominated_lesson, held_banks
     from test_item18_expect import read
@@ -220,22 +194,12 @@ def test_63_what_a_look_reads_is_its_table(tmp_path, monkeypatch):
         assert bank.codes.shape == (len(bank.rows), 2, bank.width)
         assert bank.table.shape[1] == O and bank.table.ndim == 4
         print(dict(occurrences=O, codes=tuple(bank.codes.shape), table=tuple(bank.table.shape)))
-        capacity = O // 2
-        monkeypatch.setattr(BasicPercepts, 'attended_capacity', lambda: capacity)
+        # A look reads every occurrence, whatever ``attendedPercepts`` holds:
+        # what it keeps of them is the rows it lit (plan §9.17.5.10, 3).
+        monkeypatch.setattr(BasicPercepts, 'attended_capacity', lambda: O // 2)
         with torch.no_grad():
             perception = basic.read_bank(bank)
-        assert perception.events.shape[2] == capacity and perception.events.ndim == 4
-        chosen = perception.index[0][perception.reading[0] >= 0]
-        extents = (bank.span[0, :, 1] - bank.span[0, :, 0])
-        print(dict(capacity=capacity, chosen_extents=sorted(extents[chosen].tolist(), reverse=True)))
-        # The opening has no map: its window is the whole input, so it
-        # returns the parts, the largest first, half the count; every
-        # occurrence it passes lies within that window, so the wholes' half
-        # is empty (plan §9.17.5.5, 3 and 4).
-        parts = perception.index[0][:capacity // 2]
-        assert len(set(parts.tolist())) == len(parts)
-        real = extents[extents > 0].sort(descending=True).values
-        assert extents[parts].tolist() == real[:len(parts)].tolist()
+        assert perception.events.shape[2] == O and perception.events.ndim == 4
     finally:
         model.End()
 

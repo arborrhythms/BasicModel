@@ -85,12 +85,11 @@ class FeatureTable:
                                       reduce='amin' if side else 'amax', include_self=False)
             blocks.append(block)
         result = torch.cat(blocks, -1)
-        # A place's row has no parts and no wholes to be read from: its what
-        # is the what it keeps.
+        # A place's row has no parts and no wholes to be read from, and
+        # keeps no what (:meth:`BasicPercepts.code`).
         if len(self.place_ids):
             seats = torch.searchsorted(self.place_ids, percepts.contiguous()).clamp_max(len(self.place_ids) - 1)
-            kept = basic.place_rows.contents.index_select(0, seats).to(result)
-            result = torch.where((self.place_ids[seats] == percepts)[:, None], kept, result)
+            result = torch.where((self.place_ids[seats] == percepts)[:, None], 0., result)
         if band:
             result = torch.cat((result, basic.place_code(percepts, band).to(result)), -1)
         return result

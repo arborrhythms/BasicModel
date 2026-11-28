@@ -99,7 +99,7 @@ def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(t
     own_read_reads = reads['host']
     reads['host'] = 0
     found = (Salience.rows_asked(owner.order_zero, bank.rows, concepts),
-             Salience.through_the_not(read, bank.token))
+             Salience.through_the_reading(read, bank.token))
     first_pi_reads = reads['host']
     reads['host'] = 0
     salient = Salience.salience(owner, bank, request)
@@ -114,15 +114,15 @@ def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(t
     beside = token == 1
     row = next(p for r, p, n in owner._concept_allocator.order_zero_members if r == concept and not n)
     parts, wholes = owner.basic_percepts.occurrences[row]
-    print(dict(word_events=salient.events[0, word, 0].tolist(),
-               beside_events=salient.events[0, beside, 0].tolist(), first_pi_host_reads=first_pi_reads,
+    print(dict(word_events=salient.events[0, word].tolist(),
+               beside_events=salient.events[0, beside].tolist(), first_pi_host_reads=first_pi_reads,
                own_read_host_reads=own_read_reads,
                map_host_reads=map_reads))
     # The row holds parts and wholes: its code has both halves.
     assert parts and wholes
     # The occurrences of the word that hold its row take it; the other
     # word's occurrences none.
-    assert bool((salient.events[0, word, 0] > 0).any())
+    assert bool((salient.events[0, word] > 0).any())
     assert float(salient.events[0, beside].abs().sum()) == 0.
     # Nothing is below zero.
     assert float(salient.events.min()) >= 0.
@@ -145,7 +145,7 @@ def test_56b_a_concept_of_a_property_alone_lights_the_events_that_carry_it():
     # each occurrence, ``Salience.rows_read``) where it was by its transposes
     # (``first_pi``, which gave the same [1, 0, 1]).
     read = Salience.rows_read(bare_percepts(bank), bank)
-    events = read[0, 0, :, 0]
+    events = read[0, 0, :]
     print(dict(events=events.tolist()))
     assert events.tolist() == [1., 0., 1.]
 
@@ -156,7 +156,7 @@ def test_56d_a_not_entry_gives_its_share_to_the_rows_against_lane():
     for negated, lane in ((True, 1), (False, 0)):
         graph = Structure(torch.tensor([0]), torch.tensor([1]), torch.tensor([.7]), torch.tensor([negated]),
                           1, 0, 1, 0, ())
-        request = torch.tensor([[[1., 0.]]])
+        request = torch.tensor([[[[1., 0.]]]])
         grad = Salience._down(graph, request, torch.zeros(2, 1, 1, 2), 1)
         print(dict(negated=negated, row=grad[1, 0, 0].tolist()))
         assert grad[1, 0, 0, lane] == pytest.approx(.7) and grad[1, 0, 0, 1 - lane] == 0.
@@ -192,7 +192,7 @@ def test_56e_the_pi_analyses_by_wholes_as_it_synthesizes_by_parts():
     # the for lane less the against, [.2, 0, 0]. By the first Pi's way back a
     # row asked for lights each occurrence by its read's for lane, [.6, 0, 0];
     # the Not is in the order-zero Sigma's way back (test 56d).
-    events = Salience.rows_read(bare_percepts(bank), bank)[0, 0, :, 0]
+    events = Salience.rows_read(bare_percepts(bank), bank)[0, 0, :]
     print(dict(row=read.values[0, 0, 0].tolist(), events=events.tolist()))
     assert events.tolist() == pytest.approx([.6, 0., 0.])
 
@@ -304,7 +304,7 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         assert not words[model.request_read.rows:].any()
         found = {}
         for name, request in (('words', words), ('alpha', SentenceLooks.word_request(model, concepts, torch.tensor([0])))):
-            field, activity = SentenceLooks.look(model, bank, request, bank.activity)
+            field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
             extent = SentenceLooks.extent_of(bank, activity, 2)
             value = SentenceLooks.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool),
                                                 extent, bank.activity, bank)
@@ -384,14 +384,14 @@ def test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree(tmp
         concepts = model._attention_word_concepts[:, :2]
         # The request is taken as a leaf.
         request = start_request(model).detach().requires_grad_()
-        field, activity = SentenceLooks.look(model, bank, request, bank.activity)
+        field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
         extent = SentenceLooks.extent_of(bank, activity, 2)
         value = SentenceLooks.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool), extent, bank.activity, bank)
         value[torch.isfinite(value)].sum().backward()
         through_cap = float(request.grad.abs().sum())
         weak = bank.activity.clone()
         weak[bank.token == 1] *= .3
-        field, activity = SentenceLooks.look(model, bank, request.detach(), weak)
+        field, activity, _ = SentenceLooks.look(model, bank, request.detach(), weak)
         extent = SentenceLooks.extent_of(bank, activity, 2)
         degree = SentenceLooks.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool), extent, weak, bank)
         print(dict(gradient_on_the_request=through_cap, words_at_full=value.detach()[0].tolist(),
@@ -613,7 +613,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         known = concepts >= 0
         words = start_request(model)
         def found(request, own):
-            field, activity = SentenceLooks.look(model, bank, request, own)
+            field, activity, _ = SentenceLooks.look(model, bank, request, own)
             extent = SentenceLooks.extent_of(bank, activity, 3)
             value = SentenceLooks.word_activity(field, concepts, known, extent, own, bank)
             return field.evidence.detach().clone(), value[0].detach().clone()
@@ -688,10 +688,15 @@ def _framework_down(graph, request, values, readings, depth):
     keep = graph.child < graph.part_start
     parent, child = graph.parent[keep], graph.child[keep]
     weight, negated = graph.weight[keep].detach().to(request), graph.negated[keep]
-    symbol = ((parent >= graph.concepts) & (parent < graph.percept_start))[:, None, None, None]
-    tiny = torch.finfo(request.dtype).tiny
-    coeff = torch.where(symbol, values.index_select(0, parent) / values.index_select(0, child).clamp_min(tiny),
-                        1.) * weight[:, None, None, None]
+    is_symbol = (parent >= graph.concepts) & (parent < graph.percept_start)
+    symbol = is_symbol[:, None, None, None]
+    # A symbol's member is passed the product of its other members' values.
+    others = torch.ones_like(values.index_select(0, child))
+    for e in is_symbol.nonzero().flatten().tolist():
+        for f in (is_symbol & (parent == parent[e])).nonzero().flatten().tolist():
+            if f != e:
+                others[e] = others[e] * values[child[f]]
+    coeff = torch.where(symbol, others, 1.) * weight[:, None, None, None]
     leaves = request.new_zeros(graph.size, request.shape[1], readings, 2).requires_grad_()
     x = leaves
     for _ in range(depth):
@@ -742,7 +747,8 @@ def test_31a_the_transposes_give_the_frameworks_backward_in_the_model(tmp_path, 
         for name, request in (('words', words),
                               ('alpha', SentenceLooks.word_request(model, concepts, torch.tensor([0])))):
             request = request.to(values)
-            mine = Salience._down(graph, request, values, readings, depth)
+            asked = request[:, :, None].expand(-1, -1, readings, -1)
+            mine = Salience._down(graph, asked, values, depth)
             theirs = _framework_down(graph, request, values, readings, depth)
             upto = graph.part_start
             compared[name] = float((mine[:upto] - theirs[:upto]).abs().max())
@@ -772,13 +778,12 @@ def test_31c_printed_parts_present_by_degree_two_ways():
         for_, against = read.values[0, 0, 0]
         plain, = torch.autograd.grad(for_ - against, activity)
         print(dict(degrees=degrees, row=[round(float(for_), 4), round(float(against), 4)],
-                   way_back=[round(float(e), 4) for e in events], plain_gradient=round(float(plain[0, 0, 0]), 4)))
+                   way_back=round(float(events), 4), plain_gradient=round(float(plain[0, 0, 0]), 4)))
         assert float(for_) == pytest.approx(run * min(red, round_))
         # Item 1.4: nothing is read against at order zero.
         assert float(against) == 0.
         # The read is of the occurrence's whole percept, at full presence.
-        assert float(events[0]) == pytest.approx(min(red, round_))
-        assert float(events[1]) == 0.
+        assert float(events) == pytest.approx(min(red, round_))
 
 
 def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkeypatch):
@@ -827,7 +832,7 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
 
             def looked():
                 request = SentenceLooks.word_request(model, concepts, torch.tensor([at]))
-                field, activity = SentenceLooks.look(model, bank, request, bank.activity)
+                field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
                 ids = field.concept_ids if field.concept_ids.ndim == 1 else field.concept_ids[:, 0]
                 own = (ids == concepts[0, at]).nonzero().flatten()
                 signed = field.evidence[own[0], 0, :count].detach()

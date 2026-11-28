@@ -19,6 +19,7 @@
        truthSet exercises the real-parse provisioning at first runEpoch.
        Do not consume from production code. -->
   <architecture>
+    <basicFullMatrices>true</basicFullMatrices>
     <bindingDepth>3</bindingDepth>
     <data>
       <dataType>embedding</dataType>

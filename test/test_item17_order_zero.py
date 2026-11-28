@@ -61,7 +61,7 @@ def test_refreshed_pi_preserves_weights_until_a_row_changes():
     pi = SparsePiLayer3(3, 6)
     pi.append(['a', 'b', 'c'], weight=.25)
     pi.refresh_members([['a', 'b', 'c']])
-    assert pi.value[0, :3].tolist() == [.25] * 3
+    assert pi.value[:3].tolist() == [.25] * 3
     rows = [['a', 'a', 'c', 'd'], [], ['b']]
     pi.refresh_members(rows)
     expected = SparsePiLayer3(3, 6)
@@ -289,9 +289,9 @@ def test_a_word_reads_its_rows_entry():
     field read gives, for an entry and for a Not entry."""
     evidence = torch.tensor([[[.9, .8], [.5, -1.]]])
     mask = torch.ones(1, 2, 2, dtype=torch.bool)
-    # The run of parts is the presence on both lanes, the whole on its own:
-    # [.9 * .8, .9 * 0] and [.5 * 0, .5 * 1].
-    presence = torch.tensor([[.72, 0.], [0., .5]])
+    # The percept's value is the product of its members read at zero or
+    # above, and nothing against: [.9 * .8, 0] and [0, 0].
+    presence = torch.tensor([[.72, 0.], [0., 0.]])
     for sign in (1, -1):
         order = Order0(1, 1, [(0, 0, sign)])
         with torch.no_grad():
@@ -300,10 +300,10 @@ def test_a_word_reads_its_rows_entry():
         for location in range(2):
             expected = order(presence[location][None, None], [0], [0])[0, 0]
             torch.testing.assert_close(y[0, location], expected)
-    # The against lane: a present run whose whole is witnessed not to hold
-    # reads the percept against; an absent run reads nothing.
+    # No against value at a percept: a present run whose whole does not
+    # hold reads nothing, as an absent run does.
     start = torch.tensor([[[1.]]])
-    assert float(read_word(torch.tensor([[[.5, -1.]]]), torch.ones(1, 1, 2, dtype=torch.bool), start)) < 0
+    assert float(read_word(torch.tensor([[[.5, -1.]]]), torch.ones(1, 1, 2, dtype=torch.bool), start)) == 0
     assert float(read_word(torch.tensor([[[-.5, -1.]]]), torch.ones(1, 1, 2, dtype=torch.bool), start)) == 0
 
 

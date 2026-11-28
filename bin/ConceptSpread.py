@@ -168,7 +168,7 @@ def structure(owner, device=None):
             counts = (pi.crow[1:pi.n_rows + 1] - pi.crow[:pi.n_rows]).to(device)
             row_of = torch.repeat_interleave(torch.arange(pi.n_rows, device=device), counts, output_size=nnz)
             col = pi.col[:nnz].to(device)
-            weight = pi.value[0, :nnz].to(device)
+            weight = pi.value[:nnz].to(device)
             keep = col >= 0
             # Against and standing-bias seats carry no forward part edge.
             # Give muted seats an in-range source even with an empty catalog;

@@ -490,7 +490,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
     # The Sigma's way back, then the first Pi's: the recreated .what.
     rows = list(range(len(basic.index)))
     held = sigma.reverse(concepts, rows).clamp_min(0).sum(-1)                # [R, B, E]
-    kept = basic.kept_percept(rows)[0][:, 0].to(held)                        # [R, width]
+    kept = basic.kept_percept(rows)[0].to(held)                        # [R, width]
     # A leaf is present as its greatest row is, through the chart (tanh).
     presence = torch.tanh(held.amax(0)) if len(rows) else value.new_zeros(B, E)
     value = value[..., 0]

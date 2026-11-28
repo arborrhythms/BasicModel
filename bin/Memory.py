@@ -40,9 +40,9 @@ class STMChunks:
     REFS, IDENTITY, TIMELINE, STACK, READ, WHERE, WHEN = range(6, 13)
     TRUTH = 13
     HEADS = 14
-    # The percepts a look returned (plan §9.17.5.5, 6): each chunk's
-    # occurrences, their indices into the sentence's bank (``-1`` none), and
-    # their activity on two lanes, ``attendedPercepts`` wide.
+    # The percepts a look returned (plan §9.17.5.10, 3): each chunk's rows
+    # of the first Pi (``-1`` none) and their activity, ``attendedPercepts``
+    # wide.
     PERCEPTS, PERCEPT_ACTIVITY = 15, 16
     SYMBOL, IDENTITY_REF, ACTION, RELATION, OCCURRENCE = range(1, 6)
     # A chunk made by a look alone, holding nothing but the look's percepts.
@@ -76,7 +76,7 @@ class STMChunks:
                 longs(fill=-1), longs(fill=-1), longs(fill=-1), floats(),
                 longs((2, 2)), longs(fill=-1), longs(), longs(fill=-1), longs(),
                 floats((WHERE_WIRES,)), floats((4,)), floats((2,)), longs((2,)),
-                longs((int(percepts),), fill=-1), floats((int(percepts), 2)))
+                longs((int(percepts),), fill=-1), floats((int(percepts),)))
 
 
     @staticmethod
@@ -252,13 +252,14 @@ class STMChunks:
 
 
     @staticmethod
-    def hold(state, percepts, activity, gate, slot=None, *, opening=False):
-        """Keep what a look returned, its occurrences ``percepts`` ``[B, A]``
-        (indices into the sentence's bank, ``-1`` none) and their activity
-        ``[B, A, 2]``, in the rows ``gate``: in the chunk ``slot`` ``[B]``
-        where it is given and above ``-1`` (the chunk of the look's word),
-        else in a chunk a look alone holds: its first reference of kind
-        ``LOOK`` with the count of such looks, nothing else written and no
+    def hold(state, percepts, activity, gate, slot=None, *, where=None, when=None, opening=False):
+        """Keep what a look returned, its rows of the first Pi ``percepts``
+        ``[B, A]`` (``-1`` none) and their activity ``[B, A]``, in the rows
+        ``gate``: in the chunk ``slot`` ``[B]`` where it is given and above
+        ``-1`` (the chunk of the look's word), else in a chunk a look alone
+        holds: its first reference of kind ``LOOK`` with the count of such
+        looks, its ``.where`` band ``where`` ``[B, wires]`` and its ``.when``
+        band ``when`` ``[B, 4]`` (where given), nothing else written and no
         read marked, so that to the grammar and to the request it is a free
         chunk, and an arrival that needs it takes it as any free chunk
         (:meth:`allocate_chunk`), its percepts with it. Such a chunk is an
@@ -275,7 +276,7 @@ class STMChunks:
             state = list(STMChunks.clear(tuple(state), looked))
             state[STMChunks.PERCEPTS] = torch.where(gate[:, None, None], -1, state[STMChunks.PERCEPTS])
             state[STMChunks.PERCEPT_ACTIVITY] = torch.where(
-                gate[:, None, None, None], 0., state[STMChunks.PERCEPT_ACTIVITY])
+                gate[:, None, None], 0., state[STMChunks.PERCEPT_ACTIVITY])
             refs = state[STMChunks.REFS]
         own = gate if slot is None else gate & (slot < 0)
         C = refs.shape[1]
@@ -291,7 +292,11 @@ class STMChunks:
         mark = refs.new_zeros(len(gate), 2, 2)
         mark[:, 0, 0] = STMChunks.LOOK
         mark[:, 0, 1] = torch.where(looked, refs[..., 0, 1], 0).amax(-1) + 1
-        state[STMChunks.REFS] = STMChunks.write(refs, index, mark, own & (index >= 0))
+        alone = own & (index >= 0)
+        state[STMChunks.REFS] = STMChunks.write(refs, index, mark, alone)
+        for field, band in ((STMChunks.WHERE, where), (STMChunks.WHEN, when)):
+            if band is not None:
+                state[field] = STMChunks.write(state[field], index, band.to(state[field]), alone)
         state[STMChunks.PERCEPTS] = STMChunks.write(state[STMChunks.PERCEPTS], target,
             percepts.to(state[STMChunks.PERCEPTS]), live)
         state[STMChunks.PERCEPT_ACTIVITY] = STMChunks.write(state[STMChunks.PERCEPT_ACTIVITY], target,
@@ -300,11 +305,14 @@ class STMChunks:
 
     @staticmethod
     def held_percepts(state):
-        """Each chunk's occurrences and their activity, ``[B, chunks, A]``
-        and ``[B, chunks, A, 2]`` (``-1`` where none): a chunk that leaves
-        STM, or that an arrival takes, is cleared, and its percepts with it."""
+        """Each chunk's rows of the first Pi, their activity and its ``.where``
+        band, ``[B, chunks, A]``, ``[B, chunks, A]`` and ``[B, chunks,
+        wires]`` (``-1``, nothing, where none): a chunk that leaves STM, or
+        that an arrival takes, is cleared, and its percepts with it."""
         percepts = state[STMChunks.PERCEPTS]
-        return percepts, state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0)[..., None]
+        held = (percepts >= 0).any(-1)
+        return (percepts, state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0),
+                state[STMChunks.WHERE] * held[..., None])
 
     @staticmethod
     def resolve_top_reference(state, value, row, order, activation, gate):

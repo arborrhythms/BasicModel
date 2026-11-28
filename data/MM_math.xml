@@ -11,6 +11,7 @@
        carries no arithmetic (Alec 2026-09-09): thinking chooses only
        between answering and opening a subquestion about a presented word. -->
   <architecture>
+    <basicFullMatrices>true</basicFullMatrices>
     <bindingDepth>3</bindingDepth>
     <conceptLayers>1</conceptLayers>
     <answerSynthesis>false</answerSynthesis>

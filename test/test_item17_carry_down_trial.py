@@ -124,7 +124,6 @@ def test_b_a_sentence_of_more_than_256_occurrences(lesson, monkeypatch):
     equals). Ported (eighth pass): the seventh pass compared the table by
     extent first (3 of 5) with the ways back in tests (5 of 5)."""
     import SentenceLooks
-    from BasicPercepts import attended
     from Salience import salience
     from test_item17_looks import held_banks, word_rows
     from test_item18_expect import read
@@ -149,12 +148,12 @@ def test_b_a_sentence_of_more_than_256_occurrences(lesson, monkeypatch):
     spans = bank.span[0].tolist()
     asked = [o for o, sp in enumerate(spans) if tuple(sp) in set(_spans_of(text, 'is'))]
     with torch.no_grad():
-        _field, activity = SentenceLooks.look(model, bank, request, bank.activity)
-        table = attended(bank, share=activity.sum(-1))
-        built = set(table.index[0][table.filled[0]].tolist())
-        share = salience(owner, bank, request).events.sum(-1)
+        _field, activity, lit = SentenceLooks.look(model, bank, request, bank.activity)
+        rows, _ = SentenceLooks.returned(bank, lit)
+        built = {o for o in range(O) if bool(activity[0, o, 0] > 0)}
+        share = salience(owner, bank, request).events
     report = dict(occurrences=O, table=capacity, asked_occurrences=len(asked),
-                  in_the_table=len(built & set(asked)),
+                  passed=len(built & set(asked)), rows_returned=int((rows[0] >= 0).sum()),
                   salient_occurrences=int((share[0] > 0).sum()),
                   greatest_on_an_asked=float(share[0, asked].max()),
                   greatest_elsewhere=float(share[0][[o for o in range(O) if o not in asked]].max()))
@@ -178,8 +177,8 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
     records = []
     original_look = SentenceLooks.look
 
-    def look(model, bank, request, own):
-        result = original_look(model, bank, request, own)
+    def look(model, bank, request, own, field=None):
+        result = original_look(model, bank, request, own, field)
         if len(records) < 2:
             records.append(_measure(model, bank, request.detach(), own.detach(), result, place_rows, g))
         return result
@@ -201,8 +200,8 @@ def _measure(model, bank, request, own, result, place_rows, g):
     W = concepts.shape[1]
     known = concepts >= 0
     places = request[place_rows.to(request.device), 0, 0]
-    field, activity = result
-    share = salience(owner, bank, request).events.sum(-1)
+    field, activity, _ = result
+    share = salience(owner, bank, request).events
     value = word_activity(field, concepts, known, extent_of(bank, activity, W), own, bank)
     return dict(request_greatest=round(float(request.max()), 4),
                 request_concepts_asked=int((request[..., 0] > 0).sum()),

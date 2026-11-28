@@ -348,12 +348,10 @@ def main():
                         torch.empty(0, 2 * WHERE_WIRES + module.width, dtype=torch.int32, device='cpu'))
                     places = list(module.place_rows.items())
                     buffers[f'{name}._place_addresses'] = torch.tensor(
-                        [(row, what is not None) for row, (_, _, what) in places],
-                        device='cpu', dtype=torch.long).reshape(-1, 2)
+                        [row for row, _ in places], device='cpu', dtype=torch.long).reshape(-1)
                     buffers[f'{name}.place_rows.bits'] = (torch.stack([
-                        torch.cat((plus, minus, plus.new_zeros(module.width) if what is None else what))
-                        for _, (plus, minus, what) in places]).cpu().view(torch.int32) if places else
-                        torch.empty(0, 2 * WHERE_WIRES + module.width, dtype=torch.int32, device='cpu'))
+                        torch.cat((plus, minus)) for _, (plus, minus) in places]).cpu().view(torch.int32) if places else
+                        torch.empty(0, 2 * WHERE_WIRES, dtype=torch.int32, device='cpu'))
                 if type(module).__name__ == 'WholeSpace' and not hasattr(module, '_standalone_bytes_seen'):
                     seen = torch.zeros(256, dtype=torch.bool, device='cpu')
                     seen[list(getattr(module, '_standalone_run_bytes', ()))] = True

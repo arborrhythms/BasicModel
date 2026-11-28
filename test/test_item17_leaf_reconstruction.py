@@ -32,7 +32,7 @@ def codebook(basic):
     its for lane, and its spelling."""
     rows = [r for r in range(len(basic.index)) if r not in basic.place_rows
             and r not in basic.conjunctions and not basic.is_value(r) and spelling(basic, r)]
-    return rows, basic.bank_codes(rows)[:, 0], [spelling(basic, r) for r in rows]
+    return rows, basic.bank_codes(rows), [spelling(basic, r) for r in rows]
 
 
 def grid_match(registry, wires):

@@ -434,10 +434,10 @@ def _looks_recorded(monkeypatch, model):
                           previous=[], given=[], observed=[], made=[], asked=[]))
         return run(self, arrive, **kwargs)
 
-    def recorded_look(model_, bank, request, own):
+    def recorded_look(model_, bank, request, own, field=None):
         if paths:
             paths[-1]['previous'].append(kept('_concept_delay_previous'))
-        return look(model_, bank, request, own)
+        return look(model_, bank, request, own, field)
 
     def recorded_given(self, opened, memory, found):
         if paths:

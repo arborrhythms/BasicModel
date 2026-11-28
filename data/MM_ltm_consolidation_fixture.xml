@@ -9,6 +9,7 @@
        XML->LTM append mechanism is exercised at load (provision_ltm). Do not
        consume from production code. -->
   <architecture>
+    <basicFullMatrices>true</basicFullMatrices>
     <bindingDepth>3</bindingDepth>
     <data>
       <dataType>embedding</dataType>

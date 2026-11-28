@@ -117,16 +117,10 @@ def joined(model, bank, sentence, image, values):
     nothing at a reading of the other."""
     from dataclasses import replace
     from Places import readings
-    from BasicPercepts import chosen
     basic = model._concept_owner().basic_percepts
     rows = image_rows(model)
-    # The opening returns the image's occurrences as a look returns them,
-    # chosen by size alone (it has no map): the others are not present.
-    index, filled = chosen(image)
-    kept = torch.zeros(image.token.shape, dtype=torch.long, device=image.token.device).scatter_add(
-        1, index, filled.long()) > 0
-    image = replace(image, rows=tuple(rows), codes=basic.bank_codes(rows).to(values.device),
-                    activity=image.activity * kept[..., None].to(image.activity))
+    # The opening has no map: every occurrence of the image at its own activity.
+    image = replace(image, rows=tuple(rows), codes=basic.bank_codes(rows).to(values.device))
     events = basic.value_events(image) if rows else image.table.new_zeros(0, *image.token.shape, 2)
     lanes = basic.read_values(image, events)                                          # [R, B, Ki, 2]
     own = set(rows)
@@ -168,8 +162,7 @@ def read(model, sid, bank):
     # written before the reading that holds it.
     image, values = image_bank(model)
     image = perceive(model, image, values)
-    from Salience import before_the_sentence
-    opened = owner.basic_percepts.read_bank(bank, priority=before_the_sentence(owner, bank))
+    opened = owner.basic_percepts.read_bank(bank)
     perception, wires = joined(model, bank, opened, image, values)
     field = owner.cs_read_percept_field(perception)
     object.__setattr__(owner, '_cs_field_wires', wires)

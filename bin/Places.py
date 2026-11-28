@@ -10,10 +10,12 @@ wires, the kept value of each; on the what, the parts they all hold and the
 least whole that holds them all. A place met by forms that share no part
 keeps no part.
 
-A place's row is read as any row of the first Pi: at each attended percept,
-the product of its entries there, on the what it keeps and on the where
-wires (:meth:`BasicPercepts.BasicPercepts.read_bank`). It brings a concept
-of order zero, as any row does (rule 21).
+A place's row keeps no what: it is read as any row of the first Pi, at
+each attended percept the product of its entries there, on the where and
+the when wires alone (:meth:`BasicPercepts.BasicPercepts.read_bank`). It
+brings a concept of order zero, as any row does (rule 21); where the
+occurrences met there share a what that a row of the bank holds, that
+concept's Sigma reads the place's row and the what's row, two entries.
 """
 import torch
 
@@ -68,6 +70,20 @@ def _host_key(qrow):
     return tuple(int(v) / 1e6 for v in qrow)
 
 
+def what_rows(basic, kept):
+    """The promoted row whose code is each of ``kept`` ``[N, width]``,
+    ``None`` where no row's is: the what a place's occurrences share, as a
+    row of its own. A place's row and a conjunction hold no what."""
+    rows = [row for row in sorted(basic.promoted_rows)
+            if row not in basic.place_rows and row not in basic.conjunctions]
+    if not rows or not len(kept):
+        return [None] * len(kept)
+    codes = basic.bank_codes(rows).to(kept.device)
+    same = (codes[None] == kept[:, None].to(codes)).all(-1)
+    found, first = same.any(-1).tolist(), same.int().argmax(-1).tolist()
+    return [rows[j] if f else None for f, j in zip(found, first)]
+
+
 def sync_compiled_places(owner, *, promoted=None):
     """Synchronize host place registry and nominations with compiled cone buffers."""
     basic = getattr(owner, 'basic_percepts', None)
@@ -111,12 +127,21 @@ def sync_compiled_places(owner, *, promoted=None):
     plus, minus, kept = nominated.split((WHERE_WIRES, WHERE_WIRES, basic.width), -1)
     from functools import partial
     publish = admit if promoted is None else partial(admit, promoted=set(promoted))
+    return _publish_places(owner, basic, plus, minus, kept, publish)
+
+
+def _publish_places(owner, basic, plus, minus, kept, publish):
+    """Each nominated cone a place's row with no what, its concept reading
+    the row of the what its occurrences share where one holds it."""
     iw = basic.identity_width
     made = []
-    for i, key in enumerate(definition_keys(plus, minus, kept)):
-        has_part = bool(key[-1] and key[-1][0] < iw)
-        row = publish(owner, plus[i], minus[i], kept[i] if has_part else None,
-                      key=key if has_part else (*key[:3], ()))
+    keys = definition_keys(plus, minus, kept)
+    parted = [bool(key[-1] and key[-1][0] < iw) for key in keys]
+    shared = what_rows(basic, kept) if any(parted) else [None] * len(keys)
+    for i, key in enumerate(keys):
+        has_part = parted[i]
+        row = publish(owner, plus[i], minus[i], key=(*key[:3], ()),
+                      what=shared[i] if has_part else None)
         if row is not None:
             made.append(row)
     return made
@@ -259,25 +284,20 @@ def meet(owner, bank, *, promoted=None):
     # membership through these ordered admissions, including repeats.
     from functools import partial
     publish = admit if promoted is None else partial(admit, promoted=set(promoted))
-    for i, key in enumerate(definition_keys(plus, minus, kept)):
-        has_part = bool(key[-1] and key[-1][0] < iw)
-        row = publish(owner, plus[i], minus[i], kept[i] if has_part else None,
-                    key=key if has_part else (*key[:3], ()))
-        if row is not None:
-            made.append(row)
-    return made
+    return made + _publish_places(owner, basic, plus, minus, kept, publish)
 
 
-def admit(owner, plus, minus, what, *, key=None, promoted=None):
-    """A place's row of the first Pi, promoted, and its concept of order zero
-    reading it; ``None`` where there is no room."""
+def admit(owner, plus, minus, *, key=None, promoted=None, what=None):
+    """A place's row of the first Pi (it keeps no what), promoted, and its
+    concept of order zero reading it and the row ``what``, where given;
+    ``None`` where there is no room."""
     basic = owner.basic_percepts
     try:
         owner._preflight_concept_row(0, context='place admission')
-        row = basic.reserve_place(plus, minus, what, key=key)
+        row = basic.reserve_place(plus, minus, key=key)
     except (RuntimeError, OverflowError):
         return None
-    return bring(owner, row, 'place', promoted=promoted)
+    return bring(owner, row, 'place', promoted=promoted, what=what)
 
 
 def nominate(owner, percepts, kind):
@@ -291,9 +311,11 @@ def nominate(owner, percepts, kind):
                     bring(owner, percept, kind)
 
 
-def bring(owner, row, kind, *, promoted=None):
+def bring(owner, row, kind, *, promoted=None, what=None):
     """A nominated row promoted, and its concept of order zero, of the symbol
-    type ``kind``, reading it; ``None`` where order zero has no room."""
+    type ``kind``, reading it and, where given, the row ``what`` (each entry
+    begun as :meth:`bring_concept` begins one); ``None`` where order zero has
+    no room."""
     from Spaces import _concept_alloc_of
     try:
         owner._preflight_concept_row(0, context=f'{kind} admission')
@@ -309,4 +331,7 @@ def bring(owner, row, kind, *, promoted=None):
     if inventory is None:
         return row
     owner.bring_concept(row, inventory)
+    # The full Sigma already holds the entry on the what, at zero.
+    if what is not None and not owner.basic_full:
+        owner.begin_concept_entry(inventory, what)
     return row

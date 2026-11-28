@@ -195,7 +195,9 @@ def test_a4_the_aperture(monkeypatch):
         if not negated and cid is not None:
             kind = ('value' if basic.is_value(percept) else 'place' if percept in basic.place_rows
                     else 'conjunction' if percept in basic.conjunctions else 'other')
-            kinds[int(cid)] = kind
+            # A place's concept reads a value's row too: it is a place's.
+            if kind == 'place' or int(cid) not in kinds:
+                kinds[int(cid)] = kind
     out = {}
     for c, cid in enumerate(field.concept_ids.tolist()):
         if cid in kinds:

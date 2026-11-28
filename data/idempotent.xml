@@ -47,6 +47,7 @@
            (project_reverse) path used by the idempotent test.
   -->
   <architecture>
+    <basicFullMatrices>true</basicFullMatrices>
     <!-- Stage 1.E: non-grammar (whole-slab) config — per-stage forward
          dispatch via _forward_per_stage's body. -->
     <conceptLayers>1</conceptLayers>

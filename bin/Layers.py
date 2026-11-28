@@ -6027,7 +6027,26 @@ class SparseSigmaLDU(SparseLDULayer):
     reach. There is no bias. The row a concept was brought by is its slot's
     diagonal, so the way back returns each row from its own concept: the
     chart undone (``atanh``), then :meth:`SparseLDULayer.back`.
+
+    With ``full`` (``basicFullMatrices``) every concept also holds an entry
+    on every input, ``full`` ``[nOutput, nInput]``, begun at zero and added
+    to W's sum before the chart; the way back reads the sparse entries.
     """
+
+    def __init__(self, nInput, nOutput, entries, *, full=False):
+        super().__init__(nInput, nOutput, entries)
+        self.full = nn.Parameter(torch.zeros(self.nOutput, self.nInput)) if full else None
+
+    def _full_sum(self, value, inputs, rows, held, stream_rows):
+        """The full entries' sum for each of ``rows``, ``[R, ...]`` (``[R, B,
+        ...]`` with stream_rows), over the inputs held once each."""
+        live = (rows >= 0) & (rows < self.nOutput)
+        picked = self.full.index_select(0, rows.clamp(0, self.nOutput - 1).reshape(-1))
+        picked = picked.index_select(1, inputs.clamp(0, self.nInput - 1)).to(value)
+        picked = picked.reshape(*rows.shape, -1) * held.to(value) * live[..., None].to(value)
+        if stream_rows:
+            return torch.einsum('rbp,pb...->rb...', picked, value)
+        return torch.einsum('rp,p...->r...', picked, value)
 
     def forward(self, options, inputs, rows, *, stream_rows=False):
         """Each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
@@ -6046,24 +6065,37 @@ class SparseSigmaLDU(SparseLDULayer):
             rows = rows.reshape(-1)
         shape = (len(rows), *options.shape[1:-1])
         S = self.slot_diagonal.numel() if torch.compiler.is_compiling() else self._slots
-        if (not S if torch.compiler.is_compiling() else not self.nnz) or not len(rows) or not len(inputs):
+        if not len(rows) or not len(inputs):
+            return options.new_zeros(shape)
+        sparse = bool(S) if torch.compiler.is_compiling() else bool(self.nnz)
+        if not sparse and self.full is None:
             return options.new_zeros(shape)
         value = options[..., 0]
         ordered, by = torch.sort(inputs, stable=True)
         first = torch.ones_like(ordered, dtype=torch.bool)
         first[1:] = ordered[1:] != ordered[:-1]
-        slot = self.input_slot.to(device).index_select(0, ordered.clamp(0, self.nInput - 1))
-        held = first & (ordered >= 0) & (ordered < self.nInput) & (slot >= 0)
-        x = value.new_zeros(S + 1, *value.shape[1:]).index_add(
-            0, torch.where(held, slot, S), value.index_select(0, by))
-        y = self.up(x[:S])
-        y = torch.cat((y, y.new_zeros(1, *y.shape[1:])))
-        at = self.output_slot.to(device)[rows.clamp(0, self.nOutput - 1)]
-        read = (rows >= 0) & (rows < self.nOutput) & (at >= 0)
-        seats = torch.where(read, at, S)
-        if stream_rows:
-            return torch.tanh(y[seats, torch.arange(rows.shape[1], device=device)])
-        return torch.tanh(y.index_select(0, seats))
+        once = first & (ordered >= 0) & (ordered < self.nInput)
+        if sparse:
+            slot = self.input_slot.to(device).index_select(0, ordered.clamp(0, self.nInput - 1))
+            held = once & (slot >= 0)
+            x = value.new_zeros(S + 1, *value.shape[1:]).index_add(
+                0, torch.where(held, slot, S), value.index_select(0, by))
+            y = self.up(x[:S])
+            y = torch.cat((y, y.new_zeros(1, *y.shape[1:])))
+            at = self.output_slot.to(device)[rows.clamp(0, self.nOutput - 1)]
+            read = (rows >= 0) & (rows < self.nOutput) & (at >= 0)
+            seats = torch.where(read, at, S)
+            if stream_rows:
+                total = y[seats, torch.arange(rows.shape[1], device=device)]
+            else:
+                total = y.index_select(0, seats)
+        else:
+            total = value.new_zeros(*rows.shape, *value.shape[2 if stream_rows else 1:])
+        if self.full is not None:
+            # Each input once, at its first place, as the sparse entries read it.
+            unsorted = torch.zeros_like(once).scatter(0, by, once)
+            total = total + self._full_sum(value, inputs, rows, unsorted, stream_rows)
+        return torch.tanh(total)
 
     def reverse(self, y, inputs):
         """The signed values of rows ``inputs`` ``[P, ...]`` from every

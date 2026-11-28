@@ -1067,12 +1067,20 @@ def promote_candidates(owner):
             entry.refinement.get('literal_key', literal))
         if literal is not None:
             if literal[0] == 'field':
+                if owner.basic_full:
+                    # The full Sigma holds the concept's entries on every
+                    # basic percept: its row is reserved and nothing written.
+                    result.append(cid)
+                    continue
                 # A conjunction of order-zero concepts is a row of the first
                 # Pi over their basic percepts. A member read on its against
                 # lane, or a member with several percepts, is not one row's
-                # member at order zero; no row is written for it.
+                # member at order zero; no row is written for it, nor for
+                # members of more than one modality (a what and a where are
+                # joined by a concept's Sigma).
                 percepts = [owner.concept_percepts(member) for member, _ in literal[1]]
-                if all(not pole for _, pole in literal[1]) and all(len(p) == 1 for p in percepts):
+                if (all(not pole for _, pole in literal[1]) and all(len(p) == 1 for p in percepts)
+                        and owner.basic_percepts.one_modality([p for p, in percepts])):
                     percept = owner.basic_percepts.reserve_conjunction([p for p, in percepts])
                     owner.basic_percepts.promote(percept)
                     # Its members now have a holder: each member's concept

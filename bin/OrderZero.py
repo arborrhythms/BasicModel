@@ -3,10 +3,9 @@
 A basic percept is one row of the first Pi over its parts and wholes. Its
 value for a reading is the product of its members' memberships, each to the
 power of its weight. Evidence at order zero is positive (item 1.4): a row is
-read for, to a degree, and nothing is read against it; the second lane of a
-row's value is kept and is empty. A row is admitted only when MTM nominates
-it, and it brings a concept, which starts with one entry, on that row, at
-one. The Pi alone reads the percepts' codes.
+read for, to a degree, and nothing is read against it. A row is admitted
+only when MTM nominates it, and it brings a concept, which starts with one
+entry, on that row, at one. The Pi alone reads the percepts' codes.
 
 The concepts of order zero are a ``SparseSigmaLDU`` over the rows' values.
 There is no Not between the first Pi and this Sigma. What tells against a
@@ -43,7 +42,7 @@ class SparsePiLayer3(nn.Module):
         # when a model is loaded, so the storage is not saved.
         self.register_buffer('crow', torch.zeros(rows + 1, dtype=torch.long), persistent=False)
         self.register_buffer('col', torch.full((entries,), -1, dtype=torch.long), persistent=False)
-        self.register_buffer('value', torch.zeros(2, entries), persistent=False)
+        self.register_buffer('value', torch.zeros(entries), persistent=False)
         self.register_buffer('ccol', torch.zeros(0, dtype=torch.long), persistent=False)
         self.register_buffer('crow_of', torch.zeros(0, dtype=torch.long), persistent=False)
         self.n_rows = 0
@@ -68,8 +67,8 @@ class SparsePiLayer3(nn.Module):
         return list(dict.fromkeys(map(member, keys)))
 
     def append(self, keys, weight=1.0, weights=None):
-        """Write the next row over its members at ``weight`` on both lanes
-        (or each at its own of ``weights``)."""
+        """Write the next row over its members at ``weight`` (or each at its
+        own of ``weights``)."""
         ids = self._row_ids(self.member, keys)
         row, start = self.n_rows, self.nnz
         if row + 1 >= len(self.crow):
@@ -79,9 +78,9 @@ class SparsePiLayer3(nn.Module):
         end = start + len(ids)
         if end > start:
             self.col[start:end] = torch.tensor(ids, dtype=torch.long, device=self.col.device)
-            self.value[:, start:end] = float(weight)
+            self.value[start:end] = float(weight)
             if weights is not None:
-                self.value[:, start:end] = torch.tensor(
+                self.value[start:end] = torch.tensor(
                     [float(w) for w in weights][:len(ids)], dtype=self.value.dtype, device=self.value.device)
         self.crow[row + 1] = end
         self.n_rows = row + 1
@@ -120,7 +119,7 @@ class SparsePiLayer3(nn.Module):
         self.n_rows, self._nnz = len(rows), len(columns)
         self.crow[:len(ends)].copy_(topology[:len(ends)])
         self.col[:self.nnz].copy_(topology[len(ends):])
-        self.value[:, :self.nnz].fill_(1.)
+        self.value[:self.nnz].fill_(1.)
         self._columns_stale = True
 
     def row_members(self, row):
@@ -151,10 +150,10 @@ class SparsePiLayer3(nn.Module):
         self.ccol = torch.cat((cols.new_zeros(1), counts.cumsum(0)))
 
     def forward(self, memberships, rows, keys):
-        """The value of each of ``rows`` on two lanes.
+        """The value of each of ``rows``.
 
-        ``memberships[k]`` is the membership of ``keys[k]``, with its two
-        lanes on the last axis. A row whose member is not among ``keys``, or
+        ``memberships[k]`` is the membership of ``keys[k]``; each entry's
+        weight is applied alike on every trailing axis. A row whose member is not among ``keys``, or
         that has no member, reads nothing. A member at or below the floor
         annihilates the row, which then reads zero.
         """
@@ -180,8 +179,8 @@ class SparsePiLayer3(nn.Module):
         device = memberships.device
         local = torch.tensor(local, dtype=torch.long, device=device)
         member = torch.tensor(member, dtype=torch.long, device=device)
-        weight = self.value[:, torch.tensor(weight, dtype=torch.long, device=self.value.device)]
-        weight = weight.t().to(memberships).reshape(-1, *([1] * (memberships.ndim - 2)), 2)
+        weight = self.value[torch.tensor(weight, dtype=torch.long, device=self.value.device)]
+        weight = weight.to(memberships).reshape(-1, *([1] * (memberships.ndim - 1)))
         gathered = memberships.index_select(0, member)
         logs = membership_log(gathered) * weight
         summed = memberships.new_zeros(shape).index_add(0, local, logs)
@@ -210,27 +209,20 @@ def read_word(evidence, mask, value):
     ``evidence`` ``[B, N, K]`` holds the signed match of each of the word's
     basic percept's members (its run of parts and its wholes) at each
     location, and ``mask`` which are its members there. The Pi: the basic
-    percept's value on each lane is the product of its members' memberships
-    on that lane, zero where one is at or below the floor; the run of parts
-    stands at its presence on both lanes. The Not: the row's two options,
-    its value and its not-value. The Sigma: ``value`` ``[B, 1, 1]`` is the
-    learned number of one concept's entry on the row, the concept the row
-    brought (the word's own concept): its side of zero is the option it
-    reads, its size the Sigma's weight. Other concepts that read the row
-    are read by the order-zero field, not here.
+    percept's value is the product of its members' memberships, each read
+    at zero or above, zero where one is at or below the floor. Nothing is
+    read against a percept; the second lane is empty. The Not: the row's
+    two options, its value and its not-value. The Sigma: ``value`` ``[B, 1,
+    1]`` is the learned number of one concept's entry on the row, the
+    concept the row brought (the word's own concept): its side of zero is
+    the option it reads, its size the Sigma's weight. Other concepts that
+    read the row are read by the order-zero field, not here.
     """
     from Layers import NotLayer3, _EntryRead
-    lanes = torch.stack((evidence.clamp(0, 1), (-evidence).clamp(0, 1)), -1)
-    # The first slot is the run of parts: the percept's presence, the same
-    # on both lanes. The wholes keep their own lanes; with none held, the
-    # against lane reads nothing.
-    run = evidence[..., :1].clamp(0, 1)[..., None].expand(*evidence.shape[:-1], 1, 2)
-    lanes = torch.cat((run, lanes[..., 1:, :]), -2)
-    held = mask[..., None]
-    logs = torch.where(held, membership_log(lanes), 0.).sum(-2)
-    absent = (held & (lanes <= EPS_LOG)).any(-2) | ~held.any(-2)
+    lanes = evidence.clamp(0, 1)
+    held = mask
+    logs = torch.where(held, membership_log(lanes), 0.).sum(-1)
+    absent = (held & (lanes <= EPS_LOG)).any(-1) | ~held.any(-1)
     presence = torch.where(absent, 0., torch.exp(logs))
-    whole = mask[..., 1:].any(-1)
-    presence = torch.stack((presence[..., 0], torch.where(whole, presence[..., 1], 0.)), -1)
-    options = NotLayer3.options(presence)
+    options = NotLayer3.options(torch.stack((presence, torch.zeros_like(presence)), -1))
     return torch.tanh(_EntryRead.apply(value[..., 0].to(options).expand_as(options[..., 0]), options))

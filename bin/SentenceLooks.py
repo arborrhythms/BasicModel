@@ -2,13 +2,15 @@
 percept bank, read up again, and what it returns handed to the grammar.
 
 A look (§21, rules 34, 37, 39, 79 and 80): the request is ``attend``'s read
-of the conceptual field (:mod:`RequestRead`); an occurrence's activity is
-its salience, the request carried down by the ways back, capped at its own
-activity; a reading's where match is ``exp(s - max s)`` of the salience of
-what it holds, applied once to the reading's values; the way up again on a
-table of the bank's most salient occurrences gives the returned set. The
-request assigns selection probabilities to the eligible words, and a word interpreted is
-lowered in the bank's own activity over its extent.
+of the conceptual field (:mod:`RequestRead`), over symbols; an occurrence's
+activity is its salience, the request carried down by the ways back at the
+current field, capped at its own activity; a reading's where match is
+``exp(s - max s)`` of the salience of what it holds, applied once to the
+reading's values; the way up again over every occurrence of the bank gives
+the returned field, and the rows of the first Pi it lit most are what the
+look's slot of STM holds (:func:`returned`). The request assigns selection
+probabilities to the eligible words, and a word interpreted is lowered in
+the bank's own activity over its extent.
 """
 from dataclasses import fields
 import torch
@@ -46,30 +48,46 @@ def where_match(bank, band_share, activity, readings):
     return torch.where(live, (share - torch.where(torch.isfinite(best), best, 0.)).exp(), 0.)
 
 
-def look(model, bank, request, own):
+def bounded(share, own):
+    """A look's activity over the occurrences ``[B, occurrences, 2]``: the
+    share of its map ``[B, occurrences]`` bounded by the occurrence's own
+    activity ``own`` (which takes a tie), for alone."""
+    lane = own[..., 0]
+    return torch.stack((torch.where(share < lane, share, lane), torch.zeros_like(share)), -1)
+
+
+def lit_rows(perception):
+    """Each row's value under a look's map, ``[R, B]``: the greatest over
+    the occurrences of what the row reads there, for (``part * whole *
+    at``, ``at`` carrying the occurrence's share)."""
+    return perception.events[..., 0].amax(2) if perception.events.shape[2] else (
+        perception.events.new_zeros(perception.events.shape[:2]))
+
+
+def look(model, bank, request, own, field=None):
     """One look of ``request`` ``[V, B, 2]`` over ``bank`` with the occurrences'
-    own activity ``own`` ``[B, occurrences, 2]``: the returned field and the
-    look's activity over the occurrences. The request is carried down by the
-    ways back over every occurrence (:func:`Salience.salience`, rule 79); an
-    occurrence's activity is its salience bounded by its own activity, the
-    look's table is the most salient occurrences (``BasicPercepts.attended``),
-    and each reading's values are multiplied once by its where match on that
-    salience (:func:`where_match`).
+    own activity ``own`` ``[B, occurrences, 2]`` at the current field
+    ``field`` ``[V, B, readings, 2]``: the returned field, the look's
+    activity over the occurrences, and each row's value under its map
+    (:func:`lit_rows`). The request is carried down by the ways back over
+    every occurrence (:func:`Salience.salience`, rule 79); an occurrence's
+    activity is its salience bounded by its own activity; the bank is read
+    once under it, and each reading's values are multiplied once by its
+    where match on that salience (:func:`where_match`).
     A look takes no ``.where`` of its own: the ``.where`` is in the concepts."""
     from Salience import salience
     owner = model._concept_owner()
-    salient = salience(owner, bank, request)
+    salient = salience(owner, bank, request, field=field)
     # A share is never below zero; at exactly zero its derivative passes, so
     # that a request that starts at nothing is taught through the activity.
-    # It bounds the occurrence's own activity, which takes a tie.
     share = salient.events
-    activity = torch.where(share < own, share, own)
-    field = perceive(model, activity, bank)
-    # Each reading's where match, on the salience of what it holds (the
-    # ways back give no share of the .where apart from the .what): kept,
+    activity = bounded(share, own)
+    concepts = perceive(model, activity, bank)
+    lit = lit_rows(owner._percept_field)
+    # Each reading's where match, on the salience of what it holds: kept,
     # since without it the request is taught nothing (eighth pass, step 4).
-    match = where_match(bank, share.sum(-1), activity, field.evidence.shape[2])
-    return field.scaled_at_locations(match.to(field.evidence)), activity
+    match = where_match(bank, share, activity, concepts.evidence.shape[2])
+    return concepts.scaled_at_locations(match.to(concepts.evidence)), activity, lit
 
 def extent_of(bank, activity, readings):
     """The readings a look holds, ``[B, readings]``: those with an
@@ -103,9 +121,10 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
     return torch.where(found, word, unknown)
 
 
-def narrow(model, bank, request, own, concepts, known, eligible):
-    """Read the requested field and score the still eligible occurrences on
-    that field; with them, the look's activity over the occurrences."""
+def narrow(model, bank, request, own, concepts, known, eligible, field=None):
+    """Read the requested field at the current field ``field`` and score the
+    still eligible occurrences on it; with them, the look's activity over
+    the occurrences and each row's value under its map."""
     rows = model.request_read.rows
     general = len(request) > rows
     prior = own.new_zeros(concepts.shape)
@@ -116,7 +135,7 @@ def narrow(model, bank, request, own, concepts, known, eligible):
     # returned whole's content evidence. Apply the spatial weight once.
     # Feeding it through the percept detector as well could hide a real
     # occurrence before its evidence is compared to the expectation.
-    field, activity = look(model, bank, request[:rows], own)
+    field, activity, lit = look(model, bank, request[:rows], own, field)
     extent = extent_of(bank, activity, concepts.shape[1]) & eligible.any(-1, keepdim=True)
     evidence = word_activity(field, concepts, known, extent, own, bank, general)
     scores = (prior + evidence).masked_fill(~eligible, -torch.inf)
@@ -128,7 +147,7 @@ def narrow(model, bank, request, own, concepts, known, eligible):
         strength = (supported - torch.where(best.isfinite(), best, 0.)).exp()
         strength = F.pad(strength, (0, field.evidence.shape[2] - strength.shape[1]))
         field = field.scaled_at_locations(strength)
-    return field, extent, scores, activity
+    return field, extent, scores, activity, lit
 
 
 def lower(own, bank, index, rows):
@@ -149,8 +168,8 @@ def request_occurrences(model, bank, request, own, eligible):
     from Salience import salience
     rows = model.request_read.rows
     share = salience(model._concept_owner(), bank, request[:rows]).events
-    activity = torch.where(share < own, share, own)
-    score = activity.sum(-1)
+    activity = bounded(share, own)
+    score = activity[..., 0]
     responsive = score > 0
     if request.shape[0] > rows:
         prior = spatial_match(bank, request[rows:, :, 0].T)
@@ -546,18 +565,17 @@ class Looks:
             look_interpret_fn=(regions['look_interpret_and_spread']
                                if (regions and 'look_interpret_and_spread' in regions)
                                else Looks._look_interpret_and_spread),
-            own=own, memory=memory, primed=primed, surprise=surprise,
+            own=own, memory=memory, primed=primed, surprise=surprise, current=held,
             closed=torch.zeros_like(self.present))
         # The opening is look zero, and a slot of STM like every look: it
-        # holds the occurrences the opening returned at their own activity.
-        # They are chosen again here as the opening's read chose them
-        # (:func:`BasicPercepts.chosen`, with no map).
+        # has no map, so the bank is read with every occurrence at its own
+        # activity, and the slot holds the rows that read lit most.
         if self._hold is not None:
-            from BasicPercepts import chosen
-            from Salience import before_the_sentence
-            percepts, activity = returned(*chosen(bank, priority=before_the_sentence(owner, bank)),
-                                          bank.activity, own=True)
-            self._hold(percepts, activity, self.present, None, opening=True)
+            with torch.no_grad():
+                lit = lit_rows(owner.basic_percepts.read_bank(bank))
+            percepts, activity = returned(bank, lit)
+            self._hold(percepts, activity, self.present, None, where=look_place(bank, bank.activity),
+                       when=present_band(model, B, activity), opening=True)
 
     def step(self, arrive, stack=None):
         """One round of the compose loop: one operator is taken in each row,
@@ -615,9 +633,12 @@ class Looks:
             request = attend(model, units)
         anticipated = self.look_credit.forecast(request) if self.look_credit is not None else None
         unread = live & ~state.accepted & rows[:, None]
-        look_field, extent, words, looked = s.narrow_fn(model, bank, request, own, concepts, state.known, unread)
-        from BasicPercepts import chosen
-        percepts, kept = returned(*chosen(bank, share=looked.sum(-1)), looked)
+        look_field, extent, words, looked, lit = s.narrow_fn(
+            model, bank, request, own, concepts, state.known, unread, s.current.transpose(0, 1)[:, :, None])
+        from SentenceField import inventory
+        s.current = at_rows(inventory(owner, look_field), look_field, int(owner.nVectors), len(rows))
+        percepts, kept = returned(bank, lit)
+        place = look_place(bank, looked)
         prediction = None
         if forecasts is not None:
             prediction = forecasts.forecast(extent, rows)
@@ -659,7 +680,7 @@ class Looks:
                           probability, torch.where(rows, proposal, 0.))
         found = index >= 0
         if not compiling and not bool(found.any()):
-            self._keep_look(percepts, kept, rows, torch.zeros_like(rows), index)
+            self._keep_look(percepts, kept, place, rows, torch.zeros_like(rows), index)
             return False
         decision = len(self.decisions)
         before = None if primed is None else primed[0]
@@ -695,15 +716,17 @@ class Looks:
                     arrive(word, interpreted & (index == word))
         finally:
             model.__dict__.pop('_fragment_leaf', None)
-        self._keep_look(percepts, kept, rows, interpreted, index)
+        self._keep_look(percepts, kept, place, rows, interpreted, index)
         return True
 
-    def _keep_look(self, percepts, activity, rows, interpreted, index):
-        """Every look is a slot of STM (plan §9.17.5.5, 6): what it returned,
-        ``percepts`` ``[B, A]`` at ``activity`` ``[B, A, 2]``, is kept in the
-        rows that looked; where its word was interpreted and shifted, in
-        that word's slot (found by the word's ``.where`` band,
-        :meth:`Memory.STMChunks.locate`), else in a slot of its own."""
+    def _keep_look(self, percepts, activity, place, rows, interpreted, index):
+        """Every look is a slot of STM (plan §9.17.5.10, 3): what it returned,
+        the rows ``percepts`` ``[B, A]`` at ``activity`` ``[B, A]``, is kept
+        in the rows that looked; where its word was interpreted and shifted,
+        in that word's slot (found by the word's ``.where`` band,
+        :meth:`Memory.STMChunks.locate`), else in a slot of its own, whose
+        ``.where`` band is ``place`` ``[B, wires]`` (:func:`look_place`) and
+        whose ``.when`` band is the present's."""
         if self._hold is None:
             return
         from Memory import STMChunks
@@ -714,7 +737,8 @@ class Looks:
             stream = torch.arange(len(index), device=index.device)
             band = bands[stream, index.clamp(0, bands.shape[1] - 1)].detach()
             slot = torch.where(interpreted, STMChunks.locate(self._stack(), band), -1)
-        self._hold(percepts, activity, rows, slot)
+        self._hold(percepts, activity, rows, slot, where=place,
+                   when=present_band(self.model, len(index), activity))
 
     def field_at_done(self):
         """The conceptual field as it stands when ``done`` is taken: the
@@ -730,19 +754,17 @@ class Looks:
 
     def _held_field(self):
         """The readings of every slot STM holds (:meth:`Memory.STMChunks.held_percepts`,
-        as the looks ended), side by side, each slot's occurrences each a
-        reading of its own at its own place (:func:`occurrence_readings`):
-        what was seen as an overview and in detail, nothing merged. An
-        image's readings, which no look reads, stand after them as the
-        opening read them."""
+        as the looks ended), side by side, each slot one reading
+        (:func:`slot_readings`): what was seen as an overview and in detail,
+        nothing merged. An image's readings, which no look reads, stand after
+        them as the opening read them."""
         opened = self.fields[0]['field']
         s = self._walk_state
         if s is None or self._held is None or not s.bank.token.shape[1]:
             # No bank, or a bank of no occurrence (an image alone): what
             # stands is what the opening read.
             return opened
-        percepts, activity = self._held
-        field = occurrence_readings(self.model, s.bank, percepts.flatten(1), activity.flatten(1, 2))
+        field = slot_readings(self.model, *self._held)
         K = s.bank.where.shape[1]
         if opened is not None and opened.where.shape[1] > K:
             field = beside(field, opened, K)
@@ -827,48 +849,97 @@ def aligned(to, ids, evidence):
     return evidence.gather(0, index) * found.T[:, :, None, None].to(evidence)
 
 
-def returned(index, filled, activity, own=False):
-    """What a look returned, as its STM slot holds it: each place of its
-    table the occurrence there (``index`` ``[B, places]`` where ``filled``,
-    else ``-1``; :func:`BasicPercepts.chosen`), ``attendedPercepts`` wide,
-    and its activity ``[B, A, 2]`` from ``activity`` ``[B, occurrences,
-    2]`` (the bank's own where ``own``, which takes no gradient)."""
+def returned(bank, values):
+    """What a look returned, as its STM slot holds it: the
+    ``attendedPercepts`` rows of the first Pi of greatest value under its
+    map ``values`` ``[R, B]`` (of ``bank.rows``, :func:`lit_rows`), each
+    row, ``index`` ``[B, A]`` (``-1`` for none), and its value, ``activity``
+    ``[B, A]``, which keeps its gradient to the request that made the map.
+    What rows and where rows come back in one list."""
     from BasicPercepts import attended_capacity
     A = attended_capacity()
-    value = activity.gather(1, index[..., None].expand(-1, -1, 2)) * filled[..., None]
-    index = torch.where(filled, index, -1)
-    if own:
-        value = value.detach()
-    width = index.shape[1]
-    return F.pad(index, (0, A - width), value=-1), F.pad(value, (0, 0, 0, A - width))
+    R, B = values.shape
+    k = min(A, R)
+    if not k:
+        return torch.full((B, A), -1, dtype=torch.long, device=values.device), values.new_zeros(B, A)
+    rows = torch.as_tensor(bank.rows, dtype=torch.long, device=values.device)
+    top, at = values.transpose(0, 1).topk(k, dim=-1)
+    filled = top > 0
+    index = torch.where(filled, rows.index_select(0, at.flatten()).reshape(B, k), -1)
+    return F.pad(index, (0, A - k), value=-1), F.pad(top * filled, (0, A - k))
 
 
-#: What a read of the bank publishes on the concepts' owner, restored after
-#: the readings STM holds are read (occurrence_readings).
+def look_place(bank, activity):
+    """A look's ``.where`` band ``[B, wires]``: the where wires of the least
+    place its map passed (an occurrence whose activity ``[B, occurrences,
+    2]`` is above nothing), weighed by its share there in the gradient
+    alone: the wires keep their value, a row of the grid, so that the way
+    back places them (:func:`FieldReverse.where_match`); nothing where none
+    passed or the bank has no wires."""
+    if bank.registry is None:
+        return None
+    share = activity[..., 0]
+    start = bank.span[..., 0]
+    passed = (share > 0) & (bank.span[..., 1] > start)
+    # One place past every occurrence, so that a bank of none has a least.
+    beyond = start.new_full((len(start), 1), bank.surface_width + 1)
+    least = torch.cat((torch.where(passed, start, beyond), beyond), -1).amin(-1)
+    weight = F.pad(torch.where(passed & (start == least[:, None]), share, 0.), (0, 1)).amax(-1)
+    wires = bank.registry.encode('text', torch.where(passed.any(-1), least, -1)).to(share)
+    return wires * (1 + weight - weight.detach())[:, None]
+
+
+def present_band(model, B, like):
+    """The ``.when`` band of the present tick for ``B`` streams, ``[B,
+    wires]``; ``None`` where the model has no when encoding."""
+    encoding = getattr(model, 'when_encoding', None)
+    if encoding is None:
+        return None
+    tick = torch.full((B,), int(model.present()), dtype=torch.long, device=like.device)
+    return encoding.encode(tick).to(like)
+
+
+#: What a read of the percept field publishes on the concepts' owner,
+#: restored after the readings STM holds are read (slot_readings).
 PUBLISHED = ('_percept_field', '_cs_field_where', '_cs_field_when', '_cs_field_wires',
              '_cs_field_caps', '_cs_field_rows', '_cs_field_concept_ids', '_cs_rung_entries',
              '_cs_last_a0', '_cs_order0_raw', '_cs_level_act_tensor', '_cs_level_rows', '_cs_wave_qe')
 
 
-def occurrence_readings(model, bank, percepts, activity):
-    """What looks returned, as readings (plan §9.17.5.5, 5): each occurrence
-    ``percepts`` ``[B, N]`` of ``bank`` (``-1`` none) a reading of its own,
-    at its own span with its own ``.where`` wires (from the bank's table),
-    its evidence as :meth:`BasicPercepts.BasicPercepts.read_bank` computes
-    it at ``activity`` ``[B, N, 2]`` before it folds occurrences into words,
-    read up as a look's field is (:func:`perceive`). A :class:`Understanding.HeldField`:
-    its readings overlap. What the read publishes on the concepts' owner is
-    put back as it was, so that no later reader sees it."""
-    from BasicPercepts import table_of, WHERE_WIRES
+def slot_readings(model, percepts, activity, wires):
+    """The slots STM holds as readings (plan §9.17.5.10, 4), each slot
+    ``e`` one reading, made from the slots alone with no read of the bank:
+    the rows of the first Pi it holds, ``percepts`` ``[B, C, A]`` (``-1``
+    none), at their values ``activity`` ``[B, C, A]``, for alone; the
+    order-zero Sigma over them and the orders above, as a look's field is
+    read up (:func:`perceive`); its ``.where`` wires ``wires`` ``[B, C,
+    wires]`` and the present tick. A :class:`Understanding.HeldField`. What
+    the read publishes on the concepts' owner is put back as it was, so
+    that no later reader sees it."""
+    from PerceptField import PerceptField
     from Understanding import HeldField
     owner = model._concept_owner()
+    basic = owner.basic_percepts
+    R = len(basic.index)
+    B, C, A = percepts.shape
+    # Each row's value in each slot, the greatest where a slot holds it twice.
+    slot = torch.where(percepts >= 0, percepts, R).permute(2, 0, 1)                   # [A, B, C]
+    value = activity.permute(2, 0, 1)
+    held = value.new_zeros(R + 1, B, C).scatter_reduce(0, slot, value, 'amax', include_self=True)[:R]
+    values = torch.stack((held, torch.zeros_like(held)), -1)                          # [R, B, C, 2]
+    filled = (percepts >= 0).any(-1)                                                  # [B, C]
+    tick = torch.where(filled, int(model.present()), -1)
+    when = torch.stack((tick, torch.where(filled, tick + 1, -1)), -1)
+    where = torch.full_like(when, -1)
+    band = present_band(model, B * C, activity)
+    band = None if band is None else band.reshape(B, C, -1) * filled[..., None]
+    token = torch.where(filled, torch.arange(C, device=filled.device)[None], -1)
+    perception = PerceptField(tuple(('bp', row) for row in range(R)), values, values, where, where, when,
+                              None, band, None, None, token, torch.arange(C, device=filled.device)[None].expand(B, -1))
     kept = {name: owner.__dict__[name] for name in PUBLISHED if name in owner.__dict__}
     mtm = getattr(owner, 'mtm', None)
     nominees = getattr(mtm, '_field_nominees', None)
-    filled = percepts >= 0
-    table = table_of(bank, percepts.clamp_min(0), filled)
     try:
-        perception = owner.basic_percepts.read_bank(bank, activity, table, each=True)
         evidence = owner.cs_read_percept_field(perception, keep=False)
         knowing = owner.cs_forward_content(evidence)
         ids = owner._cs_field_concept_ids
@@ -879,8 +950,7 @@ def occurrence_readings(model, bank, percepts, activity):
         owner.__dict__.update(kept)
         if mtm is not None:
             mtm._field_nominees = nominees
-    wires = table.table[..., bank.width:bank.width + WHERE_WIRES, 0] * filled[..., None]
-    return HeldField(ids, knowing, perception.where, perception.when, None, wires)
+    return HeldField(ids, knowing, where, when, None, wires * filled[..., None])
 
 
 def beside(field, opened, start):

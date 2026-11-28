@@ -2566,6 +2566,12 @@ class BaseModel(Mereology, nn.Module):
         synthesis = getattr(self, 'synthesis_parameters', None)
         if synthesis is not None:
             output.update(id(p) for p in synthesis() if id(p) in available)
+        # basicFullMatrices: the order-zero Sigma's full entries begin at zero
+        # and are moved by the answer's gradient.
+        for cs in getattr(self, 'conceptualSpaces', ()):
+            full = getattr(getattr(cs, 'order_zero', None), 'full', None)
+            if full is not None and id(full) in available:
+                output.add(id(full))
         # Text readout can register the percept vocabulary as a convenience
         # alias. Registration there does not transfer its training ownership.
         output.difference_update(parameters([
@@ -22147,12 +22153,12 @@ class BasicModel(BaseModel):
                 separate_closing = field is not None or reading_walk is not None
                 if reading_walk is not None:
                     self._canonical_sentence_bricks = bool(native_support)
-                    def hold(percepts, activity, rows, slot, *, opening=False):
+                    def hold(percepts, activity, rows, slot, *, where=None, when=None, opening=False):
                         # What a look returned, kept in this path's STM.
                         nonlocal current_stm
                         from Memory import STMChunks
                         current_stm, slot = STMChunks.hold(current_stm, percepts, activity, rows,
-                                                           slot, opening=opening)
+                                                           slot, where=where, when=when, opening=opening)
                         return slot
                     looks = Looks(self,reading_walk,sid,present,
                         prior=None if exploit is None else look_trials[0],
