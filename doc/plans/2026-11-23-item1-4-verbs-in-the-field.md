@@ -2848,6 +2848,14 @@ code: `attentionPromotion` (default false) gates MTM's promotion; `XOR_exact.xml
 today is solved by the conjunction at the percepts. Whether that is the variable he means, and
 whether XOR is tested with it off, is open.
 
+Alec, on the variable: "it might have been scoped to the intensity modality, since thats where
+we ported one of the XOR tests from a WORD-based one that prevented words from being combined
+in the input." Found (Claude): `intensityPartSigma`, the aperture about a part's centre; 0 sets
+no limit and 1 "makes every part one place". `XOR_exact.xml` sets it to 1, so no part made from
+the input spans the two places. The row that carries XOR is not such a part: MTM promotes it
+after the pair of concepts is seen together three times, and it is written as a row of the
+first Pi over the two places.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
