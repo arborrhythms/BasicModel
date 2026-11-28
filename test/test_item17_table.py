@@ -37,7 +37,8 @@ def compare_table(basic, percepts, bank):
     brackets = bank.where[0].tolist()
     real = bank.span[0, :, 1] > bank.span[0, :, 0]
     occurrences = [tuple(span) for span in bank.span[0][real].tolist()]
-    points = bank.table[0][real][:, :bank.width, 0]                       # [O, width]
+    from BasicPercepts import what_of
+    points = what_of(bank.table[0][real], bank.width)                     # [O, width]
     rows = list(bank.rows)
     plain = [r for r in rows if r not in basic.place_rows and r not in basic.conjunctions]
     table = read.new_zeros(len(rows), len(brackets), 2)
@@ -141,8 +142,9 @@ def test_62_33b_what_is_where(tmp_path, monkeypatch):
         spans = bank.span[0, index]
         words = [i for i, (a, z) in zip(index.tolist(), spans.tolist()) if z - a == 5]
         first, second = sorted(words, key=lambda i: int(bank.span[0, i, 0]))[:2]
-        what = bank.table[0, :, :bank.width]
-        where = bank.table[0, :, bank.width:bank.width + WHERE_WIRES, 0]
+        from BasicPercepts import what_of, where_of
+        what = what_of(bank.table[0], bank.width)
+        where = where_of(bank.table[0], bank.width)[..., 0]
         print(dict(full=spans.tolist(), first=bank.span[0, first].tolist(), second=bank.span[0, second].tolist(),
                    where_first=where[first].tolist(), where_second=where[second].tolist()))
         assert torch.equal(what[first], what[second])
@@ -191,8 +193,8 @@ def test_63_what_a_look_reads_is_its_table(tmp_path, monkeypatch):
         # No member is read at the occurrences: the bank holds the rows'
         # codes, one row each, and the occurrences' table.
         assert not hasattr(bank, 'members')
-        assert bank.codes.shape == (len(bank.rows), 2, bank.width)
-        assert bank.table.shape[1] == O and bank.table.ndim == 4
+        assert bank.codes.shape == (len(bank.rows), bank.width)
+        assert bank.table.shape[1] == O and bank.table.ndim == 3
         print(dict(occurrences=O, codes=tuple(bank.codes.shape), table=tuple(bank.table.shape)))
         # A look reads every occurrence, whatever ``attendedPercepts`` holds:
         # what it keeps of them is the rows it lit (plan §9.17.5.10, 3).

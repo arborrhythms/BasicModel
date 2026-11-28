@@ -288,8 +288,9 @@ def test_shared_opening_keeps_selected_values_and_gradients(monkeypatch, capacit
         from WhereRegistry import WhereRegistry
         registry = WhereRegistry([('text', 16)])
         wires = registry.encode('text', bank.span[..., 0]).detach()
-        table = torch.cat((bank.table[..., :bank.width, :], torch.stack((wires, 1-wires), -1),
-                           bank.table[..., bank.width+4:, :]), -2)
+        from BasicPercepts import muxed, what_of, wires_of
+        table = muxed(what_of(bank.table, bank.width), torch.cat((torch.stack((wires, 1-wires), -1),
+                      wires_of(bank.table, bank.width)[..., wires.shape[-1]:, :]), -2))
         bank = replace(bank, registry=registry, table=table)
     bank = replace(bank, table=bank.table.clone().requires_grad_())
     basic = bare_percepts(bank)
@@ -836,7 +837,7 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
     owner = SimpleNamespace(nVectors=3, _concept_allocator=None,
         _expected_knowing=torch.zeros(1, 3, 2, device=device),
         order_zero=SimpleNamespace(nnz=4, nInput=2, entry_row=rows, entry_input=inputs, value=sigma_value,
-                                  w=lambda: sigma_value),
+                                  w=lambda: sigma_value, entries_read=lambda: (rows, inputs, sigma_value)),
         basic_percepts=SimpleNamespace(pi=SimpleNamespace(n_rows=2, nnz=5, keys=('a', 'b'),
             crow=torch.tensor([0, 3, 5], device=device), col=col, value=pi_value)))
     observed = torch.tensor([[[.8, .1], [.1, .4]], [[.2, .4], [.9, .1]], [[.7, .3], [.4, .6]]], device=device)

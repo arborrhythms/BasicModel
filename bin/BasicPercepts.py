@@ -58,18 +58,18 @@ class PerceptBank:
     """The location-bound percepts of a sentence, made once by its one
     lookup and held on the device: every occurrence at every level of the
     percept tower (a part's event, a known form of several units, a whole's
-    span, a reading's bracket), each as its muxed row (``table``: its code's
-    two lanes, the where wires and the when wires, each wire ``c`` on the
-    lanes ``c`` and ``1 - c``), with its span, the reading that holds it and
-    its time; and the code of each row of the first Pi the lookup names
-    (``codes``). A look reads a table of at
+    span, a reading's bracket), each as its muxed row (``table``: its code
+    on one lane, then the where wires and the when wires, each wire ``c`` on
+    the lanes ``c`` and ``1 - c``, :func:`muxed`), with its span, the
+    reading that holds it and its time; and the code of each row of the
+    first Pi the lookup names (``codes``). A look reads a table of at
     most ``attendedPercepts`` of them (:func:`attended`)."""
     rows: tuple
     codes: torch.Tensor             # [rows, width] each row's code
     span: torch.Tensor              # [B, occurrences, 2]
     token: torch.Tensor             # [B, occurrences] the reading that holds it, or -1
     time: torch.Tensor              # [B, occurrences] the time of that reading
-    table: torch.Tensor             # [B, occurrences, width + where + when, 2]
+    table: torch.Tensor             # [B, occurrences, width + 2 (where + when)]
     activity: torch.Tensor          # [B, occurrences, 2] its own activity, on two lanes
     where: torch.Tensor             # [B, readings, 2] each reading's bracket
     when: torch.Tensor              # [B, readings, 2] each reading's interval
@@ -104,10 +104,38 @@ class Attended:
     gathered from the where wires), its span, reading and time."""
     index: torch.Tensor
     filled: torch.Tensor
-    table: torch.Tensor       # [B, A, width + where + when, 2]
+    table: torch.Tensor       # [B, A, width + 2 (where + when)]
     span: torch.Tensor        # [B, A, 2]
     token: torch.Tensor       # [B, A]
     time: torch.Tensor        # [B, A]
+
+
+def muxed(what, wires):
+    """A muxed row ``[..., width + 2 n]``: the what columns ``what``
+    ``[..., width]`` on one lane, then each of the wires ``wires`` ``[...,
+    n, 2]`` on its two lanes, wire by wire."""
+    return torch.cat((what, wires.flatten(-2)), -1)
+
+
+def what_of(table, width):
+    """The what columns of a muxed row, ``[..., width]``."""
+    return table[..., :width]
+
+
+def wires_of(table, width):
+    """The wires of a muxed row, each on its two lanes, ``[..., where +
+    when, 2]``."""
+    return table[..., width:].unflatten(-1, (-1, 2))
+
+
+def where_of(table, width):
+    """The where wires of a muxed row, ``[..., WHERE_WIRES, 2]``."""
+    return wires_of(table, width)[..., :WHERE_WIRES, :]
+
+
+def when_of(table, width):
+    """The when wires of a muxed row, ``[..., WHEN_WIRES, 2]``."""
+    return wires_of(table, width)[..., WHERE_WIRES:WHERE_WIRES + WHEN_WIRES, :]
 
 
 def attended(bank):
@@ -124,13 +152,14 @@ def table_of(bank, index, filled):
     """The table (:class:`Attended`) of the occurrences ``index`` ``[B, A]``
     of ``bank``, ``filled`` where a place holds one."""
     span = bank.span
-    table = bank.table.gather(1, index[..., None, None].expand(-1, -1, *bank.table.shape[2:]))
+    table = bank.table.gather(1, index[..., None].expand(-1, -1, bank.table.shape[2]))
     chosen = span.gather(1, index[..., None].expand(-1, -1, 2))
     if bank.registry is not None:
         start = torch.where(filled, chosen[..., 0], -1)
         wires = bank.registry.encode('text', start).to(table)
         lanes = torch.stack((wires, 1 - wires), -1) * filled[..., None, None]
-        table = torch.cat((table[..., :bank.width, :], lanes, table[..., bank.width + wires.shape[-1]:, :]), -2)
+        table = muxed(what_of(table, bank.width),
+                      torch.cat((lanes, wires_of(table, bank.width)[..., wires.shape[-1]:, :]), -2))
     token = torch.where(filled, bank.token.gather(1, index), -1)
     return Attended(index, filled, table, chosen, token, bank.time.gather(1, index))
 
@@ -387,7 +416,7 @@ def occurrence_parts(raw, spans, spellings, part_codes, catalog, *, escaped_elem
 
 def held_at(bank, table, codes=None):
     """Each row of ``bank`` at each attended percept of ``table`` ``[B, A,
-    columns, 2]``, read from the graded what columns by the least (each
+    columns]`` (:func:`muxed`), read from the graded what columns by the least (each
     ``[rows, B, A]``): ``part``, the least of the percept's parts wires over
     the row's parts; ``whole``, the least, over the wires the row's wholes
     cut, of one less the percept's wholes wire. A row's own code is graded
@@ -397,7 +426,7 @@ def held_at(bank, table, codes=None):
     1.4, §10.2)."""
     codes = bank.codes if codes is None else codes
     iw, width = bank.identity_width, bank.width
-    point = table[..., :width, 0].to(codes)
+    point = what_of(table, width).to(codes)
     row = codes.detach()
     part = least_of_greater(point[..., :iw], 1 - row[:, :iw])
     whole = least_of_greater(1 - point[..., iw:], row[:, iw:])
@@ -1120,14 +1149,13 @@ class BasicPercepts(nn.Module):
 
     def place_factor(self, table, rows):
         """Each row's learned entries read at each attended percept of
-        ``table`` ``[B, A, columns, 2]``, ``[rows, B, A]``: the product of
+        ``table`` ``[B, A, columns]`` (:func:`muxed`), ``[rows, B, A]``: the product of
         :func:`field_factor` on the where and on the when, and of
         :meth:`what_factor`. One at the place whose wires are the row's
         entries, falling as they differ, and one everywhere on a field whose
         entries are at nothing."""
         where, when = self._entries(rows, table)
-        w = table[..., self.width:self.width + WHERE_WIRES, :]
-        t = table[..., self.width + WHERE_WIRES:self.width + WHERE_WIRES + WHEN_WIRES, :]
+        w, t = where_of(table, self.width), when_of(table, self.width)
         return place_factor_by_axis(w, where) * field_factor(t, when) * self.what_factor(table, rows)
 
     def what_factor(self, table, rows):
@@ -1144,7 +1172,7 @@ class BasicPercepts(nn.Module):
         place = self.place_mask.to(index.device).index_select(0, index)[:, None]
         weight = torch.where(place, 0., held_entries(what)).to(table)
         from Layers import membership_log
-        logs = membership_log(table[..., :self.width, 0])                       # [B, A, width]
+        logs = membership_log(what_of(table, self.width))                       # [B, A, width]
         return torch.exp(torch.einsum('baw,rw->rba', logs, weight))
 
     def parthood(self, bank):
@@ -1157,8 +1185,7 @@ class BasicPercepts(nn.Module):
         ``.when``, read as :meth:`place_factor` reads them."""
         rows, table = list(bank.rows), bank.table
         where, when = self._entries(rows, table)
-        w = table[..., self.width:self.width + WHERE_WIRES, :]
-        t = table[..., self.width + WHERE_WIRES:self.width + WHERE_WIRES + WHEN_WIRES, :]
+        w, t = where_of(table, self.width), when_of(table, self.width)
         tolerance = 1e-6
         on_where = (w[None] >= where[:, None, None] - tolerance).flatten(-2).all(-1)
         return on_where.to(table) * field_factor(t, when)
@@ -1273,7 +1300,7 @@ class BasicPercepts(nn.Module):
         """Each row's share on the where wires of each attended percept per
         unit of its share there, ``[rows, B, A]`` (:func:`field_share`)."""
         where, _when = self._entries(rows, table)
-        return place_share_by_axis(table[..., self.width:self.width + WHERE_WIRES, :], where)
+        return place_share_by_axis(where_of(table, self.width), where)
 
     def place_code(self, rows, columns):
         """The coordinates appended to each row's what in the space of
@@ -1965,9 +1992,6 @@ class BasicPercepts(nn.Module):
         what = self._occurrence_what((part_ids, part_spans, _primitive, surface, whole_spans),
                                      spans, wholes)
         dtype = options.get('dtype') or what.dtype
-        # Nothing is perceived against (item 1.4, §10.2): the second lane of
-        # an occurrence's what is empty.
-        what = torch.stack((what, torch.zeros_like(what)), -1)
         registry, when_encoding = options.get('registry'), options.get('when_encoding')
         place = torch.where(real, spans[..., 0], -1)
         wires = (registry.encode('text', place).detach().to(what) if registry is not None
@@ -1975,7 +1999,7 @@ class BasicPercepts(nn.Module):
         ticks = (when_encoding.encode(time.clamp_min(0)).to(what) * (time >= 0)[..., None]
                  if when_encoding is not None else what.new_zeros(*place.shape, WHEN_WIRES))
         lanes = lambda c: torch.stack((c, 1 - c), -1) * real[..., None, None]
-        table = torch.cat((what * real[..., None, None], lanes(wires), lanes(ticks)), -2)
+        table = muxed(what * real[..., None], torch.cat((lanes(wires), lanes(ticks)), -2))
         # An occurrence is present where every byte it spans is observed: a
         # missing byte supplies neither lane of any row read there.
         text = raw[:, 0] if raw.ndim == 3 else raw
@@ -2048,7 +2072,7 @@ class BasicPercepts(nn.Module):
             where = torch.where(fixation[:, None] >= 0, bank.span[page, row], -1)[:, None]
             tick = torch.where(fixation >= 0, bank.time[page, row], -1)
             when = torch.stack((tick, tick + (tick >= 0)), -1)[:, None]
-            band = bank.table[page, row, bank.width + WHERE_WIRES:, 0]
+            band = when_of(bank.table[page, row], bank.width)[..., 0]
             band = torch.where(fixation[:, None] >= 0, band, 0.)[:, None]
             inside, around = extent_members(look.span, where)
             scope = (inside | around) & look.filled[:, None]
@@ -2096,7 +2120,7 @@ class BasicPercepts(nn.Module):
         """An image's bank of occurrences (:class:`PerceptBank`), its rows to
         be named: each place of ``places`` ``[B, A, 2]`` whose intensity in
         ``values`` ``[B, A]`` is above zero is an occurrence. Its ``.what`` is
-        the code of the level it falls to on two lanes (nothing against), its
+        the code of the level it falls to on one lane, its
         ``.where`` the twelve wires of its place, its ``.when`` the moment ``time``. The
         readings are each place, then the bracket over them all; a place with
         nothing at it is no occurrence (an empty span)."""
@@ -2108,11 +2132,10 @@ class BasicPercepts(nn.Module):
         felt = self.levels[self.fall(values)].to(self.value_codes)
         what = torch.cat((self.value_code(felt, self.identity_width),
                           self.value_whole(felt)), -1) * real[..., None]
-        what = torch.stack((what, torch.zeros_like(what)), -1)
         wires = registry.band(places[..., 0]).detach().to(what)
         ticks = when_encoding.encode(time.clamp_min(0)).to(what) * real[..., None]
         lanes = lambda c: torch.stack((c, 1 - c), -1) * real[..., None, None]
-        table = torch.cat((what, lanes(wires), lanes(ticks)), -2)
+        table = muxed(what, torch.cat((lanes(wires), lanes(ticks)), -2))
         bracket = torch.stack((places[:, 0, 0], places[:, -1, 1]), -1)
         where = torch.cat((places, bracket[:, None]), 1)
         activity = real[..., None].expand(-1, -1, 2).to(what)
@@ -2211,10 +2234,10 @@ class BasicPercepts(nn.Module):
                 if t < len(things):
                     row, lo, hi, members, offsets = things[t]
                     rows[b, t] = row
-                    what = bank.table[b, members, :self.width].amax(0)
+                    what = what_of(bank.table[b, members], self.width).amax(0)
                     wires = registry.band(torch.tensor(lo, device=bank.table.device)).detach().to(what)
-                    table.append(torch.cat((what, torch.stack((wires, 1 - wires), -1),
-                                            bank.table[b, members[0], self.width + WHERE_WIRES:]), 0))
+                    table.append(muxed(what, torch.cat((torch.stack((wires, 1 - wires), -1),
+                                                        wires_of(bank.table[b, members[0]], self.width)[WHERE_WIRES:]), 0)))
                     span.append((lo, hi))
                     token.append(K + t)
                     time.append(int(bank.time[b, members[0]]))

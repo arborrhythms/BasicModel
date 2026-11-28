@@ -465,7 +465,7 @@ def _read(model, bank, concepts):
     from Attention import occurrence_probabilities, select_occurrence
     from LookForecast import OccurrenceCredit
     from SentenceLooks import attend, perceive, request_occurrences, round_key
-    from BasicPercepts import extent_members
+    from BasicPercepts import extent_members, what_of, when_of
     from EpisodicMemory import select, unkept, uncertain
     from SentenceField import inventory
     from RequestRead import at_rows, spread_once
@@ -538,13 +538,13 @@ def _read(model, bank, concepts):
             if w < 0:
                 continue
             store = stores[b]
-            code = bank.table[b, w, :bank.width, 0]
+            code = what_of(bank.table[b, w], bank.width)
             if cid >= 0:
                 row = owner._concept_row_of(cid)
                 code = owner.similarity_codebook.lookup_rows(index.new_tensor([row]), stream=b)[0]
             point = store._fit(code).clone()
             point[store.when_start-WHERE_WIRES:store.when_start] = field.wires[b, 0]
-            point[store.when_start:store.when_start+4] = bank.table[b, w, -4:, 0]
+            point[store.when_start:store.when_start+4] = when_of(bank.table[b, w], bank.width)[:, 0]
             row = store.append_idea(point, referent=None if cid < 0 else ('sym', cid),
                 trust=trust[b], entry=(episode[0][b], episode[1][b]))
             heads[b] = store.parts.append_occurrence(heads[b], store.row_name(row))

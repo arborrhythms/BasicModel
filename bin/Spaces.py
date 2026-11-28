@@ -15555,9 +15555,9 @@ class ConceptualSpace(Space):
             if fixation is None:
                 wires = readings(bank)[0]
             else:
-                from BasicPercepts import WHERE_WIRES
+                from BasicPercepts import where_of
                 page = torch.arange(len(fixation), device=fixation.device)
-                wires = bank.table[page, fixation.clamp_min(0), bank.width:bank.width + WHERE_WIRES, 0]
+                wires = where_of(bank.table[page, fixation.clamp_min(0)], bank.width)[..., 0]
                 wires = torch.where(fixation[:, None] >= 0, wires, 0.)[:, None]
             object.__setattr__(self, '_cs_field_wires', wires)
         return field
@@ -15633,13 +15633,14 @@ class ConceptualSpace(Space):
             lanes = lanes[:, batch:batch + 1]
         rows = torch.as_tensor(rows, dtype=torch.long, device=lanes.device)
         sigma = getattr(self, 'order_zero', None)
-        if sigma is None or not sigma.nnz or not perception.keys:
+        if (sigma is None or not (sigma.nnz or getattr(sigma, 'full', None) is not None)
+                or not perception.keys):
             return lanes.new_zeros(rows.shape[0], *lanes.shape[1:3])
         inputs = rows.new_tensor([key[1] if key[0] == 'bp' else -1 for key in perception.keys])
-        count = sigma.nnz
-        return both_on_rows(lanes, inputs, sigma.entry_row[:count], sigma.entry_input[:count],
-                            sigma.w(occupied_only=True).detach(), rows,
-                            n_inputs=sigma.nInput, n_rows=sigma.nOutput)
+        # The entries the way up reads, the full ones among them where held.
+        entry_row, entry_input, weight = sigma.entries_read()
+        return both_on_rows(lanes, inputs, entry_row.to(lanes.device), entry_input.to(lanes.device),
+                            weight.detach().to(lanes), rows, n_inputs=sigma.nInput, n_rows=sigma.nOutput)
 
     @torch.no_grad()
     def order_zero_both_field(self, perception):

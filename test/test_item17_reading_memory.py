@@ -296,7 +296,7 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
                 scores, activity = real_request(model, bank, query, own, eligible)
                 assert torch.isfinite(scores[0, index])
                 selected.append(index)
-                wanted.append(bank.table[0, index[0]].clone())
+                wanted.append((bank.table[0, index[0]].clone(), bank.width))
                 return scores, activity
             scores, activity = real_request(model, bank, request, own, eligible)
             return torch.full_like(scores, -torch.inf), activity
@@ -310,13 +310,16 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
             store, = stores
             leaves = list(store.parts.leaves(heads[0]))
             assert len(leaves) == 2
-            for (_, name), muxed in zip(leaves, wanted, strict=True):
+            from BasicPercepts import what_of, where_of
+            for (_, name), (muxed, width) in zip(leaves, wanted, strict=True):
                 row = store.index_of_row(name)
                 assert store.referent_of(row) is None
                 end = store.when_start - 4
-                point = store._fit(muxed[:-8, 0])
+                where = where_of(muxed, width)[:, 0]
+                point = store._fit(what_of(muxed, width)).clone()
+                point[store.when_start - len(where):store.when_start] = where
                 torch.testing.assert_close(store.slots[row, :end], point[:end])
-                torch.testing.assert_close(store.slots[row, end:end+4], muxed[-8:-4, 0])
+                torch.testing.assert_close(store.slots[row, end:end+4], where[-4:])
             assert state.last_where.tolist() == [[1, 2]]
             return commit(stores, heads, target)
 

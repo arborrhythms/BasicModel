@@ -21,17 +21,16 @@ def hand_bank(codes, what, readings_of_events, identity_width, presence=None):
     from BasicPercepts import WHERE_WIRES, WHEN_WIRES
     codes, what = torch.as_tensor(codes, dtype=torch.float32), torch.as_tensor(what, dtype=torch.float32)
     iw = identity_width
-    # Item 1.4: a code and an occurrence's what have nothing on the second lane.
-    against = torch.zeros_like
+    from BasicPercepts import muxed
     P, K = len(readings_of_events), max(readings_of_events) + 1
     wires = torch.zeros(P, WHERE_WIRES + WHEN_WIRES)
-    table = torch.cat((torch.stack((what, against(what)), -1), torch.stack((wires, 1 - wires), -1)), -2)[None]
+    table = muxed(what, torch.stack((wires, 1 - wires), -1))[None]
     spans = torch.tensor([[[p, p + 1] for p in range(P)]])
     token = torch.tensor([readings_of_events])
     where = torch.tensor([[[min(p for p in range(P) if readings_of_events[p] == k),
                             max(p for p in range(P) if readings_of_events[p] == k) + 1] for k in range(K)]])
     presence = torch.ones(P) if presence is None else torch.as_tensor(presence, dtype=torch.float32)
-    return PerceptBank(tuple(range(len(codes))), torch.stack((codes, against(codes)), 1), spans, token,
+    return PerceptBank(tuple(range(len(codes))), codes, spans, token,
                        torch.zeros_like(token), table, torch.stack((presence, presence), -1)[None],
                        where, torch.zeros_like(where), codes.shape[-1], iw)
 

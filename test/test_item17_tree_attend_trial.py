@@ -822,7 +822,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
     ``.where`` made of one quadrature pair at each of several periods
     (measured, not built). Asserted only that places were asked."""
     from AttentionLesson import live_slots
-    from BasicPercepts import WHERE_WIRES, field_factor
+    from BasicPercepts import WHERE_WIRES, field_factor, where_of
     from Places import readings
     from Salience import salience
     from SentenceLooks import Looks, extent_of, look, word_activity
@@ -850,7 +850,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
                 wires, _, _ = readings(bank)
                 token = bank.token[0]
                 own = bank.activity.clone()
-                lanes = bank.table[..., bank.width:bank.width + WHERE_WIRES, :]
+                lanes = where_of(bank.table, bank.width)
                 starts.append([int(bank.where[0, p, 0]) for p in slots])
                 for p in slots:
                     entries = torch.stack((wires[0, p], 1 - wires[0, p]), -1)[None].float()

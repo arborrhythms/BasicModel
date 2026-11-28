@@ -17,8 +17,9 @@ Sigma (:func:`ConceptSpread.structure`). The way down:
   its weights, a Not entry passing the share to the other lane, a symbol by
   its weight times the product of its other members' values;
 * the order-zero Sigma is passed by its way back
-  (:meth:`Layers.SparseLDULayer.back`), and its full entries, where it has
-  them, by their transpose, each lane of the concepts' request on its own:
+  (:meth:`Layers.SparseSigmaLDU.back_rows`, the one a reconstruction takes,
+  its full entries among it where it has them), each lane of the concepts'
+  request on its own:
   what each row of the first Pi is asked, a lane's result below nothing
   asking the row's other lane;
 * the first Pi's way back: a row's salience at an occurrence is what it is
@@ -231,27 +232,15 @@ def rows_asked(sigma, rows, concepts):
     order-zero Sigma's way back of each lane of the concepts' request
     ``concepts`` ``[V, B, 2]``: a lane's result below nothing asks the row's
     other lane (the Not's). A row no concept reads is asked nothing. The
-    Sigma's full entries (``basicFullMatrices``) pass the request to every
-    row by their transpose."""
-    S = sigma.slot_diagonal.numel() if torch.compiler.is_compiling() else sigma.slots
+    way back is the Sigma's own (:meth:`Layers.SparseSigmaLDU.back_rows`),
+    its full entries among it where it holds them."""
     R, B = len(rows), concepts.shape[1]
-    full = getattr(sigma, 'full', None)
-    if (not S and full is None) or not R:
+    if not R:
         return concepts.new_zeros(R, B, 2)
     n = min(len(concepts), sigma.nOutput)
-    rows = torch.as_tensor(rows, dtype=torch.long, device=concepts.device)
-    asked = concepts.new_zeros(R, B, 2)
-    if S:
-        at = sigma.output_slot[:n].to(concepts.device)
-        x = concepts.new_zeros(S + 1, B, 2).index_add(0, torch.where(at >= 0, at, S), concepts[:n])
-        back = sigma.back(x[:S])
-        back = torch.cat((back, back.new_zeros(1, B, 2)))
-        slot = sigma.input_slot.to(concepts.device).index_select(0, rows.clamp_max(sigma.nInput - 1))
-        asked = back.index_select(0, torch.where((rows < sigma.nInput) & (slot >= 0), slot, S))
-    if full is not None:
-        weight = full.detach()[:n].index_select(1, rows.clamp_max(sigma.nInput - 1)).to(concepts)
-        weight = weight * (rows < sigma.nInput).to(concepts)
-        asked = asked + torch.einsum('vr,vbl->rbl', weight, concepts[:n])
+    every = concepts.new_zeros(sigma.nOutput, B, 2)
+    every[:n] = concepts[:n]
+    asked = sigma.back_rows(every, rows)
     from Layers import signed_lanes
     f, a = signed_lanes(asked[..., 0]), signed_lanes(asked[..., 1])
     return torch.stack((f[..., 0] + a[..., 1], f[..., 1] + a[..., 0]), -1)

@@ -6030,12 +6030,31 @@ class SparseSigmaLDU(SparseLDULayer):
 
     With ``full`` (``basicFullMatrices``) every concept also holds an entry
     on every input, ``full`` ``[nOutput, nInput]``, begun at zero and added
-    to W's sum before the chart; the way back reads the sparse entries.
+    to W's sum before the chart; the way back (:meth:`back_rows`) reads them
+    too, by their transpose, beside the sparse entries' way back.
     """
 
     def __init__(self, nInput, nOutput, entries, *, full=False):
         super().__init__(nInput, nOutput, entries)
         self.full = nn.Parameter(torch.zeros(self.nOutput, self.nInput)) if full else None
+
+    def entries_read(self):
+        """Each entry the way up reads, ``(rows, inputs, weights)``: the
+        sparse entries at W (:meth:`w`; ``-1`` past them when compiling) and,
+        with ``full``, every pair, its weight the full entry plus W where a
+        sparse entry stands there."""
+        compiling = torch.compiler.is_compiling()
+        n = self.value.numel() if compiling else self.nnz
+        w = self.w()[:n]
+        rows, inputs = self.entry_row[:n].to(w.device), self.entry_input[:n].to(w.device)
+        if self.full is None:
+            return rows, inputs, w
+        live = (rows >= 0) & (rows < self.nOutput) & (inputs >= 0) & (inputs < self.nInput)
+        dense = self.full.to(w).index_put(
+            (rows.clamp(0, self.nOutput - 1), inputs.clamp(0, self.nInput - 1)),
+            torch.where(live, w, 0.), accumulate=True)
+        every = torch.arange(self.nOutput * self.nInput, device=w.device)
+        return every // self.nInput, every % self.nInput, dense.reshape(-1)
 
     def _full_sum(self, value, inputs, rows, held, stream_rows):
         """The full entries' sum for each of ``rows``, ``[R, ...]`` (``[R, B,
@@ -6102,18 +6121,33 @@ class SparseSigmaLDU(SparseLDULayer):
         concept's value ``y`` ``[nOutput, ...]``: the pseudoinverse the
         padded D gives. Exact for every row of :meth:`returned`; a row no
         concept reads comes back at nothing. Nothing is refused."""
-        inputs = torch.as_tensor(inputs, dtype=torch.long).reshape(-1)
-        S = self.slot_diagonal.numel() if torch.compiler.is_compiling() else self._slots
         # The chart undone; a value at the bound still passes its derivative.
-        a = bounded_atanh(y, EPS_LOG)
-        if not S if torch.compiler.is_compiling() else not self.nnz:
-            return a.new_zeros(len(inputs), *a.shape[1:])
-        at = self.output_slot.to(a.device)
-        x = a.new_zeros(S + 1, *a.shape[1:]).index_add(0, torch.where(at >= 0, at, S), a)
-        back = self.back(x[:S])
-        back = torch.cat((back, back.new_zeros(1, *back.shape[1:])))
-        slot = self.input_slot.to(a.device).index_select(0, inputs.to(a.device))
-        return back.index_select(0, torch.where(slot >= 0, slot, S))
+        return self.back_rows(bounded_atanh(y, EPS_LOG), inputs)
+
+    def back_rows(self, a, inputs):
+        """The way back of ``a`` ``[nOutput, ...]`` (each concept's sum,
+        before the chart) to rows ``inputs`` ``[P]``, ``[P, ...]``: the
+        sparse entries by :meth:`SparseLDULayer.back`, and the full entries,
+        where held, by their transpose. A row beyond the inputs, or one
+        nothing reads, comes back at nothing."""
+        inputs = torch.as_tensor(inputs, dtype=torch.long, device=a.device).reshape(-1)
+        S = self.slot_diagonal.numel() if torch.compiler.is_compiling() else self._slots
+        inside = (inputs >= 0) & (inputs < self.nInput)
+        row = inputs.clamp(0, self.nInput - 1)
+        sparse = bool(S) if torch.compiler.is_compiling() else bool(self.nnz)
+        if sparse:
+            at = self.output_slot.to(a.device)
+            x = a.new_zeros(S + 1, *a.shape[1:]).index_add(0, torch.where(at >= 0, at, S), a)
+            back = self.back(x[:S])
+            back = torch.cat((back, back.new_zeros(1, *back.shape[1:])))
+            slot = self.input_slot.to(a.device).index_select(0, row)
+            out = back.index_select(0, torch.where(inside & (slot >= 0), slot, S))
+        else:
+            out = a.new_zeros(len(inputs), *a.shape[1:])
+        if self.full is not None:
+            weight = self.full.index_select(1, row).to(a) * inside.to(a)          # [nOutput, P]
+            out = out + torch.einsum('vp,v...->p...', weight, a)
+        return out
 
 
 class SigmaPiLayer(Layer):

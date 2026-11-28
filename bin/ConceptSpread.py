@@ -147,13 +147,12 @@ def structure(owner, device=None):
     T, edges, height = _store_edges(owner, V, device)
     R, P, keys = 0, 0, ()
     compiling = torch.compiler.is_compiling()
-    if sigma is not None and (sigma.value.numel() if compiling else sigma.nnz):
+    if sigma is not None and ((sigma.value.numel() if compiling else sigma.nnz)
+                              or getattr(sigma, 'full', None) is not None):
         R = int(sigma.nInput)
-        value = (sigma.w() if compiling else sigma.w()[:sigma.nnz]).to(device)
-        n = len(value)
-        rows = sigma.entry_row[:n].to(device)
-        inputs = sigma.entry_input[:n].to(device)
-        if compiling:
+        # The entries the way up reads, the full ones among them where held.
+        rows, inputs, value = (t.to(device) for t in sigma.entries_read())
+        if compiling or getattr(sigma, 'full', None) is not None:
             live = (rows >= 0) & (rows < V) & (inputs >= 0) & (inputs < R)
             value = torch.where(live, value, 0.)
             rows = rows.clamp(0, max(0, V - 1))

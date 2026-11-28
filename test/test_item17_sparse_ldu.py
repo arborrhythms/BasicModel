@@ -304,7 +304,7 @@ def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
     itself wholly: its read there (``held_at`` and ``place_factor``) is one,
     to within the grading of its code."""
     from types import SimpleNamespace
-    from BasicPercepts import held_at, field_factor, WHERE_WIRES, WHEN_WIRES
+    from BasicPercepts import held_at, field_factor, muxed, where_of, when_of, WHERE_WIRES, WHEN_WIRES
     basic = lesson.basic_percepts
     # The basic percepts' rows, and not their inputs one step back (item 1.4).
     rows = sorted({r for r in lesson.order_zero.entry_input[:lesson.order_zero.nnz].tolist()
@@ -319,13 +319,12 @@ def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
     # back it gives only its coordinates and cannot introduce letters.
     assert place_rows.any()
     assert torch.count_nonzero(what[place_rows]) == 0
-    # Each kept percept as an occurrence of a table: the what on its lanes,
-    # then the where and the when wires.
-    table = torch.cat((torch.stack((read_codes, torch.zeros_like(read_codes)), -1), where, when), 1)[None]            # [1, R, columns, 2]
+    # Each kept percept as an occurrence of a table: the what on one lane,
+    # then the where and the when wires on theirs.
+    table = muxed(read_codes, torch.cat((where, when), 1))[None]                          # [1, R, columns]
     bank = SimpleNamespace(codes=read_codes, identity_width=basic.identity_width, width=width)
     part, whole = held_at(bank, table)
-    place = field_factor(table[..., width:width + WHERE_WIRES, :], where) * \
-        field_factor(table[..., width + WHERE_WIRES:, :], when)
+    place = field_factor(where_of(table, width), where) * field_factor(when_of(table, width), when)
     own = (part * whole * place)[torch.arange(R), 0, torch.arange(R)]
     print(dict(rows=R, own_read=own.tolist()))
     # A code is graded, so its own read is one to within its grading.

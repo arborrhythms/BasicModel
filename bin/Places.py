@@ -32,10 +32,10 @@ def readings(bank):
     # nothing, one past the occurrences.
     O = same.shape[-1]
     at = torch.where(has, torch.nn.functional.pad(same, (0, 1)).int().argmax(-1), O)
-    from BasicPercepts import WHERE_WIRES
-    columns = torch.nn.functional.pad(bank.table[..., bank.width:bank.width + WHERE_WIRES, 0], (0, 0, 0, 1))
+    from BasicPercepts import what_of, where_of
+    columns = torch.nn.functional.pad(where_of(bank.table, bank.width)[..., 0], (0, 0, 0, 1))
     wires = columns.gather(1, at[..., None].expand(-1, -1, columns.shape[-1]))
-    what = torch.nn.functional.pad(bank.table[..., :bank.width, 0], (0, 0, 0, 1))
+    what = torch.nn.functional.pad(what_of(bank.table, bank.width), (0, 0, 0, 1))
     what = what.gather(1, at[..., None].expand(-1, -1, what.shape[-1]))
     return wires, has, what
 
