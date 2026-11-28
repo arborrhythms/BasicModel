@@ -1918,7 +1918,8 @@ middle one is a percept that about fills the window's width, the 128
 below it are its parts and the 128 above it are wholes that hold it.
 
 This replaces Claude's reading in §9.17.5.2 (the k of greatest match of
-extent). Claude's reading of the new rule, not his words: within each
+extent). Asked whether, within each half, those nearest the window's
+size are taken first, Alec: "yes, nearest the windows size." So within each
 half the percepts taken are those nearest the window's size first, the
 parts from the largest down and the wholes from the smallest up, among
 those the salience map passes; a half with fewer than 128 is left short
