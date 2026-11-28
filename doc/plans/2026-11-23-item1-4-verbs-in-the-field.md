@@ -2262,13 +2262,14 @@ the result of pi matrices operating on different modalities. Outputs of the pi's
 modalities are available to the shared sigma." And: "The pi's coming out of the separate
 modalities are included as edges in a sigma by the MTM, as before."
 
-My reading (Claude). When MTM promotes a conjunction of order-zero concepts
-(`FamiliarTier.promote_candidates`, the `'field'` branch), the members' percepts are grouped by
-modality. Each modality with two or more member percepts gets one conjunction row in its own Pi
-(`reserve_conjunction` over that modality's percepts alone), and each such row is brought to the
-conjunction's concept as an edge of its Sigma by `bring_concept`, as it was when there was one
-row. The first build wrote no row when a member concept had percepts in two modalities; that
-refusal is removed. A member read on its against lane still writes no row.
+And: "Modality only exists at the first pi. After that it is ignored by the architecture,
+although it will be separated by the gradient."
+
+My reading (Claude). A row of the first Pi reads the wires of one modality; that is the only
+place the code knows a modality. A basic percept, once made, is an output like any other: MTM
+adds it as an edge of a concept's Sigma without regard to where it came from, and nothing above
+the first Pi tests, groups or separates by modality (`one_modality` is asked only where a
+first-Pi row is written over wires). How a conjunction of two concepts is written is open below.
 
 **Part 2. The map is over places, and its shape is all that binds.** In `Salience.salience`:
 
