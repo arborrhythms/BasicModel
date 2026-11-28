@@ -14162,6 +14162,8 @@ class BasicModel(BaseModel):
                 analysis_input = analysis_input[..., :width]
             _spans = (_ss.stage_analysis_spans(analysis_input, padded=self.word_brackets)
                       if hasattr(_ss, "stage_analysis_spans") else None)
+            if hasattr(_ss, "observe_boundaries") and not target_only:
+                _ss.observe_boundaries(analysis_input)
             _kinds = getattr(_ss, "_staged_analysis_kinds", None)
             # Preserve the complete eager cut for diagnostics. The live
             # WS kernel has exactly inputShape[0] locations and already
@@ -14342,7 +14344,6 @@ class BasicModel(BaseModel):
             _ss._staged_analysis_spans_full = None
             _ss._staged_analysis_kinds_full = None
             _ss._staged_unit_spans = None
-            _ss._staged_part_extents = None
             _ss._staged_tiling_ladder = None
             _ss._staged_unit_parent = None
             _ss._staged_word_primitive_counts = None

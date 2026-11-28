@@ -286,8 +286,7 @@ def test_invalid_trust_configuration_fails_at_construction(monkeypatch, key, val
         ConceptTrust(owner, owner.similarity_codebook)
 
 
-@pytest.mark.parametrize('whitespace', [False, True])
-def test_aligned_serial_sentence_has_no_space_identity_and_a_mark_is_a_word(monkeypatch, whitespace):
+def test_aligned_serial_sentence_has_no_space_identity_and_a_mark_is_a_word(monkeypatch):
     from Models import BasicModel
     from test_cs_sparse_weights import _cs
     owner = _cs(nS=512)
@@ -295,7 +294,7 @@ def test_aligned_serial_sentence_has_no_space_identity_and_a_mark_is_a_word(monk
     isp = SimpleNamespace(_ar_word_part_ids=torch.arange(1,11).reshape(1,10,1),
         _ar_word_part_mask=torch.ones(1,10,1,dtype=torch.bool),
         _word_active_mask=torch.ones(1,10,dtype=torch.bool), _packed_sentence_ids=torch.zeros(1,10,dtype=torch.long))
-    ws = SimpleNamespace(whitespace_units=whitespace, property_rows_for_bytes=lambda word: [])
+    ws = SimpleNamespace(property_rows_for_bytes=lambda word: [])
     ps = SimpleNamespace(_forward_input={'word_texts':[words]}, fuse_parts=lambda parts: parts)
     for space in (ps, ws):
         space.nWhat = 8

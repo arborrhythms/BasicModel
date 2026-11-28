@@ -208,8 +208,6 @@
        Dynamic property discovery may grow this inventory later at an explicit
        optimizer/compiled-graph reset boundary. -->
   <WholeSpace>
-    <digitWholes>true</digitWholes>
-    <whitespaceUnits>true</whitespaceUnits>
     <analysis>meronomy</analysis>
     <!-- Per-vector invertible membership coupling. This is not the optional
          parallel CS mixing matrix and never mixes word/location slots. -->

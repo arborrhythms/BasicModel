@@ -40,7 +40,7 @@ def grounded_model(tmp_path, pool=4, inventory=None, load_data=False, field_slot
         'ConceptualSpace/nVectors': 8 * pool if inventory is None else inventory,
         'WholeSpace/nInput': slots, 'WholeSpace/nOutput': slots,
         'WholeSpace/nVectors': 16,
-        'WholeSpace/analysis': 'meronomy', 'WholeSpace/digitWholes': False,
+        'WholeSpace/analysis': 'meronomy',
         'WholeSpace/divideWithinWhole': False, 'OutputSpace/nInput': slots,
     }
     if separate_chooser is not None:

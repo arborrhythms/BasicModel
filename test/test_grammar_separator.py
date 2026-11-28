@@ -187,7 +187,7 @@ def test_native_grammar_leaves_match_the_presented_bytes_for_every_latin1_charac
     spans = torch.stack((start, start + 1), dim=-1)
     spans = torch.cat((spans, torch.tensor([[28, 33], [0, 0], [9, 20]])))[None]
     active = torch.ones_like(spans[..., 0], dtype=torch.bool)
-    expected = torch.tensor([[not bytes(range(lo, hi)).decode('latin1').isspace()
-                              for lo, hi in spans[0].tolist()]])
+    # Every present unit is a leaf, whitespace included.
+    expected = torch.tensor([[hi > lo for lo, hi in spans[0].tolist()]])
     actual = torch.compile(grammar_leaves, backend='eager', fullgraph=True)(surface, spans, active)
     torch.testing.assert_close(actual, expected)

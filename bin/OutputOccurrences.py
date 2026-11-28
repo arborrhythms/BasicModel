@@ -144,16 +144,13 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
             raw = owner.word_surface_for_row(int(selected[b, w]))
             if raw is None:
                 raise ValueError('a generated terminal has no owned native surface')
-            # One space after a word, none before a mark (a form whose first
-            # byte is no letter or digit). Provisional (seventeenth pass,
-            # item 5): the idea's root carries one place, not its span.
-            if cursor and not raw[:1].isalnum():
-                cursor -= 1
+            # Each terminal follows the last; a space is said only as a
+            # terminal of its own. The idea's root carries one place, not its span.
             where[b, w] = where.new_tensor((cursor, cursor + len(raw)))
             if places is not None and bool(places[1][b, w]):
                 start = int(places[0][b, w])
                 where[b, w] = where.new_tensor((start, start + len(raw)))
-            cursor += len(raw) + 1
+            cursor += len(raw)
     wires = None
     if when is None:
         tick = model.present()

@@ -757,12 +757,10 @@
     <butterfly>false</butterfly>
     <lbgThreshold>0.5</lbgThreshold>
     <divideWithinWhole>true</divideWithinWhole>
-    <digitWholes>false</digitWholes>
-    <boundaryTypes>canonical</boundaryTypes>
-    <whitespaceUnits>false</whitespaceUnits>
-    <boundaryLearningRate>0.0</boundaryLearningRate>
+    <boundaryTypes>none</boundaryTypes>
+    <boundaryLearningRate>1.0</boundaryLearningRate>
     <boundaryDensityWeight>0.05</boundaryDensityWeight>
-    <boundaryUpdateEvery>32</boundaryUpdateEvery>
+    <boundaryUpdateEvery>4</boundaryUpdateEvery>
     <boundaryTypeWeight>0.25</boundaryTypeWeight>
     <!-- 0: the unit seed of the codebooks. -->
     <initScale>0</initScale>

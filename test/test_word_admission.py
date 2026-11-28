@@ -312,7 +312,7 @@ def test_grammar_word_admission_keeps_nonlexical_percept_extent(monkeypatch):
     torch.testing.assert_close(model._reading_word_extents, spans)
 
 
-@pytest.mark.parametrize('surface, expected', [('', False), (b'', False), (' \t', False),
+@pytest.mark.parametrize('surface, expected', [('', False), (b'', False), (' \t', True),
     ('\u2014\u3002', True), (' \u2014 ', True), (b'\xe2\x80\x94', True),
     ('alpha', True), ('alpha.', True), ('2', True), ('+', True)])
 def test_lexical_form_predicate_uses_unicode_categories(surface, expected):

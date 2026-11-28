@@ -278,10 +278,9 @@ def stage_input(model):
 
     native_spans_available = torch.is_tensor(fi.get('sentence_bytes')) and torch.is_tensor(fi.get('unit_spans'))
     if native_spans_available:
-        from WordSurfaces import reading_forms, trimmed_spans
+        from WordSurfaces import reading_forms
         byte_surface, units = fi['sentence_bytes'], fi['unit_spans']
-        trimmed = trimmed_spans(byte_surface, units)
-        spans, ids = reading_forms(byte_surface, units, active, trimmed=trimmed)
+        spans, ids = reading_forms(byte_surface, units, active)
     if pool_words is not None:
         if not native_spans_available:
             raise ValueError('MTM word names require their native occurrence spans')
@@ -313,7 +312,7 @@ def stage_input(model):
                     from Spaces import _analysis_property_signature
                     from WordSurfaces import reading_property_signatures
                     lut, discard = _analysis_property_signature(whole_space, device=units.device)
-                    property_bits = reading_property_signatures(byte_surface, trimmed, lut, discard).tolist()
+                    property_bits = reading_property_signatures(byte_surface, units, lut, discard).tolist()
                 bits = property_bits[b][w]
                 wholes = [row for row in range(min(int(whole_space.nVectors), 63)) if bits & (1 << row)]
             else:
@@ -326,17 +325,15 @@ def stage_input(model):
             for w in range(W):
                 text=str(texts[b][w]) if b<len(texts) and w<len(texts[b]) else ''
                 raw=text.encode('latin1','replace')
-                leading=len(raw)-len(raw.lstrip());surface=raw.strip()
                 if raw:
                     start, stop = intervals[b][w]
-                    lo=int(start)+leading
-                    hi=int(stop)-(len(raw)-len(raw.rstrip()))
+                    lo,hi=int(start),int(stop)
                 else:
                     lo=hi=0
-                form=surface.decode('latin1')
+                form=raw.decode('latin1')
                 if not native_spans_available:
-                    row.append((lo,hi) if surface else (0,0))
-                word=found(b,w,form,lo,hi) if surface else None
+                    row.append((lo,hi) if raw else (0,0))
+                word=found(b,w,form,lo,hi) if raw else None
                 seen.append(word is not None);words.append(-1 if word is None else int(word))
                 if not native_spans_available:
                     if form and form not in vocabulary:

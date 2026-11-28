@@ -228,11 +228,10 @@ def stage(model):
         surface, units = prepared['units']
         prepared['word_bytes'] = TargetWords((surface, units))
         if hiding and getattr(ps, 'form_links', None) is not None and 'unit_longest' in source:
-            from WordSurfaces import bytes_at, trimmed_spans
-            trimmed = trimmed_spans(surface, units)
-            lengths = trimmed[..., 1] - trimmed[..., 0]
+            from WordSurfaces import bytes_at
+            lengths = (units[..., 1] - units[..., 0]).clamp_min(0)
             width = min(surface.shape[1], source['unit_longest'])
-            data, _ = bytes_at(surface, trimmed, lengths > 0, width)
+            data, _ = bytes_at(surface, units, lengths > 0, width)
             prepared['withheld_form_rows'] = ps.form_links.read(
                 data.flatten(0, 1), lengths.flatten(), admit=False).reshape_as(lengths)
     model._omission_targets = prepared

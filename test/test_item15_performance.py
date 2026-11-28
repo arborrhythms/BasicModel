@@ -698,8 +698,8 @@ def test_word_property_runs_fullgraph_matches_observed_bytes():
     active = torch.tensor([[True, True, False], [True, False, True]])
     offsets = torch.tensor([[0, 8, -1], [7, 19, 22]])
     capture = torch.compile(word_property_runs, backend='eager', fullgraph=True)
-    for slots, digit in ((1, 0), (4, 2)):
-        counts, edges = capture(surface, spans, active, offsets, lut, 4, digit, slots, dtype=torch.float32)
+    for slots in (1, 4):
+        counts, edges = capture(surface, spans, active, offsets, lut, 4, slots, dtype=torch.float32)
         expected = torch.zeros_like(counts)
         expected_edges = torch.zeros_like(edges)
         for b, row in enumerate(surface.tolist()):
@@ -708,7 +708,7 @@ def test_word_property_runs_fullgraph_matches_observed_bytes():
                 while active[b,w] and i < hi and slot < slots:
                     signature = int(lut[row[i]])
                     j = i + 1
-                    while j < hi and int(lut[row[j]]) == signature and not signature & digit:
+                    while j < hi and int(lut[row[j]]) == signature:
                         j += 1
                     if signature and not signature & 4:
                         for byte in row[i:j]:

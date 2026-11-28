@@ -64,7 +64,6 @@
     <nDim>24</nDim>
     <nOutput>16</nOutput>
     <analysis>meronomy</analysis>
-    <digitWholes>false</digitWholes>
     <divideWithinWhole>false</divideWithinWhole>
   </WholeSpace>
   <OutputSpace>

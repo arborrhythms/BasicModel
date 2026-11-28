@@ -1345,25 +1345,16 @@
            percepts alone do not attest. Default TRUE (live wiring); explicit
            false keeps the undivided span (the pre-T3 unattested fallback). -->
       <xs:element name="divideWithinWhole" type="xs:boolean" minOccurs="0"/>
-      <!-- Every DIGIT byte is a whole by itself at the analysis cut, so a
-           numeral word divides into its digits (each with its own .where).
-           Default false (byte-identical). Alec 2026-09-10: the digit whole. -->
-      <xs:element name="digitWholes" type="xs:boolean" minOccurs="0"/>
-      <!-- Initialisation of the learned boundary predicates (fold-ladder
-           plan, contract 3): canonical (the four classes as priors) or none
-           (no boundary type; the cold-start test). -->
+      <!-- The learned boundary predicates (fold-ladder plan, contract 3)
+           start with no boundary (none): at first each byte is a unit, and
+           the recurrence score at boundaryLearningRate turns boundaries on. -->
       <xs:element name="boundaryLearningRate" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="boundaryDensityWeight" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="boundaryUpdateEvery" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="boundaryTypeWeight" type="nonNegativeFloat" minOccurs="0"/>
-      <!-- Present whitespace runs as units whose grammatical operation is
-           the null operation (fold-ladder plan, contract 3), instead of
-           discarding them as a boundary-only class. Default false. -->
-      <xs:element name="whitespaceUnits" type="xs:boolean" minOccurs="0"/>
       <xs:element name="boundaryTypes" minOccurs="0">
         <xs:simpleType>
           <xs:restriction base="xs:string">
-            <xs:enumeration value="canonical"/>
             <xs:enumeration value="none"/>
           </xs:restriction>
         </xs:simpleType>

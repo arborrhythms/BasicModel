@@ -15,8 +15,8 @@ def occupied_width(active):
 
 
 def is_lexical_form(value):
-    """Known text needs a character other than whitespace: all content of
-    the input is a word, marks included.
+    """Known text is any non-empty spelling: every unit of the input is a
+    form, whitespace and marks included.
 
     Bytes use the definition index's decoding. An opaque native part key
     carries no text to classify and retains its existing identity contract.
@@ -26,7 +26,7 @@ def is_lexical_form(value):
     if isinstance(value, str) and '\0' in value:
         # Zero content is the out-of-band omission, never an admitted word.
         return False
-    return not isinstance(value, str) or any(not c.isspace() for c in value)
+    return not isinstance(value, str) or len(value) > 0
 
 
 def capacity(value):
@@ -104,21 +104,6 @@ def bytes_at(surface, spans, active, capacity):
     return data, valid
 
 
-def trimmed_spans(surface, spans):
-    """The visible extent after bytes.strip(), including vertical tab and form feed."""
-    length = surface.shape[1]
-    if not length:
-        return torch.zeros_like(spans)
-    lo, hi = spans.unbind(-1)
-    pos = torch.arange(length, device=surface.device)
-    visible = (surface != 32) & ((surface < 9) | (surface > 13))
-    first = torch.where(visible, pos, length).flip((1,)).cummin(1).values.flip((1,))
-    last = torch.where(visible, pos + 1, 0).cummax(1).values
-    start = torch.nn.functional.pad(first, (0, 1), value=length).gather(1, lo)
-    end = torch.nn.functional.pad(last, (1, 0)).gather(1, hi)
-    return torch.where((start < end)[..., None], torch.stack((start, end), -1), 0)
-
-
 def spelling_sources(surface, bounds, present, *, across_pages=False):
     """The first observed seat with the same length and every byte in the same order."""
     width = surface.shape[1]
@@ -163,14 +148,12 @@ def spelling_sources(surface, bounds, present, *, across_pages=False):
     return torch.where(present, first.reshape_as(present), -1)
 
 
-def reading_forms(surface, spans, active, *, trimmed=None):
+def reading_forms(surface, spans, active):
     """Name each ordered spelling by its first live occurrence on the same page."""
     if not surface.shape[1] or not active.shape[1]:
         return torch.zeros_like(spans), torch.full_like(spans[..., 0], -1)
-    if trimmed is None:
-        trimmed = trimmed_spans(surface, spans)
-    present = active & (trimmed[..., 1] > trimmed[..., 0])
-    bounds = torch.where(present[..., None], trimmed, 0)
+    present = active & (spans[..., 1] > spans[..., 0])
+    bounds = torch.where(present[..., None], spans, 0)
     return bounds, spelling_sources(surface, bounds, present)
 
 
@@ -496,15 +479,9 @@ def unit_texts(surface, units):
 
 
 def grammar_leaves(surface, spans, active):
-    """Mask all-whitespace Latin-1 units in the native byte presentation."""
-    # Serial word surfaces use lossless Latin-1. Python str.isspace()
-    # includes the four information separators, NEL and NBSP on this chart.
-    space = (((surface >= 9) & (surface <= 13)) | ((surface >= 28) & (surface <= 32))
-             | (surface == 133) | (surface == 160))
-    prefix = torch.nn.functional.pad(space.long().cumsum(-1), (1, 0))
+    """Every present unit of the native byte presentation is a leaf."""
     lo, hi = spans.unbind(-1)
-    spaces = prefix.gather(1, hi) - prefix.gather(1, lo)
-    return active & ~((hi > lo) & (spaces == hi - lo))
+    return active & (hi > lo)
 
 
 def primitive_support(data, valid):
