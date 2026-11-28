@@ -2142,6 +2142,70 @@ My reading (Claude), each to be corrected by him:
   of the frame, so a both across sizes (`archery` over `archer`) is not removed by narrowing the
   place alone.
 
+### 9.17.5.8 What and where unmuxed; the salience map does the binding (Alec, 2026-11-28)
+
+This replaces the frame of §9.17.5.7 and the table of 256 muxed rows of §9.17.5.2 to §9.17.5.5.
+His words, in the order given.
+
+On the three readings that still write against values at percepts: "that sounds correct, since
+that negation can still enter in but only at the symbolic level; animals remain grounded in
+whatIs."
+
+"I wonder if we can let attention operate on the symbolic activations (now seen as superior to
+conceptual activations because of their ability to aggregate and their approximate 1:1
+representations of them). Then we don't need a window of any particular size, and the percepts are
+known to whatever degree the perceptual/symbolic wires get lit. This is another move where
+wires/activations are informative, rather than the transmission of codes themselves."
+
+"What the frame provides that is otherwise lost is the muxing of .what activation and .where
+activation. I do not know how to do that with just wires."
+
+"So the read of heterogenous symbols should go ahead. The replacement of percept-by-content with
+percept-by-activation is more efficient, but pi's operating over the percepts offers a benefit
+that operating on their activations cannot recover; namely, the weighted product of the
+perceptual space (which does not exist for symbols). But the data copies are a result of muxing
+.what .where .when If we let PI operate on those domains independently and let attention "figure
+out" what is where by narrowing to determine, we save data copy at the expense of more
+attendings."
+
+"The third option is what I had done a while ago within a Subspace. Hopefully that still exists;
+the demuxed channels exist there, and we can have an .active or .index that ranges over them.
+What you are suggesting is that we never call materialize() to get the muxed vector (although at
+that time, perceptual and conceptual spaces were bound tightly). But I guess I want to disagree
+that binding on what and where happens. Faces are a good example; features are turned upside down
+and we don't even notice."
+
+"So at a given attended location, we see what and where, but these two are not muxed; but the
+conjunction of what's and where's will trigger frequently occurring collections, such as a smile
+or a word that can exist within that soup without needing a one:one binding. Practically, I see
+PIs as being able to operate on the unmuxed spaces, then, as driven by attention. Those form basic
+percepts *in each modality*, which are combined at the sigma that forms basic concepts."
+
+"This is great, but preserve the complexity of attention; it is a salience map, not a single
+.where, and that complexity is what solves the binding."
+
+My reading (Claude), each to be corrected by him:
+
+- `.what`, `.where` and `.when` are read as separate channels, never muxed into one row
+  (`SubSpace` in `bin/Spaces.py` still has `demux`, `mux` and `materialize`; the percept bank
+  builds its own muxed table today). A Pi over each channel makes basic percepts of that
+  modality; the Sigma of order zero joins them into basic concepts (§9.17.3.3 b).
+- Attention is the salience map made by reverse from the lit symbols: graded, of any shape,
+  over both the what and the where. It multiplies the located input. Above that point nothing
+  holds a what bound to a where. The map's shape is what selects one thing's whats and wheres
+  together, so narrowing the map is what binds.
+- No single window, no middle percept, no ordering by size. What I wrote of a where "relative to
+  the attended place" is withdrawn with it.
+- Order inside a form rides in the what: a form is its two parts one shorter, so `dog` and `god`
+  differ in their runs. A known form supplies its own order; an unknown string is taken in by
+  narrowing.
+- The Sigma sums, so under a wide map a basic concept may be lit by a what and a where that
+  belong to different things. That and "both" on a symbol are the same condition, and one
+  narrowing settles each.
+- Open, mine: what makes a where-percept placeless (a smile anywhere). His earlier answer was to
+  vary the place in training.
+- A toy before a pass (known and unknown words, separate channels, looks counted).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
