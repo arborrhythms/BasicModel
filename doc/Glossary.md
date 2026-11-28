@@ -85,7 +85,7 @@ their constituent percepts occur at the same time, so there is no basis for
 abstraction into a noun". The word over its occurrences is
 its concept of order zero; the word as a thing is that concept's symbol;
 a kind of words, such as noun, collects those symbols. The *basic level* is the basic
-percepts and the concepts of order zero. A mind with the basic level alone has
+percepts and the concepts of order zero. A mind with the basic level alone reads
 no symbols.
 
 **Concept.** What bears meaning. In a reading a concept is one signed value:
