@@ -3006,6 +3006,14 @@ Traced in the source (a read-only trace, 2026-11-28; nothing run). Partly, partl
   form inside the unit is used once it is promoted and has its row. But a form's count rises
   only when it is read as a whole unit; a run inside a long unit never counts.
 
+Alec, on that: "you might be right that it does not reach attention, but there is an error
+from reconstruction on every step, and that might warrant attention (which triggers the
+algorithm to identify parts). Again, I don't want to go too far into making this algorithm work
+since we had the powerset of parts algorithm working well, but its worth exploration since it
+is more humanistic." So the counting of every run inside a unit (`FormLinks`) stays as it is.
+Parts identified by need, where reconstruction errs and attention goes, is an exploration, by
+a toy first, and changes no source until he says so.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
