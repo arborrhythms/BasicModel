@@ -2637,6 +2637,32 @@ time an entry is held, so a fixed level on it does not tell worth from age. At t
 first half, without permanence, a true entry's size is 0.75 to 0.94 and a junk entry's 0 to
 0.055: size, or the sum taken as a rate, separates them cleanly. Not decided: which measure.
 
+**Two pools, not kept values (Alec, 2026-11-28).** "Usefulness is fine for forgetting, error
+times activity seems good for admission as opposed to randomness, as well as explicit MTM
+teaching. We probably want explicit teaching to be able to be marked as unforgettable (in terms
+of sparsity, not determination of the present weights). If conceptual activation is itself
+sparse, then presumably forgetting is mitigated by concepts only being present when they are
+active (as indicated by top-down relevance). Does that sound like it would preserve weights? In
+which case, we don't need to preserve weights at specific values, we just need candidate pools
+and permanently accepted pools."
+
+Measured in the toy (Claude; three seeds, admission by error times activity). An entry's
+gradient is its concept's error times its percept's activity, so an entry whose percept is
+silent, or whose concept is not active, is not moved at all. What forgot the first half was
+the decay and the dropping, never the gradient. With a candidate pool (decayed, dropped by
+smallness) and an accepted pool (neither), and no value held in place:
+
+| Accepted after a trial of | Level of usefulness | First half kept after the second | Second half found | Accepted, of 768 |
+|---|---|---|---|---|
+| none accepted | | 0% (error 0.23) | 91% | 0 |
+| 256 steps | 2^-6 | 88% (error 0.031, from 0.029) | 43% | 574 |
+| 512 steps | 2^-5 | 74% (0.066) | 63% | 398 |
+| 256 steps | 2^-5 | 54% (0.11) | 76% | 240 |
+
+So the accepted pool preserves the weights as he reasons. The test for acceptance is the
+delicate part: a low level accepts junk and crowds out what is taught later, a high one lets
+true entries go. The toy has 12 entries a row for 8 true ones and no explicit teaching.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
