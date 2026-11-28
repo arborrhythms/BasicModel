@@ -3266,6 +3266,65 @@ the parsed sentence in STM, as a cognitive structure such as an M0 or M1 over kn
 structure of M0, or of M1 over known things of M0; it is not a sentence of text. Recorded with
 the digression; not part of this pass.
 
+### 9.17.5.15 The order from here, and the two passes on the matrices (2026-11-28)
+
+Alec, on the order: "That order is fine, go ahead". The order: the syntax keeps and says the
+delimiter; fragments by part of speech (§9.17.5.14); the branch merged into main with a full
+sweep; the where Pi as the what Pi; the Sigma sparse with one pool, then the symbols' Pi
+without its member list; the lesson that teaches attention, the rest of the one loop, text and
+intensity, verbs; the docs.
+
+**The where Pi as the what Pi (text for the implementer, Claude).** Alec: "the what pi and where
+pi should be treated similarly", and of a Pi: "the point of the PI is to define the
+neighborhood for that concept".
+
+1. A row of the where Pi is learned weights over the where channel, its neighbourhood, begun
+   at the place it was reserved for, as a what row is weights over the what columns begun at
+   its code. The same for when.
+2. The where Pi reads its channel as a field, as the what Pi reads its own: the places lit in
+   what the look returned, all at once. A row's read is the weighted product over that field;
+   it is not a region tested against one occurrence's address.
+3. A row over two places is weights on both. `BasicPercepts.by_members` and what a conjunction
+   of places still keeps in `SparsePiLayer3.value` go; with `basicFullMatrices` on, nothing
+   of the first Pi is read from fixed values.
+4. Where the gradient reaches a place row (the threshold test that passes none today), it
+   moves the weights. Then `basicFullL1` on XOR again.
+5. XOR on the command line, the place lesson and the readings band still pass; report what the
+   where channel as a field costs in memory at `placeCapacity` 1,024.
+
+**The Sigma sparse, with one pool (text for the implementer, Claude).** Alec: "let's keep Pi
+full, and Sigma as sparse. Presumably that will be the case at all orders"; "Your proposal for
+sigma admission is great. Please make promotions enabled from MTM also"; "we can skip the
+permanent pool idea on the basis that unused concepts will not be trained."
+
+1. The order-zero Sigma is the sparse matrix alone. Its full matrix (`SparseSigmaLDU.full`,
+   `_full_sum`, `back_rows`' full branch, `entries_read`'s full branch) is removed, and
+   `basicFullMatrices` then speaks of the first Pi only.
+2. Admission. For every pair of a concept and a percept lit in the sentence, the gradient on
+   the absent entry is the concept's error times the percept's activity; it is accumulated
+   over a period. At the end of a period as many absent entries are admitted as were dropped,
+   drawn in proportion to that sum, each at zero. MTM's teaching admits an entry the same
+   way, at zero, where today it begins one by rule; a concept's own entry is still begun at
+   one.
+3. Dropping. At the end of a period the smallest entries are dropped: a share of those held,
+   by size. An entry admitted in the period just ended is not dropped in it.
+4. No entry is permanent and no weight is held in place. An entry whose percept is silent or
+   whose concept is not active takes no gradient and no decay, so it keeps its size.
+5. Settings in `data/model.xml`: the period, the share dropped, and the entries a concept may
+   hold, each a power of two; the toy used 64 steps, an eighth, and 12 entries a row for 8
+   true ones.
+6. Measured and reported: the entries found against the full matrix's on XOR and on the place
+   lesson; after a second lesson, how many of the first lesson's entries are still held and
+   the first lesson's error (the toy forgot the first wholly when it also decayed what was
+   silent, which item 4 forbids); `test_definition_integrity` and the pretraining checkpoint
+   test, which failed for the full matrix's way back.
+7. The same admission and dropping for the Sigmas of the higher orders, if they are built on
+   the same layer; if not, report what each uses.
+
+Then, as its own pass: the symbols' Pi holds weights and no member list
+(`SymbolTable.cover`, `order_zero_members` go); a weight of zero is "not in the receptive
+field" and counts as one going up and going down.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
