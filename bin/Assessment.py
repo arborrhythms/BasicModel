@@ -502,6 +502,27 @@ def units_across_modality(model):
     return dict(sorted(Counter(order for _, order, _ in units(model._concept_owner())).items()))
 
 
+#: The operators that run in the echo lesson (plan §9.11, §9.15, 5):
+#: ``attend``, and ``done`` to close the sentence. With no generate rule and
+#: no thought operator running, the answer is one output
+#: (:meth:`Language.LanguageSpace.answers_once`).
+ECHO_OPERATORS = ('attend', 'done')
+
+
+def begin_echo_lesson(model):
+    """Raise the operators of the echo lesson (:data:`ECHO_OPERATORS`) that
+    do not run yet (:meth:`Language.LanguageSpace.make_available`), the
+    assessment's step from ``attend`` alone to ``attend`` and ``done``.
+    Returns the names raised. The operators of the stages after the 1.00
+    row (``doc/ModelAge.md``, "How the tasks are taught") are not raised
+    here."""
+    language = model.languageSpace
+    raised = tuple(name for name in ECHO_OPERATORS if not bool(language.runs(name)))
+    for name in raised:
+        language.make_available(name)
+    return raised
+
+
 def _attained_age(rows):
     """Award complete, consecutive age groups in the measured chart."""
     if not rows:

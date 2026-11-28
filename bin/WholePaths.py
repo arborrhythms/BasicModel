@@ -148,7 +148,8 @@ def output(model, state, observation, sid, active, registry, *, trace=None, depa
                                       selected_thoughts=observation['thoughts'])
     options = walk_options(trace, departure, reuse=reuse)
     construction = model.reverseOutput(understanding, derivation,
-                                      _walk_options=dict(options, return_candidates=True))
+                                      _walk_options=dict(options, return_candidates=True),
+                                      field=observation.get('done_field'))
     cost = answer_cost(model, construction, observation['thoughts'], questions, active, registry, supplied=bool(supplied))
     residual(registry, model._last_output_walk_trace, active, 'output')
     model._sentence_answer_cost = cost
@@ -266,6 +267,8 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None):
             from ReferenceClose import decision_tensors
             observation['bind_decisions'] = decision_tensors(
                 observation.get('reference_plans', ()), observation['record'].root)
+            # This path's field at done, for the single output (output).
+            observation['done_field'] = model.__dict__.get('_sentence_done_field')
         observation['incoming_trust'] = float(trust)
         # Reconstruction has its own operated field. Questions and the
         # answer reader start from what this sentence understood.
@@ -533,7 +536,11 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
         trace=rows[0].trace, texts=tuple(value.texts[row] for row, value in enumerate(rows)))
     model._kept_path_output = detached(result)
     old_actions = getattr(model, '_kept_path_output_actions', None)
-    actions = [old_actions if i == len(paths) else paths[i].output_trace[0] for i in used]
+    # An answer made as one output (Output.single_output) took no walk and
+    # has no walk's actions.
+    none = torch.full((len(owners), 0), -1, dtype=torch.long, device=owners.device)
+    actions = [(none if old_actions is None else old_actions) if i == len(paths) else
+               none if paths[i].output_trace is None else paths[i].output_trace[0] for i in used]
     model._kept_path_output_actions = select_padded(actions, owners, fill=-1).detach()
 
 

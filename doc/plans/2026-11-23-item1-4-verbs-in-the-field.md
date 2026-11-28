@@ -1272,6 +1272,42 @@ built on both and corrected if he says otherwise.
    (cost before and after, how often `attend` is taken on the word), as a
    measurement and not as a gate.
 
+### 9.16 The single output is built; the lesson with other words teaches `done` (measured, Claude, 2026-11-27)
+
+Built as §9.15: `LanguageSpace.answers_once`, `Output.single_output` (one
+`model.reverse` of `Looks.field_at_done`), `Assessment.begin_echo_lesson`
+raising `done`, the data `data/lessons/echo-among-words.json`, and
+`test/test_item14_single_output.py`. With the default running operators
+nothing changes.
+
+Measured on a model with `attend` and `done` alone:
+
+- *One word in, the same word out* (the chart's 1.00 row): 19 of 19. The
+  opening's wide look reversed once is the word; no look is needed.
+- *The word among two others, at a varying place* (18 cases, 6 rounds):
+  the answer's cost fell from 0.921 to 0.683 by the model ceasing to look.
+  Before, `done` was taken first in 0 of 18 and 320 of 576 looks were on
+  the word; after, `done` first in 18 of 18 and no look. The answer was
+  the word in 0 of 18 before and after. In the first round a kept path
+  that looked cost 0.919 against 0.677 for one that did not.
+- *The gradient* reaches `RequestRead`'s `ask` and `where` weights from the
+  last look (norms 0.003 to 0.03); nothing reaches earlier looks, whose
+  trace and memory are carried detached.
+
+Why a look costs more, as found:
+
+1. An untaught request is uniform (`requestReadStart`), so a look's field
+   is every reading of the sentence again, only weaker than the opening.
+   A look gives nothing the opening did not, at a lower strength.
+2. The reversal puts each reading back at its own place in the input. The
+   answer's bytes start at place zero. Nothing carries the word from its
+   place in the input to the answer's frame, so a look on the right word
+   at place two is scored as wrong wherever the bytes differ.
+
+So Alec's first stage (the same word in and out) holds with no look, and
+the stage with other words fails on place, not on attention. Open, for
+Alec: where the answer's place comes from.
+
 **Second pass (superseded by §9.15).** The single output of §9.12:
 while no generate rule and no thought operator runs, the answer is the
 sentence's field reversed once to its bytes, its cost reaching the look's

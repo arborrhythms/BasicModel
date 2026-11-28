@@ -9209,7 +9209,12 @@ class BasicModel(BaseModel):
         # Recover only its actual selected completed field; this performs no
         # extra parse, learned classification, thought execution or LTM write.
         language = getattr(self, "languageSpace", None)
-        if language is not None and registry is not None and (choose_thoughts or without_thought) and not explicit_output:
+        # Where the answer is one output (no generate rule and no thought
+        # operator runs) it is the field reversed once (Output.single_output):
+        # no meaning is made for each word read and no walk is prepared.
+        once = language is not None and language.answers_once()
+        if (language is not None and registry is not None and (choose_thoughts or without_thought)
+                and not explicit_output and not once):
             for row, entry in enumerate(fields):
                 if row in selected_rows or entry is None:
                     continue
@@ -9304,7 +9309,7 @@ class BasicModel(BaseModel):
             conditioning_context=context, questions=questions,
             selected_thoughts=selected_thoughts,
             answer_meanings=tuple(answer_meanings))
-        if current_fields and understanding.sentence_records:
+        if current_fields and understanding.sentence_records and not once:
             record = understanding.sentence_records[-1]
             materialized = self._materialize_answer_idea(understanding, derivation, questions)
             root = self._generation_read(materialized[0], record=record)
@@ -10093,7 +10098,7 @@ class BasicModel(BaseModel):
     from RowTime import produced as _produced_sentence
     @_produced_sentence
     @_sentence_query_mask
-    def reverseOutput(self, understanding, derivation, *, score=None, _walk_options=None):
+    def reverseOutput(self, understanding, derivation, *, score=None, _walk_options=None, field=None):
         """Realize a prepared AnswerDerivation without running resolution.
 
         Condition its owned concepts once, then use the independent generate
@@ -10101,6 +10106,13 @@ class BasicModel(BaseModel):
         Dense prepared seeds remain supported for topologies
         without row programs. Desired answers enter scoring later; synthesis
         preserves the carriers needed by reconstruction.
+
+        Where no generate rule and no thought operator runs
+        (:meth:`LanguageSpace.answers_once`) the answer is one output: the
+        conceptual field as it stands at ``done`` reversed once
+        (:func:`Output.single_output`). ``field`` is that field for the path
+        being scored; where it is not given, the field each stream kept at
+        its sentence's ``done`` is read (:meth:`_kept_field_at_done`).
         """
         if not isinstance(understanding, Understanding):
             raise TypeError("output expects an Understanding")
@@ -10114,6 +10126,13 @@ class BasicModel(BaseModel):
             return construction
         self._last_output_comparison=None
         self._last_output_walk_trace=None
+        if derivation.sentence_states and self.languageSpace.answers_once():
+            from Output import single_output
+            if field is None:
+                field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
+            construction = single_output(self, derivation, field)
+            self._last_answer_construction = construction
+            return construction
         cs = self.conceptualSpace
         ps = self.perceptualSpace
         questions = derivation.questions
@@ -10182,6 +10201,23 @@ class BasicModel(BaseModel):
                     {'operation': 'generate:occurrences'}, {'operation': 'reverse:order_zero'}), texts=texts)
         self._last_answer_construction = construction
         return construction
+
+    def _kept_field_at_done(self, sentence):
+        """The conceptual field each stream kept when ``done`` was taken in
+        sentence ``sentence``: the last field of the path kept for that
+        stream (``_sentence_look_fields``, one tuple of the path's fields for
+        each stream), its row taken from that path's field
+        (:func:`SentenceField.select_fields`); the opening's field where the
+        sentence had no looks."""
+        sid = int(sentence)
+        kept = getattr(self, '_sentence_look_fields', {}).get(sid)
+        if not kept:
+            return self._sentence_open_fields.get(sid)
+        from SentenceField import select_fields
+        streams = [fields[-1]['field'] for fields in kept]
+        if all(field is streams[0] for field in streams):
+            return streams[0]
+        return select_fields(streams, torch.arange(len(streams), device=streams[0].evidence.device))
 
     def _output_target_cost(self, construction, values):
         """Answer error on already realized outputs; targets never enter a walk."""
@@ -22086,6 +22122,12 @@ class BasicModel(BaseModel):
                         if bool(rows.any()):
                             arrival(word,rows)
                 look_trials.append(looks)
+                # The field as it stands at done, which the single output
+                # reverses (Output.single_output): this path's last look's,
+                # or the opening's where the path took no look.
+                done_field = None if looks is None else looks.field_at_done()
+                self._sentence_done_field = (self._sentence_open_fields.get(sid)
+                                             if done_field is None else done_field)
                 attention_trials.append(reading)
                 if separate_closing:
                     # Closing has no word brick, even if the last source word

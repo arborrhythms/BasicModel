@@ -674,6 +674,13 @@ class Looks:
             model.__dict__.pop('_fragment_leaf', None)
         return True
 
+    def field_at_done(self):
+        """The conceptual field as it stands when ``done`` is taken: the
+        field the last look returned, or the opening's wide look where no
+        ``attend`` was taken. Attached: it is read by the single output
+        (:func:`Output.single_output`), whose cost reaches the request."""
+        return self.fields[-1]['field'] if self.fields else None
+
     def end(self):
         """Close the path's looks: with the unit delay, its kept field is
         written into the delay; the walk's reading is returned."""

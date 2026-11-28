@@ -11384,6 +11384,12 @@ class LanguageSpace(nn.Module):
         for label, rules in zip(('compose_binary', 'compose_unary', 'generate_binary', 'generate_unary'), groups):
             self.register_buffer(f'_{label}_availability', torch.tensor(
                 [names.index(rule.method_name) for rule in rules], dtype=torch.long), persistent=False)
+        # The operators that can make an answer of several outputs: each
+        # generate rule and each thought operator (:meth:`answers_once`).
+        self.register_buffer('_answer_operators', torch.tensor(sorted(
+            {names.index(rule.method_name) for rules in groups[2:] for rule in rules}
+            | {names.index(name) for name in thoughts if isinstance(name, str)}), dtype=torch.long),
+            persistent=False)
         operations = getattr(self.language_layer, 'operation_layer', None)
         if operations is not None:
             # A reference, not a submodule: the buffer stays the language
@@ -11399,6 +11405,18 @@ class LanguageSpace(nn.Module):
         """Whether the operator ``name`` runs: a 0-dim bool tensor, a view of
         its flag (no read to the host)."""
         return self.rule_available[self.rule_names.index(name)]
+
+    def answers_once(self):
+        """Whether a sentence's answer is one output (plan §9.12, §9.15): no
+        generate rule and no thought operator runs, so there is no walk of
+        several outputs and no ``output`` thought to choose. Then the answer
+        is the conceptual field as it stands at ``done`` reversed once
+        through the percept pyramid (:func:`Output.single_output`). A host
+        read of the running flags; a forward compiled whole does not make
+        it, and there the answer is made by the generate walk."""
+        if torch.compiler.is_compiling():
+            return False
+        return not bool(self.rule_available.index_select(0, self._answer_operators).any())
 
     def available_rules(self, label):
         """``[R]`` bool: which of ``label``'s rules (``compose_binary``,

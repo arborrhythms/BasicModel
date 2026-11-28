@@ -35,7 +35,10 @@ reconstruction of the input (R) and the answer against the answer that was
 supplied (A), and it keeps and credits a reading by R + A
 ([Training](Training.md#what-questions-and-the-two-primary-costs),
 [GradientFlow](GradientFlow.md)). An answer is said only from a thought the
-model has concluded; with no conclusion it is silent. So a row can fail in
+model has concluded; with no conclusion it is silent. Where no generate rule
+and no thought operator runs, as in the echo lesson, the answer is one
+output: the conceptual field as it stands at `done` reversed once through the
+percept pyramid. So a row can fail in
 two places: the input is not put back, or the model has nothing concluded to
 say.
 

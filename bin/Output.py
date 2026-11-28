@@ -96,6 +96,39 @@ def concluded_meanings(meaning, *, perception_owner=None, row=0):
         for reference, value in values)
 
 
+def single_output(model, derivation, field):
+    """A sentence's answer as one output, made where no generate rule and no
+    thought operator runs (:meth:`Language.LanguageSpace.answers_once`; plan
+    §9.12, §9.15): the conceptual field ``field`` as it stands when ``done``
+    is taken (the opening's wide look where no ``attend`` was taken, else
+    the field the last look returned) reversed once through the percept
+    pyramid to bytes, as the opening's field is reversed for its
+    reconstruction (:func:`SentenceField.reconstruction`). No chooser, no
+    budget and no walk is in it, as none is in the opening's wide look. The
+    field is read as the look left it, attached, so the answer's cost
+    (:meth:`Models.BasicModel._output_target_cost`) reaches the request that
+    narrowed it. Each byte is put back at the place its reading holds in the
+    input."""
+    from torch.nn import functional as F
+    with model.languageSpace.generation_scope(), model._synthesis_guard():
+        realized = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
+    surface = realized.materialize()
+    activity = realized._radix_activity
+    amounts = activity.amounts
+    if activity.separators is not None:
+        # A space in each interior place that no reading put back, as the
+        # occurrence writer puts one between words.
+        space = F.one_hot(surface.new_tensor(32).long(), 256).to(amounts)
+        amounts = torch.where(activity.separators[..., None], space, amounts)
+    texts = tuple(bytes(row).rstrip(b'\0').decode('utf8', 'replace')
+                  for row in surface[:, 0].detach().long().cpu().tolist())
+    return AnswerConstruction(actual=surface, derivation=derivation, byte_amounts=amounts,
+        # No walk names concepts: the one output is the field's own reversal.
+        concepts=surface.new_zeros(len(surface), 0, 1, dtype=torch.float32),
+        percepts=realized._reconstruction_percepts, surface=surface,
+        trace=derivation.grammar_trace + ({'operation': 'output:single'},), texts=texts)
+
+
 def emitted_meanings(episode):
     """Each executed production contributes its operand once, in execution order."""
     return tuple(record.result.evidence['emission'] for record in getattr(episode, 'records', ())

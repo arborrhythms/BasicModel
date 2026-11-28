@@ -1,0 +1,314 @@
+{
+ "schema": 1,
+ "lesson": "echo among words",
+ "measure": "test_echo_a_word_with_its_own_look",
+ "note": "Plan 9.15, 4: one-word answers. Each word of the age chart's 1.00 row is the answer; the input is that word among two others of the same row, at place 0, 1 and 2 in turn. The two others are the words 1 + place and 7 + place after it in the row's order. The wide look gives the word only with the others; a look on it gives it alone.",
+ "words": [
+  "This",
+  "is",
+  "Felix",
+  "What",
+  "this",
+  "That",
+  "Ciao",
+  "that",
+  "Here",
+  "Who",
+  "here",
+  "There",
+  "there",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6"
+ ],
+ "cases": [
+  {
+   "text": "This is that",
+   "answer": "This",
+   "place": 0
+  },
+  {
+   "text": "Felix This Here",
+   "answer": "This",
+   "place": 1
+  },
+  {
+   "text": "What Who This",
+   "answer": "This",
+   "place": 2
+  },
+  {
+   "text": "is Felix Here",
+   "answer": "is",
+   "place": 0
+  },
+  {
+   "text": "What is Who",
+   "answer": "is",
+   "place": 1
+  },
+  {
+   "text": "this here is",
+   "answer": "is",
+   "place": 2
+  },
+  {
+   "text": "Felix What Who",
+   "answer": "Felix",
+   "place": 0
+  },
+  {
+   "text": "this Felix here",
+   "answer": "Felix",
+   "place": 1
+  },
+  {
+   "text": "That There Felix",
+   "answer": "Felix",
+   "place": 2
+  },
+  {
+   "text": "What this here",
+   "answer": "What",
+   "place": 0
+  },
+  {
+   "text": "That What There",
+   "answer": "What",
+   "place": 1
+  },
+  {
+   "text": "Ciao there What",
+   "answer": "What",
+   "place": 2
+  },
+  {
+   "text": "this That There",
+   "answer": "this",
+   "place": 0
+  },
+  {
+   "text": "Ciao this there",
+   "answer": "this",
+   "place": 1
+  },
+  {
+   "text": "that 1 this",
+   "answer": "this",
+   "place": 2
+  },
+  {
+   "text": "That Ciao there",
+   "answer": "That",
+   "place": 0
+  },
+  {
+   "text": "that That 1",
+   "answer": "That",
+   "place": 1
+  },
+  {
+   "text": "Here 2 That",
+   "answer": "That",
+   "place": 2
+  },
+  {
+   "text": "Ciao that 1",
+   "answer": "Ciao",
+   "place": 0
+  },
+  {
+   "text": "Here Ciao 2",
+   "answer": "Ciao",
+   "place": 1
+  },
+  {
+   "text": "Who 3 Ciao",
+   "answer": "Ciao",
+   "place": 2
+  },
+  {
+   "text": "that Here 2",
+   "answer": "that",
+   "place": 0
+  },
+  {
+   "text": "Who that 3",
+   "answer": "that",
+   "place": 1
+  },
+  {
+   "text": "here 4 that",
+   "answer": "that",
+   "place": 2
+  },
+  {
+   "text": "Here Who 3",
+   "answer": "Here",
+   "place": 0
+  },
+  {
+   "text": "here Here 4",
+   "answer": "Here",
+   "place": 1
+  },
+  {
+   "text": "There 5 Here",
+   "answer": "Here",
+   "place": 2
+  },
+  {
+   "text": "Who here 4",
+   "answer": "Who",
+   "place": 0
+  },
+  {
+   "text": "There Who 5",
+   "answer": "Who",
+   "place": 1
+  },
+  {
+   "text": "there 6 Who",
+   "answer": "Who",
+   "place": 2
+  },
+  {
+   "text": "here There 5",
+   "answer": "here",
+   "place": 0
+  },
+  {
+   "text": "there here 6",
+   "answer": "here",
+   "place": 1
+  },
+  {
+   "text": "1 This here",
+   "answer": "here",
+   "place": 2
+  },
+  {
+   "text": "There there 6",
+   "answer": "There",
+   "place": 0
+  },
+  {
+   "text": "1 There This",
+   "answer": "There",
+   "place": 1
+  },
+  {
+   "text": "2 is There",
+   "answer": "There",
+   "place": 2
+  },
+  {
+   "text": "there 1 This",
+   "answer": "there",
+   "place": 0
+  },
+  {
+   "text": "2 there is",
+   "answer": "there",
+   "place": 1
+  },
+  {
+   "text": "3 Felix there",
+   "answer": "there",
+   "place": 2
+  },
+  {
+   "text": "1 2 is",
+   "answer": "1",
+   "place": 0
+  },
+  {
+   "text": "3 1 Felix",
+   "answer": "1",
+   "place": 1
+  },
+  {
+   "text": "4 What 1",
+   "answer": "1",
+   "place": 2
+  },
+  {
+   "text": "2 3 Felix",
+   "answer": "2",
+   "place": 0
+  },
+  {
+   "text": "4 2 What",
+   "answer": "2",
+   "place": 1
+  },
+  {
+   "text": "5 this 2",
+   "answer": "2",
+   "place": 2
+  },
+  {
+   "text": "3 4 What",
+   "answer": "3",
+   "place": 0
+  },
+  {
+   "text": "5 3 this",
+   "answer": "3",
+   "place": 1
+  },
+  {
+   "text": "6 That 3",
+   "answer": "3",
+   "place": 2
+  },
+  {
+   "text": "4 5 this",
+   "answer": "4",
+   "place": 0
+  },
+  {
+   "text": "6 4 That",
+   "answer": "4",
+   "place": 1
+  },
+  {
+   "text": "This Ciao 4",
+   "answer": "4",
+   "place": 2
+  },
+  {
+   "text": "5 6 That",
+   "answer": "5",
+   "place": 0
+  },
+  {
+   "text": "This 5 Ciao",
+   "answer": "5",
+   "place": 1
+  },
+  {
+   "text": "is that 5",
+   "answer": "5",
+   "place": 2
+  },
+  {
+   "text": "6 This Ciao",
+   "answer": "6",
+   "place": 0
+  },
+  {
+   "text": "is 6 that",
+   "answer": "6",
+   "place": 1
+  },
+  {
+   "text": "Felix Here 6",
+   "answer": "6",
+   "place": 2
+  }
+ ]
+}

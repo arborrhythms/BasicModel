@@ -23,6 +23,14 @@ def xor_mse_bar():
     return next(row['maximum_mse'] for row in measured_rows() if row['measure'] == 'exclusive or')
 
 
+def echo_lesson():
+    """The echo lesson (plan §9.15, 4): each word of the 1.00 row among two
+    others of that row, at each place in turn, the answer that word alone
+    (``data/lessons/echo-among-words.json``). Its measure is the 1.00 row."""
+    held = json.loads((DATA / 'lessons/echo-among-words.json').read_text())
+    return tuple(Question(case['text'], case['answer']) for case in held['cases'])
+
+
 def chart():
     corpus = DATA / 'corpus-lessons.json'
     stages = json.loads(corpus.read_text())['stages']
