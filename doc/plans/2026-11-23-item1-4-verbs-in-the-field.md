@@ -2685,6 +2685,26 @@ that row; those are learned. `data/XOR_exact.xml` keeps Adam and its epochs;
 `test_output_mse_is_crisp` is unchanged. Report whether MTM nominates the pair on the command
 line's XOR run, and if it does not, why.
 
+**Where the text path cuts by rule (a read-only survey, 2026-11-28; not decided).** There is no
+one lexer; four layers cut the bytes. (A) `Meronomy.py`: `_letter`, `word_spans`,
+`percept_spans`, `sentence_unit_spans`, `pin_word_spans`, fixed classes of ASCII; whitespace is
+dropped or only delimits. (B) the live cut in `Spaces.py` (`stage_analysis_spans`,
+`_type_run_spans`) by learned property rows seeded from fixed ones (`_CANONICAL_PROPERTY_ROWS`,
+`define_word` fixing "word" to the letters); whitespace and pad are always discarded. (C)
+`WordSurfaces` (`trimmed_spans`, `reading_forms`, `grammar_leaves`, `is_lexical_form`) strips
+whitespace and drops a unit left empty; `ModelAttention.stage_input` makes the brackets from
+it. (D) the regular expression in `util.parse`, still called by `Assessment`, `Models`,
+`embed.py`, the corpus tools. Going out, `OutputOccurrences.py:150` writes a space after each
+word by rule.
+
+The readings of a sentence are those brackets: `FamiliarTier.open_sentence` hands them to
+`BasicPercepts.lookup`, an occurrence in no bracket has `token` -1 and `read_bank` drops it.
+Sized by their count: `PerceptField`, `PerceptBank.where/when`, `SentenceLooks`,
+`Attention.SentenceReading`, `WordForecast`, `LookForecast`, `ReadingMemory`,
+`FieldReverse._reverse_core`. STM is not. A bank with no cut exists already for numbers and
+images (`BasicPercepts.value_bank`, `ImagePercepts`): each place is a reading and one bracket
+lies over the whole.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
