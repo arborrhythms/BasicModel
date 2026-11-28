@@ -1436,6 +1436,37 @@ Claude's reading, not his words:
   where a member list lives: there is none, only the entries. Not
   decided; raised by Alec as a thought.
 
+### 9.18 Text and intensity, in and out (Claude, 2026-11-27; text for the implementer)
+
+By §9.8 ("two kinds of input, and two kinds of output, and parameters on
+the model to specify which to enable") and §9.17, 5.
+
+1. *Four keys* under `architecture` in `data/model.xml` and the xsd:
+   `inputText`, `inputIntensity`, `outputText`, `outputIntensity`, each 0
+   or 1, in any combination. Their defaults give every model what it has
+   today (a text model reads and answers text; the numeric stem reads and
+   answers intensities), found from the configurations in `data/` and not
+   guessed. A model reads a kind only where its key is on, and answers in
+   a kind only where its key is on; a kind asked of a model whose key is
+   off is refused at construction or at the first input, with a message
+   that names the key.
+2. *One `.where` space on each side.* The input has one `.where` space in
+   which text and intensities both have places; the output is divided the
+   same way. `attend` reads the input's; the output (`output` in the
+   generate grammar, and the single output of §9.15) writes the output's.
+   An answer may hold text at some places and intensities at others.
+3. *An intensity as an answer on a text model.* With `outputIntensity` on,
+   a model that reads text can be asked for an intensity and answers one,
+   by the reversal that the numeric stem's answer uses, scored by the
+   cost that exists for it. Today the text model refuses it.
+4. *Both kinds in one model.* With `inputText` and `inputIntensity` on, a
+   sentence may present a word and an intensity together, each at its
+   place, and both reach the one field.
+5. *Tests.* Each key alone and the four together on a small model;
+   refusal where a key is off; `test/test_item14_meta_concept.py` B is
+   run and its result reported (it waits on this and on the meta-concept,
+   so it may still fail on the second).
+
 **Second pass (superseded by §9.15).** The single output of §9.12:
 while no generate rule and no thought operator runs, the answer is the
 sentence's field reversed once to its bytes, its cost reaching the look's
