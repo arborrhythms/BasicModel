@@ -427,7 +427,9 @@ def held_at(bank, table, codes=None):
     codes = bank.codes if codes is None else codes
     iw, width = bank.identity_width, bank.width
     point = what_of(table, width).to(codes)
-    row = codes.detach()
+    # Codes read from parts and wholes come detached (``bank_codes``); a
+    # row's weights under ``basicFullMatrices`` keep their gradient.
+    row = codes
     part = least_of_greater(point[..., :iw], 1 - row[:, :iw])
     whole = least_of_greater(1 - point[..., iw:], row[:, iw:])
     return part, whole
@@ -450,19 +452,41 @@ class PlaceEntries(nn.Module):
     read at zero or above; a row whose entries on a field are all at nothing
     reads one at every place on it (the field is dropped). With
     ``what_width`` (``basicFullMatrices``), ``what_entries`` ``[capacity,
-    what_width]``: each row's Pi weight on every what column, at zero (a
-    factor of one) until the gradient moves it."""
+    what_width]``: each row's weights on every what column, the row's code
+    and nothing beside it, begun at the code it was reserved with and moved
+    by the gradient. Each entry's beginning is kept (``*_begun``), the
+    origin of the L1 term (``basicFullL1``)."""
+    NAMES = ('where_entries', 'when_entries', 'what_entries')
+
     def __init__(self, capacity, what_width=0):
         super().__init__()
         self.where_entries = nn.Parameter(torch.zeros(int(capacity), 2 * WHERE_WIRES))
         self.when_entries = nn.Parameter(torch.zeros(int(capacity), 2 * WHEN_WIRES))
         self.what_entries = (nn.Parameter(torch.zeros(int(capacity), int(what_width)))
                              if what_width else None)
+        for name in self.NAMES:
+            held = getattr(self, name)
+            self.register_buffer(name.replace('entries', 'begun'),
+                                 None if held is None else torch.zeros_like(held.detach()))
+
+    def begin(self, name, row, value):
+        """Row ``row`` of the entries ``name`` begun at ``value``."""
+        with torch.no_grad():
+            getattr(self, name)[row] = value.to(getattr(self, name))
+            getattr(self, name.replace('entries', 'begun'))[row] = value.to(getattr(self, name))
+
+    def distance(self, names=NAMES):
+        """The sum of the absolute distance of the entries ``names`` from
+        where each began."""
+        return sum((getattr(self, name) - getattr(self, name.replace('entries', 'begun'))).abs().sum()
+                   for name in names if getattr(self, name) is not None)
 
     def _load_from_state_dict(self, state, prefix, *args, **kwargs):
-        for name in ('where_entries', 'when_entries', 'what_entries'):
+        for name in self.NAMES:
             if getattr(self, name) is not None:
                 state.setdefault(prefix + name, getattr(self, name).detach().clone())
+                begun = name.replace('entries', 'begun')
+                state.setdefault(prefix + begun, getattr(self, begun).clone())
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
 
@@ -1055,6 +1079,9 @@ class BasicPercepts(nn.Module):
                 raise RuntimeError('the first Pi disagrees with the basic percept rows')
             if self.value_pi.append(self.value_keys(row)) != row:
                 raise RuntimeError('the Pi of the value space disagrees with the basic percept rows')
+            if self.full and members is None:
+                # The row's weights on the what columns begin at its code.
+                self.entries.begin('what_entries', row, self.code(row).detach().clamp(0., 1.))
             self.revision += 1
         if word is not None and self.words.get(int(word)) != row:
             self.words[int(word)] = row
@@ -1128,8 +1155,7 @@ class BasicPercepts(nn.Module):
                 raise RuntimeError('the first Pi disagrees with the basic percept rows')
             # The place's where entries start at the cone's code: the least
             # of each wire's two lanes over the occurrences met.
-            with torch.no_grad():
-                self.where_entries[row] = torch.cat((plus, minus)).to(self.where_entries)
+            self.entries.begin('where_entries', row, torch.cat((plus, minus)))
             self.revision += 1
         return row
 
@@ -1150,30 +1176,13 @@ class BasicPercepts(nn.Module):
     def place_factor(self, table, rows):
         """Each row's learned entries read at each attended percept of
         ``table`` ``[B, A, columns]`` (:func:`muxed`), ``[rows, B, A]``: the product of
-        :func:`field_factor` on the where and on the when, and of
-        :meth:`what_factor`. One at the place whose wires are the row's
-        entries, falling as they differ, and one everywhere on a field whose
-        entries are at nothing."""
+        :func:`field_factor` on the where and on the when. One at the place
+        whose wires are the row's entries, falling as they differ, and one
+        everywhere on a field whose entries are at nothing. The what is
+        read by :func:`held_at`."""
         where, when = self._entries(rows, table)
         w, t = where_of(table, self.width), when_of(table, self.width)
-        return place_factor_by_axis(w, where) * field_factor(t, when) * self.what_factor(table, rows)
-
-    def what_factor(self, table, rows):
-        """Each row's Pi over the what columns of each attended percept,
-        ``[rows, B, A]``: ``exp(sum_k w_k log m_k)``, ``m_k`` the percept's
-        what wire ``k``, ``w_k`` the row's entry there read at zero or above.
-        One at entries of zero, and one on a place's row. One everywhere
-        without ``basicFullMatrices``."""
-        if self.entries.what_entries is None:
-            return table.new_ones(len(rows), *table.shape[:2])
-        index = torch.as_tensor(rows if torch.is_tensor(rows) else list(rows),
-                                dtype=torch.long, device=self.where_entries.device)
-        what = self.entries.what_entries.index_select(0, index)
-        place = self.place_mask.to(index.device).index_select(0, index)[:, None]
-        weight = torch.where(place, 0., held_entries(what)).to(table)
-        from Layers import membership_log
-        logs = membership_log(what_of(table, self.width))                       # [B, A, width]
-        return torch.exp(torch.einsum('baw,rw->rba', logs, weight))
+        return place_factor_by_axis(w, where) * field_factor(t, when)
 
     def parthood(self, bank):
         """Each row's entries on the ``.where`` wires read at each occurrence
@@ -1213,7 +1222,7 @@ class BasicPercepts(nn.Module):
                                  for w in wholes]).to(part)
             part[value] = (level[None] >= lower[:, None, None]).to(part)
             whole[value] = (level[None] <= upper[:, None, None]).to(part)
-        at = bank.activity[None].to(part) * self.parthood(bank) * self.what_factor(bank.table, rows)
+        at = bank.activity[None].to(part) * self.parthood(bank)
         return self.thing_events(bank, torch.stack((part * whole * at, torch.zeros_like(at)), -1), at)
 
     def levels_of(self, bank):
@@ -1281,33 +1290,35 @@ class BasicPercepts(nn.Module):
     def kept_percept(self, rows):
         """The first Pi's way back (rule 79; §19.121, 1): for each row, the
         percept it keeps, ``(what, where, when)``: its code on the ``.what``,
-        ``[R, width]`` (:meth:`bank_codes`, with :meth:`what_kept`), and its
+        ``[R, width]`` (:meth:`bank_codes`; with ``basicFullMatrices`` its
+        weights there, which the way up reads), and its
         entries on the ``.where`` and the ``.when`` wires, ``[R, wires, 2]``,
         each wire on its two lanes, read at zero or above as
         :meth:`place_factor` reads them. Matched against an occurrence of a
         sentence's field by shared size, these are the row's own read of
-        that occurrence (:func:`held_at` and :meth:`place_factor`). Nothing
-        is stored for it. A place's row recognises a place and gives back no
-        ``.what`` (§19.133)."""
+        that occurrence (:func:`held_at` and :meth:`place_factor`). A
+        place's row recognises a place and gives back no ``.what``
+        (§19.133)."""
         rows = list(rows)
-        what = self.what_kept(rows, self.bank_codes(rows))
+        what = self.bank_codes(rows)
         place = torch.tensor([row in self.place_rows for row in rows], dtype=torch.bool, device=what.device)
         what = torch.where(place[:, None], 0., what)
         where, when = self._entries(rows, what)
         return what, where, when
 
-    def what_kept(self, rows, codes):
-        """Each row's what ``codes`` ``[R, width]`` with its Pi's entries on
-        the what columns (``basicFullMatrices``): a column the Pi weighs
-        ``w`` is kept at no less than ``min(w, 1)``, so that at a weight of
-        one it is held as a code of one holds it, and at zero as the code
-        alone. The codes as given without the setting."""
-        if self.entries.what_entries is None or not len(codes):
-            return codes
+    def what_weights(self, rows):
+        """Each row's weights on the what columns ``[R, width]``
+        (``basicFullMatrices``), read within 0 to 1: a what's row its
+        entries, begun at its code (:meth:`reserve`); a place's no part and
+        every whole, so that its read on the what is one everywhere, and no
+        gradient. A conjunction's are never begun: it is read through its
+        members."""
         index = torch.as_tensor(rows if torch.is_tensor(rows) else list(rows),
                                 dtype=torch.long, device=self.where_entries.device)
-        weight = held_entries(self.entries.what_entries.index_select(0, index)).clamp_max(1.)
-        return torch.maximum(codes, weight.to(codes))
+        held = held_entries(self.entries.what_entries.index_select(0, index)).clamp_max(1.)
+        place = self.place_mask.to(index.device).index_select(0, index)[:, None]
+        wholes = (torch.arange(self.width, device=index.device) >= self.identity_width).to(held)
+        return torch.where(place, wholes, held)
 
     def where_share(self, table, rows):
         """Each row's share on the where wires of each attended percept per
@@ -1849,7 +1860,12 @@ class BasicPercepts(nn.Module):
         """Each row's code ``[rows, width]``, read from the codes of its
         parts and wholes, once at the lookup of a sentence. A place's keeps
         no what: no parts and every whole, so that its read on the what is
-        one everywhere."""
+        one everywhere. With ``basicFullMatrices`` the code is the row's
+        weights (:meth:`what_weights`), with their gradient."""
+        if self.full:
+            if not len(rows):
+                return self.value_codes.new_zeros(0, self.width)
+            return self.what_weights(list(rows)).to(self.value_codes)
         result = self.value_codes.new_zeros(len(rows), self.width)
         ordinary = [row for row in rows if row not in self.place_rows and row not in self.conjunctions]
         kept = iter(self._codes_for(ordinary))
@@ -2491,6 +2507,8 @@ class BasicPercepts(nn.Module):
         self._place_cone_used.zero_()
         self.place_mask.zero_()
         learned = self.where_entries.detach().clone()
+        what = self.entries.what_entries
+        kept = None if what is None else (what.detach().clone(), self.entries.what_begun.clone())
         for row, (parts, wholes) in enumerate(state['occurrences']):
             if row in place_rows:
                 plus, minus = place_rows[row]
@@ -2501,6 +2519,10 @@ class BasicPercepts(nn.Module):
             # Only a place's row holds entries on the where and the when wires.
             self.where_entries.copy_(torch.where(self.place_mask[:, None], learned, 0.))
             self.when_entries.mul_(self.place_mask[:, None])
+            if kept is not None and bool(kept[1].any()):
+                # Learned weights on the what columns outlast the reservation.
+                what.copy_(kept[0])
+                self.entries.what_begun.copy_(kept[1])
         self.words = dict(state['words'])
         self._word_row_index = None
         self.selectors = dict(state['selectors'])

@@ -2482,6 +2482,9 @@ class BaseModel(Mereology, nn.Module):
         # 0.0 (default) disables the penalty -- byte-identical.
         self.loss.definition_sparsity_scale = float(
             _t("definitionSparsityScale", 0.0) or 0.0)
+        # <basicFullL1>: the weight of the first Pi's weights' distance from
+        # where each began (:meth:`BasicPercepts.PlaceEntries.distance`).
+        self.basic_full_l1 = float(TheXMLConfig.get('architecture.basicFullL1'))
         if _emb_legacy is not None:
             _emb_legacy.optimize_embedding = self.optimize_embedding
             object.__setattr__(_emb_legacy, "_model", self)
@@ -10533,6 +10536,22 @@ class BasicModel(BaseModel):
         self.errors.add(name, value, weight=weight, space=space,
                         category=category, kind=kind, objective=objective, trained=trained)
 
+    def _first_pi_l1(self, errors):
+        """The first Pi's weights held near where each began
+        (``basicFullL1``): each field's distance (``PlaceEntries.distance``)
+        joins ``errors`` under the objective that owns its weights."""
+        from types import SimpleNamespace
+        entries = self._concept_owner().basic_percepts.entries
+        owners = self.objective_parameter_groups(SimpleNamespace(
+            param_groups=[{'params': list(entries.parameters())}]))
+        for name in entries.NAMES:
+            held = getattr(entries, name)
+            owner = next((o for o in ('output', 'reconstruction') if held is not None
+                          and any(p is held for p in owners[o])), None)
+            if owner is not None:
+                errors.add(f"first_pi_l1.{name}", entries.distance((name,)), weight=self.basic_full_l1,
+                           space="PartSpace", category="reg", objective=owner)
+
     def _primary_loss(self, loss_out, loss_in=None, sbow=None):
         """Compose the established task and reconstruction objective."""
         return self.loss.total(loss_out, loss_in, sbow)
@@ -15606,6 +15625,8 @@ class BasicModel(BaseModel):
                     self.record_loss(
                         "definition_sparsity", defsp, weight=_dss,
                         space="ConceptualSpace", category="reg")
+            if train and self.basic_full_l1 and not self._single_sentence_steps:
+                self._first_pi_l1(self.errors)
             if lossRev is not None:
                 if gradient_objectives is not None:
                     gradient_objectives["reconstruction"] = (
@@ -22570,6 +22591,8 @@ class BasicModel(BaseModel):
                 complete_fragments(self, observations, selected, present, close_errors, sid, looks=look_trials)
                 if single:
                     from ObjectiveOwnership import registry_costs
+                    if self.basic_full_l1:
+                        self._first_pi_l1(close_errors)
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs
                     self._sentence_cost_registry = close_errors

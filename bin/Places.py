@@ -146,7 +146,10 @@ def _publish_places(owner, basic, plus, minus, kept, publish):
     made = []
     keys = definition_keys(plus, minus, kept)
     parted = [bool(key[-1] and key[-1][0] < iw) for key in keys]
-    shared = what_rows(basic, kept) if any(parted) else [None] * len(keys)
+    # With basicFullMatrices the concept holds an entry on every basic
+    # percept and the gradient finds the what's: no row is looked up.
+    shared = (what_rows(basic, kept) if any(parted) and not basic.full
+              else [None] * len(keys))
     for i, key in enumerate(keys):
         has_part = parted[i]
         row = publish(owner, plus[i], minus[i], key=(*key[:3], ()),
@@ -340,7 +343,6 @@ def bring(owner, row, kind, *, promoted=None, what=None):
     if inventory is None:
         return row
     owner.bring_concept(row, inventory)
-    # The full Sigma already holds the entry on the what, at zero.
-    if what is not None and not owner.basic_full:
+    if what is not None:
         owner.begin_concept_entry(inventory, what)
     return row

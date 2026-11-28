@@ -32,7 +32,14 @@ def order_zero_expected(owner, row, presence):
     entries, a Not entry reading the row exchanged, ``-s``. A percept it has
     no entry on is not read. Returns the signed value and its two lanes."""
     total = 0.
-    for percept, weight, negated in owner.order_zero.entries(int(row)):
+    sigma = owner.order_zero
+    entries = sigma.entries(int(row))
+    if sigma.full is not None:
+        # basicFullMatrices: the concept's entries are the full matrix's,
+        # each a signed weight.
+        held = sigma.full[int(row)].detach()
+        entries = [(int(p), abs(float(held[p])), float(held[p]) < 0) for p in held.nonzero().flatten().tolist()]
+    for percept, weight, negated in entries:
         sign = -1. if negated else 1.
         values = presence.get(percept)
         if values is not None:

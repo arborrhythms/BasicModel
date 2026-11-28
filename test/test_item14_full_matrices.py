@@ -46,7 +46,12 @@ def test_1_an_untaught_model_answers_alike_with_the_setting_on_and_off(tmp_path)
     sigma, entries = on._concept_owner().order_zero, on._concept_owner().basic_percepts.entries
     sparse = off._concept_owner().order_zero
     assert sigma.full is not None and entries.what_entries is not None
-    assert sigma.nnz == 0 and not bool(entries.what_entries.any())
+    assert sigma.nnz == 0
+    # A row of the first Pi has one set of weights on the what columns,
+    # begun at the code it was reserved with: the code the setting off reads.
+    basic, plain = on._concept_owner().basic_percepts, off._concept_owner().basic_percepts
+    rows = list(range(len(basic.index)))
+    torch.testing.assert_close(basic.bank_codes(rows).detach(), plain.bank_codes(rows), rtol=0, atol=0)
     written = {(r, i): float(w) for r, i, w in zip(sparse.entry_row[:sparse.nnz].tolist(),
                sparse.entry_input[:sparse.nnz].tolist(), sparse.w(occupied_only=True).tolist()) if w}
     held = {tuple(pair): float(sigma.full[tuple(pair)]) for pair in sigma.full.detach().nonzero().tolist()}

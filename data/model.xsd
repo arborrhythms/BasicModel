@@ -166,6 +166,8 @@
       <xs:element name="intensityLevelsFixed" type="xs:boolean" minOccurs="0"/>
       <xs:element name="perceptDelay" type="xs:boolean" minOccurs="0"/>
       <xs:element name="basicFullMatrices" type="xs:boolean" minOccurs="0"/>
+      <!-- The L1 weight on the first Pi's weights' distance from where each began. -->
+      <xs:element name="basicFullL1" type="xs:double" minOccurs="0"/>
       <!-- Each kept idea linked to the one kept before it in its stream. -->
       <xs:element name="ideaTransitions" type="xs:boolean" minOccurs="0"/>
       <!-- The width in places of the Gaussian aperture about a part's

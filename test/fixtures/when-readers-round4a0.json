@@ -1376,14 +1376,14 @@
     },
     {
       "file": "bin/SentenceLooks.py",
-      "function": "occurrence_readings",
+      "function": "present_band",
       "attributes": [
-        "when"
+        "when_encoding"
       ],
       "role": "attention field read",
       "previous_absolute_time": false,
-      "now": "Carries each held occurrence's own time band into the field at done; the single output reads its evidence, and no learned scorer receives the band.",
-      "line": 848,
+      "now": "Encodes the present tick, read on the device, as the when band of a held look slot and of the opening; the single output reads its evidence, and no learned scorer receives the band.",
+      "line": 894,
       "reads": "absolute"
     },
     {

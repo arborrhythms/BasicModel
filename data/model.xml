@@ -292,11 +292,15 @@
     <perceptDelay>true</perceptDelay>
     <!-- true holds every entry of the basic level: each row of the first Pi
          over its own modality's wires, and each concept of the order-zero
-         Sigma over every basic percept. Each entry begins where it changes
-         nothing (a Pi weight of zero, a Sigma entry of zero) and only the
-         gradient moves it; MTM reserves rows and writes no entries. The
+         Sigma over every basic percept. A row of the first Pi begins at the
+         code it was reserved with, a Sigma entry at zero, and only the
+         gradient moves them; MTM reserves rows and writes no entries. The
          Sigma's entries are at most 2^24. -->
     <basicFullMatrices>false</basicFullMatrices>
+    <!-- The weight of the L1 term on the first Pi's weights: the sum of the
+         absolute distance of each weight from where it began, added to the
+         objective that owns it. 0 adds nothing. -->
+    <basicFullL1>0</basicFullL1>
     <!-- true links each idea kept in the idea store to the idea kept before
          it in the same stream, as a relation of the idea store over the two
          rows: a graph of transitions, neither counted nor read. -->

@@ -60,32 +60,35 @@ class FeatureTable:
 
     def codes(self, basic, percepts, band=0):
         """Max of each percept's parts and min of its wholes, including empty
-        wholes, with its Pi's what entries (``BasicPercepts.what_kept``); a place's, the what its row keeps (nothing where it keeps
-        none). With ``band``, each row's where and when entries appended
+        wholes; with ``basicFullMatrices`` the row's weights on the what
+        columns (``BasicPercepts.what_weights``); a place's, the what its row
+        keeps (nothing where it keeps none). With ``band``, each row's where and when entries appended
         (``BasicPercepts.place_code``)."""
         if not len(percepts):
             return basic.value_codes.new_empty(0, basic.width + int(band))
         from Meaning import require_sentence_tensor
         require_sentence_tensor(((percepts >= 0) & (percepts < len(basic.index))).all(),
                                 'unavailable basic percept reference')
-        lookup = percepts.new_full((len(basic.occurrences),), -1)
-        lookup[percepts] = torch.arange(len(percepts), device=percepts.device)
-        blocks = []
-        for side, ((parents, members), width) in enumerate(zip(
-                self.towers, (basic.identity_width, basic.property_width))):
-            block = basic.value_codes.new_full((len(percepts), width), float(side))
-            target = lookup[parents]
-            selected = target >= 0
-            if width and bool(selected.any()):
-                refs = members[selected]
-                if side and basic.whole is None and bool((refs >= -basic.identity_width).any()):
-                    raise ValueError('basic percept property read requires its WholeSpace')
-                codes = basic.whole_codes(refs) if side else basic.part_codes(refs)
-                block.scatter_reduce_(0, target[selected, None].expand_as(codes), codes,
-                                      reduce='amin' if side else 'amax', include_self=False)
-            blocks.append(block)
-        # The Pi's entries on the what columns, where held, as the row keeps them.
-        result = basic.what_kept(percepts, torch.cat(blocks, -1))
+        if basic.full:
+            result = basic.what_weights(percepts).to(basic.value_codes)
+        else:
+            lookup = percepts.new_full((len(basic.occurrences),), -1)
+            lookup[percepts] = torch.arange(len(percepts), device=percepts.device)
+            blocks = []
+            for side, ((parents, members), width) in enumerate(zip(
+                    self.towers, (basic.identity_width, basic.property_width))):
+                block = basic.value_codes.new_full((len(percepts), width), float(side))
+                target = lookup[parents]
+                selected = target >= 0
+                if width and bool(selected.any()):
+                    refs = members[selected]
+                    if side and basic.whole is None and bool((refs >= -basic.identity_width).any()):
+                        raise ValueError('basic percept property read requires its WholeSpace')
+                    codes = basic.whole_codes(refs) if side else basic.part_codes(refs)
+                    block.scatter_reduce_(0, target[selected, None].expand_as(codes), codes,
+                                          reduce='amin' if side else 'amax', include_self=False)
+                blocks.append(block)
+            result = torch.cat(blocks, -1)
         # A place's row has no parts and no wholes to be read from, and
         # keeps no what (:meth:`BasicPercepts.code`).
         if len(self.place_ids):

@@ -141,12 +141,13 @@ def test_unknown_repeated_word_is_read_whole_once_at_each_place():
     from SentenceLooks import word_activity, lower
     from Attention import occurrence_probabilities, select_occurrence
     bank=SimpleNamespace(token=torch.tensor([[0,0,0,1,1,1]]))
-    own=torch.ones(1,6,2)
+    # The bank's activity is one lane, [B, occurrences].
+    own=torch.ones(1,6)
     field=SimpleNamespace(concept_ids=torch.tensor([5]),evidence=torch.zeros(1,1,2,2))
     concepts=torch.full((1,2),-1); known=torch.zeros(1,2,dtype=torch.bool)
     read=[]
     for _ in range(2):
-        extent=torch.stack([(own[0,:3,0]>0).any(),(own[0,3:,0]>0).any()])[None]
+        extent=torch.stack([(own[0,:3]>0).any(),(own[0,3:]>0).any()])[None]
         words=word_activity(field,concepts,known,extent,own,bank)
         index = select_occurrence(occurrence_probabilities(words), sample=False)
         read.append(int(index)); own=lower(own,bank,index,torch.tensor([True]))
