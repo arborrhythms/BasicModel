@@ -1881,6 +1881,72 @@ request and the word said. The forecast of what a look will see
 that one network gives the place and the content expected there; to be
 specified with the pass on the look cycle, after the top-k pass.
 
+### 9.17.7 A symbol for every concept: text for the implementer (Claude, 2026-11-27)
+
+By §9.17 (Alec's thought), §9.17.3.1 (decided), §9.17.3.2 (what the code
+has) and §9.17.3.3 (his answers to (a) to (d)). Saved checkpoints may be
+invalidated (§9.17.6, 3). This reverses rule 71 of the sigma-pi plan
+("no symbol is made for a concept").
+
+1. *Every concept row has its symbol.* The symbol of concept row r is
+   symbol r, made when the row is made (`ConceptAllocator.new_concept`,
+   `touch`, `ensure_row_key`), with r as its principal concept at weight
+   one. It has the two lanes a symbol has, the concept's positive and its
+   negative. The concept store's columns are then: one for each concept
+   row's symbol, the bias, and one for each concept row's symbol one step
+   back (`delayed_column`), as `square` already lays them out with
+   `symbols` equal to the rows.
+2. *No other symbols.* `SymbolTable.make`'s on-demand symbols go:
+   the one-member `('kind', reader, concept)` symbol of `things_reading`
+   (a kind reads its member's own symbol), the two-member symbol of
+   `same_thing`, and the symbols `nominate_symbol` makes for MTM
+   (`promote_identity`, `promote_candidates`). In their place:
+   - a kind's entry on a member is an entry on that member's symbol;
+   - constituents MTM finds occurring together become entries of
+     coverage on a principal's Pi (item 3), each concept covered at its
+     weight;
+   - a stated identity (`same_thing`) is the two entries of item 4.
+   `Models._SYMBOLS_MADE_FOR_A_CONCEPT` and its guard go.
+3. *The Pi is read by its weights.* A symbol's lanes are the elementwise
+   product of the lanes of the concepts its Pi has entries on, each
+   raised to its weight (the product a `SparsePiLDU` computes; with every
+   weight at one it is the plain product of `thing_lanes`,
+   `FieldProjection.seated_rung` and `_close`). The principal's weight is
+   one and is not learned; an entry of coverage starts at zero, where it
+   contributes nothing, and is learned. The Pi is a registered module of
+   the store, so its weights are parameters and are saved.
+4. *Containment within an order is read one step back.* A row may have
+   an entry on the symbol one step back of a concept of its own order or
+   above (`_check_thing_order`, `things_reading`, and `legal` and
+   `promote` in `CandidateGrowth.py` allow it for the delayed columns;
+   what is read now keeps today's rule, the reader above what it reads).
+   Two concepts that each contain the other are two such entries, a's
+   row on b one step back and b's row on a one step back. An entry on a
+   delayed column gives no order (`order_of`, `definition_depth` do not
+   follow it), so the pair is not a cycle. Rows of order zero do not read
+   the store, as now.
+5. *A concept of order zero may combine basic percepts of more than one
+   modality:* a word's and an intensity's in one row of `order_zero`
+   (`bring_concept`, `add_concept_feature`). Found and tested; changed
+   only if something refuses it.
+6. *Not in this pass:* the member lists (`order_zero_members`,
+   `SymbolTable.member_of` and `concepts`, `MTM1.members`), which go in
+   step 3 once the entries are what is read, except where symbol r being
+   row r makes one of the table's lists empty of use; the meta-concept's
+   class (step 5); MTM's pool of temporary entries at zero on the real
+   Sigma and Pi (§9.17, 6); the arrangement of the vectors.
+7. *Tests.* Certificate A restated (`test_item17_symbols.py`): the
+   columns are a symbol for each row, the bias, and each symbol one step
+   back, and every row has its symbol from its making. The weighted read
+   equals the plain product at weights of one, differs at another
+   weight, and gives that weight a gradient. A kind reads its member's
+   own symbol to the same field as before. Two concepts of one order
+   each hold an entry on the other one step back, both keep their order,
+   and each is seated from the other's activity at the look before. A
+   row of order zero holds a word's percept and an intensity's. The
+   certificate of rule 71 (`test_71`) is restated to the new rule. Tests
+   that counted on-demand symbols are brought up to date.
+
 ### 9.18 Text and intensity, in and out (Claude, 2026-11-27; text for the implementer)
 
 By §9.8 ("two kinds of input, and two kinds of output, and parameters on
