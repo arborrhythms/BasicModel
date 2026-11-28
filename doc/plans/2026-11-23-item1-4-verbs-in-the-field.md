@@ -2257,6 +2257,19 @@ row, a conjunction of such), or the where (a place row), or the when. None reads
 - A conjunction (`reserve_conjunction`) takes members of one modality. What joins a what to a
   where is a concept's Sigma.
 
+*Amended 2026-11-28, after the first build.* Alec: "Basic percepts are formed at order zero as
+the result of pi matrices operating on different modalities. Outputs of the pi's from all
+modalities are available to the shared sigma." And: "The pi's coming out of the separate
+modalities are included as edges in a sigma by the MTM, as before."
+
+My reading (Claude). When MTM promotes a conjunction of order-zero concepts
+(`FamiliarTier.promote_candidates`, the `'field'` branch), the members' percepts are grouped by
+modality. Each modality with two or more member percepts gets one conjunction row in its own Pi
+(`reserve_conjunction` over that modality's percepts alone), and each such row is brought to the
+conjunction's concept as an edge of its Sigma by `bring_concept`, as it was when there was one
+row. The first build wrote no row when a member concept had percepts in two modalities; that
+refusal is removed. A member read on its against lane still writes no row.
+
 **Part 2. The map is over places, and its shape is all that binds.** In `Salience.salience`:
 
 - The request is over symbols. It goes down by the Pi that made them, read in reverse on the
