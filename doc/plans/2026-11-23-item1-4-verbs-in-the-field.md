@@ -3052,6 +3052,21 @@ same cause aborts sentences and the cold-start test: the space's concept stands 
 pair of words, 66 things are present at a look against `candidateThings` 64, and the space
 enters an equality as a word and is given a second meaning (`PartClosing._admit_member`).
 
+**The UNKNOWN: one part and one whole (Alec, 2026-11-28).** "I think this is valid. We can
+split either by particles or properties. My feeling is that we should represent all characters
+as parts and the whole as one property. Depending on the attention window, we should either
+try to build up the erroneous part with parts or identify it as an intersection of the larger
+whole. All we have to do is find one part and one whole for each opaque thing, and that will
+serve to break apart the opaque thing (lets call it the UNKNOWN) into two parts or two wholes."
+
+My reading (Claude), an exploration, no source changes. The start is every byte as a part and
+one property that holds everything. An UNKNOWN is a stretch that reconstructs badly. Under a
+narrow map, inside it, a part already known is found there: the UNKNOWN is that part and the
+rest, two parts. Under a wide map, around it, a whole it lies in is found: that whole is the
+UNKNOWN and the rest of the whole, two wholes. One of each gives the UNKNOWN a place in both
+towers, a part it holds from below and a whole it falls under from above, which is what a
+percept's code is. The toy above did the first only.
+
 ### 9.17.5.13 The delimiter: what the cut turned on is said again, and is no leaf (2026-11-28)
 
 Alec: "we need to add spaces to the syntax as a delimiter, and have that reproduce spaces at
