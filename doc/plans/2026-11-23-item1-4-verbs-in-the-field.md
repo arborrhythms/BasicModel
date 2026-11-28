@@ -3080,6 +3080,14 @@ Alec: "This is mereologically 'open above and below', and was Whitehead's dream.
 build is not yet true to it (Claude): the bytes are a floor, the sensor's grain; and a code has
 a fixed width in each tower.
 
+Alec: "If this works, it is the path to follow. But it does reverse Boole on starting from 0
+and 1 as least and greatest. So I think we need the corners (nothing, everything) in addition
+to ignoto, and we need to start in the middle." My reading (Claude): the corners are the two
+bounds a code already has, its parts at all zeros and its properties at all ones; the ignoto
+is the code that is those two bounds and nothing more; to make a thing out is to raise its
+lower bound and lower its upper one. In `doc/Mereology.md` and `doc/Glossary.md` on main
+(46c02c0481 and the commit after it).
+
 ### 9.17.5.13 The delimiter: what the cut turned on is said again, and is no leaf (2026-11-28)
 
 Alec: "we need to add spaces to the syntax as a delimiter, and have that reproduce spaces at
