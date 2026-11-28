@@ -1474,6 +1474,42 @@ To be tried on a toy before any text: a few nouns, one intensity each
 that a verb changes the same way; whether a Pi, Not and Sigma over the
 pair learns the change and gives it for a noun not in the lesson.
 
+### 9.17.2 The output is scored as the input's reconstruction is (Alec, 2026-11-27)
+
+To the question of how the answer is scored when its place varies, Alec:
+
+> we already have a perceptual algorithm that we can use for the output,
+> trained by the input reconstruction, and which uses a content/location
+> error function to do training; I recommend to leverage that
+> infrastructure exactly, and probably use the same reverse() path and
+> weights.
+
+Decided by this: the output is made by the reversal the input's
+reconstruction uses, with its weights, and scored by the reconstruction's
+own error of content at places. No alignment or other scoring is added.
+
+What exists (read in the source): the single output is already one
+`model.reverse` of the field (`Output.single_output`), the path and
+weights of `SentenceField.reconstruction`. The reconstruction is charged
+by `SentenceField.charge`: the content of the bytes put back against the
+content of the input's bytes, by the spatial pyramid match
+(`Layers.Error.pyramid_match`), whose coarse levels credit content at any
+place and whose fine levels credit it at its place. The answer is charged
+by a second function, `FieldReverse.answer_pyramid_cost`, with the same
+`content` and the same match. To be built: the answer charged by
+`SentenceField.charge` itself, its target the answer's bytes at the
+answer's place, and `answer_pyramid_cost` removed where the single output
+is made; the lesson's answers at varying places.
+
+Claude's note, not his words: since the match already credits content at
+any place at its coarse levels, the first cause found in §9.16 is the
+greater one. The opening's wide look reversed once already gives a short
+input whole (19 of 19), so a look has no detail to add. For `attend` to
+be kept by its use, the wide look has to lose something a narrower look
+recovers. To be measured before the lesson is changed: the single
+output's fidelity from the wide look alone as the input grows in length,
+and where it falls.
+
 ### 9.18 Text and intensity, in and out (Claude, 2026-11-27; text for the implementer)
 
 By §9.8 ("two kinds of input, and two kinds of output, and parameters on
