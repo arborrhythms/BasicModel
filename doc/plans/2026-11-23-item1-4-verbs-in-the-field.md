@@ -2588,6 +2588,23 @@ Added to the pass above (Claude):
    percept lying across it writes and reads nothing; its presence under a map is the least of
    the map over its places.
 
+**Pi full, Sigma sparse, and admission to the Sigma (Alec, 2026-11-28).** "OK, let's keep Pi
+full, and Sigma as sparse. Presumably that will be the case at all orders. So for sigma
+admissibility, it would be good to have an automatic admission instead of relying on MTM
+management exclusively. This is probably solved in the literature. Maybe randomly admit some
+edges in a conditional way, and remove them if they are not helpful? Then MTM promotions also
+become relatively easy and have a shared deletion schedule."
+
+Proposed (Claude), not decided. The literature is sparse training with rewiring: SET (Mocanu
+et al. 2018; drop the smallest entries, admit at random), RigL (Evci et al. 2020; drop the
+smallest, admit where the gradient on an absent entry is greatest), DeepR (Bellec et al. 2018;
+admit at random, drop an entry when it crosses zero). For a Sigma the gradient on an absent
+entry is the concept's error times the percept's activity, so it is known for every pair lit
+in the sentence at no cost of storage. Admission would be drawn among those pairs in
+proportion to it, each new entry beginning at zero; removal by smallness after a time held, on
+the schedule MTM's own entries share. A toy comes before any text for an implementer. Until it
+is built, the full Sigma of the small configurations stands.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
