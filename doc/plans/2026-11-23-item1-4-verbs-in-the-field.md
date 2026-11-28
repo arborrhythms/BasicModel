@@ -2900,6 +2900,45 @@ grown across a space is one unit); and it is off. To be specified with the cut: 
 leaf or an internal node by what it holds, not by a count of words, and what keeps a unit from
 growing across words is attention narrowing to its parts.
 
+**Fragments by part of speech; single words first; the space at the output (Alec, 2026-11-28).**
+
+- "Fragment read should probably be turned on, but it must be specialized. There must be as
+  many *Fragment as there are different parts of speech that are internal nodes not appearing
+  as leaf nodes."
+- "The three problems may not be problems if single-word learning is learned first. Have we
+  tried that?"
+- "Im worried that we may not find the space because we are not reproducing it at output: our
+  syntax is not space delimited. So we need to add spaces to the syntax as a delimiter, and
+  have that reproduce spaces at the output."
+
+Not tried (Claude). And as built it could not work: with every weight off the learner's units
+are the single bytes ("if no weight is on, every byte is a unit"), so a word alone is read as
+its bytes, and chunking runs inside a unit only. His words were "The toy should start from one
+whole", and the toy did: with no boundary the text was one unit, and boundaries were added
+while they made the units recur. Read so, a word alone is one unit from its first reading and
+recurs as itself.
+
+Text for the implementer, on the branch `item1-4-learned-cut` (Claude):
+
+1. *With nothing learned the input is one whole.* With every begins, ends and atom weight off,
+   a row of input is one unit from its first byte to its last (byte 0 apart), not a unit to
+   each byte. A cut divides it.
+2. *The score is what the toy's was.* The share of the bytes read that lie in units of two
+   bytes or more whose surface has been read three times or more (the three is
+   `chunkPromotionThreshold`). The costs of density and of distinct wholes go, with
+   `boundaryDensityWeight` and `boundaryTypeWeight`. A candidate is still "turn on begins,
+   ends or atom for one column"; it is taken while it raises the score.
+3. *Single words first.* A lesson of single words, one word a row, then rows of two words, then
+   sentences, from a model with nothing learned. Report at each stage: the units a row is cut
+   into, the columns that are on, whether any capacity overflows, and
+   `test_cold_start_learns_space_as_the_basic_boundary` and the 30 tests that failed for bytes
+   (`test_item14_unmuxed_read`, `test_item14_single_output`, `test_item17_places`,
+   `test_item17_looks`, `test_reading_pretraining`, `test_meronomy_ladder`): which pass once a
+   word alone is one unit, and which still assume a cut already learned.
+4. *The measurement of §9.17.5.12 Part 4 again* on `doc/Philosophy.md`, beside the toy's.
+
+Not in this pass, open for Alec: the delimiter in the syntax; the fragments by part of speech.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
