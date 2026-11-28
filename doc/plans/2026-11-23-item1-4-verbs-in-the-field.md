@@ -3136,6 +3136,52 @@ Report first how leaves are handed to the grammar (`WordSurfaces.grammar_leaves`
 (`OutputOccurrences`), and build on what is there; what `test_grammar_separator` already calls
 a separator ("perceived but not pushed to the grammar") is likely the place.
 
+### 9.17.5.14 Fragments by part of speech (2026-11-28)
+
+Alec: "Fragment read should probably be turned on, but it must be specialized. There must be as
+many *Fragment as there are different parts of speech that are internal nodes not appearing as
+leaf nodes." And: "the fragments plan is approved".
+
+What the grammar has (a read-only survey, 2026-11-28). The grammar names no category: a part of
+speech is a seat of an operation, `<op>_argin<n>` or `<op>_argout1`, an order-one concept whose
+members are learned from the parses kept (`PartsOfSpeech`), and names such as NP are refused.
+A word may fill any operand seat, so no seat is a leaf's alone. A result seat is internal; its
+words are carried up into it for some operations and not for others
+(`PartsOfSpeech.flow_mask`). The results into which no word is carried, so that no word read
+alone is ever a member, in `complete.grammar`: `change` (a clause), `part`, `whole` and
+`implies` (a relation between two things), `ask` (a question). Every other result (`verb`,
+`preposition`, `lower`, `intersection`, `compound`, `modifier`, `not`, `non`, `surface`,
+`marker`) keeps its words, and a word alone may be a member of the same class.
+
+Today a multi-word read (`FragmentRead`) is one option outside the chooser, drawn with the
+probability `fragmentBias` where `interpret` was taken, over a run of two or three words in the
+look; its idea replaces the leaf (`as_leaf`) and its class is read from the field over every
+seat.
+
+Text for the implementer (Claude).
+
+1. *A fragment kind for each result that is never a leaf.* One operator of the compose loop
+   for each of `change`, `part`, `whole`, `implies` and `ask`, named for its operation
+   (`changeFragment` and so on, no category name). Taking it reads what the look returned at
+   one time as one idea and stands it as that operation's result: an internal node of the
+   parse whose seat is the operation's `argout1`, in place of the operations that would have
+   composed it.
+2. *Chosen, not drawn.* Each is in `rule_names` and under `rulesAvailable` as every operator
+   is, and is taken by the chooser. `fragmentBias` and its draw go. Nothing favours a fragment
+   in a model that has not been taught: its logit starts where the others' do.
+3. *What is read whole and is of a class a word may have* (a phrase whose result keeps its
+   words) stays as it is built: the idea stands as a leaf and its class is read from the
+   field. It too is chosen and not drawn.
+4. *No count of words.* A fragment is over what the look returned, whatever the cut made of
+   it: one unit that recurrence grew across a delimiter, or several units. The bounds of two
+   and three words go.
+5. *Taught as now.* Where System 2 composes the same span one operation at a time, the kept
+   constituent's idea is the target of the read, and the operation that made it is the target
+   of which fragment kind is taken.
+6. Tests: `test_item17_fragments.py` brought to this; each kind taken on a sentence of its
+   kind after teaching and not before; an untaught model takes none more often than any other
+   operator; a saved model with the old flags loads.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
