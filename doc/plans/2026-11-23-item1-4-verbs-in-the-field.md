@@ -1902,6 +1902,30 @@ and a narrow one the small percepts inside it; the k of greatest match
 are returned. To be checked against what the bank holds before the text
 is written.
 
+### 9.17.5.3 Which 256: filtered by salience, centred on the window's width (Alec, 2026-11-27)
+
+To Claude's reading of why a wide look returns large percepts, Alec:
+
+> Regarding the size of the percepts, we filter on the salience map, which
+> gives us location and content filtering. Within the location and
+> content, the middle of the 256 should be a percept that approximately
+> fills the width of the window. Parts of that are the bottom 128, wholes
+> are the top 128.
+
+Decided by this: the salience map filters by place and by content. Of
+what passes, the 256 returned are ordered by size about the window: the
+middle one is a percept that about fills the window's width, the 128
+below it are its parts and the 128 above it are wholes that hold it.
+
+This replaces Claude's reading in §9.17.5.2 (the k of greatest match of
+extent). Claude's reading of the new rule, not his words: within each
+half the percepts taken are those nearest the window's size first, the
+parts from the largest down and the wholes from the smallest up, among
+those the salience map passes; a half with fewer than 128 is left short
+and its places empty. A look as wide as the whole `.where` has few
+wholes above it, so nearly all it returns is parts, largest first: the
+large percepts that tile the `.where`.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
