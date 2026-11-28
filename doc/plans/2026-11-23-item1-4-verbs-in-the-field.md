@@ -3088,6 +3088,12 @@ is the code that is those two bounds and nothing more; to make a thing out is to
 lower bound and lower its upper one. In `doc/Mereology.md` and `doc/Glossary.md` on main
 (46c02c0481 and the commit after it).
 
+Alec, correcting my "the whole is a corner and the ignoto is the start": "This is not quite
+correct. the ignoto is the start, but we cannot take a whole of it without also characterizing
+a part of it. So starting from the whole is a good emphasis for people who tend to be
+reductionistic, like physicists. But reality as given is not inherently a union of parts or an
+intersection of wholes, and can always be described as both."
+
 ### 9.17.5.13 The delimiter: what the cut turned on is said again, and is no leaf (2026-11-28)
 
 Alec: "we need to add spaces to the syntax as a delimiter, and have that reproduce spaces at
