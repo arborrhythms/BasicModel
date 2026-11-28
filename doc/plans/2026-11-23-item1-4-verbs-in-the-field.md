@@ -1984,9 +1984,21 @@ What the pass needs, in order:
 6. The lesson is on an input where 256 binds: a scene, or text beyond
    some 45 words.
 
-Open, for Alec: whether the window of item 1 is to be two more outputs of
-the request's network (a place and a width, beside what is asked), which
-is what "where we expect to see it" would be (§9.17.6, 2).
+Asked whether the window of item 1 is to be two more outputs of the
+request's network, Alec (2026-11-27):
+
+> the saliency map is done by reverse() from the activated concepts: it is
+> already implemented.
+
+So item 1 is not built as written: the request gets no outputs for a
+place or a width. The window is the salience map, which exists
+(`Salience.salience`, `SalienceMap.events`: the concepts asked, taken
+back through the Sigma and the Not to the occurrences of the bank). It
+filters by place and content as it stands. Claude's reading, not his
+words: the window's width, about which the 256 are ordered, is read off
+that map as the extent over place of what it passes; with attention
+fully open, as at the opening, the map passes everything and the width
+is the whole `.where`.
 
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
