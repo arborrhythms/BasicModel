@@ -2491,6 +2491,28 @@ Text for the implementer, the repair pass (Claude):
    request, which fails since 778e41ce78 because every output candidate's request roles are
    zero.
 
+**Alec on the review's findings (2026-11-28), in his words.**
+
+- On the spread by containment: "The values are multiplying each other, so it's a perfect basis
+  for correlation analysis, or a multiple inner product that determines a location in
+  mereological space, which should mean 'same parts and same wholes'. Its parts are just the
+  smaller codes."
+- On the full Sigma: "If we can't keep the full matrix, perhaps we can figure out a better way
+  to make it sparse at the end of the range."
+- On the symbols' Pi going down: "'the way up raises each to its weight' does not sound like the
+  pi matrix... I think there was a problem with not building admissibility into the weight
+  matrix. The pi weights should determine the receptive field, not a separate members list."
+- On a symbol's both: "The symbols both should be read from the pi, and the hypercone should be
+  kept narrow."
+- On the forecast's map lacking the both term: "This sounds like a mistake, we want reasoning to
+  take account of all four logical possibilities."
+
+My readings (Claude). Containment is read from the codes, not from spans of places: one
+occurrence's parts are the occurrences whose codes are parts of its code, by the same graded
+product of parts and wholes that reads a row at an occurrence (`held_at`). The symbols' Pi has
+one matrix of weights and no member list beside it (to-do 3 of the item); a weight of zero is
+"not in the receptive field" and counts as one going up and going down alike.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
