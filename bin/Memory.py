@@ -257,42 +257,53 @@ class STMChunks:
         (indices into the sentence's bank, ``-1`` none) and their activity
         ``[B, A, 2]``, in the rows ``gate``: in the chunk ``slot`` ``[B]``
         where it is given and above ``-1`` (the chunk of the look's word),
-        else in a chunk of its own (its first reference of kind ``LOOK``),
-        allocated as an arrival's is (:meth:`allocate_chunk`) and off the
-        stack. The chunk is read, so it is the newest; a stream whose chunks
-        are all on the stack keeps nothing. At a sentence's ``opening`` the
-        percepts the last sentence's looks left go first, and with them a
-        chunk a look alone made: they are of another bank. Returns the state
-        and the chunk ``[B]`` (``-1`` none)."""
+        else in a chunk a look alone holds: its first reference of kind
+        ``LOOK`` with the count of such looks, nothing else written and no
+        read marked, so that to the grammar and to the request it is a free
+        chunk, and an arrival that needs it takes it as any free chunk
+        (:meth:`allocate_chunk`), its percepts with it. Such a chunk is an
+        empty one (the last), else the oldest a look alone holds; a stream
+        with neither keeps nothing. At a sentence's ``opening`` the percepts
+        the last sentence's looks left go first, and with them the chunks a
+        look alone held: they are of another bank. Returns the state and the
+        chunk ``[B]`` (``-1`` none)."""
         gate = gate.reshape(-1).bool()
+        state = list(state)
+        refs = state[STMChunks.REFS]
         if opening:
-            looked = gate[:, None] & (state[STMChunks.REFS][..., 0, 0] == STMChunks.LOOK)
-            state = list(STMChunks.clear(state, looked))
+            looked = gate[:, None] & (refs[..., 0, 0] == STMChunks.LOOK)
+            state = list(STMChunks.clear(tuple(state), looked))
             state[STMChunks.PERCEPTS] = torch.where(gate[:, None, None], -1, state[STMChunks.PERCEPTS])
             state[STMChunks.PERCEPT_ACTIVITY] = torch.where(
                 gate[:, None, None, None], 0., state[STMChunks.PERCEPT_ACTIVITY])
-            state = tuple(state)
+            refs = state[STMChunks.REFS]
         own = gate if slot is None else gate & (slot < 0)
-        allocated, index = STMChunks.allocate_chunk(state, own)
+        C = refs.shape[1]
+        positions = torch.arange(C, device=gate.device)[None]
+        looked = refs[..., 0, 0] == STMChunks.LOOK
+        empty = (state[STMChunks.STACK] < 0) & (state[STMChunks.READ] == 0) & ~looked
+        last_empty = torch.where(empty, positions, -1).amax(-1)
+        count = torch.where(looked, refs[..., 0, 1], torch.iinfo(torch.long).max)
+        oldest = torch.where(looked.any(-1), count.argmin(-1), -1)
+        index = torch.where(own, torch.where(last_empty >= 0, last_empty, oldest), -1)
         target = index if slot is None else torch.where(own, index, slot)
         live = gate & (target >= 0)
-        result = list(allocated)
-        kind = state[STMChunks.REFS].new_zeros(len(gate), 2, 2)
-        kind[:, 0, 0] = STMChunks.LOOK
-        result[STMChunks.REFS] = STMChunks.write(allocated[STMChunks.REFS], index, kind, own & (index >= 0))
-        result[STMChunks.PERCEPTS] = STMChunks.write(allocated[STMChunks.PERCEPTS], target,
+        mark = refs.new_zeros(len(gate), 2, 2)
+        mark[:, 0, 0] = STMChunks.LOOK
+        mark[:, 0, 1] = torch.where(looked, refs[..., 0, 1], 0).amax(-1) + 1
+        state[STMChunks.REFS] = STMChunks.write(refs, index, mark, own & (index >= 0))
+        state[STMChunks.PERCEPTS] = STMChunks.write(state[STMChunks.PERCEPTS], target,
             percepts.to(state[STMChunks.PERCEPTS]), live)
-        result[STMChunks.PERCEPT_ACTIVITY] = STMChunks.write(allocated[STMChunks.PERCEPT_ACTIVITY], target,
+        state[STMChunks.PERCEPT_ACTIVITY] = STMChunks.write(state[STMChunks.PERCEPT_ACTIVITY], target,
             activity.to(state[STMChunks.PERCEPT_ACTIVITY]), live)
-        return STMChunks.read(tuple(result), target, live), torch.where(live, target, -1)
+        return tuple(state), torch.where(live, target, -1)
 
     @staticmethod
     def held_percepts(state):
         """Each chunk's occurrences and their activity, ``[B, chunks, A]``
-        and ``[B, chunks, A, 2]``: nothing (``-1``) in a chunk no longer in
-        STM (``READ`` at zero)."""
-        occupied = state[STMChunks.READ] > 0
-        percepts = torch.where(occupied[..., None], state[STMChunks.PERCEPTS], -1)
+        and ``[B, chunks, A, 2]`` (``-1`` where none): a chunk that leaves
+        STM, or that an arrival takes, is cleared, and its percepts with it."""
+        percepts = state[STMChunks.PERCEPTS]
         return percepts, state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0)[..., None]
 
     @staticmethod

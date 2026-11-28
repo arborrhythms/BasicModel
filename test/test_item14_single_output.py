@@ -249,7 +249,10 @@ def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_
                   '| occurrences in the bank', bank.token.shape[1])
             assert isinstance(field, HeldField) and field.evidence.shape[2] == percepts.shape[1] * A
             assert int(held.sum()) == 1 + looks
-            assert bank.token.shape[1] <= A and int((percepts[0, 0] >= 0).sum()) == int(
+            from Memory import STMChunks
+            marks = path._stack()[STMChunks.REFS][0, :, 0, 1]
+            opening = min((c for c in range(percepts.shape[1]) if bool(held[c])), key=lambda c: int(marks[c]))
+            assert bank.token.shape[1] <= A and int((percepts[0, opening] >= 0).sum()) == int(
                 (bank.span[0, :, 1] > bank.span[0, :, 0]).sum()), 'the opening holds every occurrence'
     finally:
         model.End()
@@ -544,8 +547,9 @@ def test_h_the_opening_returns_the_largest_first_and_a_look_its_own(tmp_path, mo
         assert len(held) == 2, 'the opening and the look, each its own slot'
         sizes = lambda c: [int(bank.span[0, o, 1] - bank.span[0, o, 0]) for o in percepts[0, c].tolist() if o >= 0]
         from Memory import STMChunks
-        # The opening's slot was read first, the look's after.
-        opening, look = sorted(held, key=lambda c: int(path._stack()[STMChunks.READ][0, c]))
+        # The opening's slot was made first, the look's after (the count a
+        # look alone's chunk is marked with).
+        opening, look = sorted(held, key=lambda c: int(path._stack()[STMChunks.REFS][0, c, 0, 1]))
         print('opening', sizes(opening), '| look', sizes(look), '| bank', bank.token.shape[1])
         assert percepts[0, opening, 8:].eq(-1).all(), 'the wholes half is empty'
         assert sizes(opening)[0] == len(text) and sizes(opening) == sorted(sizes(opening), reverse=True)
@@ -576,22 +580,27 @@ def test_i_the_occurrences_of_a_look_by_size_about_its_window():
 
 
 def test_i_every_look_is_a_slot_of_stm():
-    """A look's percepts are kept in a slot of their own, or in the slot
-    given (its word's); a slot is read as it is made, so the eight held are
-    the newest; at a sentence's opening the slots a look alone made leave
-    and the others' percepts go (``Memory.STMChunks.hold``)."""
+    """A look's percepts are kept in a chunk of their own, or in the chunk
+    given (its word's), and the eight held are the newest looks'. A chunk a
+    look alone holds is a free chunk to the grammar (no read marked, nothing
+    but its percepts), so an arrival takes it as it would take it empty; at
+    a sentence's opening the chunks a look alone held leave and the others'
+    percepts go (``Memory.STMChunks.hold``)."""
     from Memory import STMChunks
     state = STMChunks.empty(1, 8, 4, percepts=4)
     gate = torch.tensor([True])
-    slots = []
     for n in range(10):
         state, slot = STMChunks.hold(state, torch.tensor([[n, -1, -1, -1]]), torch.ones(1, 4, 2),
                                      gate, opening=n == 0)
-        slots.append(int(slot))
     percepts, activity = STMChunks.held_percepts(state)
     assert sorted(int(p) for p in percepts[0, :, 0]) == list(range(2, 10)), 'the newest eight'
     assert (state[STMChunks.REFS][0, :, 0, 0] == STMChunks.LOOK).all()
-    word = int(slots[-1])
+    assert not state[STMChunks.READ].any() and not state[STMChunks.BUFFER].any()
+    empty = STMChunks.empty(1, 8, 4, percepts=4)
+    taken, index = STMChunks.allocate_chunk(state, gate)
+    assert int(index) == int(STMChunks.allocate_chunk(empty, gate)[1]), 'taken as a free chunk'
+    assert int((STMChunks.held_percepts(taken)[0][0, :, 0] >= 0).sum()) == 7
+    word = 3
     state, slot = STMChunks.hold(state, torch.tensor([[42, -1, -1, -1]]), torch.ones(1, 4, 2),
                                  gate, torch.tensor([word]))
     assert int(slot) == word and int(state[STMChunks.PERCEPTS][0, word, 0]) == 42
@@ -706,7 +715,10 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
             wide = read()
         path = wide['path']
         bank = path._walk_state.bank
-        held = path._held[0][0, 0]
+        from Memory import STMChunks
+        slots = path._held[0][0]
+        held = slots[min((c for c in range(slots.shape[0]) if bool((slots[c] >= 0).any())),
+                         key=lambda c: int(path._stack()[STMChunks.REFS][0, c, 0, 1]))]
         returned = held[held >= 0]
         print(f'text of {count} words, {len(raw)} bytes: occurrences {bank.token.shape[1]} | the opening returns '
               f'{len(returned)}, sizes (size, how many) {sizes(bank.span[0, returned])}')
@@ -739,7 +751,7 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
                 slots = row['path']._held[0][0]
                 filled = [int((slots[c] >= 0).sum()) for c in range(slots.shape[0])]
                 from Memory import STMChunks
-                stamp = row['path']._stack()[STMChunks.READ][0]
+                stamp = row['path']._stack()[STMChunks.REFS][0, :, 0, 1]
                 newest = int(stamp.argmax())
                 lo, hi = spans[order[0]]
                 print(f'   the look on word {order[0]} ({text[lo:hi]!r}): filled {filled[newest]} of '

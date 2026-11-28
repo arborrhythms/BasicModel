@@ -28,9 +28,14 @@ def fixture():
                                   _word_active_mask=torch.ones(1, 4, dtype=torch.bool), _scenes=None),
         perceptualSpace=SimpleNamespace(_forward_input=native),
         wholeSpace=SimpleNamespace(subspace=SimpleNamespace(what=SimpleNamespace(primitive_properties=None)),
-                                   _staged_word_property_spans=torch.zeros(1, 4, 1, 2, dtype=torch.long)),
+                                   _staged_word_property_spans=torch.zeros(1, 4, 1, 2, dtype=torch.long),
+                                   inputShape=(4,)),
         _attention_spans=spans, _attention_words=None,
         _staged_concepts_in=torch.tensor([[[120, 32, 99, 32, 121, 32, 99]]]))
+    # As a built WholeSpace: the analysis's spans and the whole input's bracket.
+    from types import MethodType
+    from Spaces import WholeSpace
+    model.wholeSpace.concept_evidence_layout = MethodType(WholeSpace.concept_evidence_layout, model.wholeSpace)
     return cs, rows, model
 
 

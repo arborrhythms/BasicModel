@@ -1950,6 +1950,17 @@ class BasicPercepts(nn.Module):
             known, width = None, text.shape[1]
         own = torch.cat((parts, runs, spelled), 1)
         context = torch.cat((whole_spans.to(device), brackets, learned), 1)
+        # The bracket of the whole input (``whole`` ``[B, 1, 2]``) is an
+        # occurrence of its own in a stream where more are found than a look
+        # returns: there the opening's window is the whole input and it is
+        # what fills it. Where every occurrence is returned it adds nothing
+        # to choose, and it is not kept (an empty span, which is no
+        # occurrence): it would lie around every look's place.
+        whole = options.get('whole')
+        if whole is not None:
+            _, _, found = merge_occurrences(own, context)
+            binds = (found > attended_capacity())[:, None, None]
+            context = torch.cat((context, torch.where(binds, whole.to(context), 0)), 1)
         spans, _own, counts = merge_occurrences(own, context)
         # The precise live width preserves attention's draw among equal
         # nominations, including the RNG consumed when the table is over capacity

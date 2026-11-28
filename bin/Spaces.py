@@ -15475,9 +15475,11 @@ class ConceptualSpace(Space):
         """
         return self.cs_read_bank(self.cs_lookup(percepts, extents), publish=publish)
 
-    def cs_lookup(self, percepts, extents):
+    def cs_lookup(self, percepts, extents, *, whole=None):
         """The one lookup of a sentence's percepts in the brackets
-        ``extents``, held on the device (:class:`BasicPercepts.PerceptBank`)."""
+        ``extents``, held on the device (:class:`BasicPercepts.PerceptBank`);
+        ``whole`` ``[B, 1, 2]``, the bracket of the whole input
+        (:meth:`BasicPercepts.BasicPercepts.lookup`)."""
         self._refresh_basic_selectors()
         basic = self.basic_percepts
         basic._refresh_pi()
@@ -15498,7 +15500,7 @@ class ConceptualSpace(Space):
             delivered=(getattr(model.inputSpace, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
             registry=getattr(model, 'where_registry', None),
-            when_encoding=getattr(model, 'when_encoding', None))
+            when_encoding=getattr(model, 'when_encoding', None), whole=whole)
         # The occurrences at each place are met, and a place's row is
         # nominated on the count that nominates a form.
         from Places import meet

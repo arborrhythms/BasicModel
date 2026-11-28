@@ -194,8 +194,9 @@ def test_one_native_sentence_owns_only_its_end_state_after_the_boundary(tmp_path
         case = any(getattr(getattr(op,'gl',op),'case_head_role',0)
             and getattr(getattr(op,'gl',op),'meaning_layout',None) is not None
             for op in model.languageSpace._tree_layer(2).ops)
-        # The chunks carry their parse heads as a fifteenth field (39261b0651).
-        assert len(stm) == 15 and stm[0].shape[1] == 8
+        # The chunks carry every field of STMChunks.FIELDS.
+        from Memory import STMChunks
+        assert len(stm) == len(STMChunks.FIELDS) and stm[0].shape[1] == 8
         # Item 1.5 carries the parse beside the journal: its pairs, roots and
         # order, each word's arrival and each application's depth (39261b0651,
         # 42ce85fcf3). The case flow follows them.

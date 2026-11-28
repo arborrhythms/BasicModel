@@ -78,9 +78,9 @@ def test_emptying_memory_before_the_open_does_not_change_input_reconstruction(tm
     owner = model._concept_owner()
     calls = []
     original, lookup = owner.cs_read_memberships, owner.cs_lookup
-    def capture(percepts, brackets):
+    def capture(percepts, brackets, **options):
         calls.append((percepts, brackets))
-        return lookup(percepts, brackets)
+        return lookup(percepts, brackets, **options)
     # The open run's one lookup of the sentence.
     monkeypatch.setattr(owner, 'cs_lookup', capture)
     try:
