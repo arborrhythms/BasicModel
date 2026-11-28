@@ -122,7 +122,9 @@ def test_staged_readout_compiles_fullgraph_with_live_gradients():
     assert reading.grad is not None and torch.isfinite(reading.grad).all()
 
 
-def test_observed_property_absence_is_negative_and_padding_is_unobserved():
+def test_observed_property_absence_reads_nothing_and_padding_is_unobserved():
+    # A percept's reading has no against value (item 1.4, §9.17.5.11 Part 2):
+    # an observed property's absence reads nothing; it is still observed.
     cs = _space()
     part = torch.zeros(1, 1, 4)
     whole = torch.ones(1, 2, 4)
@@ -133,7 +135,7 @@ def test_observed_property_absence_is_negative_and_padding_is_unobserved():
     evidence, mask = cs.percept_code_evidence(
         part, whole, refs, refs, roles, torch.tensor([True]),
         part_n_what=2, whole_n_what=2, whole_presence=presence)
-    torch.testing.assert_close(evidence[0, 0, :2], torch.tensor([1., -1.]))
+    torch.testing.assert_close(evidence[0, 0, :2], torch.tensor([1., 0.]))
     assert mask[0, 0, :2].all() and not mask[0, 1].any()
     assert torch.count_nonzero(evidence[0, 1]) == 0
 

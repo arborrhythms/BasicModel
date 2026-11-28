@@ -483,8 +483,9 @@ def _read(model, bank, concepts):
     def located(field, index=None):
         return at_rows(inventory(owner, field), field, reader.rows, B, index)
     opened = located(current)
+    looked = opened.transpose(0, 1)[:, :, None]
     memory, own = torch.zeros_like(opened), bank.activity.clone()
-    left = bank.activity[..., 0] > 0
+    left = bank.activity > 0
     from WordSurfaces import grammar_leaves
     surface = model._staged_concepts_in
     surface = surface[:, 0] if surface.ndim == 3 else surface
@@ -511,9 +512,10 @@ def _read(model, bank, concepts):
         if not active.any():
             break
         request = attend(model, units)
+        # The map and its forecast are made at the field of the look before.
         if credit is not None:
-            anticipated = credit.forecast(request)
-        scores, activity = request_occurrences(model, bank, request, own, left & active[:, None])
+            anticipated = credit.forecast(request, looked)
+        scores, activity = request_occurrences(model, bank, request, own, left & active[:, None], looked)
         probabilities = occurrence_probabilities(scores)
         index = select_occurrence(probabilities, sample=model.training)
         index = torch.where(active, index, -1)
@@ -551,7 +553,8 @@ def _read(model, bank, concepts):
         seen, _ = extent_members(bank.span, field.where)
         left = left & ~seen[:, 0]
         memory = torch.where(found[:, None, None], spread_once(owner, located(field)), memory)
-        own = torch.where(left[..., None], own, 0.)
+        looked = torch.where(found[None, :, None, None], located(field).transpose(0, 1)[:, :, None], looked)
+        own = torch.where(left, own, 0.)
     if credit is not None:
         credit.register(model.errors)
     durable = model.symbolSpace.ltm_store

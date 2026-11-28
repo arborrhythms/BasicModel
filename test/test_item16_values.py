@@ -221,7 +221,7 @@ def _recur(model, values):
 def test_v4_a_place_by_its_wires():
     """After an image has recurred as often as nominates a form, each place
     that held a value has a place's row, which keeps no what, and its
-    concept reads that row and the value's row; the same value at two
+    concept reads that row (and the value's row, once learned); the same value at two
     places is one value's row and two places' rows."""
     from dataclasses import replace
     from recon_bench import _build_model
@@ -239,11 +239,16 @@ def test_v4_a_place_by_its_wires():
                percepts=field.percepts.tolist()))
     assert sorted(places) == [0, 1]
     assert set(field.percepts[0].tolist()) == {value}
+    # With basicFullMatrices (MM_xor) the place's concept holds its own
+    # entry once, in the full matrix, at one; its entry on the value's row is
+    # the full matrix's, at zero until the gradient moves it, and no sparse
+    # entry is written for either.
     sigma = owner.order_zero
-    pairs = set(zip(sigma.entry_row[:sigma.nnz].tolist(), sigma.entry_input[:sigma.nnz].tolist()))
+    assert sigma.full is not None and sigma.nnz == 0
     for address, row in places.items():
         concept = owner.concept_of_basic_percept(row)
-        assert concept is not None and (concept, value) in pairs, "the place's concept reads the value's row"
+        assert concept is not None and float(sigma.full[concept, row]) == 1.
+        assert float(sigma.full[concept, value]) == 0., "the place's concept reads the value's row by the gradient"
     # Each place's row holds its own place and not the other.
     bank, _ = _bank(model, torch.tensor([[1., 1.]]))
     bank = replace(bank, rows=(places[0], places[1]), codes=basic.bank_codes([places[0], places[1]]))
@@ -272,22 +277,15 @@ def test_v4_a_place_by_its_wires():
 
 def test_v5_xor_from_input_to_output():
     """test/numeric_xor.py's certificate: its error, its answers and its
-    exact reconstruction as they are; its conjunction is over two places'
-    rows (asserted there)."""
+    exact reconstruction as they are. With basicFullMatrices (``MM_xor``) no
+    conjunction row is written: the two places' concepts have learned to
+    read each other's rows (asserted there)."""
     from numeric_xor import certificate
     model, prediction, error = certificate()
     basic = model._concept_owner().basic_percepts
-    if basic.full:
-        # basicFullMatrices: no conjunction row; the two places' concepts
-        # learned to read each other (asserted in the certificate).
-        print(dict(conjunctions=basic.conjunctions, places=sorted(basic.place_rows), mse=error,
-                   evaluations=model.xor_evaluations))
-        assert not basic.conjunctions and len(basic.place_rows) == 2
-        return
-    (conjunction, members), = basic.conjunctions.items()
-    print(dict(conjunction=conjunction, members=members,
-               places=all(m in basic.place_rows for m in members), mse=error))
-    assert all(m in basic.place_rows for m in members)
+    print(dict(conjunctions=basic.conjunctions, places=sorted(basic.place_rows), mse=error,
+               evaluations=model.xor_evaluations))
+    assert basic.full and not basic.conjunctions and len(basic.place_rows) == 2
 
 
 def test_v6_one_not():

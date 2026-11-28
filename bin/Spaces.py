@@ -15122,11 +15122,19 @@ class ConceptualSpace(Space):
         to; a member declared to tell against the concept is an entry below
         zero. A concept has one entry on a row: where it already has a
         weighted entry on the row, a member of the other sign leaves it as
-        it is."""
+        it is. With ``basicFullMatrices`` the entry is the full matrix's."""
         sigma = self.install_order_zero()
         if row >= sigma.nOutput:
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         percept = int(percept)
+        if sigma.full is not None:
+            # The full matrix holds the entry once: no sparse entry beside it.
+            held = float(sigma.full[row, percept])
+            if sign > 0 and held >= 0:
+                sigma.full[row, percept] = held + 1.
+            elif sign < 0 and held == 0:
+                sigma.full[row, percept] = -1.
+            return
         entry = sigma.find(row, percept)
         if entry is None:
             if sign < 0:
@@ -15260,7 +15268,12 @@ class ConceptualSpace(Space):
         return _concept_alloc_of(self).order_zero_members.members(row)
 
     def _refresh_basic_selectors(self):
+        """A literal over a boundary (``ps``, ``ws``) reaches each row found
+        later that carries it. With ``basicFullMatrices`` the full matrix
+        already holds those entries, and nothing is written by rule."""
         basic = self.basic_percepts
+        if self.basic_full:
+            return
         for (row, tower, group, negated), weight in tuple(basic.selectors.items()):
             for percept in basic.carrying(tower, group):
                 self.add_concept_feature(row, 'bp', percept, weight, negated=negated)
@@ -15509,11 +15522,10 @@ class ConceptualSpace(Space):
         """
         return self.cs_read_bank(self.cs_lookup(percepts, extents), publish=publish)
 
-    def cs_lookup(self, percepts, extents, *, whole=None):
+    def cs_lookup(self, percepts, extents):
         """The one lookup of a sentence's percepts in the brackets
-        ``extents``, held on the device (:class:`BasicPercepts.PerceptBank`);
-        ``whole`` ``[B, 1, 2]``, the bracket of the whole input
-        (:meth:`BasicPercepts.BasicPercepts.lookup`)."""
+        ``extents``, held on the device (:class:`BasicPercepts.PerceptBank`;
+        :meth:`BasicPercepts.BasicPercepts.lookup`)."""
         self._refresh_basic_selectors()
         basic = self.basic_percepts
         basic._refresh_pi()
@@ -15534,7 +15546,7 @@ class ConceptualSpace(Space):
             delivered=(getattr(model.inputSpace, '_delivered_length', None)
                        if getattr(model, '_staged_concepts_in', None) is percepts[3] else None),
             registry=getattr(model, 'where_registry', None),
-            when_encoding=getattr(model, 'when_encoding', None), whole=whole)
+            when_encoding=getattr(model, 'when_encoding', None))
         # The occurrences at each place are met, and a place's row is
         # nominated on the count that nominates a form.
         from Places import meet

@@ -22,7 +22,7 @@ from RequestRead import at_rows, spread_once
 
 def perceive(model, activity, bank, *, fixation=None):
     """A look's read of the sentence's bank with each occurrence present to
-    the degree of ``activity`` ``[B, occurrences, 2]``: no lookup and no read
+    the degree of ``activity`` ``[B, occurrences]``: no lookup and no read
     on the host. The unit delay on basic percepts does not keep a look's
     read: they step from opening to opening (plan §9.5)."""
     owner = model._concept_owner()
@@ -41,19 +41,17 @@ def where_match(bank, band_share, activity, readings):
     wires of the occurrences it holds, each weighted by its presence in the
     look, referred to the most salient reading through the exponential."""
     held = reading_scope(bank, readings)
-    presence = activity[..., 0]
-    share = torch.where(held, (band_share * presence)[:, None, :], 0.).sum(-1)
+    share = torch.where(held, (band_share * activity)[:, None, :], 0.).sum(-1)
     live = held.any(-1)
     best = torch.where(live, share, -torch.inf).amax(-1, keepdim=True)
     return torch.where(live, (share - torch.where(torch.isfinite(best), best, 0.)).exp(), 0.)
 
 
 def bounded(share, own):
-    """A look's activity over the occurrences ``[B, occurrences, 2]``: the
+    """A look's activity over the occurrences ``[B, occurrences]``: the
     share of its map ``[B, occurrences]`` bounded by the occurrence's own
-    activity ``own`` (which takes a tie), for alone."""
-    lane = own[..., 0]
-    return torch.stack((torch.where(share < lane, share, lane), torch.zeros_like(share)), -1)
+    activity ``own`` (which takes a tie)."""
+    return torch.where(share < own, share, own)
 
 
 def lit_rows(perception):
@@ -66,7 +64,7 @@ def lit_rows(perception):
 
 def look(model, bank, request, own, field=None):
     """One look of ``request`` ``[V, B, 2]`` over ``bank`` with the occurrences'
-    own activity ``own`` ``[B, occurrences, 2]`` at the current field
+    own activity ``own`` ``[B, occurrences]`` at the current field
     ``field`` ``[V, B, readings, 2]``: the returned field, the look's
     activity over the occurrences, and each row's value under its map
     (:func:`lit_rows`). The request is carried down by the ways back over
@@ -92,7 +90,7 @@ def look(model, bank, request, own, field=None):
 def extent_of(bank, activity, readings):
     """The readings a look holds, ``[B, readings]``: those with an
     occurrence active in it."""
-    lit = activity.amax(-1) > 0
+    lit = activity > 0
     return (reading_scope(bank, readings) & lit[:, None]).any(-1)
 
 
@@ -110,7 +108,7 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
     value = (evidence[..., 0] - evidence[..., 1])                         # [S, B, W]
     match = (ids[:, :, None] == concepts[None]) & (concepts[None] >= 0)    # [S, B, W]
     concept = torch.where(match, value.to(torch.float32), -torch.inf).amax(0)
-    presence = torch.where(reading_scope(bank, W), own[..., 0][:, None], 0.).amax(-1)
+    presence = torch.where(reading_scope(bank, W), own[:, None], 0.).amax(-1)
     width = min(W, extent.shape[1])
     inside = F.pad(extent[:, :width], (0, W - width))
     word = torch.where(known & inside & (concept > 0), concept, -torch.inf)
@@ -154,7 +152,7 @@ def lower(own, bank, index, rows):
     """The done mark: a word interpreted is lowered in the bank's own
     activity over its extent (the occurrences of its reading)."""
     gone = (bank.token == index[:, None]) & rows[:, None] & (index[:, None] >= 0)
-    return torch.where(gone[..., None], 0., own)
+    return torch.where(gone, 0., own)
 
 
 def attend(model, units):
@@ -162,24 +160,26 @@ def attend(model, units):
     return model.request_read(units)
 
 
-def request_occurrences(model, bank, request, own, eligible):
-    """The neural request's scores at every observed occurrence of the sentence."""
+def request_occurrences(model, bank, request, own, eligible, field=None):
+    """The neural request's scores at every observed occurrence of the
+    sentence, its map made at the current field ``field`` ``[V, B, readings,
+    2]`` as a look's is."""
     from RequestRead import spatial_match
     from Salience import salience
     rows = model.request_read.rows
-    share = salience(model._concept_owner(), bank, request[:rows]).events
+    share = salience(model._concept_owner(), bank, request[:rows], field=field).events
     activity = bounded(share, own)
-    score = activity[..., 0]
+    score = activity
     responsive = score > 0
     if request.shape[0] > rows:
         prior = spatial_match(bank, request[rows:, :, 0].T)
         responsive = responsive | (prior > 0)
         score = score + prior
-    live = eligible & (own[..., 0] > 0)
+    live = eligible & (own > 0)
     # A first encounter can have no learned response anywhere. The observed
     # percepts still provide the same sensory fallback as an unnamed whole.
     found = live & responsive
-    score = torch.where(found.any(-1, keepdim=True), score.masked_fill(~found, -torch.inf), own[..., 0])
+    score = torch.where(found.any(-1, keepdim=True), score.masked_fill(~found, -torch.inf), own)
     return score.masked_fill(~live, -torch.inf), activity
 
 
@@ -426,7 +426,7 @@ class Looks:
             token = bank.token
             W = state.known.shape[1]
             taken_occurrences = extra.gather(1, torch.where((token >= 0) & (token < W), token, W))
-            own = torch.where(taken_occurrences[..., None], 0., own)
+            own = torch.where(taken_occurrences, 0., own)
             fragment_leaf = dict(index=index, taking=fragment['taking'],
                                  idea=fragment['idea'], classes=fragment['classes'])
         V = int(owner.nVectors)
@@ -631,10 +631,12 @@ class Looks:
             request = word_request(model, concepts, target)
         else:
             request = attend(model, units)
-        anticipated = self.look_credit.forecast(request) if self.look_credit is not None else None
+        # The forecast is made by the same map as the look, at the same field.
+        current = s.current.transpose(0, 1)[:, :, None]
+        anticipated = self.look_credit.forecast(request, current) if self.look_credit is not None else None
         unread = live & ~state.accepted & rows[:, None]
         look_field, extent, words, looked, lit = s.narrow_fn(
-            model, bank, request, own, concepts, state.known, unread, s.current.transpose(0, 1)[:, :, None])
+            model, bank, request, own, concepts, state.known, unread, current)
         from SentenceField import inventory
         s.current = at_rows(inventory(owner, look_field), look_field, int(owner.nVectors), len(rows))
         percepts, kept = returned(bank, lit)
@@ -871,14 +873,14 @@ def returned(bank, values):
 
 def look_place(bank, activity):
     """A look's ``.where`` band ``[B, wires]``: the where wires of the least
-    place its map passed (an occurrence whose activity ``[B, occurrences,
-    2]`` is above nothing), weighed by its share there in the gradient
+    place its map passed (an occurrence whose activity ``[B, occurrences]``
+    is above nothing), weighed by its share there in the gradient
     alone: the wires keep their value, a row of the grid, so that the way
     back places them (:func:`FieldReverse.where_match`); nothing where none
     passed or the bank has no wires."""
     if bank.registry is None:
         return None
-    share = activity[..., 0]
+    share = activity
     start = bank.span[..., 0]
     passed = (share > 0) & (bank.span[..., 1] > start)
     # One place past every occurrence, so that a bank of none has a least.
@@ -895,7 +897,8 @@ def present_band(model, B, like):
     encoding = getattr(model, 'when_encoding', None)
     if encoding is None:
         return None
-    tick = torch.full((B,), int(model.present()), dtype=torch.long, device=like.device)
+    # The clock is read on the device, never on the host.
+    tick = model.when_time.to(like.device, torch.long).reshape(-1)[:1].expand(B)
     return encoding.encode(tick).to(like)
 
 
@@ -928,7 +931,8 @@ def slot_readings(model, percepts, activity, wires):
     held = value.new_zeros(R + 1, B, C).scatter_reduce(0, slot, value, 'amax', include_self=True)[:R]
     values = torch.stack((held, torch.zeros_like(held)), -1)                          # [R, B, C, 2]
     filled = (percepts >= 0).any(-1)                                                  # [B, C]
-    tick = torch.where(filled, int(model.present()), -1)
+    present = model.when_time.to(filled.device, torch.long).reshape(-1)[:1]
+    tick = torch.where(filled, present, -1)
     when = torch.stack((tick, torch.where(filled, tick + 1, -1)), -1)
     where = torch.full_like(when, -1)
     band = present_band(model, B * C, activity)

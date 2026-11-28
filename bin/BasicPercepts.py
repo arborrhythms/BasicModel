@@ -70,7 +70,7 @@ class PerceptBank:
     token: torch.Tensor             # [B, occurrences] the reading that holds it, or -1
     time: torch.Tensor              # [B, occurrences] the time of that reading
     table: torch.Tensor             # [B, occurrences, width + 2 (where + when)]
-    activity: torch.Tensor          # [B, occurrences, 2] its own activity, on two lanes
+    activity: torch.Tensor          # [B, occurrences] its own activity
     where: torch.Tensor             # [B, readings, 2] each reading's bracket
     when: torch.Tensor              # [B, readings, 2] each reading's interval
     width: int = 0                  # the what columns of ``table``
@@ -1213,7 +1213,7 @@ class BasicPercepts(nn.Module):
                                  for w in wholes]).to(part)
             part[value] = (level[None] >= lower[:, None, None]).to(part)
             whole[value] = (level[None] <= upper[:, None, None]).to(part)
-        at = bank.activity[None, ..., 0].to(part) * self.parthood(bank) * self.what_factor(bank.table, rows)
+        at = bank.activity[None].to(part) * self.parthood(bank) * self.what_factor(bank.table, rows)
         return self.thing_events(bank, torch.stack((part * whole * at, torch.zeros_like(at)), -1), at)
 
     def levels_of(self, bank):
@@ -1281,7 +1281,7 @@ class BasicPercepts(nn.Module):
     def kept_percept(self, rows):
         """The first Pi's way back (rule 79; §19.121, 1): for each row, the
         percept it keeps, ``(what, where, when)``: its code on the ``.what``,
-        ``[R, width]`` (:meth:`bank_codes`), and its
+        ``[R, width]`` (:meth:`bank_codes`, with :meth:`what_kept`), and its
         entries on the ``.where`` and the ``.when`` wires, ``[R, wires, 2]``,
         each wire on its two lanes, read at zero or above as
         :meth:`place_factor` reads them. Matched against an occurrence of a
@@ -1290,11 +1290,24 @@ class BasicPercepts(nn.Module):
         is stored for it. A place's row recognises a place and gives back no
         ``.what`` (§19.133)."""
         rows = list(rows)
-        what = self.bank_codes(rows)
+        what = self.what_kept(rows, self.bank_codes(rows))
         place = torch.tensor([row in self.place_rows for row in rows], dtype=torch.bool, device=what.device)
         what = torch.where(place[:, None], 0., what)
         where, when = self._entries(rows, what)
         return what, where, when
+
+    def what_kept(self, rows, codes):
+        """Each row's what ``codes`` ``[R, width]`` with its Pi's entries on
+        the what columns (``basicFullMatrices``): a column the Pi weighs
+        ``w`` is kept at no less than ``min(w, 1)``, so that at a weight of
+        one it is held as a code of one holds it, and at zero as the code
+        alone. The codes as given without the setting."""
+        if self.entries.what_entries is None or not len(codes):
+            return codes
+        index = torch.as_tensor(rows if torch.is_tensor(rows) else list(rows),
+                                dtype=torch.long, device=self.where_entries.device)
+        weight = held_entries(self.entries.what_entries.index_select(0, index)).clamp_max(1.)
+        return torch.maximum(codes, weight.to(codes))
 
     def where_share(self, table, rows):
         """Each row's share on the where wires of each attended percept per
@@ -1950,17 +1963,6 @@ class BasicPercepts(nn.Module):
             known, width = None, text.shape[1]
         own = torch.cat((parts, runs, spelled), 1)
         context = torch.cat((whole_spans.to(device), brackets, learned), 1)
-        # The bracket of the whole input (``whole`` ``[B, 1, 2]``) is an
-        # occurrence of its own in a stream where more are found than a look
-        # returns: there the opening's window is the whole input and it is
-        # what fills it. Where every occurrence is returned it adds nothing
-        # to choose, and it is not kept (an empty span, which is no
-        # occurrence): it would lie around every look's place.
-        whole = options.get('whole')
-        if whole is not None:
-            _, _, found = merge_occurrences(own, context)
-            binds = (found > attended_capacity())[:, None, None]
-            context = torch.cat((context, torch.where(binds, whole.to(context), 0)), 1)
         spans, _own, counts = merge_occurrences(own, context)
         # The precise live width preserves attention's draw among equal
         # nominations, including the RNG consumed when the table is over capacity
@@ -2001,12 +2003,12 @@ class BasicPercepts(nn.Module):
         lanes = lambda c: torch.stack((c, 1 - c), -1) * real[..., None, None]
         table = muxed(what * real[..., None], torch.cat((lanes(wires), lanes(ticks)), -2))
         # An occurrence is present where every byte it spans is observed: a
-        # missing byte supplies neither lane of any row read there.
+        # missing byte supplies nothing to any row read there.
         text = raw[:, 0] if raw.ndim == 3 else raw
         seen = F.pad((text != 0).long().cumsum(-1), (1, 0))
         ends = spans.clamp(0, text.shape[-1])
         observed = (seen.gather(1, ends[..., 1]) - seen.gather(1, ends[..., 0])) == spans[..., 1] - spans[..., 0]
-        activity = (real & observed)[..., None].expand(-1, -1, 2).to(dtype)
+        activity = (real & observed).to(dtype)
         when_band = None if when_encoding is None else when_encoding.encode(when[..., 0])
         bank = PerceptBank(rows, self.bank_codes(rows).to(device), spans, token, time, table.to(dtype),
                            activity, brackets.clone(), when.clone(), self.width, self.identity_width,
@@ -2041,8 +2043,8 @@ class BasicPercepts(nn.Module):
     def read_bank(self, bank, activity=None, look=None, *, fixation=None):
         """The basic percepts of a bank's readings over a look's table
         (``look``, or every occurrence, :func:`attended`), each occurrence
-        present to the degree of the for lane of ``activity`` ``[B,
-        occurrences, 2]`` (its own where not given).
+        present to the degree of ``activity`` ``[B, occurrences]`` (its own
+        where not given).
 
         A row's value at an attended percept is the product of its entries
         there: on the what, for where the percept holds the row's parts and
@@ -2056,8 +2058,7 @@ class BasicPercepts(nn.Module):
         if look is None:
             look = attended(bank)
         own = bank.activity if activity is None else activity
-        index = look.index[..., None].expand(-1, -1, 2)
-        presence = (own.to(look.table).gather(1, index) * look.filled[..., None])[..., 0]   # [B, A]
+        presence = own.to(look.table).gather(1, look.index) * look.filled                  # [B, A]
         rows = bank.rows
         if fixation is None:
             where, when, band = bank.where, bank.when, bank.when_band
@@ -2138,7 +2139,7 @@ class BasicPercepts(nn.Module):
         table = muxed(what, torch.cat((lanes(wires), lanes(ticks)), -2))
         bracket = torch.stack((places[:, 0, 0], places[:, -1, 1]), -1)
         where = torch.cat((places, bracket[:, None]), 1)
-        activity = real[..., None].expand(-1, -1, 2).to(what)
+        activity = real.to(what)
         return PerceptBank((), what.new_zeros(0, self.width), span, token, time, table, activity,
                            where, torch.full_like(where, int(time.amax()) if time.numel() else 0),
                            self.width, self.identity_width, None, registry,
@@ -2262,7 +2263,7 @@ class BasicPercepts(nn.Module):
                        time=torch.cat((bank.time, long(time).to(bank.time)), 1),
                        table=torch.cat((bank.table, torch.stack(table).reshape(B, T, *bank.table.shape[2:])), 1),
                        activity=torch.cat((bank.activity, torch.tensor(activity, device=bank.activity.device).to(
-                           bank.activity).reshape(B, T, 1).expand(-1, -1, 2)), 1),
+                           bank.activity).reshape(B, T)), 1),
                        where=torch.cat((bank.where, long(where).to(bank.where)), 1),
                        when=torch.cat((bank.when, moment), 1),
                        things=tuple(kept),

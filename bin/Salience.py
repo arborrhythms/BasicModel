@@ -33,9 +33,9 @@ nothing is multiplied across modalities. Nothing here is a parameter of its
 own, and nothing is read on the host.
 
 The request carries one more term, read from the field as it stands: each
-symbol's both, the lesser of its two lanes over the whole field
-(:func:`both_of`), asked for. A broad map lights a symbol on both lanes; a
-map narrowed to one thing lights one.
+symbol's both, the lesser of its two lanes after the symbols' Pi over the
+whole field (:func:`both_of`), asked for. A broad map lights a symbol on
+both lanes; a map narrowed to one thing lights one.
 """
 from dataclasses import dataclass, replace
 
@@ -105,8 +105,12 @@ def _down(graph, request, values, depth=8, nodes=None):
     # the product of the other members' values. It reads no request, so it
     # is made once.
     with torch.no_grad():
-        others = _product_of_others(parent, values.index_select(0, child), symbol,
-                                    SymbolTable.ENTRIES_PER_ROW)
+        # Each member's value raised to its weight, as the way up reads it: an
+        # entry at weight zero is a factor of one.
+        w = weight[:, None, None, None]
+        x = values.index_select(0, child).to(request).clamp_min(0.)
+        powered = torch.where(w == 0, 1., x.pow(w))
+        others = _product_of_others(parent, powered, symbol, SymbolTable.ENTRIES_PER_ROW)
         factor = torch.where(symbol[:, None, None, None], others, 1.) * weight[:, None, None, None]
     return _Walk.apply(grad, factor, parent, child, negated, depth)
 
@@ -287,17 +291,48 @@ def through_the_reading(read, token):
     return torch.where(own, read, at * held)
 
 
-def both_of(field, V):
+def both_of(owner, field, V):
     """Each symbol's both ``[V, B]`` from the field ``[S, B, readings, 2]``
-    as it stands: its two lanes each the greatest over the readings
-    (:func:`ConceptEvidence.symbols`), the lesser of the two. Nothing for a
-    symbol beyond the field."""
+    as it stands: each concept's two lanes the greatest over the readings
+    (:func:`ConceptEvidence.symbols`), each symbol's two lanes after the
+    symbols' Pi (the product of its members' lanes, each raised to its
+    weight; symbol ``r`` is row ``r``'s), the lesser of the two. A row with
+    no entry in the Pi is its concept's own; nothing for a symbol beyond
+    the field."""
     from ConceptEvidence import symbols
-    lanes = symbols(field.detach())
-    width = min(len(lanes), V)
-    both = lanes.new_zeros(V, lanes.shape[1])
-    both[:width] = lanes[:width].amin(-1)
-    return both
+    concepts = symbols(field.detach())
+    width = min(len(concepts), V)
+    lanes = concepts.new_zeros(V, *concepts.shape[1:])
+    lanes[:width] = concepts[:width]
+    alloc = getattr(owner, '_concept_allocator', None)
+    pi = None if alloc is None else alloc.symbol_table().pi
+    if pi is not None and pi.nnz:
+        table = alloc.symbol_table()
+        n = pi.nnz
+        rows, inputs = pi.entry_row[:n].to(lanes.device), pi.entry_input[:n].to(lanes.device)
+        held = (rows >= 0) & (rows < V) & (inputs >= 0) & (inputs < V)
+        rows, inputs = torch.where(held, rows, 0), torch.where(held, inputs, 0)
+        w = torch.where(held, table.weights()[:n].detach().to(lanes), 0.)[:, None, None]
+        x = lanes.index_select(0, inputs).clamp_min(0.)
+        powered = torch.where(w == 0, 1., x.pow(w))
+        seat = torch.where(held, rows, V)
+        product = lanes.new_ones(V + 1, *lanes.shape[1:]).index_reduce(0, seat, powered, 'prod')
+        read = lanes.new_zeros(V + 1).index_add(0, seat, held.to(lanes))[:V, None, None] > 0
+        lanes = torch.where(read, product[:V], lanes)
+    return lanes.amin(-1)
+
+
+def asked_rows(owner, rows, request, field=None):
+    """What each of ``rows`` (basic percepts) is asked, ``[R, B, 2]``, by
+    ``request`` ``[V, B, 2]`` at the field ``field``: with the field, each
+    symbol's both (:func:`both_of`) added to what it is asked for, then
+    :func:`concepts_asked` and :func:`rows_asked`. The look's map and its
+    forecast both read it."""
+    if field is not None:
+        both = both_of(owner, field, len(request)).to(request)
+        request = request + torch.stack((both, torch.zeros_like(both)), -1)
+    concepts = concepts_asked(owner, request, field)
+    return rows_asked(owner.order_zero, rows, concepts)
 
 
 def salience(owner, bank, request, *, field=None):
@@ -308,11 +343,7 @@ def salience(owner, bank, request, *, field=None):
     taken back through the reading (:func:`through_the_reading`), summed
     over the rows. With the field, each symbol's both (:func:`both_of`) is
     added to what it is asked for."""
-    if field is not None:
-        both = both_of(field, len(request)).to(request)
-        request = request + torch.stack((both, torch.zeros_like(both)), -1)
-    concepts = concepts_asked(owner, request, field)
-    asked = rows_asked(owner.order_zero, bank.rows, concepts)
+    asked = asked_rows(owner, bank.rows, request, field)
     read = through_the_reading(rows_read(owner.basic_percepts, bank).to(asked), bank.token)
     events = (asked[..., 0][:, :, None] * read).sum(0)
     return SalienceMap(torch.where(events >= 0, events, 0.), asked)

@@ -31,7 +31,7 @@ def hand_bank(codes, what, readings_of_events, identity_width, presence=None):
                             max(p for p in range(P) if readings_of_events[p] == k) + 1] for k in range(K)]])
     presence = torch.ones(P) if presence is None else torch.as_tensor(presence, dtype=torch.float32)
     return PerceptBank(tuple(range(len(codes))), codes, spans, token,
-                       torch.zeros_like(token), table, torch.stack((presence, presence), -1)[None],
+                       torch.zeros_like(token), table, presence[None],
                        where, torch.zeros_like(where), codes.shape[-1], iw)
 
 
@@ -258,13 +258,13 @@ def test_34_the_where_match_multiplies_a_reading_once_at_its_start():
     from types import SimpleNamespace
     from SentenceLooks import where_match, lower
     bank = SimpleNamespace(token=torch.tensor([[0, 0, 1, 1]]), place=torch.tensor([[0, 1, 3, 4]]))
-    activity = torch.ones(1, 4, 2)
+    activity = torch.ones(1, 4)
     match = where_match(bank, torch.tensor([[2., 9., 0., 9.]]), activity, 2)
     torch.testing.assert_close(match, torch.tensor([[1., torch.exp(torch.tensor(-2.))]]))
     torch.testing.assert_close(where_match(bank, torch.zeros(1, 4), activity, 2), torch.ones(1, 2))
     # The done mark lowers the bank's own activity over the form's extent.
     lowered = lower(activity, bank, torch.tensor([1]), torch.tensor([True]))
-    assert lowered[0, :, 0].tolist() == [1., 1., 0., 0.]
+    assert lowered[0].tolist() == [1., 1., 0., 0.]
 
 
 def start_request(model, B=1):
@@ -650,7 +650,7 @@ def test_37_dimming_lowers_both_lanes_and_is_never_against():
     from types import SimpleNamespace
     from SentenceLooks import where_match
     bank = SimpleNamespace(token=torch.tensor([[0, 1, 2]]), place=torch.tensor([[0, 4, 9]]))
-    match = where_match(bank, torch.tensor([[3., 1., 0.]]), torch.ones(1, 3, 2), 3)
+    match = where_match(bank, torch.tensor([[3., 1., 0.]]), torch.ones(1, 3), 3)
     assert match[0, 0] == 1 and bool((match > 0).all()) and bool((match <= 1).all())
     evidence = torch.tensor([[[[.8, .1], [.6, .2], [.9, 0.]]]])            # [S, B, readings, 2]
     dimmed = evidence * match[None, :, :, None]
@@ -671,7 +671,7 @@ def test_43_a_word_read_at_for_one_and_against_a_trace_is_interpreted():
     field = SimpleNamespace(concept_ids=torch.tensor([7]), evidence=evidence)
     concepts = torch.tensor([[7, 7]])
     bank = SimpleNamespace(token=torch.tensor([[0, 1]]))
-    own = torch.ones(1, 2, 2)
+    own = torch.ones(1, 2)
     value = word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool),
                           torch.ones(1, 2, dtype=torch.bool), own, bank)
     assert float(value[0, 0]) == pytest.approx(.9998)
@@ -689,12 +689,13 @@ def _framework_down(graph, request, values, readings, depth):
     weight, negated = graph.weight[keep].detach().to(request), graph.negated[keep]
     is_symbol = (parent >= graph.concepts) & (parent < graph.percept_start)
     symbol = is_symbol[:, None, None, None]
-    # A symbol's member is passed the product of its other members' values.
+    # A symbol's member is passed the product of its other members' values,
+    # each raised to its weight.
     others = torch.ones_like(values.index_select(0, child))
     for e in is_symbol.nonzero().flatten().tolist():
         for f in (is_symbol & (parent == parent[e])).nonzero().flatten().tolist():
             if f != e:
-                others[e] = others[e] * values[child[f]]
+                others[e] = others[e] * values[child[f]] ** weight[f]
     coeff = torch.where(symbol, others, 1.) * weight[:, None, None, None]
     leaves = request.new_zeros(graph.size, request.shape[1], readings, 2).requires_grad_()
     x = leaves
@@ -777,7 +778,7 @@ def test_31c_printed_parts_present_by_degree_two_ways():
         for_, against = read.values[0, 0, 0]
         plain, = torch.autograd.grad(for_ - against, activity)
         print(dict(degrees=degrees, row=[round(float(for_), 4), round(float(against), 4)],
-                   way_back=round(float(events), 4), plain_gradient=round(float(plain[0, 0, 0]), 4)))
+                   way_back=round(float(events), 4), plain_gradient=round(float(plain[0, 0]), 4)))
         assert float(for_) == pytest.approx(run * min(red, round_))
         # Item 1.4: nothing is read against at order zero.
         assert float(against) == 0.

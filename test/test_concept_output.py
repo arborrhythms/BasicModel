@@ -103,11 +103,13 @@ def test_parallel_field_never_dispatches_grammar_lift_or_lower(monkeypatch):
 def test_native_cli_curriculum_learns_output_and_keeps_located_inverse(trial, monkeypatch):
     from numeric_xor import certificate, fit
     model, prediction, error = certificate('data/XOR_exact.xml')
-    _, _, without_intersection = fit('data/XOR_exact.xml', promotion=False)
-    # Without the intersection XOR is not learned. The order-zero concepts
-    # read their combined percepts by a squashed Sigma (rules 7 and 8), so the
-    # readout of them may do better than the affine fit, and no worse.
-    assert 1e-6 < without_intersection <= .25 + 1e-6
+    unpromoted, _, without_intersection = fit('data/XOR_exact.xml', promotion=False)
+    # With basicFullMatrices no conjunction row is written, so promotion adds
+    # nothing: the order-zero Sigma's full entries learn XOR from the answer
+    # alone, with promotion off as with it on.
+    assert unpromoted._concept_owner().basic_percepts.full
+    assert not unpromoted._concept_owner().basic_percepts.conjunctions
+    assert without_intersection < 1e-6
     values = torch.tensor([[0.,0.],[0.,1.],[1.,0.],[1.,1.]])
     design = torch.cat((values,torch.ones(4,1)),1)
     target = torch.tensor([0.,1.,1.,0.])

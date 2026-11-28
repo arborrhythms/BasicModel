@@ -12,10 +12,8 @@ since it, a row's second lane is empty and this module certifies that.
 
 This module measures it on a model: it records what the
 order-zero Sigma is given (:func:`record`), and for each row whose against
-lane is ever lit finds the weighting (:func:`transfer`); and it records,
-occurrence by occurrence, which way a row was told against and whether a
-row read for was there to carry it (:func:`record_events`). It changes
-nothing in the model.
+lane is ever lit finds the weighting (:func:`transfer`). It changes nothing
+in the model.
 """
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -192,53 +190,3 @@ def summary(readings, sigma=None):
     if sigma is not None:
         result['concepts'] = concept_error(sigma, table, H)
     return result, report
-
-
-@dataclass
-class Events:
-    """What tells against a row, occurrence by occurrence, and whether a
-    positive row is there to carry it.
-
-    Before the removal a row was told against in four ways at the first Pi
-    (the plan's §11.3 has their counts). After it, nothing is: ``counts`` is
-    ``[carried, partly, uncarried]`` over every attended occurrence where a
-    row's second lane is above nothing (another row is read for there to
-    the degree of the against, to a lesser degree, or none is), and all
-    three stay at zero.
-    """
-    counts: list = field(default_factory=lambda: [0, 0, 0])
-    looks: int = 0
-
-    def add(self, basic, bank, percepts, *, tolerance=1e-6):
-        events = percepts.events.detach()
-        if not events.numel() or not bank.rows:
-            return
-        self.looks += 1
-        rows = [key[1] for key in percepts.keys]
-        positive, negative = events[..., 0], events[..., 1]
-        for r, b, a in (negative > tolerance).nonzero().tolist():
-            if rows[r] in basic.conjunctions:
-                continue
-            others = torch.cat((positive[:r, b, a], positive[r + 1:, b, a]))
-            best = float(others.max()) if others.numel() else 0.
-            told = float(negative[r, b, a])
-            self.counts[0 if best >= told - tolerance else 1 if best > tolerance else 2] += 1
-
-    def table(self):
-        return dict(zip(('carried', 'partly', 'uncarried'), self.counts))
-
-
-@contextmanager
-def record_events(basic):
-    """Record what tells against each row at each occurrence of every look
-    ``basic`` reads (:class:`Events`)."""
-    found = Events()
-    read = basic.read_bank
-
-    def recorded(bank, *args, **kwargs):
-        percepts = read(bank, *args, **kwargs)
-        with torch.no_grad():
-            found.add(basic, bank, percepts)
-        return percepts
-    with _hooked(basic, 'read_bank', recorded):
-        yield found

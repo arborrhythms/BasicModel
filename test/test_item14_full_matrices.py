@@ -36,27 +36,27 @@ def xor_model(tmp_path, full):
 
 
 def test_1_an_untaught_model_answers_alike_with_the_setting_on_and_off(tmp_path):
-    """The answers of the two untaught models are the same, and with the
-    setting on the field with the full entries at zero is the field without
-    them."""
+    """The answers of the two untaught models are the same. With the setting
+    on each concept's own entry is held once, in the full matrix, at one, as
+    the sparse entry is with it off; no sparse entry is written, and every
+    other full entry is at zero."""
     on, off = xor_model(tmp_path, True), xor_model(tmp_path, False)
     with torch.no_grad():
         answers = [model.forward(VALUES)[2].reshape(-1) for model in (on, off)]
-    owner = on._concept_owner()
-    sigma, entries = owner.order_zero, owner.basic_percepts.entries
+    sigma, entries = on._concept_owner().order_zero, on._concept_owner().basic_percepts.entries
+    sparse = off._concept_owner().order_zero
     assert sigma.full is not None and entries.what_entries is not None
-    assert not bool(sigma.full.any()) and not bool(entries.what_entries.any())
-    with torch.no_grad():
-        held = on.numeric_percepts.read(VALUES).evidence
-        full, what = sigma.full, entries.what_entries
-        sigma.full, entries.what_entries = None, None
-        try:
-            absent = on.numeric_percepts.read(VALUES).evidence
-        finally:
-            sigma.full, entries.what_entries = full, what
-    print(dict(on=answers[0].tolist(), off=answers[1].tolist()))
+    assert sigma.nnz == 0 and not bool(entries.what_entries.any())
+    written = {(r, i): float(w) for r, i, w in zip(sparse.entry_row[:sparse.nnz].tolist(),
+               sparse.entry_input[:sparse.nnz].tolist(), sparse.w(occupied_only=True).tolist()) if w}
+    held = {tuple(pair): float(sigma.full[tuple(pair)]) for pair in sigma.full.detach().nonzero().tolist()}
+    print(dict(on=answers[0].tolist(), off=answers[1].tolist(), own_entries=held))
+    # With it off a place's concept is also written an entry on its what's
+    # row; with it on that entry is the gradient's.
+    brought = on._concept_owner()._concept_allocator.brought
+    assert held and held == {(concept, row): 1. for row, concept in brought.items()}
+    assert all(written.get(pair) == weight for pair, weight in held.items())
     torch.testing.assert_close(answers[0], answers[1], rtol=0, atol=0)
-    torch.testing.assert_close(held, absent, rtol=0, atol=0)
 
 
 def test_2_a_concepts_what_and_where_each_come_to_hold_an_entry_learned():
@@ -133,8 +133,9 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
             passed[0, place] = 1
             maps.append(model.numeric_percepts.read(x * passed))
     ids = whole.concept_ids.tolist()
-    both = both_of(whole.evidence, len(ids))[:, 0]
-    under = [dict(zip(m.concept_ids.tolist(), both_of(m.evidence, len(m.concept_ids))[:, 0].tolist())) for m in maps]
+    owner = model._concept_owner()
+    both = both_of(owner, whole.evidence, len(ids))[:, 0]
+    under = [dict(zip(m.concept_ids.tolist(), both_of(owner, m.evidence, len(m.concept_ids))[:, 0].tolist())) for m in maps]
     report = {cid: dict(whole=float(both[n]), maps=[u.get(cid, 0.) for u in under])
               for n, cid in enumerate(ids) if float(both[n]) > 0}
     print(dict(both=report))
@@ -158,13 +159,13 @@ def test_6_the_both_of_each_symbol_before_and_after_one_look(tmp_path, monkeypat
         V = int(owner.nVectors)
         with torch.no_grad():
             opening = SentenceLooks.perceive(model, bank.activity, bank)
-            before = both_of(opening.evidence, V)[:, 0]
+            before = both_of(owner, opening.evidence, V)[:, 0]
             request = before.new_zeros(V, 1, 2)
             field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity, opening.evidence)
-            after = both_of(field.evidence, V)[:, 0]
+            after = both_of(owner, field.evidence, V)[:, 0]
         lit = sorted(set(before.nonzero().flatten().tolist()) | set(after.nonzero().flatten().tolist()))
         print(dict(both={row: (round(float(before[row]), 4), round(float(after[row]), 4)) for row in lit},
-                   look_activity=activity[0, :, 0].tolist()))
+                   look_activity=activity[0].tolist()))
         assert torch.isfinite(after).all()
     finally:
         model.End()

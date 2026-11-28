@@ -150,7 +150,7 @@ def test_b_a_sentence_of_more_than_256_occurrences(lesson, monkeypatch):
     with torch.no_grad():
         _field, activity, lit = SentenceLooks.look(model, bank, request, bank.activity)
         rows, _ = SentenceLooks.returned(bank, lit)
-        built = {o for o in range(O) if bool(activity[0, o, 0] > 0)}
+        built = {o for o in range(O) if bool(activity[0, o] > 0)}
         share = salience(owner, bank, request).events
     report = dict(occurrences=O, table=capacity, asked_occurrences=len(asked),
                   passed=len(built & set(asked)), rows_returned=int((rows[0] >= 0).sum()),

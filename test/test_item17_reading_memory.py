@@ -279,7 +279,7 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
         selected, wanted = [], []
         state = model.conceptualSpace.stm.model_state
 
-        def request_at_letter(model, bank, request, own, eligible):
+        def request_at_letter(model, bank, request, own, eligible, field=None):
             if len(selected) < 2:
                 start = (7, 1)[len(selected)]
                 desired = (bank.span == bank.span.new_tensor([start, start + 1])).all(-1)
@@ -293,12 +293,12 @@ def test_fixating_a_repeated_letter_keeps_its_own_content_and_extent(tmp_path, m
                 rows, width = model.request_read.rows, direction.shape[-1]
                 query[rows:, :, 0] = 0.
                 query[rows:rows + width, :, 0] = direction.T
-                scores, activity = real_request(model, bank, query, own, eligible)
+                scores, activity = real_request(model, bank, query, own, eligible, field)
                 assert torch.isfinite(scores[0, index])
                 selected.append(index)
                 wanted.append((bank.table[0, index[0]].clone(), bank.width))
                 return scores, activity
-            scores, activity = real_request(model, bank, request, own, eligible)
+            scores, activity = real_request(model, bank, request, own, eligible, field)
             return torch.full_like(scores, -torch.inf), activity
 
         def choose(probabilities, **kwargs):

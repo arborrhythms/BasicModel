@@ -12,7 +12,7 @@ def test_endpoint_request_separates_same_start_parts_and_has_a_live_gradient():
     from WhereRegistry import WhereRegistry
     spans = torch.tensor([[[0, 1], [0, 5], [0, 5], [5, 6], [0, 0]]])
     bank = SimpleNamespace(span=spans, where=spans[:, [1, 3]], registry=WhereRegistry([('text', 6)]),
-                           activity=(spans[..., 1:] > spans[..., :1]).expand(-1, -1, 2), place_axes=None)
+                           activity=spans[..., 1] > spans[..., 0], place_axes=None)
     reader = RequestRead(3, 8)
     hidden = torch.ones(1, 8)
     def scores(**options):

@@ -143,9 +143,10 @@ def test_e3_parts_and_whole():
 # -- E4: for and against -------------------------------------------------------------
 
 def test_e4_for_and_against():
-    """The thing's row reads for at its own occurrence and against at an
-    occurrence that holds its parts and one pixel above its whole, nothing
-    where a part is not held; a run within a thing reads at it where it
+    """The thing's row reads for at its own occurrence and nothing at an
+    occurrence that holds its parts and one pixel above its whole, nor where
+    a part is not held: a percept's reading has no against value (item 1.4,
+    §9.17.5.11 Part 2); a run within a thing reads at it where it
     lies within it place by place; a pixel's row reads at the pixel's
     reading and not at the thing's."""
     model = _image_model()
@@ -169,7 +170,7 @@ def test_e4_for_and_against():
     read['the run [.2,.5] at the pixel'] = tuple(lanes[0, 0, at_pixel].tolist())
     print(dict(read=read))
     assert read['own'] == (1., 0.)
-    assert read['one above'] == (0., 1.) and read['his [1,3,3,1]'] == (0., 1.)
+    assert read['one above'] == (0., 0.) and read['his [1,3,3,1]'] == (0., 0.)
     assert read['a part not held'] == (0., 0.)
     assert read['the run [.2,.5] within the thing'] == (1., 0.)
     assert read['the pixel .5 at the thing'] == (0., 0.) and read['the pixel .5 at its place'] == (1., 0.)

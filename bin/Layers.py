@@ -6038,6 +6038,27 @@ class SparseSigmaLDU(SparseLDULayer):
         super().__init__(nInput, nOutput, entries)
         self.full = nn.Parameter(torch.zeros(self.nOutput, self.nInput)) if full else None
 
+    def entry(self, rows, inputs):
+        """W at the entry of each ``rows[k]`` on ``inputs[k]``, with ``full``
+        the full entry added; zero where there is none."""
+        found = super().entry(rows, inputs)
+        if self.full is None:
+            return found
+        rows = torch.as_tensor(rows, dtype=torch.long, device=self.full.device)
+        inputs = torch.as_tensor(inputs, dtype=torch.long, device=self.full.device).reshape_as(rows)
+        live = (rows >= 0) & (rows < self.nOutput) & (inputs >= 0) & (inputs < self.nInput)
+        held = self.full[rows.clamp(0, self.nOutput - 1), inputs.clamp(0, self.nInput - 1)]
+        return found + held.to(found) * live.to(found)
+
+    def rows_reading(self, input):
+        """The outputs with an entry on ``input``; with ``full``, those whose
+        full entry there is not zero, besides the sparse ones."""
+        rows = super().rows_reading(input)
+        if self.full is None:
+            return rows
+        held = self.full[:, int(input)].detach().nonzero().flatten().tolist()
+        return sorted(set(rows) | set(held))
+
     def entries_read(self):
         """Each entry the way up reads, ``(rows, inputs, weights)``: the
         sparse entries at W (:meth:`w`; ``-1`` past them when compiling) and,

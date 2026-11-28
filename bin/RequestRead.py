@@ -111,7 +111,7 @@ def place_axes(bank):
         scale = ((value - center) * live[..., None]).abs().amax(1, keepdim=True)
         return center, scale.clamp_min(torch.finfo(value.dtype).eps)
     first, last = endpoints(bank.span)
-    live = (bank.span[..., 1] > bank.span[..., 0]) & (bank.activity[..., 0] > 0)
+    live = (bank.span[..., 1] > bank.span[..., 0]) & (bank.activity > 0)
     center, scale = normalize(first, live)
     def basis(spans, first, last, live):
         # Alternatives at this byte share the positional log weight. Their

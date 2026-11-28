@@ -828,7 +828,7 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
     if device == 'mps' and not torch.backends.mps.is_available():
         pytest.skip('requires Metal')
     sigma_value = torch.tensor([.4, 0., -.6, -0.], device=device, requires_grad=True)
-    pi_value = torch.tensor([[.7, .3, .8, .4, .5]], device=device, requires_grad=True)
+    pi_value = torch.tensor([.7, .3, .8, .4, .5], device=device, requires_grad=True)
     rows = torch.tensor([0, 0, 1, 2], device=device)
     inputs = torch.tensor([0, 1, 1, 0], device=device)
     # The first Pi holds members alone (item 1.4); a seat of no key is muted.
@@ -858,7 +858,7 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
         keep = col >= 0
         graph = spread.Structure(torch.cat((rows[live], 3 + pi_rows[keep])),
             torch.cat((3 + inputs[live], 5 + col[keep])),
-            torch.cat((sigma_value[live].abs(), pi_value[0, keep])),
+            torch.cat((sigma_value[live].abs(), pi_value[keep])),
             torch.cat((sigma_value[live] < 0, torch.zeros_like(col[keep], dtype=torch.bool))),
             3, 0, 2, 2, ('a', 'b'), 0)
         flow = spread._flow(graph, observed, percepts, 8, native=True)
@@ -881,7 +881,7 @@ def test_salience_transpose_fullgraph_preserves_request_gradient(device):
         pytest.skip('requires Metal')
     parent = torch.tensor([2, 2, 0, 1, 3, 3], device=device)
     child = torch.tensor([0, 1, 2, 3, 4, 0], device=device)
-    weight = torch.tensor([1., 1., .6, .3, .7, 0.], device=device)
+    weight = torch.tensor([1., .5, .6, .3, .7, 0.], device=device)
     negated = torch.tensor([False, False, True, False, False, False], device=device)
     graph = Structure(parent, child, weight, negated, 2, 1, 1, 1, ('a',))
     request = torch.tensor([[[.3, -.1], [.2, .4]], [[.1, .2], [0., .6]]], device=device, requires_grad=True)
@@ -891,8 +891,10 @@ def test_salience_transpose_fullgraph_preserves_request_gradient(device):
     keep = child < graph.part_start
     a, z = parent[keep], child[keep]
     symbol = (a >= graph.concepts) & (a < graph.percept_start)
-    # A symbol passes each member the product of its other members' values.
-    others = torch.stack([torch.stack([values[z[f]] for f in range(len(a)) if f != e and bool(symbol[f])
+    # A symbol passes each member the product of its other members' values,
+    # each raised to its weight.
+    w = weight[keep]
+    others = torch.stack([torch.stack([values[z[f]] ** w[f] for f in range(len(a)) if f != e and bool(symbol[f])
                                        and a[f] == a[e]]).prod(0) if bool(symbol[e]) else torch.ones_like(values[0])
                           for e in range(len(a))])
     factor = torch.where(symbol[:, None, None, None], others, 1.) * weight[keep, None, None, None]

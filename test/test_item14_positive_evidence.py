@@ -1,8 +1,9 @@
 """Item 1.4, §10 to §12: evidence at order zero is positive.
 
 The first Pi reads for alone. What tells against a concept is another row
-found at the place, by a weight the concept's Sigma learns on a link MTM
-writes at zero when the row's holder is nominated. These certificates hold
+found at the place, by a weight the concept's Sigma learns: on a link MTM
+writes at zero when the row's holder is nominated, or, with
+basicFullMatrices, on the full matrix's entry there. These certificates hold
 the measure of it (``PositiveEvidence``), both stopping gates, the link and
 its learning, and the reading lesson; the plan's §11 has what was measured
 before the removal.
@@ -11,7 +12,7 @@ import pytest
 import torch
 
 import PositiveEvidence
-from PositiveEvidence import Readings, concept_error, record, record_events, transfer
+from PositiveEvidence import Readings, concept_error, record, transfer
 
 
 def _readings(positive, negative):
@@ -50,54 +51,44 @@ def test_a_reading_is_kept_once_and_an_empty_one_not_at_all():
 
 
 def _recorded(build):
-    """Run ``build`` with every order-zero reading and every look recorded."""
-    import BasicPercepts
+    """Run ``build`` with every order-zero reading recorded."""
     import Spaces
-    readings, events = Readings(), PositiveEvidence.Events()
-    field, bank_read = Spaces.ConceptualSpace.order_zero_field, BasicPercepts.BasicPercepts.read_bank
+    readings = Readings()
+    field = Spaces.ConceptualSpace.order_zero_field
 
     def recorded_field(self, lanes, inputs, rows):
         readings.add(lanes, inputs)
         return field(self, lanes, inputs, rows)
-
-    def recorded_bank(self, bank, *args, **kwargs):
-        percepts = bank_read(self, bank, *args, **kwargs)
-        with torch.no_grad():
-            events.add(self, bank, percepts)
-        return percepts
     patch = pytest.MonkeyPatch()
     patch.setattr(Spaces.ConceptualSpace, 'order_zero_field', recorded_field)
-    patch.setattr(BasicPercepts.BasicPercepts, 'read_bank', recorded_bank)
     try:
-        return build(), readings, events
+        return build(), readings
     finally:
         patch.undo()
 
 
-def test_on_the_xor_gate_nothing_is_read_against_and_mtm_links_each_place_to_the_conjunction():
-    """The stopping gate's model (``MM_xor.xml``), §12.1. Before the removal
-    each place's row was told against where the conjunction was found (§11.2).
-    Now no row is read against, and MTM has written the link in its place:
-    each place's concept has an entry on the conjunction's row, at zero
-    until it is learned. The readout still solves XOR from the three rows."""
+def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other():
+    """The stopping gate's model (``MM_xor.xml``, with basicFullMatrices),
+    §12.1 and §9.17.5.11. No row is read against. No conjunction row and no
+    link is written: each place's concept holds its own entry once, in the
+    full matrix, and has learned an entry on the other place's row from the
+    answer, so finding the one can tell against the other."""
     import numeric_xor
-    (model, _prediction, error), readings, _events = _recorded(numeric_xor.fit)
+    (model, _prediction, error), readings = _recorded(numeric_xor.fit)
     owner = model._concept_owner()
     basic, sigma = owner.basic_percepts, owner.order_zero
-    conjunction, = basic.conjunctions
-    members = sorted(basic.conjunctions[conjunction])
     rows, lanes, _count = readings.table()
     _rows, _H, report = transfer((rows, lanes, _count))
-    print(dict(error=error, calls=readings.calls, readings=len(readings.seen)))
+    places = sorted(basic.place_rows)
+    concepts = [owner.concept_of_basic_percept(place) for place in places]
+    across = [float(sigma.full[concepts[0], places[1]]), float(sigma.full[concepts[1], places[0]])]
+    print(dict(error=error, calls=readings.calls, readings=len(readings.seen), learned_across=across))
     assert error < 1e-6
     assert report == [] and float(lanes[..., 1].abs().max()) == 0.
-    assert basic.holder_rows(members[0]) == [conjunction] and basic.held_rows(conjunction) == members
-    for member in members:
-        entry = sigma.find(owner.concept_of_basic_percept(member), conjunction)
-        assert entry is not None and float(sigma.w()[entry]) == 0.
-    # The conjunction's own concept is linked to nothing it holds.
-    assert all(sigma.find(owner.concept_of_basic_percept(conjunction), member) is None for member in members)
-    assert owner.link_holders(conjunction) == []
+    assert basic.full and not basic.conjunctions and sigma.nnz == 0 and len(places) == 2
+    assert all(float(sigma.full[c, p]) != 0. for c, p in zip(concepts, places))
+    assert all(abs(value) > 1e-3 for value in across)
+    assert owner.link_holders(places[0]) == []
 
 
 def test_a_link_at_zero_is_reached_by_the_gradient_and_learned_below_zero():
@@ -125,9 +116,11 @@ def test_a_link_at_zero_is_reached_by_the_gradient_and_learned_below_zero():
 def test_the_levels_of_intensity_are_linked_as_a_line():
     """The alphabet of intensities is a linear map over 0 to 1 (Alec,
     2026-11-26: "Value levels need to be linked as linear SOM, 0..1"): a
-    level's row is linked to the rows of the levels beside it, both ways,
-    at zero, and to no level farther off. A level found at a place can so
-    come to tell against its neighbours there."""
+    level's neighbours are the levels beside it. With basicFullMatrices
+    (``MM_xor.xml``) no link is written: each level's concept holds its own
+    entry once, in the full matrix, at one, and its entry on every other
+    level's row is the full matrix's, at zero, so a level found at a place
+    can come to tell against its neighbours there by the gradient alone."""
     from test_item16_values import _xor
     model = _xor()
     owner = model._concept_owner()
@@ -143,13 +136,10 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     assert basic.level_neighbours(row[k + 3]) == [] and basic.level_neighbours(row[k - 1]) == [row[k]]
     sigma = owner.order_zero
     concept = {i: owner.concept_of_basic_percept(r) for i, r in row.items()}
-    linked = {(i, j): sigma.find(concept[i], row[j]) for i in row for j in row if i != j}
-    print({pair: None if entry is None else float(sigma.w()[entry]) for pair, entry in linked.items()})
-    for (i, j), entry in linked.items():
-        if abs(i - j) == 1:
-            assert entry is not None and float(sigma.w()[entry]) == 0.
-        else:
-            assert entry is None
+    held = {(i, j): float(sigma.full[concept[i], row[j]]) for i in row for j in row}
+    print(held)
+    assert sigma.full is not None and sigma.nnz == 0
+    assert all(value == (1. if i == j else 0.) for (i, j), value in held.items())
     model.End()
 
 
@@ -288,16 +278,15 @@ def test_on_text_nothing_is_read_against():
     parts and lay outside its whole, and no weighting of the for lanes gave
     it (§11.3). Now no reading and no look reads a row against."""
     from test_item17_order_zero import _read_lesson
-    (model, lesson_patch), readings, events = _recorded(lambda: _read_lesson(16))
+    (model, lesson_patch), readings = _recorded(lambda: _read_lesson(16))
     try:
         owner = model._concept_owner()
         result, report = PositiveEvidence.summary(readings, owner.order_zero)
         sigma = owner.order_zero
         links = int((sigma.w(occupied_only=True) == 0).sum())
-        print(result, events.table(), dict(looks=events.looks, links_at_zero=links))
-        assert readings.calls > 0 and events.looks > 0
+        print(result, dict(links_at_zero=links))
+        assert readings.calls > 0
         assert report == [] and result['against_rows'] == 0
-        assert events.counts == [0, 0, 0]
     finally:
         model.End()
         lesson_patch.undo()
@@ -312,17 +301,6 @@ def test_the_recorders_leave_the_model_as_it_was():
     with record(owner) as readings:
         owner.order_zero_field(torch.ones(1, 1, 1, 2), [0], None)
     assert readings.calls == 1 and 'order_zero_field' not in vars(owner)
-
-    class Basic:
-        conjunctions = {}
-
-        def read_bank(self, bank):
-            return bank
-
-    basic = Basic()
-    with record_events(basic) as events:
-        pass
-    assert events.looks == 0 and 'read_bank' not in vars(basic)
 
 
 def test_a_recorder_puts_back_what_the_instance_already_had():
@@ -345,20 +323,6 @@ def test_a_recorder_puts_back_what_the_instance_already_had():
         owner.order_zero_field(lanes, [0], None)
         assert outer.calls == 2 and inner.calls == 1
     assert vars(owner)['order_zero_field'] is mine
-
-    class Basic:
-        conjunctions = {}
-
-        def read_bank(self, bank):
-            return bank
-
-    basic, kept = Basic(), (lambda bank: bank)
-    object.__setattr__(basic, 'read_bank', kept)
-    with record_events(basic):
-        with record_events(basic):
-            pass
-        assert 'read_bank' in vars(basic)
-    assert vars(basic)['read_bank'] is kept
 
 
 def test_both_above_reads_each_page_by_its_own_bindings(monkeypatch):

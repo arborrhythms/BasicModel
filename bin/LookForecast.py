@@ -51,7 +51,7 @@ def _occurrence_observe_core(observed, bank_span, bank_activity, surface_width, 
     from Layers import Error
     from BasicPercepts import extent_members
     inside, around = extent_members(bank_span, span[:, None])
-    seen = (inside | around)[:, 0] & (bank_activity[..., 0] > 0)
+    seen = (inside | around)[:, 0] & (bank_activity > 0)
     live = seen.any(1)
     # The fixation limits *both* sides. Its action probability is absent
     # from this cost. Overlapping events at a byte share the same place.
@@ -251,13 +251,13 @@ class OccurrenceCredit:
         other.terms = []
         return other
 
-    def forecast(self, request):
-        """The same descending content request and native place query used to look."""
+    def forecast(self, request, field=None):
+        """The same descending content request, at the same field ``field``,
+        and native place query used to look."""
         from RequestRead import spatial_match
-        from Salience import concepts_asked, rows_asked
+        from Salience import asked_rows
         rows = self.owner.nVectors
-        concepts = concepts_asked(self.owner, request[:rows])
-        what = rows_asked(self.owner.order_zero, self.bank.rows, concepts)[..., 0].transpose(0, 1)
+        what = asked_rows(self.owner, self.bank.rows, request[:rows], field)[..., 0].transpose(0, 1)
         where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent)
         return what.clamp(0., 1.)[:, None] * where.sigmoid()[..., None]
 

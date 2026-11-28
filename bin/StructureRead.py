@@ -112,8 +112,7 @@ def readers(owner, percept, *, work=None):
     result = []
     for concept in sigma.rows_reading(int(percept)):
         cid = owner.concept_id_at_row(concept)
-        entry = sigma.find(concept, int(percept))
-        value = float(sigma.w()[entry])
+        value = float(sigma.entry([concept], [int(percept)])[0])
         if abs(value) < threshold() or cid is None or not _charge(work):
             continue
         reference = ('sym', int(cid))

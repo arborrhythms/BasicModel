@@ -139,7 +139,7 @@ def test_look_reads_strictly_inside_parts_and_enclosing_wholes():
     scope = reading_scope(bank, 2)
     assert torch.equal(scope, parts | wholes)
     for index in range(spans.shape[1]):
-        activity = torch.zeros(1, spans.shape[1], 2)
+        activity = torch.zeros(1, spans.shape[1])
         activity[:, index] = 1
         assert torch.equal(extent_of(bank, activity, 2), scope[:, :, index])
 

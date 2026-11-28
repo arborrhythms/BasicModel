@@ -19,8 +19,11 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     sigma = owner.install_order_zero()
     if sigma.full is not None:
         learned.append(sigma.full)
+    # The stop on a change of the loss lies far below the square of the
+    # answers' tolerance (1e-6), so a fit is not stopped while one answer
+    # still stands a millionth off.
     optimizer = torch.optim.LBFGS(learned,
-        max_iter=iterations,tolerance_grad=1e-10,tolerance_change=1e-12)
+        max_iter=iterations,tolerance_grad=1e-10,tolerance_change=2.**-60)
     evaluations = [0]
     def loss():
         optimizer.zero_grad()

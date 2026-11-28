@@ -39,7 +39,7 @@ def knowing(owner, bank, words):
     published and nothing is kept."""
     from BasicPercepts import reading_scope
     held = (reading_scope(bank, words.shape[1]) & words[:, :, None]).any(1)
-    activity = torch.where(held[..., None], bank.activity, torch.zeros_like(bank.activity))
+    activity = torch.where(held, bank.activity, torch.zeros_like(bank.activity))
     with torch.no_grad():
         evidence = owner.cs_read_bank(bank, activity, publish=False)
     return evidence.amax(2).transpose(0, 1)[:, :owner._order_caps()[0]].detach()

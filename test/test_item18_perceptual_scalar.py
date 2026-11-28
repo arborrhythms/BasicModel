@@ -112,8 +112,9 @@ def test_point_and_native_read_share_the_collection_boundaries(named_scalar_mode
                   for field in (native, projected)]
         torch.testing.assert_close(*actual)
         # Rule 55: the boundary is 0 or 1. The collection over [1, 3] holds
-        # a value inside it and is witnessed against outside it.
-        expected = [1., 0.] if 1. <= value <= 3. else [0., 1.]
+        # a value inside it and reads nothing outside it: a percept's reading
+        # has no against value (item 1.4, §9.17.5.11 Part 2).
+        expected = [1., 0.] if 1. <= value <= 3. else [0., 0.]
         # The collection's boundaries are read at its basic percepts: each
         # member's two boundaries at the point, generalized, then required.
         basic = owner.basic_percepts

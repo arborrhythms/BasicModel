@@ -96,7 +96,7 @@ def leaf_model(radix, raw, nWhat, extent):
     basic = NS(index={0: 0}, revision=0, place_rows={}, conjunctions={}, is_value=lambda _row: False,
                form_of=lambda _row: raw, runs={}, form_root=lambda _row: None,
                native=NS(), value_codes=torch.empty(0),
-               kept_percept=lambda rows: (torch.ones(len(rows), 2, 2), None, None))
+               kept_percept=lambda rows: (torch.ones(len(rows), 2), None, None))
     order_zero = NS(concept_rows=lambda ids: torch.where(ids == 41, 0, -1))
     cs = NS(install_order_zero=lambda: sigma, _concept_row_of=lambda cid: 0 if cid == 41 else None,
             _concept_allocator=NS(layer=lambda order: order_zero if order == 0 else None),

@@ -71,16 +71,25 @@ def _host_key(qrow):
 
 
 def what_rows(basic, kept):
-    """The promoted row whose code is each of ``kept`` ``[N, width]``,
-    ``None`` where no row's is: the what a place's occurrences share, as a
-    row of its own. A place's row and a conjunction hold no what."""
+    """The promoted row whose code is each of ``kept`` ``[N, width]``, each
+    code compared at the cones' own key (:func:`_quantize_keys`), ``None``
+    where no row's is: the what a place's occurrences share, as a row of its
+    own. A place's row and a conjunction hold no what. A shared what that no
+    row holds is reported (a warning)."""
+    import warnings
     rows = [row for row in sorted(basic.promoted_rows)
             if row not in basic.place_rows and row not in basic.conjunctions]
-    if not rows or not len(kept):
-        return [None] * len(kept)
-    codes = basic.bank_codes(rows).to(kept.device)
-    same = (codes[None] == kept[:, None].to(codes)).all(-1)
-    found, first = same.any(-1).tolist(), same.int().argmax(-1).tolist()
+    if not len(kept):
+        return []
+    if rows:
+        codes = _quantize_keys(basic.bank_codes(rows).to(kept.device))
+        same = (codes[None] == _quantize_keys(kept)[:, None]).all(-1)
+        found, first = same.any(-1).tolist(), same.int().argmax(-1).tolist()
+    else:
+        found, first = [False] * len(kept), [0] * len(kept)
+    if not all(found):
+        warnings.warn(f'Places.what_rows: no promoted row holds the what shared at '
+                      f'{found.count(False)} of {len(kept)} places', RuntimeWarning, stacklevel=2)
     return [rows[j] if f else None for f, j in zip(found, first)]
 
 

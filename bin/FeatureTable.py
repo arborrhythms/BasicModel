@@ -60,7 +60,7 @@ class FeatureTable:
 
     def codes(self, basic, percepts, band=0):
         """Max of each percept's parts and min of its wholes, including empty
-        wholes; a place's, the what its row keeps (nothing where it keeps
+        wholes, with its Pi's what entries (``BasicPercepts.what_kept``); a place's, the what its row keeps (nothing where it keeps
         none). With ``band``, each row's where and when entries appended
         (``BasicPercepts.place_code``)."""
         if not len(percepts):
@@ -84,7 +84,8 @@ class FeatureTable:
                 block.scatter_reduce_(0, target[selected, None].expand_as(codes), codes,
                                       reduce='amin' if side else 'amax', include_self=False)
             blocks.append(block)
-        result = torch.cat(blocks, -1)
+        # The Pi's entries on the what columns, where held, as the row keeps them.
+        result = basic.what_kept(percepts, torch.cat(blocks, -1))
         # A place's row has no parts and no wholes to be read from, and
         # keeps no what (:meth:`BasicPercepts.code`).
         if len(self.place_ids):
