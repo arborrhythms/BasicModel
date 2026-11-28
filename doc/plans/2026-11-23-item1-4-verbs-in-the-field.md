@@ -2705,6 +2705,23 @@ Sized by their count: `PerceptField`, `PerceptBank.where/when`, `SentenceLooks`,
 images (`BasicPercepts.value_bank`, `ImagePercepts`): each place is a reading and one bracket
 lies over the whole.
 
+**The cut is learned over properties (Alec, 2026-11-28; after bfac1c7f7e).** "WRT the lexer, it
+would be best if we learned whitespace over properties, learned character classes over
+properties, instead of special casing them. Lets go that route: we certainly learn chunking
+over particles, lets make sure we are learning analysis over the set of all properties, and
+then we can remove any explicit handling of characters."
+
+On a conjunction's row being reserved for each modality: "PIs at order zero operate in modal
+spaces, so it sounds like you are doing the right thing if you are preventing cross-modal
+promotion."
+
+Text for the implementer (Claude): *a conjunction's row is full and learned as any row is.*
+Under `basicFullMatrices` the row that `reserve_conjunction` makes holds its weights where
+every row of its modality holds them (`what_entries` for a what row, `where_entries` and
+`when_entries` for a place row), begun at its members' weights and moved by the gradient, read
+the same on the way up and the way back; it holds no fixed value in `SparsePiLayer3.value`.
+`basicFullL1` then has weights that move: report the table of §9.17.5.11 item 6 again on XOR.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
