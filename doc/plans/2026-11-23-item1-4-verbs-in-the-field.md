@@ -2525,6 +2525,36 @@ Raised, not built: "the presence of a mereological vector is the max over the pr
 parts (or rather, one minus the distance between itself and that". "Might be used where we
 currently use 1 or 0 for presence or absence."
 
+**Three answers after the repair pass (Alec, 2026-11-28; 802c9e8a74).**
+
+- The sparse and the full matrix: "If you mean that we now have sparse and full matrices Side
+  by side, that is a problem we need to fix. If you are saying that parts can be parts in
+  different wholes, I don't see a problem."
+- XOR trained by the command line: "Adam".
+- The place of a space, where no reading starts: "a space should have a part code, since it is
+  ascii. If we are eliminating it by asking for letters only, we need to let attention learn to
+  specify the property that specifies 'letters' as ORd runs on the ascii character set."
+
+Text for the implementer, the pass that follows (Claude):
+
+1. *One matrix at the basic level.* With `basicFullMatrices` on, the order-zero Sigma is the
+   full matrix alone: no sparse entry is written or read there, `SparseSigmaLDU` adds nothing
+   to it, and every reader (`entry`, `entries_read`, `rows_reading`, `back_rows`,
+   `StructureRead.readers`) reads the full matrix only. Literals declared over a boundary
+   write their entries into it. The first Pi likewise holds its what, where and when weights
+   in one place each. With the setting off the sparse matrices stand alone as before.
+2. *A space is read.* A byte that is no letter has its code and its occurrence like any other,
+   and a reading at its place; nothing leaves it out by rule. Find where a reading is not made
+   at a space (the lexer's brackets, `by_reading` in `BasicPercepts.read_bank`) and report what
+   a reading there needs before building it, if it reaches beyond the bank.
+   `test_a_place_concept_asked_lights_its_own_readings_band` is unchanged and should then pass
+   at the space. Choosing letters is left to attention: no property for "letters" is written.
+3. *XOR by the command line stays with Adam.* Find why Adam stops at 0.1675 on
+   `data/XOR_exact.xml` where LBFGS learns it (an earlier run stopped there at 256 and 1,024
+   epochs too), and report the number of epochs, a power of two, at which
+   `test_output_mse_is_crisp` passes, or the reason none does. No learning rate is tuned to
+   pass.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
