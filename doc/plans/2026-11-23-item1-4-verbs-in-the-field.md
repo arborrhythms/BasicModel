@@ -3136,6 +3136,27 @@ Report first how leaves are handed to the grammar (`WordSurfaces.grammar_leaves`
 (`OutputOccurrences`), and build on what is there; what `test_grammar_separator` already calls
 a separator ("perceived but not pushed to the grammar") is likely the place.
 
+**Built (Claude, 2026-11-28): items 1, 2 and 4.** Which unit is a delimiter is what the cut
+turned on (`WholeSpace.delimiter_values`, `unit_delimiters`); it is read, has its place and
+reading, names no word, and is not offered to the grammar. The second meaning is gone. The
+lesson of sentences overflows in 2 of 24 batches where it was 15: 65 things are present at a
+look against `candidateThings` 64, and none is the delimiter (22 place concepts, 26 classes of
+formal arguments, 10 classes of operators, 6 words, 1 declared class). The cold-start test
+learns the space and stops on the same limit. Item 3 is not built; the readback of two words
+is `helloworld`.
+
+Text for the implementer, the pass that follows on the branch (Claude):
+
+1. *Item 3 above.* `ParseForest` and the pairs held in STM carry, between two children, the
+   delimiter read between them (the unit's row, or none). Composing keeps it; the generate
+   walk says it between a node's children; where the model generates with nothing read, the
+   delimiter is chosen as any terminal is, from what it has learned stands there. The reverse
+   says a percept that has no concept row. The output is scored on the delimiter's bytes as on
+   any others. `test_grammar_separator`'s readback then expects the delimiter between the two
+   words, not "with or without".
+2. *`candidateThings` is 128.* The classes of formal arguments and of operators alone are 36
+   of the 64. The cold-start test and the lesson of sentences are run again.
+
 ### 9.17.5.14 Fragments by part of speech (2026-11-28)
 
 Alec: "Fragment read should probably be turned on, but it must be specialized. There must be as
