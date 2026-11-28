@@ -2833,6 +2833,21 @@ the reading path. A model that has not yet learned the cut reads bytes: say whic
 words from the first sentence and what each would need (a taught checkpoint, or teaching
 first).
 
+**The where Pi as the what Pi; XOR by percepts is trivial (Alec, 2026-11-28; after
+960711e039).** On a row of the first Pi over two places: "the point of the PI is to define the
+neighborhood for that concept, and that neighborhood is necessary to structure conceptual
+space." And: "the what pi and where pi should be treated similarly. The problem with XOR in
+particular is that if we let percepts combine the inputs, the solution becomes trivial (so we
+have a model variable to prevent that from happening, which should only be used for testing)."
+
+My reading (Claude), not built. The where Pi reads its channel as the what Pi reads its own: a
+row is learned weights over where, its neighbourhood, begun at the place it was reserved for; a
+row over two places is weights on both, and no row holds "one cone per member". Found in the
+code: `attentionPromotion` (default false) gates MTM's promotion; `XOR_exact.xml`,
+`XOR_symbols.xml`, `MM_xor.xml` and `MM_xor_fixture.xml` all set it true, so every XOR test
+today is solved by the conjunction at the percepts. Whether that is the variable he means, and
+whether XOR is tested with it off, is open.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
