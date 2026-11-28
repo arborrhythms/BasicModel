@@ -404,8 +404,14 @@ never by the number of constituents.
   neither atoms nor a universe. The two towers of a percept's code are built
   to that shape: particles are joined upward from whatever is given and
   properties are divided downward from the one whole, and neither tower has
-  to be complete for a thing to have its place. Before anything is made out
-  there is one unknown percept, the *ignoto*. When something is made out in
+  to be complete for a thing to have its place. This turns Boole about, who
+  starts from 0 and 1 as the least and the greatest. The two corners are
+  kept: *nothing*, the parts of a code at all zeros, and *everything*, its
+  properties at all ones. The start is between them. Before anything is made
+  out there is one unknown percept, the *ignoto*, whose code is those two
+  bounds and nothing more: it holds no part yet and falls under every whole.
+  To make a thing out is to raise its lower bound and lower its upper one.
+  When something is made out in
   it, the thing is a particle and the ignoto without it is a property, so
   particles and properties arise in pairs, and what is left is an ignoto
   again. One part a thing holds and one whole it falls under are enough to

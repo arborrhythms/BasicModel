@@ -236,8 +236,10 @@ for a feeling, or by other properties. In a code the properties are an upper
 bound: they start at all ones, under the class of all characters, and are
 joined by the least.
 
-**Ignoto.** The unknown percept: what has not been made out. Before anything
-is made out there is one. When something is made out in it, the thing is a
+**Ignoto.** The unknown percept: what has not been made out. It lies between
+the two corners, *nothing* (a code's parts at all zeros) and *everything*
+(its properties at all ones), and its code is those two bounds alone. Before
+anything is made out there is one. When something is made out in it, the thing is a
 particle and the ignoto without it is a property, and what is left is an
 ignoto again. See [Mereology](Mereology.md#why-this-design), "Open above and
 below".
