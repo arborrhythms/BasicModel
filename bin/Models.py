@@ -11677,6 +11677,9 @@ class BasicModel(BaseModel):
         from WordSurfaces import is_lexical_form
         raw_rows = raw.detach().to('cpu').reshape(raw.shape[0], -1).long().tolist()
         id_rows, span_rows = ids.detach().to('cpu').tolist(), spans.detach().to('cpu').tolist()
+        # A delimiter the cut learned keeps its extent but names no word.
+        stands = (ws.delimiter_values().to('cpu').tolist() if hasattr(ws, 'delimiter_values')
+                  else [False] * 256)
         extents, observations = [], []
         for b, values in enumerate(raw_rows):
             data = bytes(values).split(b'\0', 1)[0]
@@ -11703,6 +11706,8 @@ class BasicModel(BaseModel):
                 if sum(span_rows[b][i][1] - span_rows[b][i][0] for i in selected) != hi - lo:
                     continue
                 words.append((lo, hi))
+                if hi - lo == 1 and stands[data[lo]]:
+                    continue
                 if (lo, hi) in word_spans(data) and is_lexical_form(data[lo:hi]):
                     observations.append((b, lo, hi, data[lo:hi],
                         [id_rows[b][i] for i in selected], selected[-1], ws.property_rows_for_bytes(data[lo:hi])))
@@ -11710,11 +11715,11 @@ class BasicModel(BaseModel):
         return extents, observations
 
     def _stage_mixing_grammar_leaf_mask(self):
-        """Keep whitespace in perception, but off the mixing grammar's stack.
+        """Keep a delimiter in perception, but off the mixing grammar's stack.
 
-        Classify the staged unit's observed surface, independently of whether
-        its word or object identity has been admitted. Unknown surfaces and
-        punctuation keep their existing grammar admission.
+        A delimiter is a unit the cut learned to stand alone; it is decided
+        by the learned predicate, independently of whether a word or object
+        identity has been admitted. With nothing learned there is none.
         """
         isp = self.inputSpace
         active = getattr(isp, '_word_active_mask', None)
@@ -11724,10 +11729,13 @@ class BasicModel(BaseModel):
         surface, units = percepts.get('sentence_bytes'), percepts.get('unit_spans')
         if torch.is_tensor(surface) and torch.is_tensor(units) and units.shape[:2] == active.shape:
             from WordSurfaces import grammar_leaves
-            leaves = grammar_leaves(surface, units, active)
+            leaves = grammar_leaves(surface, units, active, percepts.get('unit_delimiters'))
             attention = getattr(self, '_attention_words', None)
             isp._ar_grammar_leaf_mask = leaves if attention is None else leaves & attention.accepted
             return
+        whole_space = getattr(self, 'wholeSpace', None)
+        values = (whole_space.delimiter_values().to('cpu')
+                  if hasattr(whole_space, 'delimiter_values') else torch.zeros(256, dtype=torch.bool))
         texts = percepts.get('word_texts')
         spans = percepts.get('part_spans')
         raw = getattr(self, '_staged_concepts_in', None)
@@ -11752,9 +11760,9 @@ class BasicModel(BaseModel):
                         surface = bytes(raw[b][lo:hi]).decode('utf-8', errors='replace')
                 elif b < len(tokens) and w < len(tokens[b]):
                     surface = tokens[b][w]
-                if isinstance(surface, bytes):
-                    surface = surface.decode('utf-8', errors='replace')
-                if isinstance(surface, str) and surface.isspace():
+                if isinstance(surface, str):
+                    surface = surface.encode('utf-8', errors='replace')
+                if isinstance(surface, bytes) and len(surface) == 1 and bool(values[surface[0]]):
                     leaves[b, w] = False
         attention=getattr(self,'_attention_words',None)
         isp._ar_grammar_leaf_mask = leaves.to(active.device)
@@ -14215,6 +14223,8 @@ class BasicModel(BaseModel):
             _spans_full = getattr(_ss, "_staged_unit_spans", None)
             ps._staged_unit_spans = _spans_full
             ps._staged_unit_bytes = analysis_input if _ss is not None else None
+            ps._staged_delimiter_values = (_ss.delimiter_values(analysis_input.device)
+                                           if hasattr(_ss, 'delimiter_values') else None)
             if getattr(self, '_delivery_seated', None) is None and hasattr(ps, 'seat_bytes'):
                 # No delivery was seated before the sentence; its surfaces were read here.
                 ps.seat_bytes(getattr(self.inputSpace, '_analyse_surfaces', None) or ())
@@ -14236,6 +14246,7 @@ class BasicModel(BaseModel):
             finally:
                 ps._staged_unit_spans = None
                 ps._staged_unit_bytes = None
+                ps._staged_delimiter_values = None
                 ps._staged_unit_longest = None
                 object.__setattr__(self.perceptualSpace, '_omission_prepare', None)
             self.inputSpace.finalize_stem(in_sub, self.perceptualSpace)

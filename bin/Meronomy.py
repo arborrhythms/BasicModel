@@ -374,8 +374,8 @@ def sentence_unit_spans(compact, learned, *, include_gaps):
     """Lay out PartSpace units from the observed slab and the model's ordered cuts.
 
     InputSpace removes NULs from its delivered surface. Learned coordinates
-    refer to that surface. A row without a usable cut retains the percept-run
-    fallback. In mixing mode each uncovered run is itself a unit.
+    refer to that surface. A row without a usable cut is one whole. In mixing
+    mode each uncovered run is itself a unit.
     """
     batch, width = compact.shape
     if not width:
@@ -394,16 +394,9 @@ def sentence_unit_spans(compact, learned, *, include_gaps):
         after = torch.nn.functional.pad(starts[:, 1:], (0, 1), value=True)
         starts, ends = live & (starts | before), live & (ends | after | (pos + 1 == lengths))
 
-    letter = ((65 <= compact) & (compact <= 90)) | ((97 <= compact) & (compact <= 122))
-    digit = (48 <= compact) & (compact <= 57)
-    # chr(byte).isspace() over the delivered byte alphabet.
-    space = (((9 <= compact) & (compact <= 13)) | ((28 <= compact) & (compact <= 32))
-             | (compact == 133) | (compact == 160))
-    kind = torch.where(letter, 1, torch.where(digit, 2, torch.where(space, 0, 3)))
-    keep = live if include_gaps else live & ~space
-    fallback_start = keep & (kind != torch.nn.functional.pad(kind[:, :-1], (1, 0), value=-1))
-    fallback_end = keep & ((kind != torch.nn.functional.pad(kind[:, 1:], (0, 1), value=-1))
-                           | (pos + 1 == lengths))
+    # A row with no cut is one whole, as the untaught tiling reads it.
+    fallback_start = live & (pos == 0)
+    fallback_end = live & (pos + 1 == lengths)
     use_learned = valid.any(1, keepdim=True)
     return span_table(torch.where(use_learned, starts, fallback_start),
                       torch.where(use_learned, ends, fallback_end), padded=True)

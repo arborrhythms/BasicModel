@@ -486,10 +486,12 @@ def _read(model, bank, concepts):
     looked = opened.transpose(0, 1)[:, :, None]
     memory, own = torch.zeros_like(opened), bank.activity.clone()
     left = bank.activity > 0
-    from WordSurfaces import grammar_leaves
+    from WordSurfaces import delimiter_spans, grammar_leaves
     surface = model._staged_concepts_in
     surface = surface[:, 0] if surface.ndim == 3 else surface
-    content = grammar_leaves(surface, bank.span.clamp(0, surface.shape[-1]), left)
+    looked_at = bank.span.clamp(0, surface.shape[-1])
+    content = grammar_leaves(surface, looked_at, left,
+                             delimiter_spans(surface, looked_at, model.wholeSpace.delimiter_values()))
     # A named whole can annotate its exact occurrence. A smaller fixation
     # at the same start keeps its own content and native address.
     exact = (bank.span[:, :, None] == bank.where[:, None]).all(-1) & left[:, :, None]

@@ -1,4 +1,4 @@
-"""A mixing grammar reads objects; whitespace remains a perceived byte unit."""
+"""A mixing grammar reads objects; a delimiter the cut learned remains a perceived unit."""
 import inspect
 from pathlib import Path
 
@@ -19,7 +19,10 @@ def test_mixing_separator_is_perceived_but_not_pushed_or_read_back(monkeypatch, 
             values = body(*values)
         return values
     monkeypatch.setattr(torch, 'while_loop', eager_while)
+    from taught_cut import install, taught_cut
+    cut = taught_cut()
     model, _, data = _fresh_model(str(Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'))
+    install(model, cut)
     # The loop of looks lets attention choose the order of the words; the
     # pushes below are checked in source order, so that order is supplied.
     from reading_fixtures import read_in_source_order
@@ -107,18 +110,26 @@ def test_mixing_separator_is_perceived_but_not_pushed_or_read_back(monkeypatch, 
         assert torch.equal(isp._ar_embedded[:, 1], isp._ar_embedded_N[:, 1])
         assert bool(isp._ar_embedded[:, 1].abs().any())
         assert targets
+        stem = model.perceptualSpace._forward_input
+        # The delimiters are the units the cut stands alone: here the unit
+        # between the two words, and a trailing one where it was read.
+        delimiters = stem['unit_delimiters']
+        assert delimiters[:, :3].tolist() == [[False, True, False]] * 4
+        assert delimiters.sum(-1).tolist() == [2 if trailing else 1] * 4
         for b in range(4):
-            assert bytes(isp._ar_target_word_bytes[b, 1][isp._ar_target_word_mask[b, 1]].tolist()) == b' '
+            source = texts[b].encode()
+            units = stem['unit_spans'][b]
+            lo, hi = units[1].tolist()
+            assert bytes(isp._ar_target_word_bytes[b, 1][isp._ar_target_word_mask[b, 1]].tolist()) == source[lo:hi]
             brackets, native = targets[-1]
             extents = brackets[b][brackets[b, :, 1] > brackets[b, :, 0]]
-            source = texts[b].encode()
-            assert [source[int(lo):int(hi)] for lo, hi in extents] == source.split()
-            # A separator remains perceived, but the reconstruction's
-            # error reads the input only in the admitted word brackets.
-            native_spans = model.perceptualSpace._forward_input['native_part_spans'][b]
-            for lo, hi in native_spans.tolist():
-                if source[int(lo):int(hi)].isspace():
-                    assert not native[b, int(lo):int(hi)].any()
+            # A delimiter is read with its place, so the opening's error
+            # reads it as it reads the words: every unit read is charged.
+            read = [source[int(lo):int(hi)] for lo, hi in units.tolist() if hi > lo]
+            assert [source[int(lo):int(hi)] for lo, hi in extents] == read
+            for (lo, hi), stands in zip(units.tolist(), delimiters[b].tolist()):
+                if stands:
+                    assert native[b, int(lo):int(hi)].any()
         # Since the loop of looks a position reaches the word brick only
         # when it is looked at as a word, so the separator is never pushed,
         # not even with a closed gate. The sentence then closes with its own
@@ -131,7 +142,13 @@ def test_mixing_separator_is_perceived_but_not_pushed_or_read_back(monkeypatch, 
         assert [gate.reshape(-1).tolist() for _, gate in closes] == [[False]*4]
         assert len(readings) == 1
         decoded, unavailable = readings[0]
-        assert all(len(text.split()) == 2 for text in decoded), decoded
+        # The two words come back in order; between them, what the output
+        # says of the delimiter read there (nothing, until the syntax holds it).
+        for b, text in enumerate(decoded):
+            units = stem['unit_spans'][b].tolist()
+            source = texts[b].encode()
+            first, between, second = (source[lo:hi].decode() for lo, hi in units[:3])
+            assert text in (first + second, first + between + second), (text, texts[b])
         assert not bool(unavailable.any())
         from PrependedSymbols import word_view
         torch.testing.assert_close(model._word_symbol_concept_ids(), word_view(isp, 'concept_ids'))
@@ -142,14 +159,20 @@ def test_mixing_separator_is_perceived_but_not_pushed_or_read_back(monkeypatch, 
         torch._dynamo.reset()
 
 
+def _learned(*values):
+    """A whole space whose cut turned on the columns of ``values``."""
+    from types import SimpleNamespace
+    stands = torch.zeros(256, dtype=torch.bool)
+    stands[list(values)] = True
+    return SimpleNamespace(delimiter_values=lambda: stands)
+
+
 @pytest.mark.parametrize('carrier', ['tokens', 'word_texts', 'part_spans'])
-def test_whitespace_classification_keeps_unknown_words_and_punctuation(carrier):
+def test_only_the_learned_delimiters_leave_the_grammar_leaves(carrier):
     from types import SimpleNamespace
     from Models import BasicModel
     forms = ['newword', ' ', '\t', '\n', ',', '\u00a0', '']
     active = torch.ones(1, len(forms), dtype=torch.bool)
-    isp = SimpleNamespace(_word_active_mask=active,
-                          _ar_grammar_object_rows=torch.full_like(active, -1, dtype=torch.long))
     raw = ''.join(forms).encode('utf-8')
     percepts = {carrier: [forms]}
     if carrier == 'part_spans':
@@ -159,11 +182,18 @@ def test_whitespace_classification_keeps_unknown_words_and_punctuation(carrier):
             spans.append((lo, hi))
             lo = hi
         percepts = dict(part_spans=torch.tensor([spans]))
-    model = SimpleNamespace(inputSpace=isp, perceptualSpace=SimpleNamespace(_forward_input=percepts),
-                            _staged_concepts_in=torch.tensor([list(raw)]))
-    BasicModel._stage_mixing_grammar_leaf_mask(model)
-    assert isp._ar_grammar_leaf_mask.tolist() == [[True, False, False, False, True, False, True]]
-    assert bool(isp._word_active_mask.all())
+    # Which unit is a delimiter is what the cut learned, and nothing else:
+    # with nothing learned every unit is a leaf; with the comma's column
+    # turned on, the comma alone leaves.
+    for whole_space, expected in ((_learned(), [True] * 7),
+                                  (_learned(ord(',')), [True, True, True, True, False, True, True])):
+        isp = SimpleNamespace(_word_active_mask=active,
+                              _ar_grammar_object_rows=torch.full_like(active, -1, dtype=torch.long))
+        model = SimpleNamespace(inputSpace=isp, perceptualSpace=SimpleNamespace(_forward_input=percepts),
+                                _staged_concepts_in=torch.tensor([list(raw)]), wholeSpace=whole_space)
+        BasicModel._stage_mixing_grammar_leaf_mask(model)
+        assert isp._ar_grammar_leaf_mask.tolist() == [expected]
+        assert bool(isp._word_active_mask.all())
 
 
 def test_missing_word_text_row_uses_observed_bytes():
@@ -174,20 +204,24 @@ def test_missing_word_text_row_uses_observed_bytes():
     model=SimpleNamespace(inputSpace=SimpleNamespace(_word_active_mask=active),
         perceptualSpace=SimpleNamespace(_forward_input=dict(word_texts=[None],
             part_spans=torch.tensor([[[0,1],[1,2],[2,3]]]))),
-        _staged_concepts_in=torch.tensor([list(raw)]))
+        _staged_concepts_in=torch.tensor([list(raw)]), wholeSpace=_learned(raw[1]))
     BasicModel._stage_mixing_grammar_leaf_mask(model)
     assert model.inputSpace._ar_grammar_leaf_mask.tolist()==[[True,False,True]]
     assert model.inputSpace._word_active_mask.all()
 
 
-def test_native_grammar_leaves_match_the_presented_bytes_for_every_latin1_character():
+def test_native_grammar_leaves_are_the_units_that_are_no_delimiter():
     from WordSurfaces import grammar_leaves
     surface = torch.arange(256)[None]
     start = torch.arange(256)
     spans = torch.stack((start, start + 1), dim=-1)
     spans = torch.cat((spans, torch.tensor([[28, 33], [0, 0], [9, 20]])))[None]
     active = torch.ones_like(spans[..., 0], dtype=torch.bool)
-    # Every present unit is a leaf, whitespace included.
-    expected = torch.tensor([[hi > lo for lo, hi in spans[0].tolist()]])
-    actual = torch.compile(grammar_leaves, backend='eager', fullgraph=True)(surface, spans, active)
-    torch.testing.assert_close(actual, expected)
+    present = torch.tensor([[hi > lo for lo, hi in spans[0].tolist()]])
+    compiled = torch.compile(grammar_leaves, backend='eager', fullgraph=True)
+    # With nothing learned every present unit is a leaf.
+    torch.testing.assert_close(compiled(surface, spans, active), present)
+    # A delimiter is no leaf, whatever its bytes.
+    delimiters = torch.zeros_like(present)
+    delimiters[0, ::3] = True
+    torch.testing.assert_close(compiled(surface, spans, active, delimiters), present & ~delimiters)

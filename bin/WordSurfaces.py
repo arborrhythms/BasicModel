@@ -203,17 +203,18 @@ def reading_property_signatures(surface, spans, signatures, discard, *, latin1_t
     return torch.where(length > 0, result & ~discard, 0)
 
 
-def reading_witnesses(surface, ids, events, signatures, discard, clipped, attention=None):
-    """Locate complete primitive runs and assign their native part witnesses.
+def reading_witnesses(surface, ids, events, units, delimiters, signatures, discard, clipped, attention=None):
+    """Assign the native part witnesses of each unit the cut staged
+    (``units`` ``[B, K, 2]``, ordered and padded on the right); a delimiter
+    (``delimiters`` ``[B, K]``) is witnessed but is no word.
 
     The mixing reader ends at the first NUL. Each native event contributes
-    only to a run that contains both endpoints. Overlapping and incomplete
+    only to a unit that contains both endpoints. Overlapping and incomplete
     inputs keep the original sum-of-extents coverage rule.
     """
-    from Meronomy import sentence_unit_spans
     surface = surface.masked_fill((surface == 0).long().cumsum(1) != 0, 0)
-    units = sentence_unit_spans(surface, events[:, :0], include_gaps=False)
-    start, end = units.unbind(-1)
+    start, end = units.clamp(0, surface.shape[1]).unbind(-1)
+    units = torch.stack((start, end), -1)
     present = end > start
     width = surface.shape[1]
     lo, hi = events.unbind(-1)
@@ -234,8 +235,7 @@ def reading_witnesses(surface, ids, events, signatures, discard, clipped, attent
                 & (end.gather(1, index_at) == attended[..., 1]))
         visited = torch.zeros_like(start).scatter_add(1, index_at, (accepted & same).long())
         present = present & (visited > 0)
-    first = torch.nn.functional.pad(surface, (0, 1)).gather(1, start)
-    lexical = ((65 <= first) & (first <= 90)) | ((97 <= first) & (first <= 122))
+    lexical = ~delimiters
     bits = reading_property_signatures(surface, units, signatures, discard, latin1_text=False)
     return (torch.stack((start, torch.where(present, end, start), lexical.long(), bits), -1),
             torch.where(selected & present.gather(1, index), seat, -1))
@@ -401,7 +401,13 @@ def mixing_word_witnesses(model, raw, ids, spans, attention, *, grammar_starts=N
     attended = getattr(model, '_attention_spans', None)
     fixations = (attended, attention.accepted) if attention is not None and torch.is_tensor(attended) else None
     signatures, discard = _analysis_property_signature(model.wholeSpace, device=rows.device)
-    units, seats = reading_witnesses(surface, ids, spans, signatures, discard, clipped, fixations)
+    stem = model.perceptualSpace._forward_input
+    staged = stem['unit_spans']
+    delimiters = stem.get('unit_delimiters')
+    if delimiters is None:
+        delimiters = torch.zeros_like(staged[..., 0], dtype=torch.bool)
+    units, seats = reading_witnesses(surface, ids, spans, staged, delimiters, signatures, discard,
+                                     clipped, fixations)
     # Unit records preserve source order, including several events covering
     # the same span. The byte column belongs to the input, not to a tiling.
     if grammar_starts is not None:
@@ -478,10 +484,20 @@ def unit_texts(surface, units):
     return texts, intervals
 
 
-def grammar_leaves(surface, spans, active):
-    """Every present unit of the native byte presentation is a leaf."""
+def delimiter_spans(surface, spans, values):
+    """``[B, K]`` bool: the spans that are one byte whose value the cut
+    turned on (``values`` ``[256]``, ``WholeSpace.delimiter_values``)."""
     lo, hi = spans.unbind(-1)
-    return active & (hi > lo)
+    first = F.pad(surface.long() & 255, (0, 1)).gather(1, lo.clamp(0, surface.shape[1]))
+    return (hi - lo == 1) & values.to(surface.device)[first]
+
+
+def grammar_leaves(surface, spans, active, delimiters=None):
+    """Every present unit of the native byte presentation is a leaf, but a
+    delimiter (``delimiters`` ``[B, W]``, the units the cut stands alone)."""
+    lo, hi = spans.unbind(-1)
+    leaves = active & (hi > lo)
+    return leaves if delimiters is None else leaves & ~delimiters
 
 
 def primitive_support(data, valid):

@@ -361,8 +361,10 @@ class Looks:
         return self.walk.reading()
 
     def _supplied(self, state):
-        """The next word of a supplied reading, ``[B]`` (-1 where none)."""
-        order = self.supplied.positions(self.model._attention_forms[0], state.spans)
+        """The next word of a supplied reading, ``[B]`` (-1 where none). A
+        reading supplies words: a delimiter is no occurrence of it."""
+        words = torch.where(state.delimiters[..., None], 0, state.spans)
+        order = self.supplied.positions(self.model._attention_forms[0], words)
         return state.spans.new_tensor([next((w for w in row if not bool(state.accepted[b, w])), -1)
                                        for b, row in enumerate(order)])
 
@@ -382,10 +384,12 @@ class Looks:
                 anticipated,
                 torch.where(found[:, None], observation.last_where, -1))
         word = index.clamp_min(0)
-        allowed = found & (state.known.gather(1, word[:, None])[:, 0]
-                           | torch.isfinite(words.gather(1, word[:, None])[:, 0]))
+        # A delimiter is read at its look and is not offered to interpret.
+        stands = found & state.delimiters.gather(1, word[:, None])[:, 0]
+        allowed = found & ~stands & (state.known.gather(1, word[:, None])[:, 0]
+                                     | torch.isfinite(words.gather(1, word[:, None])[:, 0]))
         state.descended = state.descended | ((word_slots == word[:, None])
-                                             & (found & ~state.known.gather(1, word[:, None])[:, 0])[:, None])
+                                             & (found & ~stands & ~state.known.gather(1, word[:, None])[:, 0])[:, None])
         options = {}
         if self.prior is not None and decision < len(self.prior.decisions):
             old = self.prior.decisions[decision]
@@ -406,7 +410,7 @@ class Looks:
                       where=torch.where(found[:, None], found_where[stream, taken].detach(), 0.),
                       code=torch.where(found[:, None], found_code[stream, taken].detach(), 0.),
                       scores=words.detach())
-        interpreted = choice['interpreted'] & found
+        interpreted = choice['interpreted'] & found & ~stands
         from FragmentRead import take
         replayed = None
         if self.prior is not None and decision < len(self.prior.decisions):
@@ -415,7 +419,7 @@ class Looks:
         if fragment is not None:
             choice['fragment_taking'] = fragment['taking']
             choice['fragment'] = fragment['run']
-        state.record(word, interpreted)
+        state.record(word, interpreted, stands)
         own = lower(own, bank, index, interpreted)
         fragment_leaf = None
         if fragment is not None and fragment['idea'] is not None:

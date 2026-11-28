@@ -11212,6 +11212,12 @@ class PartSpace(Space):
             include_gaps=not self._serial_object_meta)
         slots = F.pad(layout[:, :W], (0, 0, 0, W - min(W, layout.shape[1])))
         word_active = slots[..., 1] > slots[..., 0]
+        # A unit is a delimiter when the cut turned its byte's column on: it
+        # stands alone, so its first byte is the whole of it.
+        values = getattr(self, '_staged_delimiter_values', None)
+        first = F.pad(compact, (0, 1)).gather(1, slots[..., 0].clamp(0, compact.shape[1]))
+        unit_delimiters = (word_active & values[first] if torch.is_tensor(values)
+                           else torch.zeros_like(word_active))
         suffix = layout[:, W:]
         sentence_truncated = (suffix[..., 1] > suffix[..., 0]).any(1)
         # A longer form is read only once it has a store row.
@@ -11289,6 +11295,7 @@ class PartSpace(Space):
             "element_input": True,
             "sentence_bytes": surface,
             "unit_spans": slots,
+            "unit_delimiters": unit_delimiters,
             "native_indices": torch.where(seen & (surface != 0), self.byte_store_rows[surface], -1),
             "native_part_spans": torch.where(seen[..., None], torch.stack((places, places + 1), -1), 0),
         }
@@ -13907,7 +13914,8 @@ class ConceptualSpace(Space):
                 percept_where=percept_where,
                 percept_when=percept_when,
                 tile_spans=ps_fwd.get('tile_spans'),
-                percept_store=ps_fwd.get('percept_store'))
+                percept_store=ps_fwd.get('percept_store'),
+                delimiters=ps_fwd.get('unit_delimiters'))
 
     def _agg_span_matches_ws_property(self, b, slots, tile_spans, ws,
                                       parts=None, percept_store=None):
@@ -13966,13 +13974,14 @@ class ConceptualSpace(Space):
     def _autobind_property_concepts(self, pid_2d, vec_tensor, word_groups,
                                     tokens, word_texts, percept_where,
                                     percept_when, tile_spans, percept_store,
-                                    ws):
+                                    ws, delimiters=None):
         """Form CS concepts from PS parts and fixed WS property references.
 
         This is the canonical replacement for the legacy WS
         ``insert_whole``/``insert_meta`` path.  Surface identity is a CS
         concept; WholeSpace contributes only one or more primitive property
         row ids.  No WS row is minted for a word, META, or class combination.
+        A delimiter (``delimiters`` ``[B, W]``, by word group) is no word.
         """
         from WordSurfaces import is_lexical_form
         if (pid_2d is None or vec_tensor is None
@@ -14002,6 +14011,7 @@ class ConceptualSpace(Space):
         # available; otherwise every overlapping analysis span is suppressed.
         rejected_spans = set()
         rejected_intervals = set()
+        stands = (delimiters.tolist() if grouped and torch.is_tensor(delimiters) else None)
         model = getattr(self, '_model', None)
         forced = (getattr(model, '_reading_word_percepts', None) is not None
                   and not (self._promotion_enabled and self._sparse_active()))
@@ -14037,6 +14047,8 @@ class ConceptualSpace(Space):
                     continue
                 groups.setdefault(g, []).append(n)
             for g, slots in groups.items():
+                if stands is not None and g < len(stands[b]) and stands[b][g]:
+                    continue
                 parts = [int(pid_host[b][n]) for n in slots]
                 key = _surface_key(b, g if grouped else None, parts)
                 if not is_lexical_form(key):
@@ -14118,14 +14130,15 @@ class ConceptualSpace(Space):
     def _maybe_autobind_words(self, pid_2d, vec_tensor, word_groups=None,
                              tokens=None, word_texts=None, percept_where=None,
                              percept_when=None, tile_spans=None,
-                             percept_store=None):
+                             percept_store=None, delimiters=None):
         """Admit native word concepts; WholeSpace supplies property references."""
         ws = getattr(self, 'wholeSpace_ref', None)
         if ws is None:
             return
         return self._autobind_property_concepts(
             pid_2d, vec_tensor, word_groups, tokens, word_texts,
-            percept_where, percept_when, tile_spans, percept_store, ws)
+            percept_where, percept_when, tile_spans, percept_store, ws,
+            delimiters=delimiters)
 
     def _populate_cs_symbols(self, pid_2d, percept_where, spans,
                              percept_when=None, word_texts=None,
@@ -19857,17 +19870,23 @@ class WholeSpace(Space):
         fine = _predicate_unit_spans(slab, atom_on[columns], discard_on[columns])
         return [(int(a), int(z)) for a, z in fine[0].tolist() if z > a]
 
+    def delimiter_values(self, device=None):
+        """``[256]`` bool on the device: the byte values the cut turned on,
+        each standing as a unit of its own because its own column or a
+        property column it holds is at the atom level. With nothing learned
+        none is; byte 0 never is."""
+        # Read by byte value, never gathered over the bytes of the input:
+        # with many properties a table over every byte is gigabytes.
+        table = self.subspace.what.primitive_properties.coefficients().detach().t() > .5
+        atoms = self.atom_level.detach().sigmoid() > .5
+        values = atoms[:256].logical_or((table & atoms[256:]).any(-1))
+        values = values & (torch.arange(256, device=values.device) != 0)
+        return values if device is None else values.to(device)
+
     def _device_unit_tiling(self, idx, *, padded):
         """Apply the learned atom predicate at every byte."""
         from Meronomy import span_table
-        # The properties each byte value holds, ``[values, properties]``; the
-        # padding byte holds none. Read by byte value, never gathered over the
-        # bytes of the input: with many properties a table over every byte,
-        # ``[B, bytes, properties]``, is gigabytes.
-        table = self.subspace.what.primitive_properties.coefficients().detach().t() > .5
-        table = table & (torch.arange(table.shape[0], device=table.device) != 0)[:, None]
-        atoms = self.atom_level.detach().sigmoid() > .5
-        atomic = atoms[idx].logical_or((table & atoms[256:]).any(-1)[idx])
+        atomic = self.delimiter_values(idx.device)[idx]
         live = idx != 0
         if not idx.shape[1]:
             return span_table(live, live, padded=padded)
@@ -20411,18 +20430,12 @@ class WholeSpace(Space):
         idx = u.detach().long().clamp(0, 255)
         fine = self._device_unit_tiling(idx, padded=padded)
         object.__setattr__(self, "_staged_unit_spans", fine)
-        # The coarser rungs of the ladder are the runs outside the named
-        # whitespace property, and the runs outside the named punctuation
-        # property, as their memberships are learned.
-        member = self.subspace.what.primitive_properties.coefficients().detach().to(idx.device) > .5
-        def held(name):
-            row = self.well_known_atoms.get(name)
-            if row is None or not 0 <= int(row) < int(member.shape[0]):
-                return torch.zeros_like(idx, dtype=torch.bool)
-            return member[int(row)][idx]
+        # The coarser rungs of the ladder: the runs between the delimiters
+        # the cut learned, and the row between absences.
         absent = idx == 0
-        coarse = _type_run_spans(torch.ones_like(idx), held('whitespace') | absent, padded=padded)
-        clause = _type_run_spans(torch.ones_like(idx), held('punctuation') | absent, padded=padded)
+        coarse = _type_run_spans(torch.ones_like(idx), self.delimiter_values(idx.device)[idx] | absent,
+                                 padded=padded)
+        clause = _type_run_spans(torch.ones_like(idx), absent, padded=padded)
         def containing(spans):
             # Spans are ordered, disjoint, and padded on the right. Only
             # the last span starting before this unit can contain it.

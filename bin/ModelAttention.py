@@ -319,6 +319,9 @@ def stage_input(model):
                 wholes = sorted(set(int(v) for v in whole_space.property_rows_for_bytes(form)))
             return owner.interpret.lookup_word(parts, wholes, form=form, word_reading=True, reading=owner.reading(b))
         extents=[];known=[];identities=[];forms=[];concepts=[]
+        # A delimiter the cut stands alone is read but names no word.
+        delimiters = fi.get('unit_delimiters')
+        delimiters = delimiters.tolist() if torch.is_tensor(delimiters) else None
         for b in range(B):
             row=[];seen=[];row_ids=[];names=[];words=[]
             vocabulary = {} if not native_spans_available else None
@@ -333,7 +336,8 @@ def stage_input(model):
                 form=raw.decode('latin1')
                 if not native_spans_available:
                     row.append((lo,hi) if raw else (0,0))
-                word=found(b,w,form,lo,hi) if raw else None
+                delimiter = delimiters is not None and w < len(delimiters[b]) and delimiters[b][w]
+                word=found(b,w,form,lo,hi) if raw and not delimiter else None
                 seen.append(word is not None);words.append(-1 if word is None else int(word))
                 if not native_spans_available:
                     if form and form not in vocabulary:
@@ -351,6 +355,9 @@ def stage_input(model):
         concepts=torch.tensor(concepts,device=slab.device,dtype=torch.long)
     live=active & (spans[...,1]>spans[...,0])
     spans=torch.where(live[...,None],spans,0)
+    delimiters = fi.get('unit_delimiters')
+    delimiters = (live & delimiters if torch.is_tensor(delimiters) and delimiters.shape == live.shape
+                  else torch.zeros_like(live))
     model._attention_spans=spans
     if model.attention_budget == 0:return
     known = known & live
@@ -381,7 +388,8 @@ def stage_input(model):
         limit=spans.new_tensor([meter.spent + meter.remaining for meter in model._attention_meters])-spent
         return SentenceReading(chooser, keys[:, :live_width], reading_spans, known[:, :live_width],
             poles[:, :live_width], limit.clamp(0, model.attention_budget), W, history,
-            exploit=exploit, departure=departure, replay_until=replay_until)
+            exploit=exploit, departure=departure, replay_until=replay_until,
+            delimiters=delimiters[:, :live_width])
     model._attention_spans=spans
     model._attention_forms=(forms,ids,keys,live)
     phases = getattr(model, 'grammar_phases', None)

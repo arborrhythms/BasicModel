@@ -301,7 +301,13 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         model._sentence_bank = bank   # the look reads the bank it is given
         perception = owner.basic_percepts.read_bank(bank)
         alpha, gamma = word_rows(model, 'alpha', 'gamma')
-        concepts = model._attention_word_concepts[:, :2]
+        # The sentence's two words: its units that are no delimiter.
+        stem = model.perceptualSpace._forward_input
+        units = stem['unit_spans'][0]
+        columns = ((units[:, 1] > units[:, 0]) & ~stem['unit_delimiters'][0]).nonzero().flatten()
+        assert columns.tolist() == [0, 2]
+        width = int(columns[-1]) + 1
+        concepts = model._attention_word_concepts[:, :width]
         words = start_request(model)
         content = words[:model.request_read.rows]
         assert bool((content[..., 0] > 0).all()) and bool((content[..., 0] < 1).all())
@@ -310,10 +316,10 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         found = {}
         for name, request in (('words', words), ('alpha', SentenceLooks.word_request(model, concepts, torch.tensor([0])))):
             field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
-            extent = SentenceLooks.extent_of(bank, activity, 2)
-            value = SentenceLooks.word_activity(field, concepts, torch.ones(1, 2, dtype=torch.bool),
+            extent = SentenceLooks.extent_of(bank, activity, width)
+            value = SentenceLooks.word_activity(field, concepts, torch.ones(1, width, dtype=torch.bool),
                                                 extent, bank.activity, bank)
-            found[name] = (extent[0].tolist(), torch.isfinite(value[0]).tolist())
+            found[name] = (extent[0][columns].tolist(), torch.isfinite(value[0])[columns].tolist())
         print(found)
         # Ported (eighth pass): the where match of each reading was asserted
         # one ([1., 1.]); there is no where match since rule 79, so no
@@ -342,7 +348,10 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
             seen.clear()
             read(model, text)
             reading = seen[0]
-            count = len(text.split())
+            # Every unit is read once, a delimiter as a word is (it is looked
+            # at and taken, and not interpreted).
+            units = model.perceptualSpace._forward_input['unit_spans'][0]
+            count = int((units[:, 1] > units[:, 0]).sum())
             taken = [a for a in reading.actions[0].tolist() if a >= 0]
             assert sorted(taken) == list(range(count)), (text, taken)
             assert reading.accepted[0, :count].all() and int(reading.looks[0]) == count
@@ -619,20 +628,26 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         owner, bank = model._concept_owner(), banks[-1]
         model._sentence_bank = bank
         perception = owner.basic_percepts.read_bank(bank)
-        concepts = model._attention_word_concepts[:, :3]
+        # Its units: three runs of letters and the two delimiters between.
+        stem = model.perceptualSpace._forward_input
+        units = stem['unit_spans'][0]
+        columns = ((units[:, 1] > units[:, 0]) & ~stem['unit_delimiters'][0]).nonzero().flatten()
+        assert columns.tolist() == [0, 2, 4]
+        concepts = model._attention_word_concepts[:, :5]
         known = concepts >= 0
         words = start_request(model)
         def found(request, own):
             field, activity, _ = SentenceLooks.look(model, bank, request, own)
-            extent = SentenceLooks.extent_of(bank, activity, 3)
+            extent = SentenceLooks.extent_of(bank, activity, 5)
             value = SentenceLooks.word_activity(field, concepts, known, extent, own, bank)
             return field.evidence.detach().clone(), value[0].detach().clone()
         first_field, first = found(words, bank.activity)
         print(dict(known=known[0].tolist(), words=first.tolist()))
-        assert known[0].tolist() == [False, True, False]
-        assert torch.isfinite(first).tolist() == [False, True, False]
+        # A delimiter names no word, so it is not known.
+        assert known[0].tolist() == [False, False, True, False, False]
+        assert torch.isfinite(first)[columns].tolist() == [False, True, False]
         # 36: a look for another word, then the first request again.
-        found(SentenceLooks.word_request(model, concepts, torch.tensor([1])), bank.activity)
+        found(SentenceLooks.word_request(model, concepts, torch.tensor([2])), bank.activity)
         again_field, again = found(words, bank.activity)
         torch.testing.assert_close(again_field, first_field, rtol=0, atol=0)
         torch.testing.assert_close(again, first, rtol=0, atol=0)
@@ -646,10 +661,13 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         monkeypatch.setattr(SentenceLooks.Looks, 'run', kept)
         read(model, 'alpha omega')
         reading = seen[0]
-        print(dict(actions=reading.actions[0].tolist(), accepted=reading.accepted[0, :2].tolist(),
-                   descended=reading.descended[0, :2].tolist()))
-        assert [a for a in reading.actions[0].tolist() if a >= 0] == [0, 1]
-        assert reading.accepted[0, :2].all() and bool(reading.descended[0, 1])
+        print(dict(actions=reading.actions[0].tolist(), accepted=reading.accepted[0, :3].tolist(),
+                   descended=reading.descended[0, :3].tolist()))
+        # The reading supplies the words in source order, the known word and
+        # then the word not yet known, which is descended into; a delimiter
+        # is no word of it.
+        assert [a for a in reading.actions[0].tolist() if a in (0, 2)] == [0, 2]
+        assert reading.accepted[0, [0, 2]].all() and reading.descended[0, :3].tolist() == [False, False, True]
     finally:
         model.End()
 
@@ -813,24 +831,29 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
     from Attention import occurrence_probabilities, select_occurrence
     from Spaces import _concept_alloc_of
     from test_item18_expect import read
-    model = nominated_lesson(tmp_path, monkeypatch, texts=('This is here', 'There is the', 'the is there'))
+    from taught_cut import taught_cut
+    model = nominated_lesson(tmp_path, monkeypatch, texts=('This is here', 'There is the', 'the is there'),
+                             cut=taught_cut())
     try:
         banks = held_banks(monkeypatch)
         one = float(torch.tanh(torch.tensor(1.)))
         found = {}
-        for text, word, at, longer in (('This is here', 'is', 1, 0), ('There is here', 'here', 2, 0),
-                                       ('there is the', 'the', 2, 0)):
+        # Columns of the units: each word, with a delimiter between words.
+        for text, word, at, longer, holding in (('This is here', 'is', 2, 0, 'This'),
+                                                ('There is here', 'here', 4, 0, 'There'),
+                                                ('there is the', 'the', 4, 0, 'there')):
             read(model, text)
             owner, bank = model._concept_owner(), banks[-1]
             model._sentence_bank = bank
             basic, sigma = owner.basic_percepts, owner.install_order_zero()
             perception = basic.read_bank(bank)
-            count = len(text.split())
+            units = model.perceptualSpace._forward_input['unit_spans'][0]
+            count = int((units[:, 1] > units[:, 0]).sum())
             concepts = model._attention_word_concepts[:, :count]
             # The link, as MTM wrote it: the word's concept on its holder's row.
             brought = _concept_alloc_of(owner).brought
             held, = [row for row in basic.form_rows[word.encode()] if row in brought]
-            holder, = [row for row in basic.form_rows[text.split()[longer].encode()] if row in brought]
+            holder, = [row for row in basic.form_rows[holding.encode()] if row in brought]
             assert holder in basic.holder_rows(held) and held in basic.held_rows(holder)
             concept = brought[held]
             entry = sigma.find(concept, holder)

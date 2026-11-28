@@ -235,14 +235,16 @@ def prepare(model):
     ps.percept_store.identity.registered_roots()
 
 
-def read_units(pool, table, surface, units, longest, chart, discard, *, learn):
-    """Read native word names, physical seats and their property witnesses together."""
+def read_units(pool, table, surface, units, longest, chart, discard, *, learn, delimiters=None):
+    """Read native word names, physical seats and their property witnesses together.
+    A delimiter (``delimiters`` ``[B, W]``) keeps its form row but names no word."""
     from WordSurfaces import bytes_at, reading_property_signatures
     lengths = (units[..., 1] - units[..., 0]).clamp_min(0)
     data, valid = bytes_at(surface, units, lengths > 0, longest)
     visible = (lengths > 0) & ((data != 0) | ~valid).all(-1)
-    forms = table.read(data.flatten(0, 1), torch.where(visible, lengths, 0).flatten(),
-                       admit=False).reshape_as(lengths)
+    read = table.read(data.flatten(0, 1), torch.where(visible, lengths, 0).flatten(),
+                      admit=False).reshape_as(lengths)
+    forms = read if delimiters is None else torch.where(delimiters, -1, read)
     first = pool.used.clone()
     words, seats, arrivals = pool.read_seated(forms, learn=learn)
     live = arrivals[..., 0] >= 0
@@ -463,7 +465,8 @@ def stage(model, fi):
     chart, discard = _analysis_property_signature(model.wholeSpace, device=surface.device)
     learn = not getattr(owner, '_online_learning_frozen', False)
     words, seats, forms, spans, visible, properties, records = read_units(
-        pool, table, surface, units, longest, chart, discard, learn=learn)
+        pool, table, surface, units, longest, chart, discard, learn=learn,
+        delimiters=fi.get('unit_delimiters'))
     fi.update(pool_visible=visible, pool_concept_rows=seats, pool_word_ids=words,
               pool_form_rows=forms, pool_spans=spans, pool_properties=properties)
     if learn:
