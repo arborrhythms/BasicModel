@@ -1926,6 +1926,67 @@ and its places empty. A look as wide as the whole `.where` has few
 wholes above it, so nearly all it returns is parts, largest first: the
 large percepts that tile the `.where`.
 
+### 9.17.5.4 What the code has for the 256, and what the pass needs (Claude, 2026-11-27)
+
+Read in the source.
+
+- *The 256 exists.* `architecture.attendedPercepts` is 256
+  (`BasicPercepts.attended`): a look reads at most that many occurrences
+  of the sentence's bank, ranked by their share of salience. The opening
+  has no share, so above 256 occurrences it takes 256 at random. There is
+  "no order by extent". `openReadings` (§9.17.5.1) is a second cut on the
+  wrong thing and goes.
+- *What an occurrence is, for text:* each byte, runs of several parts,
+  each spelled form found, the whole spans of the analysis, and each word
+  bracket. The bracket of the whole input is made and discarded
+  (`FamiliarTier.open_sentence`). About 25 to 40 occurrences for 4 words,
+  100 to 150 for 16, 400 to 600 for 64 (estimated from the code, not
+  counted), so 256 binds for text only above some 45 words. *For an
+  image:* one occurrence for each place above zero, and one for each
+  connected run as its box; a scene of 8 by 8 by 8 is 512 places, so 256
+  binds.
+- *The request has no window.* `RequestRead` gives which concepts are
+  asked and two linear directions over place (`where`, `where_end`). No
+  width is expressed, and "as wide as the whole `.where`" cannot be said.
+  An occurrence's extent does not enter what a look reads.
+- *What a look returns is a field over word brackets.* The occurrences
+  read are folded into their word's reading before the field is made
+  (`read_bank`, `PerceptField`), so nothing larger or smaller than a word
+  stands in it for text.
+- *An STM slot has no percepts.* `STMChunks` has fifteen fields for a
+  slot, none of them what a look read; a slot is made only when a look's
+  word is interpreted and shifted.
+- *The reversal* takes a field over readings with their wires and pastes
+  each back at its place, adding where places overlap.
+- *The opening is not made as a look:* `open_sentence` reads the bank
+  with no request.
+
+What the pass needs, in order:
+
+1. The request gives a window: a place and a width. The opening's
+   window is the whole `.where`.
+2. An occurrence's size is its span's length. Of the occurrences the
+   salience map passes, those returned are ordered about the window's
+   width as §9.17.5.3 says, 128 parts and 128 wholes, in place of the
+   order by share alone and of the random draw. The bracket of the whole
+   input is kept as an occurrence, since it is what fills the widest
+   window.
+3. What a look returns is its occurrences, each a reading at its own
+   span, beside the field over word brackets that the grammar's word
+   choice uses.
+4. Every look makes an STM slot holding the occurrences it returned (a
+   sixteenth field of `STMChunks`: their indices into the sentence's bank
+   and their activity), whether or not its word is interpreted.
+5. The single output reverses the readings of every slot held, side by
+   side; where two paste at one place the stronger stands, as the
+   decoding of bytes already takes the greater.
+6. The lesson is on an input where 256 binds: a scene, or text beyond
+   some 45 words.
+
+Open, for Alec: whether the window of item 1 is to be two more outputs of
+the request's network (a place and a width, beside what is asked), which
+is what "where we expect to see it" would be (§9.17.6, 2).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
