@@ -2259,13 +2259,21 @@ row, a conjunction of such), or the where (a place row), or the when. None reads
 
 **Part 2. The map is over places, and its shape is all that binds.** In `Salience.salience`:
 
-- The request is over symbols. It goes down to concepts by the symbols' Pi weights
-  (`SymbolTable.weights`: the principal at one, the coverage as learned), then to rows by
-  `rows_asked` as now. A request over concepts with no symbol table reads as now.
-- Rows asked are taken by modality. Each modality's share at an occurrence is the sum over its
-  asked rows of `asked * read`, as now; a modality with no row asked gives one. The occurrence's
-  share is the product of the three. (Mine: so that a what asked with a where passes only where
-  both hold.)
+- The request is over symbols. It goes down by the Pi that made them, read in reverse on the
+  entries it has and no others: a member's share of a symbol's ask is the ask times the member's
+  weight times the product of the other members' values, each raised to its weight, at the
+  current field (`_concepts_asked` with `field=`, which no caller passes today). It is written as
+  that product, with no division by the member's value. Then to rows by `rows_asked` as now. A
+  request over concepts with no symbol table reads as now.
+- A place row's share goes down to the where wires by the first Pi in the same way
+  (`BasicPercepts.where_share`, which has no caller today).
+- Nothing is multiplied across modalities in the map. An occurrence's share is the sum over the
+  rows asked of `asked * read`, as now. A what and a where are asked together only where one
+  symbol's Pi holds both, on entries the MTM has made (Alec, 2026-11-28: "the pi applies to the
+  modalities of perceptual space or to conceptual space, to create the symbols... on those
+  entries where MTM has made the eight matrix non-sparse"; "eight" read as "weight", mine). The
+  MTM writing those entries is step 3 and is not in this pass; the request uses the entries that
+  exist.
 - The share then spreads by containment: an occurrence takes the greatest share of any occurrence
   that contains it, itself among them. Use the bank's own containment (`bank.scope`, and
   `parthood` for an image's bank); add no second arithmetic on spans. An occurrence that contains
@@ -2309,8 +2317,9 @@ row, a conjunction of such), or the where (a place row), or the when. None reads
 2. A request of one word's symbol alone, on a sentence of four known words: the look returns that
    word's row and the rows of its runs and bytes; it returns no row of a form found only in
    another word, and no row of a longer form that holds the word.
-3. A request of a what row's symbol together with a place row's symbol passes only occurrences
-   that hold both.
+3. A symbol whose Pi holds a what's concept and a place's concept, asked alone, gives each member
+   the share stated in Part 2 (checked against the product computed by hand), and passes most
+   where both hold. The two concepts' own symbols asked together pass each on its own.
 4. A LOOK slot holds rows of the first Pi and a single lane; `hold` and `held_percepts` agree.
 5. `field_at_done` on two held slots reads no table of the bank (count the calls of `table_of`
    and `read_bank`).
@@ -2326,7 +2335,7 @@ row, a conjunction of such), or the where (a place row), or the when. None reads
 (`PerceptBank.codes`, the what columns of `table`, `SparsePiLayer3.value`,
 `PerceptBank.activity`), agreed on 2026-11-28.
 
-**Open, for Alec.** The product across modalities in Part 2 is mine. A word's bracket stays a map
+**Open, for Alec.** A word's bracket stays a map
 handed over by the lexer. What makes a where-percept placeless is left to teaching.
 
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
