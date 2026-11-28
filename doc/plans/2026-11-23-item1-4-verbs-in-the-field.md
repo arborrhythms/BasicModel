@@ -2424,6 +2424,24 @@ lesson is learned with the setting on; no reading returns an against value for a
 symbol shown for in one place and against in another is both under the whole field and not both
 under a map on one of them. Then run the ten tests that failed after §9.17.5.10 and report each.
 
+**After the build (6fa75a37e6).** Asked whether the full order-zero Sigma learns from the answer
+or from reconstruction, Alec: "Yes, from the answer". Built so
+(`Models.objective_parameter_groups`).
+
+Text for the implementer, the pass that follows (Claude):
+
+1. *The Sigma's way back is full too.* With the setting on, the way back of `SparseSigmaLDU`
+   reads the full entries as its way up does, so a request and a reconstruction go down by the
+   same matrix. `rows_asked` then needs no separate transpose of its own.
+2. *The second lanes that remain.* The what columns of `PerceptBank.table` and the duplicate
+   lane of `PerceptBank.activity` become one lane; the where and when wires keep theirs. Every
+   reader of the table is changed with it.
+3. *Three tests, each traced to its cause before anything is changed.*
+   `test_the_answer_depends_on_the_spoken_request` (answers empty);
+   `test_a_place_concept_asked_lights_its_own_readings_band` (two place rows tie on salience);
+   `TestXorExactCliReconstruction::test_output_mse_is_crisp` (the command line's Adam stops at
+   0.17 where LBFGS learns it). A cause that is a design choice is reported, not decided.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
