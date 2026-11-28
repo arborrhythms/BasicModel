@@ -1066,8 +1066,20 @@ def promote_candidates(owner):
         if literal is not None:
             if literal[0] == 'field':
                 if owner.basic_full:
-                    # The full Sigma holds the concept's entries on every
-                    # basic percept: its row is reserved and nothing written.
+                    # The conjunction is a row of the first Pi over its
+                    # members' basic percepts, begun at their weights, and
+                    # its concept begins at its own entry on that row; the
+                    # full Sigma's other entries on it are learned. A row
+                    # reads one modality: one row for each modality that
+                    # holds two or more of the members' percepts.
+                    basic = owner.basic_percepts
+                    held = tuple(dict.fromkeys(percept for member, pole in literal[1] if not pole
+                                               for percept in owner.concept_percepts(member)))
+                    for place in (False, True):
+                        group = [percept for percept in held if (percept in basic.place_rows) == place]
+                        if len(group) > 1:
+                            percept = basic.promote(basic.reserve_conjunction(group))
+                            owner.bring_concept(percept, row)
                     result.append(cid)
                     continue
                 # A conjunction of order-zero concepts is a row of the first

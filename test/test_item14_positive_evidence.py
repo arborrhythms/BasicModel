@@ -69,8 +69,8 @@ def _recorded(build):
 
 def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other():
     """The stopping gate's model (``MM_xor.xml``, with basicFullMatrices),
-    §12.1 and §9.17.5.11. No row is read against. No conjunction row and no
-    link is written: each place's concept holds its own entry once, in the
+    §12.1 and §9.17.5.11. No row is read against. MTM reserves the
+    conjunction's row and writes no link: each place's concept holds its own entry once, in the
     full matrix, and has learned an entry on the other place's row from the
     answer, so finding the one can tell against the other."""
     import numeric_xor
@@ -85,7 +85,8 @@ def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other
     print(dict(error=error, calls=readings.calls, readings=len(readings.seen), learned_across=across))
     assert error < 1e-6
     assert report == [] and float(lanes[..., 1].abs().max()) == 0.
-    assert basic.full and not basic.conjunctions and sigma.nnz == 0 and len(places) == 2
+    assert basic.full and list(basic.conjunctions.values()) == [tuple(places)]
+    assert sigma.nnz == 0 and len(places) == 2
     assert all(float(sigma.full[c, p]) != 0. for c, p in zip(concepts, places))
     assert all(abs(value) > 1e-3 for value in across)
     assert owner.link_holders(places[0]) == []

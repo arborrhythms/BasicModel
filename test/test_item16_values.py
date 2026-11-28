@@ -277,15 +277,15 @@ def test_v4_a_place_by_its_wires():
 
 def test_v5_xor_from_input_to_output():
     """test/numeric_xor.py's certificate: its error, its answers and its
-    exact reconstruction as they are. With basicFullMatrices (``MM_xor``) no
-    conjunction row is written: the two places' concepts have learned to
-    read each other's rows (asserted there)."""
+    exact reconstruction as they are. With basicFullMatrices (``MM_xor``)
+    MTM reserves one conjunction row over the two places, and the places'
+    concepts have learned to read each other's rows (asserted there)."""
     from numeric_xor import certificate
     model, prediction, error = certificate()
     basic = model._concept_owner().basic_percepts
     print(dict(conjunctions=basic.conjunctions, places=sorted(basic.place_rows), mse=error,
                evaluations=model.xor_evaluations))
-    assert basic.full and not basic.conjunctions and len(basic.place_rows) == 2
+    assert basic.full and len(basic.conjunctions) == 1 and len(basic.place_rows) == 2
 
 
 def test_v6_one_not():
@@ -317,9 +317,7 @@ def test_v6_one_not():
                   conjunctions=sum(r in basic.conjunctions for r in inputs)) for inputs in calls]
     print(dict(calls=len(calls), rows=kinds))
     assert len(calls) == 1
-    # With basicFullMatrices MTM writes no conjunction row.
-    conjunctions = 0 if basic.full else 1
-    assert kinds[0]['values'] and kinds[0]['places'] == 2 and kinds[0]['conjunctions'] == conjunctions
+    assert kinds[0]['values'] and kinds[0]['places'] == 2 and kinds[0]['conjunctions'] == 1
 
 
 def test_v7_the_image_read_and_put_back():
@@ -445,8 +443,7 @@ def test_v10_atomic_over_digits():
             spans[row] = ('value', 1)
     print(dict(spans=spans))
     assert all(n == 1 for kind, n in spans.values() if kind != 'conjunction')
-    # With basicFullMatrices no row spans two places: no conjunction is written.
-    assert [n for kind, n in spans.values() if kind == 'conjunction'] == ([] if basic.full else [2])
+    assert [n for kind, n in spans.values() if kind == 'conjunction'] == [2]
 
 
 def test_v11_reconstituted_to_the_centroids():

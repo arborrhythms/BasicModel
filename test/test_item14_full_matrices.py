@@ -3,8 +3,8 @@
 With ``architecture.basicFullMatrices`` the first Pi holds an entry on
 every what column of a what's row, and the order-zero Sigma an entry of
 every concept on every basic percept, each begun where it changes nothing
-and moved by the gradient alone; MTM writes no conjunction row and no
-entry. No percept is read against. A symbol's both (the lesser of its two
+and moved by the gradient alone; MTM reserves a conjunction's row and its
+concept's own entry, and writes no other entry. No percept is read against. A symbol's both (the lesser of its two
 lanes over the field) is a term of the request over symbols."""
 import os
 
@@ -86,14 +86,14 @@ def test_2_a_concepts_what_and_where_each_come_to_hold_an_entry_learned():
 
 
 def test_3_the_xor_lesson_is_learned_with_the_setting_on():
-    """The numeric certificate under the setting: no conjunction row, its
-    error below 1e-6 (asserted there); the evaluations of the loss it took
-    are printed."""
+    """The numeric certificate under the setting: one conjunction row over
+    the two places, its error below 1e-6 (asserted there); the evaluations
+    of the loss it took are printed."""
     from numeric_xor import certificate
     model, prediction, error = certificate()
     basic = model._concept_owner().basic_percepts
     print(dict(answers=prediction.tolist(), mse=error, evaluations=model.xor_evaluations))
-    assert basic.full and not basic.conjunctions
+    assert basic.full and len(basic.conjunctions) == 1
 
 
 def test_4_no_reading_returns_an_against_value_for_a_percept(tmp_path):

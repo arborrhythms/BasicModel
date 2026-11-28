@@ -73,16 +73,17 @@ def certificate(config='data/MM_xor.xml'):
 
 
 def full_certificate(model, prediction, error):
-    """With basicFullMatrices no conjunction row is written: XOR is learned
-    in the order-zero Sigma's full entries. Each place's concept has come to
-    hold an entry on the other place's row, begun at zero, so each reads the
+    """With basicFullMatrices MTM reserves the conjunction's row over the two
+    places and its concept's own entry; every other entry is learned in the
+    order-zero Sigma's full entries. Each place's concept has come to hold
+    an entry on the other place's row, begun at zero, so each reads the
     other's presence; the readout reads those concepts."""
     owner = model._concept_owner()
     basic = owner.basic_percepts
     sigma = owner.order_zero
-    assert not basic.conjunctions
     places = sorted(basic.place_rows)
     assert len(places) == 2
+    assert list(basic.conjunctions.values()) == [tuple(places)]
     concepts = [owner.concept_of_basic_percept(place) for place in places]
     full = sigma.full.detach()
     across = [float(full[concepts[0], places[1]]), float(full[concepts[1], places[0]])]
