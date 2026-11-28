@@ -2861,6 +2861,84 @@ was to prevent mereological parts from combining the two inputs, which is the ch
 trying to prevent." So the promoted row stands where it is, and the XOR tests are honest with
 `intensityPartSigma` at 1.
 
+**Built on a branch, and not working yet (`item1-4-learned-cut`, fc2a403ebd; main is
+unchanged).** The rules are removed as listed and every unit is a reading. Measured:
+
+- *The learner does not find the space on prose.* One pass over `doc/Philosophy.md` in rows of
+  256 bytes turns on only `*` (6.9% of units are runs of letters); at other rates a backtick,
+  a digit, `M`, `;`, or the letter `i`; with rows of 64 bytes, newline. The toy found space,
+  newline, punctuation, no letter, 94.2%. The difference is the score: the learner's cost of
+  density counts units a row, so a long row punishes every fine cut; the toy's score was the
+  share of text covered by units of two bytes or more read three times or more, with no cost
+  of density.
+- *On the cold-start test's own small corpus* the space is learned (at a rate of 0.5 or 1, at
+  the first update), and the run then stops because LTM0's 1,024 rows fill.
+- *A model that has not learned the cut reads bytes.* Every bucket and capacity sized for
+  words overflows (`SentenceTooLong` at the 8-unit bucket): all 7 of
+  `test_item14_unmuxed_read`, 3 of `test_item14_single_output`, 3 of `test_item17_places`, 8
+  of `test_item17_looks`, 3 of `test_reading_pretraining`, 6 of `test_meronomy_ladder`.
+
+Open, for Alec: the score; and what a model reads before it has learned the cut.
+
+**A learned unit may be more than a word (Alec, 2026-11-28).** "since we are getting rid of
+the fixed properties and lexer, attention will be necessary to prevent words from growing into
+multi-word units, which the grammar will not be able to deal with. That is not necessarily a
+bad thing, as the basic level may have a learned understanding of sentence fragments, but it
+will have to be treated syntacticly as an internal node rather than a leaf node, and that may
+mandate that we allow 'words' to correspond to those internal nodes. So please mention this in
+the doc, and make sure that the grammar that we are using allows it."
+
+What the grammar has (Claude, read in `doc/Language.md`, "A multi-word read", and
+`Language.py`): `FragmentRead`. A look whose extent holds two or more words gives one idea,
+and the grammar may take that idea as the meaning of one constituent, an internal node, in
+place of the operations that would compose it; the constituent's part of speech is read from
+the same field. It is off by default (`fragmentBias` 0, a probability that starts at zero) and
+is taught by System 2 composing the same words one by one. So an internal node standing for
+what was read at once is allowed. Two things do not yet fit a learned cut: the option is
+stated over a count of words, which a learned unit does not carry (a unit that recurrence has
+grown across a space is one unit); and it is off. To be specified with the cut: a unit is a
+leaf or an internal node by what it holds, not by a count of words, and what keeps a unit from
+growing across words is attention narrowing to its parts.
+
+**Fragments by part of speech; single words first; the space at the output (Alec, 2026-11-28).**
+
+- "Fragment read should probably be turned on, but it must be specialized. There must be as
+  many *Fragment as there are different parts of speech that are internal nodes not appearing
+  as leaf nodes."
+- "The three problems may not be problems if single-word learning is learned first. Have we
+  tried that?"
+- "Im worried that we may not find the space because we are not reproducing it at output: our
+  syntax is not space delimited. So we need to add spaces to the syntax as a delimiter, and
+  have that reproduce spaces at the output."
+
+Not tried (Claude). And as built it could not work: with every weight off the learner's units
+are the single bytes ("if no weight is on, every byte is a unit"), so a word alone is read as
+its bytes, and chunking runs inside a unit only. His words were "The toy should start from one
+whole", and the toy did: with no boundary the text was one unit, and boundaries were added
+while they made the units recur. Read so, a word alone is one unit from its first reading and
+recurs as itself.
+
+Text for the implementer, on the branch `item1-4-learned-cut` (Claude):
+
+1. *With nothing learned the input is one whole.* With every begins, ends and atom weight off,
+   a row of input is one unit from its first byte to its last (byte 0 apart), not a unit to
+   each byte. A cut divides it.
+2. *The score is what the toy's was.* The share of the bytes read that lie in units of two
+   bytes or more whose surface has been read three times or more (the three is
+   `chunkPromotionThreshold`). The costs of density and of distinct wholes go, with
+   `boundaryDensityWeight` and `boundaryTypeWeight`. A candidate is still "turn on begins,
+   ends or atom for one column"; it is taken while it raises the score.
+3. *Single words first.* A lesson of single words, one word a row, then rows of two words, then
+   sentences, from a model with nothing learned. Report at each stage: the units a row is cut
+   into, the columns that are on, whether any capacity overflows, and
+   `test_cold_start_learns_space_as_the_basic_boundary` and the 30 tests that failed for bytes
+   (`test_item14_unmuxed_read`, `test_item14_single_output`, `test_item17_places`,
+   `test_item17_looks`, `test_reading_pretraining`, `test_meronomy_ladder`): which pass once a
+   word alone is one unit, and which still assume a cut already learned.
+4. *The measurement of §9.17.5.12 Part 4 again* on `doc/Philosophy.md`, beside the toy's.
+
+Not in this pass, open for Alec: the delimiter in the syntax; the fragments by part of speech.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
