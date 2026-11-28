@@ -1817,6 +1817,33 @@ Text for the implementer (the pass after the sweep):
    answer's place is given in. A supervised answer may carry a place.
    The lesson's answers stay at the input's own places in this pass.
 
+### 9.17.6 Four further answers (Alec, 2026-11-27)
+
+Claude asked four things; Alec's answers in his words.
+
+1. *Is the arrangement of the concept vectors part of item 1.4?* (Claude
+   recommended after it.) "yes". Which of the two the yes answers is not
+   clear; asked again the same day. Until he says, it is not begun.
+2. *Does the learned predictor leave the look cycle?*
+
+   > expectation and attention can both be outputs of the same network: we
+   > can only attend in virtue of some useful expectation there, so lets
+   > keep them both in the attend(). in fact, expectation is what we expect
+   > to see, and attention is where we expect to see it.
+
+   So nothing is removed. Expectation and the request are two outputs of
+   one network inside `attend`: what is expected to be seen, and where.
+3. *May saved checkpoints be invalidated?* "sure".
+4. *The order of the remaining work* (the top-k pass and the lesson; the
+   symbol for every concept; the member lists and the meta-concept on it;
+   the verb toy and step 4; step 6): "as you wish".
+
+Claude's reading of 2: `RequestRead` already has units shared by the
+request and the word said. The forecast of what a look will see
+(`Expectation`, `LookForecast`) becomes an output of those same units, so
+that one network gives the place and the content expected there; to be
+specified with the pass on the look cycle, after the top-k pass.
+
 ### 9.18 Text and intensity, in and out (Claude, 2026-11-27; text for the implementer)
 
 By §9.8 ("two kinds of input, and two kinds of output, and parameters on
