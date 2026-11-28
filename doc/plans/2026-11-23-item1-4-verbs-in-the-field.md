@@ -2555,6 +2555,36 @@ Text for the implementer, the pass that follows (Claude):
    `test_output_mse_is_crisp` passes, or the reason none does. No learning rate is tuned to
    pass.
 
+**Alec on the implementer's four choices (2026-11-28).**
+
+- The what weights kept beside the code: "Are these the membership weights? I think we agreed
+  they should be a part of the LDU matrix entry management, otherwise they are duplicate."
+- Matching a place's what to a row: "The percepts go in to the Pi matrix, the basic percepts
+  come out."
+- A place's entry on its what left to the gradient: "Great. If we keep them full, we will need
+  regularization (instead of managed admission into the sparse matrix by M[T]M)."
+- Literals over a boundary: "If attention cuts a percept in half, it does not participate in
+  the retained perceptive field."
+
+Added to the pass above (Claude):
+
+4. *A row of the first Pi has one set of weights.* Under the setting a row's weights on the
+   what columns are the matrix's entries and nothing else: the row's stored code and
+   `what_entries` are not two things combined (`what_kept`'s greater-of-two goes). A row begins
+   at the code it was reserved with, as a concept begins at its own entry, and the gradient
+   moves it from there. The way up and the way back read the same weights.
+5. *No lookup of a row for a place's what.* Under the setting `Places.what_rows` is not asked:
+   the concept holds an entry on every basic percept and the gradient finds the one.
+6. *Regularization of the full entries.* One setting in `data/model.xml` (suggested
+   `basicFullL1`, default 0) adds the sum of the absolute full entries of the first Pi and the
+   order-zero Sigma, away from where each began, to the objective that owns them. Report XOR
+   and the eight unmuxed-read tests at 0 and at 2^-12, 2^-10, 2^-8, and how many entries stay
+   within 2^-10 of where they began at each.
+7. *A percept the map covers in part is not read.* Report first what "literals over a
+   boundary" (`ps`/`ws`) are in the code and whether the boundary is the map's. If it is, a
+   percept lying across it writes and reads nothing; its presence under a map is the least of
+   the map over its places.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
