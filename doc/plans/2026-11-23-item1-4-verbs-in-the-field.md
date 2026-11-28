@@ -3076,6 +3076,10 @@ Each thing made out is a pair, a particle (the thing, rooted in parts) and a pro
 ignoto without it, rooted in the whole), figure and ground. What is left is itself an ignoto
 and is divided again when something is made out in it. The name replaces UNKNOWN above.
 
+Alec: "This is mereologically 'open above and below', and was Whitehead's dream." Where the
+build is not yet true to it (Claude): the bytes are a floor, the sensor's grain; and a code has
+a fixed width in each tower.
+
 ### 9.17.5.13 The delimiter: what the cut turned on is said again, and is no leaf (2026-11-28)
 
 Alec: "we need to add spaces to the syntax as a delimiter, and have that reproduce spaces at
