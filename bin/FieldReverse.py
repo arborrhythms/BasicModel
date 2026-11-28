@@ -491,8 +491,11 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
     rows = list(range(len(basic.index)))
     held = sigma.reverse(concepts, rows).clamp_min(0).sum(-1)                # [R, B, E]
     kept = basic.kept_percept(rows)[0].to(held)                        # [R, width]
-    # A leaf is present as its greatest row is, through the chart (tanh).
-    presence = torch.tanh(held.amax(0)) if len(rows) else value.new_zeros(B, E)
+    # A leaf's .what is present as its greatest row that keeps a what is,
+    # through the chart (tanh); a place row gives back no .what.
+    whats = torch.tensor([row not in basic.place_rows for row in rows], dtype=torch.bool, device=held.device)
+    presence = (torch.tanh((held * whats[:, None, None]).amax(0)) if len(rows)
+                else value.new_zeros(B, E))
     value = value[..., 0]
     # The .what against the percept codebook: each leaf's graded amount of
     # each byte at each offset of the percept it recreates.
