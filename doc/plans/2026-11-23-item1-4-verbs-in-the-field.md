@@ -3212,6 +3212,33 @@ Changes to item 1 of the text above, and added to the pass:
   type of higher order, returning the edges of that path over the things of M0 and M1. Not
   specified yet.
 
+**A fragment has a part of speech (Alec, 2026-11-28).** "But this is a digression. WRT speech
+fragments that compose over multiple words, I meant 'the cat', DET + N = NP, so we need to have
+a NP_Fragment that can take the place of those two terminals and function like an internal
+node in the syntax (and this is critical if the internal node never appeared as a leaf). so Im
+saying that fragments need a part-of-speech."
+
+So I had the list wrong (Claude): it is not only the results that are never a leaf. Every
+fragment stands for an internal node and carries that node's part of speech. In this grammar a
+part of speech is a seat, so the part of speech of an internal node is the result seat of the
+operation that would have made it: `lower_argout1` for a determiner and a noun (his NP),
+`verb_argout1` for a verb phrase, `preposition_argout1`, `modifier_argout1`,
+`compound_argout1`, `change_argout1` for the sentence, and so on. This replaces items 1 and 3
+of the text above:
+
+1. *One fragment kind for each composing operation that has a result.* Taking the fragment of
+   an operation reads what the look returned at one time as one idea and stands it in the
+   syntax as that operation's result, an internal node whose seat is the operation's
+   `argout1`, in place of the terminals and of the operation. Its part of speech is that seat;
+   it is not read off the field over every seat, and it does not stand as a leaf. Named for
+   its operation (`lowerFragment`, `verbFragment`, `changeFragment`), since the grammar admits
+   no category names.
+3. (withdrawn: no fragment stands as a leaf.)
+
+The operations of thought and the field rules get none. `part`, `whole`, `kind` and `implies`
+are his digression above and are not part of this pass; `implies` stays in the grammar until
+that is taken up.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
