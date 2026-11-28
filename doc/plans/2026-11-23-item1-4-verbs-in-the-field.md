@@ -3094,6 +3094,17 @@ a part of it. So starting from the whole is a good emphasis for people who tend 
 reductionistic, like physicists. But reality as given is not inherently a union of parts or an
 intersection of wholes, and can always be described as both."
 
+**Scope, fragments and the permanent pool (Alec, 2026-11-28).** "the scope is 1.4, the
+fragments plan is approved, and we can skip the permanent pool idea on the basis that unused
+concepts will not be trained. We can add that as future work if concepts start shifting around
+too much, but I think it will be not so much a problem."
+
+So: the learned cut, the delimiter, the classes learned from one whole and the ignoto are all
+within item 1.4. The fragments by part of speech are to be drafted from the grammar and built.
+The Sigma has one pool: an entry is admitted in proportion to error times activity or by MTM's
+teaching, begins at zero, and is dropped by smallness; none is marked permanent, and no weight
+is held in place. A permanent pool is recorded in `doc/FutureWork.md`.
+
 ### 9.17.5.13 The delimiter: what the cut turned on is said again, and is no leaf (2026-11-28)
 
 Alec: "we need to add spaces to the syntax as a delimiter, and have that reproduce spaces at
