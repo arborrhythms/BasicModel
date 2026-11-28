@@ -2856,6 +2856,11 @@ the input spans the two places. The row that carries XOR is not such a part: MTM
 after the pair of concepts is seen together three times, and it is written as a row of the
 first Pi over the two places.
 
+Decided (Alec): "allowing XOR to use PI and SIGMA seems valid: I think the use of that variable
+was to prevent mereological parts from combining the two inputs, which is the cheat we are
+trying to prevent." So the promoted row stands where it is, and the XOR tests are honest with
+`intensityPartSigma` at 1.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
