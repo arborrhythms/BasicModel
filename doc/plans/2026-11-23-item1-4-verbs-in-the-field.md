@@ -1854,6 +1854,54 @@ Training, three rounds, nothing forced, three seeds: one moved from no
 look to looking (the paths that looked cost less), one from looking to
 none, one did not move. Too short to say whether looking is learned.
 
+### 9.17.5.2 Each look returns its own percepts, about 256; nothing is merged (Alec, 2026-11-27)
+
+On §9.17.5.1, Alec:
+
+> looks return more like 256, so the model sees mostly large percepts at
+> first, that tile the whole .where and require attention to see details.
+>
+> "Where a look and the opening both held a reading, the implementer let
+> the look's value replace the opening's." is not correct. Since every
+> look is a new STM slot, the returned percepts differ in location. So
+> attention has both overview and fine detail, if both slots percept
+> tensors are used as input. I am not clear if we should keep 256 for
+> each look, thats a lot for words and a little for an image.
+
+And of the arrangement of the concept vectors (§9.17.6, 1): "yes, the
+arrangement is part of 1.4".
+
+Decided by these:
+
+- A look returns about 256 percepts, the opening's wide look and each
+  later look alike. The wide look's are mostly large percepts that tile
+  the whole `.where`; detail needs attention.
+- Every look is a new STM slot holding the percepts it returned. Looks
+  differ in place, so their percepts differ. Nothing replaces anything
+  and nothing is merged: the overview and the detail are both there
+  because both slots' percept tensors are used as input.
+- The arrangement of the concept vectors (§9.17.3, §9.17.5) is part of
+  item 1.4.
+
+Open, his: whether 256 is kept for each look, "a lot for words and a
+little for an image".
+
+What this corrects in §9.17.5 and §9.17.5.1 as built: the cut is on
+percepts and not on the word brackets' readings; a look is cut as the
+opening is; `openReadings` at 65,536 is not the wanted default; and
+`Looks._known`, which keeps the greater of the opening and the looks at
+each reading, goes: what is reversed is the percepts of every slot held
+in STM, side by side.
+
+Claude's reading, not his words: why the wide look returns the large
+percepts. A request has a place and an extent (`RequestRead`'s `where`
+and `where_end`, `spatial_match(choose_extent=)`). A percept is matched
+by how well its own extent fits the request's, so a request as wide as
+the whole `.where` takes the percepts that are as large as it can find
+and a narrow one the small percepts inside it; the k of greatest match
+are returned. To be checked against what the bank holds before the text
+is written.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
