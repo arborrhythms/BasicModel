@@ -397,6 +397,27 @@ never by the number of constituents.
   apart from "neither" `[0, 0]`. See
   [Spaces.md "Monotonicity of the lift / lower chain"](Spaces.md#monotonicity-of-the-lift--lower-chain).
 
+- **Open above and below.** Whitehead's theory of extension has no least
+  element and no greatest: every region has parts and is a part of a larger
+  one, and a point is reached only by abstraction from regions that keep
+  narrowing. Simons (*Parts*, 1987) sets this out as a mereology with
+  neither atoms nor a universe. The two towers of a percept's code are built
+  to that shape: particles are joined upward from whatever is given and
+  properties are divided downward from the one whole, and neither tower has
+  to be complete for a thing to have its place. Before anything is made out
+  there is one unknown percept, the *ignoto*. When something is made out in
+  it, the thing is a particle and the ignoto without it is a property, so
+  particles and properties arise in pairs, and what is left is an ignoto
+  again. One part a thing holds and one whole it falls under are enough to
+  place it. The basic level is where attention first makes something out;
+  smaller parts and larger wholes are made from there, by need. Two things
+  are closed in the build: a byte is the least part of text, since that is
+  the grain of the input, and a code has 64 coordinates in each tower. Not
+  built: the division of an ignoto by its error of reconstruction (the
+  parts inside a unit are counted from every run in it,
+  `FormLinks`, and properties are divided by
+  [LBG splitting](#lbg-division)).
+
 ---
 
 ## Mereological Algorithm: Meronymic Synthesis and Analysis {#mereological-algorithm}

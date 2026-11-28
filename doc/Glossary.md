@@ -236,6 +236,12 @@ for a feeling, or by other properties. In a code the properties are an upper
 bound: they start at all ones, under the class of all characters, and are
 joined by the least.
 
+**Ignoto.** The unknown percept: what has not been made out. Before anything
+is made out there is one. When something is made out in it, the thing is a
+particle and the ignoto without it is a property, and what is left is an
+ignoto again. See [Mereology](Mereology.md#why-this-design), "Open above and
+below".
+
 **Code.** The vector of a percept in perceptual space. No code lies inside
 another's unless the one form is a part of the other.
 
