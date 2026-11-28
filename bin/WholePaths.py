@@ -530,10 +530,16 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
             if all(torch.is_tensor(value) for value in values):
                 fields[name] = select_padded([getattr(outputs[i].derivation, name) for i in used], owners)
         derivation = replace(derivation, **fields, selected_thoughts=thoughts)
+    # The field each stream's answer was made from, where every kept output
+    # carries one (an answer of values is read from it, Output.intensity).
+    answer_fields = [outputs[i].answer_field for i in used]
+    from SentenceField import select_fields
     result = AnswerConstruction(actual=stack('actual'), derivation=derivation,
         concepts=stack('concepts'), percepts=stack('percepts'), surface=stack('surface'),
         byte_amounts=stack('byte_amounts') if rows[0].byte_amounts is not None else None,
-        trace=rows[0].trace, texts=tuple(value.texts[row] for row, value in enumerate(rows)))
+        trace=rows[0].trace, texts=tuple(value.texts[row] for row, value in enumerate(rows)),
+        answer_field=(select_fields(answer_fields, owners) if all(f is not None for f in answer_fields)
+                      else None))
     model._kept_path_output = detached(result)
     old_actions = getattr(model, '_kept_path_output_actions', None)
     # An answer made as one output (Output.single_output) took no walk and

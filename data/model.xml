@@ -304,6 +304,21 @@
          separated by spaces (8 8 8 is a box of 8 by 8 by 8 places).
          Empty: the model feels no scene and has no box for one. -->
     <sceneShape></sceneShape>
+    <!-- The kinds a model reads and answers, each 0 or 1, in any
+         combination: text in (a row's words), intensity in (the numeric
+         stem's input, a row's scene and its value beside the words), text
+         out (an answer of bytes) and intensity out (an answer of values,
+         the field's readout, OutputSpace.read_field). A kind whose key is
+         0 is refused: an input at prepInput, an answer when it is scored,
+         and at construction a stem that reads or answers only that kind.
+         A key at 1 lets the model read or answer the kind where its stem
+         has it: the numeric stem reads and answers intensities; a text
+         model reads words, and a scene or a value where it is given one,
+         and answers bytes and values. -->
+    <inputText>1</inputText>
+    <inputIntensity>1</inputIntensity>
+    <outputText>1</outputText>
+    <outputIntensity>1</outputIntensity>
     <!-- Whether interpret makes a word's meta concept directly, with a
          blank object where the word names none. False: it makes neither,
          and a word's object is what a unit across modality learned over

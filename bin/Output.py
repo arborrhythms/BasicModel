@@ -129,6 +129,31 @@ def single_output(model, derivation, field):
         trace=derivation.grammar_trace + ({'operation': 'output:single'},), texts=texts)
 
 
+def with_field(model, construction, field):
+    """``construction`` with the conceptual field its answer is made from,
+    where ``architecture.outputIntensity`` is 1: the field from which its
+    answer of values is read (:func:`intensity`)."""
+    if not model.answers_intensity or field is None:
+        return construction
+    from dataclasses import replace
+    return replace(construction, answer_field=field)
+
+
+def intensity(model, construction):
+    """The answer of values of ``construction``, ``[batch, *outputShape]``:
+    the field it is made from read by the output's readout
+    (:meth:`Spaces.OutputSpace.read_field`), as the numeric stem's answer is
+    read. A text model's answer has its bytes and these values from the one
+    field; the kind of the answer asked chooses which is scored
+    (:meth:`Models.BasicModel._output_target_cost`), so no desired answer
+    enters the making. The field is read attached, so the cost reaches the
+    readout and what the field was read from. ``None`` where the answer
+    carries no field or the output has no readout."""
+    if construction.answer_field is None or getattr(model.outputSpace, 'field_readout', None) is None:
+        return None
+    return model.outputSpace.read_field(construction.answer_field, model._concept_owner())
+
+
 def emitted_meanings(episode):
     """Each executed production contributes its operand once, in execution order."""
     return tuple(record.result.evidence['emission'] for record in getattr(episode, 'records', ())
@@ -333,6 +358,7 @@ class AnswerConstruction:
     trace: Tuple[Any, ...] = field(default_factory=tuple)
     texts: Tuple[Optional[str], ...] = field(default_factory=tuple)
     byte_amounts: Any = None         # graded writer output [batch, place, byte]
+    answer_field: Any = None         # the conceptual field the answer is made from
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "trace", tuple(self.trace))

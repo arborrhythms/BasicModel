@@ -9035,6 +9035,12 @@ class InputSpace(Space):
         # number for each axis of the ``.where``; empty where the model has no
         # box. The registry sets the box on a stretch of the first axis.
         self.scene_shape = scene_shape(TheXMLConfig.get("architecture.sceneShape"))
+        # The kinds of input this model reads (``architecture.inputText``,
+        # ``architecture.inputIntensity``): a row's words are text; a scene,
+        # a value beside the words and the numeric stem's input are
+        # intensities. :meth:`prepInput` refuses a kind whose key is 0.
+        self.reads_text = bool(TheXMLConfig.get("architecture.inputText"))
+        self.reads_intensity = bool(TheXMLConfig.get("architecture.inputIntensity"))
         # The scenes of the last batch of rows, one for each row: ``None``
         # for a row with no image, otherwise its pixels ``(x, y, z, value)``
         # with the value its steps over 255 (an empty image is empty).
@@ -9139,6 +9145,10 @@ class InputSpace(Space):
             if unknown:
                 raise ValueError(f'a row accepts text, scalar and scene only, not {unknown}')
             values = [item.get('scalar') for item in inputBatch]
+            if not self.reads_intensity and any(
+                    item.get('scene') is not None or item.get('scalar') is not None for item in inputBatch):
+                raise ValueError('a scene or a value was given to a model that reads no intensities '
+                                 '(architecture.inputIntensity is 0)')
             scenes = [self.scene_pixels(item.get('scene')) for item in inputBatch]
             result = self.prepInput([item['text'] for item in inputBatch])
             self._scalar_values = values
@@ -9152,6 +9162,9 @@ class InputSpace(Space):
         if 'runtime' in getattr(self.data, 'source_addresses', {}):
             self._prepared_source_split = 'runtime'
             self._prepared_source_rows = list(range(len(inputBatch)))
+        if (not self.reads_text and isinstance(inputBatch, list)
+                and any(isinstance(row, str) and row for row in inputBatch)):
+            raise ValueError('words were given to a model that reads no text (architecture.inputText is 0)')
         if (isinstance(inputBatch, list) and inputBatch
                 and isinstance(inputBatch[0], str)):
             self._last_sentences = list(inputBatch)
@@ -9178,6 +9191,9 @@ class InputSpace(Space):
         self._staged_delivery = None
         self._host_input_slab = None  # no host origin -> device fallback
         if self.model_type != 'embedding' and torch.is_tensor(inputBatch):
+            if not self.reads_intensity:
+                raise ValueError('intensities were given to a model that reads none '
+                                 '(architecture.inputIntensity is 0)')
             # Numeric datasets expose scalar pixels as [B, D, 1], while a
             # configured input may present the same values as [B, 1, D].
             # Respect the declared layout without changing their order.

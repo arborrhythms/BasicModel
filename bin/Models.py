@@ -2307,6 +2307,18 @@ class BaseModel(Mereology, nn.Module):
                 and not (self.grammar_phases.operators & SUBSTRATE)):
             from NumericPercepts import NumericPercepts
             self.numeric_percepts = NumericPercepts(self, int(self.inputSpace.inputShape[0]) * int(self.inputSpace.inputShape[1]))
+        # The kinds of answer this model gives (``architecture.outputText``,
+        # ``architecture.outputIntensity``); the kinds it reads are the input
+        # space's. A kind whose key is 0 is refused where it is scored
+        # (:meth:`_refuse_answer_kinds`).
+        self.answers_text = bool(TheXMLConfig.get('architecture.outputText'))
+        self.answers_intensity = bool(TheXMLConfig.get('architecture.outputIntensity'))
+        _reader = getattr(self, 'inputSpace', None)
+        if _reader is not None and not (_reader.reads_text or _reader.reads_intensity):
+            raise ValueError('a model reads text or intensities: architecture.inputText and '
+                             'architecture.inputIntensity are both 0')
+        if self.numeric_percepts is not None and not self.inputSpace.reads_intensity:
+            raise ValueError('the numeric stem reads intensities only (architecture.inputIntensity is 0)')
 
         # Per-word ground-truth cursor enable. Pre-Stage-1.E this was
         # derived directly from ``useGrammar``; post-Stage-1.E it mirrors
@@ -10127,10 +10139,10 @@ class BasicModel(BaseModel):
         self._last_output_comparison=None
         self._last_output_walk_trace=None
         if derivation.sentence_states and self.languageSpace.answers_once():
-            from Output import single_output
+            from Output import single_output, with_field
             if field is None:
                 field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
-            construction = single_output(self, derivation, field)
+            construction = with_field(self, single_output(self, derivation, field), field)
             self._last_answer_construction = construction
             return construction
         cs = self.conceptualSpace
@@ -10199,6 +10211,13 @@ class BasicModel(BaseModel):
                 concepts=walked, percepts=percepts, surface=surface,
                 trace=derivation.grammar_trace + ({'operation': 'generate:grammar'},
                     {'operation': 'generate:occurrences'}, {'operation': 'reverse:order_zero'}), texts=texts)
+            if self.answers_intensity and (field is not None or understanding.sentence_records):
+                # The answer of values reads the field the answer is made
+                # from: the one given for this path, or the field kept at
+                # the last sentence's ``done``.
+                from Output import with_field
+                construction = with_field(self, construction, field if field is not None
+                    else self._kept_field_at_done(understanding.sentence_records[-1].sentence))
         self._last_answer_construction = construction
         return construction
 
@@ -10220,7 +10239,16 @@ class BasicModel(BaseModel):
         return select_fields(streams, torch.arange(len(streams), device=streams[0].evidence.device))
 
     def _output_target_cost(self, construction, values):
-        """Answer error on already realized outputs; targets never enter a walk."""
+        """Answer error on already realized outputs; targets never enter a walk.
+
+        A text answer is scored on the answer's bytes; an answer of values on
+        the field's readout where the answer carries the field it is made
+        from (:func:`Output.intensity`, a text model's answer of values),
+        else on the realized output (the numeric head's)."""
+        self._refuse_answer_kinds(values)
+        from Output import intensity
+        values_out = (intensity(self, construction) if isinstance(construction, AnswerConstruction)
+                      and any(value is not None and not isinstance(value, str) for value in values) else None)
         costs=[]
         for row,value in enumerate(values):
             actual=construction.actual[row:row+1]
@@ -10232,10 +10260,29 @@ class BasicModel(BaseModel):
                     construction.byte_amounts[row:row+1], actual[:, 0], value).squeeze(0))
             else:
                 target=self.outputSpace.prepOutput([value])
+                if values_out is not None:
+                    # The readout and the value asked, each as one row of values.
+                    actual=values_out[row:row+1].reshape(1,-1)
+                    target=target.reshape(1,-1)
+                elif isinstance(construction, AnswerConstruction) and construction.byte_amounts is not None:
+                    raise ValueError('an answer of values was asked of an answer of bytes that carries no '
+                                     'field and readout to read one from (OutputSpace.field_readout)')
                 pred=self._align_output_pred(actual,target)
                 if pred is None:raise RuntimeError('output trial and supplied answer do not align')
                 costs.append((pred-target.to(pred)).square().mean())
         return torch.stack(costs)
+
+    def _refuse_answer_kinds(self, values):
+        """Refuse an answer of a kind this model does not give: a text answer
+        where ``architecture.outputText`` is 0, an answer of values where
+        ``architecture.outputIntensity`` is 0."""
+        asked = [value for value in values if value is not None]
+        if not self.answers_text and any(isinstance(value, str) and value for value in asked):
+            raise ValueError('a text answer was asked of a model that answers no text '
+                             '(architecture.outputText is 0)')
+        if not self.answers_intensity and any(not isinstance(value, str) for value in asked):
+            raise ValueError('an answer of values was asked of a model that answers no intensities '
+                             '(architecture.outputIntensity is 0)')
 
     def branch_gradient_diagnostics(self, costs=None, understanding=None):
         """Gradient norms and cosine of the primary costs at the branch points.
@@ -10391,7 +10438,14 @@ class BasicModel(BaseModel):
         text_head = (torch.is_tensor(surface) or (getattr(self, 'answer_synthesis', False)
             and isinstance(construction, AnswerConstruction) and construction.percepts is not None)) or any(
             isinstance(value, str) and not quiet for value, quiet in zip(values, silence))
-        texts = [value if isinstance(value, str) and text_head else None for value in values]
+        self._refuse_answer_kinds([None if quiet else value for value, quiet in zip(values, silence)])
+        # An answer of values asked of an answer that carries the field it is
+        # made from is scored, as a text answer is, by the output's cost on
+        # the realized answer (:meth:`_output_target_cost`, the field's readout).
+        valued = isinstance(construction, AnswerConstruction) and construction.answer_field is not None
+        texts = [value if (isinstance(value, str) and text_head) or (
+            valued and value is not None and not isinstance(value, str) and not quiet) else None
+            for value, quiet in zip(values, silence)]
         if (surface is None and any(t is not None for t in texts)
                 and isinstance(construction, AnswerConstruction)):
             # Desired content never enters realization. Only its modality
@@ -10409,7 +10463,7 @@ class BasicModel(BaseModel):
             self._answer_target_texts = texts
             mask_t = torch.tensor([t is not None for t in texts], dtype=torch.bool, device=surface.device)
             try:
-                embedded = self._embed_answer_texts([t if t is not None else '' for t in texts])
+                embedded = self._embed_answer_texts([t if isinstance(t, str) else '' for t in texts])
             except (RuntimeError, ValueError, TypeError) as exc:
                 self._warn_zeroed_channel("answer_text_target", f"diagnostic embedding unavailable: {exc}")
                 return None, mask_t

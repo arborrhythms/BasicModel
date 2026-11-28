@@ -13,6 +13,7 @@ measurement, not a gate."""
 import os
 import time
 
+import pytest
 import torch
 
 
@@ -203,6 +204,7 @@ def test_d_the_assessment_raises_done_for_the_echo_lesson(tmp_path, monkeypatch)
         model.End()
 
 
+@pytest.mark.slow
 def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
     """A measurement, not a gate: on a model whose running operators are
     ``attend`` and ``done``, the echo lesson's cases (``ECHO_WORDS`` words,
