@@ -1381,7 +1381,7 @@ percepts: no row `where` column exists.
 **The conceptual field is the concepts of a reading.** Each concept reads,
 through its entries in the Sigma, the signed values that the Not gives for
 the rows of the first Pi present in the reading, and above order zero the
-symbols nominated over the order below. The where stays with the percept
+symbols of the concepts of the orders below. The where stays with the percept
 events and the reading ([Sigma and Pi Layers](#sigma-and-pi-layers)).
 
 **Parallel mode is not a mode.** A sentence's attention starts fully open for one pass and then, where the grammar has serial options, looks word by word; the field read, the knowing and `intuit` are that one-pass calculus. A grammar with no serial options therefore forces `intuit` to reach S: with `intuit` the grammar's only rule, `intuit` alone completes the field and the thought finishes. No conceptual-mode flag exists, and `<serial>` is rejected at configuration.
@@ -1679,8 +1679,10 @@ it: `green things` "must collect elements from all orders, because both Felix
 and cats may be green. But it collects only from lower orders, so that it is
 at least well-defined (no sets of all sets). For it to collect just one
 symbol would make pi be the only fold, which is not correct: we must have
-lists of arbitrary things." There is no symbol of a concept: nothing makes a
-symbol for a concept, one for one.
+lists of arbitrary things." Every concept has its symbol: the symbol of a
+concept row is made when the row is made, with that concept as its principal
+at a weight of one, and it may cover other concepts at weights that are
+learned (`SymbolTable`, `bin/Symbols.py`).
 
 **The Pi** (`PiLayer3`, `bin/Layers.py`). Square and sparse, on unsigned
 values, one lane at a time:
@@ -1700,7 +1702,7 @@ at or below every input it reads. Its weights are unsigned and it cannot
 change a sign, so it reads each signed concept as two unsigned lanes ("it must allocate two lanes in order to operate on a given
 concept"), and each basic percept, and above order zero each symbol, is two
 unsigned rows, one for each lane. Every row of a Pi has this one fold, the
-plain product over its constituents, at every order ("I
+product over its constituents, each raised to its weight, at every order ("I
 think they need to be of the same form (for biological plausibility)").
 
 **The Sigma** (`SparseSigmaLayer3`). For each concept $c$ one signed number,
@@ -1929,20 +1931,23 @@ power zero and the row does not see it, and a product cannot keep its weight
 on a coordinate where the members differ, so the cone is over what the
 members share. A symbol's cone lies in the conceptual space of one order and
 is tested against that order's concepts alone, "because the concepts at
-every order live in spaces with different geometries". A symbol may hold one
-concept or several, and symbols may be made liberally: a symbol of one
+every order live in spaces with different geometries". A symbol holds its
+principal concept and whatever others its Pi covers: a symbol of one
 concept "still defines a neighborhood of identity and enables us to reason
-over the concept (i.e. with other concepts)". None is
-addressed as "the" symbol of a concept.
+over the concept (i.e. with other concepts)". The symbols are one for each
+concept, with its two lanes, and the same one step back; there are no
+others.
 
 **The cycle.** At an order with $n$ concepts there are $n$ signed values,
-stored as $2n$ unsigned lanes. The rows above that are the symbols, made by
-the Pi or nominated by MTM, read the space of those concepts on its two
+stored as $2n$ unsigned lanes. The rows above that are the symbols, one for
+each concept, read the space of those concepts on its two
 lanes; the Not offers each symbol's value and not-value, and the next Sigma
 reads those. A concept that reads a symbol's not-value has a Not entry on
 it. With the unit delay each concept's activation one step back is a column
-of the concept store of its own, on which a kind of a higher order may hold
-an entry; for concepts a step is a look, the opening being look zero. What
+of the concept store of its own, on which a concept of any order above zero
+may hold an entry: a concept contains another of its own order through that
+column, and two that each contain the other are two such entries, which give
+no order and so make no cycle; for concepts a step is a look, the opening being look zero. What
 was active one step back counts toward what is reached at a look, so a kind
 whose entries are on such columns is computed. The Sigma above order zero reads no vector and pools nothing. Order zero, the
 basic level, is the basic percepts and the first concepts; the symbols over
@@ -2843,9 +2848,9 @@ Output is a sequence of order-0 points, one decode per item; the word order come
 
 The architecture is a dual-process model, and the distinction is structural, not a label on speeds. The line between the two systems "is equivalently at symbols, or higher-order logic (which is what symbols allow)". The distinction is the design's account of what separates animal from human cognition.
 
-**System 1** is everything the loop needs to close without thinking: perception (parts, wholes, basic percepts), the first block of Pi, Not and Sigma that makes the order-0 concepts, the order-0 decoder, expectation (made at each look on the structure's own Pi, Not and Sigma, by `ConceptSpread`, and taught stage by stage; in a mind with symbols it runs over the orders, [Sigma and Pi Layers](#sigma-and-pi-layers)), intuition's own map (a Pi, Not and Sigma outside the architecture, which the operator `intuit` calls), and memory's linking at order zero: MTM's nomination of basic percepts and its behavioral chains, by recurrence. It holds no symbol: "symbols only exist at order-1 when MTM promotes them. MTM does promote percepts to basic percepts, but both of those are basic (or order zero)". Animals have that much: a mind with System 1 alone perceives, knows order-0 concepts, expects, follows the continuity of things and of courses of events, and learns all of it without grammar. The identity of a thing across moments is a symbol of order 1, and System 2's. The loop with no thinking step is that mind.
+**System 1** is everything the loop needs to close without thinking: perception (parts, wholes, basic percepts), the first block of Pi, Not and Sigma that makes the order-0 concepts, the order-0 decoder, expectation (made at each look on the structure's own Pi, Not and Sigma, by `ConceptSpread`, and taught stage by stage; in a mind with symbols it runs over the orders, [Sigma and Pi Layers](#sigma-and-pi-layers)), intuition's own map (a Pi, Not and Sigma outside the architecture, which the operator `intuit` calls), and memory's linking at order zero: MTM's nomination of basic percepts and its behavioral chains, by recurrence. No row of order zero reads a symbol: a symbol is read by concepts above order zero. Animals have that much: a mind with System 1 alone perceives, knows order-0 concepts, expects, follows the continuity of things and of courses of events, and learns all of it without grammar. The identity of a thing across moments is a symbol of order 1, and System 2's. The loop with no thinking step is that mind.
 
-**System 2** is the higher-order logic that symbols allow: symbols, which begin at order 1 with what MTM promotes there, its identities among them, and the higher orders, the three grammars compose, think and generate with their choosers (`OperationSelectionLayer`, `GeneratePolicy`, the selected-thought chooser), definitions and LTM recall, the derivation and its inverse, and STM's sparse face, its ideas and relations as symbols. "Compose is thought in the sense that it is symbolic understanding ... compose, think, and generate grammars all operate as system 2, on top of system 1". Human cognition is the same loop with thinking steps between input and output.
+**System 2** is the higher-order logic that symbols allow: symbols, read from order 1 up, the identities MTM promotes among their concepts, and the higher orders, the three grammars compose, think and generate with their choosers (`OperationSelectionLayer`, `GeneratePolicy`, the selected-thought chooser), definitions and LTM recall, the derivation and its inverse, and STM's sparse face, its ideas and relations as symbols. "Compose is thought in the sense that it is symbolic understanding ... compose, think, and generate grammars all operate as system 2, on top of system 1". Human cognition is the same loop with thinking steps between input and output.
 
 **The two inverses.** "For system 1 and animal cognition, the inverse happens from order-zero concepts. When symbolic processing is turned on (system 2, human cognition), we run the grammar inverse to determine the order-zero concept layer and then run the system 1 inverse." In code names: `BasicModel.reverse` is the System 1 inverse and reads no grammar (`reconstruction_reverse`); with symbols on, `SentenceField.sentence_generated` runs the generate walk on the sentence's own end slots, `OutputOccurrences.generated` places the emitted terminals, and the same `reverse` follows (`reconstruction_order_zero`).
 
@@ -3062,7 +3067,7 @@ share `MeaningAction` ("Operations on meaning, centroids on form" above);
 way, and `isWhole(a, b)` is `isPart(b, a)`.
 
 Intersections of several concepts are written by promotion on recurrence: MTM
-nominates a symbol, a Pi row over the members, which brings a new concept.
+promotes a concept, whose row has its own symbol.
 `FieldProjection.stimulate(point)` reads a point's field over the known
 concepts: coverage by the one match (`ConceptualMatch.match`), then the fold through definitions; the
 key of a field is its evidence-weighted centroid (`FieldProjection.key`). A

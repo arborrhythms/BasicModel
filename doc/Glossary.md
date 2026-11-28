@@ -83,9 +83,8 @@ each has an activation that an order above can read.
 its *parts* and its *properties*. It is an occurrence, an event: "all of
 their constituent percepts occur at the same time, so there is no basis for
 abstraction into a noun". The word over its occurrences is
-its concept of order zero; the word as a thing is a symbol over that concept;
-a kind of words, such as noun, collects those symbols. It becomes a row only when MTM nominates it
-on recurrence, never on a first reading. The *basic level* is the basic
+its concept of order zero; the word as a thing is that concept's symbol;
+a kind of words, such as noun, collects those symbols. The *basic level* is the basic
 percepts and the concepts of order zero. A mind with the basic level alone has
 no symbols.
 
@@ -99,13 +98,14 @@ rows of a Pi, basic percepts and symbols. From a statement such as "Felix is
 a cat" MTM makes a link of part to whole or of member to kind, depending on
 the orders of the two.
 
-**Symbol.** A row of a Pi above order zero: a thing, as a region of sameness
-over concepts of lower orders. "My dog" and "Voyager" are two concepts and one
-symbol: "we don't want to represent both with one vector, we want a region in
+**Symbol.** A row of a Pi: a thing, as a region of sameness about one
+concept. Every concept has its symbol, made with the concept's row; the
+concept is the symbol's principal, at a weight of one, and the Pi may cover
+other concepts at weights that are learned. Of two that are the same, "we don't want to represent both with one vector, we want a region in
 semantic space. So the region specification for similarity is defined with
 the pi". It is "a neighborhood of identity", and it is
 what lets a concept be reasoned over with other concepts. Its fold is the fold
-of a basic percept, the plain product over its constituents, and its
+of a basic percept, the product over its constituents, each raised to its weight, and its
 constituents are coordinates of conceptual space, as a basic percept's are
 coordinates of perceptual space. The concepts that are the same thing are what
 falls in its region; a coordinate on which they differ has no weight, so the
@@ -113,11 +113,9 @@ region is a cone in the subspace of what they share. A symbol has no dimensions 
 which is what makes its collection by sigma so set-like".
 It is its constituents occurring together: "a basic percept or symbol is
 created implicitly by PI or when nominated by MTM when recognizing that their
-constituents always occur together". There is no symbol
-*of* a concept: nothing makes a symbol for a concept, one for one. MTM also
-makes a symbol from a statement such as "Felix is my cat", which says that
-two are the same. "Since implicit generally precedes explicit, MTM should
-check for an existing fit first."
+constituents always occur together". A statement such as "Felix is my cat",
+which says that two are the same, is each concept holding an entry on the
+other's symbol one step back. A concept of order zero reads no symbol.
 
 **Order.** How far a concept stands above the basic percepts. The zeroth
 order, the *basic level* or basic order, "covers basic percepts and the first
@@ -317,8 +315,8 @@ thought about, some of them on a stack. The top of the stack is the most
 recent. In the source: `ShortTermMemory`.
 
 **MTM.** Medium-term memory: where things are tried before they are kept. It
-counts what recurs and nominates rows of the Pi; from statements it makes
-symbols and concepts, looking first for one that already fits. The entries of
+counts what recurs and promotes concepts; from statements it makes
+concepts and the entries between them. The entries of
 a Pi and of a Sigma are tried in the same way: "small sparse pi and sigma
 matrices that operate on potential inputs. So candidates enter those
 medium-term structures easily, and are either promoted or forgotten according

@@ -883,11 +883,12 @@ a step moves a row only relative to rows of its own order.
 
 A symbol is also not a synonym for a concept or a whole. A concept is a
 kind, a signed value a Sigma gives; a symbol is a thing, a row of a Pi over
-the conceptual space of one order, made implicitly by the Pi or nominated by
-MTM when its constituents always occur together. There is no symbol of a
-concept: a symbol is a region of sameness that may hold one concept or
-several ("my dog" and "Voyager" are two concepts and one symbol), and none is
-made for a concept as a rule.
+the conceptual space of one order. Every concept has its symbol, made with
+the concept's row: the concept is its principal, at a weight of one, and the
+Pi may cover other concepts at learned weights, so that the symbol is a
+region of sameness about its principal. A statement that two are the same
+("my dog" and "Voyager") is each concept holding an entry on the other one
+step back.
 
 ### SBOW Situates Concepts, Not Percepts {#percept-sbow}
 
