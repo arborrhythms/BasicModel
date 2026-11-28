@@ -2880,6 +2880,26 @@ unchanged).** The rules are removed as listed and every unit is a reading. Measu
 
 Open, for Alec: the score; and what a model reads before it has learned the cut.
 
+**A learned unit may be more than a word (Alec, 2026-11-28).** "since we are getting rid of
+the fixed properties and lexer, attention will be necessary to prevent words from growing into
+multi-word units, which the grammar will not be able to deal with. That is not necessarily a
+bad thing, as the basic level may have a learned understanding of sentence fragments, but it
+will have to be treated syntacticly as an internal node rather than a leaf node, and that may
+mandate that we allow 'words' to correspond to those internal nodes. So please mention this in
+the doc, and make sure that the grammar that we are using allows it."
+
+What the grammar has (Claude, read in `doc/Language.md`, "A multi-word read", and
+`Language.py`): `FragmentRead`. A look whose extent holds two or more words gives one idea,
+and the grammar may take that idea as the meaning of one constituent, an internal node, in
+place of the operations that would compose it; the constituent's part of speech is read from
+the same field. It is off by default (`fragmentBias` 0, a probability that starts at zero) and
+is taught by System 2 composing the same words one by one. So an internal node standing for
+what was read at once is allowed. Two things do not yet fit a learned cut: the option is
+stated over a count of words, which a learned unit does not carry (a unit that recurrence has
+grown across a space is one unit); and it is off. To be specified with the cut: a unit is a
+leaf or an internal node by what it holds, not by a count of words, and what keeps a unit from
+growing across words is attention narrowing to its parts.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

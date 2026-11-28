@@ -2800,3 +2800,18 @@ it. Not built: classes over levels learned and divided by parthood, a
 range as a row of the property table beside the classes of characters,
 and the linear self-organizing map that draws a level's neighbours with
 it when it learns.
+
+## A learned unit may be more than a word (Alec, 2026-11-28; future work)
+
+With no lexer and no fixed properties, what the text is cut into is learned by recurrence
+(item 1.4 plan, §9.17.5.12), and nothing but attention keeps a unit from growing across a
+space into two words or more. Alec: "That is not necessarily a bad thing, as the basic level
+may have a learned understanding of sentence fragments, but it will have to be treated
+syntacticly as an internal node rather than a leaf node, and that may mandate that we allow
+'words' to correspond to those internal nodes."
+
+The grammar has the place for it: a multi-word read ([Language](Language.md), `FragmentRead`,
+`fragmentBias`) takes what was read at one time as the meaning of one constituent, with its
+part of speech read from the field. It is off by default and is stated over a count of words.
+Not built: a unit taken as a leaf or as an internal node by what it holds, with no count of
+words; and attention narrowing to a unit's parts when the grammar needs them apart.
