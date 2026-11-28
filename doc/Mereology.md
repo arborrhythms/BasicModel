@@ -402,9 +402,14 @@ never by the number of constituents.
   one, and a point is reached only by abstraction from regions that keep
   narrowing. Simons (*Parts*, 1987) sets this out as a mereology with
   neither atoms nor a universe. The two towers of a percept's code are built
-  to that shape: particles are joined upward from whatever is given and
-  properties are divided downward from the one whole, and neither tower has
-  to be complete for a thing to have its place. This turns Boole about, who
+  to that shape: from whatever is given, particles are joined upward and
+  properties are divided downward, and neither tower has to be complete for
+  a thing to have its place. What is given is not in itself a union of
+  parts, nor an intersection of wholes, and can always be described as
+  either. No whole can be taken of it without a part being characterized by
+  the same act. To begin from the whole is an emphasis, a useful one against
+  the habit of reduction to parts, and not a claim that the whole comes
+  first. This turns Boole about, who
   starts from 0 and 1 as the least and the greatest. The two corners are
   kept: *nothing*, the parts of a code at all zeros, and *everything*, its
   properties at all ones. The start is between them. Before anything is made
