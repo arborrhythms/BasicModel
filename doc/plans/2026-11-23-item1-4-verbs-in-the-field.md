@@ -1659,6 +1659,44 @@ Proposed, for Alec's decision:
 - **(e) The lists go** in a later pass of their own (step 3), once the
   entries are read: `order_zero_members` first, then the table's.
 
+### 9.17.3.3 Alec's answers to (a) to (d) (2026-11-27)
+
+> a is right.
+> b just needs that basic concepts can combine basic percepts across
+> modalities.
+> c can continue to multiply the percepts elementwise, but each percept's
+> contribution is weighted. that may look like a single matrix op or two.
+> d) there are no other symbols, we have two for each concept representing
+> pos and neg and delayed versions of those.
+
+And of the intensity answer made by the projection to an intensity
+percept in place of the separate readout: "Question 3: yes."
+
+Decided by these:
+
+- (a) Containment within an order is read one step back.
+- (b) Rows of order zero do not read the concept store. What is needed
+  is that a concept of order zero may combine basic percepts of more
+  than one modality (a word's and an intensity's in one row).
+- (c) The Pi stays an elementwise product of what it reads, each
+  contribution weighted.
+- (d) The symbols are two for each concept, its positive and its
+  negative, and the same two one step back. There are no others.
+- An intensity is answered by the concepts' projection to an intensity
+  percept, and the separate readout goes for it.
+
+Claude's reading, not his words:
+
+- By (d) the symbol of a stated identity (`same_thing`, "Felix is my
+  cat") and the symbols MTM nominates for constituents that occur
+  together are not made. A stated identity is the two entries of mutual
+  containment, each concept on the other one step back, which is the
+  meta-concept's condition (§9.17, 8). Constituents that occur together
+  become the weighted entries of a principal's Pi.
+- By (c) the weighted product is the one a `SparsePiLDU` computes, the
+  exponent of each lane its weight; with every weight at one it is
+  today's plain product.
+
 ### 9.17.4 Measured: the wide look loses nothing, and a look on the word gains nothing (Claude, 2026-11-27)
 
 Built for §9.17.2: `SentenceField.contents` is the one content read, and
