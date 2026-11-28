@@ -1436,6 +1436,44 @@ Claude's reading, not his words:
   where a member list lives: there is none, only the entries. Not
   decided; raised by Alec as a thought.
 
+### 9.17.1 A verb is a learned Pi, Not and Sigma over its nouns (Alec, 2026-11-27)
+
+To Claude's reading of 7 above (the gained and the lost as two products),
+Alec:
+
+> performing the verb on the noun adds the gained and removes the lost, but
+> it should do so by learning a transformation. My guess is that the
+> delayed version can sit one order up, so the transformation becomes the
+> pi-not-sigma that is learned on the set of nouns that the verb operates
+> on. That tracks well with the delay being a transmission delay also, and
+> gives the verbs definition as a partition of the existing network.
+
+Decided by this: the change is not computed by a fixed rule; it is a
+transformation that is learned. The concept one step back is read one
+order up. A verb is the Pi, the Not and the Sigma learned over the set of
+nouns it operates on, and so a part of the network that exists and no
+machinery of its own.
+
+Claude's reading, not his words:
+
+- The Pi is the verb's extension: its entries are on the nouns the verb
+  operates on ("the map of running() to the extension of 'things that
+  run'", §9.6). The Not exchanges the lanes of now and one step back. The
+  Sigma, one order up, gathers the result. What is learned is the
+  entries of that Pi and that Sigma, by the means every link is learned
+  (§9.17, 6).
+- The delay as a transmission delay: a concept's activity reaches the
+  order above one step late, so the order above holds now and before
+  together with no store of its own beyond the unit delay's.
+- As built, the concept one step back is a column of the concept store
+  that a row of any order may read (§9.1). Whether "one order up" needs
+  those columns moved, or only that the reader is one order up, is to be
+  found on the toy.
+
+To be tried on a toy before any text: a few nouns, one intensity each
+that a verb changes the same way; whether a Pi, Not and Sigma over the
+pair learns the change and gives it for a noun not in the lesson.
+
 ### 9.18 Text and intensity, in and out (Claude, 2026-11-27; text for the implementer)
 
 By §9.8 ("two kinds of input, and two kinds of output, and parameters on
