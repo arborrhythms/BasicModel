@@ -2268,12 +2268,18 @@ row, a conjunction of such), or the where (a place row), or the when. None reads
 - A place row's share goes down to the where wires by the first Pi in the same way
   (`BasicPercepts.where_share`, which has no caller today).
 - Nothing is multiplied across modalities in the map. An occurrence's share is the sum over the
-  rows asked of `asked * read`, as now. A what and a where are asked together only where one
-  symbol's Pi holds both, on entries the MTM has made (Alec, 2026-11-28: "the pi applies to the
+  rows asked of `asked * read`, as now.
+- A what is joined to a where in two places, and the request goes down through each as it is.
+  A concept's Sigma over basic percepts of each modality: a sum, so the concept's ask reaches its
+  what row and its where row each on its own, and an occurrence that holds either takes a share
+  (`rows_asked`, as now). A symbol's Pi over concepts: a product, so each member's share carries
+  the other's value, and most passes where both hold. Alec, 2026-11-28: "the pi applies to the
   modalities of perceptual space or to conceptual space, to create the symbols... on those
-  entries where MTM has made the eight matrix non-sparse"; "eight" read as "weight", mine). The
-  MTM writing those entries is step 3 and is not in this pass; the request uses the entries that
-  exist.
+  entries where MTM has made the eight matrix non-sparse" ("eight" read as "weight", mine), and,
+  correcting me: "In fact, they can be joined by a sigma over basic percepts of each modality."
+- The MTM manages which entries exist on every implicit matrix, the first Pi of each modality
+  among them ("I think it needs to manage sparsity on all sigma/pi implicit matrices"). That is
+  step 3 and is not in this pass; the request goes down by the entries that exist.
 - The share then spreads by containment: an occurrence takes the greatest share of any occurrence
   that contains it, itself among them. Use the bank's own containment (`bank.scope`, and
   `parthood` for an image's bank); add no second arithmetic on spans. An occurrence that contains
