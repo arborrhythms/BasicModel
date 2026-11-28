@@ -2605,6 +2605,38 @@ proportion to it, each new entry beginning at zero; removal by smallness after a
 the schedule MTM's own entries share. A toy comes before any text for an implementer. Until it
 is built, the full Sigma of the small configurations stands.
 
+**Admission decided; promotion and permanence (Alec, 2026-11-28).** "Your proposal for sigma
+admission is great. Please make promotions enabled from MTM also, and the matrix itself can
+take care of forgetting members which are not registered as permanent (we want to have some
+long-term resiliency to forgetting). Permanence can probably be triggered by some threshold of
+long-term usefulness. Is there also a documented metric for that associated with SET?"
+
+SET has none; it drops by smallness alone. The documented measures of an entry's long-term
+worth come from work on forgetting: synaptic intelligence (Zenke et al. 2017; the running sum
+of minus gradient times step, how far the entry's own movement lowered the loss), and Fisher
+information (Kirkpatrick et al. 2017). Both protect in proportion to worth, not by a switch.
+
+**The toy (Claude, 2026-11-28; three seeds).** 64 concepts over 256 percepts, a teacher of 4
+entries a row on each half of the percepts, taught one half and then the other; the learner
+holds 12 entries a row, drops the smallest eighth each 64 steps and admits as many at zero;
+what is not permanent decays.
+
+| Admission | True entries found, first half | Error, first half |
+|---|---|---|
+| The full matrix | all | 0.0000 |
+| Any absent pair (SET) | 23% | 0.17 |
+| A pair lit in the period | 38% | 0.14 |
+| In proportion to error times activity | 95% | 0.016 |
+
+Answering nothing scores 0.23. With no permanence, the first half is wholly forgotten after the
+second in every case, the full matrix included (error 0.23). With permanence at a fixed level
+of the running sum (2^-5), the first half is kept (72% of its entries, error 0.066) but 716 of
+768 entries become permanent, junk among them, and the second half is then barely learned
+(27% found, error 0.17); at 2^-3 nothing becomes permanent. The running sum grows with the
+time an entry is held, so a fixed level on it does not tell worth from age. At the end of the
+first half, without permanence, a true entry's size is 0.75 to 0.94 and a junk entry's 0 to
+0.055: size, or the sum taken as a rate, separates them cleanly. Not decided: which measure.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
