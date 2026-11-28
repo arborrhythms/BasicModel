@@ -1510,6 +1510,49 @@ recovers. To be measured before the lesson is changed: the single
 output's fidelity from the wide look alone as the input grows in length,
 and where it falls.
 
+### 9.17.3 Distributing the concept vectors by activation (Alec, 2026-11-27)
+
+> So we had an algorithm to distribute concepts in conceptual space, which
+> was basically BOW, and we will now be doing BOW in virtue of activation,
+> which will draw the conceptual vectors closer in their respective
+> spaces. We had been doing this with the priming surface; perhaps there
+> is a way to instrument it on the delayed concepts also? But if not, we
+> can at least make it a local function of the PIs (that are now
+> guaranteed to span all concept vectors, with the 1:1 change).
+
+Taken from this: the symbol for every concept of §9.17 ("the 1:1 change")
+is spoken of as made, so each concept has its Pi and the Pis span every
+concept vector. Concepts that are active together are drawn together in
+their space, by activation and not by a list of a sentence's words.
+
+What exists (read in the source): the sentence bag of words is
+`sbow_step` / `sbow_loss` in `bin/embed.py`, which predicts each word of
+a sentence from the mean of the others, with negative samples to push
+apart. It works on a list of the sentence's words.
+
+Claude's answer, not decided:
+
+- *On the delayed concepts, yes, and they give what a bag loses.* A
+  concept active now with a concept active one step back is a pair in
+  order, a window of one. Drawing the two together is the bag's
+  attraction with the order kept in which column was read.
+- *The bag itself is the trace.* The look cycle keeps a trace of the
+  field decayed by `primingDecay` at each look (§9.5). It is by concept,
+  and it is a bag of what was lately active with weights that fall off
+  exponentially. The mean the bag of words computes from a list is that
+  trace, already there.
+- *Applied as a local function of the Pis.* With a Pi for every concept,
+  each with its principal concept and its coverage of neighbours, the
+  step is local: where a Pi's principal concept is active, the vectors of
+  the concepts it covers that are in the trace move toward it, by their
+  weight in the trace. The neighbourhood of the self-organizing map is
+  the Pi's entries. What pushes apart has still to be chosen, since the
+  bag of words used negative samples.
+
+So the three are one mechanism and not alternatives: the trace says what
+was active together, the delayed columns say in what order, and the Pi
+says whose vectors move.
+
 ### 9.18 Text and intensity, in and out (Claude, 2026-11-27; text for the implementer)
 
 By §9.8 ("two kinds of input, and two kinds of output, and parameters on
