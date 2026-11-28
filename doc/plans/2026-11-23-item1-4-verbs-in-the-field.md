@@ -1701,6 +1701,84 @@ charged (so that dropping the other words pays); or a wide look gives a
 word more weakly or coarsely than a narrow one (so that a look adds
 detail). Open, for Alec.
 
+### 9.17.5 How a look pays, the output's places, and the arrangement of the vectors (Alec, 2026-11-27)
+
+*How a look is made to pay* (the open point of §9.17.4):
+
+> percepts are returned top-k after the top-down salience projection, so
+> detail is left out that an attend() will be able to gather and store in
+> STM in a limited fashion. The more attention, the better the world is
+> known, the better the reconstruction.
+
+*Whether the output gets its own registry of places:* "yes, concepts
+project to perceptual .what and .where codebooks/parameters."
+
+*Whether the intensity answer should come from the reversal instead of
+the readout:* "I don't understand this." (Restated to him the same day.)
+
+*What arranges the vectors in conceptual space:*
+
+> I had forgotten that conceptual space is signed, so the push is just a
+> pull to the negative vector. So on the set of signed vectors, we have an
+> orthogonalizing push and a contextual pull. I think what is most useful
+> about the PI is the spread of activation, not the localization, so
+> localization can be done purely by the array of activation after it has
+> been spread horizontally by PI and vertically by Sigma. So that is our
+> priming surface, defined structurally; we do not need a predictor for
+> that part.
+
+Decided by these:
+
+- The wide look returns the k most salient percepts, after the salience
+  projected from above; what it leaves out is the detail a look gathers.
+  A look's detail is kept in STM, which is limited. The output is the
+  better the more has been looked at. What is extra in an answer is not
+  charged; the lesson pays for looking by what the wide look leaves out.
+- The output has its own registry of places; concepts project to
+  perceptual `.what` and `.where`.
+- The concept vectors are signed. What pushes two apart is a pull toward
+  the other's negative; with it, an orthogonalizing push and a pull from
+  context. The Pi's use is the spread of activation. Where a concept is
+  placed is decided by the activation as it stands after the Pi has
+  spread it within an order and the Sigma across orders: that array is
+  the priming surface, and no predictor is needed for it.
+
+What exists for the first (read in the source): top-k is there in two
+places and binds in neither. `Space.materialize(k)` keeps the k rows of
+greatest presence. The concept field keeps `min(caps[k], count)` rows of
+each order by rank and priority (`Spaces.py`, the rung loop), where
+`caps` is the order's whole block of the inventory (`_order_caps`), so
+all are kept. The measurement of §9.17.4 found nothing lost at sixteen
+words for that reason. No key sets how many percepts a wide look
+returns.
+
+Text for the implementer (the pass after the sweep):
+
+1. *The wide look returns k percepts.* The opening's field keeps the k
+   readings of greatest salience after the priority projected from above
+   (the rank and `p_rel` that exist), k a key of `data/model.xml`, a
+   power of two, its default large enough that no existing model loses a
+   reading. A look made by `attend` is not cut: it returns the readings
+   its request narrows to.
+2. *What a look gathers is kept in STM.* The readings a look returns stay
+   with the STM entry the look's word makes, within STM's eight entries;
+   when an entry leaves STM its readings leave with it.
+3. *The single output reverses what is known.* The field reversed at
+   `done` is the union of the opening's k readings and the readings held
+   in STM (one row for a reading held by both), in place of the last
+   look's field alone (`Looks.field_at_done`).
+4. *The lesson and its measure.* The same input in and out (Alec's first
+   stage, §9.11), the input longer than k readings. Measured, with no
+   gate: the answer's charge with no look, with one, two, four and eight
+   looks forced on words the wide look left out
+   (`_attention_supplied_reading`, in the test only), and after a short
+   training run with `attend` and `done` running: does the charge fall
+   with looks, and does training come to take them.
+5. *The output's places.* A registry of places for the output, divided
+   as the input's is (`WhereRegistry`), which the reversal writes and an
+   answer's place is given in. A supervised answer may carry a place.
+   The lesson's answers stay at the input's own places in this pass.
+
 ### 9.18 Text and intensity, in and out (Claude, 2026-11-27; text for the implementer)
 
 By §9.8 ("two kinds of input, and two kinds of output, and parameters on
