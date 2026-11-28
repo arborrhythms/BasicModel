@@ -2010,6 +2010,55 @@ activity was there before the sentence (the priority the priming surface
 carries, `p_rel`), where there is any. The first map of the sentence is
 made from the concepts those percepts light, and filters the look after.
 
+### 9.17.5.5 The percepts of a look: text for the implementer (Claude, 2026-11-27)
+
+By §9.17.5 (how a look pays), §9.17.5.2 (each look its own percepts,
+nothing merged), §9.17.5.3 (which 256) and §9.17.5.4 (what the code has;
+the window is the salience map; the opening has no map).
+
+1. *What goes.* `architecture.openReadings`,
+   `ConceptualSpace.open_top_readings`, `Looks._known` and
+   `Looks.held_in_stm` (§9.17.5.1). The count is the one that exists,
+   `architecture.attendedPercepts` (256).
+2. *Size.* An occurrence of the sentence's bank has a size, the length
+   of its span (`PerceptBank.span`). The bracket of the whole input,
+   which `FamiliarTier.open_sentence` discards, is kept as an occurrence.
+3. *Which occurrences a look returns* (`BasicPercepts.attended`). Of the
+   occurrences the salience map passes (`SalienceMap.events`, a share
+   above zero), the window's width is the extent over place of what
+   passes. Half of the count are parts and half wholes: the parts are
+   the occurrences no larger than the width, taken from the nearest the
+   width down; the wholes are those larger than it, taken from the
+   nearest up. A half with fewer is short and its places are empty. This
+   replaces the order by share alone.
+4. *The opening.* It has no map of this sentence. Its window is the
+   whole `.where`, and its occurrences are chosen by size alone by the
+   rule of item 3 (so the largest first), weighed by whatever priority
+   was there before the sentence (`p_rel`) where there is any. This
+   replaces the random draw above the count.
+5. *What a look returns.* Beside the field over word brackets, which the
+   grammar's choice of a word reads as now, the look's occurrences as
+   readings, each at its own span with its own wires (from the bank's
+   table), their evidence as `read_bank` computes it before it folds
+   them into words.
+6. *Every look is an STM slot.* `STMChunks` holds, for each slot, the
+   occurrences its look returned: their indices into the sentence's bank
+   and their activity, the count wide, preallocated with the rest of
+   STM. A slot is made at every look, the opening's included, whether or
+   not the look's word is interpreted; where the word is interpreted and
+   shifted, it is that word's slot. STM's capacity (eight) and its rule
+   of what leaves hold.
+7. *The single output* reverses the readings of every slot held, side by
+   side on the reading axis, each at its own place; where two paste at
+   one place the stronger stands. This is `Looks.field_at_done`.
+8. *Measured, no gate* (in place of `test_g`): on a scene of 8 by 8 by 8
+   and on text of 64 words, the count of occurrences in the bank; what
+   the opening returns (how many, of what sizes); the answer's charge
+   and the share put back right with 0, 1, 2, 4 and 7 looks, each look's
+   window forced in the test onto a part the looks before did not cover;
+   how many of a look's 256 are filled when it is on one word; and a
+   short training with `attend` and `done` running.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
