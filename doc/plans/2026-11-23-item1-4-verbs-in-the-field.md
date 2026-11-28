@@ -3041,6 +3041,48 @@ word either: 428 of the 1,037 are runs of letters and many lie across a boundary
 parts upward. So splitting by error is half: it needs chunking by recurrence above it to reach
 the word.
 
+**Built on the branch (Claude, 2026-11-28).** Only the atom move is left. On
+`doc/Philosophy.md` at the default rate the whitespace property turns on (76.6% of units of two
+bytes or more are runs of letters); at 4 and 32 the punctuation property too and then a letter
+(97%), because the learner counts recurrence within a window of four rows where the toy
+counted over the whole text. A part is named by its row and a whole row reads to 64 bytes.
+`test/taught_cut.py` teaches the cut once, words first, and of the 19 tests 9 pass; 5 expect
+digits cut apart by the rule that is gone, and 5 fail because the space is read as a word. The
+same cause aborts sentences and the cold-start test: the space's concept stands between every
+pair of words, 66 things are present at a look against `candidateThings` 64, and the space
+enters an equality as a word and is given a second meaning (`PartClosing._admit_member`).
+
+### 9.17.5.13 The delimiter: what the cut turned on is said again, and is no leaf (2026-11-28)
+
+Alec: "we need to add spaces to the syntax as a delimiter, and have that reproduce spaces at
+the output", and, asked which: "Whatever was read".
+
+Text for the implementer, on the branch (Claude).
+
+1. *Which units are delimiters is what the cut learned.* A unit is a delimiter when it stands
+   as a unit of its own because its bytes' column was turned on by the cut (the atom move). No
+   character and no property is named: with nothing learned there is no delimiter, and a row is
+   one unit.
+2. *A delimiter is no leaf.* It is read, it has its percept, its place and its reading (so
+   `test_a_place_concept_asked_lights_its_own_readings_band` holds at a space), and attention
+   may look at it. It is not offered to the grammar as a word: it is not interpreted, enters
+   no equality or definition, raises no concept over words, and is not among the things
+   counted at a look.
+3. *The syntax keeps it.* Between two constituents the syntax holds the delimiter read there,
+   the unit itself, and none where none was read. Going out, what is said after a constituent
+   is the delimiter held after it; the output is scored on those bytes as on any others, so
+   its error teaches them.
+4. *Tests.* The five that fail because the space is read as a word, `test_grammar_separator`
+   and `test_word_admission` are brought to this. The five that expect a number cut into its
+   digits asserted a rule that is removed: each is changed to what is learned or removed with
+   the rule, and listed. The cold-start test and the lesson of sentences
+   (`lesson_words_first.py`) are run again.
+
+Report first how leaves are handed to the grammar (`WordSurfaces.grammar_leaves`,
+`ModelAttention.stage_input`, `FamiliarTier.open_sentence`) and where the output is assembled
+(`OutputOccurrences`), and build on what is there; what `test_grammar_separator` already calls
+a separator ("perceived but not pushed to the grammar") is likely the place.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
