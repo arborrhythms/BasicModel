@@ -3182,6 +3182,36 @@ Text for the implementer (Claude).
    kind after teaching and not before; an untaught model takes none more often than any other
    operator; a saved model with the old flags loads.
 
+**Alec on the five (2026-11-28).** "'implies' is basically 'part', so lets leave it out of the
+grammar for now. The result of 'ask' is a sentence. 'change' is the surface re-write? I think
+it can operate on any word or fragment, not just a clause. part and whole are the basis of
+querying the knowledge structure. Rather than returning a Boolean value, they return the
+difference on the field: so a table leg has a set of parts and wholes that are its pratitya
+samutpada, its extensional definition, and so does the table itself, so the question of
+parthood identifies those parts and wholes of the part which are also in the larger whole: it
+is a set-difference. If we limit that to mereological truth within a space, then we need also
+the operator 'kind' which is a direct query of the abstract fact, if it is known: is there a
+path from a token to a higher-order type along known edges? And that can return the edge set
+that makes the traversal on M1 and M0 entities."
+
+What the code has, for his question (Claude): `change` is not the surface rewrite; that is
+`surface`. `change` is the rule marked `clause="S"`, a subject and a verb phrase, "the verb
+phrase's gain applied to its subject" (`doc/Language.md`); its operands are seats that any word
+or fragment may fill, and its result is the sentence. So the results that are never a leaf
+come to: the sentence (of `change`, and of `ask`), the relation of `part` and `whole` (one
+family in the grammar), and `kind` when it exists.
+
+Changes to item 1 of the text above, and added to the pass:
+
+- The fragment kinds are three, not five: one whose result is the sentence, one whose result
+  is the relation of `part`/`whole`, and one for `kind` once it is an operation.
+- `implies` leaves the grammar: its rules in compose, thought and generate and its start.
+- `part` and `whole` return a field and no truth value. Not specified yet: see the question to
+  Alec on what the field holds.
+- `kind`, a new operation of thought: whether a path of known edges runs from a token to a
+  type of higher order, returning the edges of that path over the things of M0 and M1. Not
+  specified yet.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
