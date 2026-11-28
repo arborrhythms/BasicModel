@@ -2093,6 +2093,55 @@ opening's slot out, and its charge is 0.93.
 Open, for Alec: what is taken as a look's window, and which occurrences
 are candidates for its 256 (below, asked the same day).
 
+### 9.17.5.7 The frame of a look, the two towers' names, and what drives attention (Alec, 2026-11-28)
+
+His words, in the order given.
+
+On the frame: "The window is the salient place: that much seems easy to define. In our case, the
+middle part should continue to be the one best approximating the width, while being fully
+contained. Larger parts would be trimmed above if displayed representationally, but the display is
+encoded, so they can still be displayed by code, as long as their locations (.where ) are
+appended. Since the model is mostly looking for words and our parts generally stop becoming larger
+parts there, the space for larger entities will have to be filled with properties."
+
+"Also, our view may not now have a full tiling above (we can zero-fill), but let's persist in
+keeping the requested content in the middle of the returned frame for consistency."
+
+On the names: "Bottom-up and top-down should apply to the whole conceptual stack, not just
+percepts, so better to say part-rooted particles and whole-rooted properties to convey the
+differences between the two towers."
+
+On the code: "Negative evidence lanes were removed, and in any case, were the negative signal of
+presence for a basic percept, not constitutive of its code (This is hopefully a doc issue, not a
+an architectural issue)."
+
+On both: "if we run all of these percepts through the conceptual orders, and set symbol lanes to
+take the max of all values they take on, do we end up with a heterogenous conceptual read that
+shows both over the perceptual field?" and then: "So a broad attention will display
+heterogeneity, and a tight attention will scope a single concept and eliminate both. This is the
+driving mechanism for attention."
+
+My reading (Claude), each to be corrected by him:
+
+- The frame is `attendedPercepts` wide. The middle is the largest particle that lies wholly inside
+  the window. Below it, the smaller particles inside the window, largest next to the middle. Above
+  it, first the particles that contain the window, smallest first, each given whole by its code
+  with its own `.where`; then the properties of the middle percept, narrowest first; then zeros.
+  A position in the frame means the same in every look.
+- *Particle* and *property* name the two kinds; *part* and *whole* name the relation only;
+  *inside* and *contains* are said of places.
+- A code is 64 coordinates in the tower of particles and 64 in the tower of properties, then
+  `.where` and `.when`. It has no against lane. Measured in the source (2026-11-28): no code holds
+  one; three readings still write against values at percepts (`read_word`, `thing_events`,
+  `read_points`), and several tensors keep an empty second lane. Whether those go is his to say.
+- Each concept's positive symbol takes the greatest of its values for over the percepts, its
+  negative symbol the greatest of its values against. Both lit is "both" across the field. At
+  order zero the field is already computed per occurrence (`order_zero_both`).
+- What a look is for: a wide look reads a concept both for and against; a look narrowed to one
+  place reads it one way. Open, mine: a particle that contains the window stays in the upper half
+  of the frame, so a both across sizes (`archery` over `archer`) is not removed by narrowing the
+  place alone.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
