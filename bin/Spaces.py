@@ -19566,27 +19566,17 @@ def _analysis_property_signature(space, device="cpu"):
     return signature.to(device=target_device), discard
 
 
-def _predicate_unit_spans(slab, begins_on, ends_on, atom_on, discard_on):
-    """The unit tiling from learned predicates over a bool signature slab
-    (fold-ladder plan, contracts 2-3).  ``slab`` ``[B, N, C]`` bool: which
-    columns (atomic wholes and property rows) hold at each position;
-    ``begins_on`` / ``ends_on`` / ``atom_on`` / ``discard_on`` ``[C]`` bool:
-    a column whose beginning bounds a whole (its left boundary), whose
-    ending bounds one (its right boundary), whose runs cohere at the atom
-    rung (every position its own whole), and whose positions are
-    discarded (the pad).  Boundaries are the typed symmetric difference
-    of adjacent positions; consecutive occurrences of a column produce
-    none."""
+def _predicate_unit_spans(slab, atom_on, discard_on):
+    """The unit tiling from the learned atom predicate over a bool signature
+    slab (fold-ladder plan, contracts 2-3).  ``slab`` ``[B, N, C]`` bool:
+    which columns (atomic wholes and property rows) hold at each position;
+    ``atom_on`` / ``discard_on`` ``[C]`` bool: a column whose positions are
+    each a whole of their own, and one whose positions are discarded (the
+    pad).  With no column on, each run between discarded positions is one
+    whole."""
     B, N, C = int(slab.shape[0]), int(slab.shape[1]), int(slab.shape[2])
     first = torch.zeros(B, 1, dtype=torch.bool, device="cpu")
     is_run = ~((slab & discard_on.view(1, 1, C)).any(dim=-1))
-    edge = torch.zeros(B, 1, C, dtype=torch.bool, device=slab.device)
-    prev = torch.cat([edge, slab[:, :-1]], 1)
-    nxt = torch.cat([slab[:, 1:], edge], 1)
-    begins_here = (slab & ~prev & begins_on.view(1, 1, C)).any(dim=-1)   # left boundary at i
-    ends_next = (slab & ~nxt & ends_on.view(1, 1, C)).any(dim=-1)        # right boundary after i
-    begins_next = torch.cat([begins_here[:, 1:], first], 1)
-    ends_prev = torch.cat([first, ends_next[:, :-1]], 1)
     # A position at the atom level is a whole by itself: it starts and ends
     # a run, and bounds its neighbours' runs on either side.
     atom_here = (slab & atom_on.view(1, 1, C)).any(dim=-1)
@@ -19594,8 +19584,8 @@ def _predicate_unit_spans(slab, begins_on, ends_on, atom_on, discard_on):
     atom_next = torch.cat([atom_here[:, 1:], first], 1)
     prev_run = torch.cat([first, is_run[:, :-1]], 1)
     next_run = torch.cat([is_run[:, 1:], first], 1)
-    run_start = is_run & (~prev_run | begins_here | ends_prev | atom_here | atom_prev)
-    run_end = is_run & (~next_run | ends_next | begins_next | atom_here | atom_next)
+    run_start = is_run & (~prev_run | atom_here | atom_prev)
+    run_end = is_run & (~next_run | atom_here | atom_next)
     from Meronomy import span_table
     return span_table(run_start & is_run, run_end & is_run)
 
@@ -19826,20 +19816,12 @@ class WholeSpace(Space):
         return membership
 
     def _predicate_masks(self):
-        C = self._predicate_column_count()
-        bw = getattr(self, "begins_weight", None)
-        zeros = lambda: torch.zeros(C, dtype=torch.bool, device="cpu")
+        """``(atom_on, discard_on)`` over the columns, on the host."""
         with torch.no_grad():
-            begins_on = (torch.sigmoid(bw) > 0.5).to("cpu") if torch.is_tensor(bw) else zeros()
-            ends_on = ((torch.sigmoid(self.ends_weight) > 0.5).to("cpu")
-                       if torch.is_tensor(getattr(self, "ends_weight", None)) else zeros())
-            atom_on = ((torch.sigmoid(self.atom_level) > 0.5).to("cpu")
-                       if torch.is_tensor(getattr(self, "atom_level", None)) else zeros())
-        if int(begins_on.shape[0]) != C:
-            begins_on = zeros(); ends_on = zeros(); atom_on = zeros()
-        discard_on = zeros()
+            atom_on = (torch.sigmoid(self.atom_level) > 0.5).to("cpu")
+        discard_on = torch.zeros_like(atom_on)
         discard_on[0] = True                                # the absence of input
-        masks = (begins_on, ends_on, atom_on, discard_on)
+        masks = (atom_on, discard_on)
         self.__dict__["_predicate_masks_host"] = masks
         return masks
 
@@ -19871,40 +19853,26 @@ class WholeSpace(Space):
             return []
         idx = torch.tensor([list(raw)], dtype=torch.long, device="cpu").clamp(0, 255)
         slab, columns = self._predicate_slab(idx)
-        begins_on, ends_on, atom_on, discard_on = (
-            self._predicate_masks_host_cached())
-        fine = _predicate_unit_spans(slab, *(mask[columns] for mask in
-            (begins_on, ends_on, atom_on, discard_on)))
+        atom_on, discard_on = self._predicate_masks_host_cached()
+        fine = _predicate_unit_spans(slab, atom_on[columns], discard_on[columns])
         return [(int(a), int(z)) for a, z in fine[0].tolist() if z > a]
 
     def _device_unit_tiling(self, idx, *, padded):
-        """Apply the learned begins, ends and atom predicates at every byte."""
+        """Apply the learned atom predicate at every byte."""
         from Meronomy import span_table
         # The properties each byte value holds, ``[values, properties]``; the
-        # padding byte holds none. Read by byte value and by pair of byte
-        # values, never gathered over the bytes of the input: with many
-        # properties a table over every byte, ``[B, bytes, properties]``, is
-        # gigabytes (a 20M model's 65,536 properties over 4,096 bytes).
+        # padding byte holds none. Read by byte value, never gathered over the
+        # bytes of the input: with many properties a table over every byte,
+        # ``[B, bytes, properties]``, is gigabytes.
         table = self.subspace.what.primitive_properties.coefficients().detach().t() > .5
         table = table & (torch.arange(table.shape[0], device=table.device) != 0)[:, None]
-        begins, ends, atoms = (w.detach().sigmoid() > .5 for w in
-                               (self.begins_weight, self.ends_weight, self.atom_level))
+        atoms = self.atom_level.detach().sigmoid() > .5
         atomic = atoms[idx].logical_or((table & atoms[256:]).any(-1)[idx])
         live = idx != 0
         if not idx.shape[1]:
             return span_table(live, live, padded=padded)
-        # A cut between two bytes belongs to the run on both sides.
-        changed = idx[:, :-1] != idx[:, 1:]
-        cut = changed.logical_and(begins[idx[:, 1:]].logical_or(ends[idx[:, :-1]]))
-        # A property that begins units starts one where the right byte holds
-        # it and the left does not; one that ends units ends one where the
-        # left holds it and the right does not. Each is a table over pairs
-        # of byte values, ``[left value, right value]``.
-        held, lacked = table.to(self.begins_weight.dtype), (~table).to(self.begins_weight.dtype)
-        started = ((lacked * begins[256:].to(held)) @ held.t()) > 0
-        ended = ((held * ends[256:].to(held)) @ lacked.t()) > 0
-        cut = cut.logical_or(started.logical_or(ended)[idx[:, :-1], idx[:, 1:]])
-        cut = cut.logical_or(atomic[:, 1:]).logical_or(atomic[:, :-1]).logical_or(live[:, 1:] != live[:, :-1])
+        # A byte at the atom level cuts on both its sides.
+        cut = atomic[:, 1:].logical_or(atomic[:, :-1]).logical_or(live[:, 1:] != live[:, :-1])
         edge = torch.ones_like(live[:, :1])
         return span_table(live & torch.cat((edge, cut), 1), live & torch.cat((cut, edge), 1), padded=padded)
 
@@ -19913,10 +19881,8 @@ class WholeSpace(Space):
         input between absences is one whole."""
         idx_host = idx.detach().to("cpu")
         slab, columns = self._predicate_slab(idx_host)
-        begins_on, ends_on, atom_on, discard_on = (
-            m.to("cpu") for m in self._predicate_masks())
-        spans = _predicate_unit_spans(slab, *(mask[columns] for mask in
-            (begins_on, ends_on, atom_on, discard_on)))
+        atom_on, discard_on = self._predicate_masks()
+        spans = _predicate_unit_spans(slab, atom_on[columns], discard_on[columns])
         return spans.to(idx.device), (slab, columns)
 
     def observe_boundaries(self, IS_concepts):
@@ -19931,26 +19897,24 @@ class WholeSpace(Space):
         self._observe_candidate_tilings(idx, slab, current)
 
     def _observe_candidate_tilings(self, byte_idx, slab, current):
-        """Accrue, per candidate boundary type present in the batch, the
-        surfaces of the wholes its tiling yields (host-side counters).  A
-        candidate is a column c with one of three moves: ``begins``,
-        ``ends`` or ``atom`` turned on beside the current masks; the current
-        tiling is the baseline (key ``("current",)``)."""
+        """Accrue, per candidate column present in the batch, the surfaces
+        of the wholes its tiling yields (host-side counters).  A candidate
+        is a column whose bytes stand as wholes of their own beside the
+        current mask (key ``("atom", c)``); the current tiling is the
+        baseline (key ``("current",)``)."""
         if getattr(self, "_online_learning_frozen", False):
             return
         tab = self.__dict__.setdefault("_boundary_evidence", {})
         vals = byte_idx.tolist()
         slab, columns = slab
-        begins_on, ends_on, atom_on, discard_on = (
-            mask[columns] for mask in self._predicate_masks())
+        atom_on, discard_on = (mask[columns] for mask in self._predicate_masks())
         candidates = [(("current",), current)]
         for local, column in enumerate(columns.tolist()):
-            if bool(discard_on[local]):
+            if bool(discard_on[local]) or bool(atom_on[local]):
                 continue
-            for move in ("begins", "ends", "atom"):
-                b_, e_, a_ = begins_on.clone(), ends_on.clone(), atom_on.clone()
-                {"begins": b_, "ends": e_, "atom": a_}[move][local] = True
-                candidates.append(((move, column), _predicate_unit_spans(slab, b_, e_, a_, discard_on)))
+            a_ = atom_on.clone()
+            a_[local] = True
+            candidates.append((("atom", column), _predicate_unit_spans(slab, a_, discard_on)))
         for key, spans in candidates:
             rec = tab.setdefault(key, {"surfaces": {}, "units": 0, "presentations": 0})
             for b in range(int(spans.shape[0])):
@@ -19970,7 +19934,7 @@ class WholeSpace(Space):
         nothing (its tiling equals the current one) earns nothing.  Runs at
         the boundary, outside autograd."""
         tab = self.__dict__.get("_boundary_evidence")
-        if not tab or not torch.is_tensor(getattr(self, "begins_weight", None)):
+        if not tab:
             return
         rate = float(getattr(self, "boundary_learning_rate", 0.0) or 0.0)
         if rate <= 0.0:
@@ -19991,7 +19955,7 @@ class WholeSpace(Space):
         baseline = score(base) if base else None
         if baseline is None:
             return
-        weights = {"begins": self.begins_weight, "ends": self.ends_weight, "atom": self.atom_level}
+        w = self.atom_level
         scored = []
         for key, rec in tab.items():
             if key == ("current",):
@@ -20003,21 +19967,13 @@ class WholeSpace(Space):
                 scored.append((sc, key))
         if not scored:
             return
+        # Every candidate at the best score moves toward on; a tie is not broken.
         best = max(sc for sc, _ in scored)
-        tied = [key for sc, key in scored if sc >= best - 1e-9]
-        if any(int(c) >= self._ATOMIC_COLUMNS for _mv, c in tied):
-            tied = [key for key in tied if int(key[1]) >= self._ATOMIC_COLUMNS]
         with torch.no_grad():
-            for sc, (move, c) in scored:
-                w = weights[move]
-                if not (0 <= int(c) < int(w.shape[0])):
-                    continue
-                if (move, c) in tied and sc > baseline:
+            for sc, (_move, c) in scored:
+                if (sc == best and sc > baseline) or sc < baseline:
                     w[int(c)] += rate * (sc - baseline)
-                elif sc < baseline:
-                    w[int(c)] += rate * (sc - baseline)
-            for w in weights.values():
-                w.clamp_(-8.0, 8.0)
+            w.clamp_(-8.0, 8.0)
 
 
     def _prepare_property_pulls(self, weights):
@@ -20113,28 +20069,13 @@ class WholeSpace(Space):
         target = pulls.split_bytes(row, n, direction).to(device=W.device, dtype=torch.float32)
         cb.primitive_properties.teach(new_row, ids, target)
         self.__dict__["_predicate_byte_lut"] = None
-        self._grow_boundary_weights()
         self._prime_predicate_masks()
         pulls.reset_row(row)
         return new_row
 
     def _prime_predicate_masks(self):
         """Refresh the host masks after the predicate weights changed."""
-        if torch.is_tensor(getattr(self, "begins_weight", None)):
-            self._predicate_masks()
-
-    def _grow_boundary_weights(self):
-        """Keep the three weight vectors sized to the column count (rows may
-        be admitted by a split); new columns start off."""
-        C = self._predicate_column_count()
-        for name in ("begins_weight", "ends_weight", "atom_level"):
-            w = getattr(self, name, None)
-            if torch.is_tensor(w) and int(w.shape[0]) < C:
-                grown = torch.full((C,), -4.0, device=w.device, dtype=w.dtype)
-                grown[: int(w.shape[0])] = w.detach()
-                new_p = nn.Parameter(grown)
-                setattr(self, name, new_p)
-                self.params = [q for q in self.params if q is not w] + [new_p]
+        self._predicate_masks()
 
     def Reset(self, batch=None, hard=True):
         """Sentence / document boundary: commit the boundary learner's score
@@ -20154,21 +20095,17 @@ class WholeSpace(Space):
         super().Reset(batch=batch, hard=hard)
 
     def _build_boundary_predicates(self):
-        """The learned boundary weights over the atomic wholes and the
-        property rows (contract 3): ``begins_weight``, ``ends_weight`` and
-        ``atom_level``, logits thresholded at 0.5 in the cut. Every weight
-        starts off, so at first a row of input is one unit; the recurrence score
-        of ``_update_boundary_predicates`` turns them on."""
-        self.begins_weight = None; self.ends_weight = None; self.atom_level = None
+        """The learned boundary weight over the atomic wholes and every
+        property row the inventory can hold (contract 3): ``atom_level``,
+        logits thresholded at 0.5 in the cut, sized once for the inventory's
+        capacity. Every weight starts off, so at first a row of input is one
+        unit; the recurrence score of ``_update_boundary_predicates`` turns
+        them on."""
         self._predicate_rows = {
             row: {kind} for row, (_name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS)
             if row < int(self.nVectors)}
-        C = self._predicate_column_count()
-        begins = torch.full((C,), -4.0); ends = torch.full((C,), -4.0); atom = torch.full((C,), -4.0)
-        self.begins_weight = nn.Parameter(begins)
-        self.ends_weight = nn.Parameter(ends)
-        self.atom_level = nn.Parameter(atom)
-        self.params += [self.begins_weight, self.ends_weight, self.atom_level]
+        self.atom_level = nn.Parameter(torch.full((self._predicate_column_count(),), -4.0))
+        self.params += [self.atom_level]
         self._prime_predicate_masks()
         self.__dict__["_predicate_byte_lut"] = None
 

@@ -70,7 +70,8 @@ def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(t
     from test_item18_expect import lesson, read
     from nomination_fixtures import readings_before_nomination
     from PrependedSymbols import word_view
-    model = lesson(tmp_path, monkeypatch)
+    from taught_cut import taught
+    model = taught(lambda: lesson(tmp_path, monkeypatch))
     for text in ('alpha gamma', 'beta delta'):
         readings_before_nomination(model, lambda: read(model, text))
         read(model, text)
@@ -212,10 +213,14 @@ def test_56c_the_map_reads_no_parameter_of_its_own():
 
 # --- The look, the request and the reading (rules 34 to 40) ---------------
 
-def nominated_lesson(tmp_path, monkeypatch, texts=('alpha gamma', 'beta delta')):
+def nominated_lesson(tmp_path, monkeypatch, texts=('alpha gamma', 'beta delta'), *, cut=None):
+    """``cut``: a cut taught by the lesson of words first (``taught_cut``)."""
     from test_item18_expect import lesson, read
     from nomination_fixtures import readings_before_nomination
+    from taught_cut import install
     model = lesson(tmp_path, monkeypatch)
+    if cut is not None:
+        install(model, cut)
     for text in texts:
         readings_before_nomination(model, lambda: read(model, text))
         read(model, text)
@@ -287,7 +292,8 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
     against."""
     import SentenceLooks
     from test_item18_expect import read
-    model = nominated_lesson(tmp_path, monkeypatch)
+    from taught_cut import taught_cut
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     try:
         banks = held_banks(monkeypatch)
         read(model, 'alpha gamma')
@@ -323,7 +329,8 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     twice, none left; the order is the draw's."""
     from SentenceLooks import Looks
     from test_item18_expect import read
-    model = nominated_lesson(tmp_path, monkeypatch)
+    from taught_cut import taught_cut
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     run, seen = Looks.run, []
     def observed(self, arrive, **kwargs):
         result = run(self, arrive, **kwargs)
@@ -498,10 +505,13 @@ def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence():
     from Interpret import SilenceLayer
     from util import init_config
     from data import TheData
+    from taught_cut import taught_cut, install
+    cut = taught_cut()
     config = Path(__file__).resolve().parents[1] / 'data' / 'MM_ltm_consolidation_fixture.xml'
     init_config(path=str(config), defaults_path=str(config.parent / 'model.xml'))
     Language.TheGrammar._configured = False
     model, _ = Models.BasicModel.from_config(str(config))
+    install(model, cut)
     TheData.load('xor')
     model.eval()
     try:
@@ -565,7 +575,8 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     import Spaces
     from test_item18_expect import read
     from reading_fixtures import SourceOrder
-    model = nominated_lesson(tmp_path, monkeypatch)
+    from taught_cut import taught_cut
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     try:
         # 33 (a).
         registry = model.where_registry
@@ -717,7 +728,8 @@ def test_31a_the_transposes_give_the_frameworks_backward_in_the_model(tmp_path, 
     import ConceptSpread
     import SentenceLooks
     from test_item18_expect import read
-    model = nominated_lesson(tmp_path, monkeypatch)
+    from taught_cut import taught_cut
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     try:
         banks = held_banks(monkeypatch)
         read(model, 'alpha gamma')

@@ -14080,9 +14080,7 @@ class BasicModel(BaseModel):
         if (getattr(ws, "analysis_mode", "byte") == "meronomy"
                 and hasattr(ws, "unit_spans_of_bytes")):
             fn = ws.unit_spans_of_bytes
-            if (torch.is_tensor(getattr(ws, "begins_weight", None))
-                    and hasattr(ws, "_predicate_masks")):
-                ws._predicate_masks()     # prime the host masks (main thread)
+            ws._predicate_masks()     # prime the host masks (main thread)
         isp._unit_span_fn = fn
 
     def _lex_embed_stem(self, x, *, target_only=False):

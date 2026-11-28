@@ -27,8 +27,11 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
     from Models import BaseModel
     from data import Data
     from pretrain_reading import train_reader
+    from taught_cut import taught_cut, install
+    cut = taught_cut()
     data = Data()
     model, _ = BaseModel.from_config(str(ROOT / 'data/XOR_grammar.xml'), data=data)
+    install(model, cut)
     optimizer = model.getOptimizer()
     run_batch, step = model.runBatch, optimizer.step
     batches_seen, steps_seen = [], []
@@ -68,7 +71,9 @@ def test_reading_lesson_updates_only_during_ordinary_unlabeled_batches(monkeypat
 
 def test_checkpoint_certifies_sampled_and_evaluation_reading(tmp_path, eager_reading):
     from Assessment import checkpoint_qualification
-    report = run(ROOT / 'data/XOR_grammar.xml', LESSON, tmp_path / 'run')
+    from taught_cut import every_model_taught
+    with every_model_taught():
+        report = run(ROOT / 'data/XOR_grammar.xml', LESSON, tmp_path / 'run')
     assert report['passed'], report['test']
     for row in report['test'].values():
         assert row['total'] == 122 and row['correct'] / row['total'] >= .99

@@ -175,7 +175,8 @@ def test_a_place_is_nominated_by_the_cone_and_brings_a_concept(tmp_path, monkeyp
     where the occurrences there share a part and a row's code is the what
     they share, that concept's Sigma reads that row too. No content row and
     no concept has an entry on a where wire."""
-    model = model_for(tmp_path, monkeypatch)
+    from taught_cut import taught
+    model = taught(lambda: model_for(tmp_path, monkeypatch))
     try:
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)

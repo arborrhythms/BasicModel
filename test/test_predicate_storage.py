@@ -12,14 +12,11 @@ def fixture(tmp_path, mode):
         primitives.members.zero_()
         primitives.members[1, [49, 50]] = 1.
         primitives.members[5, [50, 51]] = 1.
-        owner.begins_weight.fill_(-8.)
-        owner.ends_weight.fill_(-8.)
         owner.atom_level.fill_(-8.)
         if mode == 'normal':
-            owner.begins_weight[257] = 8.
-            owner.ends_weight[261] = 8.
+            owner.atom_level[257] = 8.
         elif mode == 'absent':
-            owner.begins_weight[260] = 8.
+            owner.atom_level[260] = 8.
     idx = torch.tensor([[49, 49, 50, 51, 0], [50, 32, 49, 51, 0]])
     dense = torch.zeros(*idx.shape, owner._predicate_column_count(), dtype=torch.bool)
     dense.scatter_(2, idx[..., None], True)
@@ -50,12 +47,11 @@ def test_compact_predicates_preserve_boundary_learning_evidence(tmp_path, mode):
     owner, idx, dense, masks, current = fixture(tmp_path, mode)
     candidates = [(('current',), current)]
     for c in dense.any((0, 1)).nonzero().flatten().tolist():
-        if bool(masks[3][c]):
+        if bool(masks[1][c]) or bool(masks[0][c]):
             continue
-        for i, move in enumerate(('begins', 'ends', 'atom')):
-            changed = [v.clone() for v in masks]
-            changed[i][c] = True
-            candidates.append(((move, c), _predicate_unit_spans(dense, *changed)))
+        changed = masks[0].clone()
+        changed[c] = True
+        candidates.append((('atom', c), _predicate_unit_spans(dense, changed, masks[1])))
     expected = {}
     vals = idx.tolist()
     for key, spans in candidates:
