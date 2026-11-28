@@ -2443,6 +2443,34 @@ Text for the implementer, the pass that follows (Claude):
    `TestXorExactCliReconstruction::test_output_mse_is_crisp` (the command line's Adam stops at
    0.17 where LBFGS learns it). A cause that is a design choice is reported, not decided.
 
+**Static review of 6fa75a37e6 (an Opus reader, 2026-11-28; no test run).** Clean: the full
+Sigma's shapes and indices, the 2^24 limit, the removal of the against value at the three
+readings, the modality mask on where and when entries, the slots and the field at `done`. To
+repair, in the pass after the one above unless marked:
+
+1. The spread by containment of §9.17.5.10 Part 2 is not in `Salience.salience`. Open: where
+   one occurrence's containing another is read from.
+2. `order_zero_both`, `ConceptSpread.structure` and `FieldReverse`'s `sigma.reverse` read only
+   the sparse entries under the setting (given to the running pass).
+3. `Salience._down` multiplies the other members' raw values; `_through_symbols` raises each to
+   its weight, so an entry of weight zero must give a factor of one going down too.
+4. `Salience.both_of` reads a concept's row of the field; a symbol's both is to be read from the
+   symbol's two lanes after the symbols' Pi.
+5. `SentenceLooks` `present_band` calls `int(model.present())` at every look: a host read.
+6. Under the setting `bring_concept` still writes a sparse entry at one beside the full entry,
+   so that entry is held twice and learns at twice the rate; and a promoted conjunction reads
+   one with the setting off and zero with it on.
+7. `SentenceLooks.request_occurrences` and `LookForecast` call the map without the field, so
+   the forecast is graded against a different map from the look's.
+8. `test_item17_table.py:194` asserts the two-lane shape of `codes` (given to the running pass).
+9. `Places.what_rows` returns `None` silently where no row holds a place's what, and matches
+   codes by exact equality.
+10. `BasicPercepts` still adds the whole-input bracket as an occurrence above
+    `attended_capacity()`; `_refresh_basic_selectors` still writes entries by rule under the
+    setting; `kept_percept` and `FeatureTable` do not read `what_entries`, and `what_entries` is
+    not in the answer's parameter group; `PositiveEvidence.py:218` counts a lane now always
+    zero; `test_v5` returns early under the setting.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
