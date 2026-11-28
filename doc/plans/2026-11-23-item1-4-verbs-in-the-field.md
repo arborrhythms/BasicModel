@@ -3014,6 +3014,33 @@ is more humanistic." So the counting of every run inside a unit (`FormLinks`) st
 Parts identified by need, where reconstruction errs and attention goes, is an exploration, by
 a toy first, and changes no source until he says so.
 
+**Splitting a percept by its error (Alec, 2026-11-28).** "so if we turn on the percept
+gradient, what algorithm might split that percept based on its error? Because this also solves
+the initial single-percept presentation: that single percept would get broken down into two
+parts, and so on, until there was no error. Which would not necessarily drive all the way to
+individual characters."
+
+Proposed (Claude), an exploration; no source changes. The known forms of this are the splitting
+of a codeword whose error is high (Linde, Buzo and Gray 1980, already used here for
+properties), the insertion of a unit where accumulated error is greatest (Fritzke's growing
+networks, 1994-95), and the recursive splitting of a word in two where that lowers its cost,
+stopping where it does not (Creutz and Lagus 2002). Here: a row is read by the percepts
+already known inside it; the bytes they do not account for are the error; an unbroken stretch
+of error is a candidate part, a percept once read three times; a stretch that does not recur
+whole gives up what it shares with the stretches lately in error. Two signals, not one: a
+steady gradient moves a percept's weights, while a gradient that disagrees from one reading
+to the next says one percept is serving two things and is to be split. A split needs a cost
+for a new row, or every new row is simply remembered whole and nothing errs.
+
+**The toy** (`doc/Philosophy.md` in rows of 48 bytes, nothing known at the start, four passes).
+Bytes in error: 29.7%, 5.2%, 4.1%, 3.5%. Percepts made: 1,037, against 38,659 runs of two
+bytes or more inside every word. With single words first: 3.3% and 1,086. It does not go to
+single characters (a row of 48 bytes is read in about 17 pieces), but it does not rest at the
+word either: 428 of the 1,037 are runs of letters and many lie across a boundary (`ing `,
+`. The`). A short part, once known, is taken before a longer one can form, and nothing joins
+parts upward. So splitting by error is half: it needs chunking by recurrence above it to reach
+the word.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
