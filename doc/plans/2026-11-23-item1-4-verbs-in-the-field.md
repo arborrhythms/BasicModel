@@ -2861,6 +2861,25 @@ was to prevent mereological parts from combining the two inputs, which is the ch
 trying to prevent." So the promoted row stands where it is, and the XOR tests are honest with
 `intensityPartSigma` at 1.
 
+**Built on a branch, and not working yet (`item1-4-learned-cut`, fc2a403ebd; main is
+unchanged).** The rules are removed as listed and every unit is a reading. Measured:
+
+- *The learner does not find the space on prose.* One pass over `doc/Philosophy.md` in rows of
+  256 bytes turns on only `*` (6.9% of units are runs of letters); at other rates a backtick,
+  a digit, `M`, `;`, or the letter `i`; with rows of 64 bytes, newline. The toy found space,
+  newline, punctuation, no letter, 94.2%. The difference is the score: the learner's cost of
+  density counts units a row, so a long row punishes every fine cut; the toy's score was the
+  share of text covered by units of two bytes or more read three times or more, with no cost
+  of density.
+- *On the cold-start test's own small corpus* the space is learned (at a rate of 0.5 or 1, at
+  the first update), and the run then stops because LTM0's 1,024 rows fill.
+- *A model that has not learned the cut reads bytes.* Every bucket and capacity sized for
+  words overflows (`SentenceTooLong` at the 8-unit bucket): all 7 of
+  `test_item14_unmuxed_read`, 3 of `test_item14_single_output`, 3 of `test_item17_places`, 8
+  of `test_item17_looks`, 3 of `test_reading_pretraining`, 6 of `test_meronomy_ladder`.
+
+Open, for Alec: the score; and what a model reads before it has learned the cut.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
