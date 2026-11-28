@@ -3603,7 +3603,7 @@ class MTM1(LTM1):
     def read_symbols(self, owner):
         """``kinds``: the concept on each row able to be a kind (order one
         or more), else -1; ``orders``: each occupied row's order, else -1;
-        ``members``: each symbol's member concepts."""
+        ``members``: each symbol's member concepts (symbol r is row r)."""
         alloc = owner._concept_allocator
         store, table = alloc.layer(0), alloc.symbol_table()
         stamp = (table.revision, len(store._tensor_row_keys))
@@ -3617,7 +3617,8 @@ class MTM1(LTM1):
             if alloc.order_of(concept) >= 1:
                 kinds[row] = concept
         members = torch.full(self.members.shape, -1, dtype=torch.long)
-        for symbol in range(len(table)):
+        # Each concept row's symbol: its principal, then what it covers.
+        for symbol in table.made():
             held = table.members(symbol)
             if len(held) > members.shape[1]:
                 raise ValueError('a symbol holds more members than its Pi row allows')

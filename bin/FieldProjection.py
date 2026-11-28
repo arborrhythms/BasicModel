@@ -115,8 +115,14 @@ def rung_entries(store, addresses, like):
     return columns.split((len(pages), len(entries), len(symbolic)))
 
 
-def seated_rung(field, addresses, weights, topology, inventory_size, start, end, entry_plan=None, delayed=None):
+def seated_rung(field, addresses, weights, topology, inventory_size, start, end, entry_plan=None, delayed=None,
+                powers=None):
     """Read a Sigma rung for all pages from their own seats in the same inventory.
+
+    ``powers`` (``[T, K]``, the store's :meth:`symbol_powers`) is each
+    symbol's member's weight in the symbols' Pi: a symbol's lanes are the
+    product of its members' lanes, each raised to its weight. ``None`` is
+    every weight at one, the plain product.
 
     ``delayed`` (the unit delay, item 1.4) is ``(rows, positions, lanes)``:
     the entries on concepts one step back, each of the row ``rows`` ``[D]``
@@ -136,8 +142,13 @@ def seated_rung(field, addresses, weights, topology, inventory_size, start, end,
         1, torch.where((ids >= 0) & (ids < inventory_size), ids, inventory_size), seats, 'amax')
     destinations = inverse.index_select(1, targets)
     if torch.compiler.is_compiling():
-        if width <= 0 or targets.shape[0] == 0:
+        if width <= 0:
             return field.new_zeros(max(width, 0), batch, places, 2)
+        if targets.shape[0] == 0:
+            # Only symbols one step back, where any, are read.
+            total = _delayed_terms(field.new_zeros(width * batch, places), delayed, field, inverse, weights,
+                                   start, width)
+            return signed_lanes(total.tanh()).reshape(width, batch, places, 2)
         E = targets.shape[0]
         seat = destinations
         in_rung = (seat >= start) & (seat < end)
@@ -149,11 +160,16 @@ def seated_rung(field, addresses, weights, topology, inventory_size, start, end,
             source = members.index_select(0, parents)
             page_idx = torch.arange(batch, device=field.device)[:, None, None]
             located = inverse[:, source.clamp_min(0)]
-            sym_active = (complete.index_select(0, parents)[None]
-                          & ((source[None] < 0) | (located >= 0)).all(-1))
             operands = field[located.clamp_min(0), page_idx]
-            operands = torch.where(source[None, :, :, None, None] >= 0, operands, 1.)
-            sym_lanes = operands.prod(2) * sym_active[..., None, None]
+            if powers is None:
+                sym_active = (complete.index_select(0, parents)[None]
+                              & ((source[None] < 0) | (located >= 0)).all(-1))
+                operands = torch.where(source[None, :, :, None, None] >= 0, operands, 1.)
+                sym_lanes = operands.prod(2)
+            else:
+                sym_active = complete.index_select(0, parents)[None] & (located[..., 0] >= 0)
+                sym_lanes = _weighted_product(operands, source[None], located, powers.index_select(0, parents)[None], 2)
+            sym_lanes = sym_lanes * sym_active[..., None, None]
             lanes = torch.where(is_sym[None, :, None, None], sym_lanes, bias_lanes)
             valid = in_rung & (~is_sym[None] | sym_active)
         else:
@@ -176,8 +192,14 @@ def seated_rung(field, addresses, weights, topology, inventory_size, start, end,
         symbolic = (columns.index_select(0, entries) < len(members)).nonzero().flatten()
     else:
         pages, entries, symbolic = entry_plan
-    if not len(entries) or width <= 0:
+    if width <= 0:
         return field.new_zeros(max(width, 0), batch, places, 2)
+    if not len(entries):
+        if delayed is None or not len(delayed[0]):
+            return field.new_zeros(width, batch, places, 2)
+        # A rung whose rows read only symbols one step back reads them alone.
+        total = _delayed_terms(field.new_zeros(width * batch, places), delayed, field, inverse, weights, start, width)
+        return signed_lanes(total.tanh()).reshape(width, batch, places, 2)
     slots = columns.index_select(0, entries)
     # A page with only standing biases has no gradient into its input field.
     # Preserve that distinction, including when the optimizer has momentum.
@@ -189,10 +211,15 @@ def seated_rung(field, addresses, weights, topology, inventory_size, start, end,
         source = members.index_select(0, parents)
         page = pages.index_select(0, symbolic)[:, None]
         located = inverse[page, source.clamp_min(0)]
-        active = complete.index_select(0, parents) & ((source < 0) | (located >= 0)).all(1)
         operands = field[located.clamp_min(0), page]
-        operands = torch.where((source >= 0)[..., None, None], operands, 1.)
-        lanes = lanes.index_copy(0, symbolic, operands.prod(1) * active[:, None, None])
+        if powers is None:
+            active = complete.index_select(0, parents) & ((source < 0) | (located >= 0)).all(1)
+            operands = torch.where((source >= 0)[..., None, None], operands, 1.)
+            product = operands.prod(1)
+        else:
+            active = complete.index_select(0, parents) & (located[:, 0] >= 0)
+            product = _weighted_product(operands, source, located, powers.index_select(0, parents), 1)
+        lanes = lanes.index_copy(0, symbolic, product * active[:, None, None])
         valid = valid.index_copy(0, symbolic, active)
     seat = destinations[pages, entries]
     valid = valid & (seat >= start) & (seat < end)
@@ -202,6 +229,16 @@ def seated_rung(field, addresses, weights, topology, inventory_size, start, end,
     total = field.new_zeros(width * batch, places).index_add(0, target, terms)
     total = _delayed_terms(total, delayed, field, inverse, weights, start, width)
     return signed_lanes(total.tanh()).reshape(width, batch, places, 2)
+
+
+def _weighted_product(operands, source, located, powers, axis):
+    """The product over ``axis`` of the members' lanes ``operands``, each
+    raised to its weight ``powers``: a member that is not seated reads
+    nothing (at weight zero it contributes nothing), and a padding place
+    (``source`` below zero) reads one."""
+    operands = torch.where((located >= 0)[..., None, None], operands, 0.)
+    operands = torch.where((source >= 0)[..., None, None], operands, 1.)
+    return operands.pow(powers.to(operands)[..., None, None]).prod(axis)
 
 
 def _delayed_terms(total, delayed, field, inverse, weights, start, width):
@@ -251,6 +288,10 @@ def _close(owner, rows, evidence, percepts=None):
     # The entries on concepts one step back (item 1.4): ``(source, index)``.
     delayed = {row: [] for row in positions}
     behind = store.delayed_of_column if store.__dict__.get('_delayed_columns') else None
+    # Each member's weight in its symbol's Pi, where any symbol covers
+    # another concept; otherwise every weight is one.
+    table = store.symbol_table
+    pi_weights = table.weights() if table.covered else None
     entries = [(row, column, index) for (row, column), index in store._index.items() if row in positions]
     if values is not None and entries:
         indices = torch.tensor([entry[2] for entry in entries], device=values.device)
@@ -281,10 +322,17 @@ def _close(owner, rows, evidence, percepts=None):
                     if sources is None:
                         item = torch.zeros_like(value)
                         item[..., 0] = 1.
-                    else:
+                    elif pi_weights is None:
                         # A symbol is the product of the concepts it holds.
                         held = [done.get(source, torch.zeros_like(value)) for source in sources]
                         item = torch.stack(held).prod(0) if held else torch.zeros_like(value)
+                    else:
+                        # Each raised to its weight in the symbol's Pi.
+                        held = [done.get(source, torch.zeros_like(value)) for source in sources]
+                        at_pi = torch.tensor(table.entries_on(sources[0], sources), device=pi_weights.device)
+                        power = pi_weights[at_pi.clamp_min(0)].to(value)
+                        item = (torch.stack(held).pow(power.reshape(-1, *([1] * value.ndim))).prod(0)
+                                if held else torch.zeros_like(value))
                     operands.append(item)
                 if delayed[row]:
                     # A concept one step back: its kept lanes in each stream.

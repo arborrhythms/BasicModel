@@ -334,29 +334,30 @@ def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
 
 def test_the_symbols_pi_is_a_sparse_ldu_with_a_way_back():
     """Step 2 of the eighth pass: the symbols' Pi on the sparse LDU, in the
-    log domain under PiLayer2's law. On drawn symbols (each brings its
-    first concept, and reads others besides) the way up is the product of
-    the members' memberships on each lane, as SparsePiLayer3 reads it; a
-    member absent reads the symbol at nothing; and the way back returns
-    each concept a symbol brought, exactly."""
+    log domain under PiLayer2's law. On drawn symbols (each a row's, its
+    concept the principal, covering others besides at one) the way up is
+    the product of the members' memberships on each lane, as SparsePiLayer3
+    reads it; a member absent reads the symbol at nothing; and the way back
+    returns each principal, exactly."""
     from OrderZero import SparsePiLayer3
     from Symbols import SymbolTable
     g = _start()
     C, N = 12, 10
-    table, old = SymbolTable(N), SparsePiLayer3(N, 8 * N)
+    table, old = SymbolTable(C), SparsePiLayer3(N, 8 * N)
+    for concept in range(C):
+        table.principal(concept, concept)
     for symbol in range(N):
         others = torch.randperm(C, generator=g)[:int(torch.randint(0, 3, (1,), generator=g))].tolist()
         concepts = tuple(dict.fromkeys([symbol] + [c for c in others if c < symbol]))
-        table._append(concepts)
-        table.handles.append(('drawn', symbol))
-        table.brought.append(symbol)
+        for other in concepts[1:]:
+            table.cover(symbol, other, 1.)
         old.append(tuple(('concept', c) for c in concepts))
     assert table.pi.lower_entries == 0
     lanes = .2 + .8 * torch.rand(C, 3, 2, generator=g, dtype=torch.float64)
     table.pi.double()
     up = table.read(lanes, range(C))
     want = old(lanes, list(range(N)), [('concept', c) for c in range(C)])
-    torch.testing.assert_close(up, want, atol=1e-12, rtol=0)
+    torch.testing.assert_close(up[:N], want, atol=1e-12, rtol=0)
     # A member absent: every symbol that reads it reads nothing.
     gone = table.read(lanes[1:], range(1, C))
     readers = set(table.reading(0))

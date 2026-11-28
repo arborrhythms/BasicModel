@@ -179,7 +179,7 @@ def case_edges(store, device):
     if cached is None or cached[0] is not indices or cached[1] != stamp:
         edges, complete = [], []
         for edge, (parent, column) in enumerate(zip(store._rows, store._cols, strict=True)):
-            _, children, whole = store._thing_spec(column)
+            _, children, whole, _ = store._thing_spec(column)
             complete.append(whole)
             edges.extend((edge, parent, child) for child in children)
         table = indices.new_tensor(edges).reshape(-1, 3).T.contiguous()

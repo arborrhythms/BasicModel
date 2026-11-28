@@ -14619,11 +14619,12 @@ class ConceptualSpace(Space):
             fams[o] = got
         return got
 
-    def add_concept_edge(self, row, col, weight=0.0, *, negated=False, make=True):
-        """A kind's entry on the symbol that holds concept ``col`` (a row;
+    def add_concept_edge(self, row, col, weight=0.0, *, negated=False):
+        """A kind's entry on the symbol of concept ``col`` (a row;
         ``nVectors`` is the standing EVERYTHING), reading its not-value where
-        ``negated`` (a Not entry): :meth:`things_reading` finds it, and makes it where the
-        kind needs one and ``make``. Returns the position of the entry.
+        ``negated`` (a Not entry): :meth:`things_reading` gives it (a concept
+        of the kind's order or above is read one step back). Returns the
+        position of the entry.
         """
         r = int(row)
         if self._order0_inventory_row(r):
@@ -14634,7 +14635,11 @@ class ConceptualSpace(Space):
         if int(col) == r:
             raise ValueError('self-edge: a concept cannot be its own part')
         things = ((None,) if int(col) == int(self.nVectors)
-                  else self.things_reading(r, int(col), make=make))
+                  else self.things_reading(r, int(col)))
+        if not things:
+            raise ValueError(
+                f'a kind of order {self._row_order(r)} collects symbols of lower epistemic levels only: '
+                f'row {int(col)} is of order {self._row_order(int(col))}')
         out = None
         for thing in things:
             out = self.add_thing_edge(r, thing, weight, negated=negated)
@@ -14644,12 +14649,13 @@ class ConceptualSpace(Space):
         """The entry of the kind on store row ``row`` on ``thing`` (a symbol
         ``('sym', s)``, or ``None``, the bias), at weight ``weight``, reading
         the thing's not-value where ``negated`` (a Not entry). A
-        kind (the Sigma of order ``k``) reads symbols of every epistemic
-        level below its own: a symbol over concepts of order below ``k``. An
-        entry on a symbol at or above it, one that holds a concept of order
-        ``k`` or more, is refused, as is a symbol whose constituents are of
-        more than one order (each order's concepts live in a space of their
-        own)."""
+        kind (the Sigma of order ``k``) reads, at the present step, the
+        symbols of every epistemic level below its own: a symbol over
+        concepts of order below ``k``. An entry on a symbol at or above it, one that holds a concept
+        of order ``k`` or more, is refused, as is a symbol whose Pi reads
+        concepts of more than one order (each order's concepts live in a
+        space of their own). A symbol one step back (``('delayed', r)``) is
+        read at any order above zero: containment within an order."""
         r = int(row)
         if thing is not None:
             self._check_thing_order(r, thing)
@@ -14673,11 +14679,11 @@ class ConceptualSpace(Space):
         if order < 1:
             raise ValueError('a kind of order zero is read in the order-zero Sigma')
         if thing[0] == 'delayed':
-            # A concept one step back is read at the orders above its own.
-            source = self._row_order(int(thing[1]))
-            if source is None or source >= order:
-                raise ValueError(f'a kind of order {order} reads concepts one step back of lower orders only: '
-                                 f'row {thing[1]} is of order {source}')
+            # A symbol one step back is read by a kind of any order above
+            # zero: containment within an order is read one step back, and
+            # an entry on it gives no order.
+            if self._row_order(int(thing[1])) is None:
+                raise ValueError(f'row {thing[1]} holds no concept to read one step back')
             return
         store = _concept_alloc_of(self).layer(0)
         orders = set()
@@ -14694,36 +14700,26 @@ class ConceptualSpace(Space):
             raise ValueError(f'a symbol\'s constituents are concepts of one order: symbol '
                              f'{thing[1]} holds concepts of orders {sorted(orders, key=str)}')
 
-    def things_reading(self, reader, source, *, make=True):
-        """The symbols by which the kind on row ``reader`` reads the concept
-        on row ``source``: one, found first ("check for an existing fit
-        first": of the symbols whose rows read the concept, the one with
-        the fewest constituents); where none does and ``make``, the kind's
-        need makes one, by :meth:`nominate_symbol`, named by the making
-        ``('kind', reader's concept, source's concept)``. A word is read so
-        too: a symbol over its order-zero concept. Without ``make`` a
-        concept with no symbol gives nothing.
+    def things_reading(self, reader, source):
+        """The thing by which the kind on row ``reader`` reads the concept on
+        row ``source``: the source's own symbol (symbol ``source``) where
+        the source is of a lower order than the reader; where it is of the
+        reader's order or above, that symbol one step back
+        (``('delayed', source)``), with the unit delay. Nothing where the
+        store has no column one step back for it.
         """
         reader, source = int(reader), int(source)
         alloc = _concept_alloc_of(self)
         concept = self.concept_id_at_row(source)
         if concept is None:
             raise ValueError(f'store row {source} holds no concept: no thing reads it')
-        table = alloc.symbol_table()
-        symbol = table.fit(int(concept))
-        if symbol is None:
-            if not make:
-                return ()
-            order, member_order = self._row_order(reader), self._row_order(source)
-            if member_order >= order:
-                # Refused before anything is made for it.
-                raise ValueError(
-                    f'a kind of order {order} collects symbols of lower epistemic levels only: '
-                    f'concept {concept} is of order {member_order}')
-            reader_id = self.concept_id_at_row(reader)
-            symbol = self.nominate_symbol(('kind', None if reader_id is None else int(reader_id),
-                                           int(concept)), int(concept))
-        return (('sym', int(symbol)),)
+        store = alloc.layer(0)
+        if self._row_order(source) < self._row_order(reader):
+            symbol = store.symbol_table.of(int(concept))
+            return () if symbol is None else (('sym', int(symbol)),)
+        if store.__dict__.get('_delayed_columns') and source != reader:
+            return (('delayed', source),)
+        return ()
 
     @property
     def basic_percepts(self):
@@ -14993,8 +14989,9 @@ class ConceptualSpace(Space):
         """The entry of the kind on store row ``row`` on the concept of row
         ``source`` one step back, at ``weight`` (zero until it is learned),
         reading its not-value where ``negated``: below zero it reads "not
-        before". The source is of an order below the kind's, as a symbol's
-        concepts are. Returns the entry's position."""
+        before". The source may be of any order, the kind's own included:
+        an entry one step back gives no order. Returns the entry's
+        position."""
         if not self.percept_delay:
             raise ValueError('concepts one step back are read only with architecture.perceptDelay')
         return self.add_thing_edge(int(row), ('delayed', int(source)), weight, negated=negated)
@@ -15168,15 +15165,14 @@ class ConceptualSpace(Space):
 
     def concept_fit(self, members, order):
         """The fit of a concept: a concept of ``order`` already made (by the
-        Sigma or by MTM) whose entries read the same symbols that a kind of
-        ``members`` would read, each member's symbol found by its fit
-        (:meth:`SymbolTable.fit`), and nothing else. ``None`` where a member
-        has no symbol (then no concept reads it) or none reads the same."""
+        Sigma or by MTM) whose entries read the symbols of ``members``, each
+        member's own, and nothing else. ``None`` where a member has no row
+        or none reads the same."""
         alloc = _concept_alloc_of(self)
         table, store = alloc.symbol_table(), alloc.layer(0)
         columns = set()
         for member in members:
-            symbol = table.fit(int(member))
+            symbol = table.of(int(member))
             if symbol is None:
                 return None
             columns.add(store.column_of_thing(('sym', int(symbol))))
@@ -15193,41 +15189,37 @@ class ConceptualSpace(Space):
 
     def same_thing(self, left, right):
         """MTM's making from a statement that two are the same ("Felix is
-        my cat"): one symbol holding both concepts, the one that already
-        holds them (its fit) or one made over the two. A symbol's
-        constituents are concepts of one order: two of different orders
-        make none (``None``). Its row is the plain product over both, so it
-        reads nothing where only one is evidenced; each concept keeps its
-        own vector, and any symbol that held one alone stays as it was."""
+        my cat"): each concept contains the other, two entries read one step
+        back, the row of ``left`` on the symbol of ``right`` one step back
+        and the row of ``right`` on that of ``left``, each at one. Returns
+        the two entries' positions, or ``None`` where the two are one, are
+        of different orders, are of order zero (whose rows do not read the
+        store), lack a row, or the store has no columns one step back. Each
+        concept keeps its own vector and its order: an entry one step back
+        gives none."""
         left, right = int(left), int(right)
         if left == right:
             return None
         alloc = _concept_alloc_of(self)
-        if alloc.order_of(left) != alloc.order_of(right) or alloc.order_of(left) < 0:
+        if alloc.order_of(left) != alloc.order_of(right) or alloc.order_of(left) < 1:
             return None
-        pair = tuple(sorted((left, right)))
-        return alloc.symbol_table().make(('same',) + pair, *pair, owner=self)
+        rows = self._concept_row_of(left), self._concept_row_of(right)
+        if None in rows or not alloc.layer(0).__dict__.get('_delayed_columns'):
+            return None
+        return tuple(self.add_thing_edge(reader, ('delayed', source), 1.)
+                     for reader, source in (rows, rows[::-1]))
 
     def kind_entry(self, kind, member):
         """MTM's making from a statement of kind ("Felix is a cat"): the
-        kind's entry on the member's symbol, the symbol found by its fit or
-        made then (:meth:`things_reading`). Idempotent. Returns the store
-        row of the kind, or ``None`` where the member is not of a lower
-        epistemic level than the kind."""
+        kind's entry on the member's own symbol (:meth:`things_reading`).
+        Idempotent. Returns the store row of the kind, or ``None`` where the
+        member is not of a lower epistemic level than the kind."""
         kind_row, row = self._concept_row_of(int(kind)), self._concept_row_of(int(member))
         if kind_row is None or row is None or self._row_order(row) >= self._row_order(kind_row):
             return None
         if not self.reads_concept(kind_row, row):
             self.add_concept_edge(kind_row, row, 1.)
         return kind_row
-
-    def nominate_symbol(self, handle, concept):
-        """The one maker of a symbol above order zero: MTM's nomination of
-        ``handle``, or a kind's need of a member that no symbol holds
-        (:meth:`things_reading`). The symbol brings ``concept``: one row of
-        the symbols' Pi over the concept's two lanes. Returns the symbol's
-        index; a handle nominated before keeps its symbol."""
-        return _concept_alloc_of(self).symbol_table().make(handle, int(concept))
 
     def concept_percepts(self, row):
         """The basic percepts an order-zero concept was started from."""
@@ -15744,7 +15736,7 @@ class ConceptualSpace(Space):
         if ly is None or self.concept_id_at_row(int(source)) is None:
             return ()
         found = (ly._index.get((int(row), ly.column_of_thing(thing)))
-                 for thing in self.things_reading(int(row), int(source), make=False))
+                 for thing in self.things_reading(int(row), int(source)))
         return tuple(position for position in found if position is not None)
 
     def reads_concept(self, row, source):
@@ -15833,9 +15825,8 @@ class ConceptualSpace(Space):
                 for source in active:
                     if ((order == 1 and self._order0_inventory_row(source))
                             or (order > 1 and self._row_order(source) == order - 1)):
-                        # The context offers the things that exist: a
-                        # concept with none is not offered a symbol here.
-                        for thing in self.things_reading(row, source, make=False):
+                        # The context offers the source's own symbol.
+                        for thing in self.things_reading(row, source):
                             col = matrix.column_of_thing(thing)
                             if (row, col) not in matrix._index:
                                 matrix.add_edge(row, col, weight=0.)
@@ -15854,12 +15845,15 @@ class ConceptualSpace(Space):
         owned = {id(p) for leaf in leaves for g in leaf.param_groups for p in g['params']}
         for matrix in _concept_alloc_of(self).layer(0).definition_matrices():
             matrix._optimizer = optimizer
-            if matrix.values is not None and id(matrix.values) not in owned:
-                # getOptimizer places CS feature parameters in its first
-                # dense group. Late admission must keep that same layout,
-                # including its learning rate and existing Adam moments.
-                leaves[0].param_groups[0]['params'].append(matrix.values)
-                owned.add(id(matrix.values))
+            # The symbols' Pi, a module of the store, learns its weights too.
+            pi = matrix._modules.get('symbol_pi')
+            for value in (matrix.values, None if pi is None else pi.value):
+                if value is not None and id(value) not in owned:
+                    # getOptimizer places CS feature parameters in its first
+                    # dense group. Late admission must keep that same layout,
+                    # including its learning rate and existing Adam moments.
+                    leaves[0].param_groups[0]['params'].append(value)
+                    owned.add(id(value))
         object.__setattr__(self, "_csw_registered_count", self._sparse_family_nnz())
 
     @staticmethod
@@ -15974,7 +15968,8 @@ class ConceptualSpace(Space):
                 if len(rows):
                     delayed = (rows, positions, self.delayed_concepts(sources, field.shape[1], field.device))
             return seated_rung(field, addresses.to(field.device), store.values,
-                               topology, store.nOutput, start, end, plan, delayed=delayed)
+                               topology, store.nOutput, start, end, plan, delayed=delayed,
+                               powers=store.symbol_powers(topology))
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
                 inventory_rows=addresses[:, b]) for b in range(field.shape[1])], 1)
@@ -16378,8 +16373,7 @@ class ConceptualSpace(Space):
             for member, weight in witness[0].items():
                 if member == row:
                     raise ValueError('a class cannot cover itself')
-                # The class reads its member's things; the recognition of
-                # the class makes a symbol where the member has none.
+                # The class reads its member's own symbol.
                 for thing in self.things_reading(row, int(member)):
                     previous = matrix._index.get((row, matrix.column_of_thing(thing)))
                     if previous is None:

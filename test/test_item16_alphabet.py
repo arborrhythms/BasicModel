@@ -250,14 +250,14 @@ def test_a5_xor():
 # -- A6: a Sigma over the rows beneath it ------------------------------------------
 
 def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
-    """No concept is promoted alone to a symbol: after a word and a pixel
-    have each recurred, neither concept has a symbol made for it alone. A
-    concept of order one given an entry on a word's concept, on an
-    intensity's concept (each through a thing of that one concept, read as
-    the product of what it holds, through the Not) and on a basic percept's
-    row (from the Not of order zero) reads each: the value where the entry is
-    positive, the not-value where it is negative. The entry on the basic
-    percept's row makes no symbol's row."""
+    """Every concept row has its symbol: after a word and a pixel have each
+    recurred, each concept has its own row's symbol, of that one concept,
+    and no other. A concept of order one given an entry on a word's
+    concept, on an intensity's concept (each through its own symbol, read
+    as the product of what it holds, through the Not) and on a basic
+    percept's row (from the Not of order zero) reads each: the value where
+    the entry is positive, the not-value where it is negative. The entry on
+    the basic percept's row makes no symbol."""
     from FieldProjection import close
     from Layers import NotLayer3
     from reading_fixtures import use_eager_reading
@@ -274,17 +274,13 @@ def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
         table = owner._concept_allocator.symbol_table()
         word, value = word_of(model, WORD), value_of(model, PIXEL[3])
         percept, = [p for p in owner.concept_percepts(owner._concept_row_of(value)) if basic.is_value(p)]
-        handles = {name: [table.handles[s] for s in symbols_of(model, cid)] for name, cid in
-                   (('word', word), ('value', value))}
-        assert not any(h[0] == 'alone' for found in handles.values() for h in found)
-        assert not handles['value']
-        # A thing of one concept for each: the word's kind's symbol where one
-        # holds it alone, else one written here (none is made by a rule).
+        handles = {name: symbols_of(model, cid) for name, cid in (('word', word), ('value', value))}
+        # The symbol of each is its own row's, of that one concept.
         things = {}
         for name, cid in (('word', word), ('value', value)):
-            alone = [s for s in symbols_of(model, cid) if table.members(s) == [cid]]
-            things[name] = alone[0] if alone else owner.nominate_symbol(('certificate', cid), cid)
-        symbols = len(table)
+            assert handles[name] == [owner._concept_row_of(cid)] and table.members(handles[name][0]) == [cid]
+            things[name] = handles[name][0]
+        symbols = table.made()
         order_one = owner.new_concept(order=1)
         row = owner._csw_concept_row(1, order_one)
         rows = [owner._concept_row_of(word), owner._concept_row_of(value), row]
@@ -313,12 +309,13 @@ def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
                     read[(target, sign, side)] = tuple(round(float(x), 4) for x in out)
         print(dict(word=word, value=value, percept=percept, handles=handles, things=things,
                    order_one=(order_one, row), read={f'{t} entry {s:+.0f} at {d}': x for (t, s, d), x in read.items()},
-                   symbols_with_the_things=symbols, symbols_after_the_entries=len(table), percept_entries=dict(store.percept_entries)))
+                   symbols_with_the_things=len(symbols), symbols_after_the_entries=len(table.made()),
+                   percept_entries=dict(store.percept_entries)))
         for (target, sign, side), (f, a) in read.items():
             # The value where the entry is positive, the not-value where negative.
             expected_for = (sign > 0) == (side == 'for')
             assert (f > 0 and a == 0) if expected_for else (a > 0 and f == 0), (target, sign, side, f, a)
-        assert len(table) == symbols
+        assert table.made() == symbols + [row] or table.made() == sorted(symbols + [row])
     finally:
         model.End()
 

@@ -11,8 +11,7 @@ def test_provisional_sigma_serves_later_reads_without_registering_a_parameter():
     from test_item17_symbols import _small_space
     owner, store, ids, rows = _small_space()
     root, first, second, kind, _ = ids
-    owner.nominate_symbol(('source', first), first)
-    owner.nominate_symbol(('source', second), second)
+    # Each concept is read through its own row's symbol.
     owner.kind_entry(kind, first)
     weight = store.values
     optimizer = torch.optim.Adam([weight], lr=.01)
@@ -117,8 +116,7 @@ def test_mixed_streams_read_their_own_promotions_and_compact_live_rows():
     from FieldProjection import close
     owner, store, ids, rows = _small_space()
     _, first, second, kind, _ = ids
-    owner.nominate_symbol(('source', first), first)
-    owner.nominate_symbol(('source', second), second)
+    # Each concept is read through its own row's symbol.
     owner.kind_entry(kind, first)
     trial = growth.GrowthTrial(owner)
     trial.streams[1] = private = growth.GrowthTrial(owner)

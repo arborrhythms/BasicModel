@@ -75,7 +75,7 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         from CandidateGrowth import matrices, pair_rows
         table = owner._concept_allocator.symbol_table()
         print(dict(candidates={name: held.counts() for name, held in matrices(owner).items()},
-                   pair_rows=list(pair_rows(owner)), symbols=list(zip(table.handles, map(table.members, range(len(table)))))))
+                   pair_rows=list(pair_rows(owner)), symbols=[(s, table.members(s)) for s in table.made()]))
         for text, hidden_row in zip(examples, hidden_rows):
             looks.clear(); extents.clear()
             read(model, text)

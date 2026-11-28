@@ -17,8 +17,8 @@ def coded(owner, order, code):
 
 def test_the_cone_holds_what_is_used_alike_and_keeps_out_what_is_not():
     """Two concepts used alike (a name and a description of one thing) share
-    coordinates; the symbol that holds them is the cone over what they
-    share. A member's variation takes a coordinate's weight to nothing; a
+    coordinates; the symbol of the name, whose Pi covers the description,
+    is the cone over what they share. A member's variation takes a coordinate's weight to nothing; a
     third concept used alike falls in the cone; one used otherwise does not;
     one that holds the cone and what a nearest neighbour adds is against."""
     from test_orders_learned import equality_fixture
@@ -29,8 +29,9 @@ def test_the_cone_holds_what_is_used_alike_and_keeps_out_what_is_not():
     third = coded(owner, 0, [1, 1, 1, 1, 0, 0, 0, 0, 0, 0])
     otherwise = coded(owner, 0, [0, 0, 0, 1, 0, 0, 1, 1, 0, 0])
     holder = coded(owner, 0, [1, 1, 1, 1, 0, 0, 0, 0, 1, 1])
-    symbol = owner.same_thing(name, description)
     table = alloc.symbol_table()
+    symbol = table.of(name)
+    table.cover(symbol, description, 0.)
     weights, against = table.cone(owner, symbol)
     print(dict(weights=weights[:10].tolist(), against=against[:10].tolist()))
     # The coordinates the two vary on have no weight.
@@ -42,9 +43,11 @@ def test_the_cone_holds_what_is_used_alike_and_keeps_out_what_is_not():
     # What the nearest neighbours add is the against side.
     assert float(against[8]) > 0 and float(against[9]) > 0
     assert not table.holds(owner, symbol, holder)
-    # The fit reads the cone: the third concept finds the symbol of the two.
-    assert table.fit(third, owner=owner) == symbol
-    assert table.fit(otherwise, owner=owner) is None
+    # Of the symbols whose Pi covers a concept, the cone of the two holds
+    # the third and none holds the one used otherwise.
+    covering = [s for s in table.made() if len(table.members(s)) > 1]
+    assert [s for s in covering if table.holds(owner, s, third)] == [symbol]
+    assert not [s for s in covering if table.holds(owner, s, otherwise)]
     # A concept of another order is never tested against the cone.
     higher = coded(owner, 1, [1, 1, 1, 1, 0, 0, 0, 0, 0, 0])
     assert not table.holds(owner, symbol, higher)
@@ -228,11 +231,11 @@ def test_60_4_on_the_lesson_beside_what_mtm_makes(tmp_path, monkeypatch):
             read(model, text)
         owner = model._concept_owner()
         table = owner._concept_allocator.symbol_table()
-        before = {tuple(sorted(table.members(s))) for s in range(len(table))}
+        before = {tuple(sorted(table.members(s))) for s in table.made()}
         optimizer = model.getOptimizer(lr=.01)
         for presentation in range(40):
             read(model, examples[presentation % 2], training=True, optimizer=optimizer)
-        after = {tuple(sorted(table.members(s))) for s in range(len(table))}
+        after = {tuple(sorted(table.members(s))) for s in table.made()}
         pairs = {tuple(sorted(pair)) for pair in pair_rows(owner)}
         print(dict(candidates={name: held.counts() for name, held in matrices(owner).items()},
                    mtm_symbols=sorted(after), made_by_mtm_in_lesson=sorted(after - before),

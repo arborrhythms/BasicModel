@@ -140,12 +140,16 @@ class GrowthTrial:
     def promote(self, kind, member):
         owner = self.owner
         row, source = owner._concept_row_of(kind), owner._concept_row_of(member)
-        if row is None or source is None or owner._row_order(source) >= owner._row_order(row):
+        if row is None or source is None or row == source or owner._row_order(row) < 1:
+            return None
+        # A member of a lower order is read by its own symbol; one of the
+        # kind's order or above, by its symbol one step back.
+        things = owner.things_reading(row, source)
+        if not things:
             return None
         if owner.reads_concept(row, source) or (getattr(owner, '_frozen_concepts', None) and row in owner._frozen_rows()):
             return row
-        # The candidate came from an existing symbol over this member.
-        for thing in owner.things_reading(row, source, make=False):
+        for thing in things:
             owner._check_thing_order(row, thing)
             self.edges[row, self.store.column_of_thing(thing)] = None
         return row

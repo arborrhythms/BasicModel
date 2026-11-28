@@ -92,14 +92,18 @@ def test_interpreted_object_keeps_the_native_features_in_one_row():
 
 
 
-def test_symbolic_order_does_not_admit_a_same_order_edge():
+def test_symbolic_order_reads_a_same_order_edge_one_step_back():
+    """A concept of the reader's own order is read one step back (plan
+    9.17.7, 4): the entry is on its symbol one step back, and nothing of it
+    is read now."""
     cs = _cs_active(order=1)
     from order_fixtures import force_order
     for cid in (100, 101): force_order(cs, cid, 1)
     target = cs._csw_concept_row(1, 100)
     source = cs._csw_concept_row(1, 101)
-    with pytest.raises(ValueError, match='lower epistemic levels only'):
-        cs.add_concept_edge(target, source, 1.)
+    store = cs._concept_allocator.layer(0)
+    cs.add_concept_edge(target, source, 1.)
+    assert (target, store.delayed_column(source)) in store._index
     assert cs.concept_weights(target) == []
 
 

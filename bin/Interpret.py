@@ -697,8 +697,8 @@ class InterpretLayer(GrammarLayer):
 
     def member_of_objects(self, obj):
         """An object that interpret finds or makes for a word is a member of
-        the declared kind "objects", through the symbol that holds it (found
-        first, made where none does: :meth:`ConceptualSpace.things_reading`).
+        the declared kind "objects", through its own symbol
+        (:meth:`ConceptualSpace.things_reading`).
         The kind stands one order above the objects of words; an object at
         or above its order is not one of its members."""
         from Spaces import _concept_alloc_of

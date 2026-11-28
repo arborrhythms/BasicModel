@@ -452,78 +452,90 @@ def test_the_order_zero_word_read_passes_its_gradient_to_the_wholes_content():
     assert parts.grad is not None and bool(parts.grad.abs().gt(0).any())
 
 
-# Certificate 4, on the making of symbols: a symbol is made at MTM's
-# nomination above order zero and brings one concept; a concept's
-# allocation makes none. Its two lanes are a row of the symbols' Pi.
+# Certificate 4, on the making of symbols: every concept row has its
+# symbol, symbol r for row r, made when the row is made, its principal the
+# row's concept at one. Its two lanes are a row of the symbols' Pi.
 
-def test_4_a_concepts_allocation_makes_no_symbol():
+def test_4_every_concept_row_has_its_symbol_from_its_making():
     from test_cs_sparse_weights import _cs
     cs = _cs(nS=16, order=2)
     table = cs._concept_allocator.symbol_table()
-    assert len(table) == 0
-    made = [cs.new_concept(), cs.new_concept(order=1), cs.new_concept(order=2)]
-    assert len(set(made)) == 3 and len(table) == 0
+    assert table.made() == []
+    unseated = cs.new_concept()
+    # A concept with no row has no symbol; one is made with each row.
+    assert cs._concept_row_of(unseated) is None and table.of(unseated) is None and table.made() == []
+    made = [cs.new_concept(order=1), cs.new_concept(order=2), cs.new_concept(order=0)]
+    rows = [cs._concept_row_of(cid) for cid in made]
+    assert len(set(made)) == 3 and None not in rows
+    # Each row's symbol is made with the row: symbol r, its principal the
+    # row's concept, and nothing else.
+    assert table.made() == sorted(rows)
+    for cid, row in zip(made, rows):
+        assert table.brought[row] == cid and table.of(cid) == row and table.members(row) == [cid]
+    assert not table.covered
 
 
-def test_4_a_nomination_above_order_zero_makes_one_symbol_that_brings_its_concept(lesson_at_start):
+def test_4_every_row_of_the_lesson_has_its_symbol_and_there_are_no_others(lesson_at_start):
     owner, _ = lesson_at_start
     alloc = owner._concept_allocator
-    table = alloc.symbol_table()
-    print(f'\nsymbols made by nomination in the lesson: {len(table)}; '
-          f'handles and the concepts they brought: {list(zip(table.handles, table.brought))}')
-    assert len(table) > 0
-    for symbol, (handle, concept) in enumerate(zip(table.handles, table.brought)):
-        assert table.of(handle) == symbol
-        # MTM's nominations bring a concept above order zero; a symbol made
-        # for a kind may hold a member of any lower order.
-        assert handle[0] == 'kind' or alloc.order_of(concept) >= 1
-        # It starts with one member, the concept it brought.
-        assert table.members(symbol) == [concept]
-        entry = owner.mtm.entries.get(handle)
-        assert entry is None or entry.symbol == concept
+    table, store = alloc.symbol_table(), alloc.layer(0)
+    rows = {row: key[1] for key, row in store._tensor_rows.items() if key[0] == 'concept'}
+    print(f'\nconcept rows in the lesson: {len(rows)}; symbols made: {len(table.made())}')
+    assert rows and table.made() == sorted(rows)
+    for row, concept in rows.items():
+        assert table.brought[row] == concept and table.members(row) == [concept]
+    # No symbol's Pi covers another concept yet: every weight is one.
+    assert not table.covered
     # The Pi gives each symbol its concept's two lanes: one member at one.
-    lanes = torch.rand(len(table), 3, 2)
-    torch.testing.assert_close(table.read(lanes, table.brought), lanes, rtol=0, atol=1e-6)
+    symbols = table.made()
+    lanes = torch.rand(len(symbols), 3, 2)
+    torch.testing.assert_close(table.read(lanes, [table.brought[s] for s in symbols]), lanes, rtol=0, atol=1e-6)
 
 
-def test_6_a_symbol_has_its_own_index_and_no_vector_and_nothing_is_one_to_one():
+def test_6_a_symbol_has_no_vector_and_nothing_is_one_to_one():
     """No tensor of the symbol table holds a concept: its Pi's rows are
-    symbols, addressed by the table's own index, and their members are
-    keys of concepts; a symbol holds two lanes and no code. A symbol may
-    read several concepts and a concept may be read by several symbols."""
+    symbols, one for each concept row, and their inputs are the concepts'
+    own symbols; a symbol holds two lanes and no code. A symbol may cover
+    several concepts and a concept may be covered by several symbols."""
     from Symbols import SymbolTable
     table = SymbolTable(8)
-    first = table.make(('name', 40), 40)
-    # A making finds the symbol that already holds its concepts first; a
-    # second symbol over 40 is one that holds another concept too.
-    assert table.make(('candidate', 2), 40) == first
-    second = table.make(('candidate', 3), 40, 41)
-    assert (first, second) == (0, 1) and table.make(('name', 40), 41) == first
-    assert table.reading(40) == [0, 1] and table.brought == [40, 40]
+    for row, concept in ((0, 40), (1, 41), (2, 42)):
+        table.principal(row, concept)
+    assert table.principal(0, 40) == 0
+    with pytest.raises(ValueError, match='one symbol'):
+        table.principal(3, 40)
+    table.cover(0, 41, .5)
+    table.cover(2, 41, 1.)
+    table.cover(2, 40, 0.)
+    assert table.reading(41) == [0, 1, 2] and table.members(2) == [42, 41, 40]
+    # Read by the weights: (.8)^.5 on symbol 0, .5 * .8 * (.5)^0 on symbol 2.
+    lanes = torch.tensor([[[.5, .25]], [[.8, .1]], [[.5, .5]]])
+    read = table.read(lanes, [40, 41, 42])
+    print(dict(read=read[:, 0].tolist()))
+    torch.testing.assert_close(read[0, 0], torch.tensor([.5 * .8 ** .5, .25 * .1 ** .5]), rtol=0, atol=1e-6)
+    torch.testing.assert_close(read[2, 0], torch.tensor([.4, .05]), rtol=0, atol=1e-6)
+    # The record holds the entries of coverage and their weights; the
+    # principals are made again from the rows.
     restored = SymbolTable(8)
-    state = table.state()
-    state['symbols'].append((('candidate', 4), 41, (41, 40)))
-    restored.restore(state)
-    assert restored.members(2) == [41, 40] and restored.reading(40) == [0, 1, 2]
-    lanes = torch.tensor([[[.5, 0.]], [[.8, .1]]])
-    read = restored.read(lanes, [40, 41])
-    torch.testing.assert_close(read[1, 0], torch.tensor([.4, 0.]), rtol=0, atol=1e-6)
-    torch.testing.assert_close(read[2, 0], torch.tensor([.4, 0.]), rtol=0, atol=1e-6)
-    # Nothing addresses "the" symbol of a concept: the fit is the symbol
-    # with the fewest constituents among those that hold it.
-    assert restored.fit(41) == 1 and restored.fit(40) == 0 and restored.fit(39) is None
-    # The Pi's storage is by symbol, and its members name concepts. Ported
-    # (eighth pass): the compressed rows of SparsePiLayer3 (``crow`` of 8 + 1,
-    # member keys ``('concept', cid)``) are the outputs and inputs of the LDU.
-    assert restored.pi.nOutput == 8
-    assert restored.concepts == [40, 41]
-    # The way back (rule 78): each concept from the symbol it brought.
-    back = restored.back(restored.read(lanes, [40, 41]), [40, 41])
+    restored.restore(table.state(), {0: 40, 1: 41, 2: 42})
+    assert restored.made() == [0, 1, 2] and restored.members(2) == [42, 41, 40]
+    torch.testing.assert_close(restored.read(lanes, [40, 41, 42]), read, rtol=0, atol=1e-6)
+    assert restored.pi.nOutput == 8 and restored.pi.nInput == 8
+    # The way back (rule 78): each concept from its own symbol.
+    back = restored.back(F_pad(read, 8), [40, 41, 42])
     print(dict(back=back.tolist()))
 
 
-# Rule 71: no symbol is made for a concept. A symbol is a row whose
-# constituents occur together, made when MTM nominates it.
+def F_pad(lanes, room):
+    full = lanes.new_ones(room, *lanes.shape[1:])
+    full[:len(lanes)] = lanes
+    return full
+
+
+# Rule 71, reversed (item 1.4, plan 9.17.7): a symbol for every concept and
+# no other symbol. The symbol of row r is made with the row; a kind reads
+# its member's own symbol, MTM makes none, and a stated identity is two
+# entries one step back.
 
 def _calls_in_bin(name):
     """Every call of ``name`` (as a function or a method) in bin/, as
@@ -544,78 +556,49 @@ def _calls_in_bin(name):
     return sorted(set(found))
 
 
-def test_71_no_symbol_is_made_for_a_concept_and_every_symbol_is_mtms(lesson_at_start):
+def test_71_a_symbol_for_every_concept_and_no_other(lesson_at_start):
     import ast
     defined = set()
-    handles = []
     for path in sorted(Path('bin').glob('*.py')):
-        tree = ast.parse(path.read_text(), filename=str(path))
-        for node in ast.walk(tree):
+        for node in ast.walk(ast.parse(path.read_text(), filename=str(path))):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 defined.add(node.name)
-            # A handle written as a tuple whose first item names a making
-            # for a concept, passed to a maker of symbols.
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr in ('nominate_symbol', 'make') and node.args
-                    and isinstance(node.args[0], ast.Tuple) and node.args[0].elts
-                    and isinstance(node.args[0].elts[0], ast.Constant)
-                    and node.args[0].elts[0].value in ('declared', 'percept', 'object', 'part-kind')):
-                handles.append((path.name, node.lineno))
-    # No function gives "the" symbol of a concept or makes one for it.
-    assert not defined & {'symbol_for', 'symbols_from_records'}
-    assert not handles
-    # The one maker is called by MTM's two nominations and by a kind's need
-    # of a member that no symbol holds, and by nothing else.
-    assert _calls_in_bin('nominate_symbol') == [
-        ('FamiliarTier.py', 'promote_candidates'), ('FamiliarTier.py', 'promote_identity'),
-        ('Spaces.py', 'things_reading')]
-    # After the lesson's sixteen sentences, every symbol in the table was
-    # nominated by MTM (its handle is an entry of MTM whose symbol is the
-    # concept the nomination brought), or made for a kind, named by the
-    # making ('kind', the kind, the member) and read by that kind.
+    # No maker of a symbol on demand is left.
+    assert not defined & {'nominate_symbol', 'symbol_for', 'symbols_from_records', '_symbols_nominated_by_mtm'}
+    # A symbol is made with its row, when the store assigns it, and when the
+    # table is made again from the rows.
+    assert _calls_in_bin('principal') == [('Layers.py', 'assign_row'), ('Symbols.py', 'restore')]
+    # After the lesson's sixteen sentences, the symbols are the rows'.
     owner, _ = lesson_at_start
     table = owner._concept_allocator.symbol_table()
     store = owner._concept_allocator.layer(0)
-    print(f'\nsymbols after the lesson: {len(table)}, handles {list(table.handles)}')
-    assert len(table) > 0
-    for symbol, (handle, concept) in enumerate(zip(table.handles, table.brought)):
-        entry = owner.mtm.entries.get(handle)
-        if handle[0] == 'same':
-            # MTM's making from a statement that two are the same.
-            assert sorted(table.members(symbol)) == sorted(handle[1:]) and concept == handle[1]
-        elif handle[0] == 'kind':
-            assert handle[2] == concept and table.members(symbol) == [concept]
-            assert (owner._concept_row_of(handle[1]), store.column_of_thing(('sym', symbol))) in store._index
-        else:
-            assert entry is not None and entry.symbol == concept, handle
+    print(f'\nsymbols after the lesson: {len(table.made())}')
+    assert table.made() == sorted(row for key, row in store._tensor_rows.items() if key[0] == 'concept')
+    # Every entry on a symbol is on a row's own symbol.
+    for row, column in store._index:
+        thing = store.thing_of_column(column)
+        if thing is not None and thing[0] == 'sym':
+            assert table.brought[thing[1]] == owner.concept_id_at_row(thing[1])
 
 
-def test_71_a_checkpoint_drops_the_symbols_made_for_a_concept():
-    """A checkpoint saved while symbols were made for concepts holds them
-    under the handles of those makings; reading it drops them, by handle,
-    with a warning, and keeps MTM's nominations."""
-    from Models import _symbols_nominated_by_mtm
+def test_71_a_checkpoint_keeps_the_coverage_and_makes_the_principals_from_the_rows():
+    """A checkpoint's record of the table is its entries of coverage, each
+    at its weight; the principals are the store's rows, made again from
+    them. A record of the symbols made on demand is refused."""
     from Symbols import SymbolTable
     saved = SymbolTable(8)
-    saved.make(('declared', 'formal-argument', 'agent'), 3)
-    saved.make(('name', 40), 40)
-    saved.make(('percept', 7), 5)
-    saved.make(('object', 9), 9)
-    saved.make(('part-kind', (1, 4), 2), 12)
-    saved.make(('candidate', 3), 41)
-    with pytest.warns(UserWarning, match='4 symbols made for a concept'):
-        state = _symbols_nominated_by_mtm(saved.state())
+    for row, concept in ((3, 40), (5, 41), (6, 42)):
+        saved.principal(row, concept)
+    saved.cover(3, 41, .25)
+    saved.cover(5, 42, 0.)
+    state = saved.state()
+    assert state == dict(version=2, coverage=[(3, 41, .25), (5, 42, 0.)])
     table = SymbolTable(8)
-    table.restore(state)
-    assert table.handles == [('name', 40), ('candidate', 3)]
-    assert table.brought == [40, 41] and table.of(('candidate', 3)) == 1
-    assert table.members(1) == [41]
-    # A checkpoint of MTM's nominations alone is read as it is.
-    import warnings
-    with warnings.catch_warnings():
-        warnings.simplefilter('error')
-        assert _symbols_nominated_by_mtm(table.state()) == table.state()
-
+    table.restore(state, {3: 40, 5: 41, 6: 42})
+    assert table.made() == [3, 5, 6] and table.members(3) == [40, 41] and table.members(5) == [41, 42]
+    torch.testing.assert_close(table.weights()[:table.pi.nnz], saved.weights()[:saved.pi.nnz])
+    with pytest.raises(ValueError, match='unsupported symbol table checkpoint'):
+        table.restore(dict(version=1, symbols=[(('name', 40), 40, (40,))]), {3: 40})
 
 
 # Rule 71: what a kind reads is a row of a Pi, a thing: above order zero, a
@@ -630,13 +613,13 @@ def _store_things(owner):
 
 
 def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step_back(lesson_at_start):
-    """(a) The store's columns are the symbol table's rows (its capacity),
-    then the bias, then, with the unit delay (``architecture.perceptDelay``),
-    one column for each concept row: that concept one step back. No other
-    column is addressed by a concept's row, and no reader in bin/ decodes a
-    column as a concept's row by arithmetic over the store's row count.
-    After the lesson every entry of the store reads a symbol of the table,
-    the bias, or a concept one step back; none a basic percept."""
+    """(a) The store's columns are a symbol for each concept row (symbol r
+    for row r), then the bias, then, with the unit delay
+    (``architecture.perceptDelay``), each symbol one step back, one for
+    each row. No reader in bin/ decodes a column as a concept's row by
+    arithmetic over the store's row count. Every row has its symbol from
+    its making. After the lesson every entry of the store reads a symbol of
+    a row, the bias, or a symbol one step back; none a basic percept."""
     import re
     pattern = re.compile(r'nOutput\s*\+\s*1|\(\s*n\s*\+\s*1\s*\)|_bias\s*\+\s*1')
     readers = ('Layers.py', 'Spaces.py', 'FieldProjection.py', 'CaseSelection.py', 'DefinitionFold.py')
@@ -654,6 +637,10 @@ def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step
     columns = [store.thing_of_column(column) for column in range(store.nInput)]
     assert columns == ([('sym', s) for s in range(table.capacity)] + [None]
                        + [('delayed', r) for r in range(rows)])
+    assert table.capacity == store.nOutput
+    concept_rows = {row: key[1] for key, row in store._tensor_rows.items() if key[0] == 'concept'}
+    assert table.made() == sorted(concept_rows)
+    assert all(table.brought[row] == concept for row, concept in concept_rows.items())
     assert store.bias_column() == table.capacity
     assert all(store.column_of_thing(thing) == column for column, thing in enumerate(columns))
     entries = _store_things(owner)
@@ -661,18 +648,18 @@ def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step
     on_delayed = [thing for _, thing, _ in entries if thing is not None and thing[0] == 'delayed']
     on_bias = [thing for _, thing, _ in entries if thing is None]
     assert len(on_symbols) + len(on_delayed) + len(on_bias) == len(entries)
-    assert all(thing[1] < len(table) for thing in on_symbols)
+    assert all(table.brought[thing[1]] >= 0 for thing in on_symbols)
     assert all(0 <= thing[1] < rows for thing in on_delayed)
     print(f'\nthe lesson store: {len(entries)} entries, {len(on_symbols)} on symbols, '
           f'{len(on_delayed)} on concepts one step back, {len(on_bias)} on the bias; '
-          f'symbols in the table {len(table)}')
+          f'symbols made {len(table.made())}')
     assert on_symbols
 
 
 def test_cert_b_words_reads_a_word_through_a_symbol_over_its_concept(lesson_at_start):
-    """(b) The kind `words` reads a word through a symbol over the word's
-    order-zero concept: where the concept is present it reads it, where it
-    is not it does not. No column is a basic percept."""
+    """(b) The kind `words` reads a word through the word's own symbol, that
+    of its order-zero concept's row: where the concept is present it reads
+    it, where it is not it does not. No column is a basic percept."""
     owner, _ = lesson_at_start
     alloc = owner._concept_allocator
     table = alloc.symbol_table()
@@ -681,6 +668,7 @@ def test_cert_b_words_reads_a_word_through_a_symbol_over_its_concept(lesson_at_s
     assert reads and all(thing[0] == 'sym' for thing in reads), reads
     member, = table.members(reads[0][1])
     word_row = owner._concept_row_of(member)
+    assert word_row == reads[0][1]
     assert owner._row_order(word_row) == 0
     rows = torch.tensor([word_row, words_row])
     def read(value):
@@ -695,9 +683,8 @@ def test_cert_b_words_reads_a_word_through_a_symbol_over_its_concept(lesson_at_s
 
 
 def test_cert_c_an_operator_class_reads_its_arguments_through_symbols(lesson_at_start):
-    """(c) An operator class reads its arguments through symbols, made by
-    the class's taking of its argument; and the table holds no symbol that
-    no kind reads and that MTM did not nominate."""
+    """(c) An operator class reads its arguments through their own symbols,
+    and the table holds a symbol for each row and no other."""
     owner, _ = lesson_at_start
     alloc = owner._concept_allocator
     table = alloc.symbol_table()
@@ -710,13 +697,10 @@ def test_cert_c_an_operator_class_reads_its_arguments_through_symbols(lesson_at_
     for row, thing in by_class:
         members = table.members(thing[1])
         assert set(members) <= arguments, members
-        handle = table.handles[thing[1]]
-        assert handle[0] in ('kind', 'name', 'candidate'), handle
-    for symbol, handle in enumerate(table.handles):
-        entry = owner.mtm.entries.get(handle)
-        assert symbol in read_symbols or (entry is not None and entry.symbol == table.brought[symbol]), handle
+        assert members == [owner.concept_id_at_row(thing[1])]
+    assert table.made() == sorted(row for key, row in alloc.layer(0)._tensor_rows.items() if key[0] == 'concept')
     print(f'\noperator classes read {len(by_class)} entries on symbols over arguments; '
-          f'table {len(table)}, read by a kind {len(read_symbols)}')
+          f'symbols {len(table.made())}, read by a kind {len(read_symbols)}')
 
 
 def _small_space():
@@ -730,18 +714,18 @@ def _small_space():
 
 
 def test_cert_d_green_things_collect_from_every_lower_epistemic_level():
-    """(d) One kind of order two reads a symbol over an order-zero concept
-    (Felix) and a symbol over an order-one concept (cats); either evidenced
-    is enough. A symbol with constituents of two orders is refused, and so
-    is an entry on a symbol at or above the kind's own epistemic level."""
+    """(d) One kind of order two reads the symbol of an order-zero concept
+    (Felix) and that of an order-one concept (cats); either evidenced is
+    enough. A symbol whose Pi covers concepts of two orders is refused; a
+    concept of the kind's own order is read one step back."""
     cs, store, ids, rows = _small_space()
     felix, cats, _, green, other = rows
     cs.add_concept_edge(green, felix, 1.)
     cs.add_concept_edge(green, cats, 1.)
     table = store.symbol_table
     things = {thing for row, thing, _ in _store_things(cs) if row == green}
-    assert things == {('sym', table.fit(ids[0])), ('sym', table.fit(ids[1]))}
-    assert table.handles[table.fit(ids[1])] == ('kind', ids[3], ids[1])
+    assert things == {('sym', felix), ('sym', cats)}
+    assert (table.of(ids[0]), table.of(ids[1])) == (felix, cats)
     inventory = torch.tensor([felix, cats, green])
 
     def read(f, c):
@@ -750,29 +734,27 @@ def test_cert_d_green_things_collect_from_every_lower_epistemic_level():
     assert read(.8, 0.) > .5 and read(0., .8) > .5 and read(0., 0.) == 0.
     # A list: the two members' values are summed.
     assert read(.8, .8) == pytest.approx(math.tanh(1.6))
-    with pytest.raises(ValueError, match='lower epistemic levels only'):
-        cs.add_concept_edge(green, other, 1.)
-    state = table.state()
-    state['symbols'].append((('test', 'mixed'), ids[0], (ids[0], ids[1])))
-    table.restore(state)
+    # A concept of the kind's own order: its symbol one step back.
+    cs.add_concept_edge(green, other, 1.)
+    assert (green, store.delayed_column(other)) in store._index
+    assert ('sym', other) not in {thing for row, thing, _ in _store_things(cs) if row == green}
+    table.cover(felix, ids[1], 1.)
     with pytest.raises(ValueError, match='concepts of one order'):
-        cs.add_thing_edge(green, ('sym', table.of(('test', 'mixed'))), 1.)
-    assert len(table) == 3
+        cs.add_thing_edge(green, ('sym', felix), 1.)
+    assert table.made() == sorted(rows)
 
 
 def test_cert_e_a_symbol_of_two_constituents_reads_their_product_once():
-    """(e) A symbol of two constituents reads their product on each lane,
-    by the Pi's fold, the product (the symbols' Pi is a SparsePiLDU since
-    the eighth pass, ported from SparsePiLayer3, the basic percepts'
-    class); a kind that reads the symbol reads it once."""
+    """(e) A symbol whose Pi covers a second concept at one reads their
+    product on each lane, by the Pi's fold, the product (the symbols' Pi is
+    a SparsePiLDU, the basic percepts' class); a kind that reads the
+    symbol reads it once."""
     from Layers import SparsePiLDU, thing_lanes
     cs, store, ids, rows = _small_space()
     table = store.symbol_table
     assert isinstance(table.pi, SparsePiLDU)
-    state = table.state()
-    state['symbols'].append((('test', 'two'), ids[1], (ids[1], ids[2])))
-    table.restore(state)
-    symbol = table.of(('test', 'two'))
+    symbol = rows[1]
+    table.cover(symbol, ids[2], 1.)
     kind = rows[3]
     cs.add_thing_edge(kind, ('sym', symbol), 1.)
     assert [thing for row, thing, _ in _store_things(cs) if row == kind] == [('sym', symbol)]
@@ -794,14 +776,14 @@ def test_cert_f_nothing_is_one_to_one():
     cs.add_concept_edge(green, dogs, 1.)
     cs.add_concept_edge(green, word, 1.)
     entries = _store_things(cs)
-    symbol = store.symbol_table.fit(ids[1])
+    symbol = store.symbol_table.of(ids[1])
     assert {row for row, thing, _ in entries if thing == ('sym', symbol)} == {green, small}
     assert len({thing for row, thing, _ in entries if row == green}) == 3
-    # A making finds the symbol that holds its concept first; a concept is
-    # in a second symbol that holds another concept with it.
-    assert cs.nominate_symbol(('test', 'again'), ids[1]) == symbol
-    second = store.symbol_table.make(('test', 'second'), ids[1], ids[2])
-    assert second != symbol and set(store.symbol_table.reading(ids[1])) == {symbol, second}
+    # A concept's symbol is its row's; a concept is in a second symbol
+    # whose Pi covers it.
+    assert symbol == cats
+    store.symbol_table.cover(dogs, ids[1], 0.)
+    assert set(store.symbol_table.reading(ids[1])) == {symbol, dogs}
 
 
 def test_cert_8_an_old_store_is_refused_with_the_reason():
@@ -853,8 +835,9 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, other = rows
     cs.add_concept_edge(cats, word, .5, negated=True)
-    pair = store.symbol_table.make(('test', 'both'), ids[1], ids[2])
-    store.add_edge(green, pair, .7)
+    # The symbol of cats covers dogs at one: the product of the two.
+    store.symbol_table.cover(cats, ids[2], 1.)
+    store.add_edge(green, cats, .7)
     store.add_edge(other, store.bias_column(), .4)
     compiled = torch.compile(seated_rung, fullgraph=True, backend='eager')
     for pages in ([[word, cats, dogs, green, other], [cats, word, word, green, -1]],
@@ -868,7 +851,8 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
             reached[[row for row in page if row >= 0], b] = True
         plan = reached_entries(reached, topology)
         assert all(torch.equal(a, b) for a, b in zip(plan, rung_entries(store, pages, addresses), strict=True))
-        read = compiled(field, addresses, store.values, topology, store.nOutput, 0, size, plan)
+        read = compiled(field, addresses, store.values, topology, store.nOutput, 0, size, plan,
+                        powers=store.symbol_powers(topology))
         reference = []
         for b, row in enumerate(pages):
             bound = store.bind(row)
@@ -904,9 +888,9 @@ def test_attended_sigma_uses_its_entry_plan_until_rows_or_topology_change(monkey
     cs.add_concept_edge(cats, word, .5)
     seen = []
     calculate = FieldProjection.seated_rung
-    def observe(field, addresses, weights, topology, size, start, end, plan=None, delayed=None):
+    def observe(field, addresses, weights, topology, size, start, end, plan=None, delayed=None, powers=None):
         seen.append(plan)
-        return calculate(field, addresses, weights, topology, size, start, end, plan, delayed=delayed)
+        return calculate(field, addresses, weights, topology, size, start, end, plan, delayed=delayed, powers=powers)
     monkeypatch.setattr(FieldProjection, 'seated_rung', observe)
     def bind():
         cs._bind_attended_concepts(torch.ones(1, 2, 1, 2), torch.tensor([word]))
@@ -1042,10 +1026,10 @@ def test_cert_18_every_object_found_or_made_for_a_word_is_a_member_of_objects():
     kind_row = cs._concept_row_of(objects)
     assert cs._row_order(kind_row) == 2
     obj, row, _ = cs.interpret.reading(word)
-    # Through the symbol that holds the object, as any kind's member.
+    # Through the object's own symbol, as any kind's member.
     table = alloc.symbol_table()
-    symbol = table.fit(obj)
-    assert symbol is not None and table.members(symbol) == [obj]
+    symbol = table.of(obj)
+    assert symbol == row and table.members(symbol) == [obj]
     assert cs.reads_concept(kind_row, row)
     # An object found for a word (a definition to an existing object) too.
     from nomination_fixtures import recurrent_word
@@ -1060,35 +1044,38 @@ def test_cert_18_every_object_found_or_made_for_a_word_is_a_member_of_objects():
 
 # Step 12: how MTM makes a symbol and a concept from a statement (rule 10).
 
-def test_fit_a_symbol_holds_the_concept_and_a_maker_finds_it_first():
+def test_the_symbol_of_a_concept_is_its_rows():
     cs, store, ids, rows = _small_space()
     table = cs._concept_allocator.symbol_table()
     felix, cats = ids[1], ids[2]                     # two concepts of order one
-    first = cs.nominate_symbol(('candidate', 1), felix)
-    # A second making for the same concept finds the symbol that holds it.
-    assert cs.nominate_symbol(('candidate', 2), felix) == first and len(table) == 1
-    assert table.fit(felix) == first and table.fit(felix, cats) is None
+    assert table.of(felix) == rows[1] and table.members(rows[1]) == [felix]
+    assert table.of(cats) == rows[2] and table.reading(felix) == [rows[1]]
 
 
-def test_same_thing_one_symbol_over_both_read_only_when_both_are_evidenced():
+def test_same_thing_is_two_entries_one_step_back_and_each_keeps_its_order():
+    """"Felix is my cat": each concept contains the other, the row of each
+    on the other's symbol one step back; neither entry gives an order, so
+    the pair is no cycle. Two of different orders, or of order zero, make
+    nothing."""
+    from ConceptSpread import definition_depth
     cs, store, ids, rows = _small_space()
-    table = cs._concept_allocator.symbol_table()
+    alloc = cs._concept_allocator
     felix, cat = ids[1], ids[2]
-    alone = cs.nominate_symbol(('candidate', 1), felix)
-    both = cs.same_thing(felix, cat)
-    assert both != alone and sorted(table.members(both)) == sorted((felix, cat))
-    # Its fit: stating it again, either way round, makes nothing new.
-    assert cs.same_thing(cat, felix) == both and len(table) == 2
-    # Concepts of two orders are never one symbol's constituents.
+    orders = alloc.order_of(felix), alloc.order_of(cat)
+    entries = cs.same_thing(felix, cat)
+    assert entries is not None and len(entries) == 2
+    assert (rows[1], store.delayed_column(rows[2])) in store._index
+    assert (rows[2], store.delayed_column(rows[1])) in store._index
+    # Stating it again, either way round, makes nothing new.
+    count = len(store._index)
+    assert sorted(cs.same_thing(cat, felix)) == sorted(entries) and len(store._index) == count
     assert cs.same_thing(ids[0], felix) is None
-    # The plain product: both evidenced reads their product; one alone
-    # reads nothing, on both lanes; the symbol of Felix alone is unchanged.
-    lanes = torch.tensor([[.8, .1], [.5, .2]])
-    read = table.read(lanes, [felix, cat], [alone, both])
-    torch.testing.assert_close(read[1], torch.tensor([.4, .02]))
-    torch.testing.assert_close(read[0], torch.tensor([.8, .1]))
-    only = table.read(lanes[:1], [felix], [alone, both])
-    assert float(only[1].abs().sum()) == 0. and torch.allclose(only[0], lanes[0])
+    assert (alloc.order_of(felix), alloc.order_of(cat)) == orders
+    assert (cs._row_order(rows[1]), cs._row_order(rows[2])) == (1, 1)
+    depth = definition_depth(store, store.nOutput, store.inventory_indices(store.nOutput, torch.device('cpu')))
+    print(dict(depth=depth))
+    # Each is seated from the other's activity at the look before.
+    assert cs.reads_concept(rows[1], rows[2]) and cs.reads_concept(rows[2], rows[1])
 
 
 def test_kind_entry_and_the_fit_of_a_concept():
@@ -1096,7 +1083,7 @@ def test_kind_entry_and_the_fit_of_a_concept():
     table = cs._concept_allocator.symbol_table()
     felix, ciao, kind, other = ids[1], ids[2], ids[3], ids[4]
     # "Felix is a cat", "Ciao is a cat": the kind's entries on its members'
-    # symbols, found by their fit or made then.
+    # own symbols.
     assert cs.kind_entry(kind, felix) == rows[3] and cs.kind_entry(kind, ciao) == rows[3]
     count = len(store._index)
     assert cs.kind_entry(kind, felix) == rows[3] and len(store._index) == count
@@ -1108,5 +1095,159 @@ def test_kind_entry_and_the_fit_of_a_concept():
     assert cs.concept_fit([felix], 2) is None and cs.concept_fit([felix, ciao], 1) is None
     cs.kind_entry(other, felix)
     assert cs.concept_fit([felix], 2) == other
-    # A member with no symbol has no concept that reads it.
-    assert cs.concept_fit([ids[0]], 1) is None or table.fit(ids[0]) is not None
+    # A member no concept reads has no fit.
+    assert cs.concept_fit([ids[0]], 1) is None
+
+
+# Item 1.4, plan 9.17.7: the Pi read by its weights; containment within an
+# order read one step back; a concept of order zero over two modalities.
+
+def _covered_read(cs, store, rows, weight):
+    """Green's value through the symbol of cats, which covers dogs at
+    ``weight``, and the field it read (with its gradient)."""
+    word, cats, dogs, green, _ = rows
+    inventory = [cats, dogs, green]
+    field = torch.zeros(3, 1, 1, 2)
+    field[0, 0, 0] = torch.tensor([.8, .1])
+    field[1, 0, 0] = torch.tensor([.5, .2])
+    field.requires_grad_()
+    table = store.symbol_table
+    entry = table.pi.find(cats, dogs)
+    with torch.no_grad():
+        table.pi.set_w(entry, weight)
+    value = cs._concept_rung_presence(field, 2, 3, inventory_rows=torch.tensor(inventory))[0, 0, 0]
+    return value, field, entry
+
+
+def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_another():
+    """A symbol's lanes are the product of its members' lanes, each raised
+    to its weight in the Pi: at one, the plain product (.8 * .5, .1 * .2);
+    at a half, the covered concept's lanes to the power of a half. The
+    weight of an entry of coverage has a gradient; the principal's is one
+    and is not learned."""
+    cs, store, ids, rows = _small_space()
+    word, cats, dogs, green, _ = rows
+    table = store.symbol_table
+    table.cover(cats, ids[2], 0.)
+    cs.add_concept_edge(green, cats, 1.)
+    plain = NotLayer3.value(torch.tensor([.8 * .5, .1 * .2]))
+    at_one, _, entry = _covered_read(cs, store, rows, 1.)
+    torch.testing.assert_close(at_one[0], torch.tanh(plain), rtol=0, atol=1e-6)
+    at_zero, _, _ = _covered_read(cs, store, rows, 0.)
+    torch.testing.assert_close(at_zero[0], torch.tanh(NotLayer3.value(torch.tensor([.8, .1]))), rtol=0, atol=1e-6)
+    at_half, field, _ = _covered_read(cs, store, rows, .5)
+    half = NotLayer3.value(torch.tensor([.8 * .5 ** .5, .1 * .2 ** .5]))
+    torch.testing.assert_close(at_half[0], torch.tanh(half), rtol=0, atol=1e-6)
+    assert float(at_half[0]) != pytest.approx(float(at_one[0]))
+    table.pi.value.grad = None
+    at_half[0].backward()
+    grad = table.pi.value.grad
+    principal = table.pi.find(cats, cats)
+    print(dict(one=at_one.tolist(), zero=at_zero.tolist(), half=at_half.tolist(),
+               coverage_grad=float(grad[entry]), principal_grad=float(grad[principal])))
+    assert float(grad[entry]) != 0. and float(grad[principal]) == 0.
+    assert float(field.grad[1, 0, 0].abs().sum()) > 0
+    # The Pi is a module of the store: its weights are parameters, saved.
+    assert any(p is table.pi.value for p in store.parameters())
+
+
+def test_a_kind_reads_its_members_own_symbol_to_the_field_it_read_before():
+    """The kind on green reads cats through the symbol of cats' row: one
+    member at one, whose lanes are cats' own, so the field is the Sigma of
+    cats' lanes, as it was through a symbol made for the kind."""
+    cs, store, ids, rows = _small_space()
+    word, cats, dogs, green, _ = rows
+    cs.add_concept_edge(green, cats, 2.)
+    assert (green, store.column_of_thing(('sym', cats))) in store._index
+    inventory = [cats, green]
+    value = cs._concept_rung_presence(_member_lanes(cs, inventory, cats, (.7, .2)), 1, 2,
+                                      inventory_rows=torch.tensor(inventory))[0, 0, 0]
+    torch.testing.assert_close(value, torch.tensor([math.tanh(2 * .5), 0.]))
+
+
+def test_two_concepts_of_one_order_contain_each_other_one_step_back(monkeypatch):
+    """``a`` and ``b``, of order one, each hold an entry on the other one
+    step back; ``a`` reads ``x`` now. Both keep their order, and the pair is
+    no cycle of the definitions. Three openings, ``x``, ``y``, ``y``: at the
+    first ``a`` is found from ``x``; at the second ``b`` is seated from
+    ``a``'s activity at the opening before; at the third ``a`` is seated
+    from ``b``'s."""
+    from basic_fixtures import feature, with_own_codes
+    from order_fixtures import force_order
+    from test_cs_sparse_weights import _cs
+    from test_item14_unit_delay import _keyed
+    from ConceptSpread import definition_depth
+    _keyed(monkeypatch)
+    cs = with_own_codes(_cs(nS=64, order=2), (100, 101))
+    concepts, rows = {}, {}
+    for name, order, code in (('x', 0, 100), ('y', 0, 101), ('a', 1, None), ('b', 1, None)):
+        cid = cs.new_concept()
+        force_order(cs, cid, order)
+        concepts[name], rows[name] = cid, cs._csw_concept_row(order, cid)
+        if code is not None:
+            feature(cs, rows[name], 'ps', code, 1.)
+    store = cs._concept_allocator.layer(0)
+    cs.add_concept_edge(rows['a'], rows['x'], 1.)
+    # Containment within an order: each on the other one step back.
+    assert cs.things_reading(rows['a'], rows['b']) == (('delayed', rows['b']),)
+    cs.add_concept_edge(rows['a'], rows['b'], 1.)
+    cs.add_concept_edge(rows['b'], rows['a'], 1.)
+    assert (rows['a'], store.delayed_column(rows['b'])) in store._index
+    assert (rows['b'], store.delayed_column(rows['a'])) in store._index
+    alloc = cs._concept_allocator
+    assert (alloc.order_of(concepts['a']), alloc.order_of(concepts['b'])) == (1, 1)
+    assert (cs._row_order(rows['a']), cs._row_order(rows['b'])) == (1, 1)
+    definition_depth(store, store.nOutput, store.inventory_indices(store.nOutput, torch.device('cpu')))
+    extent = torch.tensor([[[0, 1]]])
+
+    def opening(code):
+        a0 = cs.cs_read_memberships((torch.tensor([[code]]), extent, None, torch.tensor([[65]]), extent), extent)
+        field = cs.cs_forward_content(a0, publish=True)
+        read = {}
+        for name in ('a', 'b'):
+            seat = (cs._cs_field_concept_ids == concepts[name]).nonzero().flatten().tolist()
+            read[name] = round(float(field[seat[0], 0, 0, 0].detach()), 4) if seat else None
+        return read
+    cs.clear_delay()
+    steps = [opening(code) for code in (100, 101, 101)]
+    print(dict(rows=rows, steps=steps))
+    assert steps[0]['a'] > 0 and not steps[0]['b']
+    assert steps[1]['b'] > 0 and not steps[1]['a']
+    assert steps[2]['a'] > 0
+
+
+def test_a_concept_of_order_zero_holds_a_words_percept_and_an_intensitys(tmp_path, monkeypatch):
+    """A concept of order zero may combine basic percepts of two
+    modalities: the word ``two``'s concept is given the intensity 2's
+    basic percept too, one row of the order-zero Sigma over both; it stays
+    of order zero, and either percept alone gives it evidence."""
+    from test_item16_naming import naming_model, word_of, value_of
+    from test_item16_scene_field import known
+    from Layers import NotLayer3
+    model = naming_model(tmp_path, monkeypatch)
+    try:
+        known(model, [dict(text='two', scene=None)])
+        known(model, [dict(text='', scene=[[3, 2, 0, 50]])])
+        owner = model._concept_owner()
+        basic = owner.basic_percepts
+        word, intensity = word_of(model, 'two'), value_of(model, 50)
+        assert None not in (word, intensity)
+        row = owner._concept_row_of(word)
+        held = owner.concept_percepts(owner._concept_row_of(intensity))
+        value = next(p for p in held if basic.is_value(p))
+        text = [p for p in owner.concept_percepts(row) if not basic.is_value(p)]
+        assert text
+        owner.add_concept_feature(row, 'bp', value, 1.)
+        percepts = owner.concept_percepts(row)
+        print(dict(word=word, intensity=intensity, row=row, percepts=percepts, value=value))
+        assert value in percepts and set(text) <= set(percepts)
+        assert owner._row_order(row) == 0 and owner._concept_allocator.order_of(word) == 0
+        sigma = owner.order_zero
+        inputs = [text[0], value]
+        assert all(sigma.find(row, percept) is not None for percept in inputs)
+        for lit in inputs:
+            lanes = torch.tensor([[1., 0.] if percept == lit else [0., 0.] for percept in inputs])
+            read = sigma(NotLayer3.options(lanes), inputs, [row])
+            assert float(read[0]) > 0, (lit, read)
+    finally:
+        model.End()

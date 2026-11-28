@@ -227,6 +227,7 @@ def stages(tmp_path_factory):
             w, v = word_of(model, WORD), value_of(model, PIXEL[3])
             record['alone'] = dict(word=w, value=v, word_symbols=symbols_of(model, w),
                                    value_symbols=symbols_of(model, v), units=units_across_modality(model),
+                                   rows=(owner._concept_row_of(w), owner._concept_row_of(v)),
                                    made=made_directly(model))
 
             def met_alone():
@@ -283,16 +284,16 @@ def test_n1_the_key(tmp_path, monkeypatch, stages):
 
 
 def test_n2_each_known_alone(stages):
-    """After a word alone and a pixel alone have each recurred, the word has
-    its concept and a symbol of order one, its kind's (no concept is promoted
-    alone to a symbol); the value has its concept and no symbol; and there
-    is no unit across modality."""
+    """After a word alone and a pixel alone have each recurred, the word and
+    the value each have their concept and that concept's own symbol, the
+    symbol of its row, and no other; and there is no unit across
+    modality."""
     alone = stages['alone']
     print(f"N2 said back {stages['said']}; the word {WORD!r} concept {alone['word']} symbols "
           f"{alone['word_symbols']}; the pixel {PIXEL} concept {alone['value']} symbols {alone['value_symbols']}; "
           f"units across modality {alone['units']}")
     assert alone['word'] is not None and alone['value'] is not None
-    assert alone['word_symbols'] and not alone['value_symbols']
+    assert alone['word_symbols'] == [alone['rows'][0]] and alone['value_symbols'] == [alone['rows'][1]]
     assert alone['units'] == {}
 
 

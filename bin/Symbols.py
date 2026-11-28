@@ -1,33 +1,37 @@
 """Symbols above order zero: no vector, no place; two unsigned rows of a Pi.
 
-A symbol is made when MTM nominates it, or where a kind needs a member that
-no symbol holds, and it brings one concept: its Pi
-row starts with one member, that concept, at one. That is how it starts and
-not a limit: a row may read any number of concepts, and any number of
-concepts may read one symbol. A symbol has its own index; it shares none
-with a concept. Its value in a reading is the Pi's product of its members'
-lanes, one value on each lane (for, against); it holds no code, place or
-time. A symbol's index is a column of the concept store
-(``ConceptualAttentionLayer``): a kind above order zero reads symbols, and a
-symbol is read by its row's fold, the product, as a basic percept is over
-its parts. A symbol's constituents are concepts of one order, and its row
-is a cone over coordinates of that order's conceptual space
-(:mod:`SymbolCone`): a concept falls in it where its code holds what the
-constituents share and not what their nearest neighbours add.
+Every concept row of the store has its symbol: symbol ``r`` is row ``r``,
+made when the row is made, with the row's concept as its principal at
+weight one. A symbol has its two lanes, the concept's for and against;
+read one step back it is a column of its own (the store's
+``delayed_column``). There are no other symbols. A symbol's Pi may cover
+neighbouring concepts of the principal's order: each entry of coverage has
+a learned weight, which starts at zero, where it contributes nothing. A
+symbol's value in a reading is the Pi's product of the lanes of the
+concepts it has entries on, each raised to its weight; it holds no code,
+place or time. A symbol's index is a column of the concept store
+(``ConceptualAttentionLayer``): a kind above order zero reads symbols. The
+concepts a symbol's Pi reads are of one order, and its row is a cone over
+coordinates of that order's conceptual space (:mod:`SymbolCone`): a
+concept falls in it where its code holds what the members share and not
+what their nearest neighbours add.
 """
+import torch
+
 from Layers import SparsePiLDU
 
 
 class SymbolTable:
-    """The symbols, their index and the Pi that gives each its two lanes.
+    """The symbols, one for each row of the concept store, and the Pi that
+    gives each its two lanes.
 
-    ``index`` maps a symbol's handle (what nominated it) to its index;
-    ``handles`` and ``brought`` are by index: the handle, and the concept
-    the symbol's making brought, recorded then and never inferred. The Pi
+    ``brought`` is by symbol: the concept of the row, the symbol's principal
+    (``-1`` where the row is not made); ``symbol_of`` is its inverse. The Pi
     is a :class:`SparsePiLDU` (rule 78) whose outputs are the symbols and
-    whose inputs are the concepts they read, each by a member id; the
-    concept a symbol brought is its slot's diagonal, so the Pi has a way
-    back (:meth:`back`). Room is fixed at construction.
+    whose inputs are the concepts they read, each by its own symbol's index:
+    the principal is its slot's diagonal, at one and not learned, so the Pi
+    has a way back (:meth:`back`); an entry of coverage is an entry of U or
+    L, learned. Room is fixed at construction.
     """
 
     ENTRIES_PER_ROW = 8
@@ -37,64 +41,69 @@ class SymbolTable:
         if capacity < 1:
             raise ValueError('the symbol table needs room for a symbol')
         self.capacity = capacity
-        self.index, self.handles, self.brought = {}, [], []
+        self.brought = [-1] * capacity
+        self.symbol_of = {}
         self.revision = 0
-        room = capacity * self.ENTRIES_PER_ROW
-        self.pi = SparsePiLDU(room, capacity, room)
-        self.member_of, self.concepts = {}, []
+        self.pi = SparsePiLDU(capacity, capacity, capacity * self.ENTRIES_PER_ROW)
 
     def __len__(self):
-        return len(self.handles)
-
-    def __contains__(self, handle):
-        return handle in self.index
+        """The symbols' room: one for each row of the store."""
+        return self.capacity
 
     #: The nearest neighbours whose added coordinates are a cone's against side.
     NEIGHBOURS = 3
 
-    def make(self, handle, concept, *others, owner=None):
-        """The symbol of ``handle``: one that already fits (:meth:`fit`:
-        every one of ``concept`` and ``others`` is among its constituents),
-        or else one made: a Pi row over them at one, which brings
-        ``concept``. A handle made before keeps its symbol; a handle whose
-        concepts a symbol already holds names that symbol."""
-        found = self.index.get(handle)
-        if found is None:
-            found = self.fit(concept, *others, owner=owner)
-        if found is not None:
-            self.index.setdefault(handle, found)
-            return found
-        if len(self.handles) >= self.capacity:
-            raise OverflowError('the symbol table has no room for another symbol')
-        concepts = tuple(dict.fromkeys(int(c) for c in (concept, *others)))
-        symbol = self._append(concepts)
-        self.index[handle] = symbol
-        self.handles.append(handle)
-        self.brought.append(int(concept))
+    def made(self):
+        """The symbols made, in the order of their rows."""
+        return [symbol for symbol, concept in enumerate(self.brought) if concept >= 0]
+
+    def principal(self, symbol, concept):
+        """Make ``symbol`` (a row of the store) with ``concept``, the row's,
+        as its principal at one. A row made again keeps its symbol."""
+        symbol, concept = int(symbol), int(concept)
+        if not 0 <= symbol < self.capacity:
+            raise ValueError(f'row {symbol} lies outside the symbols\' room')
+        if self.brought[symbol] == concept:
+            return symbol
+        if self.brought[symbol] >= 0 or concept in self.symbol_of:
+            raise ValueError(f'row {symbol} and concept {concept} each have one symbol')
+        self.brought[symbol] = concept
+        self.symbol_of[concept] = symbol
+        self.pi.add(symbol, symbol, 1.)
         self.revision += 1
         return symbol
 
-    def fit(self, concept, *others, owner=None):
-        """The fit of a symbol: one whose cone holds ``concept`` (and each of
-        ``others``): a constituent is held; with ``owner``, so is a concept
-        of the constituents' order whose code falls in the cone (read one
-        code at a time). Of those, the one with the fewest constituents (the
-        first made among equals), or ``None``."""
-        concepts = (int(concept), *map(int, others))
-        found = set(self.reading(concepts[0]))
-        for other in concepts[1:]:
-            found &= set(self.reading(other))
-        if owner is not None:
-            for symbol in range(len(self.handles)):
-                if symbol not in found and all(self.holds(owner, symbol, c) for c in concepts):
-                    found.add(symbol)
-        if not found:
-            return None
-        return min(found, key=lambda symbol: (len(self.members(symbol)), symbol))
+    def cover(self, symbol, concept, weight=0.):
+        """An entry of coverage of ``symbol``'s Pi on ``concept`` at
+        ``weight`` (zero or more; at zero it contributes nothing and is
+        learned). ``concept`` has its symbol, and is not the principal.
+        Returns the entry."""
+        symbol, member = int(symbol), self.symbol_of.get(int(concept))
+        if member is None or not 0 <= symbol < self.capacity or self.brought[symbol] < 0:
+            raise ValueError(f'symbol {symbol} cannot cover concept {concept}: each needs its row')
+        if member == symbol:
+            raise ValueError('a symbol\'s principal is not an entry of coverage')
+        found = self.pi.find(symbol, member)
+        if found is not None:
+            return found
+        if len(self.pi.inputs_read(symbol)) >= self.ENTRIES_PER_ROW:
+            raise OverflowError(f'symbol {symbol} has no room for another entry of coverage')
+        entry = self.pi.add(symbol, member, float(weight))
+        self.revision += 1
+        return entry
+
+    @property
+    def covered(self):
+        """Whether any symbol's Pi has an entry of coverage."""
+        return self.pi.nnz > len(self.symbol_of)
+
+    def of(self, concept):
+        """The symbol of ``concept``, or ``None`` where it has no row."""
+        return self.symbol_of.get(int(concept))
 
     def cone(self, owner, symbol):
         """The cone of ``symbol``, ``(for, against)`` over coordinates of its
-        constituents' order (:mod:`SymbolCone`)."""
+        members' order (:mod:`SymbolCone`)."""
         from SymbolCone import for_side, against_side, codes_of, neighbours
         members = self.members(symbol)
         codes = codes_of(owner, members)
@@ -102,8 +111,8 @@ class SymbolTable:
         return weights, against_side(weights, neighbours(owner, members, weights, self.NEIGHBOURS))
 
     def holds(self, owner, symbol, concept):
-        """Whether ``concept`` falls in ``symbol``'s cone: a constituent, or
-        a concept of the constituents' order whose code it holds."""
+        """Whether ``concept`` falls in ``symbol``'s cone: a member, or a
+        concept of the members' order whose code it holds."""
         members = self.members(symbol)
         if int(concept) in members:
             return True
@@ -113,77 +122,84 @@ class SymbolTable:
         weights, against = self.cone(owner, symbol)
         return bool(holds(weights, against, codes_of(owner, [concept]))[0])
 
-    def of(self, handle):
-        """The index of ``handle``'s symbol, or ``None``."""
-        return self.index.get(handle)
-
-    def _member(self, concept):
-        """The Pi's input of ``concept``, made on first use."""
-        found = self.member_of.get(int(concept))
-        if found is None:
-            if len(self.concepts) >= self.pi.nInput:
-                raise OverflowError('the symbol Pi has no room for another member')
-            found = self.member_of[int(concept)] = len(self.concepts)
-            self.concepts.append(int(concept))
-        return found
-
-    def _append(self, concepts):
-        """The next symbol, over ``concepts`` at one; the first is the one
-        it brings, its slot's diagonal where that concept has none yet."""
-        symbol = len(self.handles)
-        for concept in concepts:
-            self.pi.add(symbol, self._member(concept), 1.)
-        return symbol
-
     def members(self, symbol):
-        """The concepts the symbol's Pi row reads."""
-        return [self.concepts[i] for i in self.pi.inputs_read(int(symbol))]
+        """The concepts the symbol's Pi reads: its principal first, then
+        the concepts it covers."""
+        symbol = int(symbol)
+        if not 0 <= symbol < self.capacity or self.brought[symbol] < 0:
+            return []
+        inputs = self.pi.inputs_read(symbol)
+        return [self.brought[symbol]] + [self.brought[i] for i in inputs if i != symbol]
 
     def reading(self, concept):
         """The symbols whose Pi rows read ``concept``."""
-        member = self.member_of.get(int(concept))
+        member = self.symbol_of.get(int(concept))
         return [] if member is None else self.pi.rows_reading(member)
 
+    def entries_on(self, symbol, rows):
+        """The Pi's entry of ``symbol`` on each concept of ``rows`` (rows of
+        the store, each its concept's symbol), ``-1`` where there is none."""
+        found = (self.pi.find(int(symbol), int(row)) for row in rows)
+        return [-1 if entry is None else int(entry) for entry in found]
+
+    def weights(self):
+        """The Pi's weights, ``[entries]``: W at each entry, the principal's
+        one held (it is not learned), an entry of coverage its learned
+        weight at zero or more."""
+        pi = self.pi
+        return pi.w(held=pi.entry_kind == pi.DIAGONAL).clamp_min(0)
+
     def _inputs(self, concepts):
-        return [self.member_of.get(int(concept), -1) for concept in concepts]
+        return [self.symbol_of.get(int(concept), -1) for concept in concepts]
 
     def read(self, lanes, concepts, symbols=None):
-        """The two lanes of ``symbols`` (every symbol by default),
+        """The two lanes of ``symbols`` (every symbol made by default),
         ``[len(symbols), ..., 2]``, from ``lanes[k]``, the two lanes of
         ``concepts[k]`` (``[len(concepts), ..., 2]``). A symbol whose member
         is not among ``concepts`` reads nothing."""
-        symbols = range(len(self.handles)) if symbols is None else symbols
+        symbols = self.made() if symbols is None else symbols
         return self.pi(lanes, self._inputs(concepts), list(map(int, symbols)))
 
     def back(self, lanes, concepts):
         """The way back (rule 78): the two lanes of ``concepts``
         ``[len(concepts), ..., 2]`` from every symbol's, ``lanes``
-        ``[len(self), ..., 2]``; exact for a concept its symbol brought and
-        no symbol whose output is not given reaches. A concept no symbol
-        reads comes back at one, the empty product's."""
-        full = lanes.new_ones(self.pi.nOutput, *lanes.shape[1:])
-        full[:len(lanes)] = lanes
-        return self.pi.reverse(full, self._inputs(concepts))
+        ``[capacity, ..., 2]``; exact for a principal that no entry of
+        coverage reaches. A concept no symbol reads comes back at one, the
+        empty product's."""
+        return self.pi.reverse(lanes, self._inputs(concepts))
 
     def state(self):
-        """A plain record: each symbol's handle, the concept it brought and
-        its members. The Pi's rows are written again from it."""
-        return dict(version=1, symbols=[(handle, brought, tuple(self.members(i)))
-                                        for i, (handle, brought) in enumerate(zip(self.handles, self.brought))])
+        """A plain record of the entries of coverage, ``(symbol, concept,
+        weight)``; the principals are the store's rows, made again from
+        them."""
+        pi = self.pi
+        weights = pi.w(occupied_only=True).detach().tolist() if pi.nnz else []
+        coverage = [(int(row), self.brought[int(member)], float(weights[entry]))
+                    for entry, (row, member) in enumerate(pi._entry_pairs) if row != member]
+        return dict(version=2, coverage=coverage)
 
-    def restore(self, state):
-        if state.get('version') != 1:
+    def restore(self, state, rows):
+        """The table again from ``rows`` (``{row: concept}``, the store's)
+        and ``state`` (:meth:`state`)."""
+        if state.get('version') != 2:
             raise ValueError('unsupported symbol table checkpoint')
-        symbols = state.get('symbols', ())
-        if len(symbols) > self.capacity:
-            raise ValueError('the checkpoint holds more symbols than the constructed room')
-        self.index, self.handles, self.brought = {}, [], []
-        self.pi.clear()
-        self.member_of, self.concepts = {}, []
-        for handle, brought, members in symbols:
-            handle = tuple(handle) if isinstance(handle, list) else handle
-            symbol = self._append(tuple(dict.fromkeys(int(m) for m in members)))
-            self.index[handle] = symbol
-            self.handles.append(handle)
-            self.brought.append(int(brought))
+        self.clear()
+        for row, concept in sorted(rows.items()):
+            self.principal(row, concept)
+        coverage = list(state.get('coverage', ()))
+        for symbol, concept, _ in coverage:
+            self.cover(symbol, concept, 0.)
+        with torch.no_grad():
+            wanted = {self.pi.find(symbol, self.symbol_of[int(concept)]): float(weight)
+                      for symbol, concept, weight in coverage if float(weight)}
+            if wanted:
+                self.pi._write(wanted)
+        self.revision += 1
+
+    def clear(self):
+        """No symbol made; the storage is kept."""
+        self.brought = [-1] * self.capacity
+        self.symbol_of = {}
+        with torch.no_grad():
+            self.pi.clear()
         self.revision += 1

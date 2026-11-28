@@ -5551,11 +5551,12 @@ class SparseLDULayer(Layer):
         diagonal = self.slot_diagonal[:S].to(value.device)
         return torch.where(diagonal >= 0, value.index_select(0, diagonal.clamp_min(0)), value.new_ones(()))
 
-    def w(self, *, occupied_only=False):
+    def w(self, *, occupied_only=False, held=None):
         """W at each entry's own pair, ``[capacity]``: a diagonal's ``d``,
         an entry of U from ``a`` ``d_a U``, an entry of L to ``b`` ``L d_b``
         (zero past the entries). Products of an entry of L with entries of
-        U fall at other pairs (:meth:`up` has them)."""
+        U fall at other pairs (:meth:`up` has them). ``held`` (``[capacity]``
+        bool) marks the factors read without a gradient."""
         n = self._n if occupied_only else self.value.numel()
         value = self.value[:n]
         if not torch.compiler.is_compiling() and not self._n:
@@ -5564,6 +5565,8 @@ class SparseLDULayer(Layer):
         # it only appends new entries. Backward needs the earlier multipliers.
         if torch.is_grad_enabled() and value.requires_grad:
             value = value.clone()
+        if held is not None:
+            value = torch.where(held[:n].to(value.device), value.detach(), value)
         d = torch.cat((self._slot_d(value), value.new_ones(1)))
         kind = self.entry_kind[:n].to(value.device)
         S = self.slot_diagonal.numel() if torch.compiler.is_compiling() else self._slots
@@ -5887,8 +5890,19 @@ class SparseLDULayer(Layer):
         z = torch.where(d != 0, z / torch.where(d != 0, d, 1.), 0.)
         return unit_solve(z, source, target, lower, self.longest_chain_lower)
 
+    #: Whether a record outside the module tree (the structural sidecar)
+    #: saves and restores this layer, as the symbols' Pi is.
+    _sidecar_owned = False
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        if not self._sidecar_owned:
+            super()._save_to_state_dict(destination, prefix, keep_vars)
+
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        if self._sidecar_owned:
+            # Restored by its record (:meth:`Symbols.SymbolTable.restore`).
+            return
         if prefix + 'weight' in state_dict:
             raise ValueError(
                 'the Sigma of this checkpoint reads the percept code (a dense matrix of the code\'s width '
@@ -6531,6 +6545,14 @@ class ConceptualAttentionLayer(SparseLayer):
         layer._thing_columns = True
         layer._room = symbols
         layer._delayed_columns = bool(delayed)
+        # Every concept row has its symbol: symbol r is row r, made with the
+        # row (:meth:`assign_row`). Its Pi is a module of the store, so its
+        # weights are parameters.
+        from Symbols import SymbolTable
+        table = layer.__dict__['_symbol_table'] = SymbolTable(symbols)
+        # The structural sidecar saves it with the table (its record).
+        table.pi._sidecar_owned = True
+        layer.add_module('symbol_pi', table.pi.to(device) if device is not None else table.pi)
         return layer
 
     def delayed_column(self, row):
@@ -6563,21 +6585,39 @@ class ConceptualAttentionLayer(SparseLayer):
         self.__dict__['_delayed_entries'] = rows, result
         return result
 
-    # -- the columns are things: one column for each row of the symbols' Pi
-    # (a symbol, :class:`Symbols.SymbolTable`) and one for the bias. A thing
-    # is ``('sym', s)``; the bias is ``None``. Every reader and writer of a
-    # column goes through the functions below. ---------------------------
+    # -- the columns are things: one column for each concept row's symbol
+    # (:class:`Symbols.SymbolTable`, symbol r for row r), one for the bias
+    # and, with the unit delay, one for each symbol one step back. A thing
+    # is ``('sym', s)``, ``('delayed', r)``; the bias is ``None``. Every
+    # reader and writer of a column goes through the functions below. ----
 
     @property
     def symbol_table(self):
         """The symbols above order zero, whose rows are this store's
-        columns, with room for :attr:`_room` symbols."""
+        columns: one for each concept row (a store that is not square has
+        room for one symbol for each of its rows, and reads none)."""
         table = self.__dict__.get('_symbol_table')
         if table is None:
             from Symbols import SymbolTable
             room = self._room if self._room is not None else self.nOutput
             table = self.__dict__['_symbol_table'] = SymbolTable(room)
         return table
+
+    def symbol_powers(self, topology):
+        """The weight of each member of each symbol of ``topology`` (the
+        store's :meth:`inventory_indices`), ``[T, K]``: the exponent of the
+        member's lanes in the symbol's product, one at a principal; ``None``
+        where no symbol's Pi covers another concept, so that every weight is
+        one and the read is the plain product."""
+        table = self.symbol_table
+        if not table.covered:
+            return None
+        held = self.__dict__.get('_inventory_entries')
+        if held is None or held[0] is not topology[0]:
+            raise ValueError('the symbols\' entries are read with the topology that bound them')
+        entries = held[1].to(topology[0].device)
+        weights = table.weights().to(entries.device)
+        return torch.where(entries >= 0, weights[entries.clamp_min(0)], weights.new_ones(()))
 
     def column_of_thing(self, thing):
         """The column of ``thing`` (``None``: the bias; ``('delayed', r)``:
@@ -6614,8 +6654,8 @@ class ConceptualAttentionLayer(SparseLayer):
         value.copy_(torch.where(value < 0, -raised, raised))
 
     def thing_rows(self, thing):
-        """The store rows of the concepts a symbol holds; a member with no
-        row is left out."""
+        """The store rows of the concepts a symbol's Pi reads, its
+        principal first; a member with no row is left out."""
         if thing is None or thing[0] != 'sym':
             # A concept one step back is no symbol: it holds no concept now.
             return ()
@@ -6642,7 +6682,10 @@ class ConceptualAttentionLayer(SparseLayer):
             rows = self.thing_rows(thing)
             complete = thing is None or (thing[0] == 'sym' and
                                          len(rows) == len(self.symbol_table.members(int(thing[1]))) > 0)
-            found = cache[1][position] = (thing, rows, complete)
+            # The Pi's entry of the symbol on each member: its weight.
+            entries = (() if thing is None or thing[0] != 'sym'
+                       else tuple(self.symbol_table.entries_on(thing[1], rows)))
+            found = cache[1][position] = (thing, rows, complete, entries)
         return found
 
     def inventory_indices(self, size, device):
@@ -6662,6 +6705,7 @@ class ConceptualAttentionLayer(SparseLayer):
             result = (view._inventory_edges.to(device), targets, columns,
                       view._thing_seats.to(device), view._thing_complete.to(device))
         self.__dict__['_inventory_indices'] = parent_rows, self.symbol_table, self._tensor_rows, stamp, result
+        self.__dict__['_inventory_entries'] = result[0], view._thing_entries.to(device)
         self.__dict__.pop('_spread_indices', None)
         self.__dict__.pop('_definition_depth', None)
         return result
@@ -6691,14 +6735,14 @@ class ConceptualAttentionLayer(SparseLayer):
         return self.column_rows(column)
 
     def add_edge(self, row, col, weight=0.0, role=None):
-        """An entry of ``row`` on column ``col`` (a symbol the table has made,
-        or the bias) at the signed number ``weight``: its size the weight,
+        """An entry of ``row`` on column ``col`` (the symbol of a row that is
+        made, the bias, or a symbol one step back) at the signed number ``weight``: its size the weight,
         below zero a Not entry. An entry already written keeps its number,
         but for one at zero, which takes ``weight``."""
         if self._thing_columns and role is None and 0 <= int(col) < self.nInput:
             thing = self.thing_of_column(col)
-            if thing is not None and thing[0] == 'sym' and int(thing[1]) >= len(self.symbol_table):
-                raise ValueError(f'column {int(col)} reads symbol {thing[1]}, which the table has not made')
+            if thing is not None and thing[0] == 'sym' and self.symbol_table.brought[int(thing[1])] < 0:
+                raise ValueError(f'column {int(col)} reads symbol {thing[1]}, whose row is not made')
         position = self._index.get((int(row), int(col)))
         if position is not None:
             if float(weight) and self.values is not None and float(self.values[position]) == 0.:
@@ -6754,14 +6798,18 @@ class ConceptualAttentionLayer(SparseLayer):
                 specs.append(self._thing_spec(position))
         T = len(specs)
         view = SparseLayer(T + 1, size, nonlinear=False, device=device)
-        members = max([1] + [len(rows) for _, rows, _ in specs])
-        seats = []
+        members = max([1] + [len(rows) for _, rows, _, _ in specs])
+        seats, entries = [], []
         complete = []
-        for _, rows, whole in specs:
+        for _, rows, whole, held in specs:
             seated = [lookup.get(row, -1) for row in rows]
             seats.extend(seated)
             seats.extend([-1] * (members - len(seated)))
-            complete.append(whole and all(seat >= 0 for seat in seated))
+            entries.extend(held or [-1] * len(rows))
+            entries.extend([-1] * (members - len(rows)))
+            # A symbol is read where its principal is seated; a concept it
+            # covers that is not seated reads nothing, raised to its weight.
+            complete.append(whole and bool(seated) and seated[0] >= 0)
         host_rows, host_cols, missing = [], [], []
         for i in selected:
             slot = slots.get(self._cols[i], T)
@@ -6782,8 +6830,12 @@ class ConceptualAttentionLayer(SparseLayer):
         view._inventory_edges = selected_t
         view._missing_sources, view._thing_complete = flags.split((count, T))
         view._thing_columns = True
-        view._things = [thing for thing, _, _ in specs]
+        view._things = [thing for thing, _, _, _ in specs]
         view._thing_seats = member_seats.view(T, members)
+        # The Pi's entry of each symbol on each member (``-1``: none), whose
+        # weight is the member's exponent in the symbol's product.
+        view._thing_entries = torch.tensor(entries, dtype=torch.long, device=device).view(T, members)
+        view._symbol_table = self.symbol_table
         view._has_member_seats = any(seat >= 0 for seat in seats)
         return view
 
@@ -6946,6 +6998,9 @@ class ConceptualAttentionLayer(SparseLayer):
             self._row_next[b] = r - b + 1
             self._tensor_rows[k] = r
             self._tensor_row_keys[r] = k
+            if self._thing_columns and isinstance(k, tuple) and k[0] == 'concept':
+                # The row's symbol is made with it: symbol r, the concept at one.
+                self.symbol_table.principal(r, k[1])
         return int(r)
 
     def row_of(self, key):
@@ -7040,16 +7095,31 @@ class ConceptualAttentionLayer(SparseLayer):
 def thing_lanes(view, seat_values):
     """The two lanes of each symbol of a bound ``view``, ``[T, N, 2]``, from
     the seats' lanes ``seat_values`` (``[S, N, 2]``): the product of its
-    members' lanes on each lane (the symbols' Pi, the same fold as a basic
-    percept's over its parts). A symbol of one member is a gather of that
-    member's lanes. A symbol that cannot be read is nothing.
+    members' lanes on each lane, each raised to its weight in the symbols'
+    Pi (one at a principal; with every weight at one the plain product, the
+    same fold as a basic percept's over its parts). A symbol of one member
+    is a gather of that member's lanes. A symbol that cannot be read is
+    nothing.
     """
     seats = view._thing_seats
     T, K = seats.shape
     S, N = seat_values.shape[:2]
     if not T:
         return seat_values.new_zeros(0, N, 2)
-    if K == 1:
+    table = getattr(view, '_symbol_table', None)
+    if table is not None and table.covered:
+        # The Pi read by its weights: each member's lanes raised to its
+        # weight (a member not seated reads nothing, so it contributes
+        # nothing at weight zero), then their product.
+        entries = view._thing_entries.to(seat_values.device)
+        weights = table.weights().to(seat_values)
+        power = torch.where(entries >= 0, weights[entries.clamp_min(0)], weights.new_ones(()))
+        padded = torch.cat((seat_values, seat_values.new_zeros(1, N, 2)))
+        index = torch.where(seats >= 0, seats, S).reshape(-1)
+        operands = padded.index_select(0, index).reshape(T, K, N, 2)
+        operands = torch.where((entries >= 0)[:, :, None, None], operands, 1.)
+        lanes = operands.pow(power[:, :, None, None]).prod(1)
+    elif K == 1:
         lanes = seat_values.index_select(0, seats[:, 0].clamp_min(0))
     else:
         padded = torch.cat((seat_values, seat_values.new_ones(1, N, 2)))

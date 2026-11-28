@@ -565,6 +565,18 @@
       "reads": "absolute"
     },
     {
+      "file": "bin/SentenceLooks.py",
+      "function": "Looks._known",
+      "attributes": [
+        "when"
+      ],
+      "role": "attention field read",
+      "previous_absolute_time": false,
+      "now": "Transports the widest look's time band into the field at done; the single output reads its evidence, and no learned scorer receives the band.",
+      "line": 725,
+      "reads": "absolute"
+    },
+    {
       "file": "bin/Spaces.py",
       "function": "ConceptualSpace._bind_read",
       "attributes": [
