@@ -3067,6 +3067,15 @@ UNKNOWN and the rest of the whole, two wholes. One of each gives the UNKNOWN a p
 towers, a part it holds from below and a whole it falls under from above, which is what a
 percept's code is. The toy above did the first only.
 
+**Ignoto (Alec, 2026-11-28).** "lets call the unknown percept as 'ignoto'. So in the
+beginning we see one of those. Then we see something: perhaps the letter A, perhaps a cup of
+coffee. So we then see the world as ignoto-coffee (property) and coffee (particle)."
+
+My reading (Claude). The whole is not looked for apart from the part: it is what is left.
+Each thing made out is a pair, a particle (the thing, rooted in parts) and a property (the
+ignoto without it, rooted in the whole), figure and ground. What is left is itself an ignoto
+and is divided again when something is made out in it. The name replaces UNKNOWN above.
+
 ### 9.17.5.13 The delimiter: what the cut turned on is said again, and is no leaf (2026-11-28)
 
 Alec: "we need to add spaces to the syntax as a delimiter, and have that reproduce spaces at
