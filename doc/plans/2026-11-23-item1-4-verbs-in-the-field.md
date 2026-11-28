@@ -2738,6 +2738,36 @@ the radix layer, and the trimming in `WordSurfaces`. Chunking (`FormLinks`: ever
 a unit counted, promoted at three readings) has no rule about characters, but it runs inside
 units only, so it inherits the cut.
 
+**From one whole and from atoms, by need (Alec, 2026-11-28).** "The toy should start from one
+whole. probably parts should start from atoms. If both are driven by attention, can we skip
+over unneeded parts and wholes? that most resembles the human mind mereologically, which learns
+in virtue of needing to learn and starting from the 'basic level'."
+
+**The toys (Claude, 2026-11-28; `doc/Philosophy.md`, 172,224 bytes, nothing seeded).**
+
+*Dividing the one whole by what it foretells* (a property is split where that most lowers the
+uncertainty of the next byte). The first division is not letters from the rest: it is vowels
+(with the space and the digits) from consonants, saving 0.25 bits a byte. The space is its own
+property (with a few others) at the fourth division, the digits at the ninth, kinds of
+punctuation at the fifth and eleventh. After twelve divisions the cost has gone from 4.72 to
+3.89 bits a byte against 3.66 for a property to each byte. No property is "letter"; the letters
+are several properties (vowels in three, consonants in four). Units cut at the first division
+are not words (39% agree with runs of letters).
+
+*Boundaries chosen by the recurrence of the units they make* (a byte becomes a boundary while
+that most raises the share of text covered by units read three times or more). In order:
+space (40.2%), newline (48.3%), `-`, `.`, `,`, `*`, `:`, `(`, `;`, `"`, `)`, `'` (60.2%). No
+letter is ever chosen. 94.2% of the units are runs of letters by the rule.
+
+*Chunking.* For the 616 units read three times or more: every run inside them is 1,416 parts;
+each held directly over its bytes is 616; 91 runs are found inside eight or more different
+units.
+
+So the cut and the classes come from two needs. Recurrence finds the boundary bytes, and with
+them the words, with no class of letter given. Substitution finds the classes, and its classes
+are not the rule's. A "letter" is then what is left between boundaries, or a union of learned
+properties, as he said of attention: "the property that specifies 'letters' as ORd runs".
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
