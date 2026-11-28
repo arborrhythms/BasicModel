@@ -2471,6 +2471,26 @@ repair, in the pass after the one above unless marked:
     not in the answer's parameter group; `PositiveEvidence.py:218` counts a lane now always
     zero; `test_v5` returns early under the setting.
 
+**Built (aa39dc4900), and the sweep of 6fa75a37e6.** The Sigma is read both ways by the full
+entries (`back_rows`, `entries_read`); the table's what columns are one lane. A full sweep of
+6fa75a37e6 on a copy stopped for memory at 4,432 of 7,896 cases
+(`test_one_backward_standing.py::test_native_packing_after_training_with_selected_backward[True-0.0]`,
+8.42 GiB against a limit of 8) with 44 cases failing in 27 tests.
+
+Text for the implementer, the repair pass (Claude):
+
+1. The repairs 3 to 7, 9 and 10 of the static review above. For 6: under the setting a
+   concept's own entry is held once, in the full matrix, begun at one there; no sparse entry
+   is written beside it.
+2. The duplicate lane of `PerceptBank.activity` becomes one lane, with every reader.
+3. Every case the sweep found failing, each traced to its cause and repaired where the cause is
+   a defect of these builds against this section and §9.17.5.10; and the memory of the test
+   that stopped the sweep, compared with 65b3daccf7.
+4. Left as they are, for Alec: the spread by containment; the place concept's readings band
+   (a place where no reading starts); the command line's optimizer for XOR; the spoken
+   request, which fails since 778e41ce78 because every output candidate's request roles are
+   zero.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
