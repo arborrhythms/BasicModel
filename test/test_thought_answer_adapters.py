@@ -149,7 +149,9 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
     object.__setattr__(model, 'languageSpace', SimpleNamespace(
         program_meaning=lambda item, _registry: query,
         # This adapter fixture stubs every numerical synthesis operation.
-        generation_scope=nullcontext))
+        generation_scope=nullcontext,
+        # As with every operator running: the answer is not one output.
+        answers_once=lambda: False))
     from Memory import ShortTermMemory
     object.__setattr__(model.conceptualSpace, 'stm', ShortTermMemory(concept_dim=width))
     from clock_fixtures import for_stm
@@ -158,6 +160,8 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
     model._select_perceptual_bindings = lambda *_a: ()
     model._condition_answer_on_question = lambda idea, _context, **_kwargs: idea
     model._synthesis_guard = nullcontext
+    # As a built model with data/model.xml's outputIntensity of 1.
+    model.answers_intensity = True
     object.__setattr__(model, 'perceptualSpace', SimpleNamespace())
     object.__setattr__(model, 'outputSpace', SimpleNamespace(from_percepts=lambda idea: idea))
     model.attention_budget = 128

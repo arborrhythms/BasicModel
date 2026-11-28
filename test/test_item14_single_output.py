@@ -17,13 +17,14 @@ import pytest
 import torch
 
 
-def running(tmp_path, monkeypatch, rules):
+def running(tmp_path, monkeypatch, rules, *, words=8, width=32):
     """The small model of the looks' tests with only the operators
-    ``rules`` running (the key ``rulesAvailable``)."""
+    ``rules`` running (the key ``rulesAvailable``), reading up to ``words``
+    words in ``width`` bytes."""
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets=str(words), input_width=width,
         concept_rows=64, training_overrides={'reconstructionPlacement': 'eager'},
         language_overrides={'rulesAvailable': rules})
     model._tensor_peer_while_eager = True
@@ -281,5 +282,130 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
         print('   returned', [(case['input'], case.get('returned')) for case in report['cases']])
         print(f'mean A before {before:.4f}, after {after:.4f} | seconds {time.time() - began:.0f}')
         assert torch.isfinite(torch.tensor((before, after))).all()
+    finally:
+        model.End()
+
+
+@pytest.mark.slow
+def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, eager_reading):
+    """A measurement, not a gate (plan §9.17.2, the note): on a model whose
+    running operators are ``attend`` and ``done``, with no training, inputs
+    of 1 to 16 of the 1.00 row's words, each read twice: once as the model
+    reads (its first look is ``attend``'s, untaught), once with a reading
+    supplied whose first look is on one chosen word
+    (``AttentionLesson.supplied_reading``). From each reading the single
+    output (``Output.single_output``) is made from the opening's wide look
+    and from the first look's field. Printed: for the wide look, the share
+    of the input's word bytes put back right and the charge of the whole
+    input (``SentenceField.answer_charge``, the reconstruction's own
+    charge); for each, at the chosen word's bytes, the mean amount of the
+    right byte, the share decoded right and the charge of the word at its
+    place and at place zero; and each field's greatest reading on the word
+    and, in the mean, on each other word, with the request's ask."""
+    import Output
+    from SentenceLooks import Looks
+    from AgeChart import chart
+    from AttentionLesson import supplied_reading
+    from Assessment import begin_echo_lesson
+    from SentenceField import answer_charge
+    from test_item17_echo import echo
+    from test_item17_places import nominate
+    began = time.time()
+    words = [case.text for case in next(cases for age, _, cases in chart() if age == 1.0)]
+    lengths = (1, 2, 3, 4, 6, 8, 12, 16)
+    inputs = [[words[(n + k) % len(words)] for k in range(n)] for n in lengths]
+    chosen = [n // 2 for n in lengths]
+    model = running(tmp_path, monkeypatch, 'attend', words=16, width=128)
+    try:
+        assert begin_echo_lesson(model) == ('done',)
+        nominate(model, tuple(words) + tuple(' '.join(row) for row in inputs))
+        supervise(model, monkeypatch, [row[at] for row, at in zip(inputs, chosen)])
+        looks, single, run = [], Output.single_output, Looks.run
+        made = {}
+
+        def kept(self, *args, **kwargs):
+            looks.append(self)
+            return run(self, *args, **kwargs)
+
+        def measured(model_, derivation, field):
+            result = single(model_, derivation, field)
+            path = looks[-1]
+            fields = [entry['field'] for entry in path.fields[:2]]
+            made.update(fields=fields, wide=single(model_, derivation, fields[0]),
+                        look=single(model_, derivation, fields[1]) if len(fields) > 1 else None,
+                        index=int(path.decisions[0]['index'][0]) if path.decisions else None,
+                        request=(path.decisions[0]['request'][:model_.request_read.rows, 0, 0].clone()
+                                 if path.decisions else None))
+            return result
+        monkeypatch.setattr(Looks, 'run', kept)
+        monkeypatch.setattr(Output, 'single_output', measured)
+
+        def read(index, row, supplied):
+            made.clear(); looks.clear()
+            text = ' '.join(row)
+            with torch.no_grad():
+                if supplied is None:
+                    echo(model, index, text, train=False, optimizer=None)
+                else:
+                    with supplied_reading(model, [supplied]):
+                        echo(model, index, text, train=False, optimizer=None)
+            model.End()
+            return dict(made)
+
+        def at_word(construction, raw, lo, hi, word):
+            amounts = construction.byte_amounts[0:1].detach().float()
+            span = torch.arange(lo, hi)
+            right = amounts[0, span, raw[lo:hi]].mean()
+            decoded = (construction.surface[0, 0, lo:hi].long() == raw[lo:hi]).float().mean()
+            return (float(right), float(decoded), float(answer_charge(model, amounts, word, lo)[0]),
+                    float(answer_charge(model, amounts, word)[0]))
+
+        def by_word(field, spans, at):
+            evidence = field.evidence[:, 0, :, 0].float().amax(0)                  # [readings]
+            where = field.where[0, :evidence.shape[0]].long()
+            def greatest(lo, hi):
+                inside = (where[:, 0] >= lo) & (where[:, 1] <= hi) & (where[:, 1] > where[:, 0])
+                return float(evidence[inside].max()) if bool(inside.any()) else 0.
+            values = [greatest(lo, hi) for lo, hi in spans]
+            others = [v for k, v in enumerate(values) if k != at]
+            return values[at], (sum(others) / len(others) if others else None)
+
+        print()
+        print('n  | wide: bytes right, charge of input | word at its place (right-byte amount, decoded right, '
+              'charge at place, charge at 0): wide / untaught look / supplied look | field on the word, '
+              'mean on the others: wide / untaught look / supplied look | untaught look took, ask mean')
+        rows = []
+        for index, (n, row, at) in enumerate(zip(lengths, inputs, chosen)):
+            text = ' '.join(row)
+            raw = torch.tensor(list(text.encode('utf8')))
+            spans, place = [], 0
+            for word in row:
+                spans.append((place, place + len(word.encode('utf8'))))
+                place = spans[-1][1] + 1
+            lo, hi = spans[at]
+            untaught = read(index, row, None)
+            forced = read(index, row, [row[at]] + [w for k, w in enumerate(row) if k != at])
+            wide = untaught['wide']
+            inside = torch.zeros(len(raw), dtype=torch.bool)
+            for a, b in spans:
+                inside[a:b] = True
+            right = float((wide.surface[0, 0, :len(raw)].long() == raw)[inside].float().mean())
+            whole = float(answer_charge(model, wide.byte_amounts[0:1].detach().float(), text)[0])
+            cells = [at_word(wide, raw, lo, hi, row[at])]
+            fields = [by_word(untaught['fields'][0], spans, at)]
+            for made_ in (untaught, forced):
+                cells.append(None if made_['look'] is None else at_word(made_['look'], raw, lo, hi, row[at]))
+                fields.append(None if made_['look'] is None else by_word(made_['fields'][1], spans, at))
+            ask = untaught['request']
+            fmt = lambda c: 'none' if c is None else '(' + ', '.join(f'{v:.3f}' for v in c) + ')'
+            fmtf = lambda f: 'none' if f is None else f'{f[0]:.3f}, ' + ('-' if f[1] is None else f'{f[1]:.3f}')
+            print(f'{n:<2} | {right:.3f}, {whole:.3f} | ' + ' / '.join(fmt(c) for c in cells) + ' | '
+                  + ' / '.join(fmtf(f) for f in fields)
+                  + f' | word {untaught["index"]} (chosen {at}), ask '
+                  + ('none' if ask is None else f'{float(ask.mean()):.4f} (max {float(ask.max()):.4f})')
+                  + f' | supplied look took word {forced["index"]}')
+            rows.append((right, whole))
+        print(f'seconds {time.time() - began:.0f}')
+        assert torch.isfinite(torch.tensor(rows)).all()
     finally:
         model.End()

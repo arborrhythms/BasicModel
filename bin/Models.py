@@ -10241,19 +10241,29 @@ class BasicModel(BaseModel):
     def _output_target_cost(self, construction, values):
         """Answer error on already realized outputs; targets never enter a walk.
 
-        A text answer is scored on the answer's bytes; an answer of values on
-        the field's readout where the answer carries the field it is made
-        from (:func:`Output.intensity`, a text model's answer of values),
-        else on the realized output (the numeric head's)."""
+        A text answer is scored on the answer's bytes: the single output
+        (:func:`Output.single_output`) by the input reconstruction's charge
+        (:func:`SentenceField.answer_charge`), the generate walk's answer by
+        :func:`FieldReverse.answer_pyramid_cost`. An answer of values is
+        scored on the field's readout where the answer carries the field it
+        is made from (:func:`Output.intensity`, a text model's answer of
+        values), else on the realized output (the numeric head's)."""
         self._refuse_answer_kinds(values)
         from Output import intensity
         values_out = (intensity(self, construction) if isinstance(construction, AnswerConstruction)
                       and any(value is not None and not isinstance(value, str) for value in values) else None)
+        single = isinstance(construction, AnswerConstruction) and any(
+            isinstance(step, dict) and step.get('operation') == 'output:single' for step in construction.trace)
         costs=[]
         for row,value in enumerate(values):
             actual=construction.actual[row:row+1]
             if value is None:
                 costs.append(torch.zeros((), device=actual.device))
+            elif isinstance(value,str) and single:
+                # The single output is the reconstruction's own reversal, so
+                # it is charged as the reconstruction is, at place zero.
+                from SentenceField import answer_charge
+                costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value).squeeze(0))
             elif isinstance(value,str):
                 from FieldReverse import answer_pyramid_cost
                 costs.append(answer_pyramid_cost(self.perceptualSpace.percept_store,

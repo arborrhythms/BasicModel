@@ -1553,6 +1553,48 @@ So the three are one mechanism and not alternatives: the trace says what
 was active together, the delayed columns say in what order, and the Pi
 says whose vectors move.
 
+### 9.17.4 Measured: the wide look loses nothing, and a look on the word gains nothing (Claude, 2026-11-27)
+
+Built for §9.17.2: `SentenceField.contents` is the one content read, and
+both `SentenceField.charge` (the reconstruction) and
+`SentenceField.answer_charge` (the single output's text answer) score it
+with `Layers.Error.pyramid`. The generate walk's answers keep
+`FieldReverse.answer_pyramid_cost`, which is a different computation: it
+also charges content put back that was not wanted.
+
+Measured (`test_f_the_wide_look_and_one_look_as_the_input_grows`, slow),
+on a model with `attend` and `done` alone and no training, inputs of 1 to
+16 words:
+
+- *The wide look loses nothing with length.* Every byte of every word is
+  decoded right at every length. The whole input's charge is 0.35 at one
+  word and 0.55 to 0.65 from two to sixteen; the floor is the strength of
+  what is put back (the right byte at about 0.76, not 1), not a loss of
+  content or place.
+- *A look forced on the chosen word gives that word no better.* Its bytes
+  come back at the same strength as from the wide look (0.762 against
+  0.762). What the look does is drop every other word (their field falls
+  to 0).
+- *An untaught look is uniform and weak.* `RequestRead.install` starts
+  `ask` at `requestReadStart` (−4), so every concept is asked at 0.018;
+  the field on the word is 0.09 to 0.52 against 0.71 to 0.91 in the
+  opening, and the look lands on another word in half the cases.
+- *The reconstruction's charge does not charge what is extra.* It is one
+  less the match over the wanted content. So a wide look that puts back
+  the whole input is charged the same for the answer's word as a look
+  that puts back the word alone; and an answer of nothing costs nothing
+  whatever is said.
+- *Nothing carries an answer's place.* A supervised answer is a string
+  (`Data.text_answers`, `WhatAnswer.what`); the charge is taken at place
+  zero.
+
+So as built a look can only lose: it gives the word at the same strength
+and removes the rest, and neither is charged for. For `attend` to be kept
+by its use, one of these has to hold: what is said beyond the answer is
+charged (so that dropping the other words pays); or a wide look gives a
+word more weakly or coarsely than a narrow one (so that a look adds
+detail). Open, for Alec.
+
 ### 9.18 Text and intensity, in and out (Claude, 2026-11-27; text for the implementer)
 
 By §9.8 ("two kinds of input, and two kinds of output, and parameters on

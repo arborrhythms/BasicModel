@@ -402,7 +402,6 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     bytes there; the forms are those present in the input's bytes
     (:func:`FieldReverse.forms_in`). Returns the input's bytes' ``.what``
     at each place of its readings, hidden bytes included."""
-    from FieldReverse import byte_rows, content, sentence_forms
     from Omission import target as omission_target
     targets = omission_target(model)
     raw = (model._staged_concepts_in if targets is None else targets['raw'])[:, 0].long()
@@ -412,11 +411,7 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     positions = torch.arange(raw.shape[1], device=raw.device)
     scope = ((positions[None, None] >= field.where[..., :1]) &
              (positions[None, None] < field.where[..., 1:])).any(1)
-    radix = model.perceptualSpace.percept_store
-    rows = byte_rows(radix).to(raw.device)
     amounts = getattr(carrier, '_reconstruction_amounts', carrier._radix_activity.amounts)
-    codes = (radix._basis.lookup_rows(rows.clamp_min(0)) * (rows >= 0)[:, None]).to(amounts)    # [256, what]
-    wanted = codes[raw.clamp(0, 255)] * scope[..., None].to(codes)
     asked = scope
     hidden = torch.as_tensor(hidden, device=raw.device).expand(len(raw))
     bytes_hidden = None if targets is None else targets.get('bytes')
@@ -429,21 +424,57 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     if silent is not None:
         # Silence puts back NULL at every place.
         amounts = torch.where(silent.to(amounts.device)[:, None, None], 0., amounts)
+    put, target, wanted = contents(model.perceptualSpace.percept_store, amounts, raw, scope, asked)
+    # Keep the spatial pyramid's original levels and the target's public shape.
+    if raw.shape[1] < full_width:
+        padding = (0, 0, 0, full_width - raw.shape[1])
+        target = F.pad(target, padding)
+        wanted = F.pad(wanted, padding)
+    errors.pyramid(name + '.pyramid', put, target, mask=active,
+                   weight=model.loss.reconstruction_scale, category='reconstruction')
+    return wanted
+
+
+def contents(radix, amounts, raw, scope, asked):
+    """The two sides of a charge (:func:`charge`, :func:`answer_charge`):
+    the content (:func:`FieldReverse.content`) of the graded bytes put back
+    ``amounts`` ``[B, P, 256]``, and that of the bytes ``raw`` ``[B, P]``
+    wanted at the places ``asked``, each place's byte and each form of the
+    percept store present in the wanted bytes there
+    (:func:`FieldReverse.sentence_forms`). Returns ``(put, target,
+    wanted)``: ``target`` is detached; ``wanted`` is the ``.what`` of the
+    wanted byte at each place of ``scope``."""
+    from FieldReverse import byte_rows, content, sentence_forms
+    rows = byte_rows(radix).to(raw.device)
+    codes = (radix._basis.lookup_rows(rows.clamp_min(0)) * (rows >= 0)[:, None]).to(amounts)    # [256, what]
+    wanted = codes[raw.clamp(0, 255)] * scope[..., None].to(codes)
     rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True)
     form_codes = torch.where(found[:, None], radix._basis.lookup_rows(rows_of).to(amounts), 0.)
     with torch.no_grad():
         target = wanted * asked[..., None]
         if rows_of.numel():
             target = target + cover.to(form_codes) @ form_codes
-    # Keep the spatial pyramid's original levels and the target's public shape.
-    if raw.shape[1] < full_width:
-        padding = (0, 0, 0, full_width - raw.shape[1])
-        target = F.pad(target, padding)
-        wanted = F.pad(wanted, padding)
-    errors.pyramid(name + '.pyramid', content(amounts, codes, spellings, form_codes),
-                   target, mask=active,
-                   weight=model.loss.reconstruction_scale, category='reconstruction')
-    return wanted
+    return content(amounts, codes, spellings, form_codes), target, wanted
+
+
+def answer_charge(model, amounts, text, place=0):
+    """The error of a text answer put back as graded bytes ``amounts`` ``[1,
+    P, 256]``, charged as the input's reconstruction is (:func:`charge`):
+    the content put back against the content of ``text``'s bytes standing
+    at byte ``place``, by the spatial pyramid match (one less the match over
+    the wanted content's total, :meth:`Layers.Error.pyramid`). Returns
+    ``[1]``."""
+    from Layers import Error
+    wanted = torch.tensor(list(text.encode('utf8')), dtype=torch.long, device=amounts.device)
+    width = max(amounts.shape[1], place + len(wanted), 1)
+    raw = amounts.new_zeros(1, width, dtype=torch.long)
+    raw[0, place:place + len(wanted)] = wanted
+    positions = torch.arange(width, device=amounts.device)[None]
+    scope = (positions >= place) & (positions < place + len(wanted))
+    put, target, _ = contents(model.perceptualSpace.percept_store,
+                              F.pad(amounts, (0, 0, 0, width - amounts.shape[1])), raw, scope, scope)
+    errors = Error()
+    return errors.pyramid('answer', put, target).reshape(1)
 
 
 def _reconstruct_core(recon_percepts, field_where, cost, raw, decoded,

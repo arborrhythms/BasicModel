@@ -63,6 +63,8 @@ class SentenceFixture:
         # These fixed point fixtures have no learned event-action owner.
         self.language.verb_action = lambda: None
         self.language.modifier_action = lambda: None
+        # As a language with every operator running: the answer is not one output.
+        self.language.answers_once = lambda: False
         self.words = {}
         from PartsOfSpeech import PartsOfSpeech, formal_arguments
         self.language.parts_of_speech = PartsOfSpeech(formal_arguments((*self.binary, *self.unary)))

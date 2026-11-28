@@ -15525,9 +15525,9 @@ class Error:
         """Register the error of a content put back against the input's as
         one less their pyramid match over the input's total
         (:meth:`pyramid_match`): nothing when the output is the input, one
-        when they share nothing."""
+        when they share nothing. Returns the term's value."""
         K, total = self.pyramid_match(put, wanted, axes)
-        self.error(name, total - K, total, **options)
+        return self.error(name, total - K, total, **options)
 
     def error(self, name, error, baseline, *, mask=None, weight=1.,
               space=None, category='other', objective=None, trained=True, row=None,
