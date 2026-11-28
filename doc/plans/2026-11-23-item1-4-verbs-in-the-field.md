@@ -2722,6 +2722,22 @@ every row of its modality holds them (`what_entries` for a what row, `where_entr
 the same on the way up and the way back; it holds no fixed value in `SparsePiLayer3.value`.
 `basicFullL1` then has weights that move: report the table of §9.17.5.11 item 6 again on XOR.
 
+**What analysis learns today (a read-only survey, 2026-11-28).** A property is a row of
+`PrimitiveProperties.members`, a learned membership over the 256 bytes. Nine rows are begun by
+rule from `Layers._CHAR_CLASS_RANGES` (letter, digit, whitespace, punctuation, capital,
+control, high byte, pad) and one, `word`, is fixed to the letters and cannot learn. Rows are
+split by LBG at a reset; memberships take a gradient. A unit is cut where a column that begins
+or ends units changes (`begins_weight`, `ends_weight`, `atom_level`, over the 256 bytes and the
+property rows); those weights are learned by a score of recurrence less density, but only when
+`boundaryLearningRate` is above zero, and no configuration sets it so. One slow test does, from
+a cold start, and finds the space as the boundary. Fixed by rule regardless: `pin_word_table`
+(a run of letters is one unit, overriding every cut inside it), the discarding of whitespace
+by a list of bytes and of byte 0, the `canonical` start that turns cuts on at whitespace,
+punctuation and pad, `_analysis_type_lut` (everything else is a letter), `word_tiling` gating
+the radix layer, and the trimming in `WordSurfaces`. Chunking (`FormLinks`: every substring of
+a unit counted, promoted at three readings) has no rule about characters, but it runs inside
+units only, so it inherits the cut.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
