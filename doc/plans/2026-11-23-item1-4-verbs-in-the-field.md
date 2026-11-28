@@ -2980,6 +2980,32 @@ Text for the implementer, the next pass on the branch (Claude):
    words first, used by the 19 tests named above in place of an untaught model; none is
    skipped and no weight is set by hand.
 
+**A long percept with a few parts, its spelling learned by loss (Alec, 2026-11-28).** "Its
+tempting to give the percept some limited number of known parts, even though that doesn't
+ground it invertably in letters, so we learn that it has a few parts. Hopefully the incorrect
+spelling will incur a loss that will cause attention to learn the spelling, and thus compose
+the percept completely over its parts. Can you see if that is currently happening?"
+
+Traced in the source (a read-only trace, 2026-11-28; nothing run). Partly, partly, and no.
+
+- *A few parts, yes.* `FormLinks.cover` tiles a unit left to right by the longest promoted
+  form, else by bytes, and keeps the first `formLongest` (32); the rest are dropped and
+  nothing is raised. The unit's percept is the greatest, coordinate by coordinate, of the kept
+  parts' codes (`synthesize_word_parts`), under no gradient. The flag `word_truncated` is read
+  by no training code. Beside that, the whole unit is its own row of the form table, spelled
+  in full.
+- *A loss for a wrong spelling, partly.* The target is the unit's whole surface
+  (`WordSurfaces.bytes_at`), not the kept parts. But `_byte_word_cost` on a model with
+  identities is 0 or 1 a word, read back exactly or not, and carries no gradient. The charge
+  at the opening (`SentenceField.charge`) does compare every byte and is differentiable.
+- *Reaching attention, no.* The cover takes no input from attention, so a look cannot change
+  a unit's parts. The opening's charge is made before any look. No differentiable path from
+  spelling to where a look goes was found; whether the byte cost enters the walk's credit
+  (`SentenceCredit`) was not determined.
+- *Composed over its parts later, slowly.* The cover is made afresh at each reading, so a
+  form inside the unit is used once it is promoted and has its row. But a form's count rises
+  only when it is read as a whole unit; a run inside a long unit never counts.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
