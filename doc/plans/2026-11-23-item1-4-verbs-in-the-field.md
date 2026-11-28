@@ -2059,6 +2059,40 @@ the window is the salience map; the opening has no map).
    how many of a look's 256 are filled when it is on one word; and a
    short training with `attend` and `done` running.
 
+### 9.17.5.6 Built and measured: the slots are there; a look gathers almost nothing (Claude, 2026-11-27)
+
+Built as §9.17.5.5: `BasicPercepts.chosen` and `about_the_window` (the
+choice by size about the window), the whole input's bracket kept, the
+opening chosen by size with `Salience.before_the_sentence` for ties,
+`read_bank(each=True)` and `SentenceLooks.occurrence_readings` (a look's
+occurrences as readings, `Understanding.HeldField`), two fields of
+`STMChunks` for a slot's percepts with `hold` and `held_percepts` and the
+kind `LOOK` for a slot a look alone made, and `Looks.field_at_done` as
+every slot held side by side, pasted with the stronger standing.
+`openReadings` and the merging of §9.17.5.1 are gone.
+
+Two things are wrong, both in Claude's text and not in the building:
+
+1. *The wholes' half is always empty.* The text took the window's width
+   as the extent of everything the map passes, so nothing that passes is
+   larger than the window. Every look returns parts only, 128 of the
+   256.
+2. *A look on a word returns 3 of 256.* Only occurrences the asked
+   concepts read get a share (`min(share, own)`), and a word's own bytes
+   get none. So a look does not gather the detail inside its place.
+
+Measured (`test_g`, slow). Text of 64 words: 351 occurrences; the opening
+returns 128, the whole input first, leaving out 223 of the 264 single
+bytes. Forced looks: the charge stays at 0.49 to 0.50 from none to seven
+looks, and the bytes put back right at 0.91, rising to 0.94 only at
+seven. A scene of 8 by 8 by 8: 513 occurrences, the opening returns the
+box and the first 127 places; no look reads a scene. Training, three
+rounds: not learned; a run that takes all 32 looks fills STM and puts the
+opening's slot out, and its charge is 0.93.
+
+Open, for Alec: what is taken as a look's window, and which occurrences
+are candidates for its 256 (below, asked the same day).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

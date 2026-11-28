@@ -38,7 +38,8 @@
     <candidateThings>64</candidateThings>
     <!-- The least value at which a structure is read. -->
     <structureReadThreshold>0.001</structureReadThreshold>
-    <!-- The rows of the table a look presents: the attended percepts. -->
+    <!-- The rows of the table a look presents: the attended percepts, half
+         parts of the look's window and half wholes that hold it. -->
     <attendedPercepts>256</attendedPercepts>
     <!-- The input's reconstruction, leaf by leaf: the sharpness of the match
          of a recreated .what against the percept codebook (on the cosine),
@@ -134,10 +135,6 @@
          no occurrence's share is held at its own activity and the request
          is taught from the first look. -->
     <requestReadStart>-4</requestReadStart>
-    <!-- How many readings the opening's wide look returns: the most
-         salient after the priority projected from above. What it leaves
-         out is the detail a look gathers. At 65536 no opening is cut. -->
-    <openReadings>65536</openReadings>
     <thoughtSearchExhaustion>1</thoughtSearchExhaustion>
 
     <!-- Reverse from the idea rather than replaying the forward grammar trace.

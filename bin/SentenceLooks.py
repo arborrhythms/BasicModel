@@ -104,7 +104,8 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
 
 
 def narrow(model, bank, request, own, concepts, known, eligible):
-    """Read the requested field and score the still eligible occurrences on that field."""
+    """Read the requested field and score the still eligible occurrences on
+    that field; with them, the look's activity over the occurrences."""
     rows = model.request_read.rows
     general = len(request) > rows
     prior = own.new_zeros(concepts.shape)
@@ -127,7 +128,7 @@ def narrow(model, bank, request, own, concepts, known, eligible):
         strength = (supported - torch.where(best.isfinite(), best, 0.)).exp()
         strength = F.pad(strength, (0, field.evidence.shape[2] - strength.shape[1]))
         field = field.scaled_at_locations(strength)
-    return field, extent, scores
+    return field, extent, scores, activity
 
 
 def lower(own, bank, index, rows):
@@ -303,7 +304,7 @@ class WordForecast:
 
 class Looks:
     """One path's looks and grammar decisions; words arrive on demand."""
-    def __init__(self, model, walk, sid, present, *, prior=None, draw=None, kept=None):
+    def __init__(self, model, walk, sid, present, *, prior=None, draw=None, kept=None, hold=None):
         self.model, self.walk, self.sid, self.present = model, walk, sid, present
         self.prior, self.draw, self.kept = prior, draw, kept
         # One choice of the compose loop at each round (attend or done),
@@ -318,9 +319,14 @@ class Looks:
         self.supplied = getattr(model, '_attention_supplied_reading', None)
         # What the looks read and carry between steps (see begin).
         self._walk_state = None
-        # The path's STM as it stands (run's ``stack``), and the field at
-        # done made from it as the looks end (field_at_done).
-        self._stack = self.done_field = None
+        # The path's STM as it stands (run's ``stack``); how a look's
+        # percepts are kept there, ``hold(percepts, activity, rows, slot,
+        # opening=)``, which keeps what a look returned in an STM slot
+        # (:meth:`Memory.STMChunks.hold`) and gives the slot; what STM holds
+        # of the looks as they end, and the field at done made from it
+        # (field_at_done).
+        self._hold = hold
+        self._stack = self._held = self.done_field = None
 
     def source_orders(self):
         """Original word positions in each row's interpretation order."""
@@ -542,6 +548,16 @@ class Looks:
                                else Looks._look_interpret_and_spread),
             own=own, memory=memory, primed=primed, surprise=surprise,
             closed=torch.zeros_like(self.present))
+        # The opening is look zero, and a slot of STM like every look: it
+        # holds the occurrences the opening returned at their own activity.
+        # They are chosen again here as the opening's read chose them
+        # (:func:`BasicPercepts.chosen`, with no map).
+        if self._hold is not None:
+            from BasicPercepts import chosen
+            from Salience import before_the_sentence
+            percepts, activity = returned(*chosen(bank, priority=before_the_sentence(owner, bank)),
+                                          bank.activity, own=True)
+            self._hold(percepts, activity, self.present, None, opening=True)
 
     def step(self, arrive, stack=None):
         """One round of the compose loop: one operator is taken in each row,
@@ -599,7 +615,9 @@ class Looks:
             request = attend(model, units)
         anticipated = self.look_credit.forecast(request) if self.look_credit is not None else None
         unread = live & ~state.accepted & rows[:, None]
-        look_field, extent, words = s.narrow_fn(model, bank, request, own, concepts, state.known, unread)
+        look_field, extent, words, looked = s.narrow_fn(model, bank, request, own, concepts, state.known, unread)
+        from BasicPercepts import chosen
+        percepts, kept = returned(*chosen(bank, share=looked.sum(-1)), looked)
         prediction = None
         if forecasts is not None:
             prediction = forecasts.forecast(extent, rows)
@@ -641,6 +659,7 @@ class Looks:
                           probability, torch.where(rows, proposal, 0.))
         found = index >= 0
         if not compiling and not bool(found.any()):
+            self._keep_look(percepts, kept, rows, torch.zeros_like(rows), index)
             return False
         decision = len(self.decisions)
         before = None if primed is None else primed[0]
@@ -650,14 +669,6 @@ class Looks:
             anticipated, request, found_where, found_code,
             own, memory, stream, word_slots, decision, turn, primed)
         s.own, s.memory, s.primed = own, memory, primed
-        # What this look returned is kept with the STM entry its word makes
-        # (field_at_done): the word taken, -1 where none was found, and the
-        # word's .where band, by which its entry is found in STM.
-        from PrependedSymbols import word_view
-        bands = word_view(model.inputSpace, 'symbol_where')
-        self.fields[-1].update(found=index.clone(), interpreted=interpreted.clone(),
-            band=None if not torch.is_tensor(bands) else
-                 bands[stream, index.clamp(0, bands.shape[1] - 1)].detach())
         if primed is not None:
             self.final = (before, primed[0], primed[1])
             with torch.no_grad():
@@ -684,83 +695,71 @@ class Looks:
                     arrive(word, interpreted & (index == word))
         finally:
             model.__dict__.pop('_fragment_leaf', None)
+        self._keep_look(percepts, kept, rows, interpreted, index)
         return True
 
+    def _keep_look(self, percepts, activity, rows, interpreted, index):
+        """Every look is a slot of STM (plan §9.17.5.5, 6): what it returned,
+        ``percepts`` ``[B, A]`` at ``activity`` ``[B, A, 2]``, is kept in the
+        rows that looked; where its word was interpreted and shifted, in
+        that word's slot (found by the word's ``.where`` band,
+        :meth:`Memory.STMChunks.locate`), else in a slot of its own."""
+        if self._hold is None:
+            return
+        from Memory import STMChunks
+        from PrependedSymbols import word_view
+        slot = torch.full_like(index, -1)
+        bands = word_view(self.model.inputSpace, 'symbol_where')
+        if torch.is_tensor(bands) and self._stack is not None:
+            stream = torch.arange(len(index), device=index.device)
+            band = bands[stream, index.clamp(0, bands.shape[1] - 1)].detach()
+            slot = torch.where(interpreted, STMChunks.locate(self._stack(), band), -1)
+        self._hold(percepts, activity, rows, slot)
+
     def field_at_done(self):
-        """The conceptual field as it stands when ``done`` is taken, made
-        once as the path's looks end (:meth:`end`): what is known, the
-        opening's wide look (its ``openReadings`` readings) with the
-        readings of each look held in STM (:meth:`held_in_stm`). A reading
-        held by the opening and a look, or by two looks, has the greater
-        value; a reading the opening left out stands as the strongest look
-        that returned it. Attached: it is read by the
-        single output (:func:`Output.single_output`), whose cost reaches
-        the request through the looks' readings."""
+        """The conceptual field as it stands when ``done`` is taken: the
+        readings of every slot STM holds as the looks end, side by side on
+        the reading axis (:meth:`_held_field`), made once, when it is first
+        read. Attached: it is read by the single output
+        (:func:`Output.single_output`), whose cost reaches the request
+        through the activity a look's slot holds. The opening's field where
+        the sentence has no bank."""
         if self.done_field is None and self.fields:
-            self.done_field = self._known(self._stack)
+            self.done_field = self._held_field()
         return self.done_field
 
-    def held_in_stm(self, stack=None):
-        """For each look taken (each of ``self.fields`` after the opening
-        that found a word), the rows ``[B]`` in which STM holds what it
-        returned. STM holds ``capacity`` entries: the readings of a look
-        are held while it is among the path's newest ``capacity`` looks
-        and, where its word was interpreted and so made an STM entry, while
-        that entry is in STM (an entry read, ``READ`` above zero, whose
-        ``.where`` band is the word's: :meth:`Memory.STMChunks.locate`).
-        When the entry leaves STM its readings leave with it."""
-        from Memory import STMChunks
-        looks = [entry for entry in self.fields[1:] if 'found' in entry]
-        state = None if stack is None else stack()
-        capacity = int(self.model.conceptualSpace.stm.capacity)
-        held = []
-        for age, entry in enumerate(reversed(looks)):
-            rows = entry['active'] & (entry['found'] >= 0) & (age < capacity)
-            if state is not None and entry['band'] is not None:
-                located = STMChunks.locate(state, entry['band']) >= 0
-                rows = rows & (~entry['interpreted'] | located)
-            held.append(rows)
-        return looks, held[::-1]
-
-    def _known(self, stack):
-        """The union of the opening's readings and the readings held in STM
-        (:meth:`held_in_stm`): one row for a reading held by both, its
-        greater value on each lane (as :func:`ConceptEvidence.union`), so
-        that a look never makes weaker what is known. The fields are
-        put on the concepts of the one with the most (the field's concepts
-        grow as the looks go on), each concept at its own row
-        (:func:`aligned`), and on the widest readings."""
+    def _held_field(self):
+        """The readings of every slot STM holds (:meth:`Memory.STMChunks.held_percepts`,
+        as the looks ended), side by side, each slot's occurrences each a
+        reading of its own at its own place (:func:`occurrence_readings`):
+        what was seen as an overview and in detail, nothing merged. An
+        image's readings, which no look reads, stand after them as the
+        opening read them."""
         opened = self.fields[0]['field']
-        looks, held = self.held_in_stm(stack)
-        if not looks or opened is None:
-            return self.fields[-1]['field']
-        from dataclasses import replace
-        fields = (opened, *(entry['field'] for entry in looks))
-        ids = max(reversed(fields), key=lambda f: f.concept_ids.shape[0]).concept_ids
-        E = max(field.evidence.shape[2] for field in fields)
-
-        def placed(field):
-            value = field.evidence if field.concept_ids is ids else aligned(ids, field.concept_ids, field.evidence)
-            return F.pad(value, (0, 0, 0, E - value.shape[2]))
-        evidence = placed(opened)
-        for entry, rows in zip(looks, held):
-            extent = F.pad(entry['extent'], (0, E - entry['extent'].shape[1]))
-            taken = (rows[:, None] & extent)[None, :, :, None]
-            evidence = torch.where(taken, torch.maximum(evidence, placed(entry['field']).to(evidence)), evidence)
-        widest = max(fields, key=lambda f: f.where.shape[1])
-        return replace(opened, concept_ids=ids, evidence=evidence, where=widest.where, when=widest.when,
-                       wires=widest.wires if widest.wires is not None else opened.wires)
+        s = self._walk_state
+        if s is None or self._held is None or not s.bank.token.shape[1]:
+            # No bank, or a bank of no occurrence (an image alone): what
+            # stands is what the opening read.
+            return opened
+        percepts, activity = self._held
+        field = occurrence_readings(self.model, s.bank, percepts.flatten(1), activity.flatten(1, 2))
+        K = s.bank.where.shape[1]
+        if opened is not None and opened.where.shape[1] > K:
+            field = beside(field, opened, K)
+        return field
 
     def end(self):
         """Close the path's looks: with the unit delay, its kept field is
-        written into the delay; the field at ``done`` is made, with the STM
-        the looks left (:meth:`field_at_done`); the walk's reading is
+        written into the delay; what STM holds of the looks is kept for the
+        field at ``done`` (:meth:`field_at_done`); the walk's reading is
         returned."""
         s = self._walk_state
         if s is not None and s.primed is not None:
             Looks._commit(s.owner, self.final)
         self.done_field = None
-        self.field_at_done()
+        if s is not None and self._stack is not None:
+            from Memory import STMChunks
+            self._held = STMChunks.held_percepts(self._stack())
         return self.walk.reading()
 
     def _opening_primed(self, model, owner, B, held):
@@ -826,6 +825,73 @@ def aligned(to, ids, evidence):
     found = (b.gather(1, source) == a) & (a >= 0)
     index = source.T[:, :, None, None].expand(-1, -1, *evidence.shape[2:])
     return evidence.gather(0, index) * found.T[:, :, None, None].to(evidence)
+
+
+def returned(index, filled, activity, own=False):
+    """What a look returned, as its STM slot holds it: each place of its
+    table the occurrence there (``index`` ``[B, places]`` where ``filled``,
+    else ``-1``; :func:`BasicPercepts.chosen`), ``attendedPercepts`` wide,
+    and its activity ``[B, A, 2]`` from ``activity`` ``[B, occurrences,
+    2]`` (the bank's own where ``own``, which takes no gradient)."""
+    from BasicPercepts import attended_capacity
+    A = attended_capacity()
+    value = activity.gather(1, index[..., None].expand(-1, -1, 2)) * filled[..., None]
+    index = torch.where(filled, index, -1)
+    if own:
+        value = value.detach()
+    width = index.shape[1]
+    return F.pad(index, (0, A - width), value=-1), F.pad(value, (0, 0, 0, A - width))
+
+
+#: What a read of the bank publishes on the concepts' owner, restored after
+#: the readings STM holds are read (occurrence_readings).
+PUBLISHED = ('_percept_field', '_cs_field_where', '_cs_field_when', '_cs_field_wires',
+             '_cs_field_caps', '_cs_field_rows', '_cs_field_concept_ids', '_cs_rung_entries',
+             '_cs_last_a0', '_cs_order0_raw', '_cs_level_act_tensor', '_cs_level_rows', '_cs_wave_qe')
+
+
+def occurrence_readings(model, bank, percepts, activity):
+    """What looks returned, as readings (plan §9.17.5.5, 5): each occurrence
+    ``percepts`` ``[B, N]`` of ``bank`` (``-1`` none) a reading of its own,
+    at its own span with its own ``.where`` wires (from the bank's table),
+    its evidence as :meth:`BasicPercepts.BasicPercepts.read_bank` computes
+    it at ``activity`` ``[B, N, 2]`` before it folds occurrences into words,
+    read up as a look's field is (:func:`perceive`). A :class:`Understanding.HeldField`:
+    its readings overlap. What the read publishes on the concepts' owner is
+    put back as it was, so that no later reader sees it."""
+    from BasicPercepts import table_of, WHERE_WIRES
+    from Understanding import HeldField
+    owner = model._concept_owner()
+    kept = {name: owner.__dict__[name] for name in PUBLISHED if name in owner.__dict__}
+    mtm = getattr(owner, 'mtm', None)
+    nominees = getattr(mtm, '_field_nominees', None)
+    filled = percepts >= 0
+    table = table_of(bank, percepts.clamp_min(0), filled)
+    try:
+        perception = owner.basic_percepts.read_bank(bank, activity, table, each=True)
+        evidence = owner.cs_read_percept_field(perception, keep=False)
+        knowing = owner.cs_forward_content(evidence)
+        ids = owner._cs_field_concept_ids
+        knowing = F.pad(knowing, (0, 0, 0, 0, 0, 0, 0, sum(owner._field_caps()) - len(knowing)))
+    finally:
+        for name in PUBLISHED:
+            owner.__dict__.pop(name, None)
+        owner.__dict__.update(kept)
+        if mtm is not None:
+            mtm._field_nominees = nominees
+    wires = table.table[..., bank.width:bank.width + WHERE_WIRES, 0] * filled[..., None]
+    return HeldField(ids, knowing, perception.where, perception.when, None, wires)
+
+
+def beside(field, opened, start):
+    """``field`` with the readings of ``opened`` from ``start`` on after its
+    own, on its concepts (:func:`aligned`)."""
+    def cat(a, b):
+        return None if a is None or b is None else torch.cat((a, b[:, start:].to(a)), 1)
+    evidence = aligned(field.concept_ids, opened.concept_ids, opened.evidence[:, :, start:])
+    return type(field)(field.concept_ids, torch.cat((field.evidence, evidence.to(field.evidence)), 2),
+                       cat(field.where, opened.where), cat(field.when, opened.when), None,
+                       cat(field.wires, opened.wires))
 
 
 def round_key(chooser, stack, like):

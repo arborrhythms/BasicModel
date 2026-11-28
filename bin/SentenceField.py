@@ -283,6 +283,8 @@ def select_fields(fields, winners, *, indices=None):
     if indices is None and not compiling:
         indices = winners.tolist()
     checked = range(len(fields)) if compiling or indices is None else indices
+    # The selected field is of the kind of those it is selected from.
+    kind = type(fields[0]) if all(type(field) is type(fields[0]) for field in fields) else ConceptualField
     width = max(fields[index].evidence.shape[2] for index in checked)
     placed = all(fields[index].wires is not None for index in checked)
     wire_width = next(field.wires.shape[-1] for field in fields if field.wires is not None) if placed else 0
@@ -302,7 +304,7 @@ def select_fields(fields, winners, *, indices=None):
                 wires.append(field.where.new_zeros(batch, width, wire_width) if source is None else
                     F.pad(source[:, :width], (0, 0, 0, max(0, width - source.shape[1]))))
         evidence = select_streams(values, winners).transpose(0, 1)
-        return ConceptualField(fields[0].concept_ids, evidence, select_streams(where, winners),
+        return kind(fields[0].concept_ids, evidence, select_streams(where, winners),
                                select_streams(when, winners), None,
                                select_streams(wires, winners) if placed else None)
     names, values, where, when, wires = [], [], [], [], []
@@ -329,8 +331,8 @@ def select_fields(fields, winners, *, indices=None):
     selected = select_streams(values, winners)
     selected = torch.cat((selected, selected.new_zeros(batch, 1, width, 2)), 1)
     evidence = selected.gather(1, seats[..., None, None].expand(-1, -1, width, 2)).transpose(0, 1)
-    return ConceptualField(ids, evidence, select_streams(where, winners), select_streams(when, winners), None,
-                           select_streams(wires, winners) if placed else None)
+    return kind(ids, evidence, select_streams(where, winners), select_streams(when, winners), None,
+                select_streams(wires, winners) if placed else None)
 
 
 def native_target(model, field):

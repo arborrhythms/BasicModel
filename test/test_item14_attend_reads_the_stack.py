@@ -47,8 +47,9 @@ def request(model, x, state, stack):
 
 
 def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_path, monkeypatch):
-    """(a) The stack each look's request reads is the STM as the arrivals
-    before it left it (as the sentence begins at the first look). Two
+    """(a) The stack each look's request reads is the STM stack as the
+    arrivals before it left it (as the sentence begins at the first look);
+    the slots the looks keep are off the stack. Two
     sentences that differ in the word reduced at the first look leave
     different stacks; read with the same field, place and flag, they give
     the same request while the stack's weight is zero and different
@@ -70,10 +71,12 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             read(model, text)
             assert all(entry['stack'] is not None for entry in reads)
             # The stack read at each look is the last one an arrival left
-            # before that look (at the first, the sentence's beginning).
+            # before that look (at the first, the sentence's beginning). A
+            # look's own slot is off the stack, so the stack as the request
+            # reads it (request_view) is the arrivals'.
             for k, entry in enumerate(reads):
                 last = [held for at, held in arrivals if at <= k][-1]
-                assert same(entry['stack'], last), (text, k)
+                assert torch.equal(STMChunks.request_view(entry['stack']), STMChunks.request_view(last)), (text, k)
             depths = [int(entry['stack'][STMChunks.DEPTH][0]) for entry in reads]
             print(text, 'depth read at each look', depths)
             assert depths[0] == 0 and depths[1] >= 1

@@ -228,11 +228,14 @@ def test_63_what_a_look_reads_is_its_table(tmp_path, monkeypatch):
         chosen = perception.index[0][perception.reading[0] >= 0]
         extents = (bank.span[0, :, 1] - bank.span[0, :, 0])
         print(dict(capacity=capacity, chosen_extents=sorted(extents[chosen].tolist(), reverse=True)))
-        # Ported (eighth pass): the largest occurrences inside the sentence
-        # came first. Since rule 79 the table is the most salient, a draw
-        # among equals, with no order by extent; with nothing asked every
-        # occurrence is equal, and the table is full.
-        assert len(set(perception.index[0].tolist())) == capacity >= len(chosen)
+        # The opening has no map: its window is the whole input, so it
+        # returns the parts, the largest first, half the count; every
+        # occurrence it passes lies within that window, so the wholes' half
+        # is empty (plan §9.17.5.5, 3 and 4).
+        parts = perception.index[0][:capacity // 2]
+        assert len(set(parts.tolist())) == len(parts)
+        real = extents[extents > 0].sort(descending=True).values
+        assert extents[parts].tolist() == real[:len(parts)].tolist()
     finally:
         model.End()
 

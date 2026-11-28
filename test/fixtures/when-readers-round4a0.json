@@ -565,18 +565,6 @@
       "reads": "absolute"
     },
     {
-      "file": "bin/SentenceLooks.py",
-      "function": "Looks._known",
-      "attributes": [
-        "when"
-      ],
-      "role": "attention field read",
-      "previous_absolute_time": false,
-      "now": "Transports the widest look's time band into the field at done; the single output reads its evidence, and no learned scorer receives the band.",
-      "line": 725,
-      "reads": "absolute"
-    },
-    {
       "file": "bin/Spaces.py",
       "function": "ConceptualSpace._bind_read",
       "attributes": [
@@ -1384,6 +1372,30 @@
       "previous_absolute_time": false,
       "now": "Carries the snapshot's when band unchanged beside its reweighted evidence.",
       "line": 0,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceLooks.py",
+      "function": "occurrence_readings",
+      "attributes": [
+        "when"
+      ],
+      "role": "attention field read",
+      "previous_absolute_time": false,
+      "now": "Carries each held occurrence's own time band into the field at done; the single output reads its evidence, and no learned scorer receives the band.",
+      "line": 848,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceLooks.py",
+      "function": "beside",
+      "attributes": [
+        "when"
+      ],
+      "role": "attention field read",
+      "previous_absolute_time": false,
+      "now": "Joins the opening's image readings' time bands after the held occurrences' in the field at done; no learned scorer receives the band.",
+      "line": 881,
       "reads": "absolute"
     }
   ],

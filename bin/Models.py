@@ -10193,6 +10193,13 @@ class BasicModel(BaseModel):
         self._last_answer_construction = construction
         return construction
 
+    def _reads_done_field(self):
+        """Whether an answer reads the field at ``done``
+        (:meth:`SentenceLooks.Looks.field_at_done`): where answers are
+        supervised and the answer is one output or carries its values."""
+        return bool(self.inputSpace.data.has_supervised_outputs) and (
+            self.answers_intensity or self.languageSpace.answers_once())
+
     def _kept_field_at_done(self, sentence):
         """The conceptual field each stream kept when ``done`` was taken in
         sentence ``sentence``: the field at done of the path kept for that
@@ -22140,9 +22147,16 @@ class BasicModel(BaseModel):
                 separate_closing = field is not None or reading_walk is not None
                 if reading_walk is not None:
                     self._canonical_sentence_bricks = bool(native_support)
+                    def hold(percepts, activity, rows, slot, *, opening=False):
+                        # What a look returned, kept in this path's STM.
+                        nonlocal current_stm
+                        from Memory import STMChunks
+                        current_stm, slot = STMChunks.hold(current_stm, percepts, activity, rows,
+                                                           slot, opening=opening)
+                        return slot
                     looks = Looks(self,reading_walk,sid,present,
                         prior=None if exploit is None else look_trials[0],
-                        draw=None if exploit is None else draw,kept=kept)
+                        draw=None if exploit is None else draw,kept=kept,hold=hold)
                     # Each path reads its own parse: the STM its trial restored
                     # and its own words have shifted and reduced since.
                     reading = looks.run(arrival, stack=lambda: current_stm)
@@ -22158,9 +22172,11 @@ class BasicModel(BaseModel):
                             arrival(word,rows)
                 look_trials.append(looks)
                 # The field as it stands at done, which the single output
-                # reverses (Output.single_output): this path's last look's,
-                # or the opening's where the path took no look.
-                done_field = None if looks is None else looks.field_at_done()
+                # reverses (Output.single_output) and an answer of values
+                # reads: what this path's STM holds of its looks, made where
+                # an answer is read.
+                done_field = (looks.field_at_done() if looks is not None and self._reads_done_field()
+                              else None)
                 self._sentence_done_field = (self._sentence_open_fields.get(sid)
                                              if done_field is None else done_field)
                 attention_trials.append(reading)
@@ -22449,7 +22465,8 @@ class BasicModel(BaseModel):
                     if winner_indices is None else tuple(look_trials[index].fields for index in winner_indices))
                 # Each stream's kept path's field at done (Looks.field_at_done).
                 self._sentence_done_fields = dict(getattr(self,'_sentence_done_fields',{}))
-                self._sentence_done_fields[sid] = (tuple(look.field_at_done() for look in look_trials)
+                self._sentence_done_fields[sid] = (() if not self._reads_done_field() else
+                    tuple(look.field_at_done() for look in look_trials)
                     if winner_indices is None else tuple(look_trials[index].field_at_done() for index in winner_indices))
             audit.update(sentence=sid, departure=draws[0] if draws else None, departures=tuple(draws),
                 actions=tuple(paths), readers=tuple(dict(mse=p.parts[:, 2],

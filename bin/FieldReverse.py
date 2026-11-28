@@ -522,10 +522,25 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
     amounts = value.new_zeros(B, width, 256)
     when_code = ps.subspace.whenEncoding.encode(field.when[..., 0].long()).to(value) if ps.subspace.nWhen else None
     when = None if when_code is None else value.new_zeros(B, width, when_code.shape[-1])
-    for i in range(L):
-        amounts[:, i:i + A] += torch.einsum('bea,bev->bav', q, offsets[:, :, i])
+    from Understanding import HeldField
+    if isinstance(field, HeldField):
+        # The readings overlap (a word, its letters, the whole input): each
+        # leaf's percept is pasted at its greatest place, by its match
+        # there, and where two paste at one place the stronger stands, as
+        # the decoded bytes take the greater.
+        at = (place[..., None] + position).reshape(B, -1)                       # [B, E * L]
+        pasted = q.gather(-1, place[..., None])[..., None] * offsets             # [B, E, L, 256]
+        amounts = amounts.scatter_reduce(1, at[..., None].expand(-1, -1, 256),
+                                         pasted.reshape(B, -1, 256), 'amax', include_self=True)
         if when is not None:
-            when[:, i:i + A] += torch.einsum('bea,be,bed->bad', q, offsets[:, :, i].sum(-1), when_code)
+            strength = pasted.sum(-1)[..., None] * when_code[:, :, None]         # [B, E, L, D]
+            when = when.scatter_reduce(1, at[..., None].expand(-1, -1, when.shape[-1]),
+                                       strength.reshape(B, -1, when.shape[-1]), 'amax', include_self=True)
+    else:
+        for i in range(L):
+            amounts[:, i:i + A] += torch.einsum('bea,bev->bav', q, offsets[:, :, i])
+            if when is not None:
+                when[:, i:i + A] += torch.einsum('bea,be,bed->bad', q, offsets[:, :, i].sum(-1), when_code)
     # The decoded bytes: each leaf's greatest percept at its greatest place.
     rows_of = byte_rows(radix).to(value.device)
     with torch.no_grad():

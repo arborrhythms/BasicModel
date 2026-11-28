@@ -110,26 +110,75 @@ class Attended:
     time: torch.Tensor        # [B, A]
 
 
-def attended(bank, share=None, capacity=None):
-    """The occurrences a look attends and their table (:class:`Attended`).
+def attended(bank, share=None, capacity=None, *, priority=None):
+    """The occurrences a look attends and their table (:class:`Attended`),
+    those :func:`chosen` returns."""
+    return table_of(bank, *chosen(bank, share, capacity, priority=priority))
 
-    All of them where they fit. Otherwise the ``capacity`` most salient by
-    ``share`` ``[B, O]`` (rule 79: "the most salient are those that are
-    returned"), a draw among equals; no order by extent."""
+
+def chosen(bank, share=None, capacity=None, *, priority=None):
+    """Which occurrences of ``bank`` a look returns, each place's occurrence
+    ``[B, capacity]`` and whether it is filled. All of them where they fit.
+    Otherwise, of the occurrences the salience map passes (``share`` ``[B,
+    O]`` above zero), ``capacity`` ordered by size about the look's window
+    (:func:`about_the_window`). The opening has no map (``share`` not
+    given): every occurrence observed passes, its window is all of them,
+    and so the largest are taken first, those of equal size by
+    ``priority`` ``[B, O]``, the priority there before the sentence, where
+    there is any."""
     capacity = attended_capacity() if capacity is None else int(capacity)
     span = bank.span
     B, O = bank.token.shape
     real = span[..., 1] > span[..., 0]
     if O <= capacity:
-        index = torch.arange(O, device=span.device)[None].expand(B, -1)
-        filled = real
+        return torch.arange(O, device=span.device)[None].expand(B, -1), real
+    if share is None:
+        passes = real & (bank.activity[..., 0] > 0)
+        weight = None if priority is None else priority.detach().to(span.device)
     else:
-        share = torch.zeros(B, O, device=span.device) if share is None else share.detach().to(span.device)
-        key = torch.where(real, share.float(), -torch.inf)
-        order = torch.rand(B, O, device=span.device).argsort(-1)
-        order = order.gather(1, (-key.gather(1, order)).argsort(dim=-1, stable=True))
-        index = order[:, :capacity]
-        filled = real.gather(1, index)
+        share = share.detach().to(span.device)
+        passes, weight = real & (share > 0), share
+    return about_the_window(span, passes, capacity, weight)
+
+
+def about_the_window(span, passes, capacity, weight=None):
+    """Which ``capacity`` of the occurrences ``passes`` ``[B, O]`` a look
+    returns, each of size its span's length (``span`` ``[B, O, 2]``), by
+    size about the window, the extent over place of what passes (plan
+    §9.17.5.3): half are parts, those no larger than the window, taken
+    from the nearest its width down; half are wholes, those larger,
+    taken from the nearest up. Those of equal size are taken by ``weight``
+    ``[B, O]``, the greater first, then in the bank's order. A half with
+    fewer is short and its places are empty. What passes lies within the
+    extent of what passes, so with the window read so, the wholes' half
+    stays empty. Returns each place's occurrence ``[B, capacity]`` and
+    whether it is filled."""
+    start, end = span[..., 0], span[..., 1]
+    big = torch.iinfo(span.dtype).max
+    lo = torch.where(passes, start, big).amin(-1, keepdim=True)
+    hi = torch.where(passes, end, -big).amax(-1, keepdim=True)
+    width = (hi - lo).clamp_min(0)
+    size = end - start
+    order = torch.arange(span.shape[1], device=span.device)[None].expand_as(size)
+    if weight is not None:
+        order = (-weight.float()).argsort(dim=-1, stable=True)
+    sized = size.gather(1, order)
+    held = passes.gather(1, order)
+    half = capacity // 2
+    chosen = []
+    for kind, key, room in ((held & (sized <= width), -sized, half),
+                            (held & (sized > width), sized, capacity - half)):
+        rank = torch.where(kind, key, big).argsort(dim=-1, stable=True)[:, :room]
+        chosen.append((order.gather(1, rank), kind.gather(1, rank)))
+    index = torch.cat((chosen[0][0], chosen[1][0]), 1)
+    filled = torch.cat((chosen[0][1], chosen[1][1]), 1)
+    return index, filled
+
+
+def table_of(bank, index, filled):
+    """The table (:class:`Attended`) of the occurrences ``index`` ``[B, A]``
+    of ``bank``, ``filled`` where a place holds one."""
+    span = bank.span
     table = bank.table.gather(1, index[..., None, None].expand(-1, -1, *bank.table.shape[2:]))
     chosen = span.gather(1, index[..., None].expand(-1, -1, 2))
     if bank.registry is not None:
@@ -1981,12 +2030,15 @@ class BasicPercepts(nn.Module):
         object.__setattr__(bank, 'read_basis', None)
         object.__setattr__(bank, 'place_axes', None)
 
-    def read_bank(self, bank, activity=None, look=None, *, fixation=None):
+    def read_bank(self, bank, activity=None, look=None, *, fixation=None, priority=None, each=False):
         """The basic percepts of a bank's readings over a look's table
         (``look``, or the :func:`attended` ones, chosen by ``activity``'s
-        share where a sentence does not fit), each occurrence present to the
+        share where a sentence does not fit, at the opening by size and
+        ``priority`` ``[B, occurrences]``), each occurrence present to the
         degree of the for lane of ``activity`` ``[B, occurrences, 2]`` (its
-        own where not given).
+        own where not given). With ``each`` every occurrence of the table
+        is a reading of its own, at its own span and time, before anything
+        folds it into a word, and ``activity`` is each place's of the table.
 
         A row's value at an attended percept is the product of its entries
         there: on the what, for where the percept holds the row's parts and
@@ -1998,12 +2050,25 @@ class BasicPercepts(nn.Module):
         from PerceptField import PerceptField
         basis = bank.read_basis if look is None else None
         if look is None:
-            look = attended(bank, share=None if activity is None else activity.sum(-1))
+            look = attended(bank, share=None if activity is None else activity.sum(-1), priority=priority)
         own = bank.activity if activity is None else activity
-        index = look.index[..., None].expand(-1, -1, 2)
-        presence = (own.to(look.table).gather(1, index) * look.filled[..., None])[..., 0]   # [B, A]
+        if each:
+            # ``activity`` is each place of the table's ``[B, A, 2]``.
+            presence = (own.to(look.table) * look.filled[..., None])[..., 0]                # [B, A]
+        else:
+            index = look.index[..., None].expand(-1, -1, 2)
+            presence = (own.to(look.table).gather(1, index) * look.filled[..., None])[..., 0]   # [B, A]
         rows = bank.rows
-        if fixation is None:
+        if each:
+            # Each occurrence its own reading: its span, its moment, and its
+            # when wires from its muxed row.
+            where = torch.where(look.filled[..., None], look.span, -1)
+            tick = torch.where(look.filled, look.time, -1)
+            when = torch.stack((tick, tick + (tick >= 0)), -1)
+            band = look.table[..., bank.width + WHERE_WIRES:, 0] * look.filled[..., None]
+            token = torch.where(look.filled, torch.arange(look.index.shape[1], device=tick.device)[None], -1)
+            scope = None
+        elif fixation is None:
             where, when, band = bank.where, bank.when, bank.when_band
             token = look.token
             scope = None if activity is None else reading_scope(bank, where.shape[1]).gather(

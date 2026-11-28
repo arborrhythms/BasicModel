@@ -40,23 +40,34 @@ class STMChunks:
     REFS, IDENTITY, TIMELINE, STACK, READ, WHERE, WHEN = range(6, 13)
     TRUTH = 13
     HEADS = 14
+    # The percepts a look returned (plan §9.17.5.5, 6): each chunk's
+    # occurrences, their indices into the sentence's bank (``-1`` none), and
+    # their activity on two lanes, ``attendedPercepts`` wide.
+    PERCEPTS, PERCEPT_ACTIVITY = 15, 16
     SYMBOL, IDENTITY_REF, ACTION, RELATION, OCCURRENCE = range(1, 6)
-    FIELDS = ('buffer', 'depth', 'orders', 'grammar_orders', 'concept_rows',
+    # A chunk made by a look alone, holding nothing but the look's percepts.
+    LOOK = 6
+    FIELDS =('buffer', 'depth', 'orders', 'grammar_orders', 'concept_rows',
               'concept_activations', 'chunk_refs', 'chunk_identity', 'chunk_timeline',
               'chunk_stack', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
-              'chunk_heads')
+              'chunk_heads', 'chunk_percepts', 'chunk_percept_activity')
 
 
     @staticmethod
-    def empty(batch, capacity, width, *, device=None, dtype=torch.float32):
+    def empty(batch, capacity, width, *, percepts=None, device=None, dtype=torch.float32):
         """Construction only: B streams × stmCapacity chunks × conceptual width.
 
-        Each chunk has two tagged references and two four-coordinate percept
-        bands. Neither a word count nor a journal length can enlarge this set.
+        Each chunk has two tagged references, two four-coordinate percept
+        bands, and the ``percepts`` occurrences a look returned
+        (``attendedPercepts`` where not given). Neither a word count nor a
+        journal length can enlarge this set.
         """
         shape = (int(batch), int(capacity))
         if min(shape) < 1 or int(width) < 0:
             raise ValueError('STM construction requires positive streams and capacity')
+        if percepts is None:
+            from BasicPercepts import attended_capacity
+            percepts = attended_capacity()
         def longs(extra=(), fill=0):
             return torch.full((*shape, *extra), fill, dtype=torch.long, device=device)
         def floats(extra=()):
@@ -64,7 +75,8 @@ class STMChunks:
         return (floats((int(width),)), torch.zeros(shape[0], dtype=torch.long, device=device),
                 longs(fill=-1), longs(fill=-1), longs(fill=-1), floats(),
                 longs((2, 2)), longs(fill=-1), longs(), longs(fill=-1), longs(),
-                floats((WHERE_WIRES,)), floats((4,)), floats((2,)), longs((2,)))
+                floats((WHERE_WIRES,)), floats((4,)), floats((2,)), longs((2,)),
+                longs((int(percepts),), fill=-1), floats((int(percepts), 2)))
 
 
     @staticmethod
@@ -175,7 +187,7 @@ class STMChunks:
             selected = masks.get(ndim)
             if selected is None:
                 selected = masks[ndim] = mask.reshape(*mask.shape, *([1] * (ndim - 2)))
-            result[field] = torch.where(selected, -1 if field in (STMChunks.ORDERS, STMChunks.GRAMMAR, STMChunks.ROWS, STMChunks.IDENTITY, STMChunks.STACK) else 0, value)
+            result[field] = torch.where(selected, -1 if field in (STMChunks.ORDERS, STMChunks.GRAMMAR, STMChunks.ROWS, STMChunks.IDENTITY, STMChunks.STACK, STMChunks.PERCEPTS) else 0, value)
         result[STMChunks.DEPTH] = (result[STMChunks.STACK] >= 0).sum(-1)
         return tuple(result)
 
@@ -238,6 +250,50 @@ class STMChunks:
         reads = before[STMChunks.READ].amax(-1)+1 if count is None else count
         return STMChunks.read(tuple(result), index, active, count=reads), index
 
+
+    @staticmethod
+    def hold(state, percepts, activity, gate, slot=None, *, opening=False):
+        """Keep what a look returned, its occurrences ``percepts`` ``[B, A]``
+        (indices into the sentence's bank, ``-1`` none) and their activity
+        ``[B, A, 2]``, in the rows ``gate``: in the chunk ``slot`` ``[B]``
+        where it is given and above ``-1`` (the chunk of the look's word),
+        else in a chunk of its own (its first reference of kind ``LOOK``),
+        allocated as an arrival's is (:meth:`allocate_chunk`) and off the
+        stack. The chunk is read, so it is the newest; a stream whose chunks
+        are all on the stack keeps nothing. At a sentence's ``opening`` the
+        percepts the last sentence's looks left go first, and with them a
+        chunk a look alone made: they are of another bank. Returns the state
+        and the chunk ``[B]`` (``-1`` none)."""
+        gate = gate.reshape(-1).bool()
+        if opening:
+            looked = gate[:, None] & (state[STMChunks.REFS][..., 0, 0] == STMChunks.LOOK)
+            state = list(STMChunks.clear(state, looked))
+            state[STMChunks.PERCEPTS] = torch.where(gate[:, None, None], -1, state[STMChunks.PERCEPTS])
+            state[STMChunks.PERCEPT_ACTIVITY] = torch.where(
+                gate[:, None, None, None], 0., state[STMChunks.PERCEPT_ACTIVITY])
+            state = tuple(state)
+        own = gate if slot is None else gate & (slot < 0)
+        allocated, index = STMChunks.allocate_chunk(state, own)
+        target = index if slot is None else torch.where(own, index, slot)
+        live = gate & (target >= 0)
+        result = list(allocated)
+        kind = state[STMChunks.REFS].new_zeros(len(gate), 2, 2)
+        kind[:, 0, 0] = STMChunks.LOOK
+        result[STMChunks.REFS] = STMChunks.write(allocated[STMChunks.REFS], index, kind, own & (index >= 0))
+        result[STMChunks.PERCEPTS] = STMChunks.write(allocated[STMChunks.PERCEPTS], target,
+            percepts.to(state[STMChunks.PERCEPTS]), live)
+        result[STMChunks.PERCEPT_ACTIVITY] = STMChunks.write(allocated[STMChunks.PERCEPT_ACTIVITY], target,
+            activity.to(state[STMChunks.PERCEPT_ACTIVITY]), live)
+        return STMChunks.read(tuple(result), target, live), torch.where(live, target, -1)
+
+    @staticmethod
+    def held_percepts(state):
+        """Each chunk's occurrences and their activity, ``[B, chunks, A]``
+        and ``[B, chunks, A, 2]``: nothing (``-1``) in a chunk no longer in
+        STM (``READ`` at zero)."""
+        occupied = state[STMChunks.READ] > 0
+        percepts = torch.where(occupied[..., None], state[STMChunks.PERCEPTS], -1)
+        return percepts, state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0)[..., None]
 
     @staticmethod
     def resolve_top_reference(state, value, row, order, activation, gate):

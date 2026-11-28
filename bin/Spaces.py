@@ -15506,8 +15506,15 @@ class ConceptualSpace(Space):
         return basic.prepare(bank)
 
     def _cs_read_bank_impl(self, bank, activity=None, *, publish=True, fixation=None, keep=True):
-        percepts = (self.basic_percepts.read_bank(bank, activity) if fixation is None
-                    else self.basic_percepts.read_bank(bank, activity, fixation=fixation))
+        if fixation is not None:
+            percepts = self.basic_percepts.read_bank(bank, activity, fixation=fixation)
+        elif activity is None:
+            # The opening: no map of this sentence; the priority there
+            # before it orders occurrences of equal size.
+            from Salience import before_the_sentence
+            percepts = self.basic_percepts.read_bank(bank, priority=before_the_sentence(self, bank))
+        else:
+            percepts = self.basic_percepts.read_bank(bank, activity)
         field = self.cs_read_percept_field(percepts, publish=publish, keep=keep)
         if publish:
             # Each reading's own .where wires, from its percept's muxed row.
@@ -16061,44 +16068,11 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_level_act_tensor', torch.stack(level_acts))
         object.__setattr__(self, '_cs_level_rows', [r.detach() for r in sel_rows])
         object.__setattr__(self, '_cs_wave_qe', None)
-        if publish:
-            field = self.open_top_readings(field, p_rel)
         if publish and self.percept_delay:
             self.keep_concept_activations(field, self._field_inventory_rows(field.device))
             with torch.no_grad():
                 self._concept_delay_opening.copy_(self._concept_delay_current)
         return field
-
-    @property
-    def open_readings(self):
-        """How many readings the opening's wide look returns
-        (``architecture.openReadings``)."""
-        held = self.__dict__.get('_open_readings')
-        if held is None:
-            held = int(TheXMLConfig.get('architecture.openReadings'))
-            object.__setattr__(self, '_open_readings', held)
-        return held
-
-    def open_top_readings(self, field, p_rel=None):
-        """The opening's wide look returns its ``open_readings`` most salient
-        readings of ``field`` ``[S, B, L, 2]`` and nothing at the others:
-        the detail it leaves out is what a look gathers. A reading's
-        salience is the greatest over the concepts read there of the
-        concept's presence (either lane) times one plus ``p_rel`` ``[S, B]``,
-        the priority projected from above, as the rung loop ranks a
-        concept; with no priority, presence alone. A look's read is not cut
-        (:func:`SentenceLooks.perceive` reads without ``publish``)."""
-        k = self.open_readings
-        if field.shape[2] <= k:
-            return field
-        with torch.no_grad():
-            presence = field.amax(-1)
-            if p_rel is not None:
-                presence = presence * (1 + p_rel[:, :, None].to(presence))
-            salience = presence.amax(0)                                         # [B, L]
-            _, top = torch.topk(salience, k, dim=1)
-            kept = torch.zeros_like(salience).scatter(1, top, 1.)
-        return field * kept[None, :, :, None].to(field)
 
     @torch.no_grad()
     def _step_concepts_at_opening(self, B, device):

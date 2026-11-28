@@ -144,18 +144,19 @@ def test_b_with_a_generate_rule_running_the_answer_is_made_by_the_walk(tmp_path,
 
 
 def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading):
-    """On a training step of a sentence whose opening is cut
-    (``openReadings`` 2 of its three words) and where looks are taken, the
-    answer's cost has a gradient on the weights of ``RequestRead`` that is
-    not zero: the look returns the reading the wide look left out, and the
-    field at done (``Looks.field_at_done``) holds it from the look. Printed
-    beside it: the gradient on each weight, and on the two parts of the
-    request itself (the concepts asked, and the place asked)."""
+    """On a training step of a sentence whose bank holds more occurrences
+    than a look returns (``attendedPercepts`` 8) and where looks are taken,
+    the answer's cost has a gradient on the weights of ``RequestRead`` that
+    is not zero: each look's slot of STM holds the activity it read, the
+    request carried down, and the single output reverses every slot STM
+    holds (``Looks.field_at_done``). Printed beside it: the gradient on
+    each weight, and on the two parts of the request itself (the concepts
+    asked, and the place asked)."""
     import SentenceLooks
     import WholePaths
     from test_item17_echo import echo
     from test_item17_places import nominate
-    model = running(tmp_path, monkeypatch, 'attend', architecture={'openReadings': 2})
+    model = running(tmp_path, monkeypatch, 'attend', architecture={'attendedPercepts': 8})
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix'])
@@ -195,13 +196,17 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
         model.End()
 
 
-def test_c_with_nothing_cut_a_look_neither_helps_nor_harms(tmp_path, monkeypatch, eager_reading):
-    """With the default ``openReadings`` nothing of the opening is cut, and
-    an untaught look returns every reading no stronger than the opening:
-    the answer (``Output.single_output``) is the same with one look
-    (``forced_looks``, in the test only) as with none."""
+def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_reading):
+    """With ``attend`` and ``done`` running, the answer of a path with no
+    look and of one with one look (``forced_looks``, in the test only) is
+    one output (``Output.single_output``) and no walk. The field it
+    reverses (``Looks.field_at_done``) is every slot STM holds side by
+    side, each ``attendedPercepts`` readings wide: the opening's, which
+    holds every occurrence of a bank that fits, and the look's."""
     import Output
     from SentenceLooks import Looks
+    from Understanding import HeldField
+    from BasicPercepts import attended_capacity
     from Assessment import begin_echo_lesson
     from test_item17_echo import echo
     from test_item17_places import nominate
@@ -210,29 +215,42 @@ def test_c_with_nothing_cut_a_look_neither_helps_nor_harms(tmp_path, monkeypatch
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix This is'])
-        made, paths, single, run = {}, [], Output.single_output, Looks.run
+        made, paths, single, run = [], [], Output.single_output, Looks.run
+        generate = model._output_generate_walk
 
         def measured(model_, derivation, field):
-            made['answer'] = single(model_, derivation, field)
-            return made['answer']
+            made.append(field)
+            return single(model_, derivation, field)
 
         def kept(self, *args, **kwargs):
             result = run(self, *args, **kwargs)
             paths.append(self)
             return result
+
+        def walked(*args, **kwargs):
+            raise AssertionError('no generate walk')
         monkeypatch.setattr(Output, 'single_output', measured)
         monkeypatch.setattr(Looks, 'run', kept)
+        monkeypatch.setattr(model, '_output_generate_walk', walked)
         forcing = forced_looks(monkeypatch)
-        answers = []
+        A = attended_capacity()
         for looks in (0, 1):
-            forcing.clear(); forcing['looks'] = looks; paths.clear()
+            forcing.clear(); forcing['looks'] = looks; paths.clear(); made.clear()
             with torch.no_grad():
                 echo(model, 0, 'Felix This is', train=False, optimizer=None)
             model.End()
-            assert len(paths[-1].decisions) == looks
-            answers.append(made['answer'].byte_amounts.float())
-        print('greatest difference of the answers', float((answers[0] - answers[1]).abs().max()))
-        torch.testing.assert_close(answers[0], answers[1])
+            path = paths[-1]
+            assert len(path.decisions) == looks and len(made) == 1, 'one output for the one path'
+            field = made[0]
+            percepts, _ = path._held
+            held = (percepts[0] >= 0).any(-1)
+            bank = path._walk_state.bank
+            print('looks', looks, '| slots held', int(held.sum()), '| readings', field.evidence.shape[2],
+                  '| occurrences in the bank', bank.token.shape[1])
+            assert isinstance(field, HeldField) and field.evidence.shape[2] == percepts.shape[1] * A
+            assert int(held.sum()) == 1 + looks
+            assert bank.token.shape[1] <= A and int((percepts[0, 0] >= 0).sum()) == int(
+                (bank.span[0, :, 1] > bank.span[0, :, 0]).sum()), 'the opening holds every occurrence'
     finally:
         model.End()
 
@@ -486,11 +504,14 @@ def forced_looks(monkeypatch):
     return forcing
 
 
-def test_h_the_wide_look_returns_k_readings_and_a_look_adds_its_own(tmp_path, monkeypatch, eager_reading):
-    """With ``openReadings`` 4, the opening of an eight-word sentence holds
-    four readings and nothing at the others; a look forced on a word it
-    left out (``forced_looks``) puts that word's reading into the field at
-    ``done`` (``Looks.field_at_done``), beside the opening's four."""
+def test_h_the_opening_returns_the_largest_first_and_a_look_its_own(tmp_path, monkeypatch, eager_reading):
+    """With ``attendedPercepts`` 16, fewer than the bank of an eight-word
+    sentence holds, the opening (no map, its window the whole input)
+    returns half the count, the parts, the largest first, the bracket of
+    the whole input before all; the wholes' half is empty. A look forced on
+    a word (``forced_looks``) returns the occurrences the salience map
+    passes, within that word, the largest first, in a slot of STM of its
+    own beside the opening's (``Looks.field_at_done``)."""
     from SentenceLooks import Looks
     from AgeChart import chart
     from Assessment import begin_echo_lesson
@@ -498,10 +519,10 @@ def test_h_the_wide_look_returns_k_readings_and_a_look_adds_its_own(tmp_path, mo
     from test_item17_places import nominate
     words = [case.text for case in next(cases for age, _, cases in chart() if age == 1.0)]
     text = ' '.join(words[:8])
-    model = running(tmp_path, monkeypatch, 'attend', words=16, width=128, architecture={'openReadings': 4})
+    model = running(tmp_path, monkeypatch, 'attend', words=16, width=128, architecture={'attendedPercepts': 16})
     try:
         begin_echo_lesson(model)
-        nominate(model, tuple(words[:8]) + (text,))
+        nominate(model, tuple(words[:8]))
         supervise(model, monkeypatch, [text])
         paths, run = [], Looks.run
 
@@ -511,72 +532,144 @@ def test_h_the_wide_look_returns_k_readings_and_a_look_adds_its_own(tmp_path, mo
             return result
         monkeypatch.setattr(Looks, 'run', kept)
         forcing = forced_looks(monkeypatch)
-
-        def read(**forced):
-            paths.clear(); forcing.clear(); forcing.update(forced)
-            with torch.no_grad():
-                echo(model, 0, text, train=False, optimizer=None)
-            model.End()
-            path = paths[-1]
-            reading = lambda field: field.evidence[:, 0, :8, 0].amax(0) > 0
-            return path, reading(path.fields[0]['field']), reading(path.field_at_done())
-        path, opened, done = read(looks=0)
-        assert int(opened.sum()) == 4 and torch.equal(opened, done) and not path.decisions
-        left = int((~opened).nonzero()[0, 0])
-        path, opened_again, done = read(looks=1, order=[left])
-        assert len(path.decisions) == 1 and int(path.decisions[0]['index'][0]) == left
-        assert torch.equal(opened_again, opened)
-        assert bool(done[left]) and bool(done[opened].all())
+        forcing.update(looks=1, order=[2])
+        with torch.no_grad():
+            echo(model, 0, text, train=False, optimizer=None)
+        model.End()
+        path = paths[-1]
+        bank = path._walk_state.bank
+        assert bank.token.shape[1] > 16
+        percepts, activity = path._held
+        held = [c for c in range(percepts.shape[1]) if bool((percepts[0, c] >= 0).any())]
+        assert len(held) == 2, 'the opening and the look, each its own slot'
+        sizes = lambda c: [int(bank.span[0, o, 1] - bank.span[0, o, 0]) for o in percepts[0, c].tolist() if o >= 0]
+        from Memory import STMChunks
+        # The opening's slot was read first, the look's after.
+        opening, look = sorted(held, key=lambda c: int(path._stack()[STMChunks.READ][0, c]))
+        print('opening', sizes(opening), '| look', sizes(look), '| bank', bank.token.shape[1])
+        assert percepts[0, opening, 8:].eq(-1).all(), 'the wholes half is empty'
+        assert sizes(opening)[0] == len(text) and sizes(opening) == sorted(sizes(opening), reverse=True)
+        lo, hi = (int(v) for v in bank.where[0, 2])
+        inside = [lo <= int(bank.span[0, o, 0]) and int(bank.span[0, o, 1]) <= hi
+                  for o in percepts[0, look].tolist() if o >= 0]
+        assert inside and all(inside) and sizes(look) == sorted(sizes(look), reverse=True)
+        assert int(path.decisions[0]['index'][0]) == 2
     finally:
         model.End()
 
 
+def test_i_the_occurrences_of_a_look_by_size_about_its_window():
+    """Of the occurrences that pass (``BasicPercepts.about_the_window``),
+    half the count are parts, the largest first, those of equal size by
+    their weight and then in order; everything that passes lies within the
+    extent of what passes, so the wholes' half is empty; an occurrence
+    that does not pass is not returned."""
+    from BasicPercepts import about_the_window
+    span = torch.tensor([[[0, 1], [0, 8], [2, 4], [1, 2], [4, 6], [0, 30], [9, 10], [3, 4]]])
+    passes = torch.tensor([[True, True, True, True, True, False, True, True]])
+    index, filled = about_the_window(span, passes, 8)
+    assert index[0, :4].tolist() == [1, 2, 4, 0] and filled[0, :4].all()
+    assert not filled[0, 4:].any()
+    weight = torch.tensor([[0., 0., 0., 0., 0., 0., 2., 1.]])
+    index, filled = about_the_window(span, passes, 8, weight)
+    assert index[0, :4][filled[0, :4]].tolist() == [1, 2, 4, 6]
+
+
+def test_i_every_look_is_a_slot_of_stm():
+    """A look's percepts are kept in a slot of their own, or in the slot
+    given (its word's); a slot is read as it is made, so the eight held are
+    the newest; at a sentence's opening the slots a look alone made leave
+    and the others' percepts go (``Memory.STMChunks.hold``)."""
+    from Memory import STMChunks
+    state = STMChunks.empty(1, 8, 4, percepts=4)
+    gate = torch.tensor([True])
+    slots = []
+    for n in range(10):
+        state, slot = STMChunks.hold(state, torch.tensor([[n, -1, -1, -1]]), torch.ones(1, 4, 2),
+                                     gate, opening=n == 0)
+        slots.append(int(slot))
+    percepts, activity = STMChunks.held_percepts(state)
+    assert sorted(int(p) for p in percepts[0, :, 0]) == list(range(2, 10)), 'the newest eight'
+    assert (state[STMChunks.REFS][0, :, 0, 0] == STMChunks.LOOK).all()
+    word = int(slots[-1])
+    state, slot = STMChunks.hold(state, torch.tensor([[42, -1, -1, -1]]), torch.ones(1, 4, 2),
+                                 gate, torch.tensor([word]))
+    assert int(slot) == word and int(state[STMChunks.PERCEPTS][0, word, 0]) == 42
+    state, _ = STMChunks.hold(state, torch.tensor([[7, -1, -1, -1]]), torch.ones(1, 4, 2), gate, opening=True)
+    percepts, _ = STMChunks.held_percepts(state)
+    assert sorted(int(p) for p in percepts[0, :, 0] if p >= 0) == [7], 'the last sentence\'s looks leave'
+
+
 @pytest.mark.slow
-def test_g_what_a_look_gathers_pays_in_the_answer(tmp_path, monkeypatch, eager_reading):
-    """A measurement, not a gate (plan §9.17.5, item 4): on a model whose
-    running operators are ``attend`` and ``done`` and whose opening returns
-    ``OPEN_READINGS`` readings (``architecture.openReadings``), the same
-    input in and out, inputs of 8 and 16 of the 1.00 row's words. First,
-    with no training, each input is read with 0, 1, 2, 4 and 8 looks forced
-    (``attend`` taken at the first rounds, then ``done``; in the test only)
-    on words the wide look left out, in order; printed: the looks taken,
-    the answer's charge (``SentenceField.answer_charge`` of the whole input
-    at its own place) and the share of the input's word bytes put back
-    right by the single output (``Output.single_output``). Then a short
-    run of the model's own training step with nothing forced; printed
-    before and after: the charge, the looks the path takes and whether
-    ``done`` is taken at the first round, and for each round of training
-    the looks of the kept paths and of the explored ones."""
+def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading):
+    """A measurement, not a gate (plan §9.17.5.5, 8). On a scene of 8 by 8
+    by 8 (the scene model's box, every place lit): the occurrences of its
+    bank and what the opening returns of them, how many and of what sizes.
+    On text of ``WORDS`` (64) of the 1.00 row's words, the same input in
+    and out, on a model whose running operators are ``attend`` and
+    ``done``: the occurrences of the bank and what the opening returns;
+    with no training, the answer's charge (``SentenceField.answer_charge``
+    of the whole input at its place) and the share of its word bytes put
+    back right by the single output with 0, 1, 2, 4 and 7 looks, each look
+    forced (in the test only, ``forced_looks``) onto a word some
+    occurrence of which no slot before returned; how many of a look's
+    ``attendedPercepts`` are filled when it is on one word; then
+    ``ROUNDS`` rounds of the model's own training step with nothing
+    forced, and the same read before and after."""
+    import ImagePercepts
     import Output
-    import WholePaths
+    from collections import Counter
     from SentenceLooks import Looks
     from AgeChart import chart
     from Assessment import begin_echo_lesson
+    from BasicPercepts import attended_capacity, chosen
     from SentenceField import answer_charge
     from test_item17_echo import echo
     from test_item17_places import nominate
+    from test_item16_scene_field import scene_model, present
     start = int.from_bytes(os.urandom(6), 'little')
     torch.manual_seed(start)
     began = time.time()
-    k = int(os.environ.get('OPEN_READINGS', '4'))
     rounds = int(os.environ.get('ROUNDS', '3'))
+    count = int(os.environ.get('WORDS', '64'))
+
+    def sizes(spans):
+        return sorted(Counter(int(hi - lo) for lo, hi in spans.tolist() if hi > lo).items(), reverse=True)
+    print()
+    print(f'start {start} | attendedPercepts {attended_capacity()}')
+    # The scene: every place of the 8 by 8 by 8 box lit, at values drawn.
+    seen, joined = {}, ImagePercepts.joined
+
+    def opened(model_, bank, sentence, image, values):
+        index, filled = chosen(image)
+        seen.update(occurrences=int((image.span[0, :, 1] > image.span[0, :, 0]).sum()),
+                    returned=int(filled[0].sum()), sizes=sizes(image.span[0, index[0][filled[0]]]))
+        return joined(model_, bank, sentence, image, values)
+    monkeypatch.setattr(ImagePercepts, 'joined', opened)
+    (tmp_path / 'scene').mkdir()
+    scene = scene_model(tmp_path / 'scene', monkeypatch)
+    try:
+        pixels = [[x, y, z, int(torch.randint(1, 256, ()))] for x in range(8) for y in range(8) for z in range(8)]
+        present(scene, [dict(text='a', scene=pixels)], train=False)
+        print(f'scene 8x8x8: occurrences {seen.get("occurrences")} | the opening returns {seen.get("returned")}, '
+              f'sizes (size in addresses, how many) {seen.get("sizes")}')
+        print("   a look reads the sentence's bank, not the image's: no look on the scene is measured")
+    finally:
+        scene.End()
+    monkeypatch.setattr(ImagePercepts, 'joined', joined)
     words = [case.text for case in next(cases for age, _, cases in chart() if age == 1.0)]
-    lengths = (8, 16)
-    inputs = [' '.join(words[(n + j) % len(words)] for j in range(n)) for n in lengths]
-    model = running(tmp_path, monkeypatch, 'attend', words=16, width=128,
-                    architecture={'openReadings': k})
+    text = ' '.join(words[j % len(words)] for j in range(count))
+    model = running(tmp_path, monkeypatch, 'attend', words=count, width=1 << (len(text) - 1).bit_length())
     try:
         assert begin_echo_lesson(model) == ('done',)
-        assert model._concept_owner().open_readings == k
-        nominate(model, tuple(words) + tuple(inputs))
-        supervise(model, monkeypatch, inputs)
+        nominate(model, tuple(words))
+        supervise(model, monkeypatch, [text])
         made, paths = {}, []
         single, run = Output.single_output, Looks.run
 
         def measured(model_, derivation, field):
-            result = single(model_, derivation, field)
-            made['answer'] = result
-            return result
+            made['answer'] = single(model_, derivation, field)
+            return made['answer']
 
         def kept(self, *args, **kwargs):
             result = run(self, *args, **kwargs)
@@ -585,108 +678,87 @@ def test_g_what_a_look_gathers_pays_in_the_answer(tmp_path, monkeypatch, eager_r
         monkeypatch.setattr(Output, 'single_output', measured)
         monkeypatch.setattr(Looks, 'run', kept)
         forcing = forced_looks(monkeypatch)
+        raw = torch.tensor(list(text.encode('utf8')))
+        spans, place = [], 0
+        for word in text.split():
+            spans.append((place, place + len(word.encode('utf8'))))
+            place = spans[-1][1] + 1
+        inside = torch.zeros(len(raw), dtype=torch.bool)
+        for lo, hi in spans:
+            inside[lo:hi] = True
 
-        def spans_of(text):
-            spans, place = [], 0
-            for word in text.split():
-                spans.append((place, place + len(word.encode('utf8'))))
-                place = spans[-1][1] + 1
-            return spans
-
-        def read(index, text, *, train=False, optimizer=None):
+        def read(*, train=False, optimizer=None):
             made.clear(); paths.clear()
             with torch.set_grad_enabled(train):
-                echo(model, index, text, train=train, optimizer=optimizer)
+                echo(model, 0, text, train=train, optimizer=optimizer)
             model.End()
+            path = paths[-1]
             answer = made['answer']
-            raw = torch.tensor(list(text.encode('utf8')))
-            inside = torch.zeros(len(raw), dtype=torch.bool)
-            for lo, hi in spans_of(text):
-                inside[lo:hi] = True
             amounts = answer.byte_amounts[0:1].detach().float()
             right = float((answer.surface[0, 0, :len(raw)].long() == raw)[inside].float().mean())
-            path = paths[-1]
-            return dict(charge=float(answer_charge(model, amounts, text)[0]), right=right,
-                        looks=len(path.decisions), done_first=[int(r['action'][0]) for r in path.rounds[:1]] == [1],
-                        opened=path.fields[0]['field'])
+            percepts = path._held[0][0]
+            return dict(path=path, charge=float(answer_charge(model, amounts, text)[0]), right=right,
+                        looks=len(path.decisions), slots=int((percepts >= 0).any(-1).sum()),
+                        done_first=[int(r['action'][0]) for r in path.rounds[:1]] == [1])
 
-        print()
-        print(f'start {start} | openReadings {k}')
-        print('n  | left out by the wide look | looks forced: (looks taken, charge, bytes right) for 0 / 1 / 2 / 4 / 8')
-        for index, text in enumerate(inputs):
-            n = len(text.split())
-            forcing.clear(); forcing['looks'] = 0
+        forcing.clear(); forcing['looks'] = 0
+        with torch.no_grad():
+            wide = read()
+        path = wide['path']
+        bank = path._walk_state.bank
+        held = path._held[0][0, 0]
+        returned = held[held >= 0]
+        print(f'text of {count} words, {len(raw)} bytes: occurrences {bank.token.shape[1]} | the opening returns '
+              f'{len(returned)}, sizes (size, how many) {sizes(bank.span[0, returned])}')
+        print(f"   the bank's sizes (size, how many) {sizes(bank.span[0])}")
+
+        def uncovered(slots):
+            """The words some occurrence of which no slot returned."""
+            taken = set(int(o) for o in slots.flatten().tolist() if o >= 0)
+            out = []
+            for w, (lo, hi) in enumerate(spans):
+                within = ((bank.span[0, :, 0] >= lo) & (bank.span[0, :, 1] <= hi)
+                          & (bank.span[0, :, 1] > bank.span[0, :, 0])).nonzero().flatten().tolist()
+                if any(o not in taken for o in within):
+                    out.append(w)
+            return out
+        order = uncovered(path._held[0][0])
+        print(f'   words some occurrence of which the opening did not return: {len(order)} of {count}')
+        print('looks forced | looks taken, slots held, charge, bytes right')
+        cells = []
+        for looks in (0, 1, 2, 4, 7):
+            if looks > len(order):
+                print(f'{looks:<12} | -')
+                continue
+            forcing.clear(); forcing.update(looks=looks, order=order[:looks])
             with torch.no_grad():
-                wide = read(index, text)
-            evidence = wide['opened'].evidence[:, 0, :n, 0].float().amax(0)
-            left = [w for w in range(n) if float(evidence[w]) <= 0]
-            cells = []
-            for looks in (0, 1, 2, 4, 8):
-                if looks > len(left):
-                    cells.append('-')
-                    continue
-                forcing.clear(); forcing.update(looks=looks, order=left[:looks])
-                with torch.no_grad():
-                    seen = read(index, text)
-                cells.append(f'({seen["looks"]}, {seen["charge"]:.4f}, {seen["right"]:.3f})')
-            print(f'{n:<2} | {len(left)} of {n} | ' + ' / '.join(cells))
-            # One untaught look (attend's own request, the round forced).
-            forcing.clear(); forcing['looks'] = 1
-            with torch.no_grad():
-                untaught = read(index, text)
-            path = paths[-1]
-            look = path.fields[1]['field'].evidence[:, 0, :n, 0].float().amax(0)
-            took = int(path.decisions[0]['index'][0])
-            kept_words = [w for w in range(n) if w not in left]
-            relation = ('lower' if untaught['charge'] < wide['charge'] else
-                        'equal' if untaught['charge'] == wide['charge'] else 'higher')
-            print(f'   one untaught look: took word {took} ({"left out" if took in left else "kept"}), '
-                  f'its field on that word {float(look[took]):.4f}, greatest on a left-out word '
-                  f'{max(float(look[w]) for w in left):.4f}, mean on the left-out '
-                  f'{sum(float(look[w]) for w in left) / len(left):.4f} | the opening on a kept word: mean '
-                  f'{sum(float(evidence[w]) for w in kept_words) / len(kept_words):.4f}, least '
-                  f'{min(float(evidence[w]) for w in kept_words):.4f} | charge {untaught["charge"]:.4f} '
-                  f'against {wide["charge"]:.4f} with none ({relation}), bytes right {untaught["right"]:.3f}')
+                row = read()
+            cells.append(row)
+            print(f'{looks:<12} | {row["looks"]}, {row["slots"]}, {row["charge"]:.4f}, {row["right"]:.3f}')
+            if looks == 1:
+                slots = row['path']._held[0][0]
+                filled = [int((slots[c] >= 0).sum()) for c in range(slots.shape[0])]
+                from Memory import STMChunks
+                stamp = row['path']._stack()[STMChunks.READ][0]
+                newest = int(stamp.argmax())
+                lo, hi = spans[order[0]]
+                print(f'   the look on word {order[0]} ({text[lo:hi]!r}): filled {filled[newest]} of '
+                      f'{attended_capacity()}, sizes {sizes(bank.span[0, slots[newest][slots[newest] >= 0]])}')
         forcing.clear()
 
         def measure(label):
-            rows = []
-            for index, text in enumerate(inputs):
-                with torch.no_grad():
-                    rows.append(read(index, text))
-            print(f'{label}: ' + ' | '.join(
-                f'{len(text.split())} words: charge {row["charge"]:.4f}, bytes right {row["right"]:.3f}, '
-                f'looks {row["looks"]}, done first {row["done_first"]}' for text, row in zip(inputs, rows)))
-            return rows
-
+            with torch.no_grad():
+                row = read()
+            print(f'{label}: charge {row["charge"]:.4f}, bytes right {row["right"]:.3f}, looks {row["looks"]}, '
+                  f'slots {row["slots"]}, done first {row["done_first"]}')
+            return row
         before = measure('before training')
-        finish = WholePaths.finish
-        finished = []
-
-        def counted(*args, **kwargs):
-            path = finish(*args, **kwargs)
-            reading = path.attention_words
-            finished.append(dict(A=float(path.parts[0, 2]), explored=path.draw is not None,
-                looks=0 if reading is None else sum(1 for a in reading.actions[0].tolist() if a >= 0)))
-            return path
-        monkeypatch.setattr(WholePaths, 'finish', counted)
         optimizer = model.getOptimizer()
         for r in range(rounds):
-            finished.clear()
-            for index, text in enumerate(inputs):
-                made.clear(); paths.clear()
-                echo(model, index, text, train=True, optimizer=optimizer)
-                model.End()
-            first = [p for p in finished if not p['explored']]
-            explored = [p for p in finished if p['explored']]
-            mean = lambda values: round(sum(values) / len(values), 4) if values else None
-            print(f' round {r + 1}: first paths {len(first)}, looks {[p["looks"] for p in first]}, '
-                  f'mean A {mean([p["A"] for p in first])} | explored {len(explored)}, '
-                  f'with a look {sum(1 for p in explored if p["looks"])}, '
-                  f'mean A with a look {mean([p["A"] for p in explored if p["looks"]])}, '
-                  f'with none {mean([p["A"] for p in explored if not p["looks"]])}')
+            row = read(train=True, optimizer=optimizer)
+            print(f' round {r + 1}: looks {row["looks"]}, charge {row["charge"]:.4f}, bytes right {row["right"]:.3f}')
         after = measure('after training')
         print(f'seconds {time.time() - began:.0f}')
-        assert torch.isfinite(torch.tensor([[row['charge'] for row in rows] for rows in (before, after)])).all()
+        assert torch.isfinite(torch.tensor([before['charge'], after['charge']] + [c['charge'] for c in cells])).all()
     finally:
         model.End()

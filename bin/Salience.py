@@ -219,6 +219,27 @@ def through_the_not(read, token):
     return torch.where(own, signed_lanes(read[..., 0] - read[..., 1]), net * held)
 
 
+def before_the_sentence(owner, bank):
+    """The priority there before the sentence (the priming surface,
+    ``ConceptualSpace._relevance_priority``, a signed score on each concept)
+    carried onto each occurrence of ``bank`` as a request is
+    (:func:`salience`): for less against, ``[B, occurrences]``. It orders
+    the opening's occurrences of equal size where more are found than a
+    look returns (:func:`BasicPercepts.attended`); ``None`` where there is
+    no priority or the bank fits."""
+    from BasicPercepts import attended_capacity
+    priority = getattr(owner, '_relevance_priority', None)
+    B, O = bank.token.shape
+    if not torch.is_tensor(priority) or O <= attended_capacity() or not bank.rows:
+        return None
+    V = owner.nVectors
+    score = (priority if priority.ndim == 2 else priority[:, None])[:V].to(bank.table).detach()
+    score = torch.nn.functional.pad(score, (0, 0, 0, V - score.shape[0])).expand(-1, B)
+    request = torch.stack((score.clamp_min(0), (-score).clamp_min(0)), -1)          # [V, B, 2]
+    events = salience(owner, bank, request).events
+    return events[..., 0] - events[..., 1]
+
+
 def salience(owner, bank, request, *, field=None):
     """The salience map of ``request`` ``[V, B, 2]`` (each concept's two
     lanes: asked for, asked against) over every occurrence of ``bank``: each
