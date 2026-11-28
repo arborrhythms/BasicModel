@@ -318,6 +318,9 @@ class Looks:
         self.supplied = getattr(model, '_attention_supplied_reading', None)
         # What the looks read and carry between steps (see begin).
         self._walk_state = None
+        # The path's STM as it stands (run's ``stack``), and the field at
+        # done made from it as the looks end (field_at_done).
+        self._stack = self.done_field = None
 
     def source_orders(self):
         """Original word positions in each row's interpretation order."""
@@ -429,6 +432,7 @@ class Looks:
         loop makes a fixed number of rounds, the walk's work budget
         (``attentionBudget``), each row's rounds after its ``done`` masked."""
         model = self.model
+        self._stack = stack
         self.begin(stack)
         if self._walk_state is not None:
             rounds = (range(max(1, int(model.attention_budget))) if self._walk_state.compiling
@@ -646,6 +650,14 @@ class Looks:
             anticipated, request, found_where, found_code,
             own, memory, stream, word_slots, decision, turn, primed)
         s.own, s.memory, s.primed = own, memory, primed
+        # What this look returned is kept with the STM entry its word makes
+        # (field_at_done): the word taken, -1 where none was found, and the
+        # word's .where band, by which its entry is found in STM.
+        from PrependedSymbols import word_view
+        bands = word_view(model.inputSpace, 'symbol_where')
+        self.fields[-1].update(found=index.clone(), interpreted=interpreted.clone(),
+            band=None if not torch.is_tensor(bands) else
+                 bands[stream, index.clamp(0, bands.shape[1] - 1)].detach())
         if primed is not None:
             self.final = (before, primed[0], primed[1])
             with torch.no_grad():
@@ -675,18 +687,80 @@ class Looks:
         return True
 
     def field_at_done(self):
-        """The conceptual field as it stands when ``done`` is taken: the
-        field the last look returned, or the opening's wide look where no
-        ``attend`` was taken. Attached: it is read by the single output
-        (:func:`Output.single_output`), whose cost reaches the request."""
-        return self.fields[-1]['field'] if self.fields else None
+        """The conceptual field as it stands when ``done`` is taken, made
+        once as the path's looks end (:meth:`end`): what is known, the
+        opening's wide look (its ``openReadings`` readings) with the
+        readings of each look held in STM (:meth:`held_in_stm`). A reading
+        held by the opening and a look, or by two looks, has the greater
+        value; a reading the opening left out stands as the strongest look
+        that returned it. Attached: it is read by the
+        single output (:func:`Output.single_output`), whose cost reaches
+        the request through the looks' readings."""
+        if self.done_field is None and self.fields:
+            self.done_field = self._known(self._stack)
+        return self.done_field
+
+    def held_in_stm(self, stack=None):
+        """For each look taken (each of ``self.fields`` after the opening
+        that found a word), the rows ``[B]`` in which STM holds what it
+        returned. STM holds ``capacity`` entries: the readings of a look
+        are held while it is among the path's newest ``capacity`` looks
+        and, where its word was interpreted and so made an STM entry, while
+        that entry is in STM (an entry read, ``READ`` above zero, whose
+        ``.where`` band is the word's: :meth:`Memory.STMChunks.locate`).
+        When the entry leaves STM its readings leave with it."""
+        from Memory import STMChunks
+        looks = [entry for entry in self.fields[1:] if 'found' in entry]
+        state = None if stack is None else stack()
+        capacity = int(self.model.conceptualSpace.stm.capacity)
+        held = []
+        for age, entry in enumerate(reversed(looks)):
+            rows = entry['active'] & (entry['found'] >= 0) & (age < capacity)
+            if state is not None and entry['band'] is not None:
+                located = STMChunks.locate(state, entry['band']) >= 0
+                rows = rows & (~entry['interpreted'] | located)
+            held.append(rows)
+        return looks, held[::-1]
+
+    def _known(self, stack):
+        """The union of the opening's readings and the readings held in STM
+        (:meth:`held_in_stm`): one row for a reading held by both, its
+        greater value on each lane (as :func:`ConceptEvidence.union`), so
+        that a look never makes weaker what is known. The fields are
+        put on the concepts of the one with the most (the field's concepts
+        grow as the looks go on), each concept at its own row
+        (:func:`aligned`), and on the widest readings."""
+        opened = self.fields[0]['field']
+        looks, held = self.held_in_stm(stack)
+        if not looks or opened is None:
+            return self.fields[-1]['field']
+        from dataclasses import replace
+        fields = (opened, *(entry['field'] for entry in looks))
+        ids = max(reversed(fields), key=lambda f: f.concept_ids.shape[0]).concept_ids
+        E = max(field.evidence.shape[2] for field in fields)
+
+        def placed(field):
+            value = field.evidence if field.concept_ids is ids else aligned(ids, field.concept_ids, field.evidence)
+            return F.pad(value, (0, 0, 0, E - value.shape[2]))
+        evidence = placed(opened)
+        for entry, rows in zip(looks, held):
+            extent = F.pad(entry['extent'], (0, E - entry['extent'].shape[1]))
+            taken = (rows[:, None] & extent)[None, :, :, None]
+            evidence = torch.where(taken, torch.maximum(evidence, placed(entry['field']).to(evidence)), evidence)
+        widest = max(fields, key=lambda f: f.where.shape[1])
+        return replace(opened, concept_ids=ids, evidence=evidence, where=widest.where, when=widest.when,
+                       wires=widest.wires if widest.wires is not None else opened.wires)
 
     def end(self):
         """Close the path's looks: with the unit delay, its kept field is
-        written into the delay; the walk's reading is returned."""
+        written into the delay; the field at ``done`` is made, with the STM
+        the looks left (:meth:`field_at_done`); the walk's reading is
+        returned."""
         s = self._walk_state
         if s is not None and s.primed is not None:
             Looks._commit(s.owner, self.final)
+        self.done_field = None
+        self.field_at_done()
         return self.walk.reading()
 
     def _opening_primed(self, model, owner, B, held):
@@ -733,6 +807,25 @@ class Looks:
         streams = torch.arange(len(winners), device=winners.device)
         Looks._commit(owner, tuple(torch.stack([value[part] for value in held], 1)[streams, winners]
                                    for part in range(3)))
+
+
+def aligned(to, ids, evidence):
+    """``evidence`` ``[S, B, E, 2]`` of the concepts ``ids`` at the rows of
+    the concepts ``to`` (each ``[S]`` or ``[S, B]``): itself where the two
+    are the same, else each row of ``to`` given the row of ``ids`` with its
+    identity, nothing where none has it. Found by a search in the sorted
+    identities, with no read on the host."""
+    B = evidence.shape[1]
+    if not ids.shape[0]:
+        return evidence.new_zeros(to.shape[0], *evidence.shape[1:])
+    a = (to if to.ndim == 2 else to[:, None].expand(-1, B)).T.contiguous()       # [B, S0]
+    b = (ids if ids.ndim == 2 else ids[:, None].expand(-1, B)).T                  # [B, S]
+    ordered, order = b.sort(-1)
+    at = torch.searchsorted(ordered.contiguous(), a).clamp_max(b.shape[1] - 1)
+    source = order.gather(1, at)                                                  # [B, S0]
+    found = (b.gather(1, source) == a) & (a >= 0)
+    index = source.T[:, :, None, None].expand(-1, -1, *evidence.shape[2:])
+    return evidence.gather(0, index) * found.T[:, :, None, None].to(evidence)
 
 
 def round_key(chooser, stack, like):

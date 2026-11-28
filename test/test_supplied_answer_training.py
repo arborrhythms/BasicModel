@@ -41,6 +41,9 @@ def _sentence(supplied):
     model._numeric_field = ConceptualField(torch.arange(3), slots.permute(1, 0, 2)[:, :, None], None, None, None)
     model._concept_owner = lambda: None
     model._forward_head = MethodType(BasicModel._forward_head, model)
+    # As a built model with data/model.xml's outputText and outputIntensity of 1.
+    model.answers_text = model.answers_intensity = True
+    model._refuse_answer_kinds = MethodType(BasicModel._refuse_answer_kinds, model)
     return model, ((), lang, ()), (codes, chooser, head.weight)
 
 

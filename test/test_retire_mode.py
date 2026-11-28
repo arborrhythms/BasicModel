@@ -167,6 +167,8 @@ def test_tensor_silence_is_zero_and_unavailable_rows_are_masked():
     model = BasicModel()
     # This isolated target fixture has three rows and no space construction.
     model._answer_silence_mask = torch.zeros(3, dtype=torch.bool)
+    # As a built model with data/model.xml's outputText and outputIntensity of 1.
+    model.answers_text = model.answers_intensity = True
     object.__setattr__(model, 'inputSpace', SimpleNamespace(data=SimpleNamespace(has_supervised_outputs=True)))
     model._last_what_desired = desired
     target, mask = model._what_answer_target(questions, torch.ones(3, 1, 2), supervised_only=True)

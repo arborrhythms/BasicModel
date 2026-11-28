@@ -8852,6 +8852,7 @@ class BasicModel(BaseModel):
                                 self._compiled_ref_types_host = None
                             self._forward_host_prepared = True
                             self._sentence_look_fields = {}
+                            self._sentence_done_fields = {}
                             self._modules['_sentence_order_zero_reverse'] = None
                             for _name in ('_answer_attention_obs', '_last_output_comparison',
                                           '_last_output_walk_trace', '_sentence_answer_cost',
@@ -10223,17 +10224,16 @@ class BasicModel(BaseModel):
 
     def _kept_field_at_done(self, sentence):
         """The conceptual field each stream kept when ``done`` was taken in
-        sentence ``sentence``: the last field of the path kept for that
-        stream (``_sentence_look_fields``, one tuple of the path's fields for
-        each stream), its row taken from that path's field
-        (:func:`SentenceField.select_fields`); the opening's field where the
-        sentence had no looks."""
+        sentence ``sentence``: the field at done of the path kept for that
+        stream (``_sentence_done_fields``, one for each stream;
+        :meth:`SentenceLooks.Looks.field_at_done`), its row taken from that
+        path's field (:func:`SentenceField.select_fields`); the opening's
+        field where the sentence had no looks."""
         sid = int(sentence)
-        kept = getattr(self, '_sentence_look_fields', {}).get(sid)
-        if not kept:
+        streams = getattr(self, '_sentence_done_fields', {}).get(sid)
+        if not streams:
             return self._sentence_open_fields.get(sid)
         from SentenceField import select_fields
-        streams = [fields[-1]['field'] for fields in kept]
         if all(field is streams[0] for field in streams):
             return streams[0]
         return select_fields(streams, torch.arange(len(streams), device=streams[0].evidence.device))
@@ -22476,6 +22476,10 @@ class BasicModel(BaseModel):
                 self._sentence_look_fields = dict(getattr(self,'_sentence_look_fields',{}))
                 self._sentence_look_fields[sid] = (tuple(look.fields for look in look_trials)
                     if winner_indices is None else tuple(look_trials[index].fields for index in winner_indices))
+                # Each stream's kept path's field at done (Looks.field_at_done).
+                self._sentence_done_fields = dict(getattr(self,'_sentence_done_fields',{}))
+                self._sentence_done_fields[sid] = (tuple(look.field_at_done() for look in look_trials)
+                    if winner_indices is None else tuple(look_trials[index].field_at_done() for index in winner_indices))
             audit.update(sentence=sid, departure=draws[0] if draws else None, departures=tuple(draws),
                 actions=tuple(paths), readers=tuple(dict(mse=p.parts[:, 2],
                     predictions=p.observation.get('answer_predictions')) for p in complete_paths),

@@ -1817,6 +1817,43 @@ Text for the implementer (the pass after the sweep):
    answer's place is given in. A supervised answer may carry a place.
    The lesson's answers stay at the input's own places in this pass.
 
+### 9.17.5.1 Built and measured: looks on what was left out pay; a short training does not settle (Claude, 2026-11-27)
+
+Built: `architecture.openReadings` (default 65,536, so nothing existing
+is cut) and `ConceptualSpace.open_top_readings`, the opening's k readings
+of greatest salience; `Looks.field_at_done` as what is known, the greater
+of the opening and each held look at every reading (`Looks._known`); a
+look held while among the path's newest eight and, where its word was
+interpreted, while that word's entry is in STM (`Looks.held_in_stm`).
+Not built as written: a look's readings are kept on the path
+(`Looks.fields`) and not beside the STM entry, which would carry a new
+field through every STM operation. In the lesson model `interpret` does
+not run, so no word reaches STM and only the eight-look limit holds.
+
+Measured (`test_g`, slow), the same input in and out, k = 4, three seeds,
+the answer's charge and the share of bytes right:
+
+| words | left out | 0 looks | 1 | 2 | 4 | 8 |
+|---|---|---|---|---|---|---|
+| 8 | 4 | 0.76, 0.71 | 0.70, 0.88 | 0.68, 0.92 | 0.65, 1.00 | |
+| 16 | 12 | 0.78, 0.33 | 0.76, 0.35 | 0.76, 0.36 | 0.76, 0.42 | 0.67, 0.73 |
+
+Looks forced on the words the wide look left out lower the charge at
+every step. With nothing cut a look neither helps nor harms (the bytes
+are the same to the last digit). The answer's cost gives the request's
+weights a gradient on a cut opening.
+
+One untaught look, unforced: it lands on a word the opening kept. Its
+field is 0.36 to 0.39 on that word and 0.07 to 0.09 on the left-out ones,
+against 0.84 to 0.91 for the opening on a kept word. The charge is lower
+than with no look on 8 words (0.72 against 0.76) and higher on 16 (0.81
+against 0.78), though every byte is then decoded right; why it rises is
+not yet found.
+
+Training, three rounds, nothing forced, three seeds: one moved from no
+look to looking (the paths that looked cost less), one from looking to
+none, one did not move. Too short to say whether looking is learned.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
