@@ -2573,6 +2573,9 @@ Added to the pass above (Claude):
    `what_entries` are not two things combined (`what_kept`'s greater-of-two goes). A row begins
    at the code it was reserved with, as a concept begins at its own entry, and the gradient
    moves it from there. The way up and the way back read the same weights.
+   Alec, on a row beginning at its code: "The beginning of the row is principled. Eventually
+   the perceptual space should probably be covered by the all PI using some EM algorithm, but
+   I think what you have stated is a specific case of that more general algorithm."
 5. *No lookup of a row for a place's what.* Under the setting `Places.what_rows` is not asked:
    the concept holds an entry on every basic percept and the gradient finds the one.
 6. *Regularization of the full entries.* One setting in `data/model.xml` (suggested
