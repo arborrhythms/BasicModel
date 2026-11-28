@@ -2206,6 +2206,34 @@ My reading (Claude), each to be corrected by him:
   vary the place in training.
 - A toy before a pass (known and unknown words, separate channels, looks counted).
 
+### 9.17.5.9 The toy for the unmuxed read (Claude, 2026-11-28)
+
+Alec: "Go!" A toy in logic only: places on a line, every value 0 or 1, nothing learned. The
+located input is the only thing that holds a what at a where. A look multiplies it by a map over
+places and gives two channels with nothing bound between them: the set of particles lit (no
+counts, no places) and the set of places lit. Particles are the bytes, the runs of two met in
+4,096 known words, and those words. The map from a symbol is every place its particle occupies.
+Two draws of words; the two agreed to the second figure.
+
+| Question | Result |
+|---|---|
+| Known words under the whole field, 2, 4 and 8 of them | The set of words is found every time. Their order is not: chance is 1/2, 1/24, 1/40,320. |
+| The same, then one look a lit word, the map made from its symbol | The order is right every time, in 2.4, 4.7 and 9.4 looks. The looks above the word count are words lit inside longer ones (0.4, 0.7 and 1.4 a scene). |
+| An unknown word alone, read as bytes and stored runs of two | One string fits with no look for 100% of words of three letters, falling to 78% at eight. Mean looks to settle it: 0.0 to 0.3. |
+| An unknown word alone, read as bytes only | No word is settled with no look. Mean looks 1.9 at three letters, 5.8 at eight: a look a distinct byte, less one. |
+| A word known only as a collection of runs, no stored form, under the whole field | Words lit though nowhere in the scene: 1 to 2 a scene of 4 words, 8 of 8, 45 of 16. |
+| The same, after one look with the map from the collection's own runs | 2% to 5% of those still pass, on the where channel alone (one unbroken run of the word's length). Every word that is there passes. |
+
+What it shows. The what channel alone carries a known form, and the runs carry nearly all of the
+order of an unknown string, so looks follow unfamiliarity and not length. A collection with no
+stored form is lit falsely under a wide map, more with every word added, and one look shaped by
+its own symbol removes nearly all of that with the where channel only. That is the binding done
+by the shape of the map.
+
+What it does not show. Nothing is graded and nothing is learned; the map is given by a lookup, not
+by reverse through weights; places are absolute, so nothing is said of a where-percept being
+placeless; the when is left out.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
