@@ -2937,7 +2937,13 @@ Text for the implementer, on the branch `item1-4-learned-cut` (Claude):
    word alone is one unit, and which still assume a cut already learned.
 4. *The measurement of §9.17.5.12 Part 4 again* on `doc/Philosophy.md`, beside the toy's.
 
-Not in this pass, open for Alec: the delimiter in the syntax; the fragments by part of speech.
+Not in this pass: the delimiter in the syntax; the fragments by part of speech.
+
+**The delimiter is whatever was read (Alec, 2026-11-28).** Asked whether the syntax's delimiter
+is the space itself or whatever unit was read there: "Whatever was read". So the syntax has a
+place between constituents that holds the unit read there (a space, a newline, a comma) and
+says it again at the output; no character is named, and the error of reconstruction teaches it.
+To be specified after the pass above reports.
 
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
