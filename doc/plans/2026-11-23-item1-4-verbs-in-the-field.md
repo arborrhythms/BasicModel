@@ -3239,6 +3239,12 @@ The operations of thought and the field rules get none. `part`, `whole`, `kind` 
 are his digression above and are not part of this pass; `implies` stays in the grammar until
 that is taken up.
 
+Alec, correcting "The result of 'ask' is a sentence": "sorry, the result of ASK(sentence) is
+the parsed sentence in STM, as a cognitive structure such as an M0 or M1 over known M0's". So
+`ask` takes a sentence and what it gives is the sentence as parsed and held in STM, a
+structure of M0, or of M1 over known things of M0; it is not a sentence of text. Recorded with
+the digression; not part of this pass.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
