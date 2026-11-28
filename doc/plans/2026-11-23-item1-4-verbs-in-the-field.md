@@ -2234,6 +2234,101 @@ What it does not show. Nothing is graded and nothing is learned; the map is give
 by reverse through weights; places are absolute, so nothing is said of a where-percept being
 placeless; the when is left out.
 
+### 9.17.5.10 The unmuxed read: text for the implementer (Claude, 2026-11-28)
+
+Decided in §9.17.5.8; the toy is §9.17.5.9. This text replaces §9.17.5.5. Names are the source's
+(surveyed 2026-11-28). Where a fact stated here is not what the code does, report it and build
+nothing around it.
+
+**What stays.** The bank (`PerceptBank`, `BasicPercepts.lookup`, `value_bank`, `with_things`) is
+the located input and is the one place a what stands at a where. A word's reading keeps its
+bracket; that is a map handed over by the lexer and is not changed here. `read_bank` still reads
+each row at each occurrence as `part * whole * at`.
+
+**Part 1. A row of the first Pi has one modality.** A row reads the what (a form's row, a value's
+row, a conjunction of such), or the where (a place row), or the when. None reads two.
+
+- `where_entries` and `when_entries` are learned on place rows only. On every other row they are
+  held at zero and take no gradient.
+- A place row holds no what. Where `Places.meet` finds a what shared under a cone
+  (`PlaceRows` `(plus, minus, what)`), the place row is made with `what = None`, and the concept
+  that `Places.bring` makes reads the place row and the row of that what, two entries of its
+  Sigma, each begun as `bring_concept` begins an entry. If no row holds that what, report it.
+- A conjunction (`reserve_conjunction`) takes members of one modality. What joins a what to a
+  where is a concept's Sigma.
+
+**Part 2. The map is over places, and its shape is all that binds.** In `Salience.salience`:
+
+- The request is over symbols. It goes down to concepts by the symbols' Pi weights
+  (`SymbolTable.weights`: the principal at one, the coverage as learned), then to rows by
+  `rows_asked` as now. A request over concepts with no symbol table reads as now.
+- Rows asked are taken by modality. Each modality's share at an occurrence is the sum over its
+  asked rows of `asked * read`, as now; a modality with no row asked gives one. The occurrence's
+  share is the product of the three. (Mine: so that a what asked with a where passes only where
+  both hold.)
+- The share then spreads by containment: an occurrence takes the greatest share of any occurrence
+  that contains it, itself among them. Use the bank's own containment (`bank.scope`, and
+  `parthood` for an image's bank); add no second arithmetic on spans. An occurrence that contains
+  a lit one takes nothing from it. So the map from one word's symbol passes that word, its runs
+  and its bytes, and no longer form that holds it.
+- `SalienceMap.events` loses its second lane (it is always zero); `rows_read` likewise.
+- The opening is as decided in §9.17.5.4: no map, every occurrence at its own activity.
+- The location rows that `RequestRead.forward` appends, and `spatial_match`, are left as they are.
+
+**Part 3. A look returns the rows it lit, not occurrences.**
+
+- A look reads the bank once under its map: each row's value is the greatest over occurrences of
+  `part * whole * at`, with `at` carrying the occurrence's share. What rows and where rows are read
+  the same way and come back in one list.
+- `Looks.returned` gives the `attendedPercepts` rows of greatest value, `index [B, A]` (a row of
+  the first Pi, -1 for none) and `activity [B, A]`. The value keeps its gradient to the request
+  that made the map.
+- `STMChunks.hold` writes them to `chunk_percepts` and `chunk_percept_activity`, the latter now
+  `[B, C, A]`. A LOOK slot's `chunk_where` is the where wires of the least place its map passed,
+  each place weighed by its share (differentiable, as `table_of` makes them), and its
+  `chunk_when` the present tick.
+- `chosen`, `about_the_window`, the halves by size, `occurrence_readings`, and `table_of` as
+  called from a look are removed. `attended` stays where `prepare` uses it.
+- An image's and a number's look go the same way (`ImagePercepts.py:125`).
+
+**Part 4. At `done`, each held slot is one reading.**
+
+- `Looks.field_at_done` builds the `HeldField` from the slots alone, with no read of the bank: for
+  slot `e`, the first Pi's rows at their held values; the order-zero Sigma over them
+  (`order_zero_field`); the orders above by `cs_forward_content`; `wires` from `chunk_where`.
+- Symbols over the slots are the greatest on each lane (`ConceptEvidence.union`, already used by
+  `symbol_lanes`). Nothing is netted between slots. A concept for in one slot and against in
+  another shows both lanes.
+- `FieldReverse._reverse_core` pastes a `HeldField` as now. A form unfolds its own bytes from the
+  slot's place (`_spelling_definition`, `codebook`).
+
+**Tests** (targeted; one sweep follows the pass). No seed is set to pass, none is skipped.
+
+1. After a training step on a sentence, `where_entries` and `when_entries` are zero on every row
+   that is not a place row, and no place row holds a what.
+2. A request of one word's symbol alone, on a sentence of four known words: the look returns that
+   word's row and the rows of its runs and bytes; it returns no row of a form found only in
+   another word, and no row of a longer form that holds the word.
+3. A request of a what row's symbol together with a place row's symbol passes only occurrences
+   that hold both.
+4. A LOOK slot holds rows of the first Pi and a single lane; `hold` and `held_percepts` agree.
+5. `field_at_done` on two held slots reads no table of the bank (count the calls of `table_of`
+   and `read_bank`).
+6. Two slots, a concept for in one and against in the other: its symbol's two lanes are both
+   above nothing at `done`.
+7. The gradient of the answer's charge reaches the request of a look.
+8. Slow, measured and reported, not asserted: the measure of §9.17.5.6 again (`test_g`): the
+   answer's charge on 16 words with no look, with one untaught look, and with one look whose
+   request is one word's symbol.
+
+**Left for the pass after this one.** The three readings that write against values at percepts
+(`read_word`, `thing_events`, `read_points`) and the empty second lanes on a code
+(`PerceptBank.codes`, the what columns of `table`, `SparsePiLayer3.value`,
+`PerceptBank.activity`), agreed on 2026-11-28.
+
+**Open, for Alec.** The product across modalities in Part 2 is mine. A word's bracket stays a map
+handed over by the lexer. What makes a where-percept placeless is left to teaching.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
