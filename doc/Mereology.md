@@ -409,9 +409,8 @@ never by the number of constituents.
   either. No whole can be taken of it without a part being characterized by
   the same act. To begin from the whole is an emphasis, a useful one against
   the habit of reduction to parts, and not a claim that the whole comes
-  first. This turns Boole about, who
-  starts from 0 and 1 as the least and the greatest. The two corners are
-  kept: *nothing*, the parts of a code at all zeros, and *everything*, its
+  first. Two corners
+  bound a code: *nothing*, its parts at all zeros, and *everything*, its
   properties at all ones. The start is between them. Before anything is made
   out there is one unknown percept, the *ignoto*, whose code is those two
   bounds and nothing more: it holds no part yet and falls under every whole.
