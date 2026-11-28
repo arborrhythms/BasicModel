@@ -897,9 +897,7 @@ What it rules out is the complement taken as a percept: reading "outside
 this whole" off a property's wire as one less its value, with nothing
 positive behind it. Perceptual space stays the positive cube
 ([Perception carries no negation](#perception-carries-no-negation)), and
-what tells against a concept is learned in its Sigma. As built on
-2026-11-26 the first Pi still carries an against lane; its removal is item
-1.4 ([plan](plans/2026-11-23-item1-4-verbs-in-the-field.md), §10 to §12).
+what tells against a concept is learned in its Sigma.
 
 ### The spoon and the fork: ultimate and relative nature (Alec, 2026-11-26)
 

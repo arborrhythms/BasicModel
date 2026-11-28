@@ -10,16 +10,16 @@ rests on a decision, the decision is quoted.*
 **Pi.** A matrix whose rows are products. A row's value in a reading is the
 product of its members' values, each a number from 0 to 1, so a row is present
 only as far as every member is. Its entries are zero or above; it has no
-negative entry. A Pi *selects for and against* ("Pi should
+negative entry. A Pi over symbols *selects for and against* ("Pi should
 select both strong for and strong against"): a row has members whose presence
 tells for it, and members whose presence tells against it, and any one of the
-second kind is enough. A row is a hypercone of the space beneath it: the Pi is
+second kind is enough. The first Pi, over percepts, reads for alone. A row is a hypercone of the space beneath it: the Pi is
 "identity/generalization on a hypercone", and what falls
 inside the cone is the same thing. A Pi makes what needs all of its members: the *basic
 percepts* at order zero, and the *symbols* above it. Nothing is one to one: a
 row may be read by any number of concepts, and a concept may read any number
 of rows. It builds upward, from
-*parts*. In the source: `PiLayer3`, and the first one `PerceptPi`.
+*parts*. In the source: `PiLayer3`, and the first one `SparsePiLayer3`.
 
 **Not.** The layer between a Pi and a Sigma. It "provides options, so that
 concepts can choose value or not-value". From the two
@@ -135,18 +135,19 @@ each order above has half the room of the one below.
 
 ## Evidence and logic
 
-**Lane.** Every value in perception is stored as two numbers from 0
-to 1: evidence for, and evidence against. "We are on a positive unit
-hypercube with two lanes; evidence for and evidence against. When I am
-talking about a negative number in the perceptual context, that is just a
-shorthand for positive evidence against". Zero on both
-lanes is no evidence. The two lanes go no further than the Not, which joins
-them into one signed value; a Sigma reads no pair.
+**Lane.** A concept's evidence is stored as two numbers from 0 to 1:
+evidence for, and evidence against. Zero on both lanes is no evidence. The
+two lanes go no further than the Not, which joins them into one signed
+value; a Sigma reads no pair. A percept's code has no lanes: it is read for,
+to a degree within 0 to 1, and nothing is read against it. A place and a
+time are wires, each wire `c` held as the pair `c` and `1 - c`.
 
 **Negation.** Three different things, which the model keeps apart.
 
-- *Evidence against* is a value on the against lane. It is something
-  perceived: the `y` of `archery` is evidence against `archer`.
+- *Evidence against* is a value on a concept's against lane. It comes from
+  another percept found at the same place, through an entry of the concept's
+  Sigma that has been learned below zero: `archery` found where `archer` is
+  found tells against the concept of `archer` (`link_holders`).
 - *A Not entry* is an entry that reads a row's not-value. It is made
   implicitly, by the gradient, where teaching takes a concept's weight on a
   row down to zero and further ("the gradient should be able
@@ -173,15 +174,16 @@ Sigma, which any member may be enough for. There is no third pair named `and`
 and `or`.
 
 **Quaternary logic.** The logic of two lanes: true, false, neither, and both.
-Evidence is quaternary. "Both" is never a state of one concept: it stands
-across the basic percepts of one reading, one row carrying a property for and
-another against, or as two concepts, one for presence and one for absence.
+Evidence is quaternary. "Both" is never a concept's value at one percept: it
+stands across the percepts of one reading, the concept read for at one and
+against at another (`order_zero_both`), or as two concepts, one for presence
+and one for absence.
 
 ## The spaces
 
 **Perceptual space.** The space of forms. A point of it is a percept's code:
-64 coordinates for its parts and 64 for its properties, each on the two
-lanes, with a place and a time. It is the positive unit hypercube. No meaning
+64 coordinates for its place in the tower of particles and 64 for its place
+in the tower of properties, followed by its `.where` and its `.when`. It is the positive unit hypercube. No meaning
 is stored in it. In the source it is held by `PartSpace` and `WholeSpace`.
 
 **Conceptual space.** The space of meanings. A concept's meaning is a point
@@ -198,14 +200,18 @@ points; each symbol has no space (i.e. dimensionality)": a
 symbol is a point with no coordinates and no address. What is known of a
 symbol is which concepts its row reads, and which concepts read it.
 
-**Perceptual towers.** The two orders in which percepts are built. The *part
-tower* builds upward: characters at the bottom, then runs of characters, then
-forms. The *property tower* builds downward: the class of all characters at
-the top, then narrower classes. A basic percept is the meeting of the two: a
+**Perceptual towers.** The two orders in which percepts are built. The tower
+of *particles* is rooted in the parts: characters at the bottom, then runs
+of characters, then forms. The tower of *properties* is rooted in the whole:
+the class of all characters at the top, then narrower classes. "Part" and
+"whole" name the relation between any two things; a particle and a property
+may each be a part or a whole of an object. "Bottom-up" and "top-down" are
+said of the whole stack of orders, not of the towers. A basic percept is the meeting of the two: a
 row over its parts and its properties. Only a strict whole in the part tower
 is evidence against a form.
 
-**Parts.** The members of the part tower. A part is a run of adjacent
+**Particles.** The members of the part-rooted tower, also written "parts"
+where the kind is meant. A particle is a run of adjacent
 characters; a form's parts are its characters and the longer parts that lie
 inside it. In a code the parts are a lower bound: they start at all zeros and
 are joined by the greatest. The parts that are stored are the *catalog*. See
@@ -223,7 +229,8 @@ from one look, into one idea the grammar may take as one constituent; an
 option, off by default (`FragmentRead`, `fragmentBias`). See
 [Language](Language.md#the-looks).
 
-**Properties.** The members of the property tower, also called wholes. A
+**Properties.** The members of the whole-rooted tower, written "wholes" in
+older passages and in the source. A
 property is defined by what belongs to it, a set of characters or a number
 for a feeling, or by other properties. In a code the properties are an upper
 bound: they start at all ones, under the class of all characters, and are

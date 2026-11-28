@@ -274,7 +274,7 @@ known percepts.
 
 Attraction and aversion warp perceptual space: attraction is a pole at the
 percept's location, aversion is a zero. A percept's code lies on the positive
-unit hypercube, on two lanes, evidence for and evidence against: its parts
+unit hypercube, read for alone: its parts
 half is built up from all zeros by its parts and its wholes half down from
 all ones by its wholes, so it lies between the two
 ([Mereology](Mereology.md)). A concept is one signed value in the signed

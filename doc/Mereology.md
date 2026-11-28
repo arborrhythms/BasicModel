@@ -460,18 +460,19 @@ span order and nearest-row identity. Moving percept rows with SBOW would fight
 the closure and could redirect token decode. See
 [SBOW Situates Concepts, Not Percepts](Spaces.md#percept-sbow).
 
-### The Percept's Code: Parts and Wholes on Two Lanes {#percept-code}
+### The Percept's Code: Particles and Properties {#percept-code}
 
 "parts build bottom-up with zeros as a min, and wholes
 build top-down with ones as a max. This coincides with parts building using
 max/sums, and wholes building using min/products."
 
 **The layout** ("64 and 64 until proven that we need
-more"). A percept's code has a parts half and a wholes half of 64
-coordinates each, and each half has two lanes, evidence for and evidence
-against, every value within 0 to 1. A "negative number" in perception is
-evidence against: a -1 is 1 on the against lane, and zero on both lanes
-is no evidence. No coordinate is set aside for a length or a felt value.
+more"). A percept's code has a parts half, its place in the part-rooted
+tower of particles, and a wholes half, its place in the whole-rooted tower
+of properties, of 64 coordinates each, every value within 0 to 1, followed
+by its `.where` and its `.when`. The code is read for alone: zero is no
+evidence, and nothing in a code is evidence against. No coordinate is set
+aside for a length or a felt value.
 
 | | Parts half | Wholes half |
 |---|---|---|
@@ -479,8 +480,7 @@ is no evidence. No coordinate is set aside for a length or a felt value.
 | built | upward, from its parts | downward, from its wholes |
 | a percept's code | the greatest of its parts' codes | the least of its wholes' codes |
 | over the percepts of one reading | the union, $1 - \prod (1 - v)$ | the product, $\prod w$ |
-| for lane | the lower bound: the parts it has | the upper bound: the wholes it lies in |
-| against lane | the upper bound, as evidence against: the parts that the forms holding it add | the lower bound, as evidence against: what its upper bound cuts away |
+| is | the lower bound: the parts it has | the upper bound: the wholes it lies in |
 
 The greatest and the least are taken for a code, which is a bound; the
 union and the product where percepts are present by degree and are joined
@@ -506,13 +506,14 @@ may share a code.
 
 **What tells against a form** is its strict wholes in the part tower and
 nothing else ("only strict wholes ( in the part tower, not
-the property tower ) are evidence against"). Its against lane in the parts
-half holds the coordinates that its holders add, a holder being a stored
-form that holds it as a run: the `y` of `archery` for `archer`. The holders
-that count are the nearest, those that add the fewest characters
+the property tower ) are evidence against"). A holder is a stored form that
+holds it as a run: `archery` for `archer`. The holders that count are the
+nearest, those that add the fewest characters
 (`WordIdentity.nearest_holders`), since a short form is held by hundreds of
-words; a form then has 0.72 against entries on average and at most 32.
-Where a coordinate would be both, for stands.
+words. The form's code holds nothing of them. The form's concept is given an
+entry of its Sigma on each holder's row, written at zero (`link_holders`);
+where the gradient takes it below zero, finding the holder tells against
+the concept.
 
 **A whole is a row of the table of wholes** ("we should
 be storing it as a codebook. Starting from the set of all values, we

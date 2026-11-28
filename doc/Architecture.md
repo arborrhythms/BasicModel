@@ -21,7 +21,7 @@ rule across representation, prediction, thinking and output are in
 ![Three pieces: LLM vs BasicModel](diagrams/three_pieces.svg)
 
 > **Terminology.** One noun per space: a **percept** is a perceptual thing
-> (PartSpace/WholeSpace, a code on two lanes within 0 to 1; *part* and *whole*
+> (PartSpace/WholeSpace, a code within 0 to 1, read for alone; *part* and *whole*
 > are its two subtypes, and a basic percept is a row of the first Pi over its
 > parts and wholes); a **concept** is one signed value a Sigma gives in
 > ConceptualSpace; a **symbol** is a row of a Pi above order zero over
