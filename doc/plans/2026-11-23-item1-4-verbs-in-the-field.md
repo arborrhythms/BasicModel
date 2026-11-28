@@ -1996,9 +1996,19 @@ place or a width. The window is the salience map, which exists
 back through the Sigma and the Not to the occurrences of the bank). It
 filters by place and content as it stands. Claude's reading, not his
 words: the window's width, about which the 256 are ordered, is read off
-that map as the extent over place of what it passes; with attention
-fully open, as at the opening, the map passes everything and the width
-is the whole `.where`.
+that map as the extent over place of what it passes.
+
+Claude then proposed giving the opening "the map of attention fully
+open". Alec: "What does that mean? the salience map depends on conceptual
+activation, and if there is no attention, where are you getting that
+activation from?" It meant nothing that exists, and is withdrawn. At the
+opening no concept of the sentence is active yet, so there is no map from
+this sentence to filter by. What there is: no mask (attention is a mask,
+§9.5, and open is the mask absent), the whole `.where` as the window, and
+so the choice of the 256 by size alone, the largest first; and whatever
+activity was there before the sentence (the priority the priming surface
+carries, `p_rel`), where there is any. The first map of the sentence is
+made from the concepts those percepts light, and filters the look after.
 
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
