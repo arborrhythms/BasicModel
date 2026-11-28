@@ -2663,6 +2663,28 @@ So the accepted pool preserves the weights as he reasons. The test for acceptanc
 delicate part: a low level accepts junk and crowds out what is taught later, a high one lets
 true entries go. The toy has 12 entries a row for 8 true ones and no explicit teaching.
 
+**XOR, and no lexer (Alec, 2026-11-28; after c465306920).**
+
+- "XOR: no, delay is the wrong solve for this. We should have pi's doing ors, and sigmas doing
+  ands over that. Why would[n't] that solve xor?"
+- "There should not be a lexer: just properties and parts over all ascii characters... so of
+  course non-letters would be admitted until selected against by attention."
+
+My reading of the first (Claude). It does solve XOR, given one row of the first Pi over the two
+places: the Sigma over that row and the two places' own rows, with signed entries, is XOR.
+What is missing is the row. §9.17.5.11 Part 1 said that under the setting
+`promote_candidates` "writes no conjunction row"; that removed the row itself, where only its
+entries were to be left to the gradient. Without it the Sigma has the two places alone, which
+is why every optimizer on the command line settles at an error of 1/6.
+
+Text for the implementer (Claude): under `basicFullMatrices`, when MTM promotes a conjunction
+of order-zero concepts it reserves the conjunction's row in the first Pi
+(`reserve_conjunction`), the row beginning at its members' weights as any row begins at its
+code, and its concept with its own entry. No entry is written from the members' concepts to
+that row; those are learned. `data/XOR_exact.xml` keeps Adam and its epochs;
+`test_output_mse_is_crisp` is unchanged. Report whether MTM nominates the pair on the command
+line's XOR run, and if it does not, why.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
