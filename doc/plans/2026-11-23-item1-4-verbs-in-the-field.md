@@ -2513,6 +2513,18 @@ product of parts and wholes that reads a row at an occurrence (`held_at`). The s
 one matrix of weights and no member list beside it (to-do 3 of the item); a weight of zero is
 "not in the receptive field" and counts as one going up and going down alike.
 
+**The spread is the cone's own weights (Alec, 2026-11-28).** "I'd like to let the cone decide
+what to cover based on what parts tend to be present when the whole is also, which gives
+necessity and measure instead of a strict list." My reading (Claude): there is no separate
+spread by containment and no list of an occurrence's parts. A row's learned weights over the
+what columns (`what_entries`, full under the setting) are what it covers; a request that
+reaches the row goes down by those weights to its parts, as the first Pi's way back. The
+"spread by containment" of §9.17.5.10 Part 2 is withdrawn.
+
+Raised, not built: "the presence of a mereological vector is the max over the presence of the
+parts (or rather, one minus the distance between itself and that". "Might be used where we
+currently use 1 or 0 for presence or absence."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
