@@ -3529,6 +3529,14 @@ as originally defined." So §15 and step 4 of the item stand; the one made by ru
 reading still goes. Had it been mutual links with no parent, Alec asked that it be flagged as
 inconsistent with his work in *The Whole Part*; it is not, so nothing is flagged.
 
+**`useMetaConcepts` (Alec, 2026-11-29).** "Lets add the useMetaConcepts=true parameter to the model
+file, so that we can investigate the mind of a schizophrenic person as a later experiment by
+setting this to false". The setting is in `data/model.xml` and `model.xsd`, default true. It is
+read when step 4 of the item (the meta-concept from mutual implication) is built: true makes the
+parent, false makes a link each way and no parent. Until then nothing reads it. The hypothesis,
+its sources and the experiment are in
+[Philosophy](../Philosophy.md#psychiatric-disorders-as-faults-of-structure-alec-2026-11-29).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

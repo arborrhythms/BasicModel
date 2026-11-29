@@ -2746,6 +2746,95 @@ and the privileged MTM identity of
 unsupported: the enlightened column of that table, entered by the lifting
 of a forcing rather than by a lesion.
 
+## Psychiatric Disorders as Faults of Structure (Alec, 2026-11-29)
+
+A model whose knowledge is an ordered graph can be miswired in ways that
+resemble disorders of thought. This section collects such cases, each with the
+setting that produces it, so that it can be studied as an experiment and not
+only described.
+
+### Identity without a parent: a model of thought disorder
+
+**How identity is held.** A word and what it names are the same in one respect.
+The model states that by a meta-concept: when each implies the other, the two
+are given a parent above the greater of their orders
+([Orders](Orders.md), and
+[above](#explicit-and-implicit-definitions-judged-together-alec-2026-10-21)).
+Both links point upward, and the two things keep their own orders.
+
+**The other way to hold it.** The same identity can be written as mutual
+parthood: the word a part of its referent and the referent a part of the word.
+Alec: "I have some concern about mutual parthood in the order relation, because
+it really is parthood. Especially if the word is concrete and its referent is
+abstract, we have an identity which holds between entities at different orders.
+That might damage the graph in a way that the META concept would not." Order
+comes from parthood, a whole standing above its parts. Two things that are
+parts of each other must each stand above the other, so the order between them
+is a cycle and has no ground. A concrete word at order zero joined in this way
+to a referent three orders up draws every order between them into the cycle.
+
+**The hypothesis.** Alec: "Is there any chance that the non-well founded mental
+model of a schizophrenic person, whos mind abounds in the IS relation between
+all concepts, has been miswired in exactly this way?" If identity is held as
+mutual parthood, anything is reached from anything by following "is"; abstract
+and concrete cannot be told apart; and a word can stand for its object in every
+inference. Loosened association, concreteness and the word taken for the thing
+would follow from the one fault.
+
+**Where the idea has been proposed.**
+
+- Matte Blanco (1975) gives the closest statement. His principle of symmetry:
+  the unconscious, and psychotic thought, treats the converse of any relation
+  as identical with the relation. If a is a part of b then b is a part of a,
+  from which he derives that the part is identical with the whole and the
+  members of a class with one another.
+- Von Domarus (1944) and Arieti (1955) describe paleologic, identity inferred
+  from a shared predicate: two things that fall under one class are taken to be
+  one thing. In the model's terms the meta-concept's relation is read downward.
+- Freud (1915) observed that in schizophrenia words are treated as things,
+  which is the pair discussed here losing its distinction.
+- Goldstein (1944) on the loss of the abstract attitude, and Cameron (1939) on
+  overinclusion, describe the result for categories: a class no longer
+  excludes.
+
+**Cautions.** The logical account is weakly supported by experiment: tested
+directly, patients did not make the paleologic error more than others (Williams
+1964). Present accounts place the fault in signalling more than in structure,
+as salience given to what does not merit it (Kapur 2003) or prediction errors
+wrongly weighted; these are compatible with the hypothesis, since a mind that
+cannot weigh evidence admits links too readily, but they locate the cause
+elsewhere. The condition is heterogeneous, and a fault of the graph would not
+by itself account for hallucination or for the negative symptoms.
+
+**The experiment.** The setting `useMetaConcepts` (`data/model.xml`, true)
+chooses between the two. True: identity is a parent over the pair. False:
+identity is a link each way and no parent. Two models are taught the same
+lessons, one under each, and compared on:
+
+1. how far activation spreads from one named concept, counted as the concepts
+   lit above a threshold at each step of the spread;
+2. whether abstract and concrete stay separable, as the accuracy of reading a
+   concept's order from its code;
+3. whether the word is taken for the thing: a property taught of the word alone
+   (its length, its first letter) read from the referent, and the reverse;
+4. whether a concept's order can still be computed, and what the walk down to
+   the basic level returns.
+
+The prediction is that under false the spread does not die out, order is not
+recoverable for the named concepts and everything between them, and properties
+of words are read from their referents. A null result is recorded as null.
+
+**References.** Arieti, S. (1955), *Interpretation of Schizophrenia*. Cameron,
+N. (1939), "Schizophrenic thinking in a problem-solving situation", *Journal of
+Mental Science* 85. Freud, S. (1915), "The Unconscious". Goldstein, K. (1944),
+"Methodological approach to the study of schizophrenic thought disorder", in
+Kasanin (ed.), *Language and Thought in Schizophrenia*. Kapur, S. (2003),
+"Psychosis as a state of aberrant salience", *American Journal of Psychiatry*
+160. Matte Blanco, I. (1975), *The Unconscious as Infinite Sets*. Von Domarus,
+E. (1944), "The specific laws of logic in schizophrenia", in Kasanin (ed.),
+*Language and Thought in Schizophrenia*. Williams, E. B. (1964), "Deductive
+reasoning in schizophrenia", *Journal of Abnormal and Social Psychology* 69.
+
 ## Summary
 
 | WikiOracle | Category | Buddhist Epistemology | Sanskrit |
