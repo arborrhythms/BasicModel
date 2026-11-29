@@ -3490,6 +3490,17 @@ symbol, an answer) is the demand from above, which this toy does not have. The t
 learned nothing for another reason, a hard clamp at exactly its bound passing no gradient, which
 is the finding of §9.17.5.16 again.
 
+**The entry that starts a row (Alec, 2026-11-29).** Asked whether the residual should give a free
+concept row its first entry at zero, as in the toy: "I guess i prefer a small random amount. But
+this highlights why we should be using ergodic weights.. Please make sure that is in the future
+work, random initialization is incorrect." So the first entry of a free row begins at a small
+random amount, a stopgap until the weights are ergodic
+([FutureWork](../FutureWork.md#ergodic-exploration-everywhere-future-work-alec-2026-10-02)).
+Claude's reading: this is the entry that starts a row; an entry admitted to a row that already
+reads something, and a declared member, begin at zero as ruled above, their row having an error
+already. To confirm on the toy before the pass: that a small random start does as well as the
+zero start counted as one on the way back.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
