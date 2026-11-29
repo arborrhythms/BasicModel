@@ -3408,6 +3408,47 @@ follows for the other parts of speech; §9.6, 3) is no longer part of item 1.4. 
 thing item 1.3 considers before the shared `extend()` is built (`todo.md`, item 1.3). Nothing of
 it was built here.
 
+### 9.17.5.18 Rulings of 2026-11-29: the L1 term, declared members, delimiters as operators
+
+**The sparse Sigma's sparsity term.** The pass that made the Sigma sparse added, by the
+implementer's choice, a shrink after each optimizer step (`sigmaDecay`, a read entry giving back
+1/16 of its step). Alec: "lets try L1, I am not familiar with the others." On what is penalized,
+an entry's distance from where it began (as `basicFullL1` on the first Pi): "distance from where it
+began is fine." So `sigmaDecay` and its shrink go; an L1 term on the order-zero Sigma's entries is
+added to the loss under a setting in `data/model.xml`, default 0; dropping stays by smallness.
+To measure on the real layer: the share of true entries found, and XOR without promotion against
+the 1e-6 its test asked before that pass.
+
+**A declared member is an edge, not a value.** Alec: "I think what MTM is best at is adding edges
+to the membership graph, not setting those values. This is an example of explicit vs implicit
+(potential) disagreement. 'A cat is an animal' will create an edge, but it does not say to what
+degree the token is constitutive of the type. Since we don't have an excellent calculation for the
+value, perhaps admission is sufficient, and value is whatever would indicate ignorance in that
+content (presumably zero)." And: "I guess this differentiates adding concepts and adding LTM;
+concepts are implicitly known truth, LTM has a trust value that we set explicitly based on the
+source of that information. And the two can differ; we may know a thing with system1 differently
+than we know it with system2."
+
+Claude's reading, for the build: a declared member is admitted to the Sigma at zero, by the same
+route as an entry admitted by error times activity and as an MTM link, and its size is learned.
+`add_concept_feature` takes no weight. What a source said, and how far it is trusted, is a record
+in LTM with its trust value; it is not written into the Sigma's entry, and the two may disagree.
+Not settled by Alec: a concept's own entry (on the percept that brought it) and MTM's literal
+entries for a promoted conjunction begin at one today; Claude's reading is that they stay so,
+the first being the concept's identity and not a claim of membership. If they are to begin at
+zero, XOR and single-word reading are measured first.
+
+**Punctuation.** Alec: "My understanding of punctuation is that it acts as syntactic sugar,
+delimiting phrases and sentences, sometimes differentiating questions from regular statements. So
+it can be a single-character delimiter(), whose mere detection should help the parse. That said
+there are several kinds of punctuation, and each would need a different operator to evidence to
+the NN its particular role". So `.` is a delimiter and no word. And: "I guess we need 16
+Delimiter* or so, \"()[]{},.<>?!;:\\'\\\"\", but we should call them as Delimiter1, Delimiter2,
+and the grammar will have to learn how to use them and which of those characters to bind them
+to." To build with the lesson that teaches attention: about 16 operators `Delimiter1` to
+`Delimiter16` in the grammar, none bound to a character by rule; which delimiter each answers to,
+and its use in the parse, are learned.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
