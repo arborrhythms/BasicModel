@@ -200,9 +200,9 @@ Standing rules:
      compile of every rewritten brick, equal results against the current path, one before/after
      timing on lesson-13 and the math chain with the July baseline retaken, no resize
      ([FutureWork](doc/FutureWork.md#throughput-levers-for-the-serial-loop)).
-- **1.1. More work on the synthetic and multimodal math corpus** (Alec, 2026-11-28). Continues
-   [the item 1.6 plan](doc/plans/2026-11-18-item1-6-felt-math-world.md) and the staged corpus of
-   item 0.5. From item 1.4: the cut of text into units is learned from nothing given, so the
+- **1.1. More work on the synthetic and multimodal math corpus** (Alec, 2026-11-28). Builds on
+   what item 1.6 landed (done and integrated; its design is in [the item 1.6
+   plan](doc/plans/2026-11-18-item1-6-felt-math-world.md)) and on the staged corpus of item 0.5. From item 1.4: the cut of text into units is learned from nothing given, so the
    corpus must carry what the cut is to learn, single words first, then rows of two words, then
    sentences, with the delimiters it is to find (Alec: "lets just have a good training corpus").
 - **1. Compiler work.** Built by Claude, side by side with item 0.5 on Codex (Alec, 2026-11-09).
