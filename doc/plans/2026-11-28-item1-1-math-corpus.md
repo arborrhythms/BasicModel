@@ -154,6 +154,161 @@ Nothing in it is built before he has answered.
 
 ### 4.1 The audit's tables and the proposal (the builder writes here)
 
+#### From the age chart to the frozen teaching material
+
+Baseline `17c627d4aa`. Rows follow the display order of ModelAge. The assessment itself visits the measured rows by increasing age. The teaching column names the nearest staged lesson in `data/lessons/parts-of-speech.json`. Counts there are available records for that lesson, an upper bound on relevant practice. In particular, a declarative sentence supplies reading practice but does not supply a semantic answer. “Nothing” means no dedicated staged lesson identified. The reverse inventory below includes related operator exercises and unstaged scenes.
+
+For each measure the two numbers are executable cases and cases whose input text occurs verbatim among A1–A3 training units (including supplied targets). An input match warrants checking the context, prompt and answer. A missing input match does not establish a recipe-level holdout. The age cases have no registered independent split. Text cases use `Assessment._text_row` and exact returned answers. XOR uses `_xor_result` on four numeric pairs also used to teach the truth table.
+
+Every “NR” means not run from a fresh stage-trained checkpoint in this audit. The checked-in rehearsal has a two-document limit, one epoch and incomplete A2 games. It cannot establish a full-stage result. Historical age 1.00 on another revision and the known probe’s internal diagnostics are separate evidence.
+
+| Age | Task | Assessment measure | Teaching (available records) | Cases / matching input | Measure modality | Reached |
+|---:|---|---|---|---:|---|---|
+| 0.70 | A thing is kept when it is out of the look (object permanence). Peekaboo: a thing that goes away and comes back is one identity, made when it was first there and reactivated when it returns | one word | nothing | 2 / 0 | text | NR |
+| 0.75 | A heard form is said back as a form, with no meaning asked | nothing | nothing | 0 / 0 | — | NR |
+| 1.75 | A thing that is moved while out of the look is expected where it was taken (invisible displacement). Two stories with the same last question: Felix goes into a box and the box is moved; Felix leaves the box and then the box is moved | nothing | nothing | 0 / 0 | — | NR |
+| 1.00 | A word is said back (the echo test) | test_echo_a_word_with_its_own_look | words (12); echo-among-words (57, outside A) | 19 / 2 | text | NR |
+| 1.50 | Ten words are said back; a thing is named by one word | Felix | words (12), interpret (8) | 11 / 3 | text | NR |
+| 1.70 | Twenty words are said back | twenty words | words (12) | 20 / 3 | text | NR |
+| 2.00 | Fifty words are said back | nothing | words (12) | 0 / 0 | — | NR |
+| 1.50 | Two words are said back in order as a sequence, with no understanding asked | nothing | nothing | 0 / 0 | — | NR |
+| 1.75 | Two words are taken in order and said back as a sentence | test_echo_a_sentence_of_two_words | clause (28) | 6 / 0 | text | NR |
+| 2.00 | A noun and a verb (who did what) | Felix ran | clause (28) | 2 / 0 | text | NR |
+| 2.00 | A property and a thing ("fast cat") | nothing | modifiers (48) | 0 / 0 | — | NR |
+| 2.25 | "What" is answered | what is cat ? | interpret (8) | 2 / 0 | text | NR |
+| 2.50 | A sentence of three words is taken in order and stopped | three-word lesson sentences | clause (28) | 16 / 8 | text | NR |
+| 2.50 | "in" and "on" | nothing | prepositions (60) | 0 / 0 | — | NR |
+| 2.50 | Two unrelated words are said back in order | reading_two | nothing | 4 / 0 | text | NR |
+| 2.50 | "Where" is answered | nothing | prepositions (60) | 0 / 0 | — | NR |
+| 2.50 | More than one ("cats") | nothing | nothing | 0 / 0 | — | NR |
+| 2.75 | A thing is named in a sentence with "is" | This is Felix. | interpret (8) | 2 / 1 | text | NR |
+| 2.75 | A relation of place in a sentence | cat is on mat | prepositions (60) | 2 / 0 | text | NR |
+| 3.00 | A determiner | the cat ran | determiners (32) | 2 / 0 | text | NR |
+| 3.00 | A sentence of four words is taken in order and stopped | four-word lesson sentences | modifiers (48) | 4 / 4 | text | NR |
+| 3.00 | "Who" is answered | what sleeps ? | ask (16) | 2 / 0 | text | NR |
+| 3.25 | A pronoun for a third person ("he") | he ran | nothing | 2 / 0 | text | NR |
+| 3.25 | A determiner, an adjective, a noun and a verb | the fast cat ran | modifiers (48) | 2 / 0 | text | NR |
+| 3.50 | Three unrelated words are said back in order | nothing | nothing | 0 / 0 | — | NR |
+| 3.50 | "Why" and "how" are answered | nothing | nothing | 0 / 0 | — | NR |
+| 4.00 | A sentence of five or six words is taken in order and stopped | longest sentences and held out | prepositions (60) | 8 / 1 | text | NR |
+| 4.25 | An adverb | adverb | adverb (48) | 2 / 0 | text | NR |
+| 4.50 | One thing is compared with another ("bigger than") | bigger than | nothing | 2 / 0 | text | NR |
+| 5.00 | Four unrelated words are said back in order | reading_four | nothing | 4 / 0 | text | NR |
+| 2.75 | "One" is told from more than one | nothing | nothing | 0 / 0 | — | NR |
+| 3.00 | The counting words are said in order, to "4" | count to four | nothing | 16 / 8 | text | NR |
+| 3.25 | "Two" and "three", each learned in turn | nothing | nothing | 0 / 0 | — | NR |
+| 3.50 | Singing: a counted sequence with a number left out is said whole | nothing | nothing | 0 / 0 | — | NR |
+| 3.75 | Each thing is counted once, and the last word said is how many | count every word once | nothing | 6 / 4 | text | NR |
+| 4.50 | The counting words are said in order, to "10" | count to nine | nothing | 1 / 0 | text | NR |
+| 5.00 | Counting on request with nothing to count: "Please count from one to 15" | nothing | nothing | 0 / 0 | — | NR |
+| 5.00 | What comes after a counting word, asked anywhere in the list | nothing | nothing | 0 / 0 | — | NR |
+| 0.75 | A known word is recognised by its form, and is not seen inside a longer word that only shares its letters | recognise a form | nothing | 4 / 2 | text | NR |
+| 2.25 | "Not": what is absent is told from what is present | not | nothing | 2 / 0 | text | NR |
+| 3.00 | "And" and "or" over two properties | and and or | nothing | 8 / 0 | text | NR |
+| 6.00 | One or the other but not both (exclusive or) | exclusive or | standalone XOR (4), outside A | 4 / 4 | numeric pair | NR |
+
+#### From the frozen files to the chart
+
+One record per lesson, one JSONL row elsewhere. Nontraining includes every split other than train, including transfer and beyond. A chart link denotes practice for that task, not a passing measure. Games are grouped across tiers by game name. Felt files are outside A1–A3.
+
+| Source | Train | Nontraining | Nearest chart task |
+|---|---:|---:|---|
+| A1 lesson words | 12 | 3 | word echo |
+| A1 lesson interpret | 8 | 2 | one-word naming |
+| A2 lesson clause | 28 | 7 | noun and verb |
+| A2 lesson ask | 16 | 4 | who |
+| A2 lesson verb | 96 | 24 | noun and verb |
+| A2 lesson modifiers | 48 | 12 | property and thing |
+| A2 lesson determiners | 32 | 8 | determiner |
+| A2 lesson adverb | 48 | 12 | adverb |
+| A2 lesson prepositions | 60 | 15 | in/on |
+| A2 lesson relations | 48 | 12 | what (identity and kind) |
+| games/adverb | 177 | 143 | adverb |
+| games/ask | 96 | 80 | what / who |
+| games/bind | 127 | 193 | none |
+| games/compound | 270 | 50 | none |
+| games/compound_unary | 19 | 2 | none |
+| games/conjunction | 266 | 642 | and |
+| games/definite | 19 | 2 | determiner |
+| games/definite_unary | 19 | 2 | determiner |
+| games/disjunction | 152 | 168 | or |
+| games/equal | 250 | 70 | none |
+| games/generic | 91 | 77 | none |
+| games/implies | 127 | 193 | none |
+| games/intersection | 40 | 23 | none |
+| games/lift | 114 | 62 | none |
+| games/lower | 19 | 2 | none |
+| games/lower_unary | 19 | 2 | none |
+| games/non | 19 | 2 | not |
+| games/not | 53 | 63 | not |
+| games/part | 265 | 55 | none |
+| games/preposition | 160 | 50 | relation of place |
+| games/preposition_unary | 8 | 2 | relation of place |
+| games/product | 190 | 20 | none |
+| games/sum | 270 | 50 | none |
+| games/surface | 16 | 5 | none |
+| games/surface_unary | 16 | 5 | none |
+| games/transpose | 250 | 70 | none |
+| games/unary_chain | 78 | 78 | none |
+| games/union | 270 | 50 | none |
+| games/universal | 19 | 2 | none |
+| games/verb | 228 | 92 | noun and verb |
+| games/whole | 262 | 58 | none |
+| math/grade-00.jsonl | 40 | 0 | successor |
+| math/grade-01.jsonl | 12 | 9 | what |
+| math/grade-02.jsonl | 17 | 4 | what (alias) |
+| math/grade-03.jsonl | 18 | 3 | none |
+| math/grade-04.jsonl | 11 | 9 | successor |
+| math/grade-05.jsonl | 95 | 12 | none |
+| math/grade-06.jsonl | 95 | 12 | none |
+| math/grade-07.jsonl | 200 | 75 | none |
+| math/grade-08.jsonl | 0 | 48 | none |
+| felt/category-01-word-alone.jsonl | 100 | 60 | word echo |
+| felt/category-02-naming.jsonl | 100 | 80 | one-word naming |
+| felt/category-03-presence.jsonl | 100 | 100 | presence / absence |
+| felt/category-04-kinds.jsonl | 100 | 100 | what |
+| felt/category-05-and-or.jsonl | 100 | 100 | and / or |
+| felt/category-06-order-of-levels.jsonl | 100 | 120 | none |
+| felt/category-07-one-thing-clause.jsonl | 100 | 100 | noun and verb |
+| felt/category-08-two-thing-clause.jsonl | 100 | 100 | noun and verb |
+| felt/category-09-passive.jsonl | 100 | 100 | none |
+| felt/category-10-adjective.jsonl | 100 | 100 | property and thing |
+| felt/category-11-comparative-size.jsonl | 100 | 120 | bigger than |
+| felt/category-12-determiners.jsonl | 100 | 80 | determiner |
+| felt/category-13-adverb.jsonl | 100 | 100 | adverb |
+| felt/category-14-place-of-two.jsonl | 100 | 360 | relation of place |
+| felt/category-15-place-among-three.jsonl | 100 | 100 | relation of place |
+| felt/category-16-motion-direction.jsonl | 100 | 100 | none |
+| felt/category-17-tense.jsonl | 100 | 100 | none |
+| felt/category-18-aspect.jsonl | 100 | 100 | none |
+| felt/category-19-order-of-events.jsonl | 100 | 120 | none |
+| felt/category-20-events-compared.jsonl | 100 | 100 | none |
+| felt/category-21-later-mention.jsonl | 100 | 100 | pronoun / earlier referent |
+| felt/category-22-relative-clause.jsonl | 100 | 100 | none |
+| felt/category-23-two-clauses.jsonl | 100 | 100 | none |
+| felt/category-24-if.jsonl | 100 | 120 | none |
+| felt/category-25-kind-follows.jsonl | 100 | 120 | what |
+| felt/category-26-said-mathematics.jsonl | 100 | 60 | successor (partial) |
+| felt/category-27-counting.jsonl | 200 | 120 | cardinality |
+
+36 assessment case occurrences use input text seen in A1–A3 training. For example, `Felix` is present in the training inventory. The manifest checks corpus splits, but AgeChart cases are outside that check.
+
+#### Where the ladder breaks
+
+The earliest executable row asks “What was there?” after Felix or Ciao. There is no staged delayed-recall lesson. A pass on word echo alone therefore cannot award age 1.00. At 0.75, the executable form test asks for silence on longer near-matches. The heard-form row has no separate measure. Later, the executable count-to-ten proxy stops at nine. Numeric XOR requires a different input/output shape from the embedding reader, so a single current reader cannot earn 6.00 through this assessment. No fresh run establishes an attained age for any of A1–A3.
+
+The rehearsal saves M0 and MA1–MA3 and checks lesson-specific criteria. It continues after a lesson exhausts its budget. Registration independently checks the checkpoint, criteria and operator table. Reading pretraining assesses before saving, but selects on reading order. Qualification and at_age consume the assessed value. Neither runner implements an uninterrupted train-to-age progression. Item 0 specifies words, sentences, then math, with saved models and review before B. My reading is that A1 may start fresh. There is no specified numeric age for starting A or B. Do not infer one from the XOR gate.
+
+#### Proposed order for decision
+
+1. **Assessment and splits (small).** Inventory complete presentations as context, input, prompt and answer. Reserve generator casts or operand pairs before generation. Check exact overlap as well. Keep familiar echo words across splits deliberately and hold out presentations in new contexts. Start with 32 training and 8 held-out delayed-recall episodes and the same budget for form recognition, balanced across the two answer types. Measure the existing 0.70 and 0.75 answers. No reader edit required for the text version. A scene-based hide-and-return trial depends on cross-sentence scene memory.
+2. **Pretrain to a requested age (medium).** Keep A1–A3 for the operator table and nest age lessons inside them. Assess the fresh model, teach the first unmet measured group, reassess all prior groups, save and reload on pass. Report regression or exhaustion by row. Start with the existing echo lesson and exact byte echo of words and two-word sentences, including delimiters. Leave a suggested new developmental age for cutting undecided until held-out model output distinguishes learned cutting from whole-row echo.
+3. **Cut, reading and operators (medium).** Use the A vocabulary and actual delimiter inventory. Try 32 contrastive pairs per delimiter per block and 8 reserved pairs, extend by blocks until the held-out cut passes or a declared budget expires. Report presentations per delimiter on the separate 1.4 checkout. Follow with 32 teaching and 8 measure cases per missing two-word, span or sentence subgoal. Keep diagnostic subgoals outside the earned age until they have a returned-answer measure. Use begin_echo_lesson for the first operator transition. Defer later operator flags until 1.4 defines each operator’s prerequisite and inverse.
+4. **Scene and number (medium).** Enable intensity and scene shape from the first felt lesson through A3 on the continuing model. Feed existing categories before A3, then start with 32 training and 8 reserved scenes per cardinality one through three. Ask for the count in words. Pair the number word with its scalar and test sums on held-out pairs of scenes. Start with 32/8 pairs per new math grade. Keep visual cardinality as a diagnostic before spoken counting pending an agreed age. Scene or scalar answers and cross-sentence scene composition depend on 1.4.
+5. **Reproducible full stages (medium).** Train on the hashed math files, remove character-based clipping and vocabulary inference, and freeze/check all sources through the two requested make targets. Keep test-only grade 08 for depth transfer. Address games training and unset rehearsal thresholds before claiming a full A2/A3 exit. For the longer counting, singing, displacement and question rows, agree on the output task before budgeting runs. Start with 32/8 examples per newly approved task. Preserve the A3 review before B.
+
+The row counts proposed here are initial budgets. Exit depends on the measure. Suggestions 1, 3, 4, 6 and 7 are included above. Suggestions 2 and 5 begin as diagnostics. Suggestion 8 extends only as far as a defined operator transition.
+
 ### 4.2 Suggestions to weigh in the audit (Claude, 2026-11-28; Alec: "your suggestions are also welcome")
 
 None of these is decided. Each is to be confirmed or set aside in the proposal, with the
@@ -293,4 +448,10 @@ so that the manifest of the full run is made and checked by two commands.
 
 ## 9. Needed from item 1.4, and choices made (the builder writes here)
 
+The staged source is `data/lessons/parts-of-speech.json`. AgeChart separately derives cases from `data/corpus-lessons.json`. The implemented checks are `test/test_math_corpus.py` and `test/test_training_corpus.py`. Data.load dispatches mnist, images, xor, phrases, grammar, substitution, queries, sequences, text, curriculum, inline, math and math_chain. The shared model.xml dataset comment belongs to 1.4. The felt manifest declares 89 vocabulary entries. Use this frozen inventory for this revision.
+
 ## 10. What exists (the builder writes here)
+
+Section 4.1 inventories the frozen data and executable chart at `17c627d4aa` using `AgeChart.chart()`, `training_corpus.units(Path("."))`, the lesson records and the three generator manifests. This audit changes no expected failures.
+
+Baseline check: `PYTHONPATH=bin python -m pytest -q test/test_felt_corpus.py test/test_math_corpus.py test/test_lesson_stages.py test/test_game_corpus.py test/test_training_corpus.py` — 40 passed. The existing local part B assembly check skipped because that assembly is absent in the worktree.
