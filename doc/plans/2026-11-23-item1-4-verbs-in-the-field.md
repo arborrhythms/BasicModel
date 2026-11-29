@@ -3676,6 +3676,30 @@ open look and a look share the routine up to and not including interpretation: t
 carried down, the read up, the place observed, the slot and the trace; no word is interpreted or
 handed to the grammar, and no round of the loop is taken.
 
+**Alec, later the same day (2026-11-29): no cut on symbols; the whole field back; inverses.**
+"I think setting symbols to zero is not a good thing, based on your evidence, so let's rely on
+regularization of concept weights for our sparsity. Also, the entire conceptual field should
+probably be run backwards, and on that basis, max activation is possibly the best solution;
+activations at lower orders will be reinforced by their role in conceptual space. So remove
+conceptual pass fraction." `symbolPassFraction` and its code are removed. "So no interpret() for
+the open attention pass": built (`Looks.begin`; the open look calls `look`, `_seen`, `_trace` and
+`_keep_look`, which an ordinary look calls too, and nothing after them). On the way down: "pi, not,
+and sigma should all have inverses, using LDU, so please use them." On a zero diagonal:
+"ultimately, the zero diagonal entries in the LDU are signals for the to remove those entries in
+the sparse matrix. But while present, we can at least form the pseudo inverse at lower rank by
+ignoring those entries right?" On a concept whose entries are all zero: "Maybe try smaller random
+numbers? The long term solution is ergodic weights". On the Sigma above order zero: "that should
+be the same Sigma as the LDU version at order zero. I don't know how this second version appeared.
+It might have been because we had a set of relations from LTM becoming edges in higher-order
+sigma. Let's discuss the ramifications of changing that." Found: the order-zero Sigma
+(`SparseSigmaLDU`) and the symbols' Pi (`SparsePiLDU`, `bin/Symbols.py`) are LDU and have a way
+back, the Not is its own; the concepts above order zero are `ConceptualAttentionLayer`, a sparse
+layer with no way back, written by `add_part` and `add_whole` from stated definitions; the descent
+(`ConceptSpread.structure`) reads all of them as edges and multiplies by weights. The descent is
+not rebuilt until this is settled ("Wait until we resolve the spec"). Withdrawn and not built:
+the minimum-norm inverse with the mean from the upper leaves (measured: a kind reading two members
+gives both back at their mean; one member comes back whole at any weight).
+
 **The meta-concept: discussion of 2026-11-29, for step 4.** Alec: the circular alternative "would
 make propagation circular (which also has benefits, because it avoids the interpretation step; a
 word just primes its object)"; "We could consider lifting the order of the word to the same level";

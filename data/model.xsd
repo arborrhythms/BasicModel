@@ -165,10 +165,6 @@
       <xs:element name="intensityPartCardinality" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="intensityLevelsFixed" type="xs:boolean" minOccurs="0"/>
       <xs:element name="perceptDelay" type="xs:boolean" minOccurs="0"/>
-      <!-- The share of the symbols lit in a stream that pass on at each
-           order of the way up, the greatest by their greater lane; a power
-           of two, 1 passing every symbol. -->
-      <xs:element name="symbolPassFraction" type="xs:double" minOccurs="0"/>
       <xs:element name="basicFullMatrices" type="xs:boolean" minOccurs="0"/>
       <!-- The L1 weight on the first Pi's weights' distance from where each began. -->
       <xs:element name="basicFullL1" type="xs:double" minOccurs="0"/>
