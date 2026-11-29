@@ -216,13 +216,6 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     cs._prepare_part_learning()
     assert {row for row, _, _ in record} == {frozen, live}
     sigma = cs.order_zero
-    if sigma.full is not None:
-        # basicFullMatrices: the entries are the full matrix's alone.
-        assert not sigma.nnz
-        sigma.full.sum().backward()
-        assert float(sigma.full.grad[frozen].abs().sum()) == 0
-        assert float(sigma.full.grad[live].abs().sum()) > 0
-        return
     sigma.weight.sum().backward()
     rows = sigma.entry_row[:sigma.nnz]
     assert float(sigma.value.grad[:sigma.nnz][rows == frozen].abs().sum()) == 0

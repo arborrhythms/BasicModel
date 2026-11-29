@@ -14798,38 +14798,27 @@ class ConceptualSpace(Space):
         # With the unit delay each basic percept has a second input, its
         # activation one step back (:meth:`delayed_percepts`).
         rows *= 2 if self.percept_delay else 1
-        full = self.basic_full
-        if full and rows * concepts > self.FULL_SIGMA_LIMIT:
-            raise ValueError(f'basicFullMatrices: the order-zero Sigma of {concepts} concepts by {rows} '
-                             f'basic percepts holds {rows * concepts} entries, above {self.FULL_SIGMA_LIMIT}')
-        sigma = SparseSigmaLDU(rows, concepts, self.ORDER_ZERO_ENTRIES * (rows + concepts), full=full,
-                               nonlinear=self.nonlinear)
+        # Sparse with rewiring (``sigmaAdmissionPeriod``, ``sigmaDropShare``,
+        # ``sigmaConceptEntries``, ``sigmaDecay``): room for every concept's
+        # budget of entries besides the rows and links MTM writes.
+        held = int(TheXMLConfig.get('architecture.sigmaConceptEntries'))
+        sigma = SparseSigmaLDU(rows, concepts, max(self.ORDER_ZERO_ENTRIES * (rows + concepts), held * concepts),
+                               nonlinear=self.nonlinear,
+                               period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')),
+                               share=float(TheXMLConfig.get('architecture.sigmaDropShare')), held=held,
+                               decay=float(TheXMLConfig.get('architecture.sigmaDecay')))
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
         self.params.append(sigma.value)
         sigma.value.register_hook(self._zero_frozen_entries)
-        if full:
-            self.params.append(sigma.full)
-            sigma.full.register_hook(self._zero_frozen_full)
         return sigma
-
-    #: The most entries the full order-zero Sigma may hold.
-    FULL_SIGMA_LIMIT = 1 << 24
 
     @property
     def basic_full(self):
-        """Whether the first Pi and the order-zero Sigma hold every entry
+        """Whether the first Pi holds every entry
         (``architecture.basicFullMatrices``)."""
         return bool(self.basic_percepts.full)
-
-    def _zero_frozen_full(self, grad):
-        frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
-        if not frozen:
-            return grad
-        grad = grad.clone()
-        grad[torch.tensor(frozen, device=grad.device)] = 0
-        return grad
 
     @property
     def percept_delay(self):
@@ -15104,9 +15093,11 @@ class ConceptualSpace(Space):
 
     def _zero_frozen_entries(self, grad):
         frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
+        sigma = self.order_zero
+        # Nothing is admitted to a frozen concept either.
+        sigma.frozen_rows = frozenset(frozen)
         if not frozen:
             return grad
-        sigma = self.order_zero
         held = torch.isin(sigma.entry_row, torch.tensor(frozen, device=sigma.entry_row.device))
         return torch.where(held.to(grad.device), torch.zeros_like(grad), grad)
 
@@ -15160,25 +15151,19 @@ class ConceptualSpace(Space):
         to; a member declared to tell against the concept is an entry below
         zero. A concept has one entry on a row: where it already has a
         weighted entry on the row, a member of the other sign leaves it as
-        it is. With ``basicFullMatrices`` the entry is the full matrix's."""
+        it is. A candidate is admitted at nothing (``SparseSigmaLDU.admit``)."""
         sigma = self.install_order_zero()
         if row >= sigma.nOutput:
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         percept = int(percept)
-        if sigma.full is not None:
-            # The full matrix holds the entry once: no sparse entry beside it.
-            held = float(sigma.full[row, percept])
-            if sign > 0 and held >= 0:
-                sigma.full[row, percept] = held + 1.
-            elif sign < 0 and held == 0:
-                sigma.full[row, percept] = -1.
-            return
         entry = sigma.find(row, percept)
         if entry is None:
             if sign < 0:
                 sigma.add(row, percept, 1., negated=True)
+            elif sign > 0:
+                sigma.add(row, percept, 1.)
             else:
-                sigma.add(row, percept, abs(float(sign)))
+                sigma.admit(row, percept)
         elif sign > 0 and float(sigma.w()[entry]) >= 0:
             sigma.add(row, percept, 1.)
         elif sign < 0 and float(sigma.w()[entry]) == 0:
@@ -15207,11 +15192,10 @@ class ConceptualSpace(Space):
         one step back, at zero until it is learned (below zero it reads "now
         and not before")."""
         added = self.add_concept_feature(row, 'bp', percept, 1.)
-        # The full Sigma already holds the link to the row one step back.
-        if self.percept_delay and not self.basic_full:
+        if self.percept_delay:
             sigma = self.install_order_zero()
-            if int(row) < sigma.nOutput and sigma.find(int(row), self.delayed_input(percept)) is None:
-                sigma.add(int(row), self.delayed_input(percept), 0.)
+            if int(row) < sigma.nOutput:
+                sigma.admit(int(row), self.delayed_input(percept))
         return added
 
     @torch.no_grad()
@@ -15223,10 +15207,9 @@ class ConceptualSpace(Space):
         learned; where ``h`` is found, ``p`` is found too, so it is the entry
         by which finding the holder can come to tell against the held. Both
         ways from ``percept``: the rows it holds and the rows that hold it.
-        Returns the entries written; none where the full Sigma already
-        holds them (``basicFullMatrices``)."""
-        if self.basic_full:
-            return []
+        Each is admitted at nothing (``SparseSigmaLDU.admit``) and dropped
+        on the Sigma's schedule as any entry is. Returns the entries
+        written."""
         basic, sigma = self.basic_percepts, self.install_order_zero()
         brought = _concept_alloc_of(self).brought
         percept = int(percept)
@@ -15240,7 +15223,7 @@ class ConceptualSpace(Space):
                 continue
             if getattr(self, '_frozen_concepts', None) and concept in self._frozen_rows():
                 continue
-            written.append(sigma.add(concept, holder, 0.))
+            written.append(sigma.admit(concept, holder))
         return written
 
     def concept_fit(self, members, order):
@@ -15307,11 +15290,8 @@ class ConceptualSpace(Space):
 
     def _refresh_basic_selectors(self):
         """A literal over a boundary (``ps``, ``ws``) reaches each row found
-        later that carries it. With ``basicFullMatrices`` the full matrix
-        already holds those entries, and nothing is written by rule."""
+        later that carries it, its entry written at the declared weight."""
         basic = self.basic_percepts
-        if self.basic_full:
-            return
         for (row, tower, group, negated), weight in tuple(basic.selectors.items()):
             for percept in basic.carrying(tower, group):
                 self.add_concept_feature(row, 'bp', percept, weight, negated=negated)
@@ -15678,11 +15658,10 @@ class ConceptualSpace(Space):
             lanes = lanes[:, batch:batch + 1]
         rows = torch.as_tensor(rows, dtype=torch.long, device=lanes.device)
         sigma = getattr(self, 'order_zero', None)
-        if (sigma is None or not (sigma.nnz or getattr(sigma, 'full', None) is not None)
-                or not perception.keys):
+        if sigma is None or not sigma.nnz or not perception.keys:
             return lanes.new_zeros(rows.shape[0], *lanes.shape[1:3])
         inputs = rows.new_tensor([key[1] if key[0] == 'bp' else -1 for key in perception.keys])
-        # The entries the way up reads, the full ones among them where held.
+        # The entries the way up reads.
         entry_row, entry_input, weight = sigma.entries_read()
         return both_on_rows(lanes, inputs, entry_row.to(lanes.device), entry_input.to(lanes.device),
                             weight.detach().to(lanes), rows, n_inputs=sigma.nInput, n_rows=sigma.nOutput)

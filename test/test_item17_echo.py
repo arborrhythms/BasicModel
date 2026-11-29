@@ -205,8 +205,8 @@ def cell(tmp_path, monkeypatch, *, mark, grammar):
 def test_one_look_says_only_the_word_it_read(tmp_path, monkeypatch, eager_reading):
     model = echo_model(tmp_path, monkeypatch, architecture_overrides={'attentionBudget': 1})
     # The units the taught cut makes: a delimiter between each two words,
-    # and no cut at the mark.
-    words = ('This', ' ', 'is', ' ', 'Felix.')
+    # and the closing mark, learned as the space is, a delimiter of its own.
+    words = ('This', ' ', 'is', ' ', 'Felix', '.')
     sentence = 'This is Felix.'
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix.', sentence))
@@ -352,8 +352,8 @@ def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
         with torch.no_grad():
             batch = echo(model, 0, sentence, train=False, optimizer=model.getOptimizer())
         emitted = observed.row.get('walk emitted', [])
-        # The words the cut makes: no cut is learned at the mark, so a word
-        # and its mark are one unit; the delimiters are no words.
+        # The words the cut makes; the delimiters (the space, the closing
+        # mark) are no words.
         raw = sentence.encode()
         delimiter = model.wholeSpace.delimiter_values('cpu')
         need = sum(1 for a, z in model.wholeSpace.unit_spans_of_bytes(raw)

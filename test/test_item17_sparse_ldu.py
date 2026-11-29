@@ -349,7 +349,7 @@ def test_the_symbols_pi_is_a_sparse_ldu_with_a_way_back():
         others = torch.randperm(C, generator=g)[:int(torch.randint(0, 3, (1,), generator=g))].tolist()
         concepts = tuple(dict.fromkeys([symbol] + [c for c in others if c < symbol]))
         for other in concepts[1:]:
-            table.cover(symbol, other, 1.)
+            table.weigh(symbol, other, 1.)
         old.append(tuple(('concept', c) for c in concepts))
     assert table.pi.lower_entries == 0
     lanes = .2 + .8 * torch.rand(C, 3, 2, generator=g, dtype=torch.float64)
@@ -386,3 +386,65 @@ def test_sigma_reads_each_streams_own_output_rows(device):
     for got, want in zip(torch.autograd.grad(actual.sum(), (options, sigma.value)),
                          torch.autograd.grad(expected.sum(), (options, sigma.value)), strict=True):
         torch.testing.assert_close(got, want)
+
+
+def test_the_sigma_admits_its_true_entries_and_keeps_the_first_lesson_after_the_second():
+    """Plan §9.17.5.15, the Sigma sparse with one pool, on the layer itself:
+    a teacher of 4 signed entries a concept on each half of the rows, taught
+    one half and then the other with Adam. The learner begins with one entry
+    at zero a concept; every 64 steps it drops the smallest eighth at its
+    budget of 16 a concept and admits in proportion to error times activity.
+    The entries of the first half, whose rows are silent in the second, are
+    still held after it (they take no gradient and no decay) and its error
+    stays low."""
+    from Layers import SparseSigmaLDU
+    g = _start()
+    C, P, K, LIT, B, steps = 64, 256, 4, 16, 32, 2048
+    T = torch.zeros(C, P)
+    for half in (0, 1):
+        for c in range(C):
+            at = torch.randperm(P // 2, generator=g)[:K] + half * (P // 2)
+            T[c, at] = torch.where(torch.rand(K, generator=g) < .5, -1., 1.)
+
+    def batch(half):
+        x = torch.zeros(B, P)
+        for b in range(B):
+            x[b, torch.randperm(P // 2, generator=g)[:LIT] + half * (P // 2)] = 1.
+        return x
+
+    def lanes(x):
+        return NotLayer3.options(torch.stack((x.T, torch.zeros_like(x.T)), -1))
+
+    sigma = SparseSigmaLDU(P, C, C * 16 + P, period=64, share=1 / 8, held=16, decay=1 / 16)
+    for c in range(C):
+        sigma.admit(c, int(torch.randint(P, (1,), generator=g)))
+    optimizer = torch.optim.Adam([sigma.value], lr=2 ** -6)
+    rows, inputs = list(range(C)), list(range(P))
+
+    def error(half):
+        x = torch.cat([batch(half) for _ in range(8)])
+        with torch.no_grad():
+            return float((sigma(lanes(x), inputs, rows) - torch.tanh(T @ x.T)).square().mean())
+
+    def found(half):
+        n = sigma.nnz
+        held = torch.zeros(C, P, dtype=torch.bool)
+        held[sigma.entry_row[:n].cpu(), sigma.entry_input[:n].cpu()] = True
+        part = slice(half * (P // 2), (half + 1) * (P // 2))
+        return float((held[:, part] & (T[:, part] != 0)).sum() / (T[:, part] != 0).sum())
+
+    report = {}
+    for half in (0, 1):
+        for _ in range(steps):
+            x = batch(half)
+            loss = (sigma(lanes(x), inputs, rows) - torch.tanh(T @ x.T)).square().mean()
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+        report[half] = dict(found=found(half), error=error(half), first_found=found(0), first_error=error(0))
+    print(dict(report=report, entries=sigma.nnz, last_period=sigma.last_period))
+    assert report[0]['found'] > .9 and report[1]['found'] > .9
+    assert report[1]['first_found'] >= report[0]['found'] - .05
+    # Answering nothing errs by about 0.23; dropping by smallness may take
+    # the first lesson's least entries, never its true ones.
+    assert report[1]['first_error'] < 2 ** -6

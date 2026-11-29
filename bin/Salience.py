@@ -17,9 +17,8 @@ Sigma (:func:`ConceptSpread.structure`). The way down:
   its weights, a Not entry passing the share to the other lane, a symbol by
   its weight times the product of its other members' values;
 * the order-zero Sigma is passed by its way back
-  (:meth:`Layers.SparseSigmaLDU.back_rows`, the one a reconstruction takes,
-  its full entries among it where it has them), each lane of the concepts'
-  request on its own:
+  (:meth:`Layers.SparseSigmaLDU.back_rows`, the one a reconstruction takes),
+  each lane of the concepts' request on its own:
   what each row of the first Pi is asked, a lane's result below nothing
   asking the row's other lane;
 * the first Pi's way back: a row's salience at an occurrence is what it is
@@ -238,8 +237,7 @@ def rows_asked(sigma, rows, concepts):
     order-zero Sigma's way back of each lane of the concepts' request
     ``concepts`` ``[V, B, 2]``: a lane's result below nothing asks the row's
     other lane (the Not's). A row no concept reads is asked nothing. The
-    way back is the Sigma's own (:meth:`Layers.SparseSigmaLDU.back_rows`),
-    its full entries among it where it holds them."""
+    way back is the Sigma's own (:meth:`Layers.SparseSigmaLDU.back_rows`)."""
     R, B = len(rows), concepts.shape[1]
     if not R:
         return concepts.new_zeros(R, B, 2)

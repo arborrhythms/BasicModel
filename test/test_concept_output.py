@@ -104,12 +104,13 @@ def test_native_cli_curriculum_learns_output_and_keeps_located_inverse(trial, mo
     from numeric_xor import certificate, fit
     model, prediction, error = certificate('data/XOR_exact.xml')
     unpromoted, _, without_intersection = fit('data/XOR_exact.xml', promotion=False)
-    # With basicFullMatrices no conjunction row is written, so promotion adds
-    # nothing: the order-zero Sigma's full entries learn XOR from the answer
-    # alone, with promotion off as with it on.
+    # Without promotion no conjunction row is reserved: the Sigma's entries
+    # admitted across the places read XOR through the chart alone, far
+    # below the best affine reading (0.25) and not exactly; the conjunction
+    # (the Pi's OR, the Sigma's AND over it) is what makes it exact.
     assert unpromoted._concept_owner().basic_percepts.full
     assert not unpromoted._concept_owner().basic_percepts.conjunctions
-    assert without_intersection < 1e-6
+    assert without_intersection < 2 ** -6
     values = torch.tensor([[0.,0.],[0.,1.],[1.,0.],[1.,1.]])
     design = torch.cat((values,torch.ones(4,1)),1)
     target = torch.tensor([0.,1.,1.,0.])

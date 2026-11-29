@@ -5827,8 +5827,32 @@ class SparseLDULayer(Layer):
         takes its index. A diagonal removed leaves its input in its slot
         and moves its output to a new slot, with the entries that reach it;
         W at every other entry is kept. Nothing is factored again."""
+        self._remove_entry(self._entry_of[(int(row), int(input))])
+        self._index_entries()
+        self._relevel()
+
+    @torch.no_grad()
+    def remove_entries(self, entries):
+        """Remove several entries at once (:meth:`remove`), the indexes made
+        again once. Returns where each kept entry came from, ``[n]``: the
+        entry now at ``k`` was at ``moved[k]``."""
+        moved = list(range(self._n))
+        for entry in sorted(set(map(int, entries)), reverse=True):
+            if self._kind_of(entry) == self.DIAGONAL:
+                # A diagonal's removal reads the products' record by entry.
+                self._index_entries()
+                self._relevel()
+            self._remove_entry(entry)
+            moved[entry] = moved[-1]
+            moved.pop()
+        self._index_entries()
+        self._relevel()
+        return moved
+
+    def _remove_entry(self, entry):
+        """The body of :meth:`remove`: the last entry takes ``entry``'s
+        index; the indexes are not made again."""
         self._returned = None
-        entry = self._entry_of[(int(row), int(input))]
         kind = self._kind_of(entry)
         if kind != self.DIAGONAL:
             del self._tri[kind]['edges'][entry]
@@ -5871,8 +5895,7 @@ class SparseLDULayer(Layer):
         self.entry_apart[last] = False
         self.value[last] = 0.
         self.count.fill_(last)
-        self._index_entries()
-        self._relevel()
+        self._n = last
 
     @torch.no_grad()
     def clear(self):
@@ -6096,6 +6119,44 @@ class SparsePiLDU(SparseLDULayer):
         return back.index_select(0, torch.where(held, slot, S)).clamp(0., 1.)
 
 
+#: The order-zero Sigmas that admit and drop their own entries, each ticked
+#: after an optimizer step that moves its entries (:func:`_admit_after_step`).
+_ADMITTING = None
+_ADMISSION_HOOK = []
+
+
+def _register_admission(sigma):
+    global _ADMITTING
+    import weakref
+    if _ADMITTING is None:
+        _ADMITTING = weakref.WeakSet()
+    _ADMITTING.add(sigma)
+    if not _ADMISSION_HOOK:
+        from torch.optim.optimizer import register_optimizer_step_pre_hook, register_optimizer_step_post_hook
+        _ADMISSION_HOOK.append(register_optimizer_step_pre_hook(_before_step))
+        _ADMISSION_HOOK.append(register_optimizer_step_post_hook(_admit_after_step))
+
+
+def _stepped(optimizer):
+    """The admitting Sigmas whose entries ``optimizer`` holds."""
+    if not _ADMITTING:
+        return []
+    held = {id(p) for group in optimizer.param_groups for p in group['params']}
+    return [sigma for sigma in list(_ADMITTING) if id(sigma.value) in held]
+
+
+def _before_step(optimizer, args, kwargs):
+    for sigma in _stepped(optimizer):
+        sigma.before_step()
+
+
+def _admit_after_step(optimizer, args, kwargs):
+    """After a step: each admitting Sigma whose entries the optimizer holds
+    counts it toward its period (:meth:`SparseSigmaLDU.step_period`)."""
+    for sigma in _stepped(optimizer):
+        sigma.step_period(optimizer)
+
+
 class SparseSigmaLDU(SparseLDULayer):
     r"""The Sigma of order zero on the sparse LDU: concepts (the outputs)
     over the rows of the first Pi (the inputs), through the Not,
@@ -6110,68 +6171,269 @@ class SparseSigmaLDU(SparseLDULayer):
     diagonal, so the way back returns each row from its own concept: the
     chart undone (``atanh``), then :meth:`SparseLDULayer.back`.
 
-    With ``full`` (``basicFullMatrices``) every concept also holds an entry
-    on every input, ``full`` ``[nOutput, nInput]``, begun at zero and added
-    to W's sum before the chart; the way back (:meth:`back_rows`) reads them
-    too, by their transpose, beside the sparse entries' way back.
+    *Admission and dropping* (``period`` steps, ``share``, ``held``,
+    ``decay``; sparse training with rewiring, RigL's rule). The gradient on
+    an absent entry is its concept's error times its row's activity, so it
+    is known for every pair read without storing the pair: each read taps
+    the concepts' error (:meth:`_tap`) and keeps the largest such
+    products, summed over the period. At the end of a period, at the
+    budget of ``held`` entries for each concept, the smallest ``share`` are
+    dropped (none admitted in the period), and the budget's room is filled
+    by absent pairs drawn in proportion to that sum, each begun at
+    nothing (:meth:`end_period`). No entry is held in place. An entry read
+    in a step (its row lit, its concept erring) moves ``decay`` times its
+    own step toward nothing; one whose row is silent, or whose concept is not read, takes
+    no gradient and no decay, and keeps its size.
     """
 
-    def __init__(self, nInput, nOutput, entries, *, full=False, nonlinear=True):
+    #: The candidates kept from one read, and over a period, by size.
+    TAP_CANDIDATES = 1 << 12
+    PERIOD_CANDIDATES = 1 << 16
+
+    def __init__(self, nInput, nOutput, entries, *, nonlinear=True, period=0, share=0., held=0, decay=0.):
         super().__init__(nInput, nOutput, entries)
-        self.full = nn.Parameter(torch.zeros(self.nOutput, self.nInput)) if full else None
         # The space's ``nonlinear``: the tanh of the sum and its chart on the
         # way back; else the sum kept within -1 to 1 (:func:`clamp_activation`).
         self.nonlinear = bool(nonlinear)
+        self.period, self.share, self.held, self.decay = int(period), float(share), int(held), float(decay)
+        # The period in which each entry was admitted; one admitted in the
+        # period that ends is not dropped at its end.
+        self.register_buffer('entry_period', torch.zeros(self.capacity, dtype=torch.long), persistent=False)
+        # The entries read in the step, their row lit and their concept read:
+        # only these decay (:meth:`step_period`).
+        self.register_buffer('entry_active', torch.zeros(self.capacity, dtype=torch.bool), persistent=False)
+        self._steps = self._periods = 0
+        self._keys = self._sizes = None
+        #: Rows not admitted to (frozen concepts), set by the owner.
+        self.frozen_rows = frozenset()
+        #: The last period's admission, for measurement: (dropped, admitted).
+        self.last_period = (0, 0)
+        if self.period > 0:
+            _register_admission(self)
 
-    def entry(self, rows, inputs):
-        """W at the entry of each ``rows[k]`` on ``inputs[k]``, with ``full``
-        the full entry added; zero where there is none."""
-        found = super().entry(rows, inputs)
-        if self.full is None:
+    @torch.no_grad()
+    def add(self, row, input, weight=1.0, *, negated=False):
+        fresh = self.find(row, input) is None
+        entry = super().add(row, input, weight, negated=negated)
+        if fresh:
+            self.entry_period[entry] = self._periods
+        return entry
+
+    @torch.no_grad()
+    def admit(self, row, input):
+        """The entry of output ``row`` on ``input`` begun at nothing: its
+        factor zero, so W changes at no pair. The entry already there is
+        returned as it is."""
+        row, input = int(row), int(input)
+        found = self.find(row, input)
+        if found is not None:
             return found
-        rows = torch.as_tensor(rows, dtype=torch.long, device=self.full.device)
-        inputs = torch.as_tensor(inputs, dtype=torch.long, device=self.full.device).reshape_as(rows)
-        live = (rows >= 0) & (rows < self.nOutput) & (inputs >= 0) & (inputs < self.nInput)
-        held = self.full[rows.clamp(0, self.nOutput - 1), inputs.clamp(0, self.nInput - 1)]
-        return found + held.to(found) * live.to(found)
+        if not (0 <= row < self.nOutput and 0 <= input < self.nInput):
+            raise ValueError('a sparse LDU entry lies outside its outputs or its inputs')
+        entry = self._n
+        if entry >= self.capacity:
+            raise OverflowError('the sparse LDU has no room for another entry')
+        self._place(entry, row, input, zero=True)
+        self.entry_row[entry], self.entry_input[entry] = row, input
+        self.entry_apart[entry] = True
+        self.value[entry] = 0.
+        self.entry_period[entry] = self._periods
+        self._n = entry + 1
+        self.count.fill_(self._n)
+        self._entry_pairs.append((row, input))
+        self._entry_of[(row, input)] = entry
+        self._rows.add(row, entry, self.entry_row)
+        self._columns.add(input, entry, self.entry_input)
+        self._product_cache = None
+        return entry
 
-    def rows_reading(self, input):
-        """The outputs with an entry on ``input``; with ``full``, those whose
-        full entry there is not zero, besides the sparse ones."""
-        rows = super().rows_reading(input)
-        if self.full is None:
-            return rows
-        held = self.full[:, int(input)].detach().nonzero().flatten().tolist()
-        return sorted(set(rows) | set(held))
+    def _remove_entry(self, entry):
+        last = self._n - 1
+        self.entry_period[entry] = self.entry_period[last]
+        self.entry_period[last] = 0
+        super()._remove_entry(entry)
 
     def entries_read(self):
-        """Each entry the way up reads, ``(rows, inputs, weights)``: the
-        sparse entries at W (:meth:`w`; ``-1`` past them when compiling) and,
-        with ``full``, every pair, its weight the full entry plus W where a
-        sparse entry stands there."""
-        compiling = torch.compiler.is_compiling()
-        n = self.value.numel() if compiling else self.nnz
+        """Each entry the way up reads, ``(rows, inputs, weights)``: W at
+        each (:meth:`w`; ``-1`` past them when compiling)."""
+        n = self.value.numel() if torch.compiler.is_compiling() else self.nnz
         w = self.w()[:n]
-        rows, inputs = self.entry_row[:n].to(w.device), self.entry_input[:n].to(w.device)
-        if self.full is None:
-            return rows, inputs, w
-        live = (rows >= 0) & (rows < self.nOutput) & (inputs >= 0) & (inputs < self.nInput)
-        dense = self.full.to(w).index_put(
-            (rows.clamp(0, self.nOutput - 1), inputs.clamp(0, self.nInput - 1)),
-            torch.where(live, w, 0.), accumulate=True)
-        every = torch.arange(self.nOutput * self.nInput, device=w.device)
-        return every // self.nInput, every % self.nInput, dense.reshape(-1)
+        return self.entry_row[:n].to(w.device), self.entry_input[:n].to(w.device), w
 
-    def _full_sum(self, value, inputs, rows, held, stream_rows):
-        """The full entries' sum for each of ``rows``, ``[R, ...]`` (``[R, B,
-        ...]`` with stream_rows), over the inputs held once each."""
-        live = (rows >= 0) & (rows < self.nOutput)
-        picked = self.full.index_select(0, rows.clamp(0, self.nOutput - 1).reshape(-1))
-        picked = picked.index_select(1, inputs.clamp(0, self.nInput - 1)).to(value)
-        picked = picked.reshape(*rows.shape, -1) * held.to(value) * live[..., None].to(value)
-        if stream_rows:
-            return torch.einsum('rbp,pb...->rb...', picked, value)
-        return torch.einsum('rp,p...->r...', picked, value)
+    # --- admission ---------------------------------------------------------
+
+    def _tap(self, total, value, inputs, once, rows, stream_rows):
+        """On the way back of ``total``, each pair's gradient on its entry,
+        present or absent: the concept's error times the row's activity,
+        summed over the streams and readings; the largest kept."""
+        nI, nO = self.nInput, self.nOutput
+        once = once & (inputs >= 0) & (inputs < nI)
+        v = (value.detach() * once.reshape(-1, *([1] * (value.ndim - 1))).to(value)).float()
+        inputs = inputs.clamp(0, nI - 1)
+        live_rows = (rows >= 0) & (rows < nO)
+        rows = rows.clamp(0, nO - 1)
+        n = self._n
+
+        def hook(grad):
+            with torch.no_grad():
+                g = grad.detach().float()
+                if self.decay > 0 and n:
+                    # The entries whose row is lit and whose concept errs.
+                    lit = g.new_zeros(nI).index_add_(
+                        0, inputs, (once & (v.reshape(len(v), -1).abs().amax(1) > 0)).float()) > 0
+                    erring = live_rows & (g.reshape(*rows.shape, -1).abs().amax(-1) > 0)
+                    read = g.new_zeros(nO).index_add_(0, rows.reshape(-1), erring.reshape(-1).float()) > 0
+                    er, ei = self.entry_row[:n].to(g.device), self.entry_input[:n].to(g.device)
+                    self.entry_active[:n] |= read[er.clamp_min(0)] & lit[ei.clamp_min(0)] & (er >= 0)
+                if stream_rows:
+                    R, B = rows.shape
+                    c = torch.einsum('rbx,pbx->rbp', g.reshape(R, B, -1), v.reshape(len(v), B, -1))
+                    keys = rows[:, :, None] * nI + inputs[None, None, :]
+                    live = live_rows[:, :, None] & once[None, None, :]
+                else:
+                    c = g.reshape(len(rows), -1) @ v.reshape(len(v), -1).T
+                    keys = rows[:, None] * nI + inputs[None, :]
+                    live = live_rows[:, None] & once[None, :]
+                size = torch.where(live, c.abs(), 0.).reshape(-1)
+                size, at = size.topk(min(self.TAP_CANDIDATES, size.numel()))
+                self._gather(keys.reshape(-1)[at], size)
+            return None
+
+        total.register_hook(hook)
+
+    def _gather(self, keys, sizes):
+        if self._keys is not None:
+            keys, sizes = torch.cat((self._keys, keys)), torch.cat((self._sizes, sizes))
+        self._keys, self._sizes = keys, sizes
+        if keys.numel() > 4 * self.PERIOD_CANDIDATES:
+            self._coalesce()
+
+    def _coalesce(self):
+        """The period's sums, one for each pair, the largest kept."""
+        if self._keys is None or not self._keys.numel():
+            return
+        keys, inverse = torch.unique(self._keys, return_inverse=True)
+        sizes = self._sizes.new_zeros(keys.numel()).index_add_(0, inverse, self._sizes)
+        if keys.numel() > self.PERIOD_CANDIDATES:
+            sizes, at = sizes.topk(self.PERIOD_CANDIDATES)
+            keys = keys[at]
+        self._keys, self._sizes = keys, sizes
+
+    @torch.no_grad()
+    def before_step(self):
+        """The entries as they stand before an optimizer's step."""
+        self._before = self.value[:self._n].detach().clone() if self.decay > 0 else None
+
+    @torch.no_grad()
+    def step_period(self, optimizer=None):
+        """One optimizer step of the period: each entry read in it moves
+        ``decay`` times the size of its own step toward nothing, no further
+        (so an entry the step did not move does not decay); at the period's
+        end, drop and admit."""
+        before = getattr(self, '_before', None)
+        self._before = None
+        if before is not None and len(before) == self._n and self._n:
+            n = self._n
+            active = self.entry_active[:n].to(self.value.device)
+            v = self.value[:n]
+            amount = self.decay * (v - before.to(v)).abs()
+            # A diagonal (a concept's own entry) is kept off nothing by D.
+            toward = torch.where(v.abs() > amount, v - amount * v.sign(), torch.zeros_like(v))
+            keep = active & (self.entry_kind[:n].to(v.device) != self.DIAGONAL)
+            v.copy_(torch.where(keep, toward, v))
+        self.entry_active.zero_()
+        self._steps += 1
+        if self.period > 0 and self._steps % self.period == 0:
+            self.end_period(optimizer)
+
+    @torch.no_grad()
+    def end_period(self, optimizer=None):
+        """The entries' budget is ``held`` for each concept that holds one.
+        At the budget the smallest ``share`` of the entries are dropped (none
+        admitted in the period); then the budget's room is filled by absent
+        pairs drawn in proportion to their summed gradient, over every
+        concept at once (the exponential race: each pair's key ``-log(u) /
+        g``, the smallest taken). Returns ``(dropped, admitted)``."""
+        self._coalesce()
+        keys, sizes = self._keys, self._sizes
+        self._keys = self._sizes = None
+        device = self.value.device
+        frozen = sorted(r for r in self.frozen_rows if 0 <= r < self.nOutput)
+        frozen = torch.tensor(frozen, dtype=torch.long, device=device)
+        n = self._n
+        if not n:
+            self._periods += 1
+            self.last_period = (0, 0)
+            return self.last_period
+        budget = self.held * int(torch.unique(self.entry_row[:n]).numel())
+        dropped = 0
+        if self.share > 0 and n >= budget:
+            rows = self.entry_row[:n].to(device)
+            eligible = self.entry_period[:n].to(device) < self._periods
+            if frozen.numel():
+                eligible &= ~torch.isin(rows, frozen)
+            if self._slots >= int(self.slot_input.shape[0]) - 1:
+                # A diagonal dropped takes a slot of its own for its output.
+                eligible &= self.entry_kind[:n].to(device) != self.DIAGONAL
+            k = min(int(self.share * n), int(eligible.sum()))
+            if k:
+                size = torch.where(eligible, self.w(occupied_only=True).detach().abs(),
+                                   torch.full((n,), float('inf'), device=device))
+                moved = self.remove_entries(size.topk(k, largest=False).indices.tolist())
+                dropped = k
+                self._carry_state(optimizer, moved, n)
+        admitted = 0
+        room = min(budget - self._n, self.capacity - self._n)
+        if keys is not None and keys.numel() and room > 0:
+            n, nI = self._n, self.nInput
+            stored = self.entry_row[:n].to(device) * nI + self.entry_input[:n].to(device)
+            keys, sizes = keys.to(device), sizes.to(device)
+            open_ = (sizes > 0) & ~torch.isin(keys, stored)
+            if frozen.numel():
+                open_ &= ~torch.isin(keys // nI, frozen)
+            tiny = torch.finfo(sizes.dtype).tiny
+            race = -torch.log(torch.rand_like(sizes).clamp_min(tiny)) / sizes.clamp_min(tiny)
+            race = torch.where(open_, race, torch.full_like(race, float('inf')))
+            race, order = race.sort()
+            picked = keys[order][torch.isfinite(race)][:room].tolist()
+            for key in picked:
+                try:
+                    self.admit(key // nI, key % nI)
+                    admitted += 1
+                except ValueError:
+                    # The pair would close a cycle of both triangles.
+                    continue
+            self._carry_state(optimizer, list(range(n)), n)
+        self._periods += 1
+        self.last_period = (dropped, admitted)
+        return self.last_period
+
+    def _carry_state(self, optimizer, moved, before):
+        """The optimizer's state of each entry follows the entry: the entry
+        now at ``k`` takes what was kept for ``moved[k]``; places past the
+        kept entries start empty. A state not kept by entry (L-BFGS's
+        history over every parameter) starts again."""
+        if optimizer is None:
+            return
+        state = optimizer.state.get(self.value)
+        shape = self.value.shape
+        index = torch.tensor(moved, dtype=torch.long, device=self.value.device)
+        k = len(moved)
+        if state:
+            for t in state.values():
+                if torch.is_tensor(t) and t.shape == shape:
+                    kept = t.index_select(0, index.to(t.device))
+                    t[k:].zero_()
+                    t[:k] = kept
+        if self.value.grad is not None:
+            grad = self.value.grad
+            kept = grad.index_select(0, index.to(grad.device))
+            grad[k:].zero_()
+            grad[:k] = kept
+        if isinstance(optimizer, torch.optim.LBFGS):
+            optimizer.state[optimizer._params[0]].clear()
+
+    # --- the way up and the way back ----------------------------------------
 
     def forward(self, options, inputs, rows, *, stream_rows=False):
         """Each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
@@ -6189,37 +6451,31 @@ class SparseSigmaLDU(SparseLDULayer):
         else:
             rows = rows.reshape(-1)
         shape = (len(rows), *options.shape[1:-1])
-        S = self.slot_diagonal.numel() if torch.compiler.is_compiling() else self._slots
-        if not len(rows) or not len(inputs):
-            return options.new_zeros(shape)
-        sparse = bool(S) if torch.compiler.is_compiling() else bool(self.nnz)
-        if not sparse and self.full is None:
+        compiling = torch.compiler.is_compiling()
+        S = self.slot_diagonal.numel() if compiling else self._slots
+        if not len(rows) or not len(inputs) or not (S if compiling else self.nnz):
             return options.new_zeros(shape)
         value = options[..., 0]
         ordered, by = torch.sort(inputs, stable=True)
         first = torch.ones_like(ordered, dtype=torch.bool)
         first[1:] = ordered[1:] != ordered[:-1]
         once = first & (ordered >= 0) & (ordered < self.nInput)
-        if sparse:
-            slot = self.input_slot.to(device).index_select(0, ordered.clamp(0, self.nInput - 1))
-            held = once & (slot >= 0)
-            x = value.new_zeros(S + 1, *value.shape[1:]).index_add(
-                0, torch.where(held, slot, S), value.index_select(0, by))
-            y = self.up(x[:S])
-            y = torch.cat((y, y.new_zeros(1, *y.shape[1:])))
-            at = self.output_slot.to(device)[rows.clamp(0, self.nOutput - 1)]
-            read = (rows >= 0) & (rows < self.nOutput) & (at >= 0)
-            seats = torch.where(read, at, S)
-            if stream_rows:
-                total = y[seats, torch.arange(rows.shape[1], device=device)]
-            else:
-                total = y.index_select(0, seats)
+        slot = self.input_slot.to(device).index_select(0, ordered.clamp(0, self.nInput - 1))
+        held = once & (slot >= 0)
+        x = value.new_zeros(S + 1, *value.shape[1:]).index_add(
+            0, torch.where(held, slot, S), value.index_select(0, by))
+        y = self.up(x[:S])
+        y = torch.cat((y, y.new_zeros(1, *y.shape[1:])))
+        at = self.output_slot.to(device)[rows.clamp(0, self.nOutput - 1)]
+        read = (rows >= 0) & (rows < self.nOutput) & (at >= 0)
+        seats = torch.where(read, at, S)
+        if stream_rows:
+            total = y[seats, torch.arange(rows.shape[1], device=device)]
         else:
-            total = value.new_zeros(*rows.shape, *value.shape[2 if stream_rows else 1:])
-        if self.full is not None:
-            # Each input once, at its first place, as the sparse entries read it.
-            unsorted = torch.zeros_like(once).scatter(0, by, once)
-            total = total + self._full_sum(value, inputs, rows, unsorted, stream_rows)
+            total = y.index_select(0, seats)
+        if self.period > 0 and total.requires_grad and not compiling:
+            # Each input once, at its first place, as the entries read it.
+            self._tap(total, value, inputs, torch.zeros_like(once).scatter(0, by, once), rows, stream_rows)
         return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
 
     def reverse(self, y, inputs):
@@ -6232,28 +6488,21 @@ class SparseSigmaLDU(SparseLDULayer):
 
     def back_rows(self, a, inputs):
         """The way back of ``a`` ``[nOutput, ...]`` (each concept's sum,
-        before the chart) to rows ``inputs`` ``[P]``, ``[P, ...]``: the
-        sparse entries by :meth:`SparseLDULayer.back`, and the full entries,
-        where held, by their transpose. A row beyond the inputs, or one
+        before the chart) to rows ``inputs`` ``[P]``, ``[P, ...]``, by
+        :meth:`SparseLDULayer.back`. A row beyond the inputs, or one
         nothing reads, comes back at nothing."""
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=a.device).reshape(-1)
-        S = self.slot_diagonal.numel() if torch.compiler.is_compiling() else self._slots
+        compiling = torch.compiler.is_compiling()
+        S = self.slot_diagonal.numel() if compiling else self._slots
+        if not (S if compiling else self.nnz):
+            return a.new_zeros(len(inputs), *a.shape[1:])
         inside = (inputs >= 0) & (inputs < self.nInput)
-        row = inputs.clamp(0, self.nInput - 1)
-        sparse = bool(S) if torch.compiler.is_compiling() else bool(self.nnz)
-        if sparse:
-            at = self.output_slot.to(a.device)
-            x = a.new_zeros(S + 1, *a.shape[1:]).index_add(0, torch.where(at >= 0, at, S), a)
-            back = self.back(x[:S])
-            back = torch.cat((back, back.new_zeros(1, *back.shape[1:])))
-            slot = self.input_slot.to(a.device).index_select(0, row)
-            out = back.index_select(0, torch.where(inside & (slot >= 0), slot, S))
-        else:
-            out = a.new_zeros(len(inputs), *a.shape[1:])
-        if self.full is not None:
-            weight = self.full.index_select(1, row).to(a) * inside.to(a)          # [nOutput, P]
-            out = out + torch.einsum('vp,v...->p...', weight, a)
-        return out
+        at = self.output_slot.to(a.device)
+        x = a.new_zeros(S + 1, *a.shape[1:]).index_add(0, torch.where(at >= 0, at, S), a)
+        back = self.back(x[:S])
+        back = torch.cat((back, back.new_zeros(1, *back.shape[1:])))
+        slot = self.input_slot.to(a.device).index_select(0, inputs.clamp(0, self.nInput - 1))
+        return back.index_select(0, torch.where(inside & (slot >= 0), slot, S))
 
 
 class SigmaPiLayer(Layer):

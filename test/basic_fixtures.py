@@ -34,11 +34,6 @@ def order_zero_expected(owner, row, presence):
     total = 0.
     sigma = owner.order_zero
     entries = sigma.entries(int(row))
-    if sigma.full is not None:
-        # basicFullMatrices: the concept's entries are the full matrix's,
-        # each a signed weight.
-        held = sigma.full[int(row)].detach()
-        entries = [(int(p), abs(float(held[p])), float(held[p]) < 0) for p in held.nonzero().flatten().tolist()]
     for percept, weight, negated in entries:
         sign = -1. if negated else 1.
         values = presence.get(percept)

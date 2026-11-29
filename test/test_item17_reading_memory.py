@@ -148,8 +148,9 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
         monkeypatch.setattr(STM1, 'append_occurrence', appended)
         monkeypatch.setattr(ReadingMemory, 'commit', committed)
         monkeypatch.setattr(SentenceField, 'reconstruction', reconstructed)
-        for batch, words in ((['This is Felix.', 'Felix'], [('This', 'is', 'Felix', '.'), ('Felix',)]),
-                             (['What is this?', 'Felix Felix.'], [('What', 'is', 'this', '?'), ('Felix', 'Felix', '.')]),
+        # The closing mark, learned as the space is, is a delimiter: no leaf.
+        for batch, words in ((['This is Felix.', 'Felix'], [('This', 'is', 'Felix'), ('Felix',)]),
+                             (['What is this?', 'Felix Felix.'], [('What', 'is', 'this'), ('Felix', 'Felix')]),
                              (['is is is is is is is is', '   '], [('is',) * 8, ()])):
             with torch.no_grad():
                 model.runBatch(train=False, optimizer=model.getOptimizer(), batchSize=len(batch),

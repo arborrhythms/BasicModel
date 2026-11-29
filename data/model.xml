@@ -290,17 +290,27 @@
          self-organizing map, very slowly, with its ends fixed at 0 and 1. -->
     <intensityLevelsFixed>true</intensityLevelsFixed>
     <perceptDelay>true</perceptDelay>
-    <!-- true holds every entry of the basic level: each row of the first Pi
-         over its own modality's wires, and each concept of the order-zero
-         Sigma over every basic percept. A row of the first Pi begins at the
-         code it was reserved with, a Sigma entry at zero, and only the
-         gradient moves them; MTM reserves rows and writes no entries. The
-         Sigma's entries are at most 2^24. -->
+    <!-- true holds every entry of the first Pi: each row over its own
+         modality's wires, begun at the code it was reserved with and moved
+         only by the gradient; MTM reserves rows and writes no entries. -->
     <basicFullMatrices>false</basicFullMatrices>
     <!-- The weight of the L1 term on the first Pi's weights: the sum of the
          absolute distance of each weight from where it began, added to the
          objective that owns it. 0 adds nothing. -->
     <basicFullL1>0</basicFullL1>
+    <!-- The order-zero Sigma is sparse and rewires itself: every
+         sigmaAdmissionPeriod optimizer steps the smallest sigmaDropShare of
+         the entries of concepts holding sigmaConceptEntries are dropped,
+         and each concept's room is filled by absent entries drawn in
+         proportion to their concept's error times their row's activity
+         over the period, each begun at zero; sigmaConceptEntries is the
+         budget of entries for each concept, shared by all of them. An
+         entry read in a step moves toward zero by sigmaDecay times the
+         size of its own step; an entry not read is not moved. -->
+    <sigmaAdmissionPeriod>64</sigmaAdmissionPeriod>
+    <sigmaDropShare>0.125</sigmaDropShare>
+    <sigmaConceptEntries>16</sigmaConceptEntries>
+    <sigmaDecay>0.0625</sigmaDecay>
     <!-- How a bounded weight is kept in its range: forward clamps it where
          it is read; project reads it as stored and puts it back inside its
          range after each optimizer step, so a weight at its bound takes its

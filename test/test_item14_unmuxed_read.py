@@ -186,7 +186,7 @@ def test_3_a_symbols_pi_passes_each_member_the_product_of_the_others(tmp_path, m
                  + Salience.salience(owner, bank, alone(place_row), field=field).events)
         torch.testing.assert_close(together, apart)
         table = _concept_alloc_of(owner).symbol_table()
-        table.cover(what_row, table.brought[place_row], w)
+        table.weigh(what_row, table.brought[place_row], w)
         try:
             asked = Salience.concepts_asked(owner, alone(what_row), field)
             print(dict(what=float(asked[what_row, 0, 0]), place=float(asked[place_row, 0, 0]),
