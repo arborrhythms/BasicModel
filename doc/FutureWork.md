@@ -2815,3 +2815,17 @@ The grammar has the place for it: a multi-word read ([Language](Language.md), `F
 part of speech read from the field. It is off by default and is stated over a count of words.
 Not built: a unit taken as a leaf or as an internal node by what it holds, with no count of
 words; and attention narrowing to a unit's parts when the grammar needs them apart.
+
+## A permanent pool for the Sigma's entries (Alec, 2026-11-28; future work)
+
+A sparse Sigma admits an entry in proportion to its concept's error times its percept's
+activity, or by MTM's teaching, and drops an entry that stays small. An entry whose percept is
+silent or whose concept is not active takes no gradient, so what is not used is not trained.
+Alec: "we can skip the permanent pool idea on the basis that unused concepts will not be
+trained. We can add that as future work if concepts start shifting around too much".
+
+Not built: a second pool of entries that are neither decayed nor dropped, entered by
+usefulness over a trial or by MTM marking a teaching unforgettable. A toy (item 1.4 plan,
+§9.17.5.11) kept 88% of a first lesson's entries through a second with such a pool, and found
+the level for entering it delicate: too low and it keeps junk that crowds out what is taught
+later, too high and true entries are let go.

@@ -397,6 +397,37 @@ never by the number of constituents.
   apart from "neither" `[0, 0]`. See
   [Spaces.md "Monotonicity of the lift / lower chain"](Spaces.md#monotonicity-of-the-lift--lower-chain).
 
+- **Open above and below.** Whitehead's theory of extension has no least
+  element and no greatest: every region has parts and is a part of a larger
+  one, and a point is reached only by abstraction from regions that keep
+  narrowing. Simons (*Parts*, 1987) sets this out as a mereology with
+  neither atoms nor a universe. The two towers of a percept's code are built
+  to that shape: from whatever is given, particles are joined upward and
+  properties are divided downward, and neither tower has to be complete for
+  a thing to have its place. What is given is not in itself a union of
+  parts, nor an intersection of wholes, and can always be described as
+  either. No whole can be taken of it without a part being characterized by
+  the same act. To begin from the whole is an emphasis, a useful one against
+  the habit of reduction to parts, and not a claim that the whole comes
+  first. Two corners
+  bound a code: *nothing*, its parts at all zeros, and *everything*, its
+  properties at all ones. The start is between them. Before anything is made
+  out there is one unknown percept, the *ignoto*, whose code is those two
+  bounds and nothing more: it holds no part yet and falls under every whole.
+  To make a thing out is to raise its lower bound and lower its upper one.
+  When something is made out in
+  it, the thing is a particle and the ignoto without it is a property, so
+  particles and properties arise in pairs, and what is left is an ignoto
+  again. One part a thing holds and one whole it falls under are enough to
+  place it. The basic level is where attention first makes something out;
+  smaller parts and larger wholes are made from there, by need. Two things
+  are closed in the build: a byte is the least part of text, since that is
+  the grain of the input, and a code has 64 coordinates in each tower. Not
+  built: the division of an ignoto by its error of reconstruction (the
+  parts inside a unit are counted from every run in it,
+  `FormLinks`, and properties are divided by
+  [LBG splitting](#lbg-division)).
+
 ---
 
 ## Mereological Algorithm: Meronymic Synthesis and Analysis {#mereological-algorithm}
