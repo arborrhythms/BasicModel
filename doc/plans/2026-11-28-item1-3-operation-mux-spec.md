@@ -25,6 +25,14 @@ Every operator keeps **two forms only**:
 - `compose(*operands)` (forward action on points in its subspace or role space)
 - `generate(parent)` (exact or role-preserving inverse recovering operand points)
 
+### Reconciliation with Item 1.4 §9.17.5.17 ("Verbs as operations" moved to Item 1.3)
+
+Commit `71441ceec9` moved Step 4 of Item 1.4 ("Verbs as operations", [the item 1.4 plan](2026-11-23-item1-4-verbs-in-the-field.md#917517-verbs-as-operations-move-to-item-13-alec-2026-11-29) §9.17.5.17, §9.6 item 3, §9.17.1, and §8) into Item 1.3 so that verb operations and shared `extend()` are designed together:
+
+- **~24 learned verb classes over `(now, one step back)` pairs (§9.6.3, §9.17.1) ↔ subspace `OPERATION(e_T)` + `MUX`:** The ~24 learned verb classes in Π–Not–Σ over `(now, delayed)` pairs form the learned basis and attractors of the temporal-change subspace $\mathcal{T}$. Placing a verb word on the stack selects/invokes its class's `OPERATION` inside $\mathcal{T}$ (allowing `ADV(VP)` modification before participant binding), and `MUX(NP, VP)` applies the change to the noun with Π–Not–Σ affordance gating.
+- **Verb extension ("map of `running()` to the extension of 'things that run'"):** `extend(e_S, VP)` maps a verb's temporal intension in $\mathcal{T}$ to its generic event/change extension, while `TemporalVerbPiNotSigma` over `(before, now)` concept pairs classifies observed transitions into the verb's extension.
+- **Toy test of "verbs as the Not on the pair of now and one step back":** [ExtendPrototype.py](../../bin/ExtendPrototype.py) exercises this toy directly via `TemporalVerbPiNotSigma` (`PiLayer3` + `NotLayer3` + `SigmaLayer3` over `(before_pt, now_pt)`, recognizing held-out `(unicorn_before, unicorn_running)` as `'run'`); wiring this into the live unit-delay columns of the production concept store remains for the production build.
+
 ---
 
 ## 2. Redefining Intension and Extension
@@ -159,6 +167,7 @@ Once Item 1.4's verbs are built, Item 1.3 collapses the four-form operator contr
 - Transitive role reversal distinguishing `chase(dog, cat)` vs `chase(cat, dog)` and exact `generate` operand recovery.
 - Zero-shot affordance discrimination on incompatible `(entity, verb)` pairs (`fish + leap`).
 - Soft-superposition chooser agreement (`>= 0.95`) and measured wall-clock speedup on complete training updates (`forward + loss + backward + step`) at production batch width.
+- The end-to-end input-to-output verb measures of [Item 1.4 §8](2026-11-23-item1-4-verbs-in-the-field.md#8-what-would-show-it-to-be-measured-from-input-to-output) (events nominated from change without a verb word, verbs naming and lighting their events, learning when an object gains a previously absent feature, after-the-fact recall when a noun is taught later, and existing operator tests passing unchanged).
 - All targeted Item 1.3, spread, and extend tests passing across unpinned runs (no pinned seeds), plus one complete default sweep before push per `todo.md`.
 
 ---
