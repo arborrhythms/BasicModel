@@ -1,4 +1,5 @@
 """Read through the model. Observe the live STM chain, its commit and the returned bytes."""
+import pytest
 from collections import Counter
 
 import torch
@@ -168,6 +169,7 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_the_stm_head_names_the_operators_and_their_operands(tmp_path, monkeypatch, eager_reading):
     from Memory import OCCURRENCE, RELATION, SYMBOL
     from PartsOfSpeech import operation_name

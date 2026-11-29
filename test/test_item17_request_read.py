@@ -102,6 +102,7 @@ def test_sentence_training_reaches_the_request_in_the_model(tmp_path, monkeypatc
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('grammar', (True, False), ids=('sentence', 'grammar-free'))
 def test_two_observed_fixations_train_the_shared_request(tmp_path, monkeypatch, eager_reading, grammar):
     from LookForecast import OccurrenceCredit

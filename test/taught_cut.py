@@ -99,13 +99,23 @@ def taught_cut():
                 for name, value in saved.items():
                     setattr(TheXMLConfig, name, value)
                 Language.TheGrammar._configured = False
+                # The lesson's model is released before the test builds its own.
+                ws = model = None
+                import gc
+                gc.collect()
     return _TAUGHT
 
 
 def install(model, cut):
     """Load the taught cut into ``model``: each byte column's weight, and each
     property column's whose row holds the same bytes."""
-    ws = model.wholeSpace
+    install_space(model.wholeSpace, cut)
+    model._install_unit_span_fn()
+    return model
+
+
+def install_space(ws, cut):
+    """Load the taught cut into the whole space ``ws`` alone."""
     atoms = ws._ATOMIC_COLUMNS
     taught, members = cut['atom_level'], cut['members']
     own = _members(ws)
@@ -121,8 +131,7 @@ def install(model, cut):
         raise ValueError('a taught property column has no row of the same bytes in this model')
     ws.load_state_dict({'atom_level': weights.to(ws.atom_level)}, strict=False)
     ws._prime_predicate_masks()
-    model._install_unit_span_fn()
-    return model
+    return ws
 
 
 def taught(build):

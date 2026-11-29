@@ -107,6 +107,7 @@ def test_recalled_flat_extension_is_retained_in_stm_without_running_the_grammar(
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_path_keep_selects_concepts_and_readings_together(tmp_path, monkeypatch):
     from test_item20_round7_time import native
     from Understanding import ConceptualField

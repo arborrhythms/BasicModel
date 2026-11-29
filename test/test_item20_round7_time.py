@@ -21,6 +21,7 @@ def native(tmp_path, monkeypatch):
     return model
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_packed_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeypatch):
     import SentenceTraining
     from PrependedSymbols import word_view
@@ -32,7 +33,11 @@ def test_packed_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeyp
         tick = owner._sentence_ticks[sid]
         assert tick == owner.present()
         ids = owner.inputSpace._packed_sentence_ids
-        selected = (ids == sid) & owner.inputSpace._word_active_mask
+        # A delimiter is read but names no symbol, so its symbol band holds
+        # no time: the words of the sentence are those that are none.
+        delimiters = owner.perceptualSpace._forward_input['unit_delimiters']
+        selected = (ids == sid) & owner.inputSpace._word_active_mask & ~delimiters
+        assert selected.any()
         decoded = owner.when_encoding.decode_index(word_view(owner.inputSpace, 'symbol_when'))
         assert (decoded[selected] == tick).all()
         entries.append((sid, tick))

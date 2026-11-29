@@ -17,6 +17,7 @@ def test_inventory_comparison_checks_optimizer_and_stream(tmp_path):
         with pytest.raises(AssertionError,match=key):compare_states(a,b)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_stepped_trace_and_provenance_preserve_read_and_state(tmp_path,monkeypatch,eager_reading):
     import Assessment
     from postmerge_word_lanes import native_provenance,word_deposits

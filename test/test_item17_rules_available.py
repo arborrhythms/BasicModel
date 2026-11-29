@@ -8,6 +8,7 @@ is on neither the compose chooser's menu nor the walk's. Measured input to
 output on the lesson's model as it runs."""
 import os
 
+import pytest
 import torch
 
 from test_item17_places import minimal, model_for, nominate
@@ -92,6 +93,7 @@ def test_with_no_rule_open_reconstruction_still_puts_back_the_words(tmp_path, mo
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatch):
     """With one rule available, the compose chooser applies only it, and the
     walk's menu at the root admits no other rule."""
@@ -102,8 +104,10 @@ def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatc
     model = model_for(tmp_path, monkeypatch, rules='surface')
     use_eager_reading(monkeypatch)
     try:
-        one, _, _ = minimal()
-        nominate(model, one)
+        # Rows of two words, which the taught cut divides at the space; a
+        # word and its mark are one unit until a cut is learned there.
+        _, two, _ = minimal()
+        nominate(model, two)
         language = model.languageSpace
         names = (*language._generate_binary_names, *language._generate_unary_names, 'STOP')
         applied, admitted = [], set()
@@ -123,9 +127,9 @@ def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatc
             return result
         monkeypatch.setattr(language, 'choose_operation', chosen)
         monkeypatch.setattr(Generative, 'inverse_menu', menus)
-        for word in one[:4]:
+        for text in two[:4]:
             with torch.no_grad():
-                read(model, word)
+                read(model, text)
                 model.End()
         print('applied', applied, '| admitted on the walk\'s menus', sorted(admitted))
         assert applied and set(applied) == {'surface'}

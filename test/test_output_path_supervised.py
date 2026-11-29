@@ -185,6 +185,7 @@ def _native_answer_model(tmp_path, output_loop, *, concept_width=272, answer_syn
     return m
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize("concept_width", _NATIVE_CONCEPT_WIDTHS)
 @pytest.mark.parametrize("output_loop", [False, True])
 def test_native_answer_uses_owned_ideas_without_dense_symbol_state(tmp_path, output_loop, concept_width, eager_reading, monkeypatch):

@@ -13492,8 +13492,9 @@ class BasicModel(BaseModel):
         # selected operations with the source positions it already consumes.
         # On a retained walk the existing index already owns those records.
         need_index = kept_entries is None or any(entry is None for entry in kept_entries)
-        # The delimiter runs read after each unit ride the same transfer.
-        stem = getattr(self.perceptualSpace, '_forward_input', None) or {}
+        # The delimiter runs read after each unit ride the same transfer; a
+        # host that staged no perception holds none.
+        stem = getattr(getattr(self, 'perceptualSpace', None), '_forward_input', None) or {}
         runs = stem.get('unit_runs')
         if torch.is_tensor(runs) and runs.shape[:2] == (rows.shape[0], rows.shape[1] + 1):
             runs = torch.cat((runs, stem['unit_runs_beyond'][..., None]), -1)
@@ -20964,9 +20965,10 @@ class BasicModel(BaseModel):
             lesson = getattr(self, '_attention_part_lesson', None)
             if lesson is not None:
                 from SentenceField import taken_steps, sentence_generated
-                slots, occupied, actions, _, given, places = taken_steps(self, record, observation['entries'])
+                slots, occupied, actions, _, given, places, delimiters = taken_steps(
+                    self, record, observation['entries'])
                 lesson_walk = sentence_generated(self, record, slots=slots, occupied=occupied, places=places,
-                    kept_actions=actions, kept_taken=True, kept_operands=given)
+                    delimiters=delimiters, kept_actions=actions, kept_taken=True, kept_operands=given)
                 error, baseline = lesson.cost(record, (lesson_walk.words, lesson_walk.counts))
                 errors.error('reconstruction.part', error, baseline, mask=active,
                     weight=self.loss.reconstruction_scale, category='reconstruction')

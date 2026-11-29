@@ -64,7 +64,8 @@ def commit(model, sid, active):
     for batch, reading in present.items():
         if not bool(active[batch]):
             continue
-        for form in set(model._attention_forms[0][batch]):
+        # Each form once, in reading order: the order makes objects.
+        for form in dict.fromkeys(model._attention_forms[0][batch]):
             word = owner.interpret.word_for_form(form)
             if word is not None and form:
                 collect(owner, word, reading['percept'], reading['occurrence'], stream=batch)

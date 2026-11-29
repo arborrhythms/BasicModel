@@ -105,6 +105,7 @@ def test_first_sight_admits_concepts_before_reconstruction(tmp_path):
         model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize("fault", [
     "rows", "atoms", "ownership", "surfaces", "surface_mask", "second_sentence_empty",
 ])
@@ -144,6 +145,7 @@ def test_staging_rejects_missing_or_unusable_reconstruction_bank(tmp_path, monke
         model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_failed_first_sight_admission_counts_each_unavailable_reconstruction(tmp_path, monkeypatch):
     model = build_model(tmp_path)
     monkeypatch.setattr(model._concept_owner(), "interpret_word", lambda *a, **k: None)

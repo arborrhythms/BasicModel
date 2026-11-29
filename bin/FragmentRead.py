@@ -75,7 +75,7 @@ def knowing(owner, bank, words):
     held = (reading_scope(bank, words.shape[1]) & words[:, :, None]).any(1)
     activity = torch.where(held, bank.activity, torch.zeros_like(bank.activity))
     with torch.no_grad():
-        evidence = owner.cs_read_bank(bank, activity, publish=False)
+        evidence = owner.cs_read_bank(bank, activity, publish=False, keep=False)
     return evidence.amax(2).transpose(0, 1)[:, :owner._order_caps()[0]].detach()
 
 

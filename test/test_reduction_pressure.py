@@ -165,6 +165,7 @@ def test_deadlines_keep_fullgraph_forward_and_backward():
         torch.testing.assert_close(a, b)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
     import util

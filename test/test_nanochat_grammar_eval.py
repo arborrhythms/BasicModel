@@ -1,5 +1,6 @@
 """Unit gates for the frozen NanoChat-sized grammar evaluation harness."""
 
+import pytest
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -142,6 +143,7 @@ def test_candidate_waves_preserve_the_complete_choice_bank(monkeypatch):
     assert sizes == [2]*4 and offsets == [1]*4 + [2]*4
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_word_gate_says_nothing_without_a_sentence_and_builds_no_answer(monkeypatch):
     """The gate reads with no sentence, so it admits no word and says nothing.
 
@@ -174,6 +176,7 @@ def test_word_gate_says_nothing_without_a_sentence_and_builds_no_answer(monkeypa
 
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_frozen_control_scoring_disables_autograd(monkeypatch):
     from test_mm_xor import _fresh_model
     model, _, data = _fresh_model('data/XOR_grammar.xml')

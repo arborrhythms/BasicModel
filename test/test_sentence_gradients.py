@@ -1,7 +1,9 @@
 """A restored sentence trial has the same grad contract as later words."""
+import pytest
 import torch
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
@@ -37,8 +39,10 @@ def test_first_and_later_words_keep_the_same_grad_carry_contract(tmp_path, monke
         inputs = model.inputSpace.prepInput(['alpha beta', 'gamma delta'])
         model.runBatch(train=True, batchSize=2, optimizer=model.getOptimizer(lr=.003),
             batch_override=(inputs, torch.empty(2, 0)))
-        assert set(seen) == {('exploit', 0), ('exploit', 1),
-                             ('explore', 0), ('explore', 1)}
+        # Under the taught cut each row is a word, a delimiter and a word:
+        # the words, units 0 and 2, have their bricks; the delimiter none.
+        assert set(seen) == {('exploit', 0), ('exploit', 2),
+                             ('explore', 0), ('explore', 2)}
     finally:
         model.End()
         model.symbolSpace.soft_reset()

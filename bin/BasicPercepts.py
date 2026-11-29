@@ -1685,7 +1685,7 @@ class BasicPercepts(nn.Module):
         touched = changed | ({bytes(new)} if new is not None else set())
         held = set().union(*(identity.inside.get(form, ()) for form in touched)) if touched else set()
         rows, extended = set(), False
-        for form in changed | held:
+        for form in sorted(changed | held):
             for row in self.form_rows.get(form, ()):
                 if form in changed:
                     extended |= self._extend(row, identity.parts(form))
@@ -1760,7 +1760,8 @@ class BasicPercepts(nn.Module):
         raw = None if row in self.place_rows or found else self.form_of(row)
         if identity is None or not isinstance(raw, bytes):
             return [r for r in found if r in self.promoted_rows]
-        for inside in identity.inside.get(raw, ()):
+        # A form's runs are a set: read in their byte order.
+        for inside in sorted(identity.inside.get(raw, ())):
             if raw in identity.nearest_holders(inside):
                 found.extend(r for r in self.form_rows.get(bytes(inside), ()) if r != row)
         return [r for r in dict.fromkeys(found) if r in self.promoted_rows]
@@ -2035,9 +2036,11 @@ class BasicPercepts(nn.Module):
 
     def _spelling_geometry(self, text, rows, identity, delivered):
         from FieldReverse import index_spellings
-        nominated = {form for form in (self.form_of(row) for row in rows
-                                       if row not in self.place_rows and row not in self.conjunctions)
-                     if form is not None and len(form) > 1}
+        # In the order of ``rows``: a form's rank orders the spans read.
+        nominated = tuple(dict.fromkeys(
+            form for form in (self.form_of(row) for row in rows
+                              if row not in self.place_rows and row not in self.conjunctions)
+            if form is not None and len(form) > 1))
         words = () if identity is None else identity.words
         # Learned multibyte parts may overlap and can be present at several
         # locations before the corresponding whole has a promoted Pi row.

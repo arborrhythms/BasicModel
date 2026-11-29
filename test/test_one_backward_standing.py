@@ -41,6 +41,9 @@ def test_grounded_xor_with_sentence_backward(tmp_path,separate,jitter,pool,trial
         mse=error,backwards=len(calls),seed=None))
 
 
+# The taught cut's lesson and the case's training share one worker.
+@pytest.mark.large_memory
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('separate,jitter',[(True,0.),(False,0.),(False,.5)])
 def test_native_packing_after_training_with_selected_backward(tmp_path,monkeypatch,eager_reading,separate,jitter):
     import gc

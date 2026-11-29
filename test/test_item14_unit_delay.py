@@ -482,6 +482,7 @@ def _same(a, b):
     return a is not None and b is not None and a.shape == b.shape and torch.allclose(a, b, atol=1e-6)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the_trace(tmp_path, monkeypatch):
     """(a) Over the looks of a sentence of four words: what the unit delay
     has one step back as look k reads is the field observed at look k-1,
@@ -662,6 +663,7 @@ def test_openings_are_compared_with_openings(tmp_path, monkeypatch):
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_a_discarded_path_leaves_nothing_in_what_the_kept_path_has_one_step_back(tmp_path, monkeypatch):
     """(c) A sentence read in training, by the greedy path and an
     exploration. Each path's first look has the opening one step back and

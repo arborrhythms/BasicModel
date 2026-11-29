@@ -19,11 +19,12 @@ from Layers import NotLayer3, SparseSigmaLDU
 from OrderZero import read_word
 
 
-def _read_lesson_at_start(sentences):
+def _read_lesson_at_start(sentences, cut=None):
     """The lesson's model after ``sentences`` sentences read with a learning
     rate of zero: every entry of the order-zero Sigma is as its writers
     made it, at its start. Returns the model, the patch to undo and every
-    percept field the order-zero Sigma read."""
+    percept field the order-zero Sigma read. ``cut``, a cut taught by the
+    lesson of words first (``taught_cut``), is installed before reading."""
     from pytest import MonkeyPatch
     from reading_fixtures import use_eager_reading
     from Spaces import ConceptualSpace
@@ -46,6 +47,9 @@ def _read_lesson_at_start(sentences):
                       for split in ('train', 'validation', 'test')})
     Language.TheGrammar._configured = False
     model = BaseModel.from_config('data/MM_corpus_lessons.xml', data=TheData)[0]
+    if cut is not None:
+        from taught_cut import install
+        install(model, cut)
     model._tensor_peer_while_eager = True
     optimizer = model.getOptimizer(lr=0.)
     curriculum = json.loads(Path('data/corpus-lessons.json').read_text())
@@ -70,7 +74,8 @@ def _read_lesson_at_start(sentences):
 
 @pytest.fixture(scope='module')
 def lesson_at_start():
-    model, patch, fields = _read_lesson_at_start(16)
+    from taught_cut import taught_cut
+    model, patch, fields = _read_lesson_at_start(16, cut=taught_cut())
     yield model._concept_owner(), fields
     model.End()
     patch.undo()
@@ -273,6 +278,7 @@ def test_54c_where_a_forms_holder_stands_in_its_place_the_concept_reads_zero():
         assert reads(held, held) == pytest.approx(one, abs=1e-6)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_apart(tmp_path, monkeypatch):
     """(b) In the model of the expectation's test, with ``alpha gamma`` and
     ``beta delta`` read until their words are nominated, each word's concept
@@ -285,7 +291,8 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
     words of the other."""
     import ConceptSpread
     from Spaces import ConceptualSpace
-    from test_item18_expect import lesson, read, omit_second
+    from test_item18_expect import lesson, read
+    from Omission import Draw
     from nomination_fixtures import readings_before_nomination
     from PrependedSymbols import word_view
     model = lesson(tmp_path, monkeypatch)
@@ -295,7 +302,9 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
         for text in examples:
             readings_before_nomination(model, lambda: read(model, text))
             read(model, text)
-            concepts.extend(int(c) for c in word_view(model.inputSpace, 'concept_rows')[0, :2])
+            # The two words are units 0 and 2: the delimiter read between
+            # them has its own unit.
+            concepts.extend(int(c) for c in word_view(model.inputSpace, 'concept_rows')[0, 0:3:2])
         owner = model._concept_owner()
         assert all(c >= 0 for c in concepts)
         seen = {}
@@ -327,7 +336,12 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
             taught.setdefault(model._reading_text, []).append(arrived[0, concepts, 0].tolist())
             return cost(owner, before, arrived)
         monkeypatch.setattr(ConceptSpread, 'look_cost', kept_cost)
-        omit_second(monkeypatch, model)
+        def draw(valid, *, training):
+            # The second word, unit 2, is omitted.
+            hidden = torch.zeros_like(valid)
+            hidden[:, 2] = valid[:, 2]
+            return Draw(hidden.any(-1), hidden, torch.zeros(len(valid), dtype=torch.long))
+        monkeypatch.setattr(model.omission, 'draw', draw)
         optimizer = model.getOptimizer(lr=.01)
         for text in examples:
             model._reading_text = text

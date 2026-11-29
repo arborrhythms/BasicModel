@@ -29,7 +29,9 @@ def _new_ladder(tmp_path):
 
 @pytest.fixture(scope="module")
 def native_ladder(tmp_path_factory):
-    model = _new_ladder(tmp_path_factory.mktemp("byte-witness"))
+    # The words of a surface are what the taught cut divides it into.
+    from taught_cut import taught
+    model = taught(lambda: _new_ladder(tmp_path_factory.mktemp("byte-witness")))
     yield model
     model.End()
 

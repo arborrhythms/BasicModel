@@ -199,6 +199,7 @@ def test_one_word_packed_sentence_has_its_own_closing_and_program():
     assert final[0, :1].tolist() == [[0, -1, 0]]
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('closing_budget', (0, 1))
 def test_tensor_pipeline_records_both_one_word_packed_ends(tmp_path, monkeypatch, closing_budget):
     from test_compiled_word_chunk import _tiny_canonical_model
@@ -248,11 +249,17 @@ def test_tensor_pipeline_records_both_one_word_packed_ends(tmp_path, monkeypatch
         trace = model._reconstruction_stack()
         W = model.inputSpace._word_active_mask.shape[1]
         width = 2 * model.conceptualSpace.stm.capacity
+        # The joining space is a delimiter, the last unit of the sentence it
+        # follows: the first sentence ends at unit 1, whose closing is group 2.
+        ids = model.inputSpace._packed_sentence_ids[0]
+        assert ids[:3].tolist() == [0, 0, 1]
+        end = int((ids == 0).nonzero().max())
+        group = 3 * W + (end + 1) * width
         assert bool(trace._choice_attempted[0, 3 * W])
-        assert bool(trace._choice_attempted[0, 3 * W + width])
+        assert bool(trace._choice_attempted[0, group])
         expected = min(closing_budget, width) if closing_budget > 0 else width
         assert int(trace._choice_attempted[0, 3 * W:3 * W + width].sum()) == expected
-        assert int(trace._choice_attempted[0, 3 * W + width:3 * W + 2 * width].sum()) == expected
+        assert int(trace._choice_attempted[0, group:group + width].sum()) == expected
     finally:
         model.End()
         model.symbolSpace.soft_reset()

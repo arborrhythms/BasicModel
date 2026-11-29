@@ -1,6 +1,7 @@
 """Measure sentence reconstruction from opening evidence before grammar or thought.
 The teaching and measurement use the same model and its ordinary sentence path.
 """
+import pytest
 import os
 
 import torch
@@ -96,6 +97,7 @@ def text(t):
     return bytes(t.detach().long().flatten().tolist()).rstrip(b'\0').decode('latin1')
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_unit_the_perceptual_inverse_paste_and_the_pyramid(tmp_path, monkeypatch):
     """A unit test of the lower stretch's layers (`FieldReverse.reverse` and
     the error `Layers.Error.pyramid`), not the model saying a word back. On

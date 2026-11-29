@@ -10,6 +10,7 @@ compared with ``read_bank`` on the same sentence, which reads each row's
 members at each attended percept. The comparison is printed; it asserts
 only that it was made.
 """
+import pytest
 import torch
 
 
@@ -114,6 +115,7 @@ def _word_percept(model, word):
     return next(p for p, r in _concept_alloc_of(owner).brought.items() if r == concept), concept
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_62_33b_what_is_where(tmp_path, monkeypatch):
     """Certificate 62. (b) A sentence that holds one word twice gives two
     attended percepts with one what and two wheres. (a) A row of the first

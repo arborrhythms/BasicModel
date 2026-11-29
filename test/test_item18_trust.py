@@ -138,6 +138,7 @@ def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(tr
     assert store.row(len(store)-1)['trust'] == pytest.approx(.3 * model._fixture_read_pairs[-1][0])
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('conversation', (False, True))
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
     from Extension import Context, Node

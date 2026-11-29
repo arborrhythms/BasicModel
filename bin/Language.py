@@ -11421,8 +11421,9 @@ class LanguageSpace(nn.Module):
                          for operation in getattr(TheGrammar, 'thought_operations', ()))
         operations = getattr(self.language_layer, 'operation_layer', None)
         # The compose loop's fragment operators, one for each composing
-        # operation with a result (FragmentRead.kinds), last.
-        fragments = () if operations is None else operations.fragment_kinds
+        # operation with a result (FragmentRead.kinds), last; a layer of
+        # operations that defines none holds none.
+        fragments = tuple(getattr(operations, 'fragment_kinds', ()))
         self._fragment_kinds = fragments
         names = tuple(dict.fromkeys((*(rule.method_name for rules in groups for rule in rules),
                                      *self.LOOK_OPERATORS, 'interpret',

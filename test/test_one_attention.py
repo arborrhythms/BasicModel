@@ -1,4 +1,4 @@
-"""One reading by looks, level expectation and fixed word whole."""
+"""One reading by looks and level expectation."""
 import pytest
 import torch
 from chooser_steering import stand_in
@@ -17,19 +17,6 @@ def test_word_extent_is_letters_and_numeric_percepts_remain_separate():
     assert [raw[a:b] for a,b in Meronomy.word_spans(raw)] == [b'abc',b'cat',b'dog',b'A',b'B']
     assert [raw[a:b] for a,b in Meronomy.number_spans(raw)] == [b'123',b'01',b'1']
     assert [raw[a:b] for a,b in Meronomy.percept_spans(raw)] == [b'abc',b'123',b'cat',b'-',b'dog',b'01',b'A',b'1',b'B']
-
-
-def test_word_whole_membership_is_fixed_while_other_properties_can_learn():
-    from PerceptProperties import PrimitiveProperties
-    props=PrimitiveProperties(12)
-    props.define_word(8)
-    before=props.coefficients().detach().clone()
-    assert before[8,ord('A')] == 1 and before[8,ord('0')] == 0
-    optimizer=torch.optim.SGD(props.parameters(),lr=.5)
-    (-props.coefficients().sum()).backward();optimizer.step()
-    torch.testing.assert_close(props.coefficients()[8],before[8])
-    assert not torch.equal(props.coefficients()[0],before[0])
-    assert not props.coefficients()[8].requires_grad or props.members.grad[8].count_nonzero() == 0
 
 
 @pytest.mark.parametrize('name',['subsymbolicOrder','symbolicOrder','subsymbolicLoop','serial','modeSchedule','readingAttention','globalAttention','globalAttentionConsume','selectedThoughtBudget'])
@@ -199,15 +186,6 @@ def test_answer_space_choice_uses_shared_chooser_and_bracket_allowance():
     assert not out['content'][1].any()
 
 
-def test_small_grammar_model_has_the_same_fixed_word_whole():
-    from test_mm_xor import _fresh_model, _PROJECT
-    from pathlib import Path
-    model,_,_=_fresh_model(str(Path(_PROJECT)/'data/XOR_grammar.xml'))
-    whole=model.wholeSpace.subspace.what.primitive_properties
-    assert len(whole.fixed_rows)>8 and bool(whole.fixed_rows[8])
-    assert whole.coefficients()[8,ord('a')]==1 and whole.coefficients()[8,ord('1')]==0
-
-
 def test_old_sentence_expectation_checkpoint_keeps_sentence_weights():
     from Layers import SymbolExpectation
     owner=SymbolExpectation(n_symbols=4,max_depth=4,n_dim=4,concept_dim=4)
@@ -218,27 +196,6 @@ def test_old_sentence_expectation_checkpoint_keeps_sentence_weights():
     restored.set_symbol_bank(torch.eye(restored.concept_dim))
     restored.load_state_dict(state,strict=True)
     for name,value in state.items():torch.testing.assert_close(restored.state_dict()[name],value,rtol=0,atol=0)
-
-
-def test_fixed_word_storage_rejects_conflicting_teaching():
-    from PerceptProperties import PrimitiveProperties
-    properties=PrimitiveProperties(9)
-    properties.define_word(8)
-    before={k:v.clone() for k,v in properties.state_dict().items()}
-    with pytest.raises(ValueError,match='fixed'):
-        properties.teach(8,[65],[0.])
-    for key,value in before.items():
-        torch.testing.assert_close(properties.state_dict()[key],value,rtol=0,atol=0)
-
-
-def test_fixed_word_storage_survives_projection():
-    from PerceptProperties import PrimitiveProperties
-    properties=PrimitiveProperties(9)
-    properties.define_word(8)
-    before=properties.members[8].detach().clone()
-    with torch.no_grad():properties.members[8].add_(.25)
-    properties.project()
-    torch.testing.assert_close(properties.members[8],before,rtol=0,atol=0)
 
 
 def test_prior_thought_reserves_the_input_allowance():
@@ -272,6 +229,7 @@ def test_narrowing_selection_has_no_percept_stage_scorer():
     assert not hasattr(WalkTrials, 'attention_score_function')
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_pole_read_omits_padding_without_changing_evidence(monkeypatch):
     from test_mm_xor import _fresh_model
     from ModelAttention import native_word_poles

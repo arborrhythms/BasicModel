@@ -106,8 +106,11 @@ def test_a_the_304_requests():
 
 @pytest.fixture(scope='module')
 def lesson():
+    # The lesson's model reads with the cut taught by the lesson of words first.
+    from taught_cut import every_model_taught
     from test_item17_order_zero import _read_lesson
-    model, patch = _read_lesson(16)
+    with every_model_taught():
+        model, patch = _read_lesson(16)
     yield model
     model.End()
     patch.undo()

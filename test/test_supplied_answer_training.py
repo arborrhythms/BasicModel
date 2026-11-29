@@ -63,6 +63,7 @@ def test_answer_cost_does_not_include_a_generate_lesson():
 
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeypatch):
     from test_mm_xor import _fresh_model
     import WholePaths

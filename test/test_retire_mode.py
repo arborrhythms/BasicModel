@@ -14,6 +14,7 @@ from ThoughtReferences import bindings, evidence_pair, has_open_slots, open_slot
 from What import What, WhatAnswer
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_every_completed_field_reaches_the_chooser(tmp_path, monkeypatch, eager_reading):
     import ThoughtClosing
     from test_parts_of_speech import test_kept_readings_alone_supply_argument_views

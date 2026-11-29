@@ -23,21 +23,25 @@ def admit_training_forms(model, texts, answers=(), *, split='train'):
     """
     if split != 'train':
         raise ValueError('form admission accepts training data only')
-    from Meronomy import percept_spans
     from WordSurfaces import is_lexical_form
     identity=model.perceptualSpace.percept_store.identity
+    # The forms are the units the model's cut makes, as reading makes them;
+    # a delimiter is admitted to perception and is no lexical form.
+    units = model.wholeSpace.unit_spans_of_bytes
+    delimiter = model.wholeSpace.delimiter_values('cpu').tolist()
     forms=set()
     answers = tuple(answers)
     supplied = set(getattr(model, '_supplied_training_forms', ()))
     for answer in answers:
         if isinstance(answer, str):
             raw = answer.encode('ascii', errors='replace')
-            supplied.update(raw[start:end] for start, end in percept_spans(raw)
-                            if end > start and is_lexical_form(raw[start:end]))
+            supplied.update(raw[start:end] for start, end in units(raw)
+                            if end > start and not delimiter[raw[start]]
+                            and is_lexical_form(raw[start:end]))
     from itertools import chain
     for text in chain(texts,(answer for answer in answers if isinstance(answer,str))):
         raw=text.encode('ascii',errors='replace')
-        forms.update(raw[start:end] for start,end in percept_spans(raw) if end>start)
+        forms.update(raw[start:end] for start,end in units(raw) if end>start)
     admitted=[]
     for raw in sorted(forms):
         # Native targets and the common reverse share one event per byte.
@@ -45,7 +49,7 @@ def admit_training_forms(model, texts, answers=(), *, split='train'):
         for byte in sorted(set(raw)):
             identity.store.spell_out(bytes([byte]))
         parts=identity.admit(raw)
-        if not is_lexical_form(raw):
+        if delimiter[raw[0]] or not is_lexical_form(raw):
             continue
         admitted.append((raw,tuple(parts)))
     model._supplied_training_forms = tuple(sorted(supplied))

@@ -140,7 +140,7 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
                 said[b][w] = reference if reference is not None else ('sym', identity)
     where = selected.new_zeros(B, W, 2)
     held = None if delimiters is None else delimiters.tolist()
-    spelled = model.perceptualSpace.percept_store.inverse_table
+    spelled = None if held is None else model.perceptualSpace.percept_store.inverse_table
     spoken = (None if held is None else
               selected.new_full((B, W + 1, delimiters.shape[-1], 2), -1).tolist())
     def say(b, gap, cursor):

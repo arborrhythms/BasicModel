@@ -33,7 +33,7 @@ def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
     assert not torch.equal(second.activation, readings[1].activation)
 
 
-@pytest.mark.usefixtures('eager_reading')
+@pytest.mark.usefixtures('eager_reading', 'taught_models')
 @pytest.mark.parametrize('leave_first', [False, True])
 def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     import Attention
@@ -100,7 +100,8 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         assert bricks == words and len(set(words)) == len(words)
         # A declined word is asked for again at the next look.
         assert words == [0,2,4]
-        assert len(calls) == len(words) + (1 if leave_first else 0)
+        # The two delimiters are read as any unit is, each at its own look.
+        assert len(calls) == len(words) + 2 + (1 if leave_first else 0)
         assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[-1]
         readings = model._sentence_look_fields[0][0]
         assert len(readings) == len(calls)+1
@@ -110,6 +111,7 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, monkeypatch, eager_reading):
     """Depart at the second word's grammar decision on a real training path."""
     from test_compiled_word_chunk import _tiny_canonical_model
@@ -231,6 +233,7 @@ def test_4_verbal_xor_offers_its_declared_interpretation():
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_reading):
     """Outside a sentence nothing is admitted, and so nothing is said.
 
@@ -254,9 +257,9 @@ def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_r
     with torch.no_grad():
         model._lex_embed_stem(raw)
     reading = model._attention_words
-    spans = model._attention_spans  # separators have an empty extent
+    spans = model._attention_spans  # a delimiter is read, with its extent
     live = spans[..., 1] > spans[..., 0]
-    assert int(live.sum()) == 3
+    assert int(live.sum()) == 5
     assert calls == []
     assert not reading.accepted.any()
     assert not model.inputSpace._ar_grammar_leaf_mask.bool().any()

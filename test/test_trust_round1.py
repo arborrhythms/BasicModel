@@ -286,7 +286,7 @@ def test_invalid_trust_configuration_fails_at_construction(monkeypatch, key, val
         ConceptTrust(owner, owner.similarity_codebook)
 
 
-def test_aligned_serial_sentence_has_no_space_identity_and_a_mark_is_a_word(monkeypatch):
+def test_aligned_serial_sentence_names_each_unit_and_a_mark_is_a_word(monkeypatch):
     from Models import BasicModel
     from test_cs_sparse_weights import _cs
     owner = _cs(nS=512)
@@ -309,11 +309,15 @@ def test_aligned_serial_sentence_has_no_space_identity_and_a_mark_is_a_word(monk
     for _ in range(owner.concept_mint_count):
         BasicModel.begin_reading(owner._model)
         BasicModel._stage_serial_concept_rows(model)
-    for word in set(words):
-        identity = owner.interpret.word_for_form(word)
-        # A mark is a word (fifteenth pass); whitespace is not.
-        assert (identity is not None) == (word != ' ')
-    assert all(int(isp._ar_word_concept_ids[0,i]) == -1 for i,w in enumerate(words) if w == ' ')
+    # No character is set apart by rule: with no cut learned no unit is a
+    # delimiter, so every unit supplied, the space too, is a word, and a
+    # mark is a word (fifteenth pass).
+    for word in dict.fromkeys(words):
+        assert owner.interpret.word_for_form(word) is not None, word
+    # The stand-in gives every place its own part, so a form is staged at
+    # its first place, where its parts are its own.
+    first = [words.index(w) for w in dict.fromkeys(words)]
+    assert all(int(isp._ar_word_concept_ids[0,i]) >= 0 for i in first)
 
 
 def test_views_cost_no_rows_and_relations_do_not_count_as_views():

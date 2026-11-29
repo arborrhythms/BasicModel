@@ -57,6 +57,16 @@ def eager_reading(monkeypatch):
     use_eager_reading(monkeypatch)
 
 
+@pytest.fixture
+def taught_models():
+    """Every model built from a configuration meanwhile reads with the cut
+    taught by the lesson of words first (``taught_cut``): for a case whose
+    subject assumes words, where an untaught model reads a row as one unit."""
+    from taught_cut import every_model_taught
+    with every_model_taught():
+        yield
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _release_test_compilation_cache():
     """Release completed modules' graphs before constructing another model.
