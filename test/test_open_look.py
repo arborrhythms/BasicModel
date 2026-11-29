@@ -155,3 +155,50 @@ def test_the_open_look_masks_nothing_and_leaves_a_slot_and_a_trace(tmp_path, mon
         assert opened and opened[0] is True and False in opened
     finally:
         model.End()
+
+
+def _read_up_and_back(entries):
+    """``A`` reads the symbols of ``x`` and ``y`` with its entries at
+    ``entries``; ``x`` at .3 and ``y`` at .6 are read up through every
+    order (:meth:`Spaces.ConceptualSpace.cs_forward_content`) and the field
+    goes back down as the reconstruction takes it. ``A``'s value and the
+    gradient of the reconstruction alone on each of its entries."""
+    from CandidateGrowth import visible_store
+    cs = _cs(nS=64, order=2)
+    x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
+    A = _mint_row(cs, 1, 9101)
+    readable(cs, x, y)
+    _order_zero(cs, (x, 0, .5), (y, 1, .25))
+    for part in (x, y):
+        cs.add_concept_edge(A, part, weight=1.)
+    store = visible_store(cs._concept_allocator.layer(0))
+    with torch.no_grad():
+        store.values.copy_(torch.tensor(entries))
+    opening = torch.zeros(cs._order_caps()[0], 1, 1, 2)
+    opening[x, 0, 0, 0], opening[y, 0, 0, 0] = .3, .6
+    field = cs.cs_forward_content(opening)
+    V = int(cs.nVectors)
+    rows = cs._field_inventory_rows()
+    concepts = torch.zeros(V + 1, 1, 1, 2).index_add(0, torch.where(rows >= 0, rows, V), field)[:V]
+    grad, = torch.autograd.grad(_reconstructed(cs, concepts).sum(), store.values)
+    return float(concepts[A, 0, 0, 0]), grad
+
+
+def test_an_entry_above_order_zero_at_zero_learns_where_its_concept_has_another():
+    """Read up and back down: ``A``'s entry on ``x`` stands at exactly
+    zero and its entry on ``y`` at .5, so ``A`` is reached by the reading
+    and what comes down from it is the reconstruction of ``y``. The error
+    of the reconstruction alone reaches the entry at zero, by the way up
+    (``A``'s value reads it)."""
+    value, grad = _read_up_and_back([0., .5])
+    print(dict(A=value, grad=grad.tolist()))
+    assert value > 0 and float(grad[0]) != 0. and float(grad[1]) != 0.
+
+
+def test_an_entry_above_order_zero_at_zero_takes_nothing_where_all_its_concepts_are():
+    """Every entry of ``A`` at zero: ``A`` is not reached, nothing comes
+    down from it, and the reconstruction's error gives its entries
+    nothing."""
+    value, grad = _read_up_and_back([0., 0.])
+    print(dict(A=value, grad=grad.tolist()))
+    assert value == 0. and float(grad.abs().sum()) == 0.
