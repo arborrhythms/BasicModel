@@ -3798,6 +3798,22 @@ lets not worry about that: we solved it with implicit/explicit." The diagonal is
 weights, so that it is a member only in relation to other members. That might suggest an initial
 setting, also. Perhaps symbols can better support a fuzzy-membership read?"
 
+**Alec, 2026-11-29, night, continued: zero stays; membership is the symbol's, not a weight's.** On
+the start: "zero is fine. Im remembering that weight matrices cannot get off the ground with
+identical values and receptive fields becuase they share a common gradient over the input space."
+(My reading: the tie he recalls needs both identical values and identical receptive fields; each
+concept's own row gives it a different field, and an admitted link's gradient is its concept's error
+times its row's activity.) On membership: "We need the network to have interpretability, but we also
+don't want grandmother neurons. My feeling is that the small receptive field within a semantic area
+is done by the symbol's hypercone. So 'a single symbol' corresponds to a word iff we treat percepts
+as non-distributed representations. Otherwise speaking about membersip functions as individual
+weights is also pointless." The adjustment of percept and concept vectors like a bag-of-words
+algorithm: "trace it, its 1.4x for sure." Traced: a bag-of-words step exists (`trainEmbedding`,
+`NONE` in `data/model.xml`; `Embedding.sbow_step`, `perceptualSpace.train_embeddings`,
+`Models.perceptual_sbow_loss`), but it moves the word vectors of one sentence toward one another, is
+off by default, and takes no part in the open pass; nothing moves a percept's vector and a concept's
+relative to one another after priming.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
