@@ -465,13 +465,27 @@ Baseline check: `PYTHONPATH=bin python -m pytest -q test/test_felt_corpus.py tes
 From the repository root, with the project Python environment active:
 
 ```sh
-python bin/pretrain_to_age.py --config data/XOR_grammar.xml --target 0.75 --epochs 1 --output runs/early-age
+MODEL_COMPILE=none python bin/pretrain_to_age.py --config data/MM_corpus_lessons.xml --target 0.75 --epochs 1 --output runs/early-age
 ```
 
 Use a new output directory for each trial. The command assesses a fresh model, trains the first unmet task, and repeats the assessment from the beginning after each block. It writes the per-case answers to `report.json`. An advance produces an age-labelled checkpoint after reload and reassessment. The process exits unsuccessfully on exhaustion, regression, a missing lesson, or a reload mismatch. The epoch limit applies to each task. The 1.00 lesson opens the existing echo operators. A target above the available lessons can be requested to identify the first unmet row.
 
-A fresh, unseeded run with `data/XOR_grammar.xml`, target 0.70 and one epoch scored 0/8 before and 0/8 after all 32 teaching episodes. None of the eight cases returned a decodable text answer in either assessment. The loop stopped at “one word” with age 0.00 and produced no qualified checkpoint. Form recognition and echo were not reached in this run. The saved-model advancement path is exercised with a controlled assessment in the loop regression test.
+The November 22 age of 0.70 was assigned by hand from fixture results at `1f48e6c2a3`, before the model stored an age (see `git show 3888ccf382:doc/ModelAge.md`). Three of four text fixtures passed the first known-probe rung. It presents a known word three times and checks for a trusted definition and a stable object identity. The later returned-answer chart at `38c199c4de` instead asks “What was there?” after Felix or Ciao. The current recall measure retains that question and adds a second phrasing with four reserved names.
+
+The initial item 1.1 trial used `XOR_grammar.xml`, which inherits disabled answer synthesis. A controlled fresh-model comparison gave a floating-point zero for each original and reserved case (0/2 and 0/8). Assessment decodes only returned text. The train-to-age command now reports an incompatible configuration before scoring this model. On a fresh `MM_corpus_lessons.xml` model, the same comparison returned an empty byte string on every case (0/2 and 0/8). These measurements use the same weights for the two case sets within each configuration. They do not measure the November 22 identity proxy.
 
 ```sh
 PYTHONPATH=bin python -m pytest -q test/test_pretrain_to_age.py test/test_mental_age.py
 ```
+
+The staged model completed one epoch of 32 recall episodes with compilation disabled. It scored 0/8 before training and 0/8 afterward, and ended at age 0.00. A separate fresh staged instance failed the three-read identity probe on both Felix and Aster: unknown word, untrusted definition and no unique object. This establishes a difference in initial vocabulary relative to the historically passing fixtures. It does not isolate which prerequisite limits recall after training.
+
+### Training sequence and available developmental text
+
+Train on dedicated teaching episodes. Use the assessment to identify the first unmet task, measure progress on reserved episodes and verify the saved model before advancing. Record the model configuration, task, number of teaching presentations, held-out answers and any regression. Keep the historical three-read identity probe as a diagnostic when delayed recall fails. It can distinguish failure to recognize the name from failure to recall and say it.
+
+A failed verbal recall case leaves several possible causes. As a teaching progression, establish immediate echo of a familiar training name, then recall that same name across one presentation boundary with one fixed question, then alternate names and question wordings. Measure immediate echo separately from delayed recall at each step. Use the reserved names only for assessment. A pass on an easier teaching exercise earns no age by itself. Introducing this finer teaching sequence is distinct from changing the assessment.
+
+After the early lessons, use the tracked A1 word lessons, A2 sentences and games, and A3 graded mathematics. Retest earlier tasks after each stage. The A2 games component, the missing age lessons and the age-driven handoff to these larger stages still require implementation. Review the A3 operator table before starting B.
+
+The main checkout already contains the B1 developmental assembly in `data/corpus/assembly-01`. Its manifest hash matches `data/training-corpus.json`. The assembly contains 658 Wordbank vocabulary presentations ordered by age of production, 895,626 AO-CHILDES utterances grouped by the child's age, and 2,524,921 written FineWeb sentences. The split within each stage is recorded in the assembly manifest. Child age orders the source material and does not certify a model's ability. B2 is the broader NanoChat base text. Local availability means no new corpus download is required to begin the graded sequence.

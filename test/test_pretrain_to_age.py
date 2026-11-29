@@ -35,6 +35,8 @@ def test_loop_reloads_before_advancing_and_stops_on_exhaustion(tmp_path, monkeyp
     class Model:
         def __init__(self):
             self.age = torch.tensor(0.)
+            self.inputSpace = SimpleNamespace(model_type='embedding')
+            self.answer_synthesis = True
         def getOptimizer(self):
             return object()
         def End(self):
@@ -61,3 +63,16 @@ def test_loop_reloads_before_advancing_and_stops_on_exhaustion(tmp_path, monkeyp
     assert result['checkpoints'] == ['age-0.70.ckpt']
     assert result['status'] == 'exhausted' and result['first_unmet'] == 'recognise a form'
     assert taught == list(zip(models, early_lessons('train').values()))
+
+def test_train_to_age_rejects_numeric_output_before_scoring(tmp_path, monkeypatch):
+    import pytest
+    import pretrain_to_age as runner
+    from Models import BaseModel
+    model = SimpleNamespace(inputSpace=SimpleNamespace(model_type='embedding'),
+                            answer_synthesis=False, End=lambda: None)
+    monkeypatch.setattr(BaseModel, 'from_config', lambda *args, **kwargs: (model, {}))
+    with pytest.raises(ValueError, match='answer synthesis'):
+        runner.run(tmp_path / 'config.xml', tmp_path / 'run', .70, 1)
+    import json
+    report = json.loads((tmp_path / 'run/report.json').read_text())
+    assert report['status'] == 'error' and report['history'] == []

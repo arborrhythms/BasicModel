@@ -61,6 +61,8 @@ def run(config, output, target, epochs):
         return model
     model = fresh()
     try:
+        if model.inputSpace.model_type != 'embedding' or not model.answer_synthesis:
+            raise ValueError('the early text lessons require an embedding model with answer synthesis enabled')
         optimizer = model.getOptimizer()
         model._optimizer = optimizer
         attempts = {}
