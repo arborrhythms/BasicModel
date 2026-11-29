@@ -3719,6 +3719,51 @@ an audit over data structures to insure that we are not doing copies, or at leas
 possible." So activation, not a copy, is the principle; which item holds the rewrite and which the
 audit is not yet said.
 
+**Alec, 2026-11-29, evening: stated relations, one Sigma per order, and what is settled before the
+branches.** On a stated relation once the store above order zero is the LDU Sigma: "It would be nice
+if 'a cat is an animal' can go into concepts at a weight equal to the average trust level when it is
+promoted from LTM. That would mean a bit of work for all sigmas; if their weights are fuzzy
+memberships in 0..1, then they need some kind of adjustment so that their sum does not have unbounded
+growth when passing through the network. But let's assume that we do not do this, and leave it as an
+implicit memory which is not modified by explicit memory. The a stated relation could still work at
+once by being answered from LTM, explicitly. But that would also be an indicator that implicit
+learning should be possible, by expanding the receptive field of the type to include the token." So
+a statement admits the entry at zero and LTM answers at once. On trust and weight: "learned weights
+are set by the gradient. Setting values explicitly interferes with that subtle computation, and I'm
+not sure if we can combine the two (I.e. trust and weight). Trust may be better for determining
+certainty of relation, but we don't represent that by a vector. It might dovetail with allowing an
+edge set between token and type, instead of making them grandmother neurons, in which case the trust
+could be the norm of that edge set. You are welcome to run a toy, but I think that gets very
+complicated (unless we treat the symbol as determining that edge set, in which case trust is a
+multiplier on the symbol)." No toy is run in this item.
+
+His answers to the open points:
+
+- The diagonal of a kind: "I would assume the rank is the output, since it is many:one".
+- Layers: "I'm expecting concepts to read symbols from all lower orders, and that means separate
+  sigmas for every order." One LDU Sigma for each order, its inputs the rows of every lower order.
+- The greater value and the inverse: "I leave this to the mathematical literature. I like the
+  inverse, but that would seem to be well defined only on the leaves of the conceptual tree."
+- The tests that expect a stated relation to work at once: "those tests wait for the combination"
+  (answering from LTM is step 5, in 1.4b).
+- The change of the store lands "before the branches are cut."
+- A concept whose entries are all zero: small random starts are measured against zero ("Ok").
+- "Integrate with main": the queued item 1.1 and 1.3 branches are merged first, then the push.
+- The audit for copies goes in item 1.2 ("Sure").
+- Interpret as a look is built in 1.4a with the meta-concept ("Ok").
+- One meta-concept for each pair, so up to three for "cat": "Yes, becuase the objects are different
+  also."
+
+Traced the same evening (mine). Each Sigma's sum is bounded by its chart: `SparseSigmaLDU` gives
+`tanh` of the sum, or the sum kept within -1 to 1 where the space is not `nonlinear`. The rank is
+the outputs, as he assumed: a slot pairs one input with one output, and that entry is the diagonal.
+The way back (`SparseLDULayer.back`) returns a concept's whole value to its diagonal's input and
+nothing to its other inputs. Measured, a concept reading two rows at .4 and .2 with weights .5 and
+.5 (sum .3): both written, or one written and one admitted, returns .6 and 0; both admitted returns
+0 and 0. An entry admitted at zero is never the diagonal (`admit` places it apart), so once the rule
+that gives each percept a concept at weight one is removed, no concept has a diagonal and the way
+back returns nothing until some rule chooses one.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
