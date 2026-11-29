@@ -175,6 +175,21 @@ Standing rules:
    - **Waiting on this item:** the XOR of intensities, the name formed by MTM, the order of two
      words through grammar training ([item 1.6
      plan](doc/plans/2026-11-18-item1-6-felt-math-world.md), §44).
+- **1.3. The extend proposal** (Alec, 2026-11-28: "Three major items need attention before a
+   complete run: 1.3 doc/extend_proposal.md; 1.2 more compilation and optimization work; 1.1 more
+   work on the synthetic/multimodal math corpus"). The file `doc/extend_proposal.md` is not in the
+   repository as of this entry; [Extend](doc/Extend.md) is what exists on the subject. To be
+   written out here once the proposal is in hand.
+- **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
+   the measurement. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
+   since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
+   and learned and the Sigma to be made sparse with admission, neither yet timed; the levers and
+   hot spots listed under item 1.
+- **1.1. More work on the synthetic and multimodal math corpus** (Alec, 2026-11-28). Continues
+   [the item 1.6 plan](doc/plans/2026-11-18-item1-6-felt-math-world.md) and the staged corpus of
+   item 0.5. From item 1.4: the cut of text into units is learned from nothing given, so the
+   corpus must carry what the cut is to learn, single words first, then rows of two words, then
+   sentences, with the delimiters it is to find (Alec: "lets just have a good training corpus").
 - **1. Compiler work.** Built by Claude, side by side with item 0.5 on Codex (Alec, 2026-11-09).
    Detail of each line: [the block as it
    stood](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd).
