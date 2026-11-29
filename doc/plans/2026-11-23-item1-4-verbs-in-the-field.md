@@ -3266,6 +3266,11 @@ the parsed sentence in STM, as a cognitive structure such as an M0 or M1 over kn
 structure of M0, or of M1 over known things of M0; it is not a sentence of text. Recorded with
 the digression; not part of this pass.
 
+**The comma (Alec, 2026-11-28).** Measured: the cut does learn the comma as a delimiter, after
+188 rows at the default rate, the score preferring it at every update (0.656 against 0.571).
+Alec: "WRT the comma, it looks like we learn it eventually, so lets just have a good training
+corpus." So the learner is left as it is, and the corpus is to carry what the cut must learn.
+
 ### 9.17.5.15 The order from here, and the two passes on the matrices (2026-11-28)
 
 Alec, on the order: "That order is fine, go ahead". The order: the syntax keeps and says the
