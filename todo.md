@@ -21,7 +21,8 @@ Standing rules:
 
 - **Who builds, who reviews.** Codex builds; Claude writes the specs and reviews each landing (Alec,
   2026-09-21). Exception (Alec, 2026-11-09): Codex builds item 0.5 while Claude builds item 1. Items
-  1.4 and 1.5 are code-reviewed before they are combined (Alec, 2026-11-26).
+  1.4 and 1.5 are code-reviewed before they are combined (Alec, 2026-11-26); item 1.5's work is
+  now under items 1.4 and 1.2 (Alec, 2026-11-28).
 - **Tests until the long run (Alec, 2026-11-18).** "We need to run only targetted test from now on
   during the point build rounds (e.g. 1.x), and the complete sweep only at the item numbers (e.g.
   1.0). No Run_Slow until after all architecture is baked"; corrected the same day: each item gets
@@ -44,38 +45,6 @@ Standing rules:
 - **Code.** No legacy paths; verify legacy before deleting it, and do not remove unused reasoning
   methods without Alec's review. Constants set by hand are powers of two (Alec, 2026-11-04).
 
-- **1.5. Computation by wiring; then lookups as one matmul, whole/part folds as scatters, the
-   percept pass per sentence** (Alec, 2026-10-30; and 2026-11-18: "Please move all 1.6 work into
-   1.5"; [plan](doc/plans/2026-11-14-item1-5.md)). Before item 1, which compiles what this builds.
-   Being finished by another agent; then code-reviewed and combined with item 1.4.
-   - **Current priority (Alec, 2026-11-26).** Pause the other 1.5 optimizations. Make exploration
-     faster in ordinary training and testing: one percept read per sentence; the opening bank and
-     greedy prefix shared across a sentence's alternatives; each path's parse and provisional memory
-     private; one clock per sentence; only the winner committed.
-   - First experiment, status not confirmed: four sentences with three explorations each, the twelve
-     lanes run together against the same departures run serially; revert if it needs much
-     bookkeeping or gives no speedup
-     ([plan](doc/plans/2026-11-14-item1-5.md#the-explore-paths-as-rows-of-the-batch-alec-2026-11-19)).
-   - Open since 2026-11-24: the input ladder reads learned span endpoints on the host, which
-     prevents whole-sentence capture ([handoff](doc/plans/2026-11-24-item1-5-handoff.md); [remaining
-     gates](doc/plans/2026-11-25-item1-5-claude-completion.md)).
-   - Paused, status not confirmed: part 1, wiring steps B, D and E
-     ([document](doc/plans/2026-11-17-item1-6-zero-data-movement.md)); the five steps from the
-     profile, with item 1.8's list of capture breaks
-     ([plan](doc/plans/2026-11-14-item1-5.md#where-a-sentences-time-goes-and-five-steps-for-it-added-2026-11-19));
-     the percept lookup on the device by the set of a form's parts
-     ([plan](doc/plans/2026-11-14-item1-5.md#the-radix-trie-as-a-tensor-and-the-pi-in-its-place-alecs-question-2026-11-18));
-     item 1.75's part looked at again now that item 1.6's second modality is in; a fragment's words
-     read at one time, measured ([sigma-pi](doc/plans/2026-11-14-sigma-pi-layers.md) §21, rule 58).
-   - Paused, status not confirmed: part 2, lookups, folds and the percept pass. Gates: `fullgraph`
-     compile of every rewritten brick, equal results against the current path, one before/after
-     timing on lesson-13 and the math chain with the July baseline retaken, no resize
-     ([FutureWork](doc/FutureWork.md#throughput-levers-for-the-serial-loop)).
-   - Carried 2026-11-03 (items 2.8, 2.7), status not confirmed: the atom property fill in
-     `refresh_property_fills` (`bin/WordIdentity.py`), with a certificate.
-   - Carried from item 2.0, status not confirmed: the basic-percept feature layout at order 0, and
-     the port of
-     `test/test_sparse_concept_e2e.py::test_interpreted_object_keeps_the_native_features_in_one_row`.
 - **1.4. Verbs in the field of concepts** ([the item 1.4
    plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md); §9 to §9.9 hold Alec's decisions of
    2026-11-27 in his words, §15 the meta-concept, §16 the defects fixed). On `main` since
@@ -175,6 +144,14 @@ Standing rules:
    - **Waiting on this item:** the XOR of intensities, the name formed by MTM, the order of two
      words through grammar training ([item 1.6
      plan](doc/plans/2026-11-18-item1-6-felt-math-world.md), §44).
+   - **Moved from item 1.5** (Alec, 2026-11-28: "please also move the 1.5 work to items at 1.4 and
+     below, and then remove 1.5 from the todo, since we are going in order"), each with its status
+     not confirmed: a fragment's words read at one time, measured ([sigma-pi](doc/plans/2026-11-14-sigma-pi-layers.md)
+     §21, rule 58), now that fragments are operators of the grammar; the atom property fill in
+     `refresh_property_fills` (`bin/WordIdentity.py`), with a certificate (carried 2026-11-03 from
+     items 2.8 and 2.7); the basic-percept feature layout at order 0, and the port of
+     `test/test_sparse_concept_e2e.py::test_interpreted_object_keeps_the_native_features_in_one_row`
+     (carried from item 2.0).
 - **1.3. A shared `extend()`** ([the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
    major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
    compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
@@ -198,6 +175,31 @@ Standing rules:
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
    and learned and the Sigma to be made sparse with admission, neither yet timed; the levers and
    hot spots listed under item 1.
+   - **Moved from item 1.5** (Alec, 2026-11-28), computation by wiring, then lookups as one
+     matmul, whole/part folds as scatters, the percept pass per sentence
+     ([plan](doc/plans/2026-11-14-item1-5.md)); before item 1, which compiles what this builds.
+   - The priority set on 2026-11-26 (Alec): make exploration faster in ordinary training and
+     testing: one percept read per sentence; the opening bank and greedy prefix shared across a
+     sentence's alternatives; each path's parse and provisional memory private; one clock per
+     sentence; only the winner committed. First experiment, status not confirmed: four sentences
+     with three explorations each, the twelve lanes run together against the same departures run
+     serially; revert if it needs much bookkeeping or gives no speedup
+     ([plan](doc/plans/2026-11-14-item1-5.md#the-explore-paths-as-rows-of-the-batch-alec-2026-11-19)).
+   - Open since 2026-11-24: the input ladder reads learned span endpoints on the host, which
+     prevents whole-sentence capture ([handoff](doc/plans/2026-11-24-item1-5-handoff.md); [remaining
+     gates](doc/plans/2026-11-25-item1-5-claude-completion.md)). Item 1.4 now learns the cut, so the
+     ladder's endpoints are learned in more of its runs.
+   - Paused, status not confirmed: part 1, wiring steps B, D and E
+     ([document](doc/plans/2026-11-17-item1-6-zero-data-movement.md)); the five steps from the
+     profile, with item 1.8's list of capture breaks
+     ([plan](doc/plans/2026-11-14-item1-5.md#where-a-sentences-time-goes-and-five-steps-for-it-added-2026-11-19));
+     the percept lookup on the device by the set of a form's parts
+     ([plan](doc/plans/2026-11-14-item1-5.md#the-radix-trie-as-a-tensor-and-the-pi-in-its-place-alecs-question-2026-11-18));
+     item 1.75's part, test speed, looked at again now that item 1.6's second modality is in.
+   - Paused, status not confirmed: part 2, lookups, folds and the percept pass. Gates: `fullgraph`
+     compile of every rewritten brick, equal results against the current path, one before/after
+     timing on lesson-13 and the math chain with the July baseline retaken, no resize
+     ([FutureWork](doc/FutureWork.md#throughput-levers-for-the-serial-loop)).
 - **1.1. More work on the synthetic and multimodal math corpus** (Alec, 2026-11-28). Continues
    [the item 1.6 plan](doc/plans/2026-11-18-item1-6-felt-math-world.md) and the staged corpus of
    item 0.5. From item 1.4: the cut of text into units is learned from nothing given, so the
@@ -250,7 +252,7 @@ Standing rules:
      `make test_all` green once on one hash; the default sweep green at the ten-worker ceiling. Also
      the per-interval logger; the resume certificate (`test/test_corpus_checkpoint.py` on the real
      `runBatch`); confirm the 7.5 shared-operator report assertion is gone.
-- **0. The full training session**: the long FineWeb run, only with items 11–1.5 done and item 1
+- **0. The full training session**: the long FineWeb run, only with items 11–1.1 done and item 1
    measured. Every record is kept in [the block as it
    stood](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd).
    - Before the run: expectation on (`sentenceExpectation`); reconstruction re-baselined on
