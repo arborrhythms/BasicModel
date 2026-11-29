@@ -1127,7 +1127,10 @@ class BasicPercepts(nn.Module):
             if self.value_pi.append(self.value_keys(row)) != row:
                 raise RuntimeError('the Pi of the value space disagrees with the basic percept rows')
             if self.full and members is None:
-                # The row's weights on the what columns begin at its code.
+                # The row's weights on the what columns begin at its code,
+                # read on the wholes' codes as they stand now.
+                if hasattr(self.whole, 'refresh_changed_property_codes'):
+                    self.whole.refresh_changed_property_codes()
                 self.entries.begin('what_entries', row, self.code(row).detach().clamp(0., 1.))
             elif self.full and where:
                 # A conjunction of places begins with each member's weights

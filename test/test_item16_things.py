@@ -225,10 +225,9 @@ def test_e6_the_limit():
 # -- E7: put back --------------------------------------------------------------------
 
 def _thing_concepts(owner):
-    from Spaces import _concept_alloc_of
     basic = owner.basic_percepts
-    return {int(owner.concept_id_at_row(concept)) for concept, percept, negated
-            in _concept_alloc_of(owner).order_zero_members
+    return {int(owner.concept_id_at_row(concept)) for concept, percept, negated, _
+            in owner.order_zero_reads()
             if not negated and percept in basic.things and owner.concept_id_at_row(concept) is not None}
 
 

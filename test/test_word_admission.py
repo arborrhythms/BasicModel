@@ -12,7 +12,7 @@ def snapshot(cs):
     store = alloc.layer()
     return (alloc.next_id, dict(alloc.concepts), dict(cs.interpret.objectless()),
             {key: tuple(value) for key, value in store._constituents.items()},
-            dict(alloc.order_zero_members),
+            tuple(cs.order_zero_reads()),
             dict(store._tensor_rows), dict(store._index))
 
 
@@ -275,7 +275,8 @@ def test_grammar_word_admission_stages_an_empty_bank_when_no_word_is_observed():
     staged = []
     model = SimpleNamespace(inputSpace=SimpleNamespace(_last_sentences=['ab']),
         perceptualSpace=SimpleNamespace(_forward_input={'native_indices':ids,'native_part_spans':spans}),
-        wholeSpace=SimpleNamespace(), _staged_concepts_in=raw,
+        # The model's own cut, with nothing learned: the row is one unit.
+        wholeSpace=SimpleNamespace(unit_spans_of_bytes=lambda data: [(0, len(data))]), _staged_concepts_in=raw,
         _concept_owner=lambda: None, _aligned_serial_word_mode=lambda: False,
         _stage_mixing_grammar_leaf_mask=lambda: None,
         _stage_reading_grammar_references=lambda words, fi: staged.append(words))
@@ -293,10 +294,9 @@ def test_grammar_word_admission_keeps_nonlexical_percept_extent(monkeypatch):
     owner = SimpleNamespace(interpret=SimpleNamespace(lookup_word=lambda *a, **kw: lookups.append(kw)))
     raw = torch.tensor([[32]])
     ids, spans = torch.tensor([[0]]), torch.tensor([[[0, 1]]])
-    # Exercise the delimiter guard independently of the current word-span
-    # splitter: even a supplied grammar-word span cannot admit a unit the
-    # cut learned to stand alone (plan 9.17.5.13: a delimiter is no word).
-    monkeypatch.setattr(Meronomy, 'word_spans', lambda data: [(0, 1)])
+    # Exercise the delimiter guard independently of the learned splitter:
+    # even a unit the cut supplies cannot be admitted as a word where the
+    # cut learned it to stand alone (plan 9.17.5.13: a delimiter is no word).
     monkeypatch.setattr(Meronomy, 'percept_spans', lambda data: [(0, 1)])
     learned = torch.zeros(256, dtype=torch.bool)
     learned[int(raw[0, 0])] = True
@@ -304,6 +304,7 @@ def test_grammar_word_admission_keeps_nonlexical_percept_extent(monkeypatch):
     model = SimpleNamespace(inputSpace=SimpleNamespace(_last_sentences=[' ']),
         perceptualSpace=SimpleNamespace(_forward_input={'native_indices':ids,'native_part_spans':spans}),
         wholeSpace=SimpleNamespace(inputShape=(1,), property_rows_for_bytes=lambda raw: (),
+            unit_spans_of_bytes=lambda data: [(0, 1)],
             delimiter_values=lambda: learned,
             concept_evidence_layout=lambda raw, width: (spans,None), subspace=SimpleNamespace(what=None)),
         _staged_concepts_in=raw, _concept_owner=lambda: owner,

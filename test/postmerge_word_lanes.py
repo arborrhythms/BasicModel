@@ -143,7 +143,8 @@ def native_provenance(sink):
             direct = owner._cs_order0_raw
             perception = owner._percept_field
             ids = owner._cs_field_concept_ids[:result.shape[0]]
-            record = owner._concept_allocator.order_zero_members
+            # What each order-zero row reads: the order-zero Sigma's entries.
+            record = owner.order_zero_reads()
             basic = owner.basic_percepts
             entries=[]
             for b, row in enumerate(forms):
@@ -159,7 +160,7 @@ def native_provenance(sink):
                         order0 = indices[indices < direct.shape[0]]
                         before = direct[order0,b,p].amax(0) if len(order0) else evidence.new_zeros(2)
                         edges=[]
-                        for (r,bp,negated), weight in record.items():
+                        for r,bp,negated,weight in record:
                             if r != physical: continue
                             neg = int(negated)
                             key=('bp',bp)

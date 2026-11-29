@@ -1,5 +1,5 @@
 from basic_fixtures import feature as basic_feature, order_zero_expected, published_presence, with_own_codes
-from order_fixtures import force_order
+from order_fixtures import force_order, order_zero_reads
 from types import SimpleNamespace
 
 import torch
@@ -77,8 +77,7 @@ def test_inventory_checkpoint_preserves_definition_between_modes(tmp_path, sourc
     assert target.word_brackets is (not source_serial)
     assert restored._serial is (not source_serial)
     assert restored._concept_row_of(cid) == row
-    assert (dict(Spaces._concept_alloc_of(restored).order_zero_members)
-            == dict(Spaces._concept_alloc_of(source).order_zero_members))
+    assert order_zero_reads(restored) == order_zero_reads(source)
     torch.testing.assert_close(restored.similarity_codebook.getW(), source.similarity_codebook.getW())
     after = restored.cs_read_memberships(native, bracket)
     slot = (restored._cs_field_concept_ids == cid).nonzero().flatten().item()

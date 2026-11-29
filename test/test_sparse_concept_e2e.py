@@ -28,6 +28,7 @@ import Language
 from Layers import WORD
 from test_basicmodel import _populate_test_config
 from nomination_fixtures import recurrent_interpretation
+from order_fixtures import set_order_zero_weight
 
 _DATA = os.path.join(os.path.dirname(_BIN), "data")
 _DEFAULTS = os.path.join(_DATA, "model.xml")
@@ -79,11 +80,10 @@ def test_interpreted_object_keeps_the_native_features_in_one_row():
     assert cs.concept_weights(a_row) == []          # no edges at order 0
     assert set(cs.concept_parts(A)) == {1, 2}       # the reference store
     assert cs.concept_wholes(A) == [int(WORD)]
-    record = Spaces._concept_alloc_of(cs).order_zero_members
     # §3.10 collects basic percepts: the part run and its whole belong to
     # that percept, rather than separate columns on the concept.
     percept = cs.basic_percepts.words[A]
-    assert {(p, n) for row, p, n in record if row == a_row} == {(percept, False)}
+    assert {(p, n) for row, p, n, _ in cs.order_zero_reads() if row == a_row} == {(percept, False)}
     assert cs.basic_percepts.occurrences[percept] == ((1, 2), (int(WORD),))
     b_row = cs._csw_concept_row(0, B)
     assert A == B and b_row == a_row == cs._concept_row_of(A)
@@ -115,7 +115,7 @@ def test_population_inactive_is_noop():
         nWords=64, nOutput=64, nWhere=0, nWhen=0)
     cs = with_definitions(Spaces.ConceptualSpace([nP, _D], [64, _D], [64, _D]))
     recurrent_interpretation(cs, [1, 2], WORD, key="cat")
-    assert len(Spaces._concept_alloc_of(cs).order_zero_members) > 0
+    assert len(cs.order_zero_reads()) > 0
 
 
 def test_order_block_overflow_is_safe():
@@ -327,10 +327,10 @@ def test_two_phase_forward_cutover_stamps_terminal_activations(monkeypatch):
     # so these reads test the cutover rather than minting fresh definitions.
     from configuration_fixtures import freeze_admission
     freeze_admission(m, x, monkeypatch)
-    record = Spaces._concept_alloc_of(cs0).order_zero_members
-    assert len(record) > 0
-    for key in tuple(record):
-        record[key] = 0.
+    reads = cs0.order_zero_reads()
+    assert len(reads) > 0
+    for row, percept, _, _ in reads:
+        set_order_zero_weight(cs0, row, percept, 0.)
     W = cs0.similarity_codebook.getW()
     start0, end0 = cs0._field_order_slice(0)
     before = W.detach().clone()

@@ -6,6 +6,7 @@ import pytest
 
 from test_cs_sparse_weights import _cs, _mint_row, _mint_field
 from nomination_fixtures import recurrent_word
+from order_fixtures import order_zero_reads
 
 
 def test_different_positions_in_one_extent_supply_the_two_symbols():
@@ -192,12 +193,12 @@ def test_grounded_read_has_one_owner_and_checkpoint_keeps_native_events(tmp_path
     model.forward(x)
     carrier = model._combine_last_cs_sub
     optimizer = model.getOptimizer(lr=.001)
-    # The order-zero member is recorded with the allocator and saved in its
-    # sidecar; what learns is the concept's column of the order-zero Sigma.
+    # The order-zero member is the concept's entry in the order-zero Sigma,
+    # which is what learns; the sidecar's round trip leaves the entries as
+    # they are.
     parameter = cs.order_zero.value
     assert sum(p is parameter for g in optimizer.param_groups for p in g['params']) == 1
-    record = Spaces._concept_alloc_of(cs).order_zero_members
-    members = dict(record)
+    members = order_zero_reads(cs)
     assert members
     evidence = carrier._concept_activations.clone()
     perception = cs._percept_field.clone()
@@ -206,10 +207,8 @@ def test_grounded_read_has_one_owner_and_checkpoint_keeps_native_events(tmp_path
     for name in ('activations', 'where', 'when'):
         object.__setattr__(carrier, '_concept_' + name, None)
     cs._percept_field = None
-    record.clear()
     model._restore_structural_extras(saved)
-    assert dict(Spaces._concept_alloc_of(cs).order_zero_members) == members
-    assert Spaces._concept_alloc_of(cs).order_zero_members is record
+    assert order_zero_reads(cs) == members
     restored = model.conceptualSpaces[-1].subspace
     torch.testing.assert_close(restored._concept_activations, evidence)
     torch.testing.assert_close(restored._concept_where, where)

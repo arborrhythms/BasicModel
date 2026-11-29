@@ -2,6 +2,7 @@
 import pytest
 import torch
 from nomination_fixtures import recurrent_word
+from order_fixtures import order_zero_reads, set_order_zero_weight
 
 
 @pytest.mark.parametrize('repetitions', [1, 2])
@@ -57,6 +58,9 @@ def test_unequal_attribution_shares_preserve_the_signed_demand():
     owner = _cs()
     feature(owner, 0, 'ps', 65, .25)
     feature(owner, 0, 'ws', 3, -.75, parts=(65,))
+    # Entries begin at one; the unequal shares are written on the Sigma.
+    for (row, percept, negated) in order_zero_reads(owner):
+        set_order_zero_weight(owner, row, percept, .75 if negated else .25)
     query = torch.zeros(sum(owner._order_caps()), 1, 1, 2)
     query[0, 0, 0] = torch.tensor([.8, .6])
     columns, attributed, spans = owner.cs_percept_attribution(query)
@@ -76,10 +80,12 @@ def test_word_form_uses_positive_definitions_then_its_own_percept(gate):
     other = owner.basic_percepts.reserve((7,), ())
     owner.add_concept_feature(row, 'bp', other, .75 * gate)
     own = owner.basic_percepts.words[owner.concept_id_at_row(row)]
+    # Each entry begins at one whatever weight was declared: the form is
+    # the two percepts' mean.
     torch.testing.assert_close(book.lookup_rows(row)[:3],
-                               .25 * native.W[4] + .75 * native.W[7])
-    for key in tuple(allocator.order_zero_members):
-        allocator.order_zero_members[key] = 0.
+                               .5 * native.W[4] + .5 * native.W[7])
+    for target, percept, _, _ in owner.order_zero_reads():
+        set_order_zero_weight(owner, target, percept, 0.)
     torch.testing.assert_close(book.lookup_rows(row)[:3], owner.basic_percepts.code(own))
 
 

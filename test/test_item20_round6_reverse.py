@@ -7,6 +7,7 @@ from FieldReverse import NativeActivity, NativeDecode
 from Layers import RadixLayer
 from Understanding import ConceptualField
 from nomination_fixtures import nominated_forms
+from order_fixtures import set_order_zero_weight
 
 
 def test_vectorized_native_decode_matches_greedy_walk_without_resizing():
@@ -167,10 +168,9 @@ def test_admitted_word_identity_survives_an_empty_feature_gate(monkeypatch):
         codebook = owner.similarity_codebook
         identity = model.perceptualSpace.percept_store.identity
         with torch.no_grad():
-            record = owner._concept_allocator.order_zero_members
-            for key in tuple(record):
-                if key[0] == row:
-                    record[key] = 0.
+            for target, percept, _, _ in owner.order_zero_reads():
+                if target == row:
+                    set_order_zero_weight(owner, target, percept, 0.)
             codebook.mereology._form_valid[row] = False
             code = codebook.lookup_rows(torch.tensor(row))
         assert torch.equal(code[:identity.width], identity.form(raw).to(code))

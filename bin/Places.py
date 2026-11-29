@@ -335,7 +335,8 @@ def bring(owner, row, kind, *, promoted=None, what=None):
         return None
     owner.basic_percepts.promote(row, promoted=promoted)
     alloc = _concept_alloc_of(owner)
-    if any(percept == row for _, percept, _ in alloc.order_zero_members):
+    # A row brings one concept (:meth:`bring_concept`).
+    if row in alloc.brought:
         return row
     concept = owner.new_concept(order=0)
     alloc.symbol_types.setdefault(concept, set()).add(kind)

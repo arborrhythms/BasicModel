@@ -179,7 +179,6 @@ def _given_back(model, field):
     row read for so at a reading gives its parts back in their order at
     their places, each its centroid
     (:meth:`BasicPercepts.BasicPercepts.thing_back`)."""
-    from Spaces import _concept_alloc_of
     owner = model._concept_owner()
     basic = owner.basic_percepts
     lo, hi = model.where_registry.slices['scene']
@@ -189,8 +188,8 @@ def _given_back(model, field):
     found = field.evidence[..., 0]                                                       # [C, B, E]
     degree = (found > 0).to(found) + (found - found.detach())
     readers, things = {}, {}
-    for concept, percept, negated in _concept_alloc_of(owner).order_zero_members:
-        if not negated and (basic.is_value(percept) or percept in basic.things):
+    for concept, percept, negated, weight in owner.order_zero_reads():
+        if not negated and weight > 0 and (basic.is_value(percept) or percept in basic.things):
             cid = owner.concept_id_at_row(concept)
             if cid is not None:
                 (readers if basic.is_value(percept) else things).setdefault(percept, set()).add(int(cid))

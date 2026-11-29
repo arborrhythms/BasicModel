@@ -564,8 +564,10 @@ class InterpretLayer(GrammarLayer):
                               for row in cs._witnessed_rows())
         if discovering:
             store = alloc.layer()
-            case = next((row for (row, percept, _) in alloc.order_zero_members
-                         if len(parts) == 1 and percept in cs.basic_percepts.carrying('ps', parts[0]) and bool(store.assigned[row])), None)
+            # The case a one-part form's percept brought.
+            brought = (alloc.brought.get(percept) for percept in
+                       (cs.basic_percepts.carrying('ps', parts[0]) if len(parts) == 1 else ()))
+            case = next((row for row in brought if row is not None and bool(store.assigned[row])), None)
             obj = None if case is None else cs.concept_id_at_row(case)
             try:
                 self._preflight(inventory=False)

@@ -8,6 +8,7 @@ import Spaces
 from PerceptProperties import PrimitiveProperties
 from test_cs_sparse_weights import _cs
 from nomination_fixtures import recurrent_interpretation
+from order_fixtures import order_zero_reads
 
 
 @pytest.mark.parametrize('conceptual_pi', [False, True])
@@ -67,24 +68,26 @@ def test_witnesses_write_alternatives_without_conjoining_their_literals():
     # its row: no
     # concept is made for it, no edge, and no conjunction of the two.
     assert cs.concept_weights(row) == []
-    record = Spaces._concept_alloc_of(cs).order_zero_members
-    assert {(p, n) for r, p, n in record if r == row} == {(first, False), (second, False)}
+    assert {(p, n) for r, p, n in order_zero_reads(cs) if r == row} == {(first, False), (second, False)}
     assert not basic.conjunctions
     sigma = cs.order_zero
     # With the unit delay (item 1.4) each alternative also has an entry on
     # its row one step back, at zero until it is learned.
     delayed = [(cs.delayed_input(p), 0., False) for p in (first, second)] if cs.percept_delay else []
     assert sorted(sigma.entries(row)) == sorted([(first, 1., False), (second, 1., False), *delayed])
-    before = (store.nnz, len(record), Spaces._concept_alloc_of(cs).next_id)
+    before = (store.nnz, len(cs.order_zero_reads()), Spaces._concept_alloc_of(cs).next_id)
     weights = sigma.value.detach().clone()
     recurrent_interpretation(cs, [8], [2], key='word')
-    assert before == (store.nnz, len(record), Spaces._concept_alloc_of(cs).next_id)
+    assert before == (store.nnz, len(cs.order_zero_reads()), Spaces._concept_alloc_of(cs).next_id)
     assert torch.equal(sigma.value.detach(), weights)
     from test_structural_checkpoint import _model_with
     saved = _model_with(cs, SimpleNamespace())._collect_structural_extras()
     restored = _cs()
     _model_with(restored, SimpleNamespace())._restore_structural_extras(saved)
-    assert dict(Spaces._concept_alloc_of(restored).order_zero_members) == dict(record)
+    # The entries are the Sigma's parameters: they come back with the state dict.
+    restored.install_order_zero()
+    restored.load_state_dict(cs.state_dict())
+    assert order_zero_reads(restored) == order_zero_reads(cs)
     assert restored.concept_weights(row) == cs.concept_weights(row)
 
 
@@ -116,11 +119,10 @@ def test_word_group_becomes_a_recurrent_row_without_changing_its_read(tmp_path):
     after = cs.cs_read_memberships((torch.tensor([[fused]]), extent,
         ws.subspace.what.primitive_properties, raw, extent), extent)
     torch.testing.assert_close(after, result)
-    record = Spaces._concept_alloc_of(cs).order_zero_members
-    count = (store.nnz, len(record), Spaces._concept_alloc_of(cs).next_id)
+    count = (store.nnz, len(cs.order_zero_reads()), Spaces._concept_alloc_of(cs).next_id)
     fused_word, fused_object = recurrent_interpretation(cs, [fused], whole, key='love')
     assert (fused_word, fused_object) == (word, A)
-    assert count == (store.nnz, len(record), Spaces._concept_alloc_of(cs).next_id)
+    assert count == (store.nnz, len(cs.order_zero_reads()), Spaces._concept_alloc_of(cs).next_id)
     cs.refine_over_collected()
     assert A not in Spaces._concept_alloc_of(cs).retired
 
@@ -130,7 +132,7 @@ def test_alternatives_do_not_trigger_conjunctive_overcollection():
     for n in range(6):
         word, A = recurrent_interpretation(cs, [20 + n], [10 + n], key='word')
     store = Spaces._concept_alloc_of(cs).layer()
-    before = dict(Spaces._concept_alloc_of(cs).order_zero_members)
+    before = order_zero_reads(cs)
     cs.refine_over_collected()
     assert A not in Spaces._concept_alloc_of(cs).retired
-    assert dict(Spaces._concept_alloc_of(cs).order_zero_members) == before
+    assert order_zero_reads(cs) == before

@@ -1,6 +1,7 @@
 """Compare the batched form table with the per-row read on the §64 source."""
 import torch
 
+from order_fixtures import set_order_zero_weight
 from test_review13_subspaces import fixture, word
 
 
@@ -18,7 +19,7 @@ def reference(owner, rows):
                      or concept in store.form_regions.values()))
         if owner._row_order(row) == 0:
             edges = {}
-            for (source, percept, negated), weight in store.order_zero_members.items():
+            for source, percept, negated, weight in owner.order_zero_reads():
                 if source == row:
                     pair = edges.setdefault(percept, [0., 0.])
                     pair[int(negated)] += weight
@@ -53,8 +54,9 @@ def test_scattered_percepts_match_single_grouped_negative_and_retained_rows():
         assert torch.equal(actual, expected)
     check()
     with torch.no_grad():
-        for key in tuple(alloc.order_zero_members):
-            alloc.order_zero_members[key] *= .75
+        # Every entry's size scaled, its sign kept.
+        for row, percept, _, weight in owner.order_zero_reads():
+            set_order_zero_weight(owner, row, percept, .75 * weight)
         native.W[4, 1] += .25
     check()
     alloc.individuals.add(owner.concept_id_at_row(a))

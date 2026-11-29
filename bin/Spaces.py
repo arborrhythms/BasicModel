@@ -2529,6 +2529,15 @@ class Codebook(Tensor):
         self.W.copy_(values)
         self._property_revision = revision
 
+    def refresh_changed_property_codes(self):
+        """Refresh the property codes where the memberships changed since the
+        last sentence boundary (a property taught between sentences); an
+        unchanged table is left, so a forward's graph is not touched."""
+        if (hasattr(self, '_property_identity_width')
+                and self.primitive_properties.revision != self._property_revision):
+            with torch.no_grad():
+                self.begin_forward()
+
     def enable_derived_codes(self, owner, *, percept_width=None,
                              percept_event_width=None, content_width=None,
                              identity_width=None, property_width=None):
@@ -15133,15 +15142,17 @@ class ConceptualSpace(Space):
             raise ValueError('a concept literal must reference an admitted basic percept')
         if getattr(self, '_frozen_concepts', None) and row in self._frozen_rows():
             return False
-        # The allocator records which percepts a concept was started from;
-        # the concept reads each one's row in the order-zero Sigma.
+        # The concept reads the percept's row in the order-zero Sigma; a
+        # concept has one entry on a row, so a literal on a row it reads
+        # begins only an entry still at zero. A literal at weight zero is a
+        # candidate: an entry at zero, whose sign the gradient gives it.
         negated = bool(negated or weight < 0)
-        added = _concept_alloc_of(self).order_zero_members.add(
-            row, int(feature), negated, abs(float(weight)))
+        sign = (-1. if negated else 1.) * (1. if weight else 0.)
+        sigma = self.install_order_zero()
+        entry = sigma.find(row, int(feature))
+        added = entry is None or (sign != 0 and float(sigma.w()[entry]) == 0)
         if added:
-            # A member recorded at weight zero is a candidate: an entry at
-            # zero, whose sign the gradient gives it.
-            self._start_order_zero_entry(row, int(feature), (-1. if negated else 1.) * (1. if weight else 0.))
+            self._start_order_zero_entry(row, int(feature), sign)
         return added
 
     @torch.no_grad()
@@ -15284,9 +15295,24 @@ class ConceptualSpace(Space):
             self.add_concept_edge(kind_row, row, 1.)
         return kind_row
 
+    def order_zero_reads(self):
+        """What the order-zero concepts read: each entry of the order-zero
+        Sigma on a basic percept's row, ``(row, percept, negated, weight)``
+        (a row one step back, :meth:`delayed_percepts`, is not one)."""
+        sigma = getattr(self, 'order_zero', None)
+        if sigma is None:
+            return ()
+        width = int(self.basic_percepts.capacity)
+        return tuple((row, percept, negated, weight) for row, percept, weight, negated in sigma.pairs()
+                     if percept < width)
+
     def concept_percepts(self, row):
-        """The basic percepts an order-zero concept was started from."""
-        return _concept_alloc_of(self).order_zero_members.members(row)
+        """The basic percepts an order-zero concept reads for."""
+        sigma = getattr(self, 'order_zero', None)
+        if sigma is None:
+            return []
+        width = int(self.basic_percepts.capacity)
+        return sorted({p for p, _, negated in sigma.entries(int(row)) if not negated and p < width})
 
     def _refresh_basic_selectors(self):
         """A literal over a boundary (``ps``, ``ws``) reaches each row found
@@ -15427,8 +15453,8 @@ class ConceptualSpace(Space):
     def _bind_attended_concepts(self, required, rows_t, *, opening=True):
         """Gather every definition reachable from active native percept poles.
 
-        ``required[k]`` is the reading of the order-zero member whose concept
-        is ``rows_t[k]`` (:class:`ConceptMembers`). A kind is reached through
+        ``required[k]`` is the reading of the order-zero Sigma's entry whose
+        concept is ``rows_t[k]`` (:meth:`order_zero_reads`). A kind is reached through
         the concepts its symbols hold. Their physical blocks determine the
         field width and seat ordering on each page.
 
@@ -15603,7 +15629,7 @@ class ConceptualSpace(Space):
         In each reading the Not makes each basic percept's row one signed
         value, for less against, and the Sigma of order zero reads those.
         """
-        members = tuple(_concept_alloc_of(self).order_zero_members)
+        members = tuple((row, percept, negated) for row, percept, negated, _ in self.order_zero_reads())
         if publish:
             object.__setattr__(self, '_percept_field', perception)
             object.__setattr__(self, '_cs_field_where', perception.where)
@@ -16209,8 +16235,8 @@ class ConceptualSpace(Space):
         """
         addresses = self._field_inventory_rows(field.device) if inventory_rows is None else inventory_rows
         inferred = self.cs_reverse_presence(field, observed=observed, inventory_rows=addresses)
-        record = _concept_alloc_of(self).order_zero_members
-        members = tuple(record)
+        reads = self.order_zero_reads()
+        members = tuple((row, percept, negated) for row, percept, negated, _ in reads)
         count = len(members)
         rows = torch.tensor([row for row, _, _ in members], dtype=torch.long, device=field.device)
         columns = torch.tensor([2 * percept + int(negated) for _, percept, negated in members],
@@ -16220,9 +16246,8 @@ class ConceptualSpace(Space):
         # its demand over the recorded alternatives, rather than asserting
         # every alternative at full strength. A precise basic-level concept
         # then retains its own identity beside a broader property concept.
-        # A member's weight is its record's, less its record as a Not member.
-        weights = field.new_tensor([max(0., record.net(row, percept) * (-1. if negated else 1.))
-                                    for row, percept, negated in members]).reshape(count)
+        # A member's weight is its entry's size, read for or not.
+        weights = field.new_tensor([weight for *_, weight in reads]).reshape(count)
         totals = weights.new_zeros(int(self.nVectors)).scatter_add(0, rows, weights)
         shares = weights / totals[rows].clamp_min(torch.finfo(weights.dtype).tiny)
         native_columns = (columns - columns % 2)[:, None] + torch.arange(2, device=field.device)
@@ -16505,7 +16530,7 @@ class ConceptualSpace(Space):
         evidence = getattr(self, '_cs_order0_raw', None)
         if perception is None or not torch.is_tensor(evidence):
             return
-        members = tuple(_concept_alloc_of(self).order_zero_members)
+        members = tuple((row, percept, negated) for row, percept, negated, _ in self.order_zero_reads())
         addresses = self._field_inventory_rows()
         pending = set()
         words = self._word_definition_ids()
@@ -17078,7 +17103,10 @@ class ConceptualSpace(Space):
             basic = self.basic_percepts
             basic.selectors = {key: weight for key, weight in basic.selectors.items()
                 if not (key[0] == c_row and key[1] == tower and int(code) in key[2])}
-            _concept_alloc_of(self).order_zero_members.discard(c_row, basic.carrying(tower, int(code)))
+            sigma = getattr(self, 'order_zero', None)
+            if sigma is not None:
+                found = [sigma.find(int(c_row), p) for p in basic.carrying(tower, int(code))]
+                sigma.remove_entries(sorted(e for e in found if e is not None))
         if getattr(self, '_frozen_concepts', None):
             self._refresh_frozen_values_hook()
 
@@ -21212,11 +21240,10 @@ def pooled_over_readings(field, owner):
         wide = of_places.any(1, keepdim=True) & (high - low > 2 * sigma - 1)                # [B, 1]
         if bool(wide.any()):
             basic = owner.basic_percepts
-            percepts = {}
-            for concept, percept, negated in _concept_alloc_of(owner).order_zero_members:
-                if not negated:
-                    percepts.setdefault(int(concept), []).append(percept)
-            placed = lambda row: bool(percepts.get(row)) and all(p in basic.place_rows for p in percepts[row])
+            # A place's concept: the one a place's row brought.
+            places = {int(row) for percept, row in _concept_alloc_of(owner).brought.items()
+                      if percept in basic.place_rows}
+            placed = lambda row: row in places
             at = torch.tensor([[int(cid) > 0 and owner._concept_row_of(int(cid)) is not None
                                 and placed(owner._concept_row_of(int(cid))) for cid in column]
                                for column in ids.tolist()], dtype=torch.bool, device=evidence.device)  # [C, B]

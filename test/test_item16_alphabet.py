@@ -190,7 +190,7 @@ def test_a4_the_aperture(monkeypatch):
     pooled = pooled_over_readings(field, owner)
     A = model.numeric_percepts.dimensions
     kinds = {}
-    for concept, percept, negated in _concept_alloc_of(owner).order_zero_members:
+    for concept, percept, negated, _ in owner.order_zero_reads():
         cid = owner.concept_id_at_row(concept)
         if not negated and cid is not None:
             kind = ('value' if basic.is_value(percept) else 'place' if percept in basic.place_rows

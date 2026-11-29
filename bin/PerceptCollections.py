@@ -8,7 +8,7 @@ def definitions(owner):
     rows = {owner._concept_row_of(cid): cid for cid, kinds in alloc.symbol_types.items()
             if 'percept_collection' in kinds and cid not in alloc.retired}
     result = {row: [] for row in rows if row is not None}
-    for (row, percept, negated), weight in alloc.order_zero_members.items():
+    for row, percept, negated, weight in owner.order_zero_reads():
         if row in result and not negated and weight > 0:
             result[row].append((percept, weight))
     return {row: edges for row, edges in result.items() if edges}

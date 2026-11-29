@@ -295,7 +295,6 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
     Not entry on the row the other slot holds): at ``done`` its symbol's two
     lanes, the greatest on each over the slots, are both above nothing."""
     from ConceptEvidence import symbols
-    from Spaces import _concept_alloc_of
     from SentenceLooks import slot_readings
     from SentenceField import inventory
     words = ('This', 'is', 'Felix')
@@ -304,7 +303,8 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
         opened_bank(model, monkeypatch, ' '.join(words))
         owner = model._concept_owner()
         basic = owner.basic_percepts
-        members = [(c, p) for c, p, n in _concept_alloc_of(owner).order_zero_members
+        # What each concept reads: the order-zero Sigma's entries.
+        members = [(c, p) for c, p, n, _ in owner.order_zero_reads()
                    if not n and p not in basic.place_rows]
         (concept, own), (_, other) = members[:2]
         sigma = owner.install_order_zero()

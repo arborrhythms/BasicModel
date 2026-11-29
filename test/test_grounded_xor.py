@@ -174,8 +174,7 @@ def learn_grounded_xor(tmp_path, pool, *, separate_chooser=None, reconstruction_
     cs.mtm.promote_candidates(cs)
     assert all(cs.mtm.entries[key].symbol is not None for key in cases)
     rows = [cs._concept_row_of(cs.mtm.entries[key].symbol) for key in cases]
-    record = cs._concept_allocator.order_zero_members
-    assert all(any(r == row for r, _, _ in record) for row in rows)
+    assert all(cs.concept_percepts(row) for row in rows)
     assert not hasattr(store, 'conjunctive')
     force_order(cs, 20001, 1)
     xor = cs._csw_concept_row(1, 20001)

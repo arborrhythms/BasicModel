@@ -7,7 +7,7 @@ import torch
 def _owner():
     registry = SimpleNamespace(slices={'text': (0, 10), 'numeric': (10, 14)})
     return SimpleNamespace(basic_percepts=SimpleNamespace(place_rows={}),
-                           _concept_allocator=SimpleNamespace(order_zero_members=[]),
+                           _concept_allocator=SimpleNamespace(brought={}),
                            _concept_row_of=lambda cid: cid, _model=SimpleNamespace(where_registry=registry))
 
 

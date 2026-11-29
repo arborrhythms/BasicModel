@@ -112,7 +112,8 @@ def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(t
     spans, token = bank.span[0], bank.token[0]
     word = token == 0
     beside = token == 1
-    row = next(p for r, p, n in owner._concept_allocator.order_zero_members if r == concept and not n)
+    # The word's own row: the percept that brought its concept.
+    row = next(p for p, r in owner._concept_allocator.brought.items() if r == concept)
     parts, wholes = owner.basic_percepts.occurrences[row]
     print(dict(word_events=salient.events[0, word].tolist(),
                beside_events=salient.events[0, beside].tolist(), first_pi_host_reads=first_pi_reads,

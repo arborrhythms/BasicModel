@@ -110,7 +110,6 @@ class NumericPercepts:
         gives its parts back in their order at their places, each its
         centroid (:meth:`BasicPercepts.BasicPercepts.thing_back`); where a
         thing's and a pixel's both give a place back, the lesser."""
-        from Spaces import _concept_alloc_of
         owner = self.model._concept_owner()
         basic = owner.basic_percepts
         A = self.dimensions
@@ -118,9 +117,9 @@ class NumericPercepts:
         read = found[..., :A]                                                # [C, B, A]
         position = {int(cid): index for index, cid in enumerate(field.concept_ids.tolist())}
         readers, things = {}, {}
-        for concept, percept, negated in _concept_alloc_of(owner).order_zero_members:
+        for concept, percept, negated, weight in owner.order_zero_reads():
             cid = owner.concept_id_at_row(concept)
-            if not negated and cid is not None and int(cid) in position:
+            if not negated and weight > 0 and cid is not None and int(cid) in position:
                 if basic.is_value(percept):
                     readers.setdefault(percept, []).append(position[int(cid)])
                 elif percept in basic.things:

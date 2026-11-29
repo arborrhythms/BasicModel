@@ -132,7 +132,7 @@ def teach_concept_lessons(model):
                 cs._field_activated_references = {}
                 cs.mtm.promote_candidates(cs)
                 model.End()
-    witnessed_cases.update(r for r in alloc.order_zero_members.rows()
+    witnessed_cases.update(r for r in {row for row, *_ in cs.order_zero_reads()}
                           if cs._order0_inventory_row(r) and cs.concept_id_at_row(r) in alloc.raised)
     cases = sorted(witnessed_cases)
     if not cases:

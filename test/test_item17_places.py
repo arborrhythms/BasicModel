@@ -166,8 +166,9 @@ def places_of(model):
     owner = model._concept_owner()
     basic = owner.basic_percepts
     from Spaces import _concept_alloc_of
-    members = _concept_alloc_of(owner).order_zero_members
-    concept = {percept: row for row, percept, _ in members if percept in basic.place_rows}
+    # Each place's concept: the one its row brought.
+    brought = _concept_alloc_of(owner).brought
+    concept = {percept: row for percept, row in brought.items() if percept in basic.place_rows}
     return basic, concept
 
 

@@ -55,6 +55,11 @@ def presentation(model, texts, batch_size):
         forms = model._attention_forms[0]
         actions = reading.actions.tolist()
         accepted = reading.accepted.tolist()
+        field = getattr(model.perceptualSpace, '_forward_input', None) or {}
+        # A delimiter may be looked at; it is no word, so its look is not
+        # one of the reading's (plan §9.17.5.13, 2).
+        delimiters = field.get('unit_delimiters')
+        delimiters = delimiters.tolist() if torch.is_tensor(delimiters) else None
         correct = []
         for b, text in enumerate(texts):
             slots = [i for i, form in enumerate(forms[b]) if form]
@@ -62,7 +67,6 @@ def presentation(model, texts, batch_size):
             if [forms[b][i] for i in slots] != expected:
                 # A frozen fresh reader can see all the spans before MTM has
                 # named their words. That reading fails and can be taught.
-                field = getattr(model.perceptualSpace, '_forward_input', None) or {}
                 if 'pool_spans' in field:
                     raw = bytes(field['sentence_bytes'][b].tolist())
                     units = [raw[lo:hi].decode('utf8', 'surrogateescape')
@@ -71,7 +75,8 @@ def presentation(model, texts, batch_size):
                         correct.append(False)
                         continue
                 raise ValueError(f'input does not fit the model or lesson tokenizer: {text!r}')
-            taken = [index for index in actions[b] if index >= 0]
+            taken = [index for index in actions[b] if index >= 0
+                     and not (delimiters is not None and index < len(delimiters[b]) and delimiters[b][index])]
             correct.append(taken == slots and all(accepted[b][i] for i in slots))
         return correct
     finally:
@@ -163,6 +168,12 @@ def run(config, lesson, output):
         model.save_weights(str(pending))
     finally:
         model.End()
+    # The trained reader is released before the restored one is built: the
+    # restored reader alone is certified, and the two with an assessment's
+    # snapshot do not fit one worker.
+    import gc
+    del model, optimizer
+    gc.collect()
     restored, _ = BaseModel.from_config(str(config), data=data)
     try:
         if not restored.load_weights(str(pending), require_match=True):

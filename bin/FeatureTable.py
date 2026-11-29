@@ -1,5 +1,5 @@
-"""Device indices for deriving concept forms from their recorded basic percepts
-(the allocator's record of order-zero members)."""
+"""Device indices for deriving concept forms from the basic percepts they
+read (the order-zero Sigma's entries)."""
 import torch
 
 
@@ -31,12 +31,14 @@ class FeatureTable:
             self.inventory_revision = revision
         return self.retained, self.fallback
 
-    def refresh(self, record, basic, device):
-        revision = (id(record), record.revision, id(basic), basic.revision, device)
+    def refresh(self, owner, basic, device):
+        sigma = getattr(owner, 'order_zero', None)
+        reads = None if sigma is None else (id(sigma.value), sigma.value._version, sigma.nnz)
+        revision = (reads, id(basic), basic.revision, device)
         if revision == self.revision:
             return
         pairs = {}
-        for (row, percept, negated), weight in record.items():
+        for row, percept, negated, weight in owner.order_zero_reads():
             pair = pairs.setdefault((row, percept), [0., 0.])
             pair[int(negated)] = weight
         keys = sorted(pairs)
@@ -98,9 +100,9 @@ class FeatureTable:
             result = torch.cat((result, basic.place_code(percepts, band).to(result)), -1)
         return result
 
-    def forms(self, owner, record, rows, fallback, band=0):
+    def forms(self, owner, rows, fallback, band=0):
         basic = owner.basic_percepts
-        self.refresh(record, basic, rows.device)
+        self.refresh(owner, basic, rows.device)
         lookup = rows.new_full((owner.nVectors,), -1)
         lookup[rows] = torch.arange(len(rows), device=rows.device)
         target = lookup[self.rows]

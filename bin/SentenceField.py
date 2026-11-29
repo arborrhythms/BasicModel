@@ -334,8 +334,9 @@ def staged_bytes(model):
     return torch.tensor([list(row) + [0] * (width - len(row)) for row in rows], dtype=torch.long)
 
 
-def delimiters_read(model, field):
-    """Each delimiter read within the extent of ``field``'s readings, a
+def delimiters_read(model, field, *, extent=None):
+    """Each delimiter read within the extent of ``field``'s readings (or
+    ``extent`` ``[B, 2]``, where given), a
     percept with no concept row, as :attr:`ConceptualField.said` holds it:
     its percept row and its start ``[B, L, 2]``, ``-1`` at a byte that is
     none. A delimiter is a byte the cut turned on (``delimiter_values``),
@@ -351,10 +352,68 @@ def delimiters_read(model, field):
     rows = byte_rows(model.perceptualSpace.percept_store).to(raw.device)[raw]
     places = torch.arange(raw.shape[1], device=raw.device)[None]
     held = field.where[..., 1] > field.where[..., 0]
-    start = torch.where(held, field.where[..., 0], raw.shape[1]).amin(1, keepdim=True)
-    end = torch.where(held, field.where[..., 1], 0).amax(1, keepdim=True)
+    if extent is None:
+        start = torch.where(held, field.where[..., 0], raw.shape[1]).amin(1, keepdim=True)
+        end = torch.where(held, field.where[..., 1], 0).amax(1, keepdim=True)
+    else:
+        start, end = extent.to(raw.device).split(1, -1)
     read = whole.delimiter_values(raw.device)[raw] & (rows >= 0) & (places >= start) & (places < end)
     return torch.stack((torch.where(read, rows, -1), torch.where(read, places.expand_as(raw), -1)), -1)
+
+
+def looked_extent(model):
+    """``[B, 2]``: the extent of the units the sentence's looks took, a
+    look that read only a delimiter among them; ``None`` where the model
+    holds no looks."""
+    reading = getattr(model, '_attention_words', None)
+    spans = getattr(model, '_attention_spans', None)
+    if reading is None or not torch.is_tensor(spans) or reading.actions.shape[0] != spans.shape[0]:
+        return None
+    actions = reading.actions.to(spans.device)
+    taken = actions >= 0
+    at = spans.gather(1, actions.clamp(0, spans.shape[1] - 1)[..., None].expand(-1, -1, 2))
+    taken = taken & (at[..., 1] > at[..., 0])
+    start = torch.where(taken, at[..., 0], torch.iinfo(torch.long).max).amin(1)
+    end = torch.where(taken, at[..., 1], 0).amax(1)
+    return torch.stack((start, end), -1)
+
+
+def read_runs(model, field):
+    """The delimiter runs read within the extent the looks took (or, with
+    none, of ``field``'s readings), by row, as the generate walk is given
+    them (:meth:`Models.generate`): the run before the first word read
+    there, then the run after each (percept rows, in order); ``None`` for a
+    row where none was read."""
+    if field is None:
+        return None
+    extent = looked_extent(model)
+    if extent is not None and extent.shape[0] != field.where.shape[0]:
+        extent = None
+    said = delimiters_read(model, field, extent=extent)
+    if said is None:
+        return None
+    rows, places = said[..., 0].tolist(), said[..., 1].tolist()
+    where = field.where.reshape(field.where.shape[0], -1, 2)
+    held = where[..., 1] > where[..., 0]
+    if extent is not None:
+        extent = extent.to(where.device)
+        held = held & (where[..., 0] >= extent[:, :1]) & (where[..., 1] <= extent[:, 1:])
+    held = held.tolist()
+    starts = where[..., 0].tolist()
+    runs = []
+    for b in range(len(rows)):
+        at = {p for p in places[b] if p >= 0}
+        if not at:
+            runs.append(None)
+            continue
+        # The words read: the readings whose start is no delimiter.
+        words = sorted({s for s, h in zip(starts[b], held[b]) if h and s not in at})
+        row = [[] for _ in range(len(words) + 1)]
+        for percept, place in zip(rows[b], places[b]):
+            if place >= 0:
+                row[sum(1 for s in words if s < place)].append(percept)
+        runs.append(row)
+    return runs if any(row is not None for row in runs) else None
 
 
 def selected_field(first, second, wins):

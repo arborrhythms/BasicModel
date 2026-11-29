@@ -202,11 +202,9 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
         return torch.autograd.grad(sum(terms), parameters, retain_graph=True, allow_unused=True)
     derivatives = gradient('reconstruction_order_zero.', inverse)
     assert any(g is not None and torch.isfinite(g).all() and bool(g.abs().any()) for g in derivatives)
-    # The selected definition is the allocator's record of the concept's
-    # order-zero members, a plain record: the decode reads its weights and
-    # passes nothing back to it.
-    record = cs._concept_allocator.order_zero_members
-    assert record and all(type(weight) is float for weight in record.values())
+    # The selected definition is the order-zero Sigma's entries, which the
+    # decode reads.
+    assert cs.order_zero_reads()
     assert all(g is None for g in gradient('reconstruction_reverse.', (*inverse, *policy.parameters())))
     # A nonexact proposal supplies the residual lane, using the same inverse's
     # native recomposition parameters rather than a search-gradient surrogate.

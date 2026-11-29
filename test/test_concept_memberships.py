@@ -6,6 +6,7 @@ import pytest
 import torch
 
 import Spaces
+from order_fixtures import order_zero_reads
 from PerceptProperties import PrimitiveProperties
 from test_cs_sparse_weights import _cs, _mint_row, _mint_field
 
@@ -159,28 +160,20 @@ def test_fractional_feature_weights_use_per_pole_min_and_max_extent_union():
     torch.testing.assert_close(read[0, 0, 0], lanes.to(read), atol=1e-5, rtol=1e-5)
 
 
-def test_the_member_record_has_no_penalty_and_an_old_feature_table_is_read_once():
+def test_the_order_zero_entries_have_no_penalty():
     cs = _cs()
     for feature, weight in enumerate((.8, -.6, .4)):
         basic_feature(cs, 0, 'ws', feature, weight, parts=(65,))
-    alloc = Spaces._concept_alloc_of(cs)
-    store = alloc.layer()
-    record = alloc.order_zero_members
-    # The record is no parameter: it has no penalty and no gradient.
+    store = Spaces._concept_alloc_of(cs).layer()
+    # What a concept reads is the order-zero Sigma's entries: no penalty on
+    # them, and no feature table beside them.
     assert cs.definition_sparsity_loss(1.) is None
     assert store.definition_matrices() == (store,)
     assert not any('features' in key for key in cs.state_dict())
     percepts = [cs.basic_percepts.index[((65,), (feature,))] for feature in range(3)]
-    assert dict(record) == {(0, percepts[0], False): .8, (0, percepts[1], True): .6,
-                            (0, percepts[2], False): .4}
-    # A checkpoint's old feature table is read once into the record; an
-    # edge at zero (a learning candidate) is recorded at zero.
-    old = dict(version=6, buffers={}, matrices={'features': dict(
-        rows=[0, 0, 0, 0], cols=[2 * percepts[0], 2 * percepts[1] + 1, 2 * percepts[2], 2 * percepts[2] + 1],
-        nInput=2 * cs.basic_percepts.capacity, values=torch.tensor([.8, .6, .4, 0.]))})
-    read = store.saved_feature_record(old)
-    assert {key: value for key, value in read.items() if value > 0} == pytest.approx(dict(record))
-    assert read[0, percepts[2], True] == 0.
+    # Each member's entry begins at one, its sign the declared weight's.
+    assert order_zero_reads(cs) == {(0, percepts[0], False): 1., (0, percepts[1], True): 1.,
+                                    (0, percepts[2], False): 1.}
     assert 'matrices' not in store.parts_extras()
 
 
@@ -191,11 +184,10 @@ def test_pruning_a_feature_preserves_the_other_tower_at_the_same_address():
     basic_feature(cs, row, 'ws', 7, -.5, parts=(65,))
     cs._prepare_part_learning()
     cs._drop_concept_edge(100, 7, side='part')
-    record = Spaces._concept_alloc_of(cs).order_zero_members
     bp = cs.basic_percepts.index[((65,), (7,))]
-    assert set(record) == {(row, bp, True)}
+    assert set(order_zero_reads(cs)) == {(row, bp, True)}
     cs._drop_concept_edge(100, 7, side='whole')
-    assert not record
+    assert not order_zero_reads(cs)
 
 
 def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
@@ -208,13 +200,11 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     basic_feature(cs, live, 'ws', 1, .5, parts=(65,))
     cs.freeze_concept(100)
     model.getOptimizer(lr=.001)
-    record = Spaces._concept_alloc_of(cs).order_zero_members
-    assert {row for row, _, _ in record} == {frozen, live}
-    # The record is no parameter; the entries it started are the order-zero
-    # Sigma's, and a frozen concept's entries receive no gradient.
-    assert not any(isinstance(value, torch.Tensor) for value in record.values())
+    assert {row for row, _, _ in order_zero_reads(cs)} == {frozen, live}
+    # The members are the order-zero Sigma's entries, and a frozen
+    # concept's entries receive no gradient.
     cs._prepare_part_learning()
-    assert {row for row, _, _ in record} == {frozen, live}
+    assert {row for row, _, _ in order_zero_reads(cs)} == {frozen, live}
     sigma = cs.order_zero
     sigma.weight.sum().backward()
     rows = sigma.entry_row[:sigma.nnz]

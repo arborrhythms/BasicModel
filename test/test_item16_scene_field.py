@@ -100,12 +100,11 @@ def value_and_place_concepts(model):
     """The concept ids of order zero that read a value's row, and those
     that read a place's row of the box."""
     import ImagePercepts
-    from Spaces import _concept_alloc_of
     owner = model._concept_owner()
     basic = owner.basic_percepts
     image = set(ImagePercepts.image_rows(model))
     values, places = set(), set()
-    for concept, percept, negated in _concept_alloc_of(owner).order_zero_members:
+    for concept, percept, negated, _ in owner.order_zero_reads():
         cid = owner.concept_id_at_row(concept)
         if negated or cid is None or percept not in image:
             continue

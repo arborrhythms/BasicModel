@@ -3983,7 +3983,7 @@ class BaseModel(Mereology, nn.Module):
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "named_identities", "formal_arguments", "operator_concepts",
-            "declared_classes", "order_zero_members", "brought", "reserved_word_symbols",
+            "declared_classes", "brought", "reserved_word_symbols",
         )
         cs_fields = (
             "_autobound_percept_ids", "_recognized_words",
@@ -4153,7 +4153,7 @@ class BaseModel(Mereology, nn.Module):
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "named_identities", "formal_arguments", "operator_concepts",
-            "declared_classes", "order_zero_members", "brought", "reserved_word_symbols",
+            "declared_classes", "brought", "reserved_word_symbols",
         )
         for name in fields:
             if name not in saved:
@@ -4286,26 +4286,12 @@ class BaseModel(Mereology, nn.Module):
 
             layer.load_parts_extras(blob.get("parts"),
                                     old_size=saved_n_output if square_expansion else None)
-            if "order_zero_members" not in saved:
-                # A checkpoint from before the record: its feature table
-                # recorded the same members, read once.
-                alloc.order_zero_members.clear()
-                alloc.order_zero_members.update(
-                    layer.saved_feature_record(blob.get("parts")))
         # Every concept row has its symbol: the principals are the rows, and
         # the record holds the entries of coverage.
         table = alloc.symbol_table()
         table.restore(_checkpoint_host_copy(saved.get("symbol_table") or dict(version=2, coverage=())),
                       {row: key[1] for key, row in alloc.layer(0)._tensor_rows.items()
                        if isinstance(key, tuple) and key[0] == 'concept' and 0 <= row < table.capacity})
-        if "brought" not in saved:
-            # A checkpoint from before the record of nominations: a row's
-            # own concept was allocated with it, before any concept made
-            # later took the row as a member, so it is the lowest recorded.
-            alloc.brought.clear()
-            for row, percept, negated in sorted(alloc.order_zero_members):
-                if not negated:
-                    alloc.brought.setdefault(percept, row)
 
         register = getattr(cs, "_sparse_families", None)
         if callable(register) and layer_blobs:
@@ -10176,9 +10162,15 @@ class BasicModel(BaseModel):
             if torch.is_tensor(idea):
                 occupied = self._answer_occupancy(derivation, idea)
                 structure = understanding.sentence_records[-1] if understanding.sentence_records else None
+                # What was read between the answer's words is said between
+                # them (plan §9.17.5.13); with nothing read, none is.
+                from SentenceField import read_runs
+                delimiters = (None if structure is None else
+                              read_runs(self, self._kept_field_at_done(structure.sentence)))
                 generated = self.generate(idea, structure=structure, occupied=occupied,
                     infix_rows=tuple(bool(items) for items in derivation.answer_meanings),
-                    walk_options=_walk_options, prepared=derivation.generation, references=references)
+                    walk_options=_walk_options, prepared=derivation.generation, references=references,
+                    delimiters=delimiters)
                 walked = generated.words
                 output_truncated = generated.truncated
         if walked is None:

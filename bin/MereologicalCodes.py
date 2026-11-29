@@ -337,13 +337,15 @@ class MereologicalCodes(nn.Module):
             W = getattr(cb, 'W', None)
             native.append(None if W is None else (id(W), W._version))
         identity = getattr(getattr(getattr(model, 'perceptualSpace', None), 'percept_store', None), 'identity', None)
-        members = _concept_alloc_of(self.owner).order_zero_members
+        # What the concepts read: the order-zero Sigma's entries, learned in place.
+        sigma = getattr(self.owner, 'order_zero', None)
+        reads = None if sigma is None else (id(sigma.value), sigma.value._version, sigma.nnz)
         basic = self.owner.basic_percepts
         # A row's where and when entries are learned in place.
         entries = tuple((id(e), e._version) for e in (basic.where_entries, basic.when_entries,
                                                        basic.entries.field_entries) if e is not None) \
             if hasattr(basic, 'entries') else ()
-        return (id(members), members.revision,
+        return (reads,
                 tuple(native), basic.revision, None if identity is None else identity.revision, entries)
 
     def _invalidate_forms(self):
@@ -423,10 +425,8 @@ class MereologicalCodes(nn.Module):
     @torch.no_grad()
     def _definitions(self, rows):
         """Net evidence over basic percepts, the only order-zero literal kind."""
-        from Spaces import _concept_alloc_of
-        members = _concept_alloc_of(self.owner).order_zero_members
         definitions = {int(row): {} for row in rows}
-        for (row, percept, negated), weight in members.items():
+        for row, percept, negated, weight in self.owner.order_zero_reads():
             if row in definitions:
                 poles = definitions[row].setdefault(percept, [0., 0.])
                 poles[int(negated)] += weight
@@ -496,7 +496,7 @@ class MereologicalCodes(nn.Module):
         kept = retained[unique]
         needed = unique[basic & ~kept & ~self._form_valid[unique]]
         if len(needed):
-            self._forms[needed] = self._feature_table.forms(owner, alloc.order_zero_members,
+            self._forms[needed] = self._feature_table.forms(owner,
                                                            needed, fallback[needed],
                                                            band=self.percept_event_width - self.percept_width)
             self.form_rows_derived += len(needed)

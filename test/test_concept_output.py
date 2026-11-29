@@ -1,6 +1,6 @@
 """Native concept identity, learned output, and its independent ordered inverse."""
 from basic_fixtures import feature as basic_feature
-from order_fixtures import force_order
+from order_fixtures import force_order, order_zero_reads, set_order_zero_weight
 from pathlib import Path
 from types import SimpleNamespace
 from dataclasses import replace
@@ -106,8 +106,9 @@ def test_native_cli_curriculum_learns_output_and_keeps_located_inverse(trial, mo
     unpromoted, _, without_intersection = fit('data/XOR_exact.xml', promotion=False)
     # Without promotion no conjunction row is reserved: the Sigma's entries
     # admitted across the places read XOR through the chart alone, far
-    # below the best affine reading (0.25) and not exactly; the conjunction
-    # (the Pi's OR, the Sigma's AND over it) is what makes it exact.
+    # below the best affine reading (0.25). They read it exactly (1e-14)
+    # with sigmaDecay at zero; at 1/16 each read entry gives back a
+    # sixteenth of the fit's last step, and the fit ends on that step.
     assert unpromoted._concept_owner().basic_percepts.full
     assert not unpromoted._concept_owner().basic_percepts.conjunctions
     assert without_intersection < 2 ** -6
@@ -137,10 +138,9 @@ def test_contained_ordered_group_reconstructs_at_its_extent():
     understanding = model.understand(_bytes(texts))
     # Isolate PartSpace attribution. Its group spans the word extent even
     # when WholeSpace divides it into single-position property runs.
-    record = cs._concept_allocator.order_zero_members
-    for key in tuple(record):
-        if cs.basic_percepts.occurrences[key[1]][1]:
-            record[key] = 0.
+    for row, percept, _ in order_zero_reads(cs):
+        if cs.basic_percepts.occurrences[percept][1]:
+            set_order_zero_weight(cs, row, percept, 0.)
     reverse, _ = model.reverseReconstruct(understanding)
     assert model._decode_reconstructed_inputs(reverse, []) == texts
     model.End()

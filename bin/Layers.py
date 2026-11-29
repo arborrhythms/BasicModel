@@ -5928,6 +5928,17 @@ class SparseLDULayer(Layer):
         return {row: [next(edges) for _ in group]
                 for row, group in groups.items()}
 
+    @torch.no_grad()
+    def pairs(self):
+        """Every entry, ``(output, input, weight, negated)`` in stored order:
+        W's size and its side of zero at each, with one weight transfer."""
+        n = self._n
+        if not n:
+            return ()
+        weights = self.w(occupied_only=True)[:n].tolist()
+        return tuple((row, input, abs(weight), weight < 0)
+                     for (row, input), weight in zip(self._entry_pairs[:n], weights, strict=True))
+
     def inputs_read(self, row):
         """Input identities in stored entry order, independent of weights."""
         return [self._entry_pairs[e][1] for e in self._rows.of(row)]
@@ -7275,21 +7286,6 @@ class ConceptualAttentionLayer(SparseLayer):
         return dict(version=7, buffers={name: value.detach().cpu().clone()
                                         for name, value in self.named_buffers(recurse=False)})
 
-    @staticmethod
-    def saved_feature_record(saved):
-        """The order-zero members recorded by a checkpoint's feature table
-        (versions 1 to 6), as :class:`ConceptMembers` entries: each written
-        edge, ``(row, percept, negated) -> weight``. An
-        edge at weight zero is recorded at zero and started nothing."""
-        blob = ((saved or {}).get('matrices') or {}).get('features') or {}
-        rows, cols, values = blob.get('rows', ()), blob.get('cols', ()), blob.get('values')
-        if values is None or not len(rows):
-            return {}
-        if len(rows) != len(cols) or values.numel() != len(rows):
-            raise ValueError('malformed conceptual parts checkpoint')
-        return {(int(row), int(col) // 2, bool(int(col) % 2)): max(0., float(value))
-                for row, col, value in zip(rows, cols, values.reshape(-1).tolist())}
-
     def load_parts_extras(self, saved, *, old_size=None):
         if saved is None:
             return
@@ -7300,8 +7296,6 @@ class ConceptualAttentionLayer(SparseLayer):
         if saved.get('matrices', {}).get('conjunctive', {}).get('rows'):
             raise ValueError('conjunctive concept definitions over order zero are gone; '
                              'a conjunction of percepts is a basic percept nominated by MTM')
-        # A feature table of versions 1 to 6 is read once into the
-        # allocator's record of order-zero members (saved_feature_record).
         for name, value in saved['buffers'].items():
             if name not in self._buffers:
                 continue  # Pre-familiar checkpoints may carry retired pool state.
@@ -7692,76 +7686,6 @@ def thing_priorities(view, seat_priority):
     return value * view._thing_complete[:, None].to(value)
 
 
-class ConceptMembers(dict):
-    """The record of the basic percepts each order-zero concept was started
-    from: ``(row, percept, negated) -> weight``, a plain record and not a
-    parameter. A member of positive weight is written as its concept's entry
-    of the order-zero Sigma when it is recorded; one of weight zero is
-    recorded and starts nothing. ``negated`` marks a Not member.
-    ``revision`` changes with every write, for the readers that cache an
-    index of it."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.revision = 0
-
-    def _changed(self):
-        self.revision += 1
-
-    def add(self, row, percept, negated=False, weight=1.0):
-        """Record a member; true when it was not recorded before."""
-        key = (int(row), int(percept), bool(negated))
-        if key in self:
-            return False
-        if not float(weight) >= 0:
-            raise ValueError('an order-zero member is recorded at a weight of zero or more')
-        super().__setitem__(key, float(weight))
-        self._changed()
-        return True
-
-    def discard(self, row, percepts):
-        """Forget ``row``'s members among ``percepts``, either sign."""
-        percepts = {int(p) for p in percepts}
-        drop = [key for key in self if key[0] == int(row) and key[1] in percepts]
-        for key in drop:
-            super().__delitem__(key)
-        if drop:
-            self._changed()
-        return len(drop)
-
-    def __setitem__(self, key, weight):
-        super().__setitem__(key, float(weight))
-        self._changed()
-
-    def __delitem__(self, key):
-        super().__delitem__(key)
-        self._changed()
-
-    def clear(self):
-        super().clear()
-        self._changed()
-
-    def update(self, *args, **kwargs):
-        super().update(*args, **kwargs)
-        self._changed()
-
-    def members(self, row, *, negated=False):
-        """The percepts of ``row`` with the given sign, in order."""
-        return sorted({p for (r, p, n) in self if r == int(row) and n == bool(negated)})
-
-    def rows_of(self, percept, *, negated=False):
-        """The rows started from ``percept`` with the given sign, in order."""
-        return sorted({r for (r, p, n) in self if p == int(percept) and n == bool(negated)})
-
-    def rows(self):
-        return sorted({r for (r, _, _) in self})
-
-    def net(self, row, percept):
-        """The member's weight for less its weight as a Not member."""
-        return (self.get((int(row), int(percept), False), 0.)
-                - self.get((int(row), int(percept), True), 0.))
-
-
 class ConceptAllocator:
     """Thin shared owner of GLOBAL concept structure for one ConceptualSpace
     (2026-07-02 two-phase/consolidation plan P1; v3 single-layer collapse,
@@ -7792,7 +7716,6 @@ class ConceptAllocator:
         self.operator_concepts = {}
         self.formal_arguments = {}       # declared argument -> ordinary higher-order concept
         self.declared_classes = {}       # "words", "objects" -> declared class concept
-        self.order_zero_members = ConceptMembers()  # the percepts each order-zero concept started from
         self.brought = {}                # basic percept -> the order-zero concept its nomination brought
         self.order_from_row = None       # construction-owned physical block read
         self.testimony_seen = {}         # object id -> first two distinct occurrences
@@ -8056,14 +7979,8 @@ class ConceptAllocator:
         order, structural = self._part_order(cid, _seen)
         if structural or order >= 0:
             return order
-        layer = self.layer()
-        members = self.order_zero_members
-        # Rebuild only when the record changes, never per word.
-        revision = (id(members), members.revision)
-        if getattr(self, '_percept_revision', None) != revision:
-            self._percept_rows = set(members.rows())
-            self._percept_revision = revision
-        if layer.row_of(('concept', cid)) in self._percept_rows:
+        # A concept a percept brought is of order zero.
+        if self.layer().row_of(('concept', cid)) in self.brought.values():
             return 0
         return 0 if cid in self.identity else -1
 

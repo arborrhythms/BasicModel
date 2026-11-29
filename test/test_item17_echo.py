@@ -218,7 +218,10 @@ def test_one_look_says_only_the_word_it_read(tmp_path, monkeypatch, eager_readin
         (look,) = observed.row['looks']
         assert 0 <= look < len(words)
         assert answer == words[look]
-        assert observed.row['answer meanings'] == [1]
+        # A delimiter is said again but is not interpreted: a look that read
+        # only one leaves no meaning (plan §9.17.5.13, 2).
+        delimiter = model.wholeSpace.delimiter_values('cpu')
+        assert observed.row['answer meanings'] == [0 if all(delimiter[c] for c in words[look].encode()) else 1]
     finally:
         model.End()
 
