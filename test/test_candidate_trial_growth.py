@@ -400,6 +400,20 @@ def test_retained_pair_history_outgrows_one_look_and_isolates_forks():
     assert trial.promoted_pairs().tolist() == expected
 
 
+def test_eager_padding_removal_preserves_dense_nomination_and_eviction_order(monkeypatch):
+    from Memory import MTM1
+    pool = MTM1(2, strength=.2)
+    dense = pool.fork()
+    for real in ([[1, 2], [2, 3]], [[3, 4], [1, 2], [4, 5]], []):
+        offers = torch.tensor([[-1, -1], *real, [-1, -1], [-1, -1]])
+        pool.offer_read_pairs(offers)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(torch.compiler, 'is_compiling', lambda: True)
+            dense.offer_read_pairs(offers)
+        for column in pool.trial_columns:
+            assert torch.equal(getattr(pool, column), getattr(dense, column)), column
+
+
 def test_private_mtm_columns_remain_views_when_moved_and_reset():
     from copy import deepcopy
     from Memory import MTMPairRows

@@ -3787,6 +3787,10 @@ class MTM1(LTM1):
         seats in insertion order. A pool that started full reuses its weakest
         seat, including a later nomination of the occupant it just evicted.
         """
+        if not torch.compiler.is_compiling() and len(offers) > self.capacity:
+            # The field pads rejected nominations with -1. In eager mode keep
+            # just the real offers before comparing each against every seat.
+            offers = offers[offers[:, 0] >= 0]
         if not len(offers):
             return
         refs = self.refs[1:]

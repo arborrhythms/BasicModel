@@ -11,6 +11,9 @@
     <sentenceProtocol>false</sentenceProtocol>
     <serialWordCapacity>128</serialWordCapacity><serialWordBuckets>16,32,64,128</serialWordBuckets>
     <serialResidualPartCapacity>64</serialResidualPartCapacity>
+    <!-- Long lessons may present many previously learned things in one look.
+         Allow up to the course's conceptual vector count. -->
+    <candidateThings>4096</candidateThings>
     <sigmaPi>butterfly</sigmaPi>
     <answerSynthesis>true</answerSynthesis><attentionBudget>32</attentionBudget>
     <data><dataType>embedding</dataType><dataset>text</dataset></data>

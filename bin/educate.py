@@ -290,10 +290,12 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
     stages = completed_stages(prior) if prior and (prior/'stages.json').is_file() else []
     resumed_count = len(stages)
     baseline = (prior or output)/'M0.ckpt'
-    if prior and (prior/'milestones.json').is_file():
-        saved = json.loads((prior/'milestones.json').read_text())['M0']['checkpoint']
+    early_source = Path(resume).resolve().parent if resume else None
+    predecessor = prior or (early_source.parent if early_source else None)
+    if predecessor and (predecessor/'milestones.json').is_file():
+        saved = json.loads((predecessor/'milestones.json').read_text())['M0']['checkpoint']
         if saved:
-            baseline = prior/saved
+            baseline = predecessor/saved
     elif resume:
         baseline = Path(resume).resolve().parent.parent/'M0.ckpt'
     def baseline_record():
@@ -320,6 +322,8 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
                     prior_attempts = history.get('resumed_attempts')
             if not resume.is_file():
                 raise ValueError('the interrupted run has no saved early checkpoint')
+        elif early_source and Path(resume).name == 'working.ckpt' and (early_source/'report.json').is_file():
+            prior_attempts = json.loads((early_source/'report.json').read_text()).get('attempts')
         report = train_early(config, output/'early', 1., epochs, prepare=prepare,
                              resume=resume, baseline=baseline, vocabulary=True, reinforce=reinforce,
                              guide_recall=practice_recall, prior_attempts=prior_attempts)
