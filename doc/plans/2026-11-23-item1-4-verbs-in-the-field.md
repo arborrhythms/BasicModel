@@ -3397,6 +3397,17 @@ gradient at the bound.
    line, the place lesson, the lesson of words first and the echo of one word, and what a
    concept reads when its own percept is fully lit (0.76 today).
 
+### 9.17.5.17 Verbs as operations move to item 1.3 (Alec, 2026-11-29)
+
+Alec: "The 'verbs as operations' part of this item should move to 1.3, as its work may change the
+way that verbs work. Can you split that section and merge with 1.3 in the queue as something to
+consider before implementation?"
+
+Step 4 of §9.17.5.15's order (verbs as operations, after its toy, with the measures of §8 and what
+follows for the other parts of speech; §9.6, 3) is no longer part of item 1.4. It is the first
+thing item 1.3 considers before the shared `extend()` is built (`todo.md`, item 1.3). Nothing of
+it was built here.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
