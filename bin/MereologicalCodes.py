@@ -340,7 +340,8 @@ class MereologicalCodes(nn.Module):
         members = _concept_alloc_of(self.owner).order_zero_members
         basic = self.owner.basic_percepts
         # A row's where and when entries are learned in place.
-        entries = tuple((id(e), e._version) for e in (basic.where_entries, basic.when_entries)) \
+        entries = tuple((id(e), e._version) for e in (basic.where_entries, basic.when_entries,
+                                                       basic.entries.field_entries) if e is not None) \
             if hasattr(basic, 'entries') else ()
         return (id(members), members.revision,
                 tuple(native), basic.revision, None if identity is None else identity.revision, entries)

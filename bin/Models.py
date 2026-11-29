@@ -2571,11 +2571,12 @@ class BaseModel(Mereology, nn.Module):
             output.update(id(p) for p in synthesis() if id(p) in available)
         # basicFullMatrices: the order-zero Sigma's full entries begin at zero
         # and are moved by the answer's gradient.
-        # So are the first Pi's entries on the what columns.
+        # So are the first Pi's entries on the what columns and the where
+        # rows' weights over the where field.
         for cs in getattr(self, 'conceptualSpaces', ()):
             full = getattr(getattr(cs, 'order_zero', None), 'full', None)
             entries = getattr(getattr(cs, 'basic_percepts', None), 'entries', None)
-            for held in (full, getattr(entries, 'what_entries', None)):
+            for held in (full, getattr(entries, 'what_entries', None), getattr(entries, 'field_entries', None)):
                 if held is not None and id(held) in available:
                     output.add(id(held))
         # Text readout can register the percept vocabulary as a convenience

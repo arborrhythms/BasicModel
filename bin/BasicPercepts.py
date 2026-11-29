@@ -169,6 +169,11 @@ def held_entries(entries):
     return torch.where(entries >= 0, entries, 0.)
 
 
+def held_within(entries):
+    """Entries read within 0 to 1, the derivative passing at both bounds."""
+    return torch.where(entries >= 0, torch.where(entries <= 1, entries, 1.), 0.)
+
+
 def lesser(a, b):
     """The lesser of ``a`` and ``b``; at a tie the derivative reaches both."""
     return torch.where(a < b, a, b) + torch.where(a == b, a - a.detach(), 0.)
@@ -454,16 +459,21 @@ class PlaceEntries(nn.Module):
     ``what_width`` (``basicFullMatrices``), ``what_entries`` ``[capacity,
     what_width]``: each row's weights on every what column, the row's code
     and nothing beside it, begun at the code it was reserved with and moved
-    by the gradient. Each entry's beginning is kept (``*_begun``), the
-    origin of the L1 term (``basicFullL1``)."""
-    NAMES = ('where_entries', 'when_entries', 'what_entries')
+    by the gradient. With ``places`` (``basicFullMatrices``),
+    ``field_entries`` ``[places, places]``: each where row's weights over
+    the where field, a row a where seat and a column a place's seat
+    (:meth:`BasicPercepts.read_where`). Each entry's beginning is kept
+    (``*_begun``), the origin of the L1 term (``basicFullL1``)."""
+    NAMES = ('where_entries', 'when_entries', 'what_entries', 'field_entries')
 
-    def __init__(self, capacity, what_width=0):
+    def __init__(self, capacity, what_width=0, places=0):
         super().__init__()
         self.where_entries = nn.Parameter(torch.zeros(int(capacity), 2 * WHERE_WIRES))
         self.when_entries = nn.Parameter(torch.zeros(int(capacity), 2 * WHEN_WIRES))
         self.what_entries = (nn.Parameter(torch.zeros(int(capacity), int(what_width)))
                              if what_width else None)
+        self.field_entries = (nn.Parameter(torch.zeros(int(places), int(places)))
+                              if places else None)
         for name in self.NAMES:
             held = getattr(self, name)
             self.register_buffer(name.replace('entries', 'begun'),
@@ -657,7 +667,16 @@ class BasicPercepts(nn.Module):
         # ``basicFullMatrices``: every row of the first Pi holds an entry on
         # every wire of its modality, the what columns included.
         self.full = bool(TheXMLConfig.get('architecture.basicFullMatrices'))
-        object.__setattr__(self, 'entries', PlaceEntries(self.capacity, self.width if self.full else 0))
+        # ``basicFullMatrices``: the where field is the reads of the place
+        # rows, a column to each place's seat; a where row (a place's, or a
+        # conjunction of places') has a seat and weights over every column.
+        # Seats are ``place_cap`` in all, places and conjunctions together.
+        self.where_seats = {}
+        self.register_buffer('where_mask', torch.zeros(self.capacity, dtype=torch.bool), persistent=False)
+        self.register_buffer('place_field', torch.zeros(place_cap if self.full else 0, dtype=torch.bool),
+                             persistent=False)
+        object.__setattr__(self, 'entries', PlaceEntries(self.capacity, self.width if self.full else 0,
+                                                         place_cap if self.full else 0))
 
     @property
     def where_entries(self):
@@ -1036,18 +1055,25 @@ class BasicPercepts(nn.Module):
         """Whether the rows ``members`` are all places' or all whats'."""
         return len({int(m) in self.place_rows for m in members}) <= 1
 
-    def by_members(self, row):
-        """Whether ``row`` is read through its members by the sparse first
-        Pi: a conjunction, save one of whats under ``basicFullMatrices``,
-        which holds its own weights on the what columns."""
-        members = self.conjunctions.get(int(row))
-        return members is not None and not (self.full and members[0] not in self.place_rows)
+    def _where_seat(self, row):
+        """A seat in the where field for the where row ``row``
+        (``basicFullMatrices``)."""
+        seat = len(self.where_seats)
+        self.where_seats[int(row)] = seat
+        self.where_mask[int(row)] = True
+        return seat
+
+    def _where_room(self):
+        if self.full and len(self.where_seats) >= len(self.place_field):
+            raise OverflowError('the where field has no room for another row')
 
     def reserve_conjunction(self, members):
         """A row of the first Pi whose members are basic percepts of one
         modality: what joins a what to a where is a concept's Sigma. Under
-        ``basicFullMatrices`` a conjunction of whats is a row of weights on
-        the what columns, begun at its members' (:meth:`reserve`)."""
+        ``basicFullMatrices`` a conjunction is a row of weights, begun at its
+        members' (:meth:`reserve`): of whats, on the what columns; of
+        places, over the where field. Otherwise it is read through its
+        members by the sparse first Pi."""
         members = tuple(sorted(dict.fromkeys(map(int, members))))
         if len(members) < 2 or any(not 0 <= m < len(self.index) for m in members):
             raise ValueError('a conjunction joins two or more basic percepts')
@@ -1075,6 +1101,9 @@ class BasicPercepts(nn.Module):
             row = len(self.index)
             if row >= self.capacity:
                 raise OverflowError('BasicPercepts capacity exhausted')
+            where = members is not None and members[0] in self.place_rows
+            if where:
+                self._where_room()
             self.index[key] = row
             self._keys[row] = key
             self.occurrences[row] = parts, wholes
@@ -1091,7 +1120,13 @@ class BasicPercepts(nn.Module):
             if self.full and members is None:
                 # The row's weights on the what columns begin at its code.
                 self.entries.begin('what_entries', row, self.code(row).detach().clamp(0., 1.))
-            elif members is not None and not self.by_members(row):
+            elif self.full and where:
+                # A conjunction of places begins with each member's weights
+                # over the where field, the greatest of them: its read is
+                # the product of its members' (:meth:`read_where`).
+                held = self.field_weights(list(members)).detach()
+                self.entries.begin('field_entries', self._where_seat(row), held.amax(0))
+            elif self.full:
                 # A conjunction of whats begins at its members' weights: the
                 # greatest of their parts and the least of their wholes, so
                 # that its read is the least of theirs (:func:`held_at`).
@@ -1162,6 +1197,7 @@ class BasicPercepts(nn.Module):
             row = len(self.index)
             if row >= self.capacity:
                 raise OverflowError('BasicPercepts capacity exhausted')
+            self._where_room()
             self.index[key] = row
             self._keys[row] = key
             self.occurrences[row] = (), ()
@@ -1171,8 +1207,15 @@ class BasicPercepts(nn.Module):
             if self.pi.append(self.member_keys(row)) != row or self.value_pi.append(()) != row:
                 raise RuntimeError('the first Pi disagrees with the basic percept rows')
             # The place's where entries start at the cone's code: the least
-            # of each wire's two lanes over the occurrences met.
+            # of each wire's two lanes over the occurrences met. Its read is
+            # the column of the where field at its seat; its weights over
+            # the field begin on that column alone.
             self.entries.begin('where_entries', row, torch.cat((plus, minus)))
+            if self.full:
+                seat = self._where_seat(row)
+                self.place_field[seat] = True
+                self.entries.begin('field_entries', seat, F.one_hot(
+                    torch.tensor(seat), len(self.place_field)).to(self.place_field.device))
             self.revision += 1
         return row
 
@@ -1319,7 +1362,8 @@ class BasicPercepts(nn.Module):
         (§19.133)."""
         rows = list(rows)
         what = self.bank_codes(rows)
-        place = torch.tensor([row in self.place_rows for row in rows], dtype=torch.bool, device=what.device)
+        place = torch.tensor([row in self.place_rows or row in self.where_seats for row in rows],
+                             dtype=torch.bool, device=what.device)
         what = torch.where(place[:, None], 0., what)
         where, when = self._entries(rows, what)
         return what, where, when
@@ -1328,16 +1372,76 @@ class BasicPercepts(nn.Module):
         """Each row's weights on the what columns ``[R, width]``
         (``basicFullMatrices``), read within 0 to 1: a what's row its
         entries, begun at its code (:meth:`reserve`); a conjunction of
-        whats, its entries, begun at its members' weights; a place's no part
-        and every whole, so that its read on the what is one everywhere, and
-        no gradient. A conjunction of places holds none: it is read through
-        its members (:meth:`by_members`)."""
+        whats, its entries, begun at its members' weights; a where row (a
+        place's, or a conjunction of places') no part and every whole, so
+        that its read on the what is one everywhere, and no gradient."""
         index = torch.as_tensor(rows if torch.is_tensor(rows) else list(rows),
                                 dtype=torch.long, device=self.where_entries.device)
         held = held_entries(self.entries.what_entries.index_select(0, index)).clamp_max(1.)
-        place = self.place_mask.to(index.device).index_select(0, index)[:, None]
+        where = (self.place_mask | self.where_mask).to(index.device).index_select(0, index)[:, None]
         wholes = (torch.arange(self.width, device=index.device) >= self.identity_width).to(held)
-        return torch.where(place, wholes, held)
+        return torch.where(where, wholes, held)
+
+    def field_weights(self, rows):
+        """Each where row's weights over the where field ``[R, seats]``
+        (``basicFullMatrices``), read within 0 to 1 and on the places'
+        columns alone."""
+        entries = self.entries.field_entries
+        index = torch.tensor([self.where_seats[int(row)] for row in rows], dtype=torch.long,
+                             device=entries.device)
+        held = held_within(entries.index_select(0, index))
+        return held * self.place_field.to(held)
+
+    def _where_columns(self, rows):
+        """Of ``rows``, the positions of the where rows and of the places
+        among them, and the places' seats, each a list."""
+        where = [n for n, row in enumerate(rows) if int(row) in self.where_seats]
+        places = [n for n in where if int(rows[n]) in self.place_rows]
+        return where, places, [self.where_seats[int(rows[n])] for n in places]
+
+    def read_where(self, lanes, rows):
+        """``lanes`` ``[R, B, X, 2]`` of ``rows`` with each where row's
+        replaced by its read over the where field (``basicFullMatrices``).
+        The field is the places' own reads among ``lanes``, a column at each
+        place's seat, nothing at a place not among them. A row's read is the
+        weighted product over the field, ``prod_s (1 - w_s) + w_s f_s``, as
+        a Pi reads its members: a weight of one takes the place's read, a
+        weight of zero leaves the row as it is. A row over one place, begun
+        on its own column alone, reads that place exactly; a row over two,
+        the product of both."""
+        if not self.full:
+            return lanes
+        where, places, seats = self._where_columns(rows)
+        if not where:
+            return lanes
+        device = lanes.device
+        weights = self.field_weights([rows[n] for n in where]).to(lanes)           # [W, seats]
+        seat = torch.tensor(seats, dtype=torch.long, device=device)
+        held = torch.zeros(weights.shape[1], dtype=torch.bool, device=device).index_fill(0, seat, True)
+        # A place outside ``lanes`` is not lit: its factor is ``1 - w``.
+        outside = torch.where(held, 1., 1 - weights).prod(-1)                        # [W]
+        field = lanes.index_select(0, torch.tensor(places, dtype=torch.long, device=device))[..., 0]
+        w = weights.index_select(1, seat).reshape(*weights.shape[:1], len(seats), *([1] * (field.ndim - 1)))
+        value = ((1 - w) + w * field[None]).prod(1) * outside.reshape(-1, *([1] * (field.ndim - 1)))
+        return lanes.index_copy(0, torch.tensor(where, dtype=torch.long, device=device),
+                                torch.stack((value, torch.zeros_like(value)), -1))
+
+    def where_back(self, read, rows):
+        """``read`` ``[R, B, O]`` of ``rows`` with each where row's replaced
+        by the way back of its weights over the where field
+        (``basicFullMatrices``): the sum over the places among ``rows`` of
+        its weight on each times that place's own ``read``."""
+        if not self.full:
+            return read
+        where, places, seats = self._where_columns(rows)
+        if not where:
+            return read
+        device = read.device
+        weights = self.field_weights([rows[n] for n in where]).to(read)
+        seat = torch.tensor(seats, dtype=torch.long, device=device)
+        own = read.index_select(0, torch.tensor(places, dtype=torch.long, device=device))
+        back = torch.einsum('wp,pbo->wbo', weights.index_select(1, seat), own)
+        return read.index_copy(0, torch.tensor(where, dtype=torch.long, device=device), back)
 
     def where_share(self, table, rows):
         """Each row's share on the where wires of each attended percept per
@@ -1761,8 +1865,9 @@ class BasicPercepts(nn.Module):
         """The keys of a basic percept's members in the percept tower: its
         run of parts and each of its wholes. A value percept has none."""
         if int(row) in self.conjunctions:
-            # A conjunction that holds its own weights has no sparse entry.
-            return [('bp', member) for member in self.conjunctions[int(row)]] if self.by_members(row) else []
+            # Under ``basicFullMatrices`` a conjunction holds its own weights
+            # and has no sparse entry.
+            return [] if self.full else [('bp', member) for member in self.conjunctions[int(row)]]
         if int(row) in self.place_rows:
             return []
         parts, wholes = self.occurrences[int(row)]
@@ -2087,8 +2192,10 @@ class BasicPercepts(nn.Module):
         the row's wholes hold the percept (:func:`held_at`), and nothing
         against (item 1.4, §10.2: evidence at order zero is for); on the
         where and the when, :meth:`place_factor`.
-        A conjunction is the first Pi over its members' rows, save one that
-        holds its own weights (:meth:`by_members`), read as any what's row.
+        Under ``basicFullMatrices`` a where row is read over the where field
+        (:meth:`read_where`): at an attended percept over the places read
+        there, at a reading over the places read in it; otherwise a
+        conjunction is the sparse first Pi over its members' rows.
         A reading's value is the greatest over the attended percepts it
         holds."""
         from PerceptField import PerceptField
@@ -2139,13 +2246,17 @@ class BasicPercepts(nn.Module):
             # against it. What tells against a concept is another row found
             # at the place, by a weight its Sigma learns.
             lanes = list(torch.stack((part * whole * at, torch.zeros_like(at)), -1))
-            # Members come before the conjunctions over them.
-            members = [('bp', r) for r in rows]
-            for n, row in enumerate(rows):
-                if self.by_members(row):
-                    lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
-            events = torch.stack(lanes)
-            values = by_reading(events)
+            if self.full:
+                own = torch.stack(lanes)
+                events, values = self.read_where(own, rows), self.read_where(by_reading(own), rows)
+            else:
+                # Members come before the conjunctions over them.
+                members = [('bp', r) for r in rows]
+                for n, row in enumerate(rows):
+                    if row in self.conjunctions:
+                        lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
+                events = torch.stack(lanes)
+                values = by_reading(events)
             boundaries = torch.stack((by_reading(torch.stack((part * at, torch.zeros_like(at)), -1)),
                                       by_reading(torch.stack((part * whole * at, torch.zeros_like(at)), -1))))
         else:
@@ -2351,10 +2462,12 @@ class BasicPercepts(nn.Module):
         readings, ``[rows, B, readings, 2]``, each occurrence read as a form
         is, by its part and its whole on two lanes, and by the row's entries
         on the wires (:meth:`value_events`). A reading's value is the
-        greatest over the occurrences it holds. Under an aperture
+        greatest over the occurrences it holds; under ``basicFullMatrices``
+        a where row is then read over the where field of the reading
+        (:meth:`read_where`). Under an aperture
         (``part_sigma`` above zero), a value's row is read at no reading wider
         than the aperture holds (:meth:`span`), so at one it is never read
-        over two places at once. A conjunction
+        over two places at once. Otherwise a conjunction
         is the first Pi over its members' readings, and a member reads what
         its holders add (:meth:`held`). A thing's reading holds its own
         occurrence alone, where a thing's row reads and no pixel's
@@ -2388,10 +2501,12 @@ class BasicPercepts(nn.Module):
             wide = (bank.where[..., 1] - bank.where[..., 0]) > self.span()              # [B, K]
             value = torch.tensor([self.is_value(row) for row in rows], device=wide.device)
             lanes = lanes * ~(value[:, None, None, None] & wide[None, ..., None])
+        if self.full:
+            return self.read_where(lanes, rows)
         lanes = list(lanes)
         members = [('bp', r) for r in rows]
         for n, row in enumerate(rows):
-            if self.by_members(row):
+            if row in self.conjunctions:
                 lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
         return torch.stack(lanes)
 
@@ -2528,9 +2643,14 @@ class BasicPercepts(nn.Module):
         self._place_cone_streams.zero_()
         self._place_cone_used.zero_()
         self.place_mask.zero_()
+        self.where_seats = {}
+        self.where_mask.zero_()
+        self.place_field.zero_()
         learned = self.where_entries.detach().clone()
         what = self.entries.what_entries
         kept = None if what is None else (what.detach().clone(), self.entries.what_begun.clone())
+        field = self.entries.field_entries
+        field_kept = None if field is None else (field.detach().clone(), self.entries.field_begun.clone())
         for row, (parts, wholes) in enumerate(state['occurrences']):
             if row in place_rows:
                 plus, minus = place_rows[row]
@@ -2545,6 +2665,10 @@ class BasicPercepts(nn.Module):
                 # Learned weights on the what columns outlast the reservation.
                 what.copy_(kept[0])
                 self.entries.what_begun.copy_(kept[1])
+            if field_kept is not None and bool(field_kept[1].any()):
+                # So do the where rows' weights over the where field.
+                field.copy_(field_kept[0])
+                self.entries.field_begun.copy_(field_kept[1])
         self.words = dict(state['words'])
         self._word_row_index = None
         self.selectors = dict(state['selectors'])
