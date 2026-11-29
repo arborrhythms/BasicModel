@@ -1,16 +1,146 @@
 {
- "train": [
-  {"context":["When the ferry stopped, Mara folded the still-dry umbrella. The rain had only been a warning on the radio."],"text":"Did it rain on Mara?","answer":"no"},
-  {"context":["Nico carried a chipped cup across the city. His sister had made it before she left."],"text":"Who made the cup?","answer":"his sister"},
-  {"context":["The study assigned villages, rather than individual houses, to treatment. Houses in the same village shared a water supply."],"text":"What was the unit of assignment?","answer":"village"},
-  {"context":["A bounded sequence can have several accumulation points. Convergence requires a unique limit."],"text":"Does boundedness alone imply convergence?","answer":"no"}
- ],
- "validation": [
-  {"context":["The last train left. Nell still held two tickets, although her brother's chair had been empty all winter."],"text":"How many tickets did Nell keep?","answer":"two"},
-  {"context":["Every instrument used the same clock. Agreement among the instruments could therefore conceal a common timing error."],"text":"Could all the instruments agree and still be wrong?","answer":"yes"}
- ],
- "test": [
-  {"context":["When the bell rang, Ivo set a second bowl on the table. Only then did he remember posting the key back to his former lodger."],"text":"Who had moved away?","answer":"his former lodger"},
-  {"context":["A survey recruited volunteers at a clinic. Its authors generalized the answers to everyone in the city."],"text":"Where were the volunteers recruited?","answer":"at a clinic"}
- ]
+  "train": [
+    {
+      "context": [
+        "When the ferry stopped, Mara folded the still-dry umbrella. The rain had only been a warning on the radio."
+      ],
+      "text": "Did it rain on Mara?",
+      "answer": "no"
+    },
+    {
+      "context": [
+        "Nico carried a chipped cup across the city. His sister had made it before she left."
+      ],
+      "text": "Who made the cup?",
+      "answer": "his sister"
+    },
+    {
+      "context": [
+        "The study assigned villages, rather than individual houses, to treatment. Houses in the same village shared a water supply."
+      ],
+      "text": "What was the unit of assignment?",
+      "answer": "village"
+    },
+    {
+      "context": [
+        "A bounded sequence can have several accumulation points. Convergence requires a unique limit."
+      ],
+      "text": "Does boundedness alone imply convergence?",
+      "answer": "no"
+    },
+    {
+      "context": [
+        "An editor rejected the first ending because the letter arrived too late.",
+        "In the revision the postmark is the day before the trial."
+      ],
+      "text": "Which clue changes the sequence of events?",
+      "answer": "the postmark"
+    },
+    {
+      "context": [
+        "Two towns tested a water filter. One also replaced its pipes.",
+        "Illness fell in the town with the new pipes."
+      ],
+      "text": "Which other change could explain the decline?",
+      "answer": "new pipes"
+    },
+    {
+      "context": [
+        "For tides above two meters, the salt marsh floods.",
+        "The tide gauge recorded three meters at noon."
+      ],
+      "text": "Did the marsh flood at noon?",
+      "answer": "yes"
+    },
+    {
+      "context": [
+        "In the account book, a zero records an empty catch.",
+        "A blank records a day when the boat stayed in port."
+      ],
+      "text": "Does a blank establish that the boat caught no fish at sea?",
+      "answer": "no"
+    }
+  ],
+  "validation": [
+    {
+      "context": [
+        "The last train left. Nell still held two tickets, although her brother's chair had been empty all winter."
+      ],
+      "text": "How many tickets did Nell keep?",
+      "answer": "two"
+    },
+    {
+      "context": [
+        "Every instrument used the same clock. Agreement among the instruments could therefore conceal a common timing error."
+      ],
+      "text": "Could all the instruments agree and still be wrong?",
+      "answer": "yes"
+    },
+    {
+      "context": [
+        "The teacher set one clock five minutes fast.",
+        "Later, every student arrived at the time shown by that clock."
+      ],
+      "text": "What could make all the students early?",
+      "answer": "the clock"
+    },
+    {
+      "context": [
+        "Naya claimed she had burned the letter.",
+        "When the fire died, her pocket still held an envelope bearing the same seal."
+      ],
+      "text": "Which object casts doubt on her claim?",
+      "answer": "the envelope"
+    }
+  ],
+  "test": [
+    {
+      "context": [
+        "When the bell rang, Ivo set a second bowl on the table. Only then did he remember posting the key back to his former lodger."
+      ],
+      "text": "Who had moved away?",
+      "answer": "his former lodger"
+    },
+    {
+      "context": [
+        "A survey recruited volunteers at a clinic. Its authors generalized the answers to everyone in the city."
+      ],
+      "text": "Where were the volunteers recruited?",
+      "answer": "at a clinic"
+    },
+    {
+      "context": [
+        "A signal vanished when the detector was switched off.",
+        "The experimenters never observed the source with a second detector."
+      ],
+      "text": "Did they establish that the source stopped emitting?",
+      "answer": "no"
+    },
+    {
+      "context": [
+        "The lamps went dark before the ship left.",
+        "The keeper did not see it leave, though he heard the bell."
+      ],
+      "text": "Which sense supplied the keeper with evidence?",
+      "answer": "hearing"
+    },
+    {
+      "source": "Lewis Carroll, Alice’s Adventures in Wonderland, chapter I",
+      "url": "https://www.gutenberg.org/files/28885/28885-h/28885-h.htm",
+      "context": [
+        "\"and what is the use of a book,\" thought Alice, \"without pictures or conversations?\""
+      ],
+      "text": "Which two things does Alice want in a book?",
+      "answer": "pictures and conversations"
+    },
+    {
+      "source": "Mary Shelley, Frankenstein, letter II",
+      "url": "https://www.gutenberg.org/files/41445/41445-h/41445-h.htm",
+      "context": [
+        "I have no friend, Margaret: when I am glowing with the enthusiasm of success, there will be none to participate my joy"
+      ],
+      "text": "What does the writer wish to share with a friend?",
+      "answer": "joy"
+    }
+  ]
 }

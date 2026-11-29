@@ -5,9 +5,10 @@ from pathlib import Path
 
 import torch
 from AgeChart import Question, early_lessons
-from Assessment import assess_age, begin_echo_lesson, _text_row
+from Assessment import assess_age, begin_echo_lesson, present_context, _text_row
+from cut_lesson import teach_cut
 from graded_lessons import ROOT, LEVELS
-from pretrain_to_age import run as train_early, teach
+from pretrain_to_age import run as train_early, save_checkpoint, teach
 from training_corpus import assembly_manifest_sha256, sha256_file
 
 
@@ -29,9 +30,20 @@ def questions(sentences, question=None, answer=None):
             yield Question(text, words or None)
 
 
-def cohorts(local_root):
-    data = ROOT/'data'
-    spec = json.loads((data/'training-corpus.json').read_text())
+def math_questions(document):
+    """Use the frozen question address for both the final and worked targets."""
+    from math_chain_corpus import ChainDocument
+    doc = ChainDocument(**document)
+    for index, text in enumerate(doc.sentences):
+        target = doc.target(index)
+        # Present statements as well. Only questions with supplied targets
+        # count toward a held-out score.
+        context = tuple(doc.sentences[:index]) if target is not None else ()
+        yield Question(text, target, context=context)
+
+
+def load_speech(local_root):
+    spec = json.loads((ROOT/'data/training-corpus.json').read_text())
     for stage in ('A1','A2','A3'):
         for file in spec['stages'][stage]['files']:
             if sha256_file(ROOT/file['path']) != file['sha256']:
@@ -43,20 +55,47 @@ def cohorts(local_root):
     # AO-CHILDES repetition measures transfer of reading to real utterances.
     # It has no gold comprehension targets. Keep entire transcripts in their split.
     speech = {}
+    seen_utterances = set()
     for entry in json.loads(manifest.read_text())['shards']:
         stage = int(Path(entry['path']).stem.split('-')[-1])
         if 100 <= stage < 106:
             splits = dict(train=[], validation=[], test=[])
-            seen = set()
             for row in checked_rows(assembly,entry):
                 part, text = row['split'], row['text']
-                if text in seen or len(text.encode()) > 64 or len(splits[part]) >= 32:
+                if text in seen_utterances or len(text.encode()) > 64 or len(splits[part]) >= 32:
                     continue
-                seen.add(text)
+                seen_utterances.add(text)
                 splits[part].append(Question(text,text))
                 if all(len(group) == 32 for group in splits.values()):
                     break
+            if not all(splits.values()):
+                raise ValueError(f'AO-CHILDES band {stage} lacks a split')
             speech[stage-100] = splits
+    if set(speech) != set(range(6)):
+        raise ValueError('the six recorded AO-CHILDES bands are required')
+    return speech
+
+
+def graded_cohorts(filename, stages):
+    directory = ROOT/'data/math'
+    manifest = json.loads((directory/'manifest.json').read_text())
+    entry = next(row for row in manifest['graded_lessons'] if row['file'] == filename)
+    rows = list(checked_rows(directory, entry))
+    for stage in stages:
+        splits = {}
+        for row in rows:
+            if row['stage'] == stage:
+                splits.setdefault(row['split'], []).append(
+                    Question(row['text'], row['answer'], context=tuple(row['context'])))
+        if not splits.get('train') or not splits.get('validation') or not splits.get('test'):
+            raise ValueError(f'incomplete frozen splits in {filename}: {stage}')
+        yield stage, splits
+
+
+def cohorts(local_root, speech=None):
+    data = ROOT/'data'
+    if speech is None:
+        speech = load_speech(local_root)
     bands = {'words':0, 'interpret':1, 'clause':2, 'modifiers':3, 'prepositions':4, 'relations':5}
     for lesson in json.loads((data/'lessons/parts-of-speech.json').read_text())['stages']:
         splits = {}
@@ -66,123 +105,253 @@ def cohorts(local_root):
         yield lesson['name'], splits
         if lesson['name'] in bands:
             band = bands[lesson['name']]
-            yield f'child-directed-{band}', speech[band]
+            speech_cases = speech[band]
+            yield f'child-directed-{band}', speech_cases
+            yield f'child-directed-recall-{band}', {
+                part: [Question('What did you hear?', q.text, context=(q.text,))
+                       for q in cases] for part, cases in speech_cases.items()}
+    yield from graded_cohorts('reading-subgoals.jsonl', (
+        'two-forms-in-order', 'three-unrelated-forms', 'property-and-thing', 'where-in-or-on'))
     for kind in ('games','felt','math'):
+        if kind == 'math':
+            yield from graded_cohorts('exercises.jsonl', LEVELS[:3])
         directory = data/kind
         files = json.loads((directory/'manifest.json').read_text())
         for entry in files.get('files',files.get('grades',[])):
-            splits = dict(train=[], validation=[], test=[])
+            splits = {part: [] for part in entry['rows']}
+            splits.setdefault('train', [])
             for row in checked_rows(directory,entry):
                 part = row['split']
-                if part not in splits:
-                    continue
                 if kind == 'games':
                     q = Question(row['sources'][-1],row['target'],context=tuple(row['sources'][:-1]))
                     splits[part].append(q)
                 elif kind == 'felt':
                     splits[part].extend(questions(row['entries'],row['question'],row['answer']))
                 else:
-                    d = row['document']
-                    splits[part].extend(questions(d['sentences'],d['question'],d['answer']))
+                    splits[part].extend(math_questions(row['document']))
             yield str(entry.get('path') or entry['file']), splits
-    manifest = json.loads((data/'math/manifest.json').read_text())
-    entry = next(f for f in manifest['graded_lessons'] if f['file']=='exercises.jsonl')
-    rows = list(checked_rows(data/'math',entry))
-    for stage in LEVELS:
-        yield stage,{part:[Question(r['text'],r['answer'],context=tuple(r['context']))
-                           for r in rows if r['split']==part and r['stage']==stage]
-                     for part in ('train','validation','test')}
+    yield from graded_cohorts('exercises.jsonl', LEVELS[3:])
+
+    yield 'passage-transfer', passage_questions()
 
 
-    passages = json.loads((data/'lessons/passage-transfer.json').read_text())
-    yield 'passage-transfer', {part:[Question(**row) for row in rows]
-                               for part,rows in passages.items()}
+def passage_questions():
+    passages = json.loads((ROOT/'data/lessons/passage-transfer.json').read_text())
+    return {part: [Question(row['text'], row['answer'], context=tuple(row['context']))
+                   for row in rows] for part, rows in passages.items()}
 
 
-def run(config, output, local_root, epochs, resume=None):
+def final_transfer(config, checkpoint, output):
     from Models import BaseModel
     from data import Data
+    reader, _ = BaseModel.from_config(str(config), data=Data())
+    try:
+        if not reader.load_weights(str(checkpoint), require_match=True):
+            raise ValueError('could not restore the final checkpoint for transfer testing')
+        reader._tensor_peer_while_eager = True
+        report = {}
+        for stage, splits in graded_cohorts('exercises.jsonl', LEVELS):
+            report[stage] = _text_row(reader, splits.get('transfer', splits['test']))
+        report['passage-transfer'] = _text_row(reader, passage_questions()['test'])
+        (output/'final-transfer.json').write_text(json.dumps(report, indent=2) + '\n')
+        return all(result['status'] == 'passed' for result in report.values())
+    finally:
+        reader.End()
+
+
+def practice_recall(model, optimizer, attempt):
+    """Locate the first unmet prerequisite using only the teaching cast."""
+    lessons = early_lessons('train')
+    recall = lessons['one word']
+    names = list(dict.fromkeys(q.answer for q in recall))
+    offset = ((attempt - 1) * 4) % len(names)
+    selected = set(names[offset:offset + 4])
+    echo = [Question(name, name) for name in names if name in selected]
+    forms = [q for q in lessons['recognise a form'] if q.context[0] in selected]
+    fixed = [q for q in recall if q.text == recall[0].text and q.answer in selected]
+    record = {}
+    for skill, cases in [('immediate echo', echo), ('form recognition', forms),
+                         ('fixed-question recall', fixed)]:
+        before = _text_row(model, cases)
+        record[skill] = dict(before=before)
+        if before['status'] != 'passed':
+            # Alternate familiar targets. Two readings which differ only in
+            # the name cannot be solved by producing the question's words.
+            teach(model, cases, optimizer)
+            record[skill]['after'] = _text_row(model, cases)
+            break
+    # Give an explicit temporal cue during practice, then withdraw it and ask
+    # in ordinary language. The assessment never receives a temporal offset.
+    teach(model, fixed, optimizer, previous_input=True)
+    record['recall after temporal cue'] = _text_row(model, fixed)
+    return record
+
+
+def train_cut(model, output, epochs):
+    manifest = json.loads((ROOT/'data/math/manifest.json').read_text())
+    entry = next(f for f in manifest['graded_lessons'] if f['file']=='cut.jsonl')
+    rows = list(checked_rows(ROOT/'data/math', entry))
+    def present(texts):
+        # The reader accumulates candidate tilings in stage_analysis_spans
+        # and applies its update at a hard boundary. The pre-A1 lesson
+        # trains that perception stage before running any sentence grammar.
+        with torch.no_grad():
+            for start in range(0, len(texts), 16):
+                batch = texts[start:start + 16]
+                try:
+                    _, raw = model.inputSpace.forward(model.inputSpace.prepInput(batch))
+                    # Preserve the same two padding positions as the model's stem.
+                    extent = max(len(text.encode()) for text in batch)
+                    width = 1 << (extent + 1).bit_length()
+                    model.wholeSpace.stage_analysis_spans(raw[..., :width],
+                                                         padded=model.word_brackets)
+                    model.wholeSpace.Reset()
+                finally:
+                    model.End()
+    return teach_cut(rows, present=present, spans=model.inputSpace._unit_span_fn,
+              repetitions=model.perceptualSpace.chunk_promotion_threshold,
+              blocks=epochs, report_path=output/'cut.json')
+
+
+def completed_stages(directory):
+    """Resume at a committed cohort boundary. A partial last cohort is replayed."""
+    records = json.loads((directory/'stages.json').read_text())
+    completed = []
+    for index, record in enumerate(records):
+        if record['status'] not in ('passed', 'practice only') or 'checkpoint' not in record:
+            if index != len(records) - 1:
+                raise ValueError('an incomplete cohort precedes a completed one')
+            break
+        checkpoint = (directory/record['checkpoint']).resolve()
+        if not checkpoint.is_file():
+            raise ValueError(f'missing checkpoint for {record["stage"]}')
+        completed.append(dict(record, checkpoint=str(checkpoint)))
+    return completed
+
+
+def run(config, output, local_root, epochs, resume=None, resume_course=None):
+    from Models import BaseModel
+    from data import Data
+    if epochs < 1:
+        raise ValueError('choose a positive epoch budget')
     output.mkdir(parents=True,exist_ok=False)
+    identity = dict(model=sha256_file(config), defaults=sha256_file(ROOT/'data/model.xml'),
+                    corpus=sha256_file(ROOT/'data/training-corpus.json'))
+    prior = Path(resume_course).resolve() if resume_course else None
+    if prior and json.loads((prior/'course-inputs.json').read_text()) != identity:
+        raise ValueError('course inputs differ from the run selected for continuation')
+    (output/'course-inputs.json').write_text(json.dumps(identity, indent=2) + '\n')
+    speech = load_speech(local_root)
+    youngest = speech[0]
+    _, counts = next(graded_cohorts('exercises.jsonl', ['cardinality']))
+    def reinforce(model, optimizer, task, attempt):
+        # Work on the same skill in a real transcript from the youngest band.
+        # Validation is reported separately from the age chart and stays held out.
+        def cases(part):
+            texts = youngest[part]
+            start = ((attempt - 1) * 8) % len(texts)
+            selected = [texts[(start+i) % len(texts)] for i in range(min(8, len(texts)))]
+            if task == 'one word':
+                return [Question('What did you hear?', q.text, context=(q.text,)) for q in selected]
+            return selected
+        def counted_scenes(part):
+            # One example of each quantity in every block. The scene and spoken
+            # count arrive together, then the verbal recall question arrives alone.
+            by_answer = {}
+            for q in counts[part]:
+                by_answer.setdefault(q.answer, []).append(q)
+            chosen = [rows[(attempt - 1) % len(rows)] for rows in by_answer.values()]
+            return [Question('What was there?', q.answer,
+                    context=(dict(q.text, text=q.answer),)) for q in chosen]
+        teach(model, cases('train'), optimizer)
+        teach(model, counted_scenes('train'), optimizer)
+        return dict(ao_childes=_text_row(model, cases('validation')),
+                    counted_scenes=_text_row(model, counted_scenes('validation')))
+
     def prepare(model, optimizer):
-        from collections import defaultdict
-        manifest = json.loads((ROOT/'data/math/manifest.json').read_text())
-        entry = next(f for f in manifest['graded_lessons'] if f['file']=='cut.jsonl')
-        groups = defaultdict(list)
-        for row in checked_rows(ROOT/'data/math', entry):
-            groups[row['stage']].append(Question(row['text'],row['text']))
+        cut = train_cut(model, output, epochs)
+        if cut['status'] != 'passed':
+            return False
         begin_echo_lesson(model)
-        measurements = []
-        probes = [('Felix',' ','rests','.'), ('x',' ','is',' ','five','.')]
-        def cuts():
-            result = []
-            for parts in probes:
-                raw = ''.join(parts).encode()
-                spans = model.inputSpace._unit_span_fn(raw)
-                observed = [raw[a:b].decode() for a,b in spans]
-                result.append(dict(input=raw.decode(),expected=parts,observed=observed,
-                                   passed=observed==list(parts)))
-            return result
-        observed_delimiters = {}
-        delimiters = sorted({char for case in groups['delimiter'] for char in case.text
-                             if char.isascii() and not char.isalnum()})
-        def check_delimiters(count):
-            for mark in delimiters:
-                if mark in observed_delimiters:
-                    continue
-                # This held-out pair never occurs in the adjacent-pair cut recipe.
-                parts = ('Felix',mark,'Anna')
-                raw = ''.join(parts).encode()
-                observed = [raw[a:b].decode() for a,b in model.inputSpace._unit_span_fn(raw)]
-                if observed == list(parts):
-                    observed_delimiters[mark] = count
-        for stage in ('single','space','delimiter','digits','number-word'):
-            repeats = model.perceptualSpace.chunk_promotion_threshold if stage=='single' else 1
-            if stage == 'delimiter':
-                check_delimiters(0)
-                for start in range(0,len(groups[stage]),32):
-                    block = groups[stage][start:start+32]
-                    teach(model,block,optimizer)
-                    check_delimiters(start+len(block))
-                (output/'delimiters.json').write_text(json.dumps(
-                    {mark:observed_delimiters.get(mark) for mark in delimiters},indent=2)+'\n')
-            else:
-                for _ in range(repeats):
-                    teach(model,groups[stage],optimizer)
-            measurements.append(dict(stage=stage,presentations=repeats*len(groups[stage]),cuts=cuts()))
-            (output/'cut.json').write_text(json.dumps(measurements,indent=2)+'\n')
         recall = early_lessons('train')['one word']
         names = sorted({q.answer for q in recall})
+        for name in names:
+            present_context(model, (name,) * model._concept_owner().concept_mint_count)
+            model.dispatch_per_row_reset([True])
         teach(model,[Question(name,name) for name in names],optimizer)
         teach(model,[q for q in recall if q.text==recall[0].text],optimizer)
-    report = train_early(config,output/'early',1.,epochs,prepare=prepare,resume=resume)
-    if report['status'] != 'passed':
-        return report['status']
+    stages = completed_stages(prior) if prior and (prior/'stages.json').is_file() else []
+    resumed_count = len(stages)
+    baseline = (prior or output)/'M0.ckpt'
+    if prior and (prior/'milestones.json').is_file():
+        saved = json.loads((prior/'milestones.json').read_text())['M0']['checkpoint']
+        if saved:
+            baseline = prior/saved
+    if stages:
+        checkpoint = Path(stages[-1]['checkpoint'])
+    else:
+        if prior:
+            early = prior/'early'
+            history = json.loads((early/'report.json').read_text())
+            if history['status'] == 'passed':
+                resume = early/history['checkpoints'][-1]
+            else:
+                resume = early/'working.ckpt'
+            if not resume.is_file():
+                raise ValueError('the interrupted run has no saved early checkpoint')
+        report = train_early(config, output/'early', 1., epochs, prepare=prepare,
+                             resume=resume, baseline=baseline, vocabulary=True, reinforce=reinforce,
+                             guide_recall=practice_recall)
+        if resume and not baseline.is_file():
+            baseline = Path(resume).resolve().parent.parent/'M0.ckpt'
+        if report['status'] != 'passed':
+            (output/'milestones.json').write_text(json.dumps({'M0': {
+                'config': str(config.resolve()),
+                'checkpoint': str(baseline.resolve()) if baseline.is_file() else None}}, indent=2) + '\n')
+            return report['status']
+        checkpoint = output/'early'/report['checkpoints'][-1]
     model,_ = BaseModel.from_config(str(config),data=Data())
-    stages = []
     def write():
         tmp = output/'stages.tmp'
         tmp.write_text(json.dumps(stages,indent=2)+'\n')
         tmp.replace(output/'stages.json')
     try:
-        checkpoint = output/'early'/report['checkpoints'][-1]
         if not model.load_weights(str(checkpoint),require_match=True):
             raise ValueError('could not restore the assessed early reader')
         model._tensor_peer_while_eager = True
         optimizer = model.getOptimizer()
+        model._optimizer = optimizer
         previous_age = assess_age(model,all_rows=False)['age']
-        for name,split in cohorts(local_root):
+        if stages and previous_age != stages[-1]['age']:
+            raise ValueError('restored checkpoint does not reproduce its assessed age')
+        # Milestones point to the exact checkpoint that passed the last cohort.
+        milestones = {'M0': dict(config=str(config.resolve()), checkpoint=str(baseline.resolve()) if baseline.is_file() else None)}
+        last_felt = json.loads((ROOT/'data/felt/manifest.json').read_text())['files'][-1]['path']
+        boundaries = {'child-directed-recall-1': 'MA1', last_felt: 'MA2',
+                      'passage-transfer': 'MA3'}
+        for index, (name, split) in enumerate(cohorts(local_root, speech)):
+            if index < resumed_count:
+                record = stages[index]
+                if name != record['stage']:
+                    raise ValueError('the saved cohort order differs from the current curriculum')
+                if name in boundaries:
+                    milestones[boundaries[name]] = dict(config=str(config),
+                                                        checkpoint=record['checkpoint'])
+                continue
             # The chart reaches five years on this text model. Numeric XOR is
             # a separate model shape. Academic gates continue in their own units.
             if name=='linear-equations' and previous_age < 5.:
-                remedial = train_early(config,output/'reading-age',5.,epochs,resume=checkpoint)
+                remedial = train_early(config,output/'reading-age',5.,epochs,resume=checkpoint,vocabulary=True)
                 if remedial['status']!='passed':
                     return remedial['status']
                 checkpoint=output/'reading-age'/remedial['checkpoints'][-1]
                 if not model.load_weights(str(checkpoint),require_match=True):
                     raise ValueError('could not restore the qualified reader')
                 optimizer=model.getOptimizer()
+                model._optimizer = optimizer
                 previous_age=assess_age(model,all_rows=False)['age']
-            record = dict(stage=name,epochs=[],status='training')
+            record = dict(stage=name, epochs=[], status='training',
+                          presentations_by_split={k: len(v) for k, v in split.items()})
             stages.append(record)
             write()
             for epoch in range(epochs):
@@ -203,28 +372,50 @@ def run(config, output, local_root, epochs, resume=None):
                         raise ValueError(f'{name} has no training or evaluation cases')
                     record['status']='training complete' if split.get('test') else 'practice only'
                     break
-            test = [q for q in split.get('test', ()) if q.answer is not None]
-            if test:
-                with torch.compiler.set_stance('force_eager'):
-                    record['test'] = _text_row(model,test)
-                if record['test']['status'] != 'passed':
-                    record['status']='unmet'
-                    write()
-                    return 'unmet'
+            for part, questions_for_split in split.items():
+                if part in ('train', 'validation'):
+                    continue
+                cases = [q for q in questions_for_split if q.answer is not None]
+                if cases:
+                    with torch.compiler.set_stance('force_eager'):
+                        record[part] = _text_row(model, cases)
+                else:
+                    record[part] = dict(status='observation only', total=len(questions_for_split))
+            if any(record[part]['status'] not in ('passed', 'observation only')
+                   for part in split if part not in ('train', 'validation')):
+                record['status'] = 'unmet'
+                write()
+                return 'unmet'
             reading = assess_age(model,all_rows=False)
             record['age'] = reading['age']
+            if name in boundaries or reading['age'] != previous_age:
+                from vocabulary_reference import compare
+                record['vocabulary_reference'] = compare(model, reading['age'])
             if reading['age'] < previous_age:
                 record['status']='regressed'
                 write()
                 return 'regressed'
             previous_age = reading['age']
             path = output/f'stage-{len(stages):03d}.ckpt'
-            model.save_weights(str(path))
+            save_checkpoint(model, path)
             checkpoint = path
             record['checkpoint'] = path.name
             if record['status'] in ('training','training complete'):
                 record['status']='passed'
             write()
+            if name in boundaries:
+                milestones[boundaries[name]] = dict(config=str(config.resolve()), checkpoint=str(path.resolve()))
+                (output/'milestones.json').write_text(json.dumps(milestones, indent=2) + '\n')
+        write()
+        (output/'milestones.json').write_text(json.dumps(milestones, indent=2) + '\n')
+        # Re-assess the retained coursework from the saved final model.
+        if not final_transfer(config, checkpoint, output):
+            return 'final transfer unmet'
+        from eval_operators import operator_table
+        table = operator_table(milestones, ROOT/'data/eval/stage-models.json')
+        (output/'operator-table.json').write_text(json.dumps(table, indent=2) + '\n')
+        if not table['rows'] or any(r['status'] != 'complete' for r in table['readings'].values()):
+            return 'operator review unavailable'
         return 'course complete'
     finally:
         model.End()
@@ -233,18 +424,37 @@ def run(config, output, local_root, epochs, resume=None):
 if __name__ == '__main__':
     import tempfile
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model',type=Path,default=ROOT/'data/MM_corpus_lessons.xml')
+    parser.add_argument('--model',type=Path,default=ROOT/'data/MM_education.xml')
     parser.add_argument('--output',type=Path)
     parser.add_argument('--local-root',type=Path,default=ROOT)
     parser.add_argument('--epochs',type=int,default=8)
-    parser.add_argument('--resume-early',type=Path,help='continue the early lessons from a working checkpoint')
-    parser.add_argument('--smoke',action='store_true',help='exercise one multimodal training step and one held-out read')
+    restart = parser.add_mutually_exclusive_group()
+    restart.add_argument('--resume-course', type=Path, help='continue a saved course from its last completed cohort')
+    restart.add_argument('--resume-early',type=Path,help='continue the early lessons from a working checkpoint')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--cut-only', action='store_true', help='teach and assess the five native cut phases')
+    mode.add_argument('--smoke',action='store_true',help='exercise one multimodal training step and one held-out read')
     args=parser.parse_args()
     if args.output is None:
         directory=ROOT/'output/education'
         directory.mkdir(parents=True,exist_ok=True)
         args.output=Path(tempfile.mkdtemp(dir=directory))/'run'
-    print(f'Education report: {args.output}',flush=True)
+    from util import TheDevice
+    print(f'Education report: {args.output} (device {TheDevice.get()})', flush=True)
+    if args.cut_only:
+        from Models import BaseModel
+        from data import Data
+        if args.epochs < 1:
+            parser.error('--epochs must be positive')
+        args.output.mkdir(parents=True, exist_ok=False)
+        model, _ = BaseModel.from_config(str(args.model), data=Data())
+        try:
+            model._tensor_peer_while_eager = True
+            cut = train_cut(model, args.output, args.epochs)
+        finally:
+            model.End()
+        print('Held-out cut:', cut['status'], flush=True)
+        raise SystemExit(0 if cut['status'] == 'passed' else 1)
     if args.smoke:
         from Models import BaseModel
         from data import Data
@@ -267,6 +477,6 @@ if __name__ == '__main__':
                 model.End()
         print('Completed the notebook training smoke check.',flush=True)
         raise SystemExit(0)
-    status=run(args.model,args.output,args.local_root,args.epochs,args.resume_early)
+    status=run(args.model,args.output,args.local_root,args.epochs,args.resume_early,args.resume_course)
     print(status,flush=True)
     raise SystemExit(0 if status=='course complete' else 1)

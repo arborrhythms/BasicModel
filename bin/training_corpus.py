@@ -57,20 +57,41 @@ def units(root, *, include_extensions=True):
             row = json.loads(line)
             out.append(('math', row['split'], row['document']['key'], tuple(row['document']['sentences'])))
     if include_extensions:
+        from AgeChart import early_lessons
+        from graded_lessons import cut_probes
+        cut = [json.loads(line) for line in (root/'data/math/cut.jsonl').read_text().splitlines()]
+        for i, row in enumerate(cut):
+            out.append(('cut', 'train', f"{row['stage']}-{i}", (row['text'],)))
+        for mark, cases in cut_probes(cut).items():
+            for i, parts in enumerate(cases):
+                out.append(('cut', 'validation', f'{ord(mark)}-{i}', (''.join(parts),)))
+        for split in ('train', 'heldout'):
+            early = early_lessons(split, source=root/'data/lessons/early-age.json')
+            for task, cases in early.items():
+                for i, case in enumerate(cases):
+                    out.append(('early', split, f'{task}-{i}', (*case.context, case.text)))
+        passages = json.loads((root/'data/lessons/passage-transfer.json').read_text())
+        for split, cases in passages.items():
+            for i, case in enumerate(cases):
+                out.append(('passages', split, str(i), (*case['context'], case['text'])))
         felt = json.loads((root/'data/felt/manifest.json').read_text())
         for entry in felt['files']:
             for line in (root/'data/felt'/entry['path']).read_text().splitlines():
                 row = json.loads(line)
                 out.append(('felt',row['split'],row['key'],tuple(row['entries'])))
-        for i,line in enumerate((root/'data/math/exercises.jsonl').read_text().splitlines()):
-            row = json.loads(line)
-            out.append(('exercises',row['split'],f"{row['stage']}-{i}",
-                        (*row['context'],row['text'])))
+        for kind in ('reading-subgoals', 'exercises'):
+            path = root/'data/math'/f'{kind}.jsonl'
+            for i, line in enumerate(path.read_text().splitlines()):
+                row = json.loads(line)
+                out.append((kind, row['split'], f"{row['stage']}-{i}",
+                            (*row['context'], row['text'])))
     return out
 
 
 HELD = ('heldout', 'validation', 'test', 'transfer', 'beyond', 'contrast', 'inference', 'witness', 'haystack', 'generalization')
-VALIDATION = {'lessons': 'heldout', 'games': 'validation', 'math': 'validation', 'felt':'validation', 'exercises':'validation'}
+VALIDATION = {kind: 'validation' for kind in
+              ('cut', 'games', 'math', 'felt', 'exercises', 'reading-subgoals', 'passages')}
+VALIDATION.update(early='heldout', lessons='heldout')
 
 
 def unit_text(sentences):
@@ -138,12 +159,15 @@ def freeze(root, local_root):
         order=['A1', 'A2', 'A3', 'B1', 'B2', 'B3'],
         stages=dict(
             A1=dict(name='words only', lessons=['words', 'interpret'],
-                    files=[hashed('data/lessons/parts-of-speech.json'), hashed('data/math/cut.jsonl'),
-                           hashed('data/lessons/early-age.json')]),
+                    prelude=dict(source='data/math/cut.jsonl', group_by='stage',
+                                 order=['single', 'space', 'delimiter', 'digits', 'number-word']),
+                    files=[hashed('data/math/cut.jsonl'), hashed('data/lessons/early-age.json'),
+                           hashed('data/lessons/parts-of-speech.json'), hashed('data/assessment/vocabulary-reference.json')]),
             A2=dict(name='simple sentences and synthetics',
                     lessons=['clause', 'ask', 'verb', 'modifiers', 'determiners', 'adverb',
                              'prepositions', 'relations'],
-                    files=[hashed('data/lessons/parts-of-speech.json'), hashed('data/games/manifest.json'),
+                    files=[hashed('data/lessons/parts-of-speech.json'), hashed('data/math/reading-subgoals.jsonl'),
+                           hashed('data/games/manifest.json'),
                            hashed('data/felt/manifest.json')]),
             A3=dict(name='math', files=[hashed('data/math/manifest.json'), hashed('data/math/exercises.jsonl'), hashed('data/lessons/passage-transfer.json')]),
             B1=dict(name='developmental text', local=True, path='data/corpus/assembly-01/',
@@ -158,6 +182,10 @@ def freeze(root, local_root):
             B3=dict(name='chat-stage mixture', prepared=False)),
         gate='part B starts only on Alec\'s word after the operator table of A3 (plan section 8)',
         heldout=[
+            dict(name='cut.validation', source='data/math/cut.jsonl', rule='eight reserved nonadjacent pairs per delimiter'),
+            dict(name='early recall and recognition', source='data/lessons/early-age.json'),
+            dict(name='reading subgoals', source='data/math/reading-subgoals.jsonl'),
+            dict(name='passage validation and test', source='data/lessons/passage-transfer.json'),
             dict(name='lessons.heldout', source='data/lessons/parts-of-speech.json'),
             dict(name='games.validation, games.test, games.transfer', source='data/games/manifest.json'),
             dict(name='felt validation, test, generalization and contrast', source='data/felt/manifest.json'),

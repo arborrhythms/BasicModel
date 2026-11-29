@@ -1,0 +1,192 @@
+{"answer": "wood drum", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "wood drum"}
+{"answer": "wood drum blue", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "wood drum blue"}
+{"answer": "blue", "context": ["The drum is blue."], "split": "train", "stage": "property-and-thing", "text": "What color is the drum?"}
+{"answer": "in the wood box", "context": ["The drum is in the wood box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the drum?"}
+{"answer": "glass drum", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "glass drum"}
+{"answer": "glass drum red", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "glass drum red"}
+{"answer": "green", "context": ["The drum is green."], "split": "train", "stage": "property-and-thing", "text": "What color is the drum?"}
+{"answer": "in the glass box", "context": ["The drum is in the glass box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the drum?"}
+{"answer": "stone drum", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "stone drum"}
+{"answer": "stone drum pink", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "stone drum pink"}
+{"answer": "red", "context": ["The drum is red."], "split": "train", "stage": "property-and-thing", "text": "What color is the drum?"}
+{"answer": "on the stone box", "context": ["The drum is on the stone box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the drum?"}
+{"answer": "metal drum", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "metal drum"}
+{"answer": "metal drum white", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "metal drum white"}
+{"answer": "gold", "context": ["The drum is gold."], "split": "train", "stage": "property-and-thing", "text": "What color is the drum?"}
+{"answer": "on the metal box", "context": ["The drum is on the metal box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the drum?"}
+{"answer": "clay drum", "context": [], "split": "validation", "stage": "two-forms-in-order", "text": "clay drum"}
+{"answer": "clay drum blue", "context": [], "split": "validation", "stage": "three-unrelated-forms", "text": "clay drum blue"}
+{"answer": "pink", "context": ["The drum is pink."], "split": "validation", "stage": "property-and-thing", "text": "What color is the drum?"}
+{"answer": "in the clay box", "context": ["The drum is in the clay box."], "split": "validation", "stage": "where-in-or-on", "text": "Where is the drum?"}
+{"answer": "paper drum", "context": [], "split": "test", "stage": "two-forms-in-order", "text": "paper drum"}
+{"answer": "paper drum red", "context": [], "split": "test", "stage": "three-unrelated-forms", "text": "paper drum red"}
+{"answer": "gray", "context": ["The drum is gray."], "split": "test", "stage": "property-and-thing", "text": "What color is the drum?"}
+{"answer": "in the paper box", "context": ["The drum is in the paper box."], "split": "test", "stage": "where-in-or-on", "text": "Where is the drum?"}
+{"answer": "bell wood", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "bell wood"}
+{"answer": "bell wood green", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "bell wood green"}
+{"answer": "blue", "context": ["The bell is blue."], "split": "train", "stage": "property-and-thing", "text": "What color is the bell?"}
+{"answer": "on the wood box", "context": ["The bell is on the wood box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the bell?"}
+{"answer": "bell glass", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "bell glass"}
+{"answer": "bell glass gold", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "bell glass gold"}
+{"answer": "green", "context": ["The bell is green."], "split": "train", "stage": "property-and-thing", "text": "What color is the bell?"}
+{"answer": "on the glass box", "context": ["The bell is on the glass box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the bell?"}
+{"answer": "bell stone", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "bell stone"}
+{"answer": "bell stone gray", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "bell stone gray"}
+{"answer": "red", "context": ["The bell is red."], "split": "train", "stage": "property-and-thing", "text": "What color is the bell?"}
+{"answer": "in the stone box", "context": ["The bell is in the stone box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the bell?"}
+{"answer": "bell metal", "context": [], "split": "validation", "stage": "two-forms-in-order", "text": "bell metal"}
+{"answer": "bell metal black", "context": [], "split": "validation", "stage": "three-unrelated-forms", "text": "bell metal black"}
+{"answer": "gold", "context": ["The bell is gold."], "split": "validation", "stage": "property-and-thing", "text": "What color is the bell?"}
+{"answer": "in the metal box", "context": ["The bell is in the metal box."], "split": "validation", "stage": "where-in-or-on", "text": "Where is the bell?"}
+{"answer": "bell clay", "context": [], "split": "test", "stage": "two-forms-in-order", "text": "bell clay"}
+{"answer": "bell clay green", "context": [], "split": "test", "stage": "three-unrelated-forms", "text": "bell clay green"}
+{"answer": "pink", "context": ["The bell is pink."], "split": "test", "stage": "property-and-thing", "text": "What color is the bell?"}
+{"answer": "on the clay box", "context": ["The bell is on the clay box."], "split": "test", "stage": "where-in-or-on", "text": "Where is the bell?"}
+{"answer": "bell silk", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "bell silk"}
+{"answer": "bell silk black", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "bell silk black"}
+{"answer": "black", "context": ["The bell is black."], "split": "train", "stage": "property-and-thing", "text": "What color is the bell?"}
+{"answer": "in the silk box", "context": ["The bell is in the silk box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the bell?"}
+{"answer": "wood lamp", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "wood lamp"}
+{"answer": "wood lamp red", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "wood lamp red"}
+{"answer": "blue", "context": ["The lamp is blue."], "split": "train", "stage": "property-and-thing", "text": "What color is the lamp?"}
+{"answer": "in the wood box", "context": ["The lamp is in the wood box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the lamp?"}
+{"answer": "glass lamp", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "glass lamp"}
+{"answer": "glass lamp pink", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "glass lamp pink"}
+{"answer": "green", "context": ["The lamp is green."], "split": "train", "stage": "property-and-thing", "text": "What color is the lamp?"}
+{"answer": "in the glass box", "context": ["The lamp is in the glass box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the lamp?"}
+{"answer": "stone lamp", "context": [], "split": "validation", "stage": "two-forms-in-order", "text": "stone lamp"}
+{"answer": "stone lamp white", "context": [], "split": "validation", "stage": "three-unrelated-forms", "text": "stone lamp white"}
+{"answer": "red", "context": ["The lamp is red."], "split": "validation", "stage": "property-and-thing", "text": "What color is the lamp?"}
+{"answer": "on the stone box", "context": ["The lamp is on the stone box."], "split": "validation", "stage": "where-in-or-on", "text": "Where is the lamp?"}
+{"answer": "metal lamp", "context": [], "split": "test", "stage": "two-forms-in-order", "text": "metal lamp"}
+{"answer": "metal lamp blue", "context": [], "split": "test", "stage": "three-unrelated-forms", "text": "metal lamp blue"}
+{"answer": "gold", "context": ["The lamp is gold."], "split": "test", "stage": "property-and-thing", "text": "What color is the lamp?"}
+{"answer": "on the metal box", "context": ["The lamp is on the metal box."], "split": "test", "stage": "where-in-or-on", "text": "Where is the lamp?"}
+{"answer": "wool lamp", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "wool lamp"}
+{"answer": "wool lamp white", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "wool lamp white"}
+{"answer": "white", "context": ["The lamp is white."], "split": "train", "stage": "property-and-thing", "text": "What color is the lamp?"}
+{"answer": "on the wool box", "context": ["The lamp is on the wool box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the lamp?"}
+{"answer": "silk lamp", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "silk lamp"}
+{"answer": "silk lamp blue", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "silk lamp blue"}
+{"answer": "black", "context": ["The lamp is black."], "split": "train", "stage": "property-and-thing", "text": "What color is the lamp?"}
+{"answer": "on the silk box", "context": ["The lamp is on the silk box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the lamp?"}
+{"answer": "book wood", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "book wood"}
+{"answer": "book wood gold", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "book wood gold"}
+{"answer": "blue", "context": ["The book is blue."], "split": "train", "stage": "property-and-thing", "text": "What color is the book?"}
+{"answer": "on the wood box", "context": ["The book is on the wood box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the book?"}
+{"answer": "book glass", "context": [], "split": "validation", "stage": "two-forms-in-order", "text": "book glass"}
+{"answer": "book glass gray", "context": [], "split": "validation", "stage": "three-unrelated-forms", "text": "book glass gray"}
+{"answer": "green", "context": ["The book is green."], "split": "validation", "stage": "property-and-thing", "text": "What color is the book?"}
+{"answer": "on the glass box", "context": ["The book is on the glass box."], "split": "validation", "stage": "where-in-or-on", "text": "Where is the book?"}
+{"answer": "book stone", "context": [], "split": "test", "stage": "two-forms-in-order", "text": "book stone"}
+{"answer": "book stone black", "context": [], "split": "test", "stage": "three-unrelated-forms", "text": "book stone black"}
+{"answer": "red", "context": ["The book is red."], "split": "test", "stage": "property-and-thing", "text": "What color is the book?"}
+{"answer": "in the stone box", "context": ["The book is in the stone box."], "split": "test", "stage": "where-in-or-on", "text": "Where is the book?"}
+{"answer": "book paper", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "book paper"}
+{"answer": "book paper gray", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "book paper gray"}
+{"answer": "gray", "context": ["The book is gray."], "split": "train", "stage": "property-and-thing", "text": "What color is the book?"}
+{"answer": "on the paper box", "context": ["The book is on the paper box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the book?"}
+{"answer": "book wool", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "book wool"}
+{"answer": "book wool black", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "book wool black"}
+{"answer": "white", "context": ["The book is white."], "split": "train", "stage": "property-and-thing", "text": "What color is the book?"}
+{"answer": "in the wool box", "context": ["The book is in the wool box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the book?"}
+{"answer": "book silk", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "book silk"}
+{"answer": "book silk green", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "book silk green"}
+{"answer": "black", "context": ["The book is black."], "split": "train", "stage": "property-and-thing", "text": "What color is the book?"}
+{"answer": "in the silk box", "context": ["The book is in the silk box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the book?"}
+{"answer": "wood cup", "context": [], "split": "validation", "stage": "two-forms-in-order", "text": "wood cup"}
+{"answer": "wood cup pink", "context": [], "split": "validation", "stage": "three-unrelated-forms", "text": "wood cup pink"}
+{"answer": "blue", "context": ["The cup is blue."], "split": "validation", "stage": "property-and-thing", "text": "What color is the cup?"}
+{"answer": "in the wood box", "context": ["The cup is in the wood box."], "split": "validation", "stage": "where-in-or-on", "text": "Where is the cup?"}
+{"answer": "glass cup", "context": [], "split": "test", "stage": "two-forms-in-order", "text": "glass cup"}
+{"answer": "glass cup white", "context": [], "split": "test", "stage": "three-unrelated-forms", "text": "glass cup white"}
+{"answer": "green", "context": ["The cup is green."], "split": "test", "stage": "property-and-thing", "text": "What color is the cup?"}
+{"answer": "in the glass box", "context": ["The cup is in the glass box."], "split": "test", "stage": "where-in-or-on", "text": "Where is the cup?"}
+{"answer": "clay cup", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "clay cup"}
+{"answer": "clay cup pink", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "clay cup pink"}
+{"answer": "pink", "context": ["The cup is pink."], "split": "train", "stage": "property-and-thing", "text": "What color is the cup?"}
+{"answer": "in the clay box", "context": ["The cup is in the clay box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the cup?"}
+{"answer": "paper cup", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "paper cup"}
+{"answer": "paper cup white", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "paper cup white"}
+{"answer": "gray", "context": ["The cup is gray."], "split": "train", "stage": "property-and-thing", "text": "What color is the cup?"}
+{"answer": "in the paper box", "context": ["The cup is in the paper box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the cup?"}
+{"answer": "wool cup", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "wool cup"}
+{"answer": "wool cup blue", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "wool cup blue"}
+{"answer": "white", "context": ["The cup is white."], "split": "train", "stage": "property-and-thing", "text": "What color is the cup?"}
+{"answer": "on the wool box", "context": ["The cup is on the wool box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the cup?"}
+{"answer": "silk cup", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "silk cup"}
+{"answer": "silk cup red", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "silk cup red"}
+{"answer": "black", "context": ["The cup is black."], "split": "train", "stage": "property-and-thing", "text": "What color is the cup?"}
+{"answer": "on the silk box", "context": ["The cup is on the silk box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the cup?"}
+{"answer": "coin wood", "context": [], "split": "test", "stage": "two-forms-in-order", "text": "coin wood"}
+{"answer": "coin wood gray", "context": [], "split": "test", "stage": "three-unrelated-forms", "text": "coin wood gray"}
+{"answer": "blue", "context": ["The coin is blue."], "split": "test", "stage": "property-and-thing", "text": "What color is the coin?"}
+{"answer": "on the wood box", "context": ["The coin is on the wood box."], "split": "test", "stage": "where-in-or-on", "text": "Where is the coin?"}
+{"answer": "coin metal", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "coin metal"}
+{"answer": "coin metal gold", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "coin metal gold"}
+{"answer": "gold", "context": ["The coin is gold."], "split": "train", "stage": "property-and-thing", "text": "What color is the coin?"}
+{"answer": "in the metal box", "context": ["The coin is in the metal box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the coin?"}
+{"answer": "coin clay", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "coin clay"}
+{"answer": "coin clay gray", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "coin clay gray"}
+{"answer": "pink", "context": ["The coin is pink."], "split": "train", "stage": "property-and-thing", "text": "What color is the coin?"}
+{"answer": "on the clay box", "context": ["The coin is on the clay box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the coin?"}
+{"answer": "coin paper", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "coin paper"}
+{"answer": "coin paper black", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "coin paper black"}
+{"answer": "gray", "context": ["The coin is gray."], "split": "train", "stage": "property-and-thing", "text": "What color is the coin?"}
+{"answer": "on the paper box", "context": ["The coin is on the paper box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the coin?"}
+{"answer": "coin wool", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "coin wool"}
+{"answer": "coin wool green", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "coin wool green"}
+{"answer": "white", "context": ["The coin is white."], "split": "train", "stage": "property-and-thing", "text": "What color is the coin?"}
+{"answer": "in the wool box", "context": ["The coin is in the wool box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the coin?"}
+{"answer": "coin silk", "context": [], "split": "validation", "stage": "two-forms-in-order", "text": "coin silk"}
+{"answer": "coin silk gold", "context": [], "split": "validation", "stage": "three-unrelated-forms", "text": "coin silk gold"}
+{"answer": "black", "context": ["The coin is black."], "split": "validation", "stage": "property-and-thing", "text": "What color is the coin?"}
+{"answer": "in the silk box", "context": ["The coin is in the silk box."], "split": "validation", "stage": "where-in-or-on", "text": "Where is the coin?"}
+{"answer": "stone key", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "stone key"}
+{"answer": "stone key red", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "stone key red"}
+{"answer": "red", "context": ["The key is red."], "split": "train", "stage": "property-and-thing", "text": "What color is the key?"}
+{"answer": "on the stone box", "context": ["The key is on the stone box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the key?"}
+{"answer": "metal key", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "metal key"}
+{"answer": "metal key pink", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "metal key pink"}
+{"answer": "gold", "context": ["The key is gold."], "split": "train", "stage": "property-and-thing", "text": "What color is the key?"}
+{"answer": "on the metal box", "context": ["The key is on the metal box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the key?"}
+{"answer": "clay key", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "clay key"}
+{"answer": "clay key white", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "clay key white"}
+{"answer": "pink", "context": ["The key is pink."], "split": "train", "stage": "property-and-thing", "text": "What color is the key?"}
+{"answer": "in the clay box", "context": ["The key is in the clay box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the key?"}
+{"answer": "paper key", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "paper key"}
+{"answer": "paper key blue", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "paper key blue"}
+{"answer": "gray", "context": ["The key is gray."], "split": "train", "stage": "property-and-thing", "text": "What color is the key?"}
+{"answer": "in the paper box", "context": ["The key is in the paper box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the key?"}
+{"answer": "wool key", "context": [], "split": "validation", "stage": "two-forms-in-order", "text": "wool key"}
+{"answer": "wool key red", "context": [], "split": "validation", "stage": "three-unrelated-forms", "text": "wool key red"}
+{"answer": "white", "context": ["The key is white."], "split": "validation", "stage": "property-and-thing", "text": "What color is the key?"}
+{"answer": "on the wool box", "context": ["The key is on the wool box."], "split": "validation", "stage": "where-in-or-on", "text": "Where is the key?"}
+{"answer": "silk key", "context": [], "split": "test", "stage": "two-forms-in-order", "text": "silk key"}
+{"answer": "silk key pink", "context": [], "split": "test", "stage": "three-unrelated-forms", "text": "silk key pink"}
+{"answer": "black", "context": ["The key is black."], "split": "test", "stage": "property-and-thing", "text": "What color is the key?"}
+{"answer": "on the silk box", "context": ["The key is on the silk box."], "split": "test", "stage": "where-in-or-on", "text": "Where is the key?"}
+{"answer": "hat glass", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "hat glass"}
+{"answer": "hat glass green", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "hat glass green"}
+{"answer": "green", "context": ["The hat is green."], "split": "train", "stage": "property-and-thing", "text": "What color is the hat?"}
+{"answer": "on the glass box", "context": ["The hat is on the glass box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the hat?"}
+{"answer": "hat stone", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "hat stone"}
+{"answer": "hat stone gold", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "hat stone gold"}
+{"answer": "red", "context": ["The hat is red."], "split": "train", "stage": "property-and-thing", "text": "What color is the hat?"}
+{"answer": "in the stone box", "context": ["The hat is in the stone box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the hat?"}
+{"answer": "hat metal", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "hat metal"}
+{"answer": "hat metal gray", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "hat metal gray"}
+{"answer": "gold", "context": ["The hat is gold."], "split": "train", "stage": "property-and-thing", "text": "What color is the hat?"}
+{"answer": "in the metal box", "context": ["The hat is in the metal box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the hat?"}
+{"answer": "hat clay", "context": [], "split": "train", "stage": "two-forms-in-order", "text": "hat clay"}
+{"answer": "hat clay black", "context": [], "split": "train", "stage": "three-unrelated-forms", "text": "hat clay black"}
+{"answer": "pink", "context": ["The hat is pink."], "split": "train", "stage": "property-and-thing", "text": "What color is the hat?"}
+{"answer": "on the clay box", "context": ["The hat is on the clay box."], "split": "train", "stage": "where-in-or-on", "text": "Where is the hat?"}
+{"answer": "hat paper", "context": [], "split": "validation", "stage": "two-forms-in-order", "text": "hat paper"}
+{"answer": "hat paper green", "context": [], "split": "validation", "stage": "three-unrelated-forms", "text": "hat paper green"}
+{"answer": "gray", "context": ["The hat is gray."], "split": "validation", "stage": "property-and-thing", "text": "What color is the hat?"}
+{"answer": "on the paper box", "context": ["The hat is on the paper box."], "split": "validation", "stage": "where-in-or-on", "text": "Where is the hat?"}
+{"answer": "hat wool", "context": [], "split": "test", "stage": "two-forms-in-order", "text": "hat wool"}
+{"answer": "hat wool gold", "context": [], "split": "test", "stage": "three-unrelated-forms", "text": "hat wool gold"}
+{"answer": "white", "context": ["The hat is white."], "split": "test", "stage": "property-and-thing", "text": "What color is the hat?"}
+{"answer": "in the wool box", "context": ["The hat is in the wool box."], "split": "test", "stage": "where-in-or-on", "text": "Where is the hat?"}

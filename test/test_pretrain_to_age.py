@@ -77,3 +77,26 @@ def test_train_to_age_rejects_numeric_output_before_scoring(tmp_path, monkeypatc
     import json
     report = json.loads((tmp_path / 'run/report.json').read_text())
     assert report['status'] == 'error' and report['history'] == []
+
+
+def test_temporal_practice_resolves_only_the_previous_input_of_each_episode():
+    import torch
+    from AgeChart import Question
+    from data import Data
+    from pretrain_to_age import teach
+    data = Data()
+    prior = (data.train_input, data.source_addresses, data.text_answers, data.has_supervised_outputs)
+    observed = []
+    def batch(*, questions, **kwargs):
+        q, = questions
+        observed.append((q.where, q.offset, data.what(q).what))
+        return object(), None
+    model = SimpleNamespace(inputSpace=SimpleNamespace(data=data, prepInput=lambda rows: torch.ones(1)),
+                            train=lambda: None, End=lambda: None, understand=lambda x: None,
+                            begin_presentation=lambda: None, flush_word_buffers=lambda: None,
+                            dispatch_soft_reset=lambda: None, post_tick_compact=lambda: None,
+                            dispatch_per_row_reset=lambda mask: None, runBatch=batch)
+    cases = [Question('What was there?', word, context=(word,)) for word in ('Ash', 'Bay')]
+    teach(model, cases, None, previous_input=True)
+    assert observed == [(1, -1, 'Ash'), (3, -1, 'Bay')]
+    assert (data.train_input, data.source_addresses, data.text_answers, data.has_supervised_outputs) == prior

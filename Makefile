@@ -51,7 +51,7 @@ run : $(VENV_STAMP)
 	cd bin && PYTHONPATH=. $(VENV_PYTHON_FROM_BIN) Models.py $(XML1)
 
 TRAIN_CMD = bin/train_notebook.py --model "$(MODEL)" --local-root "$(CORPUS_LOCAL_ROOT)"
-train : MODEL = data/MM_corpus_lessons.xml
+train : MODEL = data/MM_education.xml
 train : $(VENV_STAMP)
 	@set -eu; \
 	case "$(TRAIN_MEMORY_PERCENT)" in \
@@ -230,6 +230,7 @@ corpus:
 	$(VENV_PYTHON) bin/math_chain_corpus.py freeze --seed 20261112 --out data/math
 	$(VENV_PYTHON) bin/study_corpus.py --recipe data/eval/studies/recipe.json --output data/eval/studies --seed 20261113
 	$(VENV_PYTHON) bin/graded_lessons.py freeze
+	$(VENV_PYTHON) bin/vocabulary_reference.py freeze --local-root "$(CORPUS_LOCAL_ROOT)"
 	$(VENV_PYTHON) bin/training_corpus.py freeze --root . --local-root "$(CORPUS_LOCAL_ROOT)"
 
 corpus_audit:

@@ -25,6 +25,7 @@ def admit_training_forms(model, texts, answers=(), *, split='train'):
         raise ValueError('form admission accepts training data only')
     from Meronomy import percept_spans
     from WordSurfaces import is_lexical_form
+    spans = getattr(getattr(model, 'inputSpace', None), '_unit_span_fn', None) or percept_spans
     identity=model.perceptualSpace.percept_store.identity
     forms=set()
     answers = tuple(answers)
@@ -32,12 +33,12 @@ def admit_training_forms(model, texts, answers=(), *, split='train'):
     for answer in answers:
         if isinstance(answer, str):
             raw = answer.encode('ascii', errors='replace')
-            supplied.update(raw[start:end] for start, end in percept_spans(raw)
+            supplied.update(raw[start:end] for start, end in spans(raw)
                             if end > start and is_lexical_form(raw[start:end]))
     from itertools import chain
     for text in chain(texts,(answer for answer in answers if isinstance(answer,str))):
         raw=text.encode('ascii',errors='replace')
-        forms.update(raw[start:end] for start,end in percept_spans(raw) if end>start)
+        forms.update(raw[start:end] for start,end in spans(raw) if end>start)
     admitted=[]
     for raw in sorted(forms):
         # Native targets and the common reverse share one event per byte.

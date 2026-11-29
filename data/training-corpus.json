@@ -2,6 +2,23 @@
  "gate": "part B starts only on Alec's word after the operator table of A3 (plan section 8)",
  "heldout": [
   {
+   "name": "cut.validation",
+   "rule": "eight reserved nonadjacent pairs per delimiter",
+   "source": "data/math/cut.jsonl"
+  },
+  {
+   "name": "early recall and recognition",
+   "source": "data/lessons/early-age.json"
+  },
+  {
+   "name": "reading subgoals",
+   "source": "data/math/reading-subgoals.jsonl"
+  },
+  {
+   "name": "passage validation and test",
+   "source": "data/lessons/passage-transfer.json"
+  },
+  {
    "name": "lessons.heldout",
    "source": "data/lessons/parts-of-speech.json"
   },
@@ -29,7 +46,7 @@
   },
   {
    "name": "held-out cost (H11)",
-   "sha256": "44e34849436facfbdc527068c3db6bc341452d84e76d81387cc103e13e7dc0bd",
+   "sha256": "081d21f19bf3a8bd35dfcc7b62c6298735891b006086576f8ee30df1a48dc15e",
    "source": "data/eval/heldout-cost.json"
   },
   {
@@ -54,12 +71,12 @@
   "B3"
  ],
  "part_b_scan": {
-  "held_out_digest": "233e3333f81c8b5187dd5cb275ade108693e45d5f7d19590e22abdc4f3a9b8c8",
-  "held_out_sentences": 3612,
+  "held_out_digest": "c5d1b7066faab821102bb7bfd975926134ac0e963bddbdadcc4805fceff8dbdd",
+  "held_out_sentences": 3886,
   "occurrences": {
    "a cat.": 13,
+   "aster": 1,
    "dog fish.": 1,
-   "hen": 1,
    "hen.": 1,
    "nora.": 2,
    "rests.": 1,
@@ -76,29 +93,48 @@
   "A1": {
    "files": [
     {
-     "path": "data/lessons/parts-of-speech.json",
-     "sha256": "4c2345434591b73569273da06cedf70af928d3b37eeb8065c355193abea95a72"
-    },
-    {
      "path": "data/math/cut.jsonl",
-     "sha256": "c7cdce213596c4bdafe7a2d49bdb69dab8906ed4ef0639994c57eda099c05cfe"
+     "sha256": "2f9fc127643c22e5236bcab0ec6b3e4a8c9afe360449a827f31669d60f7da850"
     },
     {
      "path": "data/lessons/early-age.json",
      "sha256": "89cc22d2c72381164d4a2eae4db1f8672ac6643fa3611b97ce08a487ae4e5a54"
+    },
+    {
+     "path": "data/lessons/parts-of-speech.json",
+     "sha256": "4c2345434591b73569273da06cedf70af928d3b37eeb8065c355193abea95a72"
+    },
+    {
+     "path": "data/assessment/vocabulary-reference.json",
+     "sha256": "a66ec2db3183f745f900b7fc3b88683202bb40993fb10f6ef0b3757ebfb52a44"
     }
    ],
    "lessons": [
     "words",
     "interpret"
    ],
-   "name": "words only"
+   "name": "words only",
+   "prelude": {
+    "group_by": "stage",
+    "order": [
+     "single",
+     "space",
+     "delimiter",
+     "digits",
+     "number-word"
+    ],
+    "source": "data/math/cut.jsonl"
+   }
   },
   "A2": {
    "files": [
     {
      "path": "data/lessons/parts-of-speech.json",
      "sha256": "4c2345434591b73569273da06cedf70af928d3b37eeb8065c355193abea95a72"
+    },
+    {
+     "path": "data/math/reading-subgoals.jsonl",
+     "sha256": "38b7edae6a95efa14bafcda7c71518f199fa0800b5c8b191b017893007a5b595"
     },
     {
      "path": "data/games/manifest.json",
@@ -125,15 +161,15 @@
    "files": [
     {
      "path": "data/math/manifest.json",
-     "sha256": "2e2e000e43375e34c7a37fedd4480ec3763d9c13e00bc6f4383c74f8fa205719"
+     "sha256": "7c34c66331df03abb123b3df5096a39ec54fb151a9cc3065fa00963e1c1878e3"
     },
     {
      "path": "data/math/exercises.jsonl",
-     "sha256": "fa097bf581400ef951ad73837ef670518d209486d6a35951274908ec0eaaa973"
+     "sha256": "cd96302c5e748b9c51efbb1241e13a9698264587b9185712d608a68d8a525c3d"
     },
     {
      "path": "data/lessons/passage-transfer.json",
-     "sha256": "2cc5b43b8e85554426a3d92e2677d5ce17fa625cd65319070065020f850f2229"
+     "sha256": "c83a6c1b06c8c50a51511cdb86fd233656c343f7092fe85d6e5f5e8cb76e5870"
     }
    ],
    "name": "math"

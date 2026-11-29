@@ -31,9 +31,9 @@ def echo_lesson():
     return tuple(Question(case['text'], case['answer']) for case in held['cases'])
 
 
-def early_lessons(split):
+def early_lessons(split, *, source=DATA / 'lessons/early-age.json'):
     """Present the same tasks with a reserved cast for assessment."""
-    spec = json.loads((DATA / 'lessons/early-age.json').read_text())
+    spec = json.loads(source.read_text())
     if set(spec['train']).intersection(spec['heldout']):
         raise ValueError('early age lessons must reserve the assessment cast')
     recall, forms = [], []

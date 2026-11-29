@@ -23,6 +23,8 @@ def bundle(local_root, output):
                 paths.extend((ROOT/'data').glob(pattern))
             for name in ('games','felt','math','lessons','assessment'):
                 paths.extend(p for p in (ROOT/'data'/name).rglob('*') if p.is_file())
+            paths.extend(ROOT / name for name in (
+                'test/bounded_tests.py', 'data/eval/stage-models.json', 'data/eval/heldout-cost.json'))
             for path in paths:
                 archive.add(path,arcname=path.relative_to(ROOT))
             archive.add(manifest,arcname=manifest.relative_to(local_root))

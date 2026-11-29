@@ -3583,6 +3583,1276 @@
    "sha256": "288cb7200554461060f9a928eb4ebbe096ac7106d104000cdcc4ac172135ed22"
   },
   {
+   "key": "10-0",
+   "kind": "cut",
+   "sentences": [
+    "A\nAfter"
+   ],
+   "sha256": "2c50d44d5bbd360edd79572aca7b60cc2b1f5d838d39fec3f4db46ce79ca2271"
+  },
+  {
+   "key": "10-1",
+   "kind": "cut",
+   "sentences": [
+    "Add\nAll"
+   ],
+   "sha256": "a259b3cf0199d8b589e704869dbf5f4033131a4f54e05de4fc91a6f6153bf8f5"
+  },
+  {
+   "key": "10-2",
+   "kind": "cut",
+   "sentences": [
+    "After\nAnna"
+   ],
+   "sha256": "12455780546c771fcf1950b3b5ce267955f835aa6ba8ddefae55497859b73dbf"
+  },
+  {
+   "key": "10-3",
+   "kind": "cut",
+   "sentences": [
+    "All\nArlo"
+   ],
+   "sha256": "da9a5c64d1aaa21c9f69cf9b5bd3cf4a35f33793df950d8e9fd6c6bb0bc6fe2e"
+  },
+  {
+   "key": "10-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna\nAsh"
+   ],
+   "sha256": "33e4f3ccd8363d5cf4e39846edaa457ba460d13bafc8a99e86b99a74d5d697de"
+  },
+  {
+   "key": "10-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo\nAt"
+   ],
+   "sha256": "7d2ec2da6cbb59b21b352967725bf521a8c1e0f6158f1ffefaea1a0e61f1ad0b"
+  },
+  {
+   "key": "10-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash\nBay"
+   ],
+   "sha256": "e937be99aab711707d276c8c503c48d1b9f3a7dc7e0be5795a7bde65e1e366cf"
+  },
+  {
+   "key": "10-7",
+   "kind": "cut",
+   "sentences": [
+    "At\nBees"
+   ],
+   "sha256": "f34165d114827cfe6b579e7f2e0922deda0ea16666258aed07e6cb0398cb75cf"
+  },
+  {
+   "key": "32-0",
+   "kind": "cut",
+   "sentences": [
+    "A After"
+   ],
+   "sha256": "2c50d44d5bbd360edd79572aca7b60cc2b1f5d838d39fec3f4db46ce79ca2271"
+  },
+  {
+   "key": "32-1",
+   "kind": "cut",
+   "sentences": [
+    "Add All"
+   ],
+   "sha256": "a259b3cf0199d8b589e704869dbf5f4033131a4f54e05de4fc91a6f6153bf8f5"
+  },
+  {
+   "key": "32-2",
+   "kind": "cut",
+   "sentences": [
+    "After Anna"
+   ],
+   "sha256": "12455780546c771fcf1950b3b5ce267955f835aa6ba8ddefae55497859b73dbf"
+  },
+  {
+   "key": "32-3",
+   "kind": "cut",
+   "sentences": [
+    "All Arlo"
+   ],
+   "sha256": "da9a5c64d1aaa21c9f69cf9b5bd3cf4a35f33793df950d8e9fd6c6bb0bc6fe2e"
+  },
+  {
+   "key": "32-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna Ash"
+   ],
+   "sha256": "33e4f3ccd8363d5cf4e39846edaa457ba460d13bafc8a99e86b99a74d5d697de"
+  },
+  {
+   "key": "32-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo At"
+   ],
+   "sha256": "7d2ec2da6cbb59b21b352967725bf521a8c1e0f6158f1ffefaea1a0e61f1ad0b"
+  },
+  {
+   "key": "32-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash Bay"
+   ],
+   "sha256": "e937be99aab711707d276c8c503c48d1b9f3a7dc7e0be5795a7bde65e1e366cf"
+  },
+  {
+   "key": "32-7",
+   "kind": "cut",
+   "sentences": [
+    "At Bees"
+   ],
+   "sha256": "f34165d114827cfe6b579e7f2e0922deda0ea16666258aed07e6cb0398cb75cf"
+  },
+  {
+   "key": "34-0",
+   "kind": "cut",
+   "sentences": [
+    "A\"After"
+   ],
+   "sha256": "20bb83d0c4ea7d3364d5140267740be460e7f3e298fe09954421239b088ac3b8"
+  },
+  {
+   "key": "34-1",
+   "kind": "cut",
+   "sentences": [
+    "Add\"All"
+   ],
+   "sha256": "f6e068104a659e4191ffb9d68f46ecea8e12783e53808637fc553b1b5af35d11"
+  },
+  {
+   "key": "34-2",
+   "kind": "cut",
+   "sentences": [
+    "After\"Anna"
+   ],
+   "sha256": "2640b3545f44f1f999e78a912f770c916cdad69a00b9d593c87d9a5af8a08d5d"
+  },
+  {
+   "key": "34-3",
+   "kind": "cut",
+   "sentences": [
+    "All\"Arlo"
+   ],
+   "sha256": "6f925bdbc01dae11fb330499d90f06be0c54e6d8463bf678c0ff312d51004839"
+  },
+  {
+   "key": "34-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna\"Ash"
+   ],
+   "sha256": "8db0b1194f88e040e40086dbf657591b9505303e2af00296514aad95b4f04f3f"
+  },
+  {
+   "key": "34-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo\"At"
+   ],
+   "sha256": "9f0887deaffd5e0f2007909f971aeda7e2cf8f17cacd0d637ca6e3d5d53c8a37"
+  },
+  {
+   "key": "34-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash\"Bay"
+   ],
+   "sha256": "5bc98644b5017e09841df828f6bce48b466d7444e16e55681518e5df446a62c1"
+  },
+  {
+   "key": "34-7",
+   "kind": "cut",
+   "sentences": [
+    "At\"Bees"
+   ],
+   "sha256": "e5dacc1dcd1aa09a4f28e42825f07b8496bb39972f9d2761efdfb98c0ede598b"
+  },
+  {
+   "key": "39-0",
+   "kind": "cut",
+   "sentences": [
+    "A'After"
+   ],
+   "sha256": "6c86280f29269a87cea127ad6b4f7e77d6c9a09c0b8379f229a1823d3d9ea651"
+  },
+  {
+   "key": "39-1",
+   "kind": "cut",
+   "sentences": [
+    "Add'All"
+   ],
+   "sha256": "9c56d54e63ea6c891e0d9a32dd41bad70b380cb4b73dad06175e563e8db82673"
+  },
+  {
+   "key": "39-2",
+   "kind": "cut",
+   "sentences": [
+    "After'Anna"
+   ],
+   "sha256": "261972868dbcabbd28ac488114c18fbbc18268261b2f22532c05f0cb767c20e7"
+  },
+  {
+   "key": "39-3",
+   "kind": "cut",
+   "sentences": [
+    "All'Arlo"
+   ],
+   "sha256": "ae4c28fb7f855ea712cdcddad05589f757eb6311c28e78161bd4c68683a153d7"
+  },
+  {
+   "key": "39-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna'Ash"
+   ],
+   "sha256": "f85bf3a8defb22b17b9e8e19f81aaf581f675586ea67f0a89112aa679e2bcfd3"
+  },
+  {
+   "key": "39-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo'At"
+   ],
+   "sha256": "cb19643b04627fbb5d47cada129e2cccac780a17b0c897b108dac88824dcda25"
+  },
+  {
+   "key": "39-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash'Bay"
+   ],
+   "sha256": "2de4e4a2b2c15b4b7ede10bb50c6bb8b8be0766da5311b116bf314a7fbc182c6"
+  },
+  {
+   "key": "39-7",
+   "kind": "cut",
+   "sentences": [
+    "At'Bees"
+   ],
+   "sha256": "7d9cfcd14024f00854376cf469fbd9b96ac867337b7713f9be60ca48fb4affe8"
+  },
+  {
+   "key": "40-0",
+   "kind": "cut",
+   "sentences": [
+    "A(After"
+   ],
+   "sha256": "45d4c442f501f5e82a55f4b542bd89df5520ba194318278ece0f99c476a840ea"
+  },
+  {
+   "key": "40-1",
+   "kind": "cut",
+   "sentences": [
+    "Add(All"
+   ],
+   "sha256": "6e1deb6b0f29f7074fa92c6b3e00891e6838a87a3ef536ca3a7971df77b37975"
+  },
+  {
+   "key": "40-2",
+   "kind": "cut",
+   "sentences": [
+    "After(Anna"
+   ],
+   "sha256": "85a48f39dedd0bfcf79ffbcc49cb1e9a67763ddded5932c002e4902e89ff15ca"
+  },
+  {
+   "key": "40-3",
+   "kind": "cut",
+   "sentences": [
+    "All(Arlo"
+   ],
+   "sha256": "1ad2654613c5aa436a26dc6762f25fa7c3c2f80c8b2aba2c43a702f0d9cdc7fa"
+  },
+  {
+   "key": "40-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna(Ash"
+   ],
+   "sha256": "671a6d67f5180c29016ffc1f30fb3a65697eea2bab82519b641b67c44f7ac94f"
+  },
+  {
+   "key": "40-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo(At"
+   ],
+   "sha256": "80eeef1943a01647e7b13ef3d2ed6961f2a9a3050a913990ec77c8c4cc647c4b"
+  },
+  {
+   "key": "40-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash(Bay"
+   ],
+   "sha256": "b6d4d687227e105894c630c1760f7e055bb36bff7e9ff5ce86da9408217fd88c"
+  },
+  {
+   "key": "40-7",
+   "kind": "cut",
+   "sentences": [
+    "At(Bees"
+   ],
+   "sha256": "5d26dce592967d5f08a3ad840f56b23794bc2b29c8569399ae29cf095fd1b91d"
+  },
+  {
+   "key": "41-0",
+   "kind": "cut",
+   "sentences": [
+    "A)After"
+   ],
+   "sha256": "5559291eb15f59ce13bf72b4c55d729e37130135461179c175fb4b9a901c4999"
+  },
+  {
+   "key": "41-1",
+   "kind": "cut",
+   "sentences": [
+    "Add)All"
+   ],
+   "sha256": "2e5f592a01aa6ee1bba2b347e4a10056698c5351ccd7d5c5fc8f0462b803e275"
+  },
+  {
+   "key": "41-2",
+   "kind": "cut",
+   "sentences": [
+    "After)Anna"
+   ],
+   "sha256": "d7c6f5d5c2c097944c94632d3a25d8889ca5c2d604bb5981e6731be3dee97d40"
+  },
+  {
+   "key": "41-3",
+   "kind": "cut",
+   "sentences": [
+    "All)Arlo"
+   ],
+   "sha256": "97d5d3cd5dd7ecb606c5c5f1884c7356e16ff1797ad801b33840899f62083525"
+  },
+  {
+   "key": "41-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna)Ash"
+   ],
+   "sha256": "4f3813915b2060c05bf568a1675a95eb10371ab16b6092480d26e95a433c7fbc"
+  },
+  {
+   "key": "41-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo)At"
+   ],
+   "sha256": "9a69b8ae4aa4135f55bf440e297613c5eba045ee7eb35595eb9521c1dab587d3"
+  },
+  {
+   "key": "41-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash)Bay"
+   ],
+   "sha256": "62b5ed2cb3013bdd2344521cddd825c433e0255c45d36361f28c1c9decda8a80"
+  },
+  {
+   "key": "41-7",
+   "kind": "cut",
+   "sentences": [
+    "At)Bees"
+   ],
+   "sha256": "a04550e4df3e4d567fb29a5e90142a0d4c06b82cfe0c3cb5ac7569f8a5d9e7b3"
+  },
+  {
+   "key": "43-0",
+   "kind": "cut",
+   "sentences": [
+    "A+After"
+   ],
+   "sha256": "f2a1b8794cb508ab78dd3da72a0ae50afeebe3562e3e9ad6877e847d5811a68f"
+  },
+  {
+   "key": "43-1",
+   "kind": "cut",
+   "sentences": [
+    "Add+All"
+   ],
+   "sha256": "08619d5e2f58a22426eb8bc8697988b9b5161dc950f00fd735d06376ddd9d1fa"
+  },
+  {
+   "key": "43-2",
+   "kind": "cut",
+   "sentences": [
+    "After+Anna"
+   ],
+   "sha256": "1afb4d9f75906b18336062dc1ccf423790f04eff4c1064f2d905770153148757"
+  },
+  {
+   "key": "43-3",
+   "kind": "cut",
+   "sentences": [
+    "All+Arlo"
+   ],
+   "sha256": "7dd15582c3d9f6409615f6ff7896d832c62d14891e23c0ca8b516c2096fdd371"
+  },
+  {
+   "key": "43-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna+Ash"
+   ],
+   "sha256": "c7ee78cfe3fb12d88566bd28d0fbe4197f9dc9487f245f5c4f437218413df30b"
+  },
+  {
+   "key": "43-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo+At"
+   ],
+   "sha256": "cf22ee609174c87402a756d873062ec0e137f3edd652d28809c687d4aa026612"
+  },
+  {
+   "key": "43-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash+Bay"
+   ],
+   "sha256": "699f2d53807b71cc95106481de1caaf1da313107e654f120cb464949e9b185f8"
+  },
+  {
+   "key": "43-7",
+   "kind": "cut",
+   "sentences": [
+    "At+Bees"
+   ],
+   "sha256": "8fbf1594278f2f96e7c0e6eeda542967bd9a61c22c254c00c3e1de45beaac172"
+  },
+  {
+   "key": "44-0",
+   "kind": "cut",
+   "sentences": [
+    "A,After"
+   ],
+   "sha256": "a9bc51a99b64e36052511b1cb507b37c347467d2f8358ea41326e3e115aef113"
+  },
+  {
+   "key": "44-1",
+   "kind": "cut",
+   "sentences": [
+    "Add,All"
+   ],
+   "sha256": "f63770fd7a864e7c7e1a0d8435555c87731c0e20da57f546e7154321dc6688fc"
+  },
+  {
+   "key": "44-2",
+   "kind": "cut",
+   "sentences": [
+    "After,Anna"
+   ],
+   "sha256": "47b57c6df742f0f2245ce0e221e4964bbb2e2d94623830b51ec1885ec2261b88"
+  },
+  {
+   "key": "44-3",
+   "kind": "cut",
+   "sentences": [
+    "All,Arlo"
+   ],
+   "sha256": "98b31008c37072df9342e455cfddcf99d404b18915d522ab535b6c1d0cf1410f"
+  },
+  {
+   "key": "44-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna,Ash"
+   ],
+   "sha256": "d5a5c5226ef390a38e83f6fd4b493a2c7ec0c3deb8370668fb05c9417ebd944c"
+  },
+  {
+   "key": "44-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo,At"
+   ],
+   "sha256": "87473f45a7d6a2b0a805bbd40196630eedcb5101f266813f3f9a87cf86a64eb8"
+  },
+  {
+   "key": "44-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash,Bay"
+   ],
+   "sha256": "d4a62da26630af9e25d89095f310a7821e70f8ff0dfbe735150d2a3f5e611e7b"
+  },
+  {
+   "key": "44-7",
+   "kind": "cut",
+   "sentences": [
+    "At,Bees"
+   ],
+   "sha256": "6be5aa1cdf318b785b535b8a7fed13be960417f33db3fc18c204366071cbf7c3"
+  },
+  {
+   "key": "45-0",
+   "kind": "cut",
+   "sentences": [
+    "A-After"
+   ],
+   "sha256": "195e34c9a17b01d1eb54aa1ebf758607663d61c8c442d6ee404603a180c12e20"
+  },
+  {
+   "key": "45-1",
+   "kind": "cut",
+   "sentences": [
+    "Add-All"
+   ],
+   "sha256": "c523de6bc0ca2d45f78a7c67338436fe4ec3b740d9de85bca6ad72ce8fe41894"
+  },
+  {
+   "key": "45-2",
+   "kind": "cut",
+   "sentences": [
+    "After-Anna"
+   ],
+   "sha256": "adbf82c853fcbe35a3c33e0d3295d60475843e468e862fd683a1002aeaa711c5"
+  },
+  {
+   "key": "45-3",
+   "kind": "cut",
+   "sentences": [
+    "All-Arlo"
+   ],
+   "sha256": "158e01727f9aaaa507c1ec3e02d2f8e16b5f7c4a23112489a59d914a81acdead"
+  },
+  {
+   "key": "45-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna-Ash"
+   ],
+   "sha256": "3744bc8e5d239dec10b3208c342e4773ab64c7c563a0f2b8f59483bce3b1a750"
+  },
+  {
+   "key": "45-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo-At"
+   ],
+   "sha256": "cc259cc7709962262f67e9d833cc8aa9b9ce5ed74195479094a3216e72ef6123"
+  },
+  {
+   "key": "45-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash-Bay"
+   ],
+   "sha256": "1b26d7b1684cf8b0f987accfeb4501828ff301dbc00e9125ca4ec36b8d92b217"
+  },
+  {
+   "key": "45-7",
+   "kind": "cut",
+   "sentences": [
+    "At-Bees"
+   ],
+   "sha256": "f5d26c8ef1f4ad4092147f6c2b605814ca2b841bd0a808add2a179bcd0ddf832"
+  },
+  {
+   "key": "46-0",
+   "kind": "cut",
+   "sentences": [
+    "A.After"
+   ],
+   "sha256": "5a62b24818e8ab0e7df764fbc346bb0792f6ba31b5ac92c31c3a039da3b6b2c7"
+  },
+  {
+   "key": "46-1",
+   "kind": "cut",
+   "sentences": [
+    "Add.All"
+   ],
+   "sha256": "2387543e14b4908daaa19773376b2f50fae6536802c55b6a3295d2f3ba378258"
+  },
+  {
+   "key": "46-2",
+   "kind": "cut",
+   "sentences": [
+    "After.Anna"
+   ],
+   "sha256": "5b2881ddd04d3425c665ce536e96ef852a552503ee7737252438eac3bdf9f61a"
+  },
+  {
+   "key": "46-3",
+   "kind": "cut",
+   "sentences": [
+    "All.Arlo"
+   ],
+   "sha256": "25f395d877a576aaa481868e40cbd8d8619d399a7fe9b801d6e70b8b8182bf78"
+  },
+  {
+   "key": "46-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna.Ash"
+   ],
+   "sha256": "daf701127ac03a37d153c91331b7d4ca67193b2b853e117bf78ad48cc9302646"
+  },
+  {
+   "key": "46-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo.At"
+   ],
+   "sha256": "0f3ac632245c795f2e5a35170500855d35d4a18393fd9c8b726557f9c6a40490"
+  },
+  {
+   "key": "46-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash.Bay"
+   ],
+   "sha256": "475afbf95dd1fe27b0ca6c052cac8172db9d9de42a7d248acf274d5e178602c6"
+  },
+  {
+   "key": "46-7",
+   "kind": "cut",
+   "sentences": [
+    "At.Bees"
+   ],
+   "sha256": "0c2b2b41c351db234db32c9c48907b08d7d0dc1c693267fd4ed9dd36435739ab"
+  },
+  {
+   "key": "47-0",
+   "kind": "cut",
+   "sentences": [
+    "A/After"
+   ],
+   "sha256": "1e473a17efc9e4f6be6463461c10240208762dbd887babf9df1beff9661ec156"
+  },
+  {
+   "key": "47-1",
+   "kind": "cut",
+   "sentences": [
+    "Add/All"
+   ],
+   "sha256": "ef07c79d3aebffdaf18ce5552fc05af8648cb3b70803ad62d74e66dd1ff2d41b"
+  },
+  {
+   "key": "47-2",
+   "kind": "cut",
+   "sentences": [
+    "After/Anna"
+   ],
+   "sha256": "6e3376ec3c5311e5289f74ada0988498ebaebcc5e16aa84da4c7a96cfbae9f98"
+  },
+  {
+   "key": "47-3",
+   "kind": "cut",
+   "sentences": [
+    "All/Arlo"
+   ],
+   "sha256": "082cd7ddc3e8dd9a571a438eafcadc25777ae8a771079360b7ff7ab7cc434e42"
+  },
+  {
+   "key": "47-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna/Ash"
+   ],
+   "sha256": "6651387c1aeda501e7133100c468db4ce59eb181d38878eec4639065ef4b8fb2"
+  },
+  {
+   "key": "47-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo/At"
+   ],
+   "sha256": "b5b5c6fef4eb107959ba469ffcfc47e284efee50bec4e16921cae9ee25b54e1d"
+  },
+  {
+   "key": "47-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash/Bay"
+   ],
+   "sha256": "b44737b7eb05fe58bd609bd222006187b9c0da717fe041431a666ac4d1de90ab"
+  },
+  {
+   "key": "47-7",
+   "kind": "cut",
+   "sentences": [
+    "At/Bees"
+   ],
+   "sha256": "df94e97b8899b61c17b58a1b613c26a2ab62d2515b57b2e63567fc172f4233f4"
+  },
+  {
+   "key": "58-0",
+   "kind": "cut",
+   "sentences": [
+    "A:After"
+   ],
+   "sha256": "0cdeff0bf411bc666b2918fdf6b282873ce146cbf33ced259d9140b652636072"
+  },
+  {
+   "key": "58-1",
+   "kind": "cut",
+   "sentences": [
+    "Add:All"
+   ],
+   "sha256": "6a0f5ad0345c7c9653cadc1603043791e95593f061b3a42a7f464df007680439"
+  },
+  {
+   "key": "58-2",
+   "kind": "cut",
+   "sentences": [
+    "After:Anna"
+   ],
+   "sha256": "3be58b0ae5d0683609cc744866d3a83efe714b82d1e923503b8badcd5217e08b"
+  },
+  {
+   "key": "58-3",
+   "kind": "cut",
+   "sentences": [
+    "All:Arlo"
+   ],
+   "sha256": "ba4dcb84b2263324dec0af8bc27fbe85a9d90b484fb9777f956e9abc19a156a0"
+  },
+  {
+   "key": "58-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna:Ash"
+   ],
+   "sha256": "b1d30c63f9eeb6bf673197cc83980c083ac05c761bc85fc21e0dd3d41283303f"
+  },
+  {
+   "key": "58-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo:At"
+   ],
+   "sha256": "b9c473104703a616409eb8c8504695c418fc94b87b1464c2e3a4f34a4f7dab65"
+  },
+  {
+   "key": "58-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash:Bay"
+   ],
+   "sha256": "f30ebbd14a1229c0b4789b08a2215ab89b1a82e885f1e867fa708135985f5162"
+  },
+  {
+   "key": "58-7",
+   "kind": "cut",
+   "sentences": [
+    "At:Bees"
+   ],
+   "sha256": "c6b1fe61038d28640556b6f608fbf3c9f6545f41d53e4e84427c42d288da4a16"
+  },
+  {
+   "key": "61-0",
+   "kind": "cut",
+   "sentences": [
+    "A=After"
+   ],
+   "sha256": "d7dc71282dcea304d391d134c2c56e46f1eed77e4c8cb23393fbd98087a982a8"
+  },
+  {
+   "key": "61-1",
+   "kind": "cut",
+   "sentences": [
+    "Add=All"
+   ],
+   "sha256": "cde41e13f27f6eda17ea68e18a010dbe4c481cc4abe0a66aeafa3dacabab76dd"
+  },
+  {
+   "key": "61-2",
+   "kind": "cut",
+   "sentences": [
+    "After=Anna"
+   ],
+   "sha256": "0b1ee11e81007160d934bb1817a40e9412d8ccb1972d32da0e161c4663cce140"
+  },
+  {
+   "key": "61-3",
+   "kind": "cut",
+   "sentences": [
+    "All=Arlo"
+   ],
+   "sha256": "1c0f062238a8202332e560c1d1f03e6dc22d8a78b420f0a2ee21b553aa8d7fff"
+  },
+  {
+   "key": "61-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna=Ash"
+   ],
+   "sha256": "72f1dcc6c7180c28420a1c5f07da57d43cd635f994901dc7cad06400cfcda4d3"
+  },
+  {
+   "key": "61-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo=At"
+   ],
+   "sha256": "4240f5e4f08823a44e124771dc651bd3a465e47423d87426d341158d7cd448e3"
+  },
+  {
+   "key": "61-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash=Bay"
+   ],
+   "sha256": "c6fae64f089f6988ac52c185511ce1edc449017d18754c206490feee2d93a3f7"
+  },
+  {
+   "key": "61-7",
+   "kind": "cut",
+   "sentences": [
+    "At=Bees"
+   ],
+   "sha256": "be15e81d700f684d573743efed477b4a0cdef64d2d3373496659d5dd8518ab82"
+  },
+  {
+   "key": "63-0",
+   "kind": "cut",
+   "sentences": [
+    "A?After"
+   ],
+   "sha256": "9e4a1369a63dc7554605b31fe41c5180814bbef119e885d30ca47b4f78dfc193"
+  },
+  {
+   "key": "63-1",
+   "kind": "cut",
+   "sentences": [
+    "Add?All"
+   ],
+   "sha256": "9fae9b2e2f7ed06f24fb4e4dd00782f8f1e9a92349532e61acbefd599b981e10"
+  },
+  {
+   "key": "63-2",
+   "kind": "cut",
+   "sentences": [
+    "After?Anna"
+   ],
+   "sha256": "059db58339d0e4b1706e4e219ba8bd63cd9a00722c4a45bf55b950a8d6c64726"
+  },
+  {
+   "key": "63-3",
+   "kind": "cut",
+   "sentences": [
+    "All?Arlo"
+   ],
+   "sha256": "224bf42f650b47e4e75dd40fcef4f1c9de13f1d00f4a6e4a28bec1d1f547a360"
+  },
+  {
+   "key": "63-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna?Ash"
+   ],
+   "sha256": "aa7435af1e9a2b488e6eade0ec72354003411d6862ce3bdf9a5b5f2bba4394c1"
+  },
+  {
+   "key": "63-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo?At"
+   ],
+   "sha256": "346d9ad1b292adabb0ecf7d7ace889b9d4960fe063ed9929653ac513be422091"
+  },
+  {
+   "key": "63-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash?Bay"
+   ],
+   "sha256": "783bcb06e9c9ccda2f0373d824191589aadab3696ed6587294cf69a4c34ae7d1"
+  },
+  {
+   "key": "63-7",
+   "kind": "cut",
+   "sentences": [
+    "At?Bees"
+   ],
+   "sha256": "b6dd64d2392ba92311f617d4bdaa5185bba508c0d90d3c9a984733ef6b9c1c17"
+  },
+  {
+   "key": "91-0",
+   "kind": "cut",
+   "sentences": [
+    "A[After"
+   ],
+   "sha256": "63eb1736a002b8d36a4969ebe0e615fd69f62e2d1dbfda2695b82f2a7fbe7e14"
+  },
+  {
+   "key": "91-1",
+   "kind": "cut",
+   "sentences": [
+    "Add[All"
+   ],
+   "sha256": "f5fe91b7fdb9685d329c32b9a24ca0638398ddc344f273ed6e39a8e11a81fe88"
+  },
+  {
+   "key": "91-2",
+   "kind": "cut",
+   "sentences": [
+    "After[Anna"
+   ],
+   "sha256": "3053290426be7f4a519cef4a97f49a3993360fc26e6d1c4df02fe31b80c5b1b0"
+  },
+  {
+   "key": "91-3",
+   "kind": "cut",
+   "sentences": [
+    "All[Arlo"
+   ],
+   "sha256": "eb63b6b35740a2a52b2ed5cfb07173654450967cea2c53f2c33ac6987417749c"
+  },
+  {
+   "key": "91-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna[Ash"
+   ],
+   "sha256": "827810e1705ef03366d921f817ed1b2f766bf70ebf1c6cd0775a2b1989da07ae"
+  },
+  {
+   "key": "91-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo[At"
+   ],
+   "sha256": "4e8eb976e90c7da74d07b3d3879a3bfc6a556c204eeafb59aa72724fb8622c9a"
+  },
+  {
+   "key": "91-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash[Bay"
+   ],
+   "sha256": "9d66811a03cd064bc55765fe8bd2e585ff91fcc72a7fa0671bffc48b3bc53d01"
+  },
+  {
+   "key": "91-7",
+   "kind": "cut",
+   "sentences": [
+    "At[Bees"
+   ],
+   "sha256": "02165ed02395bf2900e54ffd0360d6f803f552beaa9a5665b413451585d44817"
+  },
+  {
+   "key": "93-0",
+   "kind": "cut",
+   "sentences": [
+    "A]After"
+   ],
+   "sha256": "3697f3cd252c7aedb1d10d1e04e27eadf8a214435ead29383ce5da3a97abadaf"
+  },
+  {
+   "key": "93-1",
+   "kind": "cut",
+   "sentences": [
+    "Add]All"
+   ],
+   "sha256": "d15e59d15a4884a9d2c2b8545a668d70f30ea21372e2f0dd48339c7a97c23c67"
+  },
+  {
+   "key": "93-2",
+   "kind": "cut",
+   "sentences": [
+    "After]Anna"
+   ],
+   "sha256": "3f4c134406ebc8734d0a48c27934d8b873db0476b22634a7cce7d83ea078748a"
+  },
+  {
+   "key": "93-3",
+   "kind": "cut",
+   "sentences": [
+    "All]Arlo"
+   ],
+   "sha256": "589107efcf2141a3b8ff2b154ab0be7cb8704f120de35707fe085ce1470cbd29"
+  },
+  {
+   "key": "93-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna]Ash"
+   ],
+   "sha256": "f7abde1432454f1cd0b0396501f51bb1e50a3b2c318b65ea1a1a82072570bce3"
+  },
+  {
+   "key": "93-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo]At"
+   ],
+   "sha256": "90d4bd6d8979ec195be2717d2c4a00907e82bc052f1dae5c4aedd67fec0beb89"
+  },
+  {
+   "key": "93-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash]Bay"
+   ],
+   "sha256": "235e79a8f4e33ba2c8b5c22793101b03b84c87b0b6332704384ceaa5de9e27f6"
+  },
+  {
+   "key": "93-7",
+   "kind": "cut",
+   "sentences": [
+    "At]Bees"
+   ],
+   "sha256": "9b9724c95a65ae2ac894a1714be13ce0d911539ac704b16811d7a56a4cd8b1f3"
+  },
+  {
+   "key": "94-0",
+   "kind": "cut",
+   "sentences": [
+    "A^After"
+   ],
+   "sha256": "45e7fc90daa1b84c619159b726d8d0d5b02a13c5306eee272ba12887253891b8"
+  },
+  {
+   "key": "94-1",
+   "kind": "cut",
+   "sentences": [
+    "Add^All"
+   ],
+   "sha256": "63288d3b042258e91a8833836097c44dfcf243407d560783f8a8c0f2df3c011f"
+  },
+  {
+   "key": "94-2",
+   "kind": "cut",
+   "sentences": [
+    "After^Anna"
+   ],
+   "sha256": "a72a7035ab897a800eca62252faab3807c97086e45e0912a70078f2efab0df65"
+  },
+  {
+   "key": "94-3",
+   "kind": "cut",
+   "sentences": [
+    "All^Arlo"
+   ],
+   "sha256": "5e480767c53ab4a1c7f037a3f7f04936bb8663458e61a25c70fca4378f6bd71e"
+  },
+  {
+   "key": "94-4",
+   "kind": "cut",
+   "sentences": [
+    "Anna^Ash"
+   ],
+   "sha256": "853bc81ba8e1f9cc3ced7359681d556c95e036d4ec364ea4e54d836048ce03c7"
+  },
+  {
+   "key": "94-5",
+   "kind": "cut",
+   "sentences": [
+    "Arlo^At"
+   ],
+   "sha256": "bff7d7ef2060fbbf75e567f38a4a6ee26b17d9b227cd9a7a7f0d34704f93dfea"
+  },
+  {
+   "key": "94-6",
+   "kind": "cut",
+   "sentences": [
+    "Ash^Bay"
+   ],
+   "sha256": "3a1c56b9d225ab8b4c9b761348e180b08986cb805678b01d4a277c16af2fef12"
+  },
+  {
+   "key": "94-7",
+   "kind": "cut",
+   "sentences": [
+    "At^Bees"
+   ],
+   "sha256": "911f718949b8e23cef051817be6bc90e63ce6fb9b14e6f3dddd04f73d1d64764"
+  },
+  {
+   "key": "one word-0",
+   "kind": "early",
+   "sentences": [
+    "Aster",
+    "What was there?"
+   ],
+   "sha256": "a495584d4f113b6bec4fa28c35196f95d12cc5904515e8b6f37ab96482712575"
+  },
+  {
+   "key": "one word-1",
+   "kind": "early",
+   "sentences": [
+    "Aster",
+    "What did you see?"
+   ],
+   "sha256": "654914c175818b086bef7fafa6ae69f28a3001ad5dc3e9fc6d453d54605e22d7"
+  },
+  {
+   "key": "one word-2",
+   "kind": "early",
+   "sentences": [
+    "Beryl",
+    "What was there?"
+   ],
+   "sha256": "adca331670566758e67804c799964234595df27a35d6503fa768049dbb3bfaf1"
+  },
+  {
+   "key": "one word-3",
+   "kind": "early",
+   "sentences": [
+    "Beryl",
+    "What did you see?"
+   ],
+   "sha256": "1fb53de2bf0c8cbcc6ea37d605f23c10b1ce55a905961c82ba6e0dfb05f7c84a"
+  },
+  {
+   "key": "one word-4",
+   "kind": "early",
+   "sentences": [
+    "Linden",
+    "What was there?"
+   ],
+   "sha256": "84a464563ac9b6fdb1d2968e67bb9d8a68e150c93e070469070497cf39b6f0a2"
+  },
+  {
+   "key": "one word-5",
+   "kind": "early",
+   "sentences": [
+    "Linden",
+    "What did you see?"
+   ],
+   "sha256": "b4d992c4ea9ccd55a55f6de313daffb2229c31be75639f781b0b71202c14c834"
+  },
+  {
+   "key": "one word-6",
+   "kind": "early",
+   "sentences": [
+    "Sorrel",
+    "What was there?"
+   ],
+   "sha256": "7a71234748c59ec7a61a0be7eee1b023e5c7e99f135694c6e035391fe9f805c1"
+  },
+  {
+   "key": "one word-7",
+   "kind": "early",
+   "sentences": [
+    "Sorrel",
+    "What did you see?"
+   ],
+   "sha256": "989aaf2dfaa91c6627830324d315f3a8239f9fae77f06ea5b8854df4cbe488df"
+  },
+  {
+   "key": "recognise a form-0",
+   "kind": "early",
+   "sentences": [
+    "Aster",
+    "Aster"
+   ],
+   "sha256": "7f5eaeeec1e2b36ab7e36a9ac6bf725152290bc577c8f74b437989b93ac2daa2"
+  },
+  {
+   "key": "recognise a form-1",
+   "kind": "early",
+   "sentences": [
+    "Aster",
+    "Asterx"
+   ],
+   "sha256": "899b7584ebed3f42c86f37918c291ce800db6e911765f96d3a21fd33c6141ce4"
+  },
+  {
+   "key": "recognise a form-2",
+   "kind": "early",
+   "sentences": [
+    "Beryl",
+    "Beryl"
+   ],
+   "sha256": "9b4d895233afb8696c5a3ff70a6f56bb11d8241977ca542d162cbf457be82206"
+  },
+  {
+   "key": "recognise a form-3",
+   "kind": "early",
+   "sentences": [
+    "Beryl",
+    "Berylx"
+   ],
+   "sha256": "c0ee5d767b52bd78222eae1a0c39ee365068409141a610e1e993b4258ea3fe54"
+  },
+  {
+   "key": "recognise a form-4",
+   "kind": "early",
+   "sentences": [
+    "Linden",
+    "Linden"
+   ],
+   "sha256": "4a9ffe145ee8f1d3251928b63fedc394b92697252ba57495d9527e6ee7288704"
+  },
+  {
+   "key": "recognise a form-5",
+   "kind": "early",
+   "sentences": [
+    "Linden",
+    "Lindenx"
+   ],
+   "sha256": "c04e9c6badeb7ebf2720b6fd2788936a0d0e9f7c5b3868274dab90633cb22cf6"
+  },
+  {
+   "key": "recognise a form-6",
+   "kind": "early",
+   "sentences": [
+    "Sorrel",
+    "Sorrel"
+   ],
+   "sha256": "e49cdaa37b14bf02886b392017d19a531fcf0cd6c3e1cf55f7ccd7f214bd9cfe"
+  },
+  {
+   "key": "recognise a form-7",
+   "kind": "early",
+   "sentences": [
+    "Sorrel",
+    "Sorrelx"
+   ],
+   "sha256": "0199cfc9648bd84a874a62dc05a994483c2992930f93c8edcc671002b274e46f"
+  },
+  {
+   "key": "0",
+   "kind": "passages",
+   "sentences": [
+    "The last train left. Nell still held two tickets, although her brother's chair had been empty all winter.",
+    "How many tickets did Nell keep?"
+   ],
+   "sha256": "df68357e61cb00d938d42d6b5e4b9986c3f152b23c2f08cca282a2c38efd9348"
+  },
+  {
+   "key": "1",
+   "kind": "passages",
+   "sentences": [
+    "Every instrument used the same clock. Agreement among the instruments could therefore conceal a common timing error.",
+    "Could all the instruments agree and still be wrong?"
+   ],
+   "sha256": "d5a0049509106ae8048aeedf357c8c035bf3c6ac07efc8e35f52eb766d105de4"
+  },
+  {
+   "key": "2",
+   "kind": "passages",
+   "sentences": [
+    "The teacher set one clock five minutes fast.",
+    "Later, every student arrived at the time shown by that clock.",
+    "What could make all the students early?"
+   ],
+   "sha256": "bb39b8c668a3cf32aef18e46e945dd863c70cb5978c84102cbb941fed5dfea64"
+  },
+  {
+   "key": "3",
+   "kind": "passages",
+   "sentences": [
+    "Naya claimed she had burned the letter.",
+    "When the fire died, her pocket still held an envelope bearing the same seal.",
+    "Which object casts doubt on her claim?"
+   ],
+   "sha256": "5693f021d34fefeb06c867f44ffd898f91ad60cd533ae1bbeea7dff6e72e3a15"
+  },
+  {
    "key": "felt-01-validation-0000",
    "kind": "felt",
    "sentences": [
@@ -77825,6 +79095,278 @@
    "sha256": "1098fa385178d3edaaaae7614614e039a010e8619ad46abc8618e9b8108c2294"
   },
   {
+   "key": "two-forms-in-order-16",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "clay drum"
+   ],
+   "sha256": "c553dfbf4fd032f565713f5f33921885dec39008fe5812a4b6eb3eafcad029b2"
+  },
+  {
+   "key": "three-unrelated-forms-17",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "clay drum blue"
+   ],
+   "sha256": "d5502a90a9c2f48f7384562e12c3f3d723d0d66d364e5dc8ede9ae059f0e50e2"
+  },
+  {
+   "key": "property-and-thing-18",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The drum is pink.",
+    "What color is the drum?"
+   ],
+   "sha256": "98cf6819ad59838c61a0d16d39e09c5035c5e1af38320e99b16f9ca13145b628"
+  },
+  {
+   "key": "where-in-or-on-19",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The drum is in the clay box.",
+    "Where is the drum?"
+   ],
+   "sha256": "f7c703292196d9759231bf4e1e88268728da5f31c425900e5ffaf8ed4cc48e19"
+  },
+  {
+   "key": "two-forms-in-order-36",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "bell metal"
+   ],
+   "sha256": "e11de8f2f49fa958ce3584e50dfea8875774e05e5500767c497ee7754263c491"
+  },
+  {
+   "key": "three-unrelated-forms-37",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "bell metal black"
+   ],
+   "sha256": "c583c89ecae4c6d8b2eb444c8a71b993b2c0b124a7142ee0177793a2f1758c8b"
+  },
+  {
+   "key": "property-and-thing-38",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The bell is gold.",
+    "What color is the bell?"
+   ],
+   "sha256": "33d6d52c43e23d858dc01c6678a16204b6e5c23cfac9123918f24caca4456df7"
+  },
+  {
+   "key": "where-in-or-on-39",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The bell is in the metal box.",
+    "Where is the bell?"
+   ],
+   "sha256": "ad9ae7bd05c1520acbb58ce77f84a12ee6dbd791c31f4f084eb71c5bfbc25ec0"
+  },
+  {
+   "key": "two-forms-in-order-56",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "stone lamp"
+   ],
+   "sha256": "42ed32befecfe2e6d5b6061f0c7af721dd0d344eaff78e8f41fc354eb8c85d8f"
+  },
+  {
+   "key": "three-unrelated-forms-57",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "stone lamp white"
+   ],
+   "sha256": "605cda16c861135e12eaaeb600aa0692abe31659ec3a41588b18c802bec7ea0b"
+  },
+  {
+   "key": "property-and-thing-58",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The lamp is red.",
+    "What color is the lamp?"
+   ],
+   "sha256": "9343f29d33d721103278ba609c4e637f42601c66838b88c96e9a4becff42182a"
+  },
+  {
+   "key": "where-in-or-on-59",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The lamp is on the stone box.",
+    "Where is the lamp?"
+   ],
+   "sha256": "dce0ad0feeff16d17ece40413e757dd1ee98649af31b312d6185a7990dd688bb"
+  },
+  {
+   "key": "two-forms-in-order-76",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "book glass"
+   ],
+   "sha256": "b453be075d789c0a1849c25287b5abdae5ce41b6e6f3ab834245e18d73f0c643"
+  },
+  {
+   "key": "three-unrelated-forms-77",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "book glass gray"
+   ],
+   "sha256": "bbe644e17ad01cc8d0a001f7f22d8a1b3fc0829f55c6524a1ce975ace44382de"
+  },
+  {
+   "key": "property-and-thing-78",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The book is green.",
+    "What color is the book?"
+   ],
+   "sha256": "395b8b9448ea49fbca68835d76d5a2fde9b96ffc66a6a6ecb044c83e0f3386db"
+  },
+  {
+   "key": "where-in-or-on-79",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The book is on the glass box.",
+    "Where is the book?"
+   ],
+   "sha256": "5a97027b6569b266dd2138e119ca533d0d042ed823d014f4bcbe638bd86bd070"
+  },
+  {
+   "key": "two-forms-in-order-96",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "wood cup"
+   ],
+   "sha256": "2b8620afba10f57766567945211fbaefca11944402dfcc23e90ec3a5cab2398f"
+  },
+  {
+   "key": "three-unrelated-forms-97",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "wood cup pink"
+   ],
+   "sha256": "8d0ea9c87dd534401b74eed8ff47b5fd0b15acc93c196727d40b99a78f213726"
+  },
+  {
+   "key": "property-and-thing-98",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The cup is blue.",
+    "What color is the cup?"
+   ],
+   "sha256": "b4244d4b2c0693c30944b51862fee429fbc3c76286738107792ab4d0d5bbd5e7"
+  },
+  {
+   "key": "where-in-or-on-99",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The cup is in the wood box.",
+    "Where is the cup?"
+   ],
+   "sha256": "484d862f4af11cb356d53bfcd2e0c5d3227836c5947d0fcaf2332eebf89c4930"
+  },
+  {
+   "key": "two-forms-in-order-140",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "coin silk"
+   ],
+   "sha256": "421ba9edf42d12473f10806aebd36015e65ff4817ada2bb2d30664646941e672"
+  },
+  {
+   "key": "three-unrelated-forms-141",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "coin silk gold"
+   ],
+   "sha256": "8332702fd7b8e49f79d0af3dbeb891deff75a2714256fdf388a7cd1433a0e341"
+  },
+  {
+   "key": "property-and-thing-142",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The coin is black.",
+    "What color is the coin?"
+   ],
+   "sha256": "99caaf991ea2fc3ca6c90fefe229e0c5bffdf66a7defc5b6715c951853db9e01"
+  },
+  {
+   "key": "where-in-or-on-143",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The coin is in the silk box.",
+    "Where is the coin?"
+   ],
+   "sha256": "93fc904f408e9ea862a04c9ed53012823ffa793c5d5bcb75e199780b6e348f4d"
+  },
+  {
+   "key": "two-forms-in-order-160",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "wool key"
+   ],
+   "sha256": "c474f142f52fb6820326ea6935f34ee9434b1b3e9a36df5d85fe8c238213399f"
+  },
+  {
+   "key": "three-unrelated-forms-161",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "wool key red"
+   ],
+   "sha256": "0d0297a833691e3b9706f4f195b3cadf4b990481892333836fd15f02a2c53223"
+  },
+  {
+   "key": "property-and-thing-162",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The key is white.",
+    "What color is the key?"
+   ],
+   "sha256": "e4e52e9a30b522713d282f9ee1a4d8f8007e720f878c68312841d9c8de97c3a7"
+  },
+  {
+   "key": "where-in-or-on-163",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The key is on the wool box.",
+    "Where is the key?"
+   ],
+   "sha256": "48ad945539b8b44aca183cb9729191693d65db942dc6e7ac49180fc3ebdc328e"
+  },
+  {
+   "key": "two-forms-in-order-184",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "hat paper"
+   ],
+   "sha256": "9276a338e9624f3a197a013cc201a39541be2e4fbf133d284bfe5cbb156df1a5"
+  },
+  {
+   "key": "three-unrelated-forms-185",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "hat paper green"
+   ],
+   "sha256": "f74a76e2eda8e1a44ec71fc8b640847563fc2898798ea882a59f9bc1a0777e81"
+  },
+  {
+   "key": "property-and-thing-186",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The hat is gray.",
+    "What color is the hat?"
+   ],
+   "sha256": "3535d9962cd30acb1ed2484e761991f203b97d66efcea0802b8423618b613408"
+  },
+  {
+   "key": "where-in-or-on-187",
+   "kind": "reading-subgoals",
+   "sentences": [
+    "The hat is on the paper box.",
+    "Where is the hat?"
+   ],
+   "sha256": "e515c880a7e19024c46ac4c0ff9e0b28a4ff636fa18fb91488f9756a71042c61"
+  },
+  {
    "key": "cardinality-0",
    "kind": "exercises",
    "sentences": [
@@ -77843,19 +79385,193 @@
    "sha256": "33743d8bb9b9fc722bdfa06c24351d0b9131963fe413c4294ac25b8d43499ff7"
   },
   {
-   "key": "cardinality-15",
+   "key": "cardinality-8",
    "kind": "exercises",
    "sentences": [
     {
      "scene": [
       [
+       0,
+       1,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "d085fdeab83a6722ab764fdcc05c8d4615a9e0abb03c7c61144d1e84d2d9d27d"
+  },
+  {
+   "key": "cardinality-16",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       2,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "7438fb1fdd79f4c37166046a2e06d1dac2750865c27cfe0f73b7cc9c516fec87"
+  },
+  {
+   "key": "cardinality-24",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       3,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "a2aa4eaa5d2db3746329cf67838a86eace1dccfc1e5ec5157079197558e5bae3"
+  },
+  {
+   "key": "cardinality-32",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       4,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "d7319b2798352cfa2b6640a3ba7d50ff8f22022c4e7579bf550d62977dae463f"
+  },
+  {
+   "key": "cardinality-40",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       5,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "d1edb0684fec5fbe39e50efe7acc0a8d3fc58d34239e15d688ed5b37d6df64f8"
+  },
+  {
+   "key": "cardinality-48",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       6,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "02f8042cd3c6a965dd10acba27bb583cc580636d19369098f17ef2416676be42"
+  },
+  {
+   "key": "cardinality-56",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
        7,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "422ab33814187543add3c0b5ba4a72767ce94cb8f32a650728d95de44309ff0c"
+  },
+  {
+   "key": "cardinality-64",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       0,
+       0,
+       128
+      ],
+      [
+       1,
+       0,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "dba983d9c6fa7056b6097d2cdeb1de947d6be2f8aca3caa069f2b9503fc5d162"
+  },
+  {
+   "key": "cardinality-72",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
        1,
        0,
        128
       ],
       [
+       1,
+       1,
        0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "8b7f1608a6e0241add2f91e2f2bb2702ece98206c44b2c11fdc200c28e0380ce"
+  },
+  {
+   "key": "cardinality-80",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       2,
+       0,
+       128
+      ],
+      [
+       1,
        2,
        0,
        128
@@ -77864,14 +79580,1970 @@
      "text": "How many?"
     }
    ],
-   "sha256": "12f08e834e5e40e03816325b4c8329ae838cbae2f26c2ffad7e0220cd16ec6cb"
+   "sha256": "ac699537597cb32724fc0ab30b9f14264b057fbb6d6ace902b379e62a9ccd0f4"
   },
   {
-   "key": "cardinality-22",
+   "key": "cardinality-88",
    "kind": "exercises",
    "sentences": [
     {
      "scene": [
+      [
+       0,
+       3,
+       0,
+       128
+      ],
+      [
+       1,
+       3,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "89296b388fa224256ed2d5d0059ce6d77d550bc60b88708fd546254fa495f426"
+  },
+  {
+   "key": "cardinality-96",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       4,
+       0,
+       128
+      ],
+      [
+       1,
+       4,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "5cdd6351ae77ef154af44eac2b7d614f92dbe63b51ffa3ea095e65b57335a27e"
+  },
+  {
+   "key": "cardinality-104",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       5,
+       0,
+       128
+      ],
+      [
+       1,
+       5,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "28b8085672a4720a14ad6f138b50906dc46895b68aeb192062d06835b5f29d43"
+  },
+  {
+   "key": "cardinality-112",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       6,
+       0,
+       128
+      ],
+      [
+       1,
+       6,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "23778c9410d078247ca892f57c2d25f89ce55c40e971fd06c24029ebecd02264"
+  },
+  {
+   "key": "cardinality-120",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       7,
+       0,
+       128
+      ],
+      [
+       1,
+       7,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "b23520201a7af541f66c50e6c8ee92976365e469a71c22ffce7f1ea2d61278aa"
+  },
+  {
+   "key": "cardinality-128",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       0,
+       0,
+       128
+      ],
+      [
+       1,
+       0,
+       0,
+       128
+      ],
+      [
+       2,
+       0,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "6f40d0e2b8f114895f393b61c7caaf6780a3bbffdc2fedcead30236425a6e5a8"
+  },
+  {
+   "key": "cardinality-136",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       1,
+       0,
+       128
+      ],
+      [
+       1,
+       1,
+       0,
+       128
+      ],
+      [
+       2,
+       1,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "838954a428cd31d033b0d4e2ce8a6ecb883ca9dc09c0f03d8711948aa3b6c5c4"
+  },
+  {
+   "key": "cardinality-144",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       2,
+       0,
+       128
+      ],
+      [
+       1,
+       2,
+       0,
+       128
+      ],
+      [
+       2,
+       2,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "78f17229eb4ba0384c053035666aeb080848d93a0459ecb502be307b878be08e"
+  },
+  {
+   "key": "cardinality-152",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       3,
+       0,
+       128
+      ],
+      [
+       1,
+       3,
+       0,
+       128
+      ],
+      [
+       2,
+       3,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "80f7b0812e84198f88aa823fc5a6681e49004c2558205f0b48692e9992c08ef4"
+  },
+  {
+   "key": "cardinality-160",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       4,
+       0,
+       128
+      ],
+      [
+       1,
+       4,
+       0,
+       128
+      ],
+      [
+       2,
+       4,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "584c876584b56425578f8a79d95726ff1d5f226d069e30f668322006b099d7bb"
+  },
+  {
+   "key": "cardinality-168",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       5,
+       0,
+       128
+      ],
+      [
+       1,
+       5,
+       0,
+       128
+      ],
+      [
+       2,
+       5,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "f7cb0b1911c86a0e53e957b327ae6e9a34c73916cc9cfce2f37c08de894a395d"
+  },
+  {
+   "key": "cardinality-176",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       6,
+       0,
+       128
+      ],
+      [
+       1,
+       6,
+       0,
+       128
+      ],
+      [
+       2,
+       6,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "0da60291a08290793e169ea321b4341a37d2d882a068cc3f1caa9e8743cb110c"
+  },
+  {
+   "key": "cardinality-184",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       7,
+       0,
+       128
+      ],
+      [
+       1,
+       7,
+       0,
+       128
+      ],
+      [
+       2,
+       7,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "e62b507f271f8dbc92f49179788245bbbba9b92b8a61a0e564f1e97e43b68d70"
+  },
+  {
+   "key": "cardinality-192",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       0,
+       0,
+       128
+      ],
+      [
+       1,
+       0,
+       0,
+       128
+      ],
+      [
+       2,
+       0,
+       0,
+       128
+      ],
+      [
+       3,
+       0,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "40e9b474828bd2963a58bb2d7f48101224016463fffffcfc5e3b8f2f8d2bea9e"
+  },
+  {
+   "key": "cardinality-200",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       1,
+       0,
+       128
+      ],
+      [
+       1,
+       1,
+       0,
+       128
+      ],
+      [
+       2,
+       1,
+       0,
+       128
+      ],
+      [
+       3,
+       1,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "2250ff6e17f11a9a05fce7d745660ddc6db4e03b2c170fdd84e39c2aba3788c6"
+  },
+  {
+   "key": "cardinality-208",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       2,
+       0,
+       128
+      ],
+      [
+       1,
+       2,
+       0,
+       128
+      ],
+      [
+       2,
+       2,
+       0,
+       128
+      ],
+      [
+       3,
+       2,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "79db891b9ca1ccb94ac08ebe153d2eb60b88f19c7b2818fedb92f18a5480e73f"
+  },
+  {
+   "key": "cardinality-216",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       3,
+       0,
+       128
+      ],
+      [
+       1,
+       3,
+       0,
+       128
+      ],
+      [
+       2,
+       3,
+       0,
+       128
+      ],
+      [
+       3,
+       3,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "bd832a52f4d509a80f81fb2babf4426b419d7574b5eb75af751d730d9cf64fb3"
+  },
+  {
+   "key": "cardinality-224",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       4,
+       0,
+       128
+      ],
+      [
+       1,
+       4,
+       0,
+       128
+      ],
+      [
+       2,
+       4,
+       0,
+       128
+      ],
+      [
+       3,
+       4,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "f1dd7dd19ff3f7bd97396b409571b15e1f902506eee7132f74227f606a001290"
+  },
+  {
+   "key": "cardinality-232",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       5,
+       0,
+       128
+      ],
+      [
+       1,
+       5,
+       0,
+       128
+      ],
+      [
+       2,
+       5,
+       0,
+       128
+      ],
+      [
+       3,
+       5,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "117162ac9f796f0990b505a1b73ca26a99ba1e790b69910072378b2047b19b3d"
+  },
+  {
+   "key": "cardinality-240",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       6,
+       0,
+       128
+      ],
+      [
+       1,
+       6,
+       0,
+       128
+      ],
+      [
+       2,
+       6,
+       0,
+       128
+      ],
+      [
+       3,
+       6,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "d0b94448cce7422dca2408432bc9f9f9e8aed0494f5e7fa06d7bb3cb162cbbef"
+  },
+  {
+   "key": "cardinality-248",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       7,
+       0,
+       128
+      ],
+      [
+       1,
+       7,
+       0,
+       128
+      ],
+      [
+       2,
+       7,
+       0,
+       128
+      ],
+      [
+       3,
+       7,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "b20e9e961dc7aa1d5e188d341ab80ffb5f244c7b602da2262d4430e96692dbde"
+  },
+  {
+   "key": "cardinality-256",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       0,
+       0,
+       128
+      ],
+      [
+       1,
+       0,
+       0,
+       128
+      ],
+      [
+       2,
+       0,
+       0,
+       128
+      ],
+      [
+       3,
+       0,
+       0,
+       128
+      ],
+      [
+       4,
+       0,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "401e21a02025e8cffc582de050e50769b4a005e506d39e0b88ab10d28a843fef"
+  },
+  {
+   "key": "cardinality-264",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       1,
+       0,
+       128
+      ],
+      [
+       1,
+       1,
+       0,
+       128
+      ],
+      [
+       2,
+       1,
+       0,
+       128
+      ],
+      [
+       3,
+       1,
+       0,
+       128
+      ],
+      [
+       4,
+       1,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "a118a1fbe2b7d75923b16b8184bad656744419b9928ac337fafe4fe7d950c577"
+  },
+  {
+   "key": "cardinality-272",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       2,
+       0,
+       128
+      ],
+      [
+       1,
+       2,
+       0,
+       128
+      ],
+      [
+       2,
+       2,
+       0,
+       128
+      ],
+      [
+       3,
+       2,
+       0,
+       128
+      ],
+      [
+       4,
+       2,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "7eb9f415b2bcc38a1645dd536781875edacd55e5088cbc1ace4af01bbfd48820"
+  },
+  {
+   "key": "cardinality-280",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       3,
+       0,
+       128
+      ],
+      [
+       1,
+       3,
+       0,
+       128
+      ],
+      [
+       2,
+       3,
+       0,
+       128
+      ],
+      [
+       3,
+       3,
+       0,
+       128
+      ],
+      [
+       4,
+       3,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "ab3e0438eeed074baea0e62cd95f73fe7e40851ca58123e9ada9b14bd0f3e351"
+  },
+  {
+   "key": "cardinality-288",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       4,
+       0,
+       128
+      ],
+      [
+       1,
+       4,
+       0,
+       128
+      ],
+      [
+       2,
+       4,
+       0,
+       128
+      ],
+      [
+       3,
+       4,
+       0,
+       128
+      ],
+      [
+       4,
+       4,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "3f81054a17bf52249f41b061169a3d3e0c77812a165fd86d9dbef994f79e0d22"
+  },
+  {
+   "key": "cardinality-296",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       5,
+       0,
+       128
+      ],
+      [
+       1,
+       5,
+       0,
+       128
+      ],
+      [
+       2,
+       5,
+       0,
+       128
+      ],
+      [
+       3,
+       5,
+       0,
+       128
+      ],
+      [
+       4,
+       5,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "b3d3af2a74b2f233266c96b0b99cf05244558cd86ffb2ca4ce35261602a428bc"
+  },
+  {
+   "key": "cardinality-304",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       6,
+       0,
+       128
+      ],
+      [
+       1,
+       6,
+       0,
+       128
+      ],
+      [
+       2,
+       6,
+       0,
+       128
+      ],
+      [
+       3,
+       6,
+       0,
+       128
+      ],
+      [
+       4,
+       6,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "f9de623ab1f04608c9b237a48063a423ef341ab36d17bf660cec869c26aa08bf"
+  },
+  {
+   "key": "cardinality-312",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       7,
+       0,
+       128
+      ],
+      [
+       1,
+       7,
+       0,
+       128
+      ],
+      [
+       2,
+       7,
+       0,
+       128
+      ],
+      [
+       3,
+       7,
+       0,
+       128
+      ],
+      [
+       4,
+       7,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "5fa65ed7d5559cc256f59447ed600a849e2c6370921d7c40d1d7eb641555ee39"
+  },
+  {
+   "key": "cardinality-320",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       0,
+       0,
+       128
+      ],
+      [
+       1,
+       0,
+       0,
+       128
+      ],
+      [
+       2,
+       0,
+       0,
+       128
+      ],
+      [
+       3,
+       0,
+       0,
+       128
+      ],
+      [
+       4,
+       0,
+       0,
+       128
+      ],
+      [
+       5,
+       0,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "457e7b8959b42a39f6865c9f23ccfe2afee7c59123d4bdb7c8a7ebbeccd1397d"
+  },
+  {
+   "key": "cardinality-328",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       1,
+       0,
+       128
+      ],
+      [
+       1,
+       1,
+       0,
+       128
+      ],
+      [
+       2,
+       1,
+       0,
+       128
+      ],
+      [
+       3,
+       1,
+       0,
+       128
+      ],
+      [
+       4,
+       1,
+       0,
+       128
+      ],
+      [
+       5,
+       1,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "f3f63b0ab5d4fa22e4ff14acd5afe144b85565fd9dc4b269948edb1c9692d5fb"
+  },
+  {
+   "key": "cardinality-336",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       2,
+       0,
+       128
+      ],
+      [
+       1,
+       2,
+       0,
+       128
+      ],
+      [
+       2,
+       2,
+       0,
+       128
+      ],
+      [
+       3,
+       2,
+       0,
+       128
+      ],
+      [
+       4,
+       2,
+       0,
+       128
+      ],
+      [
+       5,
+       2,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "c8ae7a2b81894f92c140eb4549892058c415b7b13fa926d468559fdfde65d210"
+  },
+  {
+   "key": "cardinality-344",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       3,
+       0,
+       128
+      ],
+      [
+       1,
+       3,
+       0,
+       128
+      ],
+      [
+       2,
+       3,
+       0,
+       128
+      ],
+      [
+       3,
+       3,
+       0,
+       128
+      ],
+      [
+       4,
+       3,
+       0,
+       128
+      ],
+      [
+       5,
+       3,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "979f83f526fc49ae780746f856873519941afbf27d392f1ac68554c3907a9ca7"
+  },
+  {
+   "key": "cardinality-352",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       4,
+       0,
+       128
+      ],
+      [
+       1,
+       4,
+       0,
+       128
+      ],
+      [
+       2,
+       4,
+       0,
+       128
+      ],
+      [
+       3,
+       4,
+       0,
+       128
+      ],
+      [
+       4,
+       4,
+       0,
+       128
+      ],
+      [
+       5,
+       4,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "3c00e634dc06c2af511e64b69c3a41021539663a521b8d6e34af944eaa2951d6"
+  },
+  {
+   "key": "cardinality-360",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       5,
+       0,
+       128
+      ],
+      [
+       1,
+       5,
+       0,
+       128
+      ],
+      [
+       2,
+       5,
+       0,
+       128
+      ],
+      [
+       3,
+       5,
+       0,
+       128
+      ],
+      [
+       4,
+       5,
+       0,
+       128
+      ],
+      [
+       5,
+       5,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "47555eff0d8897ccf48abda6466b5606d5cd3b1697a78922fa6ab48d0f2b09a8"
+  },
+  {
+   "key": "cardinality-368",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       6,
+       0,
+       128
+      ],
+      [
+       1,
+       6,
+       0,
+       128
+      ],
+      [
+       2,
+       6,
+       0,
+       128
+      ],
+      [
+       3,
+       6,
+       0,
+       128
+      ],
+      [
+       4,
+       6,
+       0,
+       128
+      ],
+      [
+       5,
+       6,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "fb0b4b2e868986efa20fcd9aeb77448300dd78aca8babbe3581e7ef6496aafcc"
+  },
+  {
+   "key": "cardinality-376",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       7,
+       0,
+       128
+      ],
+      [
+       1,
+       7,
+       0,
+       128
+      ],
+      [
+       2,
+       7,
+       0,
+       128
+      ],
+      [
+       3,
+       7,
+       0,
+       128
+      ],
+      [
+       4,
+       7,
+       0,
+       128
+      ],
+      [
+       5,
+       7,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "11659430d057957efd170292d58ba30e9225399ef7b653108fdd6ff3964e3d03"
+  },
+  {
+   "key": "cardinality-384",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       0,
+       0,
+       128
+      ],
+      [
+       1,
+       0,
+       0,
+       128
+      ],
+      [
+       2,
+       0,
+       0,
+       128
+      ],
+      [
+       3,
+       0,
+       0,
+       128
+      ],
+      [
+       4,
+       0,
+       0,
+       128
+      ],
+      [
+       5,
+       0,
+       0,
+       128
+      ],
+      [
+       6,
+       0,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "6a68b458e2d809448c723848c24fd5f056b4a622517fd045a755996eea424034"
+  },
+  {
+   "key": "cardinality-392",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       1,
+       0,
+       128
+      ],
+      [
+       1,
+       1,
+       0,
+       128
+      ],
+      [
+       2,
+       1,
+       0,
+       128
+      ],
+      [
+       3,
+       1,
+       0,
+       128
+      ],
+      [
+       4,
+       1,
+       0,
+       128
+      ],
+      [
+       5,
+       1,
+       0,
+       128
+      ],
+      [
+       6,
+       1,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "8c78d87faed1e2bc5345f414d0b51b72237de2ab5a8dc5b1208f7f13e808844a"
+  },
+  {
+   "key": "cardinality-400",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       2,
+       0,
+       128
+      ],
+      [
+       1,
+       2,
+       0,
+       128
+      ],
+      [
+       2,
+       2,
+       0,
+       128
+      ],
+      [
+       3,
+       2,
+       0,
+       128
+      ],
+      [
+       4,
+       2,
+       0,
+       128
+      ],
+      [
+       5,
+       2,
+       0,
+       128
+      ],
+      [
+       6,
+       2,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "099cc91f887e2f41d7ad756c2cff1fda6623a9d8430cfcff39fbf44731c175fb"
+  },
+  {
+   "key": "cardinality-408",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       3,
+       0,
+       128
+      ],
+      [
+       1,
+       3,
+       0,
+       128
+      ],
+      [
+       2,
+       3,
+       0,
+       128
+      ],
+      [
+       3,
+       3,
+       0,
+       128
+      ],
+      [
+       4,
+       3,
+       0,
+       128
+      ],
+      [
+       5,
+       3,
+       0,
+       128
+      ],
+      [
+       6,
+       3,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "969a7d2cbe5a777a0ab694fe0144018d49e98c7be476c58ec2d73323f8ed1d59"
+  },
+  {
+   "key": "cardinality-416",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       4,
+       0,
+       128
+      ],
+      [
+       1,
+       4,
+       0,
+       128
+      ],
+      [
+       2,
+       4,
+       0,
+       128
+      ],
+      [
+       3,
+       4,
+       0,
+       128
+      ],
+      [
+       4,
+       4,
+       0,
+       128
+      ],
+      [
+       5,
+       4,
+       0,
+       128
+      ],
+      [
+       6,
+       4,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "dc17f512fb1864c64ddf15d6df9dbe2a50d91bae7eeb54169e00a0111fd626aa"
+  },
+  {
+   "key": "cardinality-424",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       5,
+       0,
+       128
+      ],
+      [
+       1,
+       5,
+       0,
+       128
+      ],
+      [
+       2,
+       5,
+       0,
+       128
+      ],
+      [
+       3,
+       5,
+       0,
+       128
+      ],
+      [
+       4,
+       5,
+       0,
+       128
+      ],
+      [
+       5,
+       5,
+       0,
+       128
+      ],
+      [
+       6,
+       5,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "384e8363baee2d9675aee0474af88f6d4ba8e9cabbbf98ee18b8d115d75d4a8f"
+  },
+  {
+   "key": "cardinality-432",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       6,
+       0,
+       128
+      ],
+      [
+       1,
+       6,
+       0,
+       128
+      ],
+      [
+       2,
+       6,
+       0,
+       128
+      ],
+      [
+       3,
+       6,
+       0,
+       128
+      ],
+      [
+       4,
+       6,
+       0,
+       128
+      ],
+      [
+       5,
+       6,
+       0,
+       128
+      ],
+      [
+       6,
+       6,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "d366838313d7d61953879989bf25d6c5b1c63fde869e0f673e344c0c1dbec33d"
+  },
+  {
+   "key": "cardinality-440",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       7,
+       0,
+       128
+      ],
+      [
+       1,
+       7,
+       0,
+       128
+      ],
+      [
+       2,
+       7,
+       0,
+       128
+      ],
+      [
+       3,
+       7,
+       0,
+       128
+      ],
+      [
+       4,
+       7,
+       0,
+       128
+      ],
+      [
+       5,
+       7,
+       0,
+       128
+      ],
+      [
+       6,
+       7,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "93500cc5f032a8e5d6a0102f7515feb97c21df0e11f221f0cd7fe9fe9f17f466"
+  },
+  {
+   "key": "cardinality-448",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       0,
+       0,
+       128
+      ],
+      [
+       1,
+       0,
+       0,
+       128
+      ],
+      [
+       2,
+       0,
+       0,
+       128
+      ],
+      [
+       3,
+       0,
+       0,
+       128
+      ],
+      [
+       4,
+       0,
+       0,
+       128
+      ],
+      [
+       5,
+       0,
+       0,
+       128
+      ],
+      [
+       6,
+       0,
+       0,
+       128
+      ],
+      [
+       7,
+       0,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "4f0a3c2138b6f3eff59b7dfd0a6e407d84e35ac7e4065570b298d0fefb25e58a"
+  },
+  {
+   "key": "cardinality-456",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       1,
+       0,
+       128
+      ],
+      [
+       1,
+       1,
+       0,
+       128
+      ],
+      [
+       2,
+       1,
+       0,
+       128
+      ],
+      [
+       3,
+       1,
+       0,
+       128
+      ],
+      [
+       4,
+       1,
+       0,
+       128
+      ],
+      [
+       5,
+       1,
+       0,
+       128
+      ],
+      [
+       6,
+       1,
+       0,
+       128
+      ],
+      [
+       7,
+       1,
+       0,
+       128
+      ]
+     ],
+     "text": "How many?"
+    }
+   ],
+   "sha256": "dfa332ba1968b2a2c06889a8ff165881cca8a55088468e8c958fd30368307d1f"
+  },
+  {
+   "key": "cardinality-464",
+   "kind": "exercises",
+   "sentences": [
+    {
+     "scene": [
+      [
+       0,
+       2,
+       0,
+       128
+      ],
+      [
+       1,
+       2,
+       0,
+       128
+      ],
+      [
+       2,
+       2,
+       0,
+       128
+      ],
+      [
+       3,
+       2,
+       0,
+       128
+      ],
+      [
+       4,
+       2,
+       0,
+       128
+      ],
+      [
+       5,
+       2,
+       0,
+       128
+      ],
       [
        6,
        2,
@@ -77883,25 +81555,49 @@
        2,
        0,
        128
-      ],
-      [
-       0,
-       3,
-       0,
-       128
       ]
      ],
      "text": "How many?"
     }
    ],
-   "sha256": "5a4b25f0a33effe0a5166a911893a94a136ca8132196651234530c5abf822ccf"
+   "sha256": "9888f0558ffb7867f731e4862f0888170008e2a70a3b85582800227c5e2033cf"
   },
   {
-   "key": "cardinality-29",
+   "key": "cardinality-472",
    "kind": "exercises",
    "sentences": [
     {
      "scene": [
+      [
+       0,
+       3,
+       0,
+       128
+      ],
+      [
+       1,
+       3,
+       0,
+       128
+      ],
+      [
+       2,
+       3,
+       0,
+       128
+      ],
+      [
+       3,
+       3,
+       0,
+       128
+      ],
+      [
+       4,
+       3,
+       0,
+       128
+      ],
       [
        5,
        3,
@@ -77919,25 +81615,43 @@
        3,
        0,
        128
-      ],
-      [
-       0,
-       4,
-       0,
-       128
       ]
      ],
      "text": "How many?"
     }
    ],
-   "sha256": "4f61f3cdb94acdf1668266dbe118196698bbe1bfcf05243f754e30fab4a98734"
+   "sha256": "e626d1f225af63c1f975c561d011cddaf1dd7f7d47663c21bb3f9878f32c5ea3"
   },
   {
-   "key": "cardinality-36",
+   "key": "cardinality-480",
    "kind": "exercises",
    "sentences": [
     {
      "scene": [
+      [
+       0,
+       4,
+       0,
+       128
+      ],
+      [
+       1,
+       4,
+       0,
+       128
+      ],
+      [
+       2,
+       4,
+       0,
+       128
+      ],
+      [
+       3,
+       4,
+       0,
+       128
+      ],
       [
        4,
        4,
@@ -77961,25 +81675,37 @@
        4,
        0,
        128
-      ],
-      [
-       0,
-       5,
-       0,
-       128
       ]
      ],
      "text": "How many?"
     }
    ],
-   "sha256": "ed8e403b3ac7e72a3fa2f8d6dc119e5868ea1fd6707e150c9f8487ba9ea04388"
+   "sha256": "b7c6b8afe2f0794b43bd254a86c188926f675147f9e3bb6290ef9bcbd6850ac7"
   },
   {
-   "key": "cardinality-43",
+   "key": "cardinality-488",
    "kind": "exercises",
    "sentences": [
     {
      "scene": [
+      [
+       0,
+       5,
+       0,
+       128
+      ],
+      [
+       1,
+       5,
+       0,
+       128
+      ],
+      [
+       2,
+       5,
+       0,
+       128
+      ],
       [
        3,
        5,
@@ -78009,25 +81735,31 @@
        5,
        0,
        128
-      ],
-      [
-       0,
-       6,
-       0,
-       128
       ]
      ],
      "text": "How many?"
     }
    ],
-   "sha256": "ffc866826a98780c5ecce0288bf83004381f4616398c9f36a4549d0f6671ff17"
+   "sha256": "88f9d8c03a3cd14b295a3e612e30d3f88e314d553e8b182515e81d6952856015"
   },
   {
-   "key": "cardinality-50",
+   "key": "cardinality-496",
    "kind": "exercises",
    "sentences": [
     {
      "scene": [
+      [
+       0,
+       6,
+       0,
+       128
+      ],
+      [
+       1,
+       6,
+       0,
+       128
+      ],
       [
        2,
        6,
@@ -78063,25 +81795,25 @@
        6,
        0,
        128
-      ],
-      [
-       0,
-       7,
-       0,
-       128
       ]
      ],
      "text": "How many?"
     }
    ],
-   "sha256": "705f36c3c758872ed59a4c28ece16f6f33682fede586d623cb252bf9927069c1"
+   "sha256": "750e4b8d2139f0d30e0e32b59722fe1ffab1b68e227359bba1828643e6c70fcf"
   },
   {
-   "key": "cardinality-57",
+   "key": "cardinality-504",
    "kind": "exercises",
    "sentences": [
     {
      "scene": [
+      [
+       0,
+       7,
+       0,
+       128
+      ],
       [
        1,
        7,
@@ -78123,21 +81855,15 @@
        7,
        0,
        128
-      ],
-      [
-       0,
-       0,
-       0,
-       128
       ]
      ],
      "text": "How many?"
     }
    ],
-   "sha256": "a1df70065cca32c43799181d3f3d87c318ec05c06dfeb938a9a7e063e613b31f"
+   "sha256": "f7e4bbb7c06a56bef2ec909738197f9ff2343b88fa293b7cd1f497044379a3f0"
   },
   {
-   "key": "number-word-64",
+   "key": "number-word-512",
    "kind": "exercises",
    "sentences": [
     {
@@ -78156,7 +81882,7 @@
    "sha256": "af5762ce205a1bc9c657b4bb40e004860397febd6fab862de59027f42d94b124"
   },
   {
-   "key": "number-word-79",
+   "key": "number-word-527",
    "kind": "exercises",
    "sentences": [
     {
@@ -78181,7 +81907,7 @@
    "sha256": "87585d0a39a8c89a1307d9428f83110569af313174beeee78464d45fa1e00683"
   },
   {
-   "key": "number-word-86",
+   "key": "number-word-534",
    "kind": "exercises",
    "sentences": [
     {
@@ -78212,7 +81938,7 @@
    "sha256": "52bef6f37f7278656f0fd82b38d2ececa32421d970e7d82083fe31984651a200"
   },
   {
-   "key": "number-word-93",
+   "key": "number-word-541",
    "kind": "exercises",
    "sentences": [
     {
@@ -78249,7 +81975,7 @@
    "sha256": "753bf84130748348eadc97a023fdc5740dfa811b79812f63d87fedc147b29d8b"
   },
   {
-   "key": "number-word-100",
+   "key": "number-word-548",
    "kind": "exercises",
    "sentences": [
     {
@@ -78292,7 +82018,7 @@
    "sha256": "616c41538c0087e8c0fc76083e174d2a8d49e1712f40efeee3f2a981adfaefca"
   },
   {
-   "key": "number-word-107",
+   "key": "number-word-555",
    "kind": "exercises",
    "sentences": [
     {
@@ -78341,7 +82067,7 @@
    "sha256": "0c3159e4713ede5d35294bc3f40b9539fcf6a95be1006445a2868c704e9c7072"
   },
   {
-   "key": "number-word-114",
+   "key": "number-word-562",
    "kind": "exercises",
    "sentences": [
     {
@@ -78396,7 +82122,7 @@
    "sha256": "fd5f898c47fb3da2cb89e813d74a32d51cf689b05e9acc21c1efacf2f28f5c6a"
   },
   {
-   "key": "number-word-121",
+   "key": "number-word-569",
    "kind": "exercises",
    "sentences": [
     {
@@ -78457,7 +82183,7 @@
    "sha256": "6ce666c5fadaf0c371a3667eb4ddd0da32a93becb227adcab140a2f5ceea0e1b"
   },
   {
-   "key": "sum-scenes-136",
+   "key": "sum-scenes-584",
    "kind": "exercises",
    "sentences": [
     {
@@ -78486,7 +82212,7 @@
    "sha256": "3aa6b2c53537b320150754138e867de61bba4b5933ce156363c5e0d83a67017f"
   },
   {
-   "key": "sum-scenes-151",
+   "key": "sum-scenes-599",
    "kind": "exercises",
    "sentences": [
     {
@@ -78563,7 +82289,7 @@
    "sha256": "0eb85902de2dce3e47ecd8278c5892fac1c38ed1b887ac7025f2a71257a044da"
   },
   {
-   "key": "sum-scenes-158",
+   "key": "sum-scenes-606",
    "kind": "exercises",
    "sentences": [
     {
@@ -78640,7 +82366,7 @@
    "sha256": "95b42d1a45d094ad2e55814b93f5be94c8e21756f55ebb007270c7c5dff8630d"
   },
   {
-   "key": "sum-scenes-165",
+   "key": "sum-scenes-613",
    "kind": "exercises",
    "sentences": [
     {
@@ -78717,7 +82443,7 @@
    "sha256": "f79bc1bbcb742193c8bc228c39301715a6e82d661468b05806dc0636665b065e"
   },
   {
-   "key": "sum-scenes-172",
+   "key": "sum-scenes-620",
    "kind": "exercises",
    "sentences": [
     {
@@ -78794,7 +82520,7 @@
    "sha256": "dd8a9221c63d6ed54c0fab6e1d47a88a635c9ea2c7cae62082695ea3cf7f1ecf"
   },
   {
-   "key": "sum-scenes-179",
+   "key": "sum-scenes-627",
    "kind": "exercises",
    "sentences": [
     {
@@ -78871,7 +82597,7 @@
    "sha256": "0f7cfee1f4f9597acf5713722b023be6389505e2c3319fe745b2a371d1556a8a"
   },
   {
-   "key": "sum-scenes-193",
+   "key": "sum-scenes-641",
    "kind": "exercises",
    "sentences": [
     {
@@ -78948,7 +82674,7 @@
    "sha256": "8f2f7513697f9ab4b449ae93067033ee57487345793c1815173ee71dfc4a499e"
   },
   {
-   "key": "fractions-200",
+   "key": "fractions-648",
    "kind": "exercises",
    "sentences": [
     "Add 1/8 and 1/4. Simplify."
@@ -78956,7 +82682,7 @@
    "sha256": "291e0b5297725faf6ce8c701b2887547342074863fd0117ed695d1a53f74b40b"
   },
   {
-   "key": "fractions-215",
+   "key": "fractions-677",
    "kind": "exercises",
    "sentences": [
     "Add 2/8 and 8/4. Simplify."
@@ -78964,7 +82690,7 @@
    "sha256": "393610d709578879c0dd19c94665b23e6b24530221db78c8f96283651fa304b2"
   },
   {
-   "key": "fractions-222",
+   "key": "fractions-690",
    "kind": "exercises",
    "sentences": [
     "Add 3/8 and 7/4. Simplify."
@@ -78972,7 +82698,7 @@
    "sha256": "6d7f89ee521d56eed2e29953d52f8d751f04b97586b78f2d440c66e9a2b9733a"
   },
   {
-   "key": "fractions-229",
+   "key": "fractions-703",
    "kind": "exercises",
    "sentences": [
     "Add 4/8 and 6/4. Simplify."
@@ -78980,7 +82706,7 @@
    "sha256": "b3993a8709fcc28da260ffd89b855e22a1757887cc77c113f0080e5ad9fc7cf9"
   },
   {
-   "key": "fractions-236",
+   "key": "fractions-716",
    "kind": "exercises",
    "sentences": [
     "Add 5/8 and 5/4. Simplify."
@@ -78988,7 +82714,7 @@
    "sha256": "b951c15afd1b15f638f2ffa177ca57afe38ddc824d8afaf52f9aeb977041239b"
   },
   {
-   "key": "fractions-243",
+   "key": "fractions-729",
    "kind": "exercises",
    "sentences": [
     "Add 6/8 and 4/4. Simplify."
@@ -78996,7 +82722,7 @@
    "sha256": "62dd14f8e9b2219207d86d4bb12e6136ffa7d1a7d16a03995bcc8e1548c1c191"
   },
   {
-   "key": "fractions-250",
+   "key": "fractions-742",
    "kind": "exercises",
    "sentences": [
     "Add 7/8 and 3/4. Simplify."
@@ -79004,7 +82730,7 @@
    "sha256": "730b6348864a48ba14f6e76a43aa47aedbfdfbb3e4088544f835aa61e29fc9b1"
   },
   {
-   "key": "fractions-257",
+   "key": "fractions-755",
    "kind": "exercises",
    "sentences": [
     "Add 8/8 and 2/4. Simplify."
@@ -79012,7 +82738,7 @@
    "sha256": "5e3684e719e8e5e5238fc8baa72c9287941111cd6182221a11e74e859299be82"
   },
   {
-   "key": "conditional-probability-264",
+   "key": "conditional-probability-768",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 1 are round and 1 square. Given red, what is P(round)?"
@@ -79020,7 +82746,7 @@
    "sha256": "fc172515825630d84bcccd4ee4b442f69bb441362f95d7faa2817ce1d2a9c4bd"
   },
   {
-   "key": "conditional-probability-279",
+   "key": "conditional-probability-797",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 2 are round and 8 square. Given red, what is P(round)?"
@@ -79028,7 +82754,7 @@
    "sha256": "6f6ad56f1fa45d517be80fdf80c4735e1613e13465bba3d91a36c3cab2c5afe5"
   },
   {
-   "key": "conditional-probability-286",
+   "key": "conditional-probability-810",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 3 are round and 7 square. Given red, what is P(round)?"
@@ -79036,7 +82762,7 @@
    "sha256": "f5ca15eb163cd384d4118728234a2279e824bd041c75812532a07e4224266fc6"
   },
   {
-   "key": "conditional-probability-293",
+   "key": "conditional-probability-823",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 4 are round and 6 square. Given red, what is P(round)?"
@@ -79044,7 +82770,7 @@
    "sha256": "ea53139e4814095a55a6da230ecbc363c4d22a27f8780ed076d4da527e3143f9"
   },
   {
-   "key": "conditional-probability-300",
+   "key": "conditional-probability-836",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 5 are round and 5 square. Given red, what is P(round)?"
@@ -79052,7 +82778,7 @@
    "sha256": "d5e3cda17f52f70eff75a4049931d31bd018b3a95113a74eb4a4d067cec3b3ce"
   },
   {
-   "key": "conditional-probability-307",
+   "key": "conditional-probability-849",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 6 are round and 4 square. Given red, what is P(round)?"
@@ -79060,7 +82786,7 @@
    "sha256": "c065189fe705e39cec3d5d4a8be0f8c32b4db989eae973dd3dcc407fc5e9d3b8"
   },
   {
-   "key": "conditional-probability-314",
+   "key": "conditional-probability-862",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 7 are round and 3 square. Given red, what is P(round)?"
@@ -79068,7 +82794,7 @@
    "sha256": "1502ee6cbd2ed1693cc831ae9ab046f072d2cba4773971ecc7db8b7a3f020f08"
   },
   {
-   "key": "conditional-probability-321",
+   "key": "conditional-probability-875",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 8 are round and 2 square. Given red, what is P(round)?"
@@ -79076,7 +82802,7 @@
    "sha256": "7aed86ea93a0d0e913b38ced5708fb62208b299ebe0eafe66ac048c6900535ab"
   },
   {
-   "key": "linear-equations-328",
+   "key": "linear-equations-888",
    "kind": "exercises",
    "sentences": [
     "Solve 1u + 1 = 2 for u."
@@ -79084,7 +82810,7 @@
    "sha256": "f2686a85f9889f69ad88d9dcdc344636d3f8d790fb6cd045dc0e9bc808c82bc2"
   },
   {
-   "key": "linear-equations-343",
+   "key": "linear-equations-917",
    "kind": "exercises",
    "sentences": [
     "Solve 2u + 1 = 17 for u."
@@ -79092,7 +82818,7 @@
    "sha256": "0b7dd2e9ac55caacc26ec8e3cfec80520d68ef91d19e7dba04695f1fd5cd191e"
   },
   {
-   "key": "linear-equations-350",
+   "key": "linear-equations-930",
    "kind": "exercises",
    "sentences": [
     "Solve 3u + 1 = 22 for u."
@@ -79100,7 +82826,7 @@
    "sha256": "52d22d473830f92c0f708aedfd2d4a9df38458f24f98762b7ead0ea8e07c1c25"
   },
   {
-   "key": "linear-equations-357",
+   "key": "linear-equations-943",
    "kind": "exercises",
    "sentences": [
     "Solve 4u + 1 = 25 for u."
@@ -79108,7 +82834,7 @@
    "sha256": "f5e4cefc76f2d70cc7969c4cedac777b257317a27a4f9124cd8c8ba1e4b228da"
   },
   {
-   "key": "linear-equations-364",
+   "key": "linear-equations-956",
    "kind": "exercises",
    "sentences": [
     "Solve 5u + 1 = 26 for u."
@@ -79116,7 +82842,7 @@
    "sha256": "864f9f823b813e69a2e5695c15a03cfa3c906272ec7ab3f2ea07fe5dc4da434b"
   },
   {
-   "key": "linear-equations-371",
+   "key": "linear-equations-969",
    "kind": "exercises",
    "sentences": [
     "Solve 6u + 1 = 25 for u."
@@ -79124,7 +82850,7 @@
    "sha256": "97b6d759da804ed716e2803759698a1389713b484b2239f01b8be32c83a2d45b"
   },
   {
-   "key": "linear-equations-378",
+   "key": "linear-equations-982",
    "kind": "exercises",
    "sentences": [
     "Solve 7u + 1 = 22 for u."
@@ -79132,7 +82858,7 @@
    "sha256": "4203951f7ef9f9d5b858a88a3a24e4c49ce8bab859db6b3a29270d19ef6bac65"
   },
   {
-   "key": "linear-equations-385",
+   "key": "linear-equations-995",
    "kind": "exercises",
    "sentences": [
     "Solve 8u + 1 = 17 for u."
@@ -79140,7 +82866,7 @@
    "sha256": "3f9c90ebd84d1e68f8eb817c9f27bb39c2a0cb7b94e16ce35af53df47069f607"
   },
   {
-   "key": "quadratics-392",
+   "key": "quadratics-1008",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 2u + 1 = 0."
@@ -79148,7 +82874,7 @@
    "sha256": "9753ba88d8f808e89e6ad4ef909cccb5b254302edc1f302e1df3f501667dffbe"
   },
   {
-   "key": "quadratics-407",
+   "key": "quadratics-1037",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 16 = 0."
@@ -79156,7 +82882,7 @@
    "sha256": "6acff27abc2d6a2daf83de5c14ed75dc707e3f28d099ea144b13618bdeed852c"
   },
   {
-   "key": "quadratics-414",
+   "key": "quadratics-1050",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 21 = 0."
@@ -79164,7 +82890,7 @@
    "sha256": "738aaeb4ae235b08fb9b396f62a735f7d31267fb49e224f8018815ffd0a362ee"
   },
   {
-   "key": "quadratics-421",
+   "key": "quadratics-1063",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 24 = 0."
@@ -79172,7 +82898,7 @@
    "sha256": "41cfde07c54c51936ad8d4bda24292de8a06cc0364e9b4c94d7ca29b25c50866"
   },
   {
-   "key": "quadratics-428",
+   "key": "quadratics-1076",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 25 = 0."
@@ -79180,7 +82906,7 @@
    "sha256": "4f537de44c201cbc286d65f04d27afaa0b3045c433e504f90862658b5ff46e6f"
   },
   {
-   "key": "quadratics-435",
+   "key": "quadratics-1089",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 24 = 0."
@@ -79188,7 +82914,7 @@
    "sha256": "41cfde07c54c51936ad8d4bda24292de8a06cc0364e9b4c94d7ca29b25c50866"
   },
   {
-   "key": "quadratics-442",
+   "key": "quadratics-1102",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 21 = 0."
@@ -79196,7 +82922,7 @@
    "sha256": "738aaeb4ae235b08fb9b396f62a735f7d31267fb49e224f8018815ffd0a362ee"
   },
   {
-   "key": "quadratics-449",
+   "key": "quadratics-1115",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 16 = 0."
@@ -79204,7 +82930,7 @@
    "sha256": "6acff27abc2d6a2daf83de5c14ed75dc707e3f28d099ea144b13618bdeed852c"
   },
   {
-   "key": "derivatives-456",
+   "key": "derivatives-1128",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 1t^2, find f'( 1 )."
@@ -79212,7 +82938,7 @@
    "sha256": "c4a5cb6ca1844176888e89fc01ec90a1e8a673b1e91dade734cff4dcfa77d867"
   },
   {
-   "key": "derivatives-471",
+   "key": "derivatives-1157",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 2t^2, find f'( 8 )."
@@ -79220,7 +82946,7 @@
    "sha256": "dcbf021b8903ae8936825ac62452fe07191a549618ec244451dec960f14aaec2"
   },
   {
-   "key": "derivatives-478",
+   "key": "derivatives-1170",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 3t^2, find f'( 7 )."
@@ -79228,7 +82954,7 @@
    "sha256": "ca6e048b2b751d212a9311273f62dcfb8f98a21697035c455716d557749ec482"
   },
   {
-   "key": "derivatives-485",
+   "key": "derivatives-1183",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 4t^2, find f'( 6 )."
@@ -79236,7 +82962,7 @@
    "sha256": "f9900437a22fd30f4cf3d64e2f0d8b764a43cc0c7f17dd5ef98ead58f36305c7"
   },
   {
-   "key": "derivatives-492",
+   "key": "derivatives-1196",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 5t^2, find f'( 5 )."
@@ -79244,7 +82970,7 @@
    "sha256": "cbb9950967e8dbdb69cb935b221596394e6c82c41f67563e930043c4406e8a16"
   },
   {
-   "key": "derivatives-499",
+   "key": "derivatives-1209",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 6t^2, find f'( 4 )."
@@ -79252,7 +82978,7 @@
    "sha256": "2c31a1766a262670dd74e836d9a8efba1bf87c62ecb16b5806de36ac3012e429"
   },
   {
-   "key": "derivatives-506",
+   "key": "derivatives-1222",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 7t^2, find f'( 3 )."
@@ -79260,7 +82986,7 @@
    "sha256": "00f673fd90ff9e220ee49f3d068b198df40113406dbf1586170eca2be5562a4a"
   },
   {
-   "key": "derivatives-513",
+   "key": "derivatives-1235",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 8t^2, find f'( 2 )."
@@ -79268,7 +82994,7 @@
    "sha256": "4785e7ba2af6621c4350e518d0c2857dfbe70d72fd2bc0913e879deb93bf0750"
   },
   {
-   "key": "integrals-520",
+   "key": "integrals-1248",
    "kind": "exercises",
    "sentences": [
     "Integrate 2t from 0 to 1."
@@ -79276,7 +83002,7 @@
    "sha256": "1aa555014c8e47b9c7bf23a39a1e7aa9b89def05fce39521337f576418799f2f"
   },
   {
-   "key": "integrals-535",
+   "key": "integrals-1277",
    "kind": "exercises",
    "sentences": [
     "Integrate 4t from 0 to 8."
@@ -79284,7 +83010,7 @@
    "sha256": "a66c365324a76ccb72d9661bc65e145a076b61022ee35cd56e1361b721409a96"
   },
   {
-   "key": "integrals-542",
+   "key": "integrals-1290",
    "kind": "exercises",
    "sentences": [
     "Integrate 6t from 0 to 7."
@@ -79292,7 +83018,7 @@
    "sha256": "23bd2e1e766e2664c4d1b647e5d9925716422303a91728bb296a674566b61af7"
   },
   {
-   "key": "integrals-549",
+   "key": "integrals-1303",
    "kind": "exercises",
    "sentences": [
     "Integrate 8t from 0 to 6."
@@ -79300,7 +83026,7 @@
    "sha256": "a573f8a273b3781a7580a5c9a4963df329c748d53d60474ad701f732a3b717f3"
   },
   {
-   "key": "integrals-556",
+   "key": "integrals-1316",
    "kind": "exercises",
    "sentences": [
     "Integrate 10t from 0 to 5."
@@ -79308,7 +83034,7 @@
    "sha256": "6f9f6922927c9e8c116ce9d9825a267ecded5c03add0caf56f9b697110a114bf"
   },
   {
-   "key": "integrals-563",
+   "key": "integrals-1329",
    "kind": "exercises",
    "sentences": [
     "Integrate 12t from 0 to 4."
@@ -79316,7 +83042,7 @@
    "sha256": "746a627693b072c53d9ad041fdc3d7edd7883ee1ab3284227e585f18b4f1afb5"
   },
   {
-   "key": "integrals-570",
+   "key": "integrals-1342",
    "kind": "exercises",
    "sentences": [
     "Integrate 14t from 0 to 3."
@@ -79324,7 +83050,7 @@
    "sha256": "93e9cb955c4d46a76499f0b3b08e67ca4ee2f4b881e8a7a4975aeebae5415fae"
   },
   {
-   "key": "integrals-577",
+   "key": "integrals-1355",
    "kind": "exercises",
    "sentences": [
     "Integrate 16t from 0 to 2."
@@ -79332,7 +83058,7 @@
    "sha256": "e874f8c20ea21a8c5a43b1286f4069533d6e871954032a2fbf9199cbed7242d3"
   },
   {
-   "key": "matrix-determinants-584",
+   "key": "matrix-determinants-1368",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[1,1],[2,1]]."
@@ -79340,7 +83066,7 @@
    "sha256": "aee4ec7c258f7a0a75b9cce2df457315d517d7a8ba4087b002fd75ba38cfd910"
   },
   {
-   "key": "matrix-determinants-599",
+   "key": "matrix-determinants-1397",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[2,1],[2,8]]."
@@ -79348,7 +83074,7 @@
    "sha256": "c6593421a78e4690aea2553e6f48e98be8a0e4db4342e65c654cf359d6268ebe"
   },
   {
-   "key": "matrix-determinants-606",
+   "key": "matrix-determinants-1410",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[3,1],[2,7]]."
@@ -79356,7 +83082,7 @@
    "sha256": "759bb48200908ae9fe0b6026eedc92972c6956ce7deb38ed29965611f678c5b2"
   },
   {
-   "key": "matrix-determinants-613",
+   "key": "matrix-determinants-1423",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[4,1],[2,6]]."
@@ -79364,7 +83090,7 @@
    "sha256": "971efba4b09bc097d547c77e8c0ec63467b9ff8c7b98b6b9e061ff214f483e9c"
   },
   {
-   "key": "matrix-determinants-620",
+   "key": "matrix-determinants-1436",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[5,1],[2,5]]."
@@ -79372,7 +83098,7 @@
    "sha256": "dbc861deb15733a66128a2a568da558e08b62ecaa8b50ce95314a76cbb305c3a"
   },
   {
-   "key": "matrix-determinants-627",
+   "key": "matrix-determinants-1449",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[6,1],[2,4]]."
@@ -79380,7 +83106,7 @@
    "sha256": "5f9d8d0c4b404ed68e1b5159665f832d1bc25eb8b0ec5e70d3c37491d76e4528"
   },
   {
-   "key": "matrix-determinants-634",
+   "key": "matrix-determinants-1462",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[7,1],[2,3]]."
@@ -79388,7 +83114,7 @@
    "sha256": "2c75cd8773fe11156fbe5229915c35f71a1caee74923ee523342126ee7ce5e46"
   },
   {
-   "key": "matrix-determinants-641",
+   "key": "matrix-determinants-1475",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[8,1],[2,2]]."
@@ -79397,6 +83123,6 @@
   }
  ],
  "schema": 1,
- "sha256": "44e34849436facfbdc527068c3db6bc341452d84e76d81387cc103e13e7dc0bd",
+ "sha256": "081d21f19bf3a8bd35dfcc7b62c6298735891b006086576f8ee30df1a48dc15e",
  "source": "the union of part A validation splits (plan sections 8, 9.1, H11)"
 }
