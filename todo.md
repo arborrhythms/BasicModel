@@ -66,6 +66,21 @@ Standing rules:
      - The links between kept ideas (`ideaTransitions`, off): in the one `LTM1`, marked, read as
        neither a part nor a kind, saved with a checkpoint.
      - `make test` writes the log `make push` reads; `test/failures_ok.txt` holds the written oks.
+   - **Split in two, built independently (Alec, 2026-11-29).** "I'd like to split the remaining
+     work into two tasks, 1.4a and 1.4b and do them independently, one here and one with another
+     LLM." Each is on its own branch from `main`; Claude reviews 1.4b's code before the two are
+     combined; the one complete `make test`, the docs pass and this entry's reconciling follow the
+     combining.
+     - **1.4a, concepts and attention** (Claude, with Opus implementers): the remainder of step 3
+       (the rule that gives each percept a concept of its own goes; what starts a free concept
+       row; the image's way back graded), step 4 (the meta-concept, `useMetaConcepts`), the
+       fraction of symbols that pass (`symbolPassFraction`) and the open look
+       ([plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18). Its
+       `test_item14_meta_concept` stage B waits on 1.4b's step 2.
+     - **1.4b, the loop, the two kinds of input and output, and memory** (the other LLM): the
+       remainder of step 1 (the lesson, the assessment raising the later operators, `name` and
+       several outputs in the generate grammar, the compose loop as `torch.while_loop`, the
+       sixteen `Delimiter` operators of plan §9.17.5.18), step 2 and step 5.
    - **To do, in this order** (all required before 1.4 is submitted; Alec, 2026-11-27).
      1. *One loop* (plan §9.9). "attend() is one of thoughts operations, as is output, and it can
         decide to read as many words as it likes. We should not have a reading loop independent
