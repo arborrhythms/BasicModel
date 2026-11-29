@@ -5,7 +5,7 @@ from pathlib import Path
 
 import torch
 from AgeChart import Question, early_lessons
-from Assessment import assess_age, _text_row
+from Assessment import assess_age, begin_echo_lesson, _text_row
 from graded_lessons import ROOT, LEVELS
 from pretrain_to_age import run as train_early, teach
 from training_corpus import assembly_manifest_sha256, sha256_file
@@ -42,6 +42,7 @@ def cohorts(local_root):
         raise ValueError('developmental assembly differs from the frozen recipe')
     # AO-CHILDES repetition measures transfer of reading to real utterances.
     # It has no gold comprehension targets. Keep entire transcripts in their split.
+    speech = {}
     for entry in json.loads(manifest.read_text())['shards']:
         stage = int(Path(entry['path']).stem.split('-')[-1])
         if 100 <= stage < 106:
@@ -55,13 +56,17 @@ def cohorts(local_root):
                 splits[part].append(Question(text,text))
                 if all(len(group) == 32 for group in splits.values()):
                     break
-            yield f'child-directed-{stage-100}', splits
+            speech[stage-100] = splits
+    bands = {'words':0, 'interpret':1, 'clause':2, 'modifiers':3, 'prepositions':4, 'relations':5}
     for lesson in json.loads((data/'lessons/parts-of-speech.json').read_text())['stages']:
         splits = {}
         for part, name in [('documents','train'),('heldout','validation')]:
             splits[name] = [q for doc in lesson[part] for row in doc['records']
                             for q in questions(row['sentences'], row.get('question'),row.get('answer'))]
         yield lesson['name'], splits
+        if lesson['name'] in bands:
+            band = bands[lesson['name']]
+            yield f'child-directed-{band}', speech[band]
     for kind in ('games','felt','math'):
         directory = data/kind
         files = json.loads((directory/'manifest.json').read_text())
@@ -105,6 +110,7 @@ def run(config, output, local_root, epochs, resume=None):
         groups = defaultdict(list)
         for row in checked_rows(ROOT/'data/math', entry):
             groups[row['stage']].append(Question(row['text'],row['text']))
+        begin_echo_lesson(model)
         measurements = []
         probes = [('Felix',' ','rests','.'), ('x',' ','is',' ','five','.')]
         def cuts():
@@ -116,10 +122,32 @@ def run(config, output, local_root, epochs, resume=None):
                 result.append(dict(input=raw.decode(),expected=parts,observed=observed,
                                    passed=observed==list(parts)))
             return result
+        observed_delimiters = {}
+        delimiters = sorted({char for case in groups['delimiter'] for char in case.text
+                             if char.isascii() and not char.isalnum()})
+        def check_delimiters(count):
+            for mark in delimiters:
+                if mark in observed_delimiters:
+                    continue
+                # This held-out pair never occurs in the adjacent-pair cut recipe.
+                parts = ('Felix',mark,'Anna')
+                raw = ''.join(parts).encode()
+                observed = [raw[a:b].decode() for a,b in model.inputSpace._unit_span_fn(raw)]
+                if observed == list(parts):
+                    observed_delimiters[mark] = count
         for stage in ('single','space','delimiter','digits','number-word'):
             repeats = model.perceptualSpace.chunk_promotion_threshold if stage=='single' else 1
-            for _ in range(repeats):
-                teach(model,groups[stage],optimizer)
+            if stage == 'delimiter':
+                check_delimiters(0)
+                for start in range(0,len(groups[stage]),32):
+                    block = groups[stage][start:start+32]
+                    teach(model,block,optimizer)
+                    check_delimiters(start+len(block))
+                (output/'delimiters.json').write_text(json.dumps(
+                    {mark:observed_delimiters.get(mark) for mark in delimiters},indent=2)+'\n')
+            else:
+                for _ in range(repeats):
+                    teach(model,groups[stage],optimizer)
             measurements.append(dict(stage=stage,presentations=repeats*len(groups[stage]),cuts=cuts()))
             (output/'cut.json').write_text(json.dumps(measurements,indent=2)+'\n')
         recall = early_lessons('train')['one word']

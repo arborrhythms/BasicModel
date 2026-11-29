@@ -28,6 +28,7 @@ MODEL ?= data/BasicModel.xml
 PYTHON := PYTHONPATH=bin $(VENV_PYTHON)
 TRAIN_ARGS ?=
 TRAIN_MEMORY_PERCENT ?= 60
+TRAIN_SCHEDULING_FLAGS ?= -b
 TEST_ARGS ?=
 PYTORCH_MPS_HIGH_WATERMARK_RATIO ?= 0.60
 PYTORCH_MPS_LOW_WATERMARK_RATIO ?= 0.50
@@ -72,7 +73,7 @@ train : $(VENV_STAMP)
 		env PYTORCH_MPS_HIGH_WATERMARK_RATIO="$(PYTORCH_MPS_HIGH_WATERMARK_RATIO)" \
 			PYTORCH_MPS_LOW_WATERMARK_RATIO="$(PYTORCH_MPS_LOW_WATERMARK_RATIO)" \
 			MODEL_COMPILE="$${MODEL_COMPILE:-none}" PYTHONPATH=bin \
-			"$$taskpolicy_bin" -b -m "$$limit_mib" -P kill \
+			"$$taskpolicy_bin" $(TRAIN_SCHEDULING_FLAGS) -m "$$limit_mib" -P kill \
 			"$(VENV_PYTHON)" $(TRAIN_CMD) $(TRAIN_ARGS); \
 	else \
 		echo "[BasicModel] macOS process limit unavailable; applying allocator environment bounds only"; \

@@ -78457,7 +78457,7 @@
    "sha256": "6ce666c5fadaf0c371a3667eb4ddd0da32a93becb227adcab140a2f5ceea0e1b"
   },
   {
-   "key": "sum-scenes-128",
+   "key": "sum-scenes-136",
    "kind": "exercises",
    "sentences": [
     {
@@ -78486,7 +78486,7 @@
    "sha256": "3aa6b2c53537b320150754138e867de61bba4b5933ce156363c5e0d83a67017f"
   },
   {
-   "key": "sum-scenes-143",
+   "key": "sum-scenes-151",
    "kind": "exercises",
    "sentences": [
     {
@@ -78563,7 +78563,7 @@
    "sha256": "0eb85902de2dce3e47ecd8278c5892fac1c38ed1b887ac7025f2a71257a044da"
   },
   {
-   "key": "sum-scenes-150",
+   "key": "sum-scenes-158",
    "kind": "exercises",
    "sentences": [
     {
@@ -78640,7 +78640,7 @@
    "sha256": "95b42d1a45d094ad2e55814b93f5be94c8e21756f55ebb007270c7c5dff8630d"
   },
   {
-   "key": "sum-scenes-157",
+   "key": "sum-scenes-165",
    "kind": "exercises",
    "sentences": [
     {
@@ -78717,7 +78717,7 @@
    "sha256": "f79bc1bbcb742193c8bc228c39301715a6e82d661468b05806dc0636665b065e"
   },
   {
-   "key": "sum-scenes-164",
+   "key": "sum-scenes-172",
    "kind": "exercises",
    "sentences": [
     {
@@ -78794,7 +78794,7 @@
    "sha256": "dd8a9221c63d6ed54c0fab6e1d47a88a635c9ea2c7cae62082695ea3cf7f1ecf"
   },
   {
-   "key": "sum-scenes-171",
+   "key": "sum-scenes-179",
    "kind": "exercises",
    "sentences": [
     {
@@ -78871,84 +78871,7 @@
    "sha256": "0f7cfee1f4f9597acf5713722b023be6389505e2c3319fe745b2a371d1556a8a"
   },
   {
-   "key": "sum-scenes-178",
-   "kind": "exercises",
-   "sentences": [
-    {
-     "scene": [
-      [
-       2,
-       6,
-       0,
-       128
-      ],
-      [
-       3,
-       6,
-       0,
-       128
-      ],
-      [
-       4,
-       6,
-       0,
-       128
-      ],
-      [
-       5,
-       6,
-       0,
-       128
-      ],
-      [
-       6,
-       6,
-       0,
-       128
-      ],
-      [
-       7,
-       6,
-       0,
-       128
-      ],
-      [
-       0,
-       7,
-       0,
-       128
-      ]
-     ],
-     "text": "First group."
-    },
-    {
-     "scene": [
-      [
-       2,
-       6,
-       0,
-       128
-      ],
-      [
-       3,
-       6,
-       0,
-       128
-      ],
-      [
-       4,
-       6,
-       0,
-       128
-      ]
-     ],
-     "text": "How many altogether?"
-    }
-   ],
-   "sha256": "9bc7b7232021ded3bc43a15e5d1cd58ab8e77bbe40bdcbe5e2c6edf083794157"
-  },
-  {
-   "key": "sum-scenes-185",
+   "key": "sum-scenes-193",
    "kind": "exercises",
    "sentences": [
     {
@@ -79025,7 +78948,7 @@
    "sha256": "8f2f7513697f9ab4b449ae93067033ee57487345793c1815173ee71dfc4a499e"
   },
   {
-   "key": "fractions-192",
+   "key": "fractions-200",
    "kind": "exercises",
    "sentences": [
     "Add 1/8 and 1/4. Simplify."
@@ -79033,7 +78956,7 @@
    "sha256": "291e0b5297725faf6ce8c701b2887547342074863fd0117ed695d1a53f74b40b"
   },
   {
-   "key": "fractions-207",
+   "key": "fractions-215",
    "kind": "exercises",
    "sentences": [
     "Add 2/8 and 8/4. Simplify."
@@ -79041,7 +78964,7 @@
    "sha256": "393610d709578879c0dd19c94665b23e6b24530221db78c8f96283651fa304b2"
   },
   {
-   "key": "fractions-214",
+   "key": "fractions-222",
    "kind": "exercises",
    "sentences": [
     "Add 3/8 and 7/4. Simplify."
@@ -79049,7 +78972,7 @@
    "sha256": "6d7f89ee521d56eed2e29953d52f8d751f04b97586b78f2d440c66e9a2b9733a"
   },
   {
-   "key": "fractions-221",
+   "key": "fractions-229",
    "kind": "exercises",
    "sentences": [
     "Add 4/8 and 6/4. Simplify."
@@ -79057,7 +78980,7 @@
    "sha256": "b3993a8709fcc28da260ffd89b855e22a1757887cc77c113f0080e5ad9fc7cf9"
   },
   {
-   "key": "fractions-228",
+   "key": "fractions-236",
    "kind": "exercises",
    "sentences": [
     "Add 5/8 and 5/4. Simplify."
@@ -79065,7 +78988,7 @@
    "sha256": "b951c15afd1b15f638f2ffa177ca57afe38ddc824d8afaf52f9aeb977041239b"
   },
   {
-   "key": "fractions-235",
+   "key": "fractions-243",
    "kind": "exercises",
    "sentences": [
     "Add 6/8 and 4/4. Simplify."
@@ -79073,7 +78996,7 @@
    "sha256": "62dd14f8e9b2219207d86d4bb12e6136ffa7d1a7d16a03995bcc8e1548c1c191"
   },
   {
-   "key": "fractions-242",
+   "key": "fractions-250",
    "kind": "exercises",
    "sentences": [
     "Add 7/8 and 3/4. Simplify."
@@ -79081,7 +79004,7 @@
    "sha256": "730b6348864a48ba14f6e76a43aa47aedbfdfbb3e4088544f835aa61e29fc9b1"
   },
   {
-   "key": "fractions-249",
+   "key": "fractions-257",
    "kind": "exercises",
    "sentences": [
     "Add 8/8 and 2/4. Simplify."
@@ -79089,7 +79012,7 @@
    "sha256": "5e3684e719e8e5e5238fc8baa72c9287941111cd6182221a11e74e859299be82"
   },
   {
-   "key": "conditional-probability-256",
+   "key": "conditional-probability-264",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 1 are round and 1 square. Given red, what is P(round)?"
@@ -79097,7 +79020,7 @@
    "sha256": "fc172515825630d84bcccd4ee4b442f69bb441362f95d7faa2817ce1d2a9c4bd"
   },
   {
-   "key": "conditional-probability-271",
+   "key": "conditional-probability-279",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 2 are round and 8 square. Given red, what is P(round)?"
@@ -79105,7 +79028,7 @@
    "sha256": "6f6ad56f1fa45d517be80fdf80c4735e1613e13465bba3d91a36c3cab2c5afe5"
   },
   {
-   "key": "conditional-probability-278",
+   "key": "conditional-probability-286",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 3 are round and 7 square. Given red, what is P(round)?"
@@ -79113,7 +79036,7 @@
    "sha256": "f5ca15eb163cd384d4118728234a2279e824bd041c75812532a07e4224266fc6"
   },
   {
-   "key": "conditional-probability-285",
+   "key": "conditional-probability-293",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 4 are round and 6 square. Given red, what is P(round)?"
@@ -79121,7 +79044,7 @@
    "sha256": "ea53139e4814095a55a6da230ecbc363c4d22a27f8780ed076d4da527e3143f9"
   },
   {
-   "key": "conditional-probability-292",
+   "key": "conditional-probability-300",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 5 are round and 5 square. Given red, what is P(round)?"
@@ -79129,7 +79052,7 @@
    "sha256": "d5e3cda17f52f70eff75a4049931d31bd018b3a95113a74eb4a4d067cec3b3ce"
   },
   {
-   "key": "conditional-probability-299",
+   "key": "conditional-probability-307",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 6 are round and 4 square. Given red, what is P(round)?"
@@ -79137,7 +79060,7 @@
    "sha256": "c065189fe705e39cec3d5d4a8be0f8c32b4db989eae973dd3dcc407fc5e9d3b8"
   },
   {
-   "key": "conditional-probability-306",
+   "key": "conditional-probability-314",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 7 are round and 3 square. Given red, what is P(round)?"
@@ -79145,7 +79068,7 @@
    "sha256": "1502ee6cbd2ed1693cc831ae9ab046f072d2cba4773971ecc7db8b7a3f020f08"
   },
   {
-   "key": "conditional-probability-313",
+   "key": "conditional-probability-321",
    "kind": "exercises",
    "sentences": [
     "Of the red tiles, 8 are round and 2 square. Given red, what is P(round)?"
@@ -79153,7 +79076,7 @@
    "sha256": "7aed86ea93a0d0e913b38ced5708fb62208b299ebe0eafe66ac048c6900535ab"
   },
   {
-   "key": "linear-equations-320",
+   "key": "linear-equations-328",
    "kind": "exercises",
    "sentences": [
     "Solve 1u + 1 = 2 for u."
@@ -79161,7 +79084,7 @@
    "sha256": "f2686a85f9889f69ad88d9dcdc344636d3f8d790fb6cd045dc0e9bc808c82bc2"
   },
   {
-   "key": "linear-equations-335",
+   "key": "linear-equations-343",
    "kind": "exercises",
    "sentences": [
     "Solve 2u + 1 = 17 for u."
@@ -79169,7 +79092,7 @@
    "sha256": "0b7dd2e9ac55caacc26ec8e3cfec80520d68ef91d19e7dba04695f1fd5cd191e"
   },
   {
-   "key": "linear-equations-342",
+   "key": "linear-equations-350",
    "kind": "exercises",
    "sentences": [
     "Solve 3u + 1 = 22 for u."
@@ -79177,7 +79100,7 @@
    "sha256": "52d22d473830f92c0f708aedfd2d4a9df38458f24f98762b7ead0ea8e07c1c25"
   },
   {
-   "key": "linear-equations-349",
+   "key": "linear-equations-357",
    "kind": "exercises",
    "sentences": [
     "Solve 4u + 1 = 25 for u."
@@ -79185,7 +79108,7 @@
    "sha256": "f5e4cefc76f2d70cc7969c4cedac777b257317a27a4f9124cd8c8ba1e4b228da"
   },
   {
-   "key": "linear-equations-356",
+   "key": "linear-equations-364",
    "kind": "exercises",
    "sentences": [
     "Solve 5u + 1 = 26 for u."
@@ -79193,7 +79116,7 @@
    "sha256": "864f9f823b813e69a2e5695c15a03cfa3c906272ec7ab3f2ea07fe5dc4da434b"
   },
   {
-   "key": "linear-equations-363",
+   "key": "linear-equations-371",
    "kind": "exercises",
    "sentences": [
     "Solve 6u + 1 = 25 for u."
@@ -79201,7 +79124,7 @@
    "sha256": "97b6d759da804ed716e2803759698a1389713b484b2239f01b8be32c83a2d45b"
   },
   {
-   "key": "linear-equations-370",
+   "key": "linear-equations-378",
    "kind": "exercises",
    "sentences": [
     "Solve 7u + 1 = 22 for u."
@@ -79209,7 +79132,7 @@
    "sha256": "4203951f7ef9f9d5b858a88a3a24e4c49ce8bab859db6b3a29270d19ef6bac65"
   },
   {
-   "key": "linear-equations-377",
+   "key": "linear-equations-385",
    "kind": "exercises",
    "sentences": [
     "Solve 8u + 1 = 17 for u."
@@ -79217,7 +79140,7 @@
    "sha256": "3f9c90ebd84d1e68f8eb817c9f27bb39c2a0cb7b94e16ce35af53df47069f607"
   },
   {
-   "key": "quadratics-384",
+   "key": "quadratics-392",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 2u + 1 = 0."
@@ -79225,7 +79148,7 @@
    "sha256": "9753ba88d8f808e89e6ad4ef909cccb5b254302edc1f302e1df3f501667dffbe"
   },
   {
-   "key": "quadratics-399",
+   "key": "quadratics-407",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 16 = 0."
@@ -79233,7 +79156,7 @@
    "sha256": "6acff27abc2d6a2daf83de5c14ed75dc707e3f28d099ea144b13618bdeed852c"
   },
   {
-   "key": "quadratics-406",
+   "key": "quadratics-414",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 21 = 0."
@@ -79241,7 +79164,7 @@
    "sha256": "738aaeb4ae235b08fb9b396f62a735f7d31267fb49e224f8018815ffd0a362ee"
   },
   {
-   "key": "quadratics-413",
+   "key": "quadratics-421",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 24 = 0."
@@ -79249,7 +79172,7 @@
    "sha256": "41cfde07c54c51936ad8d4bda24292de8a06cc0364e9b4c94d7ca29b25c50866"
   },
   {
-   "key": "quadratics-420",
+   "key": "quadratics-428",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 25 = 0."
@@ -79257,7 +79180,7 @@
    "sha256": "4f537de44c201cbc286d65f04d27afaa0b3045c433e504f90862658b5ff46e6f"
   },
   {
-   "key": "quadratics-427",
+   "key": "quadratics-435",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 24 = 0."
@@ -79265,7 +79188,7 @@
    "sha256": "41cfde07c54c51936ad8d4bda24292de8a06cc0364e9b4c94d7ca29b25c50866"
   },
   {
-   "key": "quadratics-434",
+   "key": "quadratics-442",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 21 = 0."
@@ -79273,7 +79196,7 @@
    "sha256": "738aaeb4ae235b08fb9b396f62a735f7d31267fb49e224f8018815ffd0a362ee"
   },
   {
-   "key": "quadratics-441",
+   "key": "quadratics-449",
    "kind": "exercises",
    "sentences": [
     "Find the larger root of u^2 - 10u + 16 = 0."
@@ -79281,7 +79204,7 @@
    "sha256": "6acff27abc2d6a2daf83de5c14ed75dc707e3f28d099ea144b13618bdeed852c"
   },
   {
-   "key": "derivatives-448",
+   "key": "derivatives-456",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 1t^2, find f'( 1 )."
@@ -79289,7 +79212,7 @@
    "sha256": "c4a5cb6ca1844176888e89fc01ec90a1e8a673b1e91dade734cff4dcfa77d867"
   },
   {
-   "key": "derivatives-463",
+   "key": "derivatives-471",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 2t^2, find f'( 8 )."
@@ -79297,7 +79220,7 @@
    "sha256": "dcbf021b8903ae8936825ac62452fe07191a549618ec244451dec960f14aaec2"
   },
   {
-   "key": "derivatives-470",
+   "key": "derivatives-478",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 3t^2, find f'( 7 )."
@@ -79305,7 +79228,7 @@
    "sha256": "ca6e048b2b751d212a9311273f62dcfb8f98a21697035c455716d557749ec482"
   },
   {
-   "key": "derivatives-477",
+   "key": "derivatives-485",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 4t^2, find f'( 6 )."
@@ -79313,7 +79236,7 @@
    "sha256": "f9900437a22fd30f4cf3d64e2f0d8b764a43cc0c7f17dd5ef98ead58f36305c7"
   },
   {
-   "key": "derivatives-484",
+   "key": "derivatives-492",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 5t^2, find f'( 5 )."
@@ -79321,7 +79244,7 @@
    "sha256": "cbb9950967e8dbdb69cb935b221596394e6c82c41f67563e930043c4406e8a16"
   },
   {
-   "key": "derivatives-491",
+   "key": "derivatives-499",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 6t^2, find f'( 4 )."
@@ -79329,7 +79252,7 @@
    "sha256": "2c31a1766a262670dd74e836d9a8efba1bf87c62ecb16b5806de36ac3012e429"
   },
   {
-   "key": "derivatives-498",
+   "key": "derivatives-506",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 7t^2, find f'( 3 )."
@@ -79337,7 +79260,7 @@
    "sha256": "00f673fd90ff9e220ee49f3d068b198df40113406dbf1586170eca2be5562a4a"
   },
   {
-   "key": "derivatives-505",
+   "key": "derivatives-513",
    "kind": "exercises",
    "sentences": [
     "For f(t) = 8t^2, find f'( 2 )."
@@ -79345,7 +79268,7 @@
    "sha256": "4785e7ba2af6621c4350e518d0c2857dfbe70d72fd2bc0913e879deb93bf0750"
   },
   {
-   "key": "integrals-512",
+   "key": "integrals-520",
    "kind": "exercises",
    "sentences": [
     "Integrate 2t from 0 to 1."
@@ -79353,7 +79276,7 @@
    "sha256": "1aa555014c8e47b9c7bf23a39a1e7aa9b89def05fce39521337f576418799f2f"
   },
   {
-   "key": "integrals-527",
+   "key": "integrals-535",
    "kind": "exercises",
    "sentences": [
     "Integrate 4t from 0 to 8."
@@ -79361,7 +79284,7 @@
    "sha256": "a66c365324a76ccb72d9661bc65e145a076b61022ee35cd56e1361b721409a96"
   },
   {
-   "key": "integrals-534",
+   "key": "integrals-542",
    "kind": "exercises",
    "sentences": [
     "Integrate 6t from 0 to 7."
@@ -79369,7 +79292,7 @@
    "sha256": "23bd2e1e766e2664c4d1b647e5d9925716422303a91728bb296a674566b61af7"
   },
   {
-   "key": "integrals-541",
+   "key": "integrals-549",
    "kind": "exercises",
    "sentences": [
     "Integrate 8t from 0 to 6."
@@ -79377,7 +79300,7 @@
    "sha256": "a573f8a273b3781a7580a5c9a4963df329c748d53d60474ad701f732a3b717f3"
   },
   {
-   "key": "integrals-548",
+   "key": "integrals-556",
    "kind": "exercises",
    "sentences": [
     "Integrate 10t from 0 to 5."
@@ -79385,7 +79308,7 @@
    "sha256": "6f9f6922927c9e8c116ce9d9825a267ecded5c03add0caf56f9b697110a114bf"
   },
   {
-   "key": "integrals-555",
+   "key": "integrals-563",
    "kind": "exercises",
    "sentences": [
     "Integrate 12t from 0 to 4."
@@ -79393,7 +79316,7 @@
    "sha256": "746a627693b072c53d9ad041fdc3d7edd7883ee1ab3284227e585f18b4f1afb5"
   },
   {
-   "key": "integrals-562",
+   "key": "integrals-570",
    "kind": "exercises",
    "sentences": [
     "Integrate 14t from 0 to 3."
@@ -79401,7 +79324,7 @@
    "sha256": "93e9cb955c4d46a76499f0b3b08e67ca4ee2f4b881e8a7a4975aeebae5415fae"
   },
   {
-   "key": "integrals-569",
+   "key": "integrals-577",
    "kind": "exercises",
    "sentences": [
     "Integrate 16t from 0 to 2."
@@ -79409,7 +79332,7 @@
    "sha256": "e874f8c20ea21a8c5a43b1286f4069533d6e871954032a2fbf9199cbed7242d3"
   },
   {
-   "key": "matrix-determinants-576",
+   "key": "matrix-determinants-584",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[1,1],[2,1]]."
@@ -79417,7 +79340,7 @@
    "sha256": "aee4ec7c258f7a0a75b9cce2df457315d517d7a8ba4087b002fd75ba38cfd910"
   },
   {
-   "key": "matrix-determinants-591",
+   "key": "matrix-determinants-599",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[2,1],[2,8]]."
@@ -79425,7 +79348,7 @@
    "sha256": "c6593421a78e4690aea2553e6f48e98be8a0e4db4342e65c654cf359d6268ebe"
   },
   {
-   "key": "matrix-determinants-598",
+   "key": "matrix-determinants-606",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[3,1],[2,7]]."
@@ -79433,7 +79356,7 @@
    "sha256": "759bb48200908ae9fe0b6026eedc92972c6956ce7deb38ed29965611f678c5b2"
   },
   {
-   "key": "matrix-determinants-605",
+   "key": "matrix-determinants-613",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[4,1],[2,6]]."
@@ -79441,7 +79364,7 @@
    "sha256": "971efba4b09bc097d547c77e8c0ec63467b9ff8c7b98b6b9e061ff214f483e9c"
   },
   {
-   "key": "matrix-determinants-612",
+   "key": "matrix-determinants-620",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[5,1],[2,5]]."
@@ -79449,7 +79372,7 @@
    "sha256": "dbc861deb15733a66128a2a568da558e08b62ecaa8b50ce95314a76cbb305c3a"
   },
   {
-   "key": "matrix-determinants-619",
+   "key": "matrix-determinants-627",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[6,1],[2,4]]."
@@ -79457,7 +79380,7 @@
    "sha256": "5f9d8d0c4b404ed68e1b5159665f832d1bc25eb8b0ec5e70d3c37491d76e4528"
   },
   {
-   "key": "matrix-determinants-626",
+   "key": "matrix-determinants-634",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[7,1],[2,3]]."
@@ -79465,7 +79388,7 @@
    "sha256": "2c75cd8773fe11156fbe5229915c35f71a1caee74923ee523342126ee7ce5e46"
   },
   {
-   "key": "matrix-determinants-633",
+   "key": "matrix-determinants-641",
    "kind": "exercises",
    "sentences": [
     "Find the determinant of [[8,1],[2,2]]."
@@ -79474,6 +79397,6 @@
   }
  ],
  "schema": 1,
- "sha256": "9f160791e925dcf64ee4c3ce1d33a0fa0bc3d6843c9d083bd3c82d8bcc9218db",
+ "sha256": "44e34849436facfbdc527068c3db6bc341452d84e76d81387cc103e13e7dc0bd",
  "source": "the union of part A validation splits (plan sections 8, 9.1, H11)"
 }

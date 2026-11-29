@@ -3,7 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from math_chain_corpus import NUMBER_WORDS
+from math_chain_corpus import NUMBER_WORDS, HELD_OUT_PAIRS
 
 ROOT = Path(__file__).resolve().parents[1]
 DIRECTORY = ROOT / 'data/math'
@@ -32,6 +32,8 @@ def exercises():
                 # The word and scalar are observed together, in varied scene layouts.
                 row = example(dict(text='Name the number.', scalar=x / 8, scene=scenes(x, index)), NUMBER_WORDS[x])
             elif stage == 'sum-scenes':
+                if (x,y) in HELD_OUT_PAIRS:
+                    split = 'test'
                 row = example(dict(text='How many altogether?', scene=scenes(y, index)),
                               NUMBER_WORDS[x+y], context=[dict(text='First group.', scene=scenes(x, index))])
             elif stage == 'fractions':
@@ -51,6 +53,10 @@ def exercises():
             else:
                 row = example(f'Find the determinant of [[{x},1],[2,{y}]].', str(x*y-2))
             yield dict(stage=stage, split=split, **row)
+        if stage == 'number-word':
+            for x in range(1, 9):
+                yield dict(stage=stage,split='train',**example(
+                    dict(text=NUMBER_WORDS[x],scalar=x / 8),NUMBER_WORDS[x]))
 
 
 def cut_rows(root):
@@ -67,7 +73,12 @@ def cut_rows(root):
     words = sorted(words)
     from training_corpus import units
     texts = (text for _, _, _, doc in units(root, include_extensions=False) for text in doc)
-    marks = sorted({c for text in texts for c in text if c.isascii() and not c.isalnum()} | {'\n'})
+    marks = {c for text in texts for c in text if c.isascii() and not c.isalnum()}
+    for row in exercises():
+        for item in [*row['context'], row['text'], row['answer']]:
+            text = item.get('text','') if isinstance(item,dict) else item
+            marks.update(c for c in text if c.isascii() and not c.isalnum())
+    marks = sorted(marks | {'\n'})
     for index, word in enumerate(words):
         other = words[(index+1) % len(words)]
         yield 'single', word

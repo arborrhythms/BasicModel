@@ -26,11 +26,11 @@
  "graded_lessons": [
   {
    "file": "cut.jsonl",
-   "sha256": "2efacb5f8895195d63b6390d989c6f57a280a313e42776c637d72c635740a9f4"
+   "sha256": "c7cdce213596c4bdafe7a2d49bdb69dab8906ed4ef0639994c57eda099c05cfe"
   },
   {
    "file": "exercises.jsonl",
-   "sha256": "69dc552487883b75a67eff7bf31717ba057941a6d582a27ab53c834aad09cf1c"
+   "sha256": "fa097bf581400ef951ad73837ef670518d209486d6a35951274908ec0eaaa973"
   }
  ],
  "grades": [
