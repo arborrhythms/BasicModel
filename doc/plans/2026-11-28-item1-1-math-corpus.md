@@ -18,10 +18,12 @@ replaces it.
   `bin/Spaces.py`, `bin/Layers.py`, `bin/Language.py`, `bin/Models.py`, `bin/Salience.py`,
   `bin/FamiliarTier.py`, `bin/SentenceLooks.py`, `bin/FragmentRead.py`, `bin/Meronomy.py`,
   `bin/WordSurfaces.py`, `data/model.xml`, `data/model.xsd`. Where your work needs a change in
-  one of them, write what is needed in section 8 of this document and go on; it is folded into
+  one of them, write what is needed in section 9 of this document and go on; it is folded into
   an item 1.4 pass.
+- **One stop, and only one.** The audit and its proposal (section 4) go to Alec before anything
+  in the proposal is built. Outside that:
 - **Do not wait on a question.** Take the reading nearest Alec's quoted words, build it, record
-  the choice in section 8, and go on. A choice of design is his: say what you chose and what
+  the choice in section 9, and go on. A choice of design is his: say what you chose and what
   the other choice was.
 - **The standing rules of `todo.md` hold**: no seed pinned so that a test passes, no skip or
   expected failure added, no tolerance loosened; constants set by hand are powers of two; no
@@ -31,7 +33,7 @@ replaces it.
   model-free and quick: `test/test_felt_corpus.py`, `test/test_math_corpus.py`,
   `test/test_lesson_stages.py`, `test/test_game_corpus.py`, `test/test_training_corpus.py`.
   Heavy runs go to the second machine if this one is busy.
-- **What you write is recorded** in section 9 of this document as it is built: what exists
+- **What you write is recorded** in section 10 of this document as it is built: what exists
   now, with the command that made it and the test that checks it. No history, no narrative.
 
 ## 2. What exists on `main` (surveyed at `6636b3e048`; verify before relying on it)
@@ -87,11 +89,79 @@ until selected against by attention", and "The less A Priori the better."
   corpus." And of the three problems of a model that reads bytes: "The three problems may not
   be problems if single-word learning is learned first."
 
-So the corpus is what teaches the cut. That is the first requirement below.
+So the corpus is what teaches the cut. That is the first of the gaps already seen (section 5).
 
-## 4. What is to be built
+## 4. First: the audit, and the proposal of gaps
 
-**4.1 A stage that teaches the cut, before A1.** Rows in this order, each stage a document of
+Alec, 2026-11-28, on what this item is: "audit what exists against what the full run needs and
+propose the gaps, especially as it relates to the assessment tool and its ability to pre-train
+a model to increase its mental age."
+
+**The assessment.** A model has an *age*, in years, and the assessment is its only reader and
+writer ([Glossary](../Glossary.md), "The assessment"). The chart of what must be learned to
+qualify an age is [ModelAge](../ModelAge.md): its rows run from before words (0.70, object
+permanence) through single words (1.00, a word said back), words together (1.75, two words
+taken in order and said back), counting (3.00 and on) to forms and logic (6.00, exclusive or),
+and the age is the first row not passed, not the best result. The code: `bin/Assessment.py`
+(`read_sentence`, `assess_age`, `qualification`, `checkpoint_qualification`, `at_age`,
+`begin_echo_lesson`), `bin/AgeChart.py` (`chart`, `measured_rows`, `echo_lesson`),
+`bin/AssessmentProbe.py`, the known probe `data/assessment/known_probe.json`, and the mark
+`requires_mental_age(task)` in `test/assessment_support.py`, by which a test asks that the
+saved model has reached a row before it runs. `bin/stage_models.py` rehearses the stages and
+saves a model after each; `bin/pretrain_reading.py` teaches reading before the rest. Metal
+Baby's age, as the chart records it, is 1.00.
+
+**What the full run needs** (`todo.md`, item 0): it "opens with three analyzable stages (words;
+simple sentences and synthetics; math), a model saved after each", and the long corpus starts
+only after Alec has read the operator table. A stage is left "when its measure passes, not
+after a fixed number of presentations" ([ModelAge](../ModelAge.md), "How the tasks are
+taught").
+
+**The audit.** One table, a row for each row of the age chart, in the chart's order:
+
+| Column | What it holds |
+|---|---|
+| Age and task | as the chart has them |
+| Measured by | the function or test that decides the row from the model's answer, or "nothing" |
+| Taught by | the corpus stage and file whose rows teach it, or "nothing" |
+| Rows | how many rows teach it, and how many are held out for measuring it |
+| Modality | text, a number felt, a scene, or more than one |
+| Reached today | whether a model trained on that stage from nothing passes the row, measured, or "not run" with the reason |
+
+And a second table the other way: each corpus (the lessons' ten phases, the games, the math
+grades 00 to 08, the felt corpus's 27 categories), with the chart's row it serves, or "none".
+
+**The gaps to look for.** A row of the chart that no corpus teaches. A row that a corpus
+teaches and nothing measures. A corpus that serves no row. A row whose teaching rows and
+measuring rows are not disjoint. A step from one row to the next that is too large for one
+stage (the chart keeps rows with no test on purpose: "it might inform subgoals that will help
+us to break down a subsequent task"). A stage that needs an age the stage before it does not
+bring a model to. A row that can only be taught with a second modality that the stage's model
+does not read.
+
+**Pre-training to an age.** The question the audit answers: starting from a model with nothing
+learned, which stages, in which order, bring it to each age of the chart, and where does the
+ladder break? Say what exists of a procedure that trains a stage until the assessment passes
+its row, saves the model with its age, and goes on to the next; what is missing for it to run
+from nothing to the age the full run needs without a hand; and which age the full run needs at
+its start, as far as `todo.md` item 0 and the chart say, marked as your reading where they do
+not say.
+
+**The proposal.** A list of gaps in the order the ladder needs them filled, each with what
+would fill it (rows, of which kind, how many, in which stage, measured by what), its size, and
+what it waits on in item 1.4. Written as section 4.1 of this document, below. It goes to Alec.
+Nothing in it is built before he has answered.
+
+### 4.1 The audit's tables and the proposal (the builder writes here)
+
+## 5. Gaps already seen
+
+These were seen in a first survey and are not the audit. Confirm each in the audit, place it
+in the proposal's order, and build it only once the proposal is answered. Two may be built
+at once, since they are defects and not choices: 5.3 (training reads what is frozen) and 5.5
+(no rule about characters in the corpus tools).
+
+**5.1 A stage that teaches the cut, before A1.** Rows in this order, each stage a document of
 its own in the staged corpus:
 
 1. single words, one a row, each read at least `chunkPromotionThreshold` times (3);
@@ -109,7 +179,7 @@ learned, measured on the branch `item1-4-learned-cut` in a worktree of its own, 
 `test/taught_cut.py` there as the model of how a lesson is driven; change nothing on that
 branch.
 
-**4.2 The felt corpus joins the staged corpus.** Today it is in no loader and no manifest:
+**5.2 The felt corpus joins the staged corpus.** Today it is in no loader and no manifest:
 `training_corpus.units()` reads the lessons, the games and the math only, so the test that the
 stages share no held-out row does not cover it. Give it its loader (`Data.load` has no key
 for it) and its place among the stages, between A2 and A3 unless you find a reason for
@@ -117,11 +187,11 @@ another, and its entry in `data/training-corpus.json` with the same checks as th
 rows need a model with `inputIntensity` 1 and a `sceneShape`; say which stage models that
 changes.
 
-**4.3 Training reads the frozen math rows.** `loadMathChain` builds a live `MathChainCorpus`,
+**5.3 Training reads the frozen math rows.** `loadMathChain` builds a live `MathChainCorpus`,
 so what is trained on is not what is frozen and hashed. Training on the math stage reads
 `data/math`, and the test that the hashes hold is then a test of what is trained.
 
-**4.4 Mathematics in two modalities.** The math rows are text alone. Add rows in which a
+**5.4 Mathematics in two modalities.** The math rows are text alone. Add rows in which a
 number is also felt: a count beside a scene that holds that many things (the felt corpus
 asks counting in words already, the item 1.6 plan §26 and §27), a number word beside its
 `scalar`, and a sum beside the two scenes it joins. Graded as the text rows are, frozen under
@@ -129,7 +199,7 @@ the same manifest, with held-out pairs absent from training as `test/test_math_c
 checks for the text rows. What a model answers in intensity waits on item 1.4 (the item 1.6
 plan, §44.4); build the rows and their checks, not the answering.
 
-**4.5 No rule about characters in the corpus tools.** These cut or count by letters or by
+**5.5 No rule about characters in the corpus tools.** These cut or count by letters or by
 whitespace, and reading no longer does: `lesson_stages.py:63` (`[A-Za-z]+`),
 `felt_world_corpus.py:2172` (`[a-z]+`) and `:2206` (`.split()`), `study_corpus.py:52` to `:71`
 (`\w+`), `game_corpus.py:22`, `prepare_corpus.py:88` (`isalpha`), `Corpus.py:78`
@@ -139,11 +209,11 @@ units of a row, it asks the model's own cut, as `bin/corpus_audit.py` does; wher
 bounds a capacity, it bounds by bytes. A vocabulary declared for a corpus is a list the
 generator made, not a pattern matched against its text. List each place changed.
 
-**4.6 One command each.** There is no `make` target for a corpus. Add `make corpus` (freeze
+**5.6 One command each.** There is no `make` target for a corpus. Add `make corpus` (freeze
 every corpus from its seed and recipes) and `make corpus_audit` (the model-free corpus tests),
 so that the manifest of the full run is made and checked by two commands.
 
-## 5. What is not in this item
+## 6. What is not in this item
 
 - The percept code and the reading of a scene or a value (`NumericPercepts`, `ScalarPercepts`,
   `ImagePercepts`): item 1.6 landed them and item 1.4 is changing how they are read.
@@ -151,10 +221,10 @@ so that the manifest of the full run is made and checked by two commands.
   by MTM, words for relations of place and the questions of category 14, an image given in
   answer to words, an image carried across sentences, the song.
 - The four tests marked as expected failures in `test/test_item16_naming.py` and the four in
-  `test/test_math_chain.py`: they are there today. Add none. Say in section 9 whether your work
+  `test/test_math_chain.py`: they are there today. Add none. Say in section 10 whether your work
   changes any of them.
 
-## 6. Found on the way, to be put right here or reported
+## 7. Found on the way, to be put right here or reported
 
 - The vocabulary of the felt corpus is 87 in the item 1.6 plan §15.1 and 89 in
   `data/felt/manifest.json`: find which is right.
@@ -164,9 +234,14 @@ so that the manifest of the full run is made and checked by two commands.
   `data/lessons/parts-of-speech.json`. Say which stands.
 - The comment in `data/model.xml` on the dataset keys lists `tomatoes`, which `Data.load` does
   not have, and omits most that it has. That file is not yours: report the right list in
-  section 8.
+  section 9.
 
-## 7. Done when
+## 8. Done when
+
+- The audit's two tables and the proposal are in section 4.1, and Alec has answered the
+  proposal.
+- What he approved is built. The rest of this list was written before the audit and stands
+  only as far as the proposal keeps it.
 
 - The staged corpus has the cut's stage first, the felt corpus in its place, and the two
   modalities of mathematics, all frozen under `data/training-corpus.json`, made by `make
@@ -176,8 +251,8 @@ so that the manifest of the full run is made and checked by two commands.
 - On the branch `item1-4-learned-cut`, a model with nothing learned, given the cut's stage,
   cuts a held-out sentence of A2 and a held-out row of A3 into their words, numbers and
   delimiters; the rows each delimiter needed are reported.
-- Section 9 says what exists.
+- Section 10 says what exists.
 
-## 8. Needed from item 1.4, and choices made (the builder writes here)
+## 9. Needed from item 1.4, and choices made (the builder writes here)
 
-## 9. What exists (the builder writes here)
+## 10. What exists (the builder writes here)
