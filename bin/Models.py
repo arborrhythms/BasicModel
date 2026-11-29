@@ -10553,8 +10553,8 @@ class BasicModel(BaseModel):
                            space="PartSpace", category="reg", objective=owner)
 
     def _sigma_l1(self, errors):
-        """The order-zero Sigma's entries read in the step held near where
-        each began (``sigmaL1``, :meth:`Layers.SparseSigmaLDU.distance`),
+        """The order-zero Sigma's L1 term: ``sigmaL1`` times the sum of the
+        sizes of all its entries (:meth:`Layers.SparseSigmaLDU.distance`),
         under the answer's objective, which owns them."""
         seen = set()
         for k, cs in enumerate(getattr(self, 'conceptualSpaces', ())):
@@ -21880,10 +21880,14 @@ class BasicModel(BaseModel):
             from HeldConcepts import snapshot as snapshot_held_concepts
             self._sentence_initial_concepts = snapshot_held_concepts(stm)
             self._prime_sentence_symbols(sid)
+            # The first top-down step, the open look: where the sentence is
+            # reconstructed, its descent is the reconstruction.
+            from SentenceLooks import open_look
+            descent = open_look(self, sid, present, reconstruct=self._sentence_reconstruction)
             if self._sentence_reconstruction:
-                from SentenceField import reconstruction, charge
+                from SentenceField import charge
                 opened = self._sentence_open_fields[sid]
-                self._sentence_order_zero_reverse = reconstruction(self, opened)
+                self._sentence_order_zero_reverse = descent
                 self._opening_errors = Error(row_mask=present)
                 # These text brackets came from reading_forms on the delivered
                 # surface. A joined modality has its own coordinate range.

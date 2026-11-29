@@ -1252,7 +1252,9 @@ def test_a_concept_of_order_zero_holds_a_words_percept_and_an_intensitys(tmp_pat
         value = next(p for p in held if basic.is_value(p))
         text = [p for p in owner.concept_percepts(row) if not basic.is_value(p)]
         assert text
-        owner.add_concept_feature(row, 'bp', value)
+        # The edge's size is given: an edge admitted alone begins at zero.
+        from order_fixtures import sized_feature
+        sized_feature(owner, row, 'bp', value, 1.)
         percepts = owner.concept_percepts(row)
         print(dict(word=word, intensity=intensity, row=row, percepts=percepts, value=value))
         assert value in percepts and set(text) <= set(percepts)

@@ -264,8 +264,10 @@ def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
         read(model, 'This is Felix.', training=True, optimizer=model.getOptimizer(lr=.01))
         model.End()
         original = SentenceLooks.attend
-        def requested(model, units):
-            request = original(model, units)
+        def requested(model, units, *, open=False):
+            request = original(model, units, open=open)
+            if open:
+                return request
             if request.requires_grad:
                 request.retain_grad()
             asked.append(request)
@@ -321,8 +323,10 @@ def looked_at(model, monkeypatch, text):
     _, concept = places_of(model)
     rows = torch.tensor(sorted(concept.values()))
     asked, original_request, original_match = [], SentenceLooks.attend, SentenceLooks.where_match
-    def requested(model, units):
-        request = original_request(model, units)
+    def requested(model, units, *, open=False):
+        request = original_request(model, units, open=open)
+        if open:
+            return request
         asked.append(dict(places=[round(float(request[rows, 0, 0].max()), 4),
                                   round(float(request[rows, 0, 0].min()), 4)],
                           each=[round(float(v), 4) for v in request[rows, 0, 0].tolist()]))

@@ -1,26 +1,26 @@
-"""The salience map: a request over symbols carried down onto every
+"""The salience map: a request over concepts carried down onto every
 occurrence of a sentence's percept bank by the ways back of the layers of
 the way up (rule 79, §19.121).
 
 The way up is the first Pi (a basic percept's row read from the ``.what`` of
 an occurrence, or, a place's row, from its ``.where`` and ``.when``), the
-Not and the Sigma of order zero, and above it the symbols' Pi and the kinds'
-Sigma (:func:`ConceptSpread.structure`). The way down:
+Not and the Sigma of order zero, and above it, at each higher order, the
+symbols' Pi, the Not and the kinds' Sigma (:func:`ConceptSpread.structure`).
+The way down is the model's way back (:func:`reverse`), the one the
+reconstruction takes too (:func:`FieldReverse._reverse_core`):
 
-* the request is over symbols (symbol ``r`` is concept row ``r``'s) and goes
-  down by the symbols' Pi on the entries it has (:func:`_through_symbols`):
-  a member's share of a symbol's ask is the ask times the member's weight
-  times the product of the other members' values, each raised to its
-  weight, at the field given;
+* the request is over concepts: entry ``r`` is concept row ``r``'s ask, of
+  any order;
 * above order zero a concept's ask reaches the order-zero concepts by the
-  transposes of the structure above them (:func:`_down`): a Sigma passed by
-  its weights, a Not entry passing the share to the other lane, a symbol by
-  its weight times the product of its other members' values;
+  transposes of the structure above them (:func:`_down`): a kind's Sigma
+  passed by its weights, a Not entry passing the share to the other lane,
+  a symbol to its members by the symbols' Pi read back, its weight times
+  the product of its other members' values. A model with no symbols has no
+  symbols' Pi, and the same code runs;
 * the order-zero Sigma is passed by its way back
-  (:meth:`Layers.SparseSigmaLDU.back_rows`, the one a reconstruction takes),
-  each lane of the concepts' request on its own:
-  what each row of the first Pi is asked, a lane's result below nothing
-  asking the row's other lane;
+  (:meth:`Layers.SparseSigmaLDU.back_rows`), each lane on its own: what
+  each row of the first Pi is asked, a lane's result below nothing asking
+  the row's other lane;
 * the first Pi's way back: a row's salience at an occurrence is what it is
   asked for times its read of that occurrence, taken back through the
   reading (the greatest of its occurrences): a what's row reads the
@@ -34,9 +34,9 @@ nothing is multiplied across modalities. Nothing here is a parameter of its
 own, and nothing is read on the host.
 
 The request carries one more term, read from the field as it stands: each
-symbol's both, the lesser of its two lanes after the symbols' Pi over the
-whole field (:func:`both_of`), asked for. A broad map lights a symbol on
-both lanes; a map narrowed to one thing lights one.
+concept's both, the lesser of its two lanes over the whole field
+(:func:`both_of`), asked for. A broad map lights a concept on both lanes; a
+map narrowed to one thing lights one.
 """
 from dataclasses import dataclass, replace
 
@@ -74,20 +74,23 @@ def _product_of_others(parent, value, held, width):
 
 
 def _down(graph, request, values, depth=8, nodes=None):
-    """The gradient of the asked concepts at every node of the structure
-    above the basic percepts' members, ``[N, B, readings, 2]``. ``request``
-    ``[V, B, readings, 2]``; ``values`` ``[N, B, readings, 2]`` the field's
-    values at the nodes, read at a symbol's members (a symbol passes each
-    member its weight times the product of its other members' values).
+    """The way down of the structure above the basic percepts' members,
+    ``[N, B, readings, 2]``: each node's own ``request`` ``[V, B, readings,
+    2]`` at the concepts, with what reaches it from the rows that read it.
+    ``values`` ``[N, B, readings, 2]`` the field's values at the nodes, read
+    at a symbol's members (a symbol passes each member its weight times the
+    product of its other members' values: the symbols' Pi read back); a
+    Sigma passes each entry its weight, a Not entry to the other lane.
     ``depth`` steps down, enough for the structure's orders; there is no
     test on the host for an earlier end. ``nodes`` (sorted) are the
     structure's nodes that the node axis holds, all of them where not given;
-    a node on no edge passes nothing down."""
+    a node on no edge passes nothing down. The weights keep their gradient,
+    so that a cost on what comes down teaches every order it passes."""
     from Symbols import SymbolTable
     B, readings = request.shape[1], request.shape[2]
     keep = graph.child < graph.part_start
     parent, child = torch.where(keep, graph.parent, 0), torch.where(keep, graph.child, 0)
-    weight = torch.where(keep, graph.weight, 0.).detach().to(request)
+    weight = torch.where(keep, graph.weight, 0.).to(request)
     negated = graph.negated & keep
     symbol = (parent >= graph.concepts) & (parent < graph.percept_start) & keep
     # Never below zero; at exactly zero the derivative passes, so that a
@@ -95,12 +98,12 @@ def _down(graph, request, values, depth=8, nodes=None):
     asked = torch.where(request >= 0, request, 0.)
     if nodes is None:
         N = graph.size
-        grad = request.new_zeros(N, B, readings, 2)
-        grad[:graph.concepts] = asked[:graph.concepts]
+        source = request.new_zeros(N, B, readings, 2)
+        source[:graph.concepts] = asked[:graph.concepts]
     else:
         N = len(nodes)
         concept = (nodes < graph.concepts)[:, None, None, None]
-        grad = torch.where(concept, asked.index_select(0, nodes.clamp_max(graph.concepts - 1)), 0.)
+        source = torch.where(concept, asked.index_select(0, nodes.clamp_max(graph.concepts - 1)), 0.)
         parent, child = torch.searchsorted(nodes, parent), torch.searchsorted(nodes, child)
     # Each edge's factor is the same at every step: its weight and, at a Pi,
     # the product of the other members' values. It reads no request, so it
@@ -108,12 +111,15 @@ def _down(graph, request, values, depth=8, nodes=None):
     with torch.no_grad():
         # Each member's value raised to its weight, as the way up reads it: an
         # entry at weight zero is a factor of one.
-        w = weight[:, None, None, None]
+        w = weight.detach()[:, None, None, None]
         x = values.index_select(0, child).to(request).clamp_min(0.)
         powered = torch.where(w == 0, 1., x.pow(w))
         others = _product_of_others(parent, powered, symbol, SymbolTable.ENTRIES_PER_ROW)
-        factor = torch.where(symbol[:, None, None, None], others, 1.) * weight[:, None, None, None]
-    return _Walk.apply(grad, factor, parent, child, negated, depth)
+    factor = torch.where(symbol[:, None, None, None], others, 1.) * weight[:, None, None, None]
+    grad = source
+    for _ in range(depth):
+        grad = _step(grad, factor, parent, child, negated, source)
+    return grad
 
 
 def _step(grad, factor, parent, child, negated, source):
@@ -123,102 +129,81 @@ def _step(grad, factor, parent, child, negated, source):
     return source.index_add(0, child, lanes * factor)
 
 
-class _Walk(torch.autograd.Function):
-    """The way down, ``depth`` steps of :func:`_step` from ``source``. It is
-    linear in ``source``, so its backward is the same walk on the transposed
-    edges, and the walk keeps for the backward only the edges' factor (no
-    step keeps a share of its own)."""
-
-    @staticmethod
-    def forward(ctx, source, factor, parent, child, negated, depth):
-        ctx.save_for_backward(factor, parent, child, negated)
-        ctx.depth = depth
-        grad = source
-        for _ in range(depth):
-            grad = _step(grad, factor, parent, child, negated, source)
-        return grad
-
-    @staticmethod
-    def backward(ctx, out):
-        factor, parent, child, negated = ctx.saved_tensors
-        # The transpose of an edge: the child's share, by the factor, flipped
-        # where the edge is a Not entry, onto the parent.
-        back = lambda h: out.index_add(0, parent, torch.where(
-            negated[:, None, None, None], (h.index_select(0, child) * factor).flip(-1),
-            h.index_select(0, child) * factor))
-        h = out
-        for _ in range(ctx.depth):
-            h = back(h)
-        return h, None, None, None, None, None
-
-
-def _through_symbols(owner, request, values):
-    """Each concept's ask from the request over symbols ``request`` ``[V, B,
-    2]`` (symbol ``r`` is row ``r``'s), ``[V, B, readings, 2]``, by the
-    symbols' Pi on the entries it has: entry ``e`` of symbol ``s`` on
-    member ``m`` passes ``request[s] * w_e * prod_{e' != e} x[m']^w_e'``,
-    ``x`` the field's ``values`` ``[V, B, readings, 2]`` (one where not
-    given). A request with no symbol table, or a table with no entry, is
-    each concept's own."""
-    from Symbols import SymbolTable
-    V, B = request.shape[:2]
-    readings = 1 if values is None else values.shape[2]
-    asked = torch.where(request >= 0, request, 0.)
-    own = asked[:, :, None].expand(-1, -1, readings, -1)
-    alloc = getattr(owner, '_concept_allocator', None)
-    if alloc is None:
-        return own
-    table = alloc.symbol_table()
-    pi = table.pi
-    n = pi.nnz
-    if not n:
-        return own
-    device = request.device
-    rows, inputs = pi.entry_row[:n].to(device), pi.entry_input[:n].to(device)
-    held = (rows >= 0) & (rows < V) & (inputs >= 0) & (inputs < V)
-    rows, inputs = torch.where(held, rows, 0), torch.where(held, inputs, 0)
-    weight = table.weights()[:n].detach().to(device=device, dtype=request.dtype)
-    weight = torch.where(held, weight, 0.)
-    w = weight[:, None, None, None]
-    if values is None:
-        powered = request.new_ones(n, B, readings, 2)
-    else:
-        x = values.detach().to(request).index_select(0, inputs).clamp_min(0.)
-        powered = torch.where(w == 0, 1., x.pow(w))
-    others = _product_of_others(rows, powered, held, SymbolTable.ENTRIES_PER_ROW)
-    share = asked.index_select(0, rows)[:, :, None] * w * others
-    return request.new_zeros(V, B, readings, 2).index_add(0, inputs, share)
+def tops(owner, lit):
+    """Where each concept is one that nothing above reads, ``[V, ...]``,
+    of ``lit`` ``[V, ...]`` (which concepts the reading reached, each
+    stream and reading apart): a concept is read from above where a symbol
+    that holds it (the symbols' Pi) is read, by an entry of a Sigma of a
+    size above nothing, from a concept the reading reached. Every concept
+    is one where nothing above order zero is reached."""
+    import ConceptSpread
+    graph = ConceptSpread.structure(owner, lit.device)
+    V, N = graph.concepts, graph.percept_start
+    trailing = (1,) * (lit.ndim - 1)
+    with torch.no_grad():
+        live = (graph.child < N) & (graph.parent < N) & (graph.weight != 0)
+        from_symbol = (graph.parent >= V) & (graph.parent < N)
+        reached = lit.new_zeros(N + 1, *lit.shape[1:], dtype=torch.float)
+        reached[:V] = lit[:V].to(reached)
+        reader = live & ~from_symbol
+        by = reached.index_select(0, torch.where(reader, graph.parent, N)) * reader.reshape(-1, *trailing)
+        read = torch.zeros_like(reached).index_add(0, torch.where(reader, graph.child, N), by)
+        holder = live & from_symbol
+        by = (read.index_select(0, torch.where(holder, graph.parent, N)) > 0).to(read) * holder.reshape(-1, *trailing)
+        above = torch.zeros_like(reached).index_add(0, torch.where(holder, graph.child, N), by)
+    return above[:V] == 0
 
 
 def concepts_asked(owner, request, field=None):
-    from CandidateGrowth import read_streams
-    return read_streams(owner, lambda: _concepts_asked(owner, request, field), axis=1)
-
-
-def _concepts_asked(owner, request, field=None):
     """Each concept's request with what reaches it from above order zero,
-    ``[V, B, 2]``: the request over symbols taken down their Pi
-    (:func:`_through_symbols`), then :func:`_down` on the structure without
-    the order-zero Sigma's and the first Pi's edges. ``field`` ``[V, B,
-    readings, 2]``, the field's values, gives a Pi's members their values,
-    each concept's ask read at the reading where it is greatest; where it
-    is not given a Pi passes each member its weight."""
-    import ConceptSpread
-    device = request.device
+    ``[V, B, 2]``: the request over concepts ``request`` ``[V, B, 2]``
+    (entry ``r`` concept row ``r``'s ask, of any order) taken down the
+    first stage of :func:`reverse` (:func:`above`), each concept's ask read
+    at the reading where it is greatest."""
+    return above(owner, *_at_concepts(owner, request, field)).amax(2)
+
+
+def _at_concepts(owner, request, field):
+    """``request`` ``[V, B, 2]`` at every reading of ``field`` ``[S, B,
+    readings, 2]`` (one reading where none is given), ``[V, B, readings,
+    2]``, and the field's values there, detached (``None`` without it)."""
     V = owner.nVectors
     values = None
     if field is not None:
         width = min(len(field), V)
         values = request.new_zeros(V, request.shape[1], field.shape[2], 2)
         values[:width] = field[:width].detach().to(values)
-    asked = _through_symbols(owner, request[:V], values)
+    readings = 1 if values is None else values.shape[2]
+    own = request.new_zeros(V, *request.shape[1:])
+    own[:min(V, len(request))] = request[:V]
+    return own[:, :, None].expand(-1, -1, readings, -1), values
+
+
+def above(owner, concepts, values=None):
+    from CandidateGrowth import read_streams
+    return read_streams(owner, lambda: _above(owner, concepts, values), axis=1)
+
+
+def _above(owner, asked, values=None):
+    """The first stage of :func:`reverse`: the concepts of every order
+    ``asked`` ``[V, B, readings, 2]`` (two lanes each) carried down by
+    :func:`_down` on the structure above order zero (the kinds' Sigma, the
+    Not and the symbols' Pi of each higher order; not the order-zero
+    Sigma's nor the first Pi's edges), ``[V, B, readings, 2]``: each
+    concept's own with what reaches it from the concepts that read it.
+    ``values`` ``[V, B, readings, 2]``, the field's values, gives a Pi's
+    members their values; where it is not given a Pi passes each member its
+    weight."""
+    import ConceptSpread
+    device = asked.device
+    V = owner.nVectors
     graph = ConceptSpread.structure(owner, device)
-    above = (graph.child < graph.percept_start) & (graph.parent < graph.percept_start)
-    graph = replace(graph, parent=torch.where(above, graph.parent, 0),
-                    child=torch.where(above, graph.child, 0),
-                    weight=torch.where(above, graph.weight, 0.), negated=graph.negated & above)
+    upper = (graph.child < graph.percept_start) & (graph.parent < graph.percept_start)
+    graph = replace(graph, parent=torch.where(upper, graph.parent, 0),
+                    child=torch.where(upper, graph.child, 0),
+                    weight=torch.where(upper, graph.weight, 0.), negated=graph.negated & upper)
     if not len(graph.parent):
-        return asked.amax(2)
+        return torch.where(asked >= 0, asked, 0.)
     # Every concept already had a seat in the compact graph. Symbols have
     # construction-time seats too; use those addresses directly, without a
     # value-dependent unique() result or a remapping after each look.
@@ -229,25 +214,42 @@ def _concepts_asked(owner, request, field=None):
         node_values = torch.where((nodes < width)[:, None, None, None],
                                   values.index_select(0, nodes.clamp_max(width - 1)), node_values)
     grad = _down(graph, asked, node_values, 2 * (len(owner._order_caps()) + 1), nodes=nodes)
-    return grad[:V].amax(2)
+    return grad[:V]
 
 
-def rows_asked(sigma, rows, concepts):
-    """What each of ``rows`` (basic percepts) is asked, ``[R, B, 2]``, by the
-    order-zero Sigma's way back of each lane of the concepts' request
-    ``concepts`` ``[V, B, 2]``: a lane's result below nothing asks the row's
-    other lane (the Not's). A row no concept reads is asked nothing. The
-    way back is the Sigma's own (:meth:`Layers.SparseSigmaLDU.back_rows`)."""
-    R, B = len(rows), concepts.shape[1]
+def rows_asked(sigma, rows, concepts, *, charted=False):
+    """What each of ``rows`` (basic percepts) is given, ``[R, ..., 2]``, by
+    the order-zero Sigma's way back of each lane of the concepts'
+    ``concepts`` ``[V, ..., 2]``: a lane's result below nothing goes to the
+    row's other lane (the Not's). A row no concept reads is given nothing.
+    The way back is the Sigma's own (:meth:`Layers.SparseSigmaLDU.back_rows`);
+    ``charted``, the concepts are values the Sigma's chart gave, undone
+    first, as :meth:`Layers.SparseSigmaLDU.reverse` undoes it."""
+    R = len(rows)
     if not R:
-        return concepts.new_zeros(R, B, 2)
+        return concepts.new_zeros(R, *concepts.shape[1:])
     n = min(len(concepts), sigma.nOutput)
-    every = concepts.new_zeros(sigma.nOutput, B, 2)
+    every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
     every[:n] = concepts[:n]
+    if charted and sigma.nonlinear:
+        from Layers import bounded_atanh, EPS_LOG
+        every = bounded_atanh(every, EPS_LOG)
     asked = sigma.back_rows(every, rows)
     from Layers import signed_lanes
     f, a = signed_lanes(asked[..., 0]), signed_lanes(asked[..., 1])
     return torch.stack((f[..., 0] + a[..., 1], f[..., 1] + a[..., 0]), -1)
+
+
+def reverse(owner, concepts, rows, *, values=None, charted=False):
+    """The model's way back from the concepts to the basic percepts, the one
+    that attention's request and the reconstruction both take: the concepts
+    of every order ``concepts`` ``[V, B, readings, 2]`` carried down above
+    order zero (:func:`above`: each higher order's Sigma, Not and symbols'
+    Pi read back), then by the order-zero Sigma's way back to ``rows``
+    (:func:`rows_asked`), ``[R, B, readings, 2]``. ``values`` gives the
+    symbols' Pi its members' values; ``charted`` as in :func:`rows_asked`.
+    Every weight it passes keeps its gradient."""
+    return rows_asked(owner.order_zero, rows, above(owner, concepts, values), charted=charted)
 
 
 def rows_read(basic, bank):
@@ -294,57 +296,39 @@ def through_the_reading(read, token):
     return torch.where(own, read, at * held)
 
 
-def both_of(owner, field, V):
-    """Each symbol's both ``[V, B]`` from the field ``[S, B, readings, 2]``
+def both_of(field, V):
+    """Each concept's both ``[V, B]`` from the field ``[S, B, readings, 2]``
     as it stands: each concept's two lanes the greatest over the readings
-    (:func:`ConceptEvidence.symbols`), each symbol's two lanes after the
-    symbols' Pi (the product of its members' lanes, each raised to its
-    weight; symbol ``r`` is row ``r``'s), the lesser of the two. A row with
-    no entry in the Pi is its concept's own; nothing for a symbol beyond
-    the field."""
+    (:func:`ConceptEvidence.symbols`), the lesser of the two; nothing for a
+    concept beyond the field."""
     from ConceptEvidence import symbols
     concepts = symbols(field.detach())
     width = min(len(concepts), V)
     lanes = concepts.new_zeros(V, *concepts.shape[1:])
     lanes[:width] = concepts[:width]
-    alloc = getattr(owner, '_concept_allocator', None)
-    pi = None if alloc is None else alloc.symbol_table().pi
-    if pi is not None and pi.nnz:
-        table = alloc.symbol_table()
-        n = pi.nnz
-        rows, inputs = pi.entry_row[:n].to(lanes.device), pi.entry_input[:n].to(lanes.device)
-        held = (rows >= 0) & (rows < V) & (inputs >= 0) & (inputs < V)
-        rows, inputs = torch.where(held, rows, 0), torch.where(held, inputs, 0)
-        w = torch.where(held, table.weights()[:n].detach().to(lanes), 0.)[:, None, None]
-        x = lanes.index_select(0, inputs).clamp_min(0.)
-        powered = torch.where(w == 0, 1., x.pow(w))
-        seat = torch.where(held, rows, V)
-        product = lanes.new_ones(V + 1, *lanes.shape[1:]).index_reduce(0, seat, powered, 'prod')
-        read = lanes.new_zeros(V + 1).index_add(0, seat, held.to(lanes))[:V, None, None] > 0
-        lanes = torch.where(read, product[:V], lanes)
     return lanes.amin(-1)
 
 
 def asked_rows(owner, rows, request, field=None):
     """What each of ``rows`` (basic percepts) is asked, ``[R, B, 2]``, by
     ``request`` ``[V, B, 2]`` at the field ``field``: with the field, each
-    symbol's both (:func:`both_of`) added to what it is asked for, then
-    :func:`concepts_asked` and :func:`rows_asked`. The look's map and its
-    forecast both read it."""
+    concept's both (:func:`both_of`) added to what it is asked for, then
+    the model's way back (:func:`reverse`), each row's ask the greatest over
+    the readings. The look's map and its forecast both read it."""
     if field is not None:
-        both = both_of(owner, field, len(request)).to(request)
+        both = both_of(field, len(request)).to(request)
         request = request + torch.stack((both, torch.zeros_like(both)), -1)
-    concepts = concepts_asked(owner, request, field)
-    return rows_asked(owner.order_zero, rows, concepts)
+    asked, values = _at_concepts(owner, request, field)
+    return reverse(owner, asked, rows, values=values).amax(2)
 
 
 def salience(owner, bank, request, *, field=None):
-    """The salience map of ``request`` ``[V, B, 2]`` (each symbol's two
+    """The salience map of ``request`` ``[V, B, 2]`` (each concept's two
     lanes: asked for, asked against) over every occurrence of ``bank``: each
-    row's ask (:func:`rows_asked`, after :func:`concepts_asked` at the field
-    ``field``) for, times its read of the occurrence (:func:`rows_read`)
+    row's ask by the model's way back (:func:`asked_rows`, :func:`reverse`, at
+    the field ``field``) for, times its read of the occurrence (:func:`rows_read`)
     taken back through the reading (:func:`through_the_reading`), summed
-    over the rows. With the field, each symbol's both (:func:`both_of`) is
+    over the rows. With the field, each concept's both (:func:`both_of`) is
     added to what it is asked for."""
     asked = asked_rows(owner, bank.rows, request, field)
     read = through_the_reading(rows_read(owner.basic_percepts, bank).to(asked), bank.token)

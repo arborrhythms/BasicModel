@@ -2839,6 +2839,67 @@ Domarus, E. (1944), "The specific laws of logic in schizophrenia", in Kasanin
 (ed.), pp. 104--114. Williams, E. B. (1964), "Deductive reasoning in
 schizophrenia", *Journal of Abnormal and Social Psychology* 69: 47--61.
 
+## The First Moment of Perception: the Open Pass (Alec, 2026-11-29)
+
+A sentence is read up through every order of concepts, and the first step
+down is a look with attention fully open: nothing is masked, every concept
+the reading reached is lit, and what descends from the concepts to the
+percepts is the sentence's reconstruction. No request has yet narrowed the
+field, and no expectation from an earlier look has been weighed against it.
+Attention starts from concepts, and its way down is the model's one reverse,
+the same that reconstructs; where a model has symbols that reverse passes
+their Pi, and where it has none the same reverse runs without it. An
+animal's mind, which has concepts and no symbols, has the same first pass
+whole. Every later look is narrower, and is met on the way up by what the
+earlier looks left.
+
+Alec relates this to the account of the first moment of perception that the
+Gelug teach, which is Chapa Chökyi Sengge's, built on Dharmakīrti: "the
+first moment that a mind encounters its object, it has pure and unpolluted
+perception." The sources bear this out in two parts, which belong to
+different authors.
+
+- **Free of conception and unmistaken.** Dignāga defines perception as free
+  of conceptual construction (*kalpanāpoḍha*), and Dharmakīrti adds that it
+  is unmistaken (*abhrānta*): "tatra kalpanāpoḍham abhrāntaṃ pratyakṣam"
+  (*Nyāyabindu* 1.4). This holds of every moment of perception, not of the
+  first alone.
+- **The first moment.** That a reliable cognition must be new is already in
+  Dharmakīrti, who describes it in the *Pramāṇavārttika* as unbelying and as
+  revealing an object not yet known. The Tibetan scheme built on it is
+  Chapa Chökyi Sengge's (Phya pa Chos kyi seng ge, 1109--1169): his
+  definition names novelty, and the typology of the cognitions that are not
+  reliable, shared by the scholars of his period, includes post-knowledge
+  (*bcad shes*), a cognition of what has already been cognized. The Gelug
+  textbooks on ways of knowing (*blo rig*) mostly keep Chapa's typology and
+  shorten the definition to "newly unbelying"; in their teaching only the
+  first moment of a direct perception is a prime cognition, the moments
+  after it are subsequent cognitions, and conceptual cognition follows. So
+  the doctrine is not Tsongkhapa's own: it is Chapa's, on Dharmakīrti's
+  ground, held by the Gelug through Tsongkhapa's students Gyeltsap and
+  Khedrup and the later textbooks. Sakya Paṇḍita also keeps novelty in the
+  definition but prescribes a simpler typology of three; and the Gelug
+  account of Prāsaṅgika drops the requirement of newness.
+
+So the correspondence is this. The open pass is the first moment: new,
+since nothing was held of this sentence before it, and unmasked. The looks
+that follow are the subsequent moments: each takes up what the first
+already gave, under a request. What Alec calls pollution is, in the model,
+the narrowing by a request and the weighing by expectation, neither of
+which the first pass has. One difference should be kept in view: for the
+Gelug the later moments of a perception are still free of conception and
+unmistaken, only not new, whereas the model's later looks are shaped by
+what was asked.
+
+References: Dharmakīrti, *Nyāyabindu*, with Dharmottara's commentary, in
+Stcherbatsky, Th. (1930), *Buddhist Logic*, vol. 2, Leningrad: Academy of
+Sciences of the USSR. Dreyfus, G. (1997), *Recognizing Reality: Dharmakīrti's
+Philosophy and Its Tibetan Interpretations*, Albany: SUNY Press. Lati
+Rinbochay and Napper, E. (1980), *Mind in Tibetan Buddhism*, London: Rider.
+Klein, A. (1986), *Knowledge and Liberation*, Ithaca: Snow Lion. Hugon, P.,
+"Tibetan Epistemology and Philosophy of Language", *Stanford Encyclopedia of
+Philosophy*.
+
 ## Summary
 
 | WikiOracle | Category | Buddhist Epistemology | Sanskrit |

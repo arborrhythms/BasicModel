@@ -3580,7 +3580,8 @@ call attend() and force the open attention as the top-down mechanism after botto
 Claude had proposed that a symbol light its concepts for a directed look, and withdrew it: a
 concept is lit only by input or output, so a symbol directs a look only by what it causes to be
 said, which is read back as input. To build: the request is over concepts and descends by the
-structure's ways back with no pass through the symbols' Pi; a sentence is read up through every
+model's reverse (Alec, correcting Claude's "no pass through the symbols' Pi": "The request is over
+concepts, BUT IT WILL pass through the symbols' Pi becuase it calls reverse."); a sentence is read up through every
 order; the first look is `attend` with attention forced fully open (nothing masked), its descent
 is the reconstruction, it lights every concept the reading reaches, and it leaves in STM and in
 the trace what any look leaves. Alec ties this to the Gelug account of the first moment of
@@ -3597,8 +3598,43 @@ actually want to lasso the symbolic activation at every round"; then "I mean onl
 symbolic activation should only pass some fraction of its activations and set the rest to zero";
 then "The k-sparse autoencoder with a fraction seems good." (Makhzani and Frey, 2013: the largest
 are kept, the rest set to zero.) Claude's notes: rank by size over both lanes together; only what
-passes takes a gradient; the fraction is a setting in `data/model.xml`; a toy comes before a
-round. Whether it is built in this item or in 1.3 is not yet said.
+passes takes a gradient; the fraction is a setting in `data/model.xml`; no toy first
+(Alec: "You dont need to make a toy first, just see if it works in the real version."), so it is
+built in this item.
+
+**Built 2026-11-29: the one reverse, the open look, L1 on every entry.** `Salience.reverse` is the
+single way down: attention reaches it through `asked_rows` and `salience`, the reconstruction
+through `FieldReverse._reverse_core`. It runs `_down` on the structure above order zero (a kind's
+Sigma by its weights, a Not entry to the other lane, and the symbols' Pi, each member taking its
+weight times the product of the other members' values), then the order-zero Sigma's way back.
+`_through_symbols` is gone: no request starts at a symbol. `cs_forward_content` reads every order
+the structure holds. `attend(model, units, open=True)` returns the open request (every concept
+asked for at one, nothing against, no place) without running the request's network;
+`SentenceLooks.open_look` is called once a sentence where the reconstruction was, and what it
+returns is the sentence's one reconstruction. Open, for Alec:
+- the descent starts from the concepts that nothing *the reading reached* reads (`Salience.tops`,
+  each stream and reading apart), not from those nothing reads in the structure at all; with the
+  second, order-zero concepts were overwritten by kinds that were not lit. With nothing above order
+  zero reached it is the order-zero reconstruction exactly;
+- the open look chooses no occurrence, so it observes none; its trace is the unmasked one;
+- an entry above order zero that stands at exactly zero takes no gradient from the reconstruction,
+  since `ConceptSpread.structure` passes the size of a weight and its derivative at zero is nothing;
+  giving it one broke learning through expectation (`test_item17_looks` test_30). With every start
+  at zero such an entry learns only through the forward read.
+
+**The meta-concept: discussion of 2026-11-29, for step 4.** Alec: the circular alternative "would
+make propagation circular (which also has benefits, because it avoids the interpretation step; a
+word just primes its object)"; "We could consider lifting the order of the word to the same level";
+"One nice thing about META classes is that they serve as a queue to interpret() that the word
+actually can be decrypted." The count-noun policy: "first learns cat as an event, then as a noun,
+then as a count noun. It leaves a concept at the previous orders, which is also cat, although
+linguistic use seems to prefer the highest order." And: "I think interpret needs to activate a
+meta-concept in order to do its work?" Claude's readings, not yet ruled: the form keeps its own
+order and is paired with each of the referent's concepts by a meta-concept of its own; the
+preference for the highest is learned by the request, and the rule in `Interpret.preferred_ids`
+goes; interpret is a look whose request asks for the word's meta-concept, the descent lighting the
+object, in place of today's lookup in the definitions; a word with no meta-concept is read as a
+form only. To trace first: how a parent reads its two members (whether the form alone lights it).
 
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 

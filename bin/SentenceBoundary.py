@@ -35,7 +35,7 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
             '_sentence_expectation_comparison', '_sentence_gradient_objectives',
             '_sentence_open_fields', '_sentence_look_fields', '_sentence_done_fields', '_sentence_done_field', '_sentence_fields',
             '_input_reconstructions',
-            '_sentence_order_zero_reverse', '_sentence_target', '_last_path_comparison',
+            '_sentence_order_zero_reverse', '_sentence_open_request', '_sentence_target', '_last_path_comparison',
             '_path_comparisons', '_sentence_walk_residuals',
             '_sentence_output_walk_credits', '_sentence_order_zero_field', '_last_answer_construction',
             '_last_closing_thoughts', '_intuition_bracket',

@@ -49,7 +49,8 @@ def test_1_an_untaught_model_answers_alike_with_the_setting_on_and_off(tmp_path)
         sigma, own = owner.order_zero, set(owner._concept_allocator.brought.items())
         for entry, (row, percept) in enumerate(zip(sigma.entry_row[:sigma.nnz].tolist(),
                                                    sigma.entry_input[:sigma.nnz].tolist())):
-            begun = abs(float(sigma.entry_begun[entry]))
+            # Untaught, W at each entry is where it began.
+            begun = abs(float(sigma.w().detach()[entry]))
             assert (percept, row) not in own or begun == 1
             if begun != 1:
                 assert scale <= begun <= 2 * scale
@@ -159,8 +160,8 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
             passed[0, place] = 1
             maps.append(model.numeric_percepts.read(x * passed))
     ids = whole.concept_ids.tolist()
-    both = both_of(owner, whole.evidence, len(ids))[:, 0]
-    under = [dict(zip(m.concept_ids.tolist(), both_of(owner, m.evidence, len(m.concept_ids))[:, 0].tolist())) for m in maps]
+    both = both_of(whole.evidence, len(ids))[:, 0]
+    under = [dict(zip(m.concept_ids.tolist(), both_of(m.evidence, len(m.concept_ids))[:, 0].tolist())) for m in maps]
     report = {cid: dict(whole=float(both[n]), maps=[u.get(cid, 0.) for u in under])
               for n, cid in enumerate(ids) if float(both[n]) > 0}
     print(dict(both=report))
@@ -168,9 +169,9 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
     assert all(min(entry['maps']) == 0 for entry in report.values())
 
 
-def test_6_the_both_of_each_symbol_before_and_after_one_look(tmp_path, monkeypatch, eager_reading):
+def test_6_the_both_of_each_concept_before_and_after_one_look(tmp_path, monkeypatch, eager_reading):
     """Measured and reported: on a sentence of four known words, each
-    symbol's both at the opening, and after one look whose request is
+    concept's both at the opening, and after one look whose request is
     nothing but the both term, read from the opening's field."""
     import SentenceLooks
     from Salience import both_of
@@ -184,10 +185,10 @@ def test_6_the_both_of_each_symbol_before_and_after_one_look(tmp_path, monkeypat
         V = int(owner.nVectors)
         with torch.no_grad():
             opening = SentenceLooks.perceive(model, bank.activity, bank)
-            before = both_of(owner, opening.evidence, V)[:, 0]
+            before = both_of(opening.evidence, V)[:, 0]
             request = before.new_zeros(V, 1, 2)
             field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity, opening.evidence)
-            after = both_of(owner, field.evidence, V)[:, 0]
+            after = both_of(field.evidence, V)[:, 0]
         lit = sorted(set(before.nonzero().flatten().tolist()) | set(after.nonzero().flatten().tolist()))
         print(dict(both={row: (round(float(before[row]), 4), round(float(after[row]), 4)) for row in lit},
                    look_activity=activity[0].tolist()))

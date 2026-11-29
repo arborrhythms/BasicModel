@@ -134,13 +134,13 @@ def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, 
         model.End()
 
 
-def test_3_a_symbols_pi_passes_each_member_the_product_of_the_others(tmp_path, monkeypatch, eager_reading):
-    """A symbol whose Pi holds a what's concept (its principal) and a
-    place's concept (an entry of coverage at weight ``w``), asked alone,
-    gives the what's concept ``ask * x_place ** w`` and the place's concept
-    ``ask * w * x_what`` at the field given (checked against the product by
-    hand), and passes most where both hold. The two concepts' own symbols
-    asked together, before the coverage, pass each on its own."""
+def test_3_a_concepts_ask_is_its_own_and_its_symbol_is_passed_only_from_above(tmp_path, monkeypatch, eager_reading):
+    """The request is over concepts. A what's concept and a place's concept
+    asked together pass what each passes asked alone. Its symbol's Pi
+    given a second member (an entry of coverage at weight ``w``), the
+    what's concept asked alone still has its own ask and the place's
+    concept none: the symbol is above the concept it holds, and its Pi is
+    passed only by what a kind that reads the symbol asks."""
     import Salience
     from Spaces import _concept_alloc_of
     from test_item17_places import places_of
@@ -189,16 +189,10 @@ def test_3_a_symbols_pi_passes_each_member_the_product_of_the_others(tmp_path, m
         table.weigh(what_row, table.brought[place_row], w)
         try:
             asked = Salience.concepts_asked(owner, alone(what_row), field)
-            print(dict(what=float(asked[what_row, 0, 0]), place=float(asked[place_row, 0, 0]),
-                       by_hand=(x_place ** w, w * x_what)))
-            assert float(asked[what_row, 0, 0]) == __import__('pytest').approx(x_place ** w)
-            assert float(asked[place_row, 0, 0]) == __import__('pytest').approx(w * x_what)
-            others = [r for r in range(V) if r not in (what_row, place_row)]
+            print(dict(what=float(asked[what_row, 0, 0]), place=float(asked[place_row, 0, 0])))
+            assert float(asked[what_row, 0, 0]) == 1.
+            others = [r for r in range(V) if r != what_row]
             assert float(asked[others].abs().sum()) == 0.
-            events = Salience.salience(owner, bank, alone(what_row), field=field).events[0]
-            at = int(events.argmax())
-            print(dict(greatest_at=bank.span[0, at].tolist(), both=both.nonzero().flatten().tolist()))
-            assert bool(both[at]), 'the map passes most where both hold'
         finally:
             with torch.no_grad():
                 table.pi.set_w(table.pi.find(what_row, table.symbol_of[table.brought[place_row]]), 0.)

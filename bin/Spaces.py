@@ -14808,8 +14808,8 @@ class ConceptualSpace(Space):
         # activation one step back (:meth:`delayed_percepts`).
         rows *= 2 if self.percept_delay else 1
         # Sparse with rewiring (``sigmaAdmissionPeriod``, ``sigmaDropShare``,
-        # ``sigmaConceptEntries``; ``sigmaL1``, the loss's term on each read
-        # entry's distance from where it began): room for every concept's
+        # ``sigmaConceptEntries``; ``sigmaL1``, the loss's term on the sum
+        # of the sizes of every entry): room for every concept's
         # budget of entries besides the rows and links MTM writes.
         held = int(TheXMLConfig.get('architecture.sigmaConceptEntries'))
         sigma = SparseSigmaLDU(rows, concepts, max(self.ORDER_ZERO_ENTRIES * (rows + concepts), held * concepts),
@@ -15203,9 +15203,8 @@ class ConceptualSpace(Space):
             return False
         sigma = self.install_order_zero()
         entry = sigma.find(row, int(percept))
-        # An edge not yet moved from where it was admitted is still unknown.
-        added = entry is None or (float(sigma.entry_begun[entry]) != 1
-                                  and abs(float(sigma.w().detach()[entry]) - float(sigma.entry_begun[entry])) < 2 ** -20)
+        # An edge still at zero, where every edge begins, is still unknown.
+        added = entry is None or abs(float(sigma.w().detach()[entry])) < 2 ** -20
         if added:
             self._start_order_zero_entry(row, int(percept))
         if self.percept_delay:
@@ -16110,7 +16109,9 @@ class ConceptualSpace(Space):
             else:
                 p_rel = priority[addresses.clamp_min(0)] * (addresses >= 0)[:, None]
             p_rel = p_rel.to(field).expand(S, B).detach()
-        for k in range(1, min(int(self._symbolic_order) + 1, len(caps))):
+        # The way up reaches every order the structure holds: an order with
+        # no row reads nothing.
+        for k in range(1, len(caps)):
             start, stop = self._field_order_slice(k)
             count = stop - start
             if not hasattr(self, '_cs_field_caps'):
