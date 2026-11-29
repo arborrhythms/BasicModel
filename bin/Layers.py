@@ -835,8 +835,9 @@ class Layer(nn.Module):
     def ignorant_weight(shape=(), *, negated=False, device=None):
         """The start of a weight nothing is known of: a size drawn between
         ``ignorantWeight`` and twice it, below nothing where ``negated``.
-        The stopgap for ergodic weights (doc/FutureWork.md, "Ergodic
-        exploration everywhere"; :class:`ErgodicLayer` replaces it)."""
+        At the default of zero every such weight begins at zero. The one
+        place a start is drawn, until ergodic weights (doc/FutureWork.md,
+        "Ergodic exploration everywhere")."""
         scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
         size = scale * (1. + torch.rand(shape, device=device))
         return -size if negated else size

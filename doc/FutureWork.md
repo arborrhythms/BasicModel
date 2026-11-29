@@ -1086,13 +1086,11 @@ from randomness today:
   which starts at zero;
 - the answer's readers;
 - the operators' projections from code to operation;
-- the entry that starts a free concept row in the sparse order-zero Sigma, which
-  begins at a small random amount (Alec, 2026-11-29: "I guess i prefer a small
-  random amount. But this highlights why we should be using ergodic weights..
-  Please make sure that is in the future work, random initialization is
-  incorrect."). A row with no entry has no error and admits nothing, so
-  something must break the tie; under ergodic weights that is the exploration
-  noise on an entry held at zero, and no random start is needed.
+- the entries of the sparse order-zero Sigma, each of which begins at zero and
+  is moved by the loss's gradient (Alec, 2026-11-29: "random initialization is
+  incorrect"). A concept row with no entry has no error and admits nothing, so
+  something must break that tie; under ergodic weights it is the exploration
+  noise on an entry held at zero.
 
 **To settle when taken up.**
 

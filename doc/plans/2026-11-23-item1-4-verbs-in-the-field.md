@@ -3537,6 +3537,69 @@ parent, false makes a link each way and no parent. Until then nothing reads it. 
 its sources and the experiment are in
 [Philosophy](../Philosophy.md#psychiatric-disorders-as-faults-of-structure-alec-2026-11-29).
 
+**The start is zero (Alec, 2026-11-29, later the same day).** This replaces "a small random
+amount, everywhere" above. Measured with the random start (`ignorantWeight` 2^-6): the numeric way
+back returned 0.11 to 0.26 at places whose value is 0, from untrained entries on other rows, and 21
+XOR cases failed their reconstruction check; with the start at zero the way back is exact. Alec:
+"L1 isn't pulling toward the wrong place, the non-zero weights are, which adds support for
+zero-init, not even small random jitter. I think we were confused anyway: a zero weight can still
+learn, because there is a gradient from the loss and an error." And: "The zero-assuming tests can
+stay"; "if we solve the error, training on zero will work and the L1 can stay." On adding the
+reconstruction error to the XOR test's fit: "reconstruction error should already be affecting the
+basic level, which propagates up and down before thinking happens, right?" It does in the model's
+training (`runBatch` returns the output loss and the reconstruction loss); only the test's own fit
+in `test/numeric_xor.py` trains on the answer alone, and with a zero start that leaves nothing to
+correct, so the fit is unchanged. Built: `ignorantWeight` is 0 in `data/model.xml`;
+`Layer.ignorant_weight` stays as the one place a start is drawn. `sigmaL1` stays, measured from
+where an entry began, which is now zero. Claude's note: a zero entry learns wherever its concept
+has an error; a concept row with no entry at all has none, which is the case the pass removing the
+per-percept rule must answer (the residual of reconstruction gives the row its first entry, at
+zero).
+
+**How reconstruction is emitted today (traced by running, 2026-11-29).** On `data/MM_text.xml`,
+each sentence: (1) opening reads the percepts up through the order-zero Sigma (`open_sentence` →
+`order_zero_field`); (2) the sentence's reconstruction runs the Sigma's way back
+(`_run_sentence_word_bricks` → `reconstruction` → `_reverse_field`); (3) then the look (`narrow` →
+`look` → `perceive`) and the publishing of symbols. The way back's output takes a gradient at
+backward, and an entry begun at exactly zero moved (0 → 0.0007 → 0.0013). The numeric path scores
+its reconstruction once at the batch's end (`runBatch`, weight `reconstructionScale`). The look's
+request is over symbols and goes down by the symbols' Pi (`Salience._through_symbols`).
+
+**Reconstruction and attention from concepts; the open pass (Alec, 2026-11-29).** "we need an open
+attention pass in System2 anyway. Why dont we read the sentence up to the top of the hierarchy, and
+then reconstruct it? I think it would combine the reconstruction step with the first open attention
+step." On where the way back starts: "concepts, since that is the understanding." On the tension:
+"Conceptual space is the space of understanding, and at the highest order pi-not-sigma has no
+followup pi. However, the animal S1 model has to work without symbols, so reconstruction would have
+to proceed from its conceptual layer. I guess those are congruent: it might mean, though, that
+attention should not start from symbols, and it currently does. So the same logic should apply
+throughout the architecture." Ruling: "Make attention start from concepts, then, and the first
+reconstruction pass should illuminate the entire network." And: "Make sure that the open attention
+pass is integrated (so leave the STM traces that an open attention would make, or even better, just
+call attend() and force the open attention as the top-down mechanism after bottom-up propagation)."
+Claude had proposed that a symbol light its concepts for a directed look, and withdrew it: a
+concept is lit only by input or output, so a symbol directs a look only by what it causes to be
+said, which is read back as input. To build: the request is over concepts and descends by the
+structure's ways back with no pass through the symbols' Pi; a sentence is read up through every
+order; the first look is `attend` with attention forced fully open (nothing masked), its descent
+is the reconstruction, it lights every concept the reading reaches, and it leaves in STM and in
+the trace what any look leaves. Alec ties this to the Gelug account of the first moment of
+perception; the sources are in Philosophy.
+
+**L1 on every entry (Alec, 2026-11-29).** "'Only entries read in the step are pulled' seems like a
+problem, and Id prefer to keep with the literature." The term is `sigmaL1` times the sum of the
+sizes of all the Sigma's entries; with the start at zero that is the distance from where each
+began, so `entry_begun` and the marking of entries read go. Consequence: an entry no longer used
+shrinks and is dropped.
+
+**A fraction of the symbols pass (Alec, 2026-11-29).** "if we want the LSTM-type gating effects, we
+actually want to lasso the symbolic activation at every round"; then "I mean only that maybe
+symbolic activation should only pass some fraction of its activations and set the rest to zero";
+then "The k-sparse autoencoder with a fraction seems good." (Makhzani and Frey, 2013: the largest
+are kept, the rest set to zero.) Claude's notes: rank by size over both lanes together; only what
+passes takes a gradient; the fraction is a setting in `data/model.xml`; a toy comes before a
+round. Whether it is built in this item or in 1.3 is not yet said.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

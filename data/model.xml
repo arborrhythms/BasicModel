@@ -314,9 +314,9 @@
     <sigmaL1>0</sigmaL1>
     <!-- The start of a weight nothing is known of (an entry admitted, a
          link, a declared member): a size drawn between this and twice it,
-         below zero where the edge is negated. The stopgap for ergodic
-         weights (doc/FutureWork.md, "Ergodic exploration everywhere"). -->
-    <ignorantWeight>0.015625</ignorantWeight>
+         below zero where the edge is negated. 0 begins every such weight
+         at zero, from which the loss's gradient moves it. -->
+    <ignorantWeight>0</ignorantWeight>
     <!-- How a bounded weight is kept in its range: forward clamps it where
          it is read; project reads it as stored and puts it back inside its
          range after each optimizer step, so a weight at its bound takes its
