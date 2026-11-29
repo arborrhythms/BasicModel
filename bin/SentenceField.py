@@ -310,8 +310,51 @@ def put_back(model, field, *, record=None, programs=()):
 
 
 def reconstruction(model, field):
-    """Invert opening evidence through the common perceptual inverse."""
+    """Invert opening evidence through the common perceptual inverse, each
+    delimiter read said again at its own place (:func:`delimiters_read`)."""
+    said = delimiters_read(model, field)
+    if said is not None:
+        from dataclasses import replace
+        field = replace(field, said=said)
     return model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
+
+
+def staged_bytes(model):
+    """The bytes read ``[B, L]``: as staged, else from the radix stem's
+    tokens; none where neither is held."""
+    raw = getattr(model, '_staged_concepts_in', None)
+    if torch.is_tensor(raw):
+        return raw[:, 0]
+    tokens = (getattr(model.perceptualSpace, '_forward_input', None) or {}).get('tokens')
+    if not tokens:
+        return None
+    rows = [b"".join(t.encode('utf-8') if isinstance(t, str) else bytes(t) for t in row if t is not None)
+            for row in tokens]
+    width = max(map(len, rows), default=0)
+    return torch.tensor([list(row) + [0] * (width - len(row)) for row in rows], dtype=torch.long)
+
+
+def delimiters_read(model, field):
+    """Each delimiter read within the extent of ``field``'s readings, a
+    percept with no concept row, as :attr:`ConceptualField.said` holds it:
+    its percept row and its start ``[B, L, 2]``, ``-1`` at a byte that is
+    none. A delimiter is a byte the cut turned on (``delimiter_values``),
+    a unit of its own; a byte hidden by omission was not read. None where
+    the field says its own or nothing was staged."""
+    raw = staged_bytes(model)
+    whole = getattr(model, 'wholeSpace', None)
+    if (getattr(field, 'said', None) is not None or not hasattr(field, 'said') or raw is None
+            or not hasattr(whole, 'delimiter_values') or raw.shape[0] != field.where.shape[0]):
+        return None
+    from FieldReverse import byte_rows
+    raw = raw.long().clamp(0, 255).to(field.where.device)
+    rows = byte_rows(model.perceptualSpace.percept_store).to(raw.device)[raw]
+    places = torch.arange(raw.shape[1], device=raw.device)[None]
+    held = field.where[..., 1] > field.where[..., 0]
+    start = torch.where(held, field.where[..., 0], raw.shape[1]).amin(1, keepdim=True)
+    end = torch.where(held, field.where[..., 1], 0).amax(1, keepdim=True)
+    read = whole.delimiter_values(raw.device)[raw] & (rows >= 0) & (places >= start) & (places < end)
+    return torch.stack((torch.where(read, rows, -1), torch.where(read, places.expand_as(raw), -1)), -1)
 
 
 def selected_field(first, second, wins):

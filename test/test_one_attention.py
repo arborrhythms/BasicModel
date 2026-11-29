@@ -142,9 +142,11 @@ def test_unknown_repeated_word_is_read_whole_once_at_each_place():
     assert not own.any()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_attention_keeps_every_complete_letter_run(tmp_path,monkeypatch,eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
-    model=_tiny_canonical_model(tmp_path,monkeypatch,word_buckets='8')
+    # Room for the units: four and five words, three and four delimiters.
+    model=_tiny_canonical_model(tmp_path,monkeypatch,word_buckets='8,16')
     model._tensor_peer_while_eager=True
     model._chart_compose_per_word=lambda:None
     from reading_fixtures import read_in_source_order

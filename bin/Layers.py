@@ -84,6 +84,88 @@ class _BoundedLogMult(torch.autograd.Function):
         return grad * slope, None, None
 
 
+#: How a bound is kept, for the whole model (``architecture.clampWeights``,
+#: ``architecture.clampActivations``), set once at its construction
+#: (:func:`set_clamps`).
+CLAMPS = {'weights': 'project', 'activations': 'inward'}
+#: The bounded weights a step puts back in range under ``project``:
+#: ``id(parameter) -> (weakref, lo, hi)``.
+_BOUNDED = {}
+_PROJECTION_HOOK = []
+
+
+def set_clamps(weights, activations):
+    """Set how weights (``forward`` | ``project``) and activations (``hard``
+    | ``inward``) are kept within their bounds."""
+    if weights not in ('forward', 'project') or activations not in ('hard', 'inward'):
+        raise ValueError(f'clampWeights {weights!r} / clampActivations {activations!r}: '
+                         'forward|project and hard|inward')
+    CLAMPS.update(weights=weights, activations=activations)
+    if weights == 'project' and not _PROJECTION_HOOK:
+        from torch.optim.optimizer import register_optimizer_step_post_hook
+        _PROJECTION_HOOK.append(register_optimizer_step_post_hook(_project_bounded))
+
+
+def bound_weights(parameter, lo=None, hi=None):
+    """Declare ``parameter``'s range, ``lo`` to ``hi`` (None: unbounded)."""
+    import weakref
+    _BOUNDED[id(parameter)] = (weakref.ref(parameter), lo, hi)
+
+
+@torch.no_grad()
+def _project_bounded(optimizer, args, kwargs):
+    """After a step under ``project``: each bounded weight the optimizer moved
+    is put back inside its range."""
+    if CLAMPS['weights'] != 'project':
+        return
+    for group in optimizer.param_groups:
+        for parameter in group['params']:
+            held = _BOUNDED.get(id(parameter))
+            if held is not None and held[0]() is parameter:
+                parameter.clamp_(held[1], held[2])
+
+
+def weight_read(w, lo=None, hi=None):
+    """A bounded weight as it is read. ``forward``: clamped here, the
+    derivative passing at a bound and not beyond it. ``project``: as stored,
+    the step keeping it in range (:func:`bound_weights`)."""
+    if CLAMPS['weights'] == 'project':
+        return w
+    if lo is not None:
+        w = torch.where(w >= lo, w, lo)
+    if hi is not None:
+        w = torch.where(w <= hi, w, hi)
+    return w
+
+
+class _InwardClamp(torch.autograd.Function):
+    """``x.clamp(lo, hi)``; going back, a value inside passes its gradient
+    and one at or beyond a bound passes it only where a descent step along
+    it moves the value inward."""
+
+    @staticmethod
+    def forward(ctx, x, lo, hi):
+        ctx.save_for_backward(x)
+        ctx.lo, ctx.hi = lo, hi
+        return x.clamp(lo, hi)
+
+    @staticmethod
+    def backward(ctx, grad):
+        (x,) = ctx.saved_tensors
+        lo = -math.inf if ctx.lo is None else ctx.lo
+        hi = math.inf if ctx.hi is None else ctx.hi
+        passes = ((x > lo) & (x < hi)) | ((x >= hi) & (grad > 0)) | ((x <= lo) & (grad < 0))
+        return grad * passes, None, None
+
+
+def clamp_activation(x, lo=None, hi=None):
+    """An activation kept within ``lo`` to ``hi``: ``hard``, the clamp;
+    ``inward``, the same value and the gradient of :class:`_InwardClamp`."""
+    if CLAMPS['activations'] == 'inward' and torch.is_grad_enabled() and x.requires_grad:
+        return _InwardClamp.apply(x, lo, hi)
+    return x.clamp(lo, hi)
+
+
 def bounded_atanh(x, eps=None, bounded=True):
     """``atanh(x.clamp(-1+eps, 1-eps))`` forward; backward with the slope
     capped at ``ATANH_SLOPE_CAP_AT`` when ``bounded`` (see the note above),
@@ -92,7 +174,7 @@ def bounded_atanh(x, eps=None, bounded=True):
     the exact chart (the cap under-converged the crisp XOR fits)."""
     eps = epsilon if eps is None else eps
     if not bounded:
-        return torch.atanh(x.clamp(-1 + eps, 1 - eps))
+        return torch.atanh(clamp_activation(x, -1 + eps, 1 - eps))
     return _BoundedAtanh.apply(x, float(eps), 1.0)
 
 
@@ -5068,7 +5150,7 @@ class NotLayer3(Layer):
     @staticmethod
     def value(lanes):
         """Each row's value, for less against, from its two values ``[..., 2]``."""
-        return (lanes[..., 0] - lanes[..., 1]).clamp(-1., 1.)
+        return clamp_activation(lanes[..., 0] - lanes[..., 1], -1., 1.)
 
     @classmethod
     def options(cls, lanes):
@@ -6034,9 +6116,12 @@ class SparseSigmaLDU(SparseLDULayer):
     too, by their transpose, beside the sparse entries' way back.
     """
 
-    def __init__(self, nInput, nOutput, entries, *, full=False):
+    def __init__(self, nInput, nOutput, entries, *, full=False, nonlinear=True):
         super().__init__(nInput, nOutput, entries)
         self.full = nn.Parameter(torch.zeros(self.nOutput, self.nInput)) if full else None
+        # The space's ``nonlinear``: the tanh of the sum and its chart on the
+        # way back; else the sum kept within -1 to 1 (:func:`clamp_activation`).
+        self.nonlinear = bool(nonlinear)
 
     def entry(self, rows, inputs):
         """W at the entry of each ``rows[k]`` on ``inputs[k]``, with ``full``
@@ -6135,7 +6220,7 @@ class SparseSigmaLDU(SparseLDULayer):
             # Each input once, at its first place, as the sparse entries read it.
             unsorted = torch.zeros_like(once).scatter(0, by, once)
             total = total + self._full_sum(value, inputs, rows, unsorted, stream_rows)
-        return torch.tanh(total)
+        return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
 
     def reverse(self, y, inputs):
         """The signed values of rows ``inputs`` ``[P, ...]`` from every
@@ -6143,7 +6228,7 @@ class SparseSigmaLDU(SparseLDULayer):
         padded D gives. Exact for every row of :meth:`returned`; a row no
         concept reads comes back at nothing. Nothing is refused."""
         # The chart undone; a value at the bound still passes its derivative.
-        return self.back_rows(bounded_atanh(y, EPS_LOG), inputs)
+        return self.back_rows(bounded_atanh(y, EPS_LOG) if self.nonlinear else y, inputs)
 
     def back_rows(self, a, inputs):
         """The way back of ``a`` ``[nOutput, ...]`` (each concept's sum,

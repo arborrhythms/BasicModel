@@ -168,6 +168,10 @@
       <xs:element name="basicFullMatrices" type="xs:boolean" minOccurs="0"/>
       <!-- The L1 weight on the first Pi's weights' distance from where each began. -->
       <xs:element name="basicFullL1" type="xs:double" minOccurs="0"/>
+      <!-- How a bounded weight is kept: clamped where read, or projected after each step. -->
+      <xs:element name="clampWeights" type="clampWeightsEnum" minOccurs="0"/>
+      <!-- How a clamped activation passes its gradient at a bound. -->
+      <xs:element name="clampActivations" type="clampActivationsEnum" minOccurs="0"/>
       <!-- Each kept idea linked to the one kept before it in its stream. -->
       <xs:element name="ideaTransitions" type="xs:boolean" minOccurs="0"/>
       <!-- The width in places of the Gaussian aperture about a part's
@@ -585,6 +589,20 @@
     <xs:restriction base="xs:string">
       <xs:enumeration value="embedding"/>
       <xs:enumeration value="numeric"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="clampWeightsEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="forward"/>
+      <xs:enumeration value="project"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="clampActivationsEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="hard"/>
+      <xs:enumeration value="inward"/>
     </xs:restriction>
   </xs:simpleType>
 

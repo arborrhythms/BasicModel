@@ -10198,7 +10198,7 @@ class InputSpace(Space):
         needed = max(1, int(max_words))
         if needed > widths[-1]:
             raise SentenceTooLong(
-                "sentence has %d words but the largest configured serial "
+                "sentence has %d units but the largest configured serial "
                 "word bucket is W=%d; add a bucket before training rather "
                 "than clipping the sentence" % (needed, widths[-1]))
         chosen = widths[-1]
@@ -14802,7 +14802,8 @@ class ConceptualSpace(Space):
         if full and rows * concepts > self.FULL_SIGMA_LIMIT:
             raise ValueError(f'basicFullMatrices: the order-zero Sigma of {concepts} concepts by {rows} '
                              f'basic percepts holds {rows * concepts} entries, above {self.FULL_SIGMA_LIMIT}')
-        sigma = SparseSigmaLDU(rows, concepts, self.ORDER_ZERO_ENTRIES * (rows + concepts), full=full)
+        sigma = SparseSigmaLDU(rows, concepts, self.ORDER_ZERO_ENTRIES * (rows + concepts), full=full,
+                               nonlinear=self.nonlinear)
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.

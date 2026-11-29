@@ -165,13 +165,15 @@ def table_of(bank, index, filled):
 
 
 def held_entries(entries):
-    """Entries read at zero or above, the derivative passing at zero."""
-    return torch.where(entries >= 0, entries, 0.)
+    """Entries read at zero or above (:func:`Layers.weight_read`)."""
+    from Layers import weight_read
+    return weight_read(entries, 0.)
 
 
 def held_within(entries):
-    """Entries read within 0 to 1, the derivative passing at both bounds."""
-    return torch.where(entries >= 0, torch.where(entries <= 1, entries, 1.), 0.)
+    """Entries read within 0 to 1 (:func:`Layers.weight_read`)."""
+    from Layers import weight_read
+    return weight_read(entries, 0., 1.)
 
 
 def lesser(a, b):
@@ -478,6 +480,13 @@ class PlaceEntries(nn.Module):
             held = getattr(self, name)
             self.register_buffer(name.replace('entries', 'begun'),
                                  None if held is None else torch.zeros_like(held.detach()))
+        # The ranges a step keeps them in under ``clampWeights`` ``project``.
+        from Layers import bound_weights
+        bound_weights(self.where_entries, 0.)
+        bound_weights(self.when_entries, 0.)
+        for held in (self.what_entries, self.field_entries):
+            if held is not None:
+                bound_weights(held, 0., 1.)
 
     def begin(self, name, row, value):
         """Row ``row`` of the entries ``name`` begun at ``value``."""
@@ -1377,7 +1386,7 @@ class BasicPercepts(nn.Module):
         that its read on the what is one everywhere, and no gradient."""
         index = torch.as_tensor(rows if torch.is_tensor(rows) else list(rows),
                                 dtype=torch.long, device=self.where_entries.device)
-        held = held_entries(self.entries.what_entries.index_select(0, index)).clamp_max(1.)
+        held = held_within(self.entries.what_entries.index_select(0, index))
         where = (self.place_mask | self.where_mask).to(index.device).index_select(0, index)[:, None]
         wholes = (torch.arange(self.width, device=index.device) >= self.identity_width).to(held)
         return torch.where(where, wholes, held)

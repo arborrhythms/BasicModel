@@ -9,6 +9,7 @@ gives."""
 import os
 import traceback
 
+import pytest
 import torch
 import torch.nn.functional as F
 
@@ -127,6 +128,7 @@ def table(trace, codes, width):
               f'{int(what.abs().gt(1e-6).sum())} | {tail} |')
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_the_word_from_its_look_to_the_walks_leaf(tmp_path, monkeypatch):
     from reading_fixtures import use_eager_reading
     from test_item18_expect import read

@@ -301,6 +301,15 @@
          absolute distance of each weight from where it began, added to the
          objective that owns it. 0 adds nothing. -->
     <basicFullL1>0</basicFullL1>
+    <!-- How a bounded weight is kept in its range: forward clamps it where
+         it is read; project reads it as stored and puts it back inside its
+         range after each optimizer step, so a weight at its bound takes its
+         gradient and moves inward. -->
+    <clampWeights>project</clampWeights>
+    <!-- How a clamped activation passes its gradient: hard as the clamp;
+         inward the same value, and at or beyond a bound the gradient passes
+         only where a step along it brings the value back inside. -->
+    <clampActivations>inward</clampActivations>
     <!-- true links each idea kept in the idea store to the idea kept before
          it in the same stream, as a relation of the idea store over the two
          rows: a graph of transitions, neither counted nor read. -->

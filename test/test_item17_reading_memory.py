@@ -87,6 +87,7 @@ def test_batch_word_write_matches_individual_ideas_and_their_gradients():
     assert torch.equal(*gradients)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_reading):
     from Memory import STM1, OCCURRENCE, RELATION
     import ReadingMemory
@@ -234,6 +235,7 @@ def test_the_stm_head_names_the_operators_and_their_operands(tmp_path, monkeypat
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_identical_words_carry_distinct_locations_between_looks(tmp_path, monkeypatch, eager_reading):
     from test_item18_expect import read
     model = _grammar_free_text_model(tmp_path, monkeypatch)

@@ -4072,8 +4072,9 @@ class STM1(LTM1):
     def __init__(self, capacity=8192):
         super().__init__(capacity)
         run = int(TheXMLConfig.get('architecture.delimiterRun'))
-        self.register_buffer('between', torch.full((self.capacity, run), -1, dtype=torch.long), persistent=False)
-        self.register_buffer('edges', torch.full((2, run), -1, dtype=torch.long), persistent=False)
+        # Percept rows fit in 32 bits: the runs held cost half.
+        self.register_buffer('between', torch.full((self.capacity, run), -1, dtype=torch.int32), persistent=False)
+        self.register_buffer('edges', torch.full((2, run), -1, dtype=torch.int32), persistent=False)
 
     def _held(self, run):
         """A run as a row of ``between``: its first units, ``-1`` after."""

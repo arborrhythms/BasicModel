@@ -2485,6 +2485,11 @@ class BaseModel(Mereology, nn.Module):
         # <basicFullL1>: the weight of the first Pi's weights' distance from
         # where each began (:meth:`BasicPercepts.PlaceEntries.distance`).
         self.basic_full_l1 = float(TheXMLConfig.get('architecture.basicFullL1'))
+        # How every bound is kept: weights clamped where read or put back
+        # after each step; activations clamped hard or passing inward.
+        from Layers import set_clamps
+        set_clamps(str(TheXMLConfig.get('architecture.clampWeights')),
+                   str(TheXMLConfig.get('architecture.clampActivations')))
         if _emb_legacy is not None:
             _emb_legacy.optimize_embedding = self.optimize_embedding
             object.__setattr__(_emb_legacy, "_model", self)
@@ -11677,7 +11682,6 @@ class BasicModel(BaseModel):
     def _legacy_word_witnesses(self, raw, ids, spans, attention):
         """Read non-word-major input whose native units need host decoding."""
         ws = self.wholeSpace
-        from Meronomy import percept_spans, word_spans
         from WordSurfaces import is_lexical_form
         raw_rows = raw.detach().to('cpu').reshape(raw.shape[0], -1).long().tolist()
         id_rows, span_rows = ids.detach().to('cpu').tolist(), spans.detach().to('cpu').tolist()
@@ -11688,7 +11692,8 @@ class BasicModel(BaseModel):
         for b, values in enumerate(raw_rows):
             data = bytes(values).split(b'\0', 1)[0]
             words = []
-            for lo, hi in percept_spans(data):
+            # The units are the model's own cut, as reading makes them.
+            for lo, hi in ws.unit_spans_of_bytes(data):
                 attended=getattr(self,'_attention_spans',None)
                 if attention is not None and torch.is_tensor(attended):
                     if not bool((attention.accepted[b] & (attended[b,:,0]==lo) & (attended[b,:,1]==hi)).any()):
@@ -11712,7 +11717,7 @@ class BasicModel(BaseModel):
                 words.append((lo, hi))
                 if hi - lo == 1 and stands[data[lo]]:
                     continue
-                if (lo, hi) in word_spans(data) and is_lexical_form(data[lo:hi]):
+                if is_lexical_form(data[lo:hi]):
                     observations.append((b, lo, hi, data[lo:hi],
                         [id_rows[b][i] for i in selected], selected[-1], ws.property_rows_for_bytes(data[lo:hi])))
             extents.append(words)

@@ -50,7 +50,10 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     from reading_fixtures import use_eager_reading
     from nomination_fixtures import nominated_sentences
     use_eager_reading(monkeypatch)
-    model = taught(lambda: model_for(tmp_path, monkeypatch, rules='lower', grammar='default.grammar'))
+    # Read whole: once the reconstruction is right, omission would hide a
+    # word, and a sentence of one word is no determiner and noun.
+    model = taught(lambda: model_for(tmp_path, monkeypatch, rules='lower', grammar='default.grammar',
+                                     architecture_overrides={'omissionTarget': 1}))
     # Taught before its fragments run: none runs under the default flags.
     assert not model.languageSpace.fragments_run()
     nominated_sentences(model, list(DETERMINED))

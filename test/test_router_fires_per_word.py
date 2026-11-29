@@ -202,8 +202,10 @@ def test_default_router_wire_serial_is_both():
 
 
 @pytest.mark.parametrize('mode', ['both', 'per-word'])
+@pytest.mark.usefixtures('taught_models')
 def test_serial_words_use_the_shared_operation_layer(mode, eager_reading):
-    model = _make_serial_model(router_wire_serial=mode, word_capacity=16)
+    # Room for the row's units, its delimiters among them.
+    model = _make_serial_model(router_wire_serial=mode, word_capacity=32)
     probe = _run_forward_spying_fold(model)
     assert probe['compose'] == 0  # no second independently selected parse
     assert probe['sweep'] == 1

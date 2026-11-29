@@ -92,18 +92,19 @@ def minimal():
     return one, two, LESSON
 
 
-def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_overrides=None):
+def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_overrides=None, word_buckets='8,16'):
     """The small model of the looks' tests, with room for the lesson's words
     and its places. ``rules``: the grammar's compose and generate rules
     available at the start (the key ``rulesAvailable``: names separated by
     spaces, empty for none), with ``interpret`` and every operator that is
     not such a rule, but ``done`` and the fragments, then raised by
     ``make_available``; by default the key's own default, every operator
-    but ``done`` and the fragments."""
+    but ``done`` and the fragments. ``word_buckets``: room for the units,
+    the delimiters among them."""
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets=word_buckets, input_width=32,
         concept_rows=64, grammar=grammar, architecture_overrides=architecture_overrides,
         training_overrides={'reconstructionPlacement': 'eager'},
         language_overrides=None if rules is None else {'rulesAvailable': rules})
