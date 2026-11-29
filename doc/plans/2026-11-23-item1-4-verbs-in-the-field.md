@@ -3271,6 +3271,12 @@ the digression; not part of this pass.
 Alec: "WRT the comma, it looks like we learn it eventually, so lets just have a good training
 corpus." So the learner is left as it is, and the corpus is to carry what the cut must learn.
 
+**Fragments are off until switched on (Alec, 2026-11-28).** Built (cd275ce1c9): in
+`rulesAvailable`, `*` names every operator that is not a fragment; `*Fragment`, or a
+fragment's name, turns its flag on. Asked whether they are off until switched on, on but
+counted as one choice, or on as eighteen equals: "off until switched on. The model needs to
+learn what order of the hierarchy to place them at, anyway."
+
 ### 9.17.5.15 The order from here, and the two passes on the matrices (2026-11-28)
 
 Alec, on the order: "That order is fine, go ahead". The order: the syntax keeps and says the
