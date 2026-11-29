@@ -5,7 +5,7 @@ Certificate 7 is the two existing named stopping-gate tests, run unchanged.
 import math
 import pytest
 import torch
-from Layers import ConceptualAttentionLayer, SparseLayer
+from Layers import ConceptStore, SparseLayer
 
 
 def word_model():
@@ -80,9 +80,10 @@ def signed_layer(value,*,anchor=False):
     # (its size the weight, its sign the option); the anchor reads one
     # that holds row 1's.
     from symbol_fixtures import store_columns
-    layer=ConceptualAttentionLayer.square(3)
-    layer.add_edge(2,store_columns(layer,0)[0],weight=value)
-    if anchor:layer.add_edge(2,store_columns(layer,1)[0],weight=1.)
+    from symbol_fixtures import write_entry
+    layer=ConceptStore.square(3)
+    write_entry(layer,2,store_columns(layer,0)[0],value)
+    if anchor:write_entry(layer,2,store_columns(layer,1)[0],1.)
     return layer
 
 
@@ -120,7 +121,8 @@ def test_06_higher_order_pair_gradients(value):
     # from one option to the other through zero.
     layer=signed_layer(value,anchor=True)
     y=read(layer,{0:(.25,.8),1:(0.,1.)},start=2,end=3)
-    gradient,=torch.autograd.grad(y.sum(),layer.values)
+    # One order: the store's entries are its Sigma's, each W its factor here.
+    gradient,=torch.autograd.grad(y.sum(),layer.orders[0].value)
     s=.25-.8
     torch.testing.assert_close(gradient[0],torch.tensor(s*(1-float(y)**2)))
     assert gradient[0]!=0
@@ -160,9 +162,9 @@ def test_06_cancelled_definition_does_not_create_a_dependency_cycle():
     from types import SimpleNamespace
     from FieldProjection import close
     from symbol_fixtures import store_columns
-    layer=ConceptualAttentionLayer.square(3)
+    layer=ConceptStore.square(3)
     for target,source in ((0,2),(2,0)):
-        layer.add_edge(target,store_columns(layer,source)[0],weight=0.)
+        layer.admit(target,store_columns(layer,source)[0])
     owner=SimpleNamespace(_concept_allocator=SimpleNamespace(layer=lambda order:layer))
     evidence=torch.tensor([[.25,0.],[0.,.75]])
     torch.testing.assert_close(close(owner,[0,2],evidence),evidence,rtol=0,atol=0)
@@ -188,12 +190,12 @@ def test_05_percept_attribution_reads_the_same_signed_feature(weights,expected):
 def test_pairing_survives_binding_and_range_cache_growth():
     from Layers import NotLayer3,sigma_read
     layer=signed_layer(.9)
-    from symbol_fixtures import store_columns
+    from symbol_fixtures import store_columns,write_entry
     view=layer.bind([2,0])
     # The view's input: the one thing read (row 0's symbol) and the bias.
     u=torch.tensor([[[1.,0.]],[[1.,0.]]])
     assert sigma_read(view,NotLayer3.options(u),start=0,end=1).item()==pytest.approx(math.tanh(.9))
-    layer.add_edge(2,store_columns(layer,1)[0],weight=.2)
+    write_entry(layer,2,store_columns(layer,1)[0],.2)
     # Two things whose concepts are not seated are both missing.
     view=layer.bind([2])
     assert sigma_read(view,NotLayer3.options(torch.zeros(view.nInput,1,2))).item()==0.

@@ -10,7 +10,7 @@ not in its receptive field and counts as a factor of one going up and
 going down. A symbol's value in a reading is the Pi's product of the lanes
 of the concepts it weighs, each raised to its weight; it holds no code,
 place or time. A symbol's index is a column of the concept store
-(``ConceptualAttentionLayer``): a kind above order zero reads symbols. The
+(``ConceptStore``): a kind above order zero reads symbols. The
 concepts a symbol's Pi reads are of one order, and its row is a cone over
 coordinates of that order's conceptual space (:mod:`SymbolCone`): a
 concept falls in it where its code holds what the members share and not

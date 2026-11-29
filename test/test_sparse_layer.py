@@ -1,5 +1,5 @@
 """SparseLayer: generic COO sparse linear substrate (tanh forward / transpose
-reverse). ConceptualAttentionLayer: the square wave store + the concept
+reverse). ConceptStore: the square wave store + the concept
 relation record store (moved off the generic base, 2026-07-06)."""
 import os
 import sys
@@ -7,7 +7,7 @@ import pytest
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bin"))
-from Layers import SparseLayer, ConceptualAttentionLayer  # noqa: E402
+from Layers import SparseLayer, ConceptStore  # noqa: E402
 
 
 def _dense(layer):
@@ -141,21 +141,21 @@ def test_self_edge_allowed_by_default():
 
 def test_conceptual_attention_layer_is_square_and_forbids_self_edges():
     from symbol_fixtures import store_columns
-    ly = ConceptualAttentionLayer.square(8)   # 8 rows read 8 symbols and the bias, one column each
+    ly = ConceptStore.square(8)   # 8 rows read 8 symbols and the bias, one column each
     assert (ly.nInput, ly.nOutput) == (9, 8)
     # A row may not read a thing that holds its own concept, by either option.
-    for weight in (1., -1.):
+    for negated in (False, True):
         with pytest.raises(ValueError, match="self-edge"):
-            ly.add_edge(3, store_columns(ly, 3)[0], weight=weight)
+            ly.admit(3, store_columns(ly, 3)[0], negated=negated)
 
 
 def test_conceptual_attention_union_uses_presence_chart():
     # The store is a sparse Sigma: a concept reads tanh of its weighted
     # options (here one entry at .5 on a symbol at .75 for).
-    from symbol_fixtures import store_columns
-    ly = ConceptualAttentionLayer.square(4)
+    from symbol_fixtures import store_columns, write_entry
+    ly = ConceptStore.square(4)
     column, = store_columns(ly, 0)
-    ly.add_edge(2, column, weight=.5)
+    write_entry(ly, 2, column, .5)
     u = torch.zeros(5, 1, 2)
     u[column, 0, 0] = .75
     from Layers import NotLayer3
@@ -166,16 +166,16 @@ def test_conceptual_attention_union_uses_presence_chart():
 
 def test_conceptual_attention_empty_union_is_absent():
     from Layers import NotLayer3
-    ly = ConceptualAttentionLayer.square(3)
+    ly = ConceptStore.square(3)
     assert not ly(NotLayer3.options(torch.rand(4, 2, 2))).any()
 
 
-# -- concept relation store (moved off SparseLayer onto ConceptualAttentionLayer)
+# -- concept relation store (on ConceptStore, not SparseLayer)
 
 
 
 def test_concept_store_embed_pair_and_identity():
-    ly = ConceptualAttentionLayer.square(6)
+    ly = ConceptStore.square(6)
     ly.embed_pair(1, whole_ref=("sym", 2), part_ref=("sym", 3))
     assert ly.constituents(1) == [("whole", ("sym", 2)), ("part", ("sym", 3))]
     assert ly.row_is_identity(1)                    # one whole + one part
@@ -187,14 +187,9 @@ def test_concept_store_embed_pair_and_identity():
     assert ly.count_role(1, "part") == 2
 
 
-def test_concept_store_assign_row_and_hebbian():
-    ly = ConceptualAttentionLayer.square(4)
+def test_concept_store_assign_row():
+    ly = ConceptStore.square(4)
     r0 = ly.assign_row(10)
     assert ly.assign_row(10) == r0                  # stable per key
     assert ly.assign_row(11) == r0 + 1              # next free row
     assert ly.row_of(10) == r0 and ly.row_of(99) is None
-    from symbol_fixtures import store_columns
-    column, = store_columns(ly, 0)
-    ly.add_edge(2, column, weight=0.5)
-    ly.hebbian_strengthen_row(2, eta=0.25, cap=4.0)
-    assert abs(float(ly.values[ly._index[(2, column)]]) - 0.75) < 1e-6

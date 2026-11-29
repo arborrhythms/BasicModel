@@ -6,6 +6,7 @@ import torch
 import Spaces
 from symbol_fixtures import readable
 from test_cs_sparse_weights import _cs, _mint_row, _evidence, _mint_field, _field_forward
+from symbol_fixtures import weigh
 
 
 def test_union_holds_one_present_part_across_orders():
@@ -18,10 +19,10 @@ def test_union_holds_one_present_part_across_orders():
         row = _mint_row(cs, order, 100 + order)
         start, end = cs.order_slice(order - 1)
         readable(cs, *range(start, end))
-        cs.add_concept_edge(row, source, weight=1.)
+        weigh(cs, cs.add_concept_edge(row, source), 1.)
         for missing in range(start, end):
             if missing != source:
-                cs.add_concept_edge(row, missing, weight=1.)
+                weigh(cs, cs.add_concept_edge(row, missing), 1.)
         source = row
         rows.append(row)
     a = cs.cs_forward_content(a0)
@@ -43,14 +44,17 @@ def test_unwritten_alternative_receives_credit_from_present_witness():
     readable(cs, 0)
     cs.add_concept_edge(r, 0)
     ly = Spaces._concept_alloc_of(cs).layer()
-    assert ly.values.item() == 0.
+    link = ly._index[(r, ly.column_of_thing(cs.things_reading(r, 0)[0]))]
+    assert ly.values[link].item() == 0.
     a0 = _evidence(torch.full((32, 1), .25), torch.full((32, 1), .75))
     a = cs.cs_forward_content(a0)
     # The for lane: at a value of zero the two lanes' derivatives are
     # opposite, so their sum would carry none.
     a[r, ..., 0].sum().backward()
-    assert torch.isfinite(ly.values.grad).all()
-    assert ly.values.grad.abs().sum() > 0
+    _, sigma, local = ly.sigma_of(r)
+    entry = sigma.find(local, ly.column_of_thing(cs.things_reading(r, 0)[0]))
+    assert torch.isfinite(sigma.value.grad).all()
+    assert sigma.value.grad[entry].abs() > 0
     assert a[r].count_nonzero() == 0
 
 
@@ -61,7 +65,7 @@ def test_weak_members_are_summed():
     r = _mint_row(cs, 1, 101)
     readable(cs, *range(32))
     for part in range(32):
-        cs.add_concept_edge(r, part, weight=1.)
+        weigh(cs, cs.add_concept_edge(r, part), 1.)
     a0 = _evidence(torch.full((cs._order_caps()[0], 1), .001))
     a = cs.cs_forward_content(a0)
     presence = float(a[r, 0, 0, 0])

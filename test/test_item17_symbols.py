@@ -17,6 +17,7 @@ import torch
 
 from Layers import NotLayer3, SparseSigmaLDU
 from OrderZero import read_word
+from symbol_fixtures import store_parameters, weigh, write_entry
 
 
 def _read_lesson_at_start(sentences, cut=None):
@@ -735,8 +736,8 @@ def test_cert_d_green_things_collect_from_every_lower_epistemic_level():
     concept of the kind's own order is read one step back."""
     cs, store, ids, rows = _small_space()
     felix, cats, _, green, other = rows
-    cs.add_concept_edge(green, felix, 1.)
-    cs.add_concept_edge(green, cats, 1.)
+    weigh(cs, cs.add_concept_edge(green, felix), 1.)
+    weigh(cs, cs.add_concept_edge(green, cats), 1.)
     table = store.symbol_table
     things = {thing for row, thing, _ in _store_things(cs) if row == green}
     assert things == {('sym', felix), ('sym', cats)}
@@ -750,12 +751,12 @@ def test_cert_d_green_things_collect_from_every_lower_epistemic_level():
     # A list: the two members' values are summed.
     assert read(.8, .8) == pytest.approx(math.tanh(1.6))
     # A concept of the kind's own order: its symbol one step back.
-    cs.add_concept_edge(green, other, 1.)
+    weigh(cs, cs.add_concept_edge(green, other), 1.)
     assert (green, store.delayed_column(other)) in store._index
     assert ('sym', other) not in {thing for row, thing, _ in _store_things(cs) if row == green}
     table.weigh(felix, ids[1], 1.)
     with pytest.raises(ValueError, match='concepts of one order'):
-        cs.add_thing_edge(green, ('sym', felix), 1.)
+        weigh(cs, cs.add_thing_edge(green, ('sym', felix)), 1.)
     assert table.made() == sorted(rows)
 
 
@@ -771,7 +772,7 @@ def test_cert_e_a_symbol_of_two_constituents_reads_their_product_once():
     symbol = rows[1]
     table.weigh(symbol, ids[2], 1.)
     kind = rows[3]
-    cs.add_thing_edge(kind, ('sym', symbol), 1.)
+    weigh(cs, cs.add_thing_edge(kind, ('sym', symbol)), 1.)
     assert [thing for row, thing, _ in _store_things(cs) if row == kind] == [('sym', symbol)]
     lanes = torch.tensor([[[.5, .2]], [[.8, .5]]])
     torch.testing.assert_close(table.read(lanes, ids[1:3], [symbol])[0, 0], torch.tensor([.4, .1]))
@@ -787,9 +788,9 @@ def test_cert_f_nothing_is_one_to_one():
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, small = rows
     for kind in (green, small):
-        cs.add_concept_edge(kind, cats, 1.)
-    cs.add_concept_edge(green, dogs, 1.)
-    cs.add_concept_edge(green, word, 1.)
+        weigh(cs, cs.add_concept_edge(kind, cats), 1.)
+    weigh(cs, cs.add_concept_edge(green, dogs), 1.)
+    weigh(cs, cs.add_concept_edge(green, word), 1.)
     entries = _store_things(cs)
     symbol = store.symbol_table.of(ids[1])
     assert {row for row, thing, _ in entries if thing == ('sym', symbol)} == {green, small}
@@ -802,9 +803,9 @@ def test_cert_f_nothing_is_one_to_one():
 
 
 def test_cert_8_an_old_store_is_refused_with_the_reason():
-    """A checkpoint whose store joined its inputs by the least and the
-    greatest (a column for each lane of each input, unmarked) is refused,
-    and the refusal says why."""
+    """A checkpoint whose store is not one Sigma for each order (here one
+    that joined its inputs by the least and the greatest) is refused, and
+    the refusal says why."""
     from types import SimpleNamespace
     from Models import BaseModel
     cs, store, ids, rows = _small_space()
@@ -812,7 +813,7 @@ def test_cert_8_an_old_store_is_refused_with_the_reason():
         'nInput': 2 * (store._room + 1), 'nOutput': store.nOutput, 'constituents': {},
         'tensor_rows': {}, 'row_next': {}, 'rows': [rows[3]], 'cols': [0], 'columns': 'symbols',
         'symbols': store._room, 'init_vals': [.5], 'values': torch.tensor([.5])}}}
-    with pytest.raises(ValueError, match='the least and the greatest'):
+    with pytest.raises(ValueError, match='one sparse LDU Sigma for each order'):
         BaseModel._restore_allocator_extras(SimpleNamespace(), cs, old)
 
 
@@ -832,7 +833,7 @@ def test_cert_4_the_next_sigma_reads_one_combined_input_for_each_symbol():
     column for each symbol and the bias."""
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
-    cs.add_concept_edge(cats, word, 2.)
+    weigh(cs, cs.add_concept_edge(cats, word), 2.)
     inventory = [word, cats]
     view = store.bind(torch.tensor(inventory))
     assert view.nInput == len(view._things) + 1 == 2
@@ -849,11 +850,13 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
 
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, other = rows
-    cs.add_concept_edge(cats, word, .5, negated=True)
+    weigh(cs, cs.add_concept_edge(cats, word, negated=True), .5, negated=True)
     # The symbol of cats covers dogs at one: the product of the two.
     store.symbol_table.weigh(cats, ids[2], 1.)
-    store.add_edge(green, cats, .7)
-    store.add_edge(other, store.bias_column(), .4)
+    store.admit(green, cats)
+    write_entry(store, green, cats, .7)
+    store.admit(other, store.bias_column())
+    write_entry(store, other, store.bias_column(), .4)
     compiled = torch.compile(seated_rung, fullgraph=True, backend='eager')
     for pages in ([[word, cats, dogs, green, other], [cats, word, word, green, -1]],
                   [[other, -1]], [[word, -1]]):
@@ -880,7 +883,7 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
         # has no graph) and a zero one in the masked form (every entry's
         # operands are read from the field under a mask); the two are the
         # same, so a None gradient is compared as zeros of the other's shape.
-        inputs = (field, store.values)
+        inputs = (field, *store_parameters(store))
         def gradients(result):
             if not result.requires_grad:
                 return (None,) * len(inputs)
@@ -900,7 +903,7 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
 def test_attended_sigma_uses_its_entry_plan_until_rows_or_topology_change(monkeypatch):
     import FieldProjection
     cs, store, _, (word, cats, dogs, _, _) = _small_space()
-    cs.add_concept_edge(cats, word, .5)
+    weigh(cs, cs.add_concept_edge(cats, word), .5)
     seen = []
     calculate = FieldProjection.seated_rung
     def observe(field, addresses, weights, topology, size, start, end, plan=None, delayed=None, powers=None):
@@ -915,7 +918,7 @@ def test_attended_sigma_uses_its_entry_plan_until_rows_or_topology_change(monkey
     cs._cs_field_rows.fill_(-1)
     cs._concept_rung_presence(field, 0, len(field))
     field = bind()
-    cs.add_concept_edge(dogs, word, .75)
+    weigh(cs, cs.add_concept_edge(dogs, word), .75)
     cs._concept_rung_presence(field, 0, len(field))
     assert seen[0] is not None and seen[1:] == [None, None]
 
@@ -928,8 +931,8 @@ def test_cert_23d_above_order_zero_a_not_entry_reads_a_symbols_pair_exchanged():
     opposite."""
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
-    cs.add_concept_edge(cats, word, 1., negated=True)
-    cs.add_concept_edge(dogs, word, 1.)
+    weigh(cs, cs.add_concept_edge(cats, word, negated=True), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(dogs, word), 1.)
     assert cs.concept_weights(cats, negated=True) == [(word, 1.)]
     assert cs.concept_weights(cats) == [] and cs.concept_weights(dogs) == [(word, 1.)]
     assert float(store.values.detach().abs().min()) >= 0 and store.negated(cs.concept_entries(cats, word)[0])
@@ -947,9 +950,9 @@ def test_cert_13_an_entry_above_order_zero_that_no_cost_supports_goes_to_zero():
     order-zero Sigma is not in the penalty."""
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
-    cs.add_concept_edge(cats, word, .3)
-    cs.add_concept_edge(dogs, word, .3, negated=True)
-    optimizer = torch.optim.SGD([store.values], lr=.02)
+    weigh(cs, cs.add_concept_edge(cats, word), .3)
+    weigh(cs, cs.add_concept_edge(dogs, word, negated=True), .3, negated=True)
+    optimizer = torch.optim.SGD(store_parameters(store), lr=.02)
     for _ in range(30):
         optimizer.zero_grad()
         cs.definition_sparsity_loss(lam=1., free_size=0).backward()
@@ -971,7 +974,7 @@ def test_cert_6_the_symbols_leg_carries_each_symbols_two_lanes_and_no_code():
     import Language
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
-    cs.add_concept_edge(cats, word, 2.)
+    weigh(cs, cs.add_concept_edge(cats, word), 2.)
     inventory = torch.tensor([word, cats])
     field = _member_lanes(cs, [word, cats], word, (.7, .2)).requires_grad_()
     carrier = SimpleNamespace(_concept_activations=field, _concept_inventory_rows=inventory)
@@ -1008,13 +1011,14 @@ def test_cert_18_a_word_with_no_object_gets_one_blank_object_and_one_meta_concep
     cs, word = _word_space()
     alloc = cs._concept_allocator
     assert cs.interpret.no_object(word) and not cs.definitions.objects(word)
-    before = set(alloc.concepts)
+    before, owned = set(alloc.concepts), set(alloc.owned.values())
     obj, row, order = cs.interpret.reading(word)
-    # One new concept with a row (the definition's relation takes a handle
-    # of its own, with no row): the blank object, one order above its word,
-    # with no members.
+    # New concepts with a row (the definition's relation takes a handle of
+    # its own, with no row): the blank object, one order above its word,
+    # with no members, and the concept of its own of the row read there.
+    own = set(alloc.owned.values()) - owned
     made = {cid for cid in set(alloc.concepts) - before if cs._concept_row_of(cid) is not None}
-    assert made == {obj} and 'blank' in alloc.symbol_types[obj]
+    assert len(own) == 1 and made == {obj} | own and 'blank' in alloc.symbol_types[obj]
     assert order == cs._concept_source_order(word) + 1 == 1
     assert row == cs._concept_row_of(obj) and cs._row_order(row) == 1
     assert not alloc.refs(obj, 'part') and not cs.concept_parts(obj)
@@ -1144,7 +1148,7 @@ def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_ano
     word, cats, dogs, green, _ = rows
     table = store.symbol_table
     table.weigh(cats, ids[2], 1.)
-    cs.add_concept_edge(green, cats, 1.)
+    weigh(cs, cs.add_concept_edge(green, cats), 1.)
     plain = NotLayer3.value(torch.tensor([.8 * .5, .1 * .2]))
     at_one, _, entry = _covered_read(cs, store, rows, 1.)
     torch.testing.assert_close(at_one[0], torch.tanh(plain), rtol=0, atol=1e-6)
@@ -1172,7 +1176,7 @@ def test_a_kind_reads_its_members_own_symbol_to_the_field_it_read_before():
     cats' lanes, as it was through a symbol made for the kind."""
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
-    cs.add_concept_edge(green, cats, 2.)
+    weigh(cs, cs.add_concept_edge(green, cats), 2.)
     assert (green, store.column_of_thing(('sym', cats))) in store._index
     inventory = [cats, green]
     value = cs._concept_rung_presence(_member_lanes(cs, inventory, cats, (.7, .2)), 1, 2,
@@ -1202,11 +1206,11 @@ def test_two_concepts_of_one_order_contain_each_other_one_step_back(monkeypatch)
         if code is not None:
             feature(cs, rows[name], 'ps', code, size=1.0)
     store = cs._concept_allocator.layer(0)
-    cs.add_concept_edge(rows['a'], rows['x'], 1.)
+    weigh(cs, cs.add_concept_edge(rows['a'], rows['x']), 1.)
     # Containment within an order: each on the other one step back.
     assert cs.things_reading(rows['a'], rows['b']) == (('delayed', rows['b']),)
-    cs.add_concept_edge(rows['a'], rows['b'], 1.)
-    cs.add_concept_edge(rows['b'], rows['a'], 1.)
+    weigh(cs, cs.add_concept_edge(rows['a'], rows['b']), 1.)
+    weigh(cs, cs.add_concept_edge(rows['b'], rows['a']), 1.)
     assert (rows['a'], store.delayed_column(rows['b'])) in store._index
     assert (rows['b'], store.delayed_column(rows['a'])) in store._index
     alloc = cs._concept_allocator

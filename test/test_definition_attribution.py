@@ -10,8 +10,8 @@ def test_descent_intersects_cases_with_the_present_field():
     cs = _cs()
     parent = _mint_row(cs, 1, 101)
     readable(cs, 0, 1)
-    cs.add_concept_edge(parent, 0, 1.)
-    cs.add_concept_edge(parent, 1, 1.)
+    weigh(cs, cs.add_concept_edge(parent, 0), 1.)
+    weigh(cs, cs.add_concept_edge(parent, 1), 1.)
     query = torch.zeros(sum(cs._order_caps()), 1, 1, 2)
     query[parent, 0, 0, 0] = .8
     observed = torch.zeros_like(query)
@@ -29,8 +29,8 @@ def test_descent_without_a_field_chooses_one_case():
     cs = _cs()
     parent = _mint_row(cs, 1, 101)
     readable(cs, 0, 1)
-    cs.add_concept_edge(parent, 0, .2)
-    cs.add_concept_edge(parent, 1, .8)
+    weigh(cs, cs.add_concept_edge(parent, 0), .2)
+    weigh(cs, cs.add_concept_edge(parent, 1), .8)
     query = torch.zeros(sum(cs._order_caps()), 1, 1, 2)
     query[parent, 0, 0, 0] = 1.
     result = cs.cs_reverse_presence(query)
@@ -41,7 +41,7 @@ def test_descent_keeps_the_source_pole_and_scope():
     cs = _cs()
     parent = _mint_row(cs, 1, 101)
     readable(cs, 0, 1)
-    cs.add_concept_edge(parent, 0, 1., negated=True)
+    weigh(cs, cs.add_concept_edge(parent, 0, negated=True), 1., negated=True)
     query = torch.zeros(sum(cs._order_caps()), 1, 2, 2)
     query[parent, 0, 1, 0] = .8
     observed = torch.zeros_like(query)
@@ -76,4 +76,5 @@ from Models import BasicModel
 from test_cs_sparse_weights import _cs, _mint_row
 
 from test_concept_memberships import binary_features
+from symbol_fixtures import weigh
 

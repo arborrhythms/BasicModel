@@ -13,7 +13,8 @@ def test_provisional_sigma_serves_later_reads_without_registering_a_parameter():
     root, first, second, kind, _ = ids
     # Each concept is read through its own row's symbol.
     owner.kind_entry(kind, first)
-    weight = store.values
+    # The kind's entries are its order's Sigma's, whose storage is made once.
+    weight = store.sigma_of(rows[3])[1].value
     optimizer = torch.optim.Adam([weight], lr=.01)
     edges = store._index.copy()
     sibling, discarded = growth.GrowthTrial(owner), growth.GrowthTrial(owner)
@@ -23,12 +24,12 @@ def test_provisional_sigma_serves_later_reads_without_registering_a_parameter():
         projection = growth.visible_store(store)
         assert projection.nnz == store.nnz + 1
         local_cost = projection.values.square().sum()
-        assert list(store.parameters())[0] is weight
+        assert any(p is weight for p in store.parameters())
         assert not optimizer.state
     with sibling.active():
         assert not owner.reads_concept(rows[3], rows[2])
         assert growth.visible_store(store) is store
-    assert store._index == edges and store.values is weight
+    assert store._index == edges and store.sigma_of(rows[3])[1].value is weight
     assert torch.equal(torch.autograd.grad(local_cost, weight)[0], 2 * weight)
     assert weight.grad is None
     assert optimizer.param_groups[0]['params'] == [weight]

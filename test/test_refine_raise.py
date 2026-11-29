@@ -10,6 +10,7 @@ import torch
 import Spaces
 from test_cs_sparse_weights import _cs, _mint_row
 from test_concept_memberships import binary_features
+from symbol_fixtures import store_parameters, weigh
 
 
 def field_case(raw, patience=2):
@@ -21,7 +22,7 @@ def field_case(raw, patience=2):
         _training_step_count=0, conceptualSpace=cs), tick=1))
     _mint_row(cs, 0, 100)
     individual = _mint_row(cs, 1, 101)
-    cs.add_concept_edge(individual, 0, 1.)
+    weigh(cs, cs.add_concept_edge(individual, 0), 1.)
     native, extents = binary_features(cs, torch.tensor([raw]))
     cs.cs_read_memberships(native, extents)
     # A concept is one signed value; "both" is read at its basic percepts.
@@ -135,7 +136,7 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
         _training_step_count=0, conceptualSpace=cs), tick=1))
     _mint_row(cs, 0, 100)
     individual = _mint_row(cs, 1, 101)
-    cs.add_concept_edge(individual, 0, 1.)
+    weigh(cs, cs.add_concept_edge(individual, 0), 1.)
     basic_feature(cs, 0, 'ps', (1, 2) if grouped else 1, size=1.0)
     basic_feature(cs, 0, 'ps', (3, 4) if grouped else 2, size=1.0, negated=True)
     ids = torch.tensor([[1, 2, 99, 3, 4] if grouped else [1, 99, 2]])
@@ -163,14 +164,13 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
 def test_learned_particular_stays_at_one_scattered_kind_raises_to_two(run):
     cs, felix, _ = field_case([49, 49])
     garfield = _mint_row(cs, 1, 102)
-    cs.add_concept_edge(garfield, 0, 1., negated=True)
+    weigh(cs, cs.add_concept_edge(garfield, 0, negated=True), 1., negated=True)
     cs._promotion_enabled = True
     store = Spaces._concept_alloc_of(cs).layer()
     # Both primitive poles are now directly observed. Learn the particular's
     # link to that predicate instead of relearning its already-known absence.
-    with torch.no_grad():
-        store.values[cs.concept_entries(felix, 0)[0]] = 0.
-    optimizer = torch.optim.Adam([store.values], lr=.03)
+    weigh(cs, cs.concept_entries(felix, 0)[0], 0.)
+    optimizer = torch.optim.Adam(store_parameters(store), lr=.03)
     native, extents = binary_features(cs, torch.tensor([[49], [48], [65]]))
     dictionary = torch.rand(cs.nVectors, cs.nDim)  # no selected initialization
     target = torch.tensor([[1., 0.], [0., 1.], [0., 0.]])

@@ -9,6 +9,7 @@ from basic_fixtures import order_zero_expected, published_presence
 from test_concept_memberships import binary_features
 from test_cs_sparse_weights import _cs, _mint_row, _mint_field
 from symbol_fixtures import readable
+from symbol_fixtures import weigh
 
 
 def field(cs, batch=1, occurrences=1):
@@ -23,7 +24,7 @@ def test_production_snap_background_is_neither(parts):
     # the concept store holds kinds above order zero only.
     for part in range(parts):
         with pytest.raises(ValueError, match='order-zero Sigma'):
-            cs.add_concept_edge(row, part, 1.)
+            weigh(cs, cs.add_concept_edge(row, part), 1.)
     native, extents = binary_features(cs, torch.zeros(2, 8, dtype=torch.long))
     snap = cs.cs_read_memberships(native, extents)
     result = cs.cs_forward_content(snap)
@@ -63,7 +64,7 @@ def test_kind_of_a_both_member_and_an_absent_member_is_one_signed_value():
     row = _mint_row(cs, 1, 101)
     readable(cs, 0, 1)
     for col in (0, 1):
-        cs.add_concept_edge(row, col, 1.)
+        weigh(cs, cs.add_concept_edge(row, col), 1.)
     a = field(cs)
     a[:2, 0, 0] = torch.tensor([[1., 1.], [0., 1.]])
     result = cs.cs_forward_content(a)
@@ -147,10 +148,10 @@ def test_discovered_and_end_definitions_keep_learned_exponent_scale():
     discovered = _mint_row(cs, 1, 101)
     ended = _mint_row(cs, 1, 102)
     readable(cs, 0, 1)
-    cs.add_concept_edge(discovered, 0, .4)
-    cs.add_concept_edge(discovered, 1, 1.2)
-    cs.add_concept_edge(ended, 0, .3)
-    cs.add_concept_edge(ended, 1, 1.5)
+    weigh(cs, cs.add_concept_edge(discovered, 0), .4)
+    weigh(cs, cs.add_concept_edge(discovered, 1), 1.2)
+    weigh(cs, cs.add_concept_edge(ended, 0), .3)
+    weigh(cs, cs.add_concept_edge(ended, 1), 1.5)
     store = Spaces._concept_alloc_of(cs).layer()
     store.assigned[discovered] = True
     before = store.values.detach().clone()

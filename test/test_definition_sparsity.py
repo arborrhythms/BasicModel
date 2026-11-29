@@ -12,20 +12,20 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "bin"))
-from Layers import ConceptualAttentionLayer  # noqa: E402
+from Layers import ConceptStore  # noqa: E402
 
 
 def _row_layer(weights, pole_weight=None, n=6):
     """A square concept store with one concept (row 0) whose in-edges over the
     concept columns carry ``weights`` (col 0 is the forbidden self-edge, so we
     start at col 1); optionally a big edge to the EVERYTHING pole."""
-    from symbol_fixtures import store_columns
-    ly = ConceptualAttentionLayer.square(n)
+    from symbol_fixtures import store_columns, write_entry
+    ly = ConceptStore.square(n)
     for k, w in enumerate(weights):
         # A signed entry: its size the weight, below zero a Not entry.
-        ly.add_edge(0, store_columns(ly, 1 + k)[0], weight=w)
+        write_entry(ly, 0, store_columns(ly, 1 + k)[0], w)
     if pole_weight is not None:
-        ly.add_edge(0, ly.bias_column(), weight=pole_weight)
+        write_entry(ly, 0, ly.bias_column(), pole_weight)
     return ly
 
 
@@ -56,7 +56,8 @@ def test_gradient_lands_only_on_marginal_ranks():
     ly = _row_layer([1.0, 0.9, 0.3, 0.1], pole_weight=5.0)
     ly.definition_sparsity_penalty(free_size=2).backward()
     from symbol_fixtures import store_columns
-    grad = {c: float(ly.values.grad[i]) for (r, c), i in ly._index.items()}
+    # One order: the store's entries are its Sigma's, in order.
+    grad = {c: float(ly.orders[0].value.grad[i]) for (r, c), i in ly._index.items()}
     first, second, third, fourth = (store_columns(ly, k)[0] for k in (1, 2, 3, 4))
     assert grad[first] == 0.0 and grad[second] == 0.0, "top-2 (core) are unpenalized"
     assert grad[third] == 1.0 and grad[fourth] == 1.0, "marginal ranks are pulled down"
@@ -64,17 +65,17 @@ def test_gradient_lands_only_on_marginal_ranks():
 
 
 def test_penalty_none_when_empty():
-    ly = ConceptualAttentionLayer.square(6)          # no edges
+    ly = ConceptStore.square(6)          # no edges
     assert ly.definition_sparsity_penalty(2) is None
 
 
 def test_multi_row_sums_each_concept_independently():
-    from symbol_fixtures import store_columns
-    ly = ConceptualAttentionLayer.square(6)
+    from symbol_fixtures import store_columns, write_entry
+    ly = ConceptStore.square(6)
     for c, w in [(1, 1.0), (2, 0.8), (3, 0.5)]:      # concept 0: marginal 0.5
-        ly.add_edge(0, store_columns(ly, c)[0], weight=w)
+        write_entry(ly, 0, store_columns(ly, c)[0], w)
     for c, w in [(2, 1.0), (3, 0.9), (4, 0.2), (5, 0.2)]:  # concept 1: 0.2+0.2
-        ly.add_edge(1, store_columns(ly, c)[0], weight=w)
+        write_entry(ly, 1, store_columns(ly, c)[0], w)
     assert abs(float(ly.definition_sparsity_penalty(2)) - (0.5 + 0.4)) < 1e-6
 
 

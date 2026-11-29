@@ -18,6 +18,7 @@ import torch
 from test_cs_sparse_weights import _evidence
 
 from recon_bench import _build_model, _resolve_config
+from symbol_fixtures import weigh
 
 
 @functools.lru_cache(maxsize=None)
@@ -35,8 +36,8 @@ def _fixture():
     rB = _mint_row(cs, 1, 302)
     from symbol_fixtures import readable
     readable(cs, 3, 5, 6)
-    cs.add_concept_edge(rA, 3, weight=2.0)
-    cs.add_concept_edge(rB, 5, weight=0.5)
+    weigh(cs, cs.add_concept_edge(rA, 3), 2.0)
+    weigh(cs, cs.add_concept_edge(rB, 5), 0.5)
     return cs, rA, rB
 
 
@@ -57,7 +58,7 @@ def test_others_can_reference_frozen():
     rA, rB = _mint_row(cs, 1, 301), _mint_row(cs, 2, 302)
     from symbol_fixtures import readable
     readable(cs, 3)
-    cs.add_concept_edge(rA, 3, 1.)
+    weigh(cs, cs.add_concept_edge(rA, 3), 1.)
     cs.freeze_concept(301)
     assert cs.add_concept_edge(rB, rA) is not None
 
@@ -74,7 +75,8 @@ def test_frozen_weights_no_grad():
     what = torch.randn(16, 32)
     field = cs.cs_forward_content(_evidence(a_0))
     field.sum().backward()
-    g = ly.values.grad
+    from symbol_fixtures import joined_grad
+    g = joined_grad(ly)
     assert g is not None
     idx_A = [i for (r, _c), i in ly._index.items() if r == rA]
     idx_B = [i for (r, _c), i in ly._index.items() if r == rB]

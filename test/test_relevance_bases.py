@@ -21,6 +21,7 @@ from test_cs_sparse_weights import _evidence
 
 from recon_bench import _build_model, _resolve_config
 from nomination_fixtures import recurrent_interpretation
+from symbol_fixtures import weigh
 
 
 def _build(cfg):
@@ -121,8 +122,8 @@ def _minted_cs():
     rB = _mint_row(cs, 1, 302)
     from symbol_fixtures import readable
     readable(cs, 3, 5)
-    cs.add_concept_edge(rA, 3, weight=2.0)     # A: strong evidence
-    cs.add_concept_edge(rB, 5, weight=0.5)     # B: weak evidence
+    weigh(cs, cs.add_concept_edge(rA, 3), 2.0)     # A: strong evidence
+    weigh(cs, cs.add_concept_edge(rB, 5), 0.5)     # B: weak evidence
     return cs, rA, rB
 
 

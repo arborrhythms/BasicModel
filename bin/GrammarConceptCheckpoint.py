@@ -9,7 +9,7 @@ import warnings
 
 import torch
 
-from Layers import ConceptualAttentionLayer
+from Layers import ConceptStore
 
 
 def row_plan(space, allocator, layer, additions):
@@ -182,10 +182,16 @@ def prepare(model, state, structural, vocab, training=None):
             row = added_rows[offset]
             layer['tensor_rows']['concept', concept] = row
             layer['constituents'][concept] = []
-        if layer.get('columns') != ConceptualAttentionLayer.COLUMNS:
-            raise ValueError(ConceptualAttentionLayer.REFUSED)
-        # A column is a symbol, which the concept rows do not move.
-        layer['rows'] = [inverse[row] for row in layer['rows']]
+        if layer.get('columns') != ConceptStore.COLUMNS:
+            raise ValueError(ConceptStore.REFUSED)
+        if any(int(held['count']) for held in (layer.get('orders') or {}).values()):
+            # New seats move the order blocks, and each block is its Sigma's.
+            raise ValueError('added grammar concept seats move the order blocks of a store that holds '
+                             'entries: teach the model again')
+        delayed = int(layer['nInput']) == 2 * old_size + 1
+        layer['symbols'] = new_size
+        layer['nInput'] = (2 if delayed else 1) * new_size + 1
+        layer['orders'] = {}
         layer['nOutput'] = new_size
         parts = layer['parts']
         for matrix in parts.get('matrices', {}).values():

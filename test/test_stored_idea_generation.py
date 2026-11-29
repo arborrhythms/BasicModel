@@ -420,7 +420,7 @@ def _field_trial(words, returned, *, available=True, meaning_start=None):
     """A fixed proposal, the real occurrence writer, and a linear field decoder."""
     from contextlib import nullcontext
     from Models import BasicModel
-    from Layers import ConceptualAttentionLayer, ModelLoss
+    from Layers import ConceptStore, ModelLoss
     from Understanding import ConceptualField
     from SentenceUnderstanding import PrimedSymbols, SentenceUnderstanding
     from OutputOccurrences import generated
@@ -432,7 +432,7 @@ def _field_trial(words, returned, *, available=True, meaning_start=None):
     codebook = SimpleNamespace(W=words[0], lookup_rows=lambda rows, **kw: words[0][rows],
         getW=lambda: words[0], mereology=(None if meaning_start is None
         else SimpleNamespace(percept_event_width=meaning_start)))
-    definitions = ConceptualAttentionLayer.square(2)
+    definitions = ConceptStore.square(2)
     definitions._tensor_row_keys = {0: 0, 1: 1}
     owner = SimpleNamespace(subspace=carrier, similarity_codebook=codebook,
         definitions=SimpleNamespace(word_ids={0, 1}),

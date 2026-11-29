@@ -11,6 +11,7 @@ from Models import BasicModel
 from test_cs_sparse_weights import _cs, _mint_row
 
 from test_concept_memberships import binary_features
+from symbol_fixtures import weigh
 
 
 def test_sentence_boundary_writes_present_percepts_at_the_negative_pole():
@@ -46,8 +47,8 @@ def test_boundary_candidates_stay_in_the_preceding_symbolic_order():
     _mint_row(cs, 0, 100)
     one = _mint_row(cs, 1, 101)
     two = _mint_row(cs, 2, 102)
-    cs.add_concept_edge(one, 0, 1.)
-    cs.add_concept_edge(two, one, 1.)
+    weigh(cs, cs.add_concept_edge(one, 0), 1.)
+    weigh(cs, cs.add_concept_edge(two, one), 1.)
     field = torch.zeros(cs._order_caps()[0], 1, 1, 2)
     field[0, 0, 0, 0] = 1.
     object.__setattr__(cs, '_cs_last_a0', field)

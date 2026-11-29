@@ -16,6 +16,7 @@ import math
 
 import pytest
 import torch
+from symbol_fixtures import joined_grad, store_parameters, weigh
 
 PIXEL, OTHER = [3, 2, 0, 50], [5, 5, 0, 200]
 
@@ -244,9 +245,9 @@ def test_a_kind_reads_a_concept_one_step_back_and_the_step_is_the_percepts(monke
     from FieldProjection import close
     cs, store, rows = _two_orders(monkeypatch)
     x, gained, before = rows['x'], rows['gained'], rows['before']
-    cs.add_concept_edge(gained, x, weight=1.)
-    cs.link_delayed_concept(gained, x, weight=1., negated=True)
-    cs.link_delayed_concept(before, x, weight=1.)
+    weigh(cs, cs.add_concept_edge(gained, x), 1.)
+    weigh(cs, cs.link_delayed_concept(gained, x, negated=True), 1., negated=True)
+    weigh(cs, cs.link_delayed_concept(before, x), 1.)
     clock = _Clock()
     object.__setattr__(cs, '_model', clock)
     n0, read, closed = cs._order_caps()[0], [], []
@@ -279,8 +280,8 @@ def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch
     input."""
     cs, store, rows = _two_orders(monkeypatch)
     x, gained = rows['x'], rows['gained']
-    own = cs.add_concept_edge(gained, x, weight=0.)
-    delayed = cs.link_delayed_concept(gained, x, weight=0.)
+    own = cs.add_concept_edge(gained, x)
+    delayed = cs.link_delayed_concept(gained, x)
     n0 = cs._order_caps()[0]
 
     def field(now, earlier):
@@ -292,14 +293,14 @@ def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch
                 cs.step_percept_delay()
         return result[gained, 0, 0, 0]
     cases = dict(gained=(.9, 0., 1.), lost=(0., .9, 0.), kept=(.9, .9, 0.), neither=(0., 0., 0.))
-    optimizer = torch.optim.SGD([store.values], lr=.2)
+    optimizer = torch.optim.SGD(store_parameters(store), lr=.2)
     first = None
     for _ in range(150):
         optimizer.zero_grad()
         loss = sum((field(now, earlier) - target) ** 2 for now, earlier, target in cases.values())
         loss.backward()
         if first is None:
-            first = float(store.values.grad[delayed])
+            first = float(joined_grad(store)[delayed])
         optimizer.step()
     weights = store.values.detach()
     learned = dict(own=float(weights[own]), delayed=float(weights[delayed]), first_delayed_grad=first,
@@ -333,8 +334,8 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
         concepts[name], rows[name] = cid, cs._csw_concept_row(order, cid)
         if code is not None:
             feature(cs, rows[name], 'ps', code, size=1.0)
-    cs.link_delayed_concept(rows['lost'], rows['x'], weight=1.)
-    cs.add_concept_edge(rows['lost'], rows['x'], weight=1., negated=True)
+    weigh(cs, cs.link_delayed_concept(rows['lost'], rows['x']), 1.)
+    weigh(cs, cs.add_concept_edge(rows['lost'], rows['x'], negated=True), 1., negated=True)
     extent = torch.tensor([[[0, 1]]])
 
     def opening(code):
@@ -548,7 +549,7 @@ def test_a_concept_two_steps_away_is_in_the_trace_after_two_looks():
     readable(cs, x, y, z)
     for kind, parts in ((A, (x, y)), (B, (y, z))):
         for part in parts:
-            cs.add_concept_edge(kind, part, weight=1.)
+            weigh(cs, cs.add_concept_edge(kind, part), 1.)
     observed = torch.zeros(1, int(cs.nVectors), 2)
     observed[0, x, 0] = 1.
     configured = float(TheXMLConfig.training('symbolExpectationGain', 0.))
@@ -587,7 +588,7 @@ def test_the_cycle_with_nothing_delayed_and_attention_open_is_the_field_spread_o
     readable(cs, x, y, z)
     for kind, parts in ((A, (x, y)), (B, (y, z))):
         for part in parts:
-            cs.add_concept_edge(kind, part, weight=1.)
+            weigh(cs, cs.add_concept_edge(kind, part), 1.)
     observed = torch.zeros(2, int(cs.nVectors), 2)
     observed[0, x, 0], observed[1, z, 0], observed[1, y, 1] = 1., .7, .4
     cycle = prime(SimpleNamespace(word_expectation_gain=0.), cs, observed)
@@ -613,7 +614,7 @@ def test_what_attend_predicted_masks_the_way_down():
     A = _mint_row(cs, 1, 9101)
     readable(cs, x, y)
     for part in (x, y):
-        cs.add_concept_edge(A, part, weight=1.)
+        weigh(cs, cs.add_concept_edge(A, part), 1.)
     V = int(cs.nVectors)
     model = SimpleNamespace(word_expectation_gain=0.)
     observed = torch.zeros(1, V, 2)

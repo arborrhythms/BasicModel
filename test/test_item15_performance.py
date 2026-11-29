@@ -230,8 +230,8 @@ def test_stored_fold_matches_repeated_addresses_and_tied_gradients(whole):
 
 
 def test_concept_lookup_tracks_incremental_admission_and_checkpoint_replacement():
-    from Layers import ConceptualAttentionLayer
-    store = ConceptualAttentionLayer.square(8)
+    from Layers import ConceptStore
+    store = ConceptStore.square(8)
     ids = torch.tensor([[-1, 42, 9, 8], [12, 9, 8, 42]])
     assert torch.equal(store.concept_rows(ids), torch.full_like(ids, -1))
     store.assign_row(('concept', 42), base=2)

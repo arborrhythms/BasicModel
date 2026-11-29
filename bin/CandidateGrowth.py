@@ -132,7 +132,8 @@ class GrowthTrial:
         view._index = {**store._index, **{edge: store.nnz + i for i, edge in enumerate(added)}}
         view._dev_cache = None
         weight = store.values
-        additions = torch.ones(len(added), device=store._device(),
+        # A promoted entry is admitted at zero, as the store admits it.
+        additions = torch.zeros(len(added), device=store._device(),
                                dtype=weight.dtype if weight is not None else torch.get_default_dtype())
         object.__setattr__(view, 'values', additions if weight is None else torch.cat((weight, additions)))
         return view

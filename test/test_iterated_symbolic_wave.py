@@ -8,6 +8,7 @@ from test_basicmodel import _populate_test_config
 from test_cs_sparse_weights import _evidence
 from order_fixtures import force_order
 from nomination_fixtures import recurrent_interpretation
+from symbol_fixtures import weigh
 
 _D = 8
 
@@ -49,7 +50,7 @@ def test_depth_d_sigma_path_completes_in_one_pass():
     readable(cs, 0, 1, 2, 3)
     for row, sources in zip(rows, ((0, 1), (2, 3), rows[:2], (rows[2],))):
         for source in sources:
-            cs.add_concept_edge(row, source, 1.)
+            weigh(cs, cs.add_concept_edge(row, source), 1.)
     a0 = torch.zeros(cs._order_caps()[0], 1)
     a0[:4, 0] = torch.tensor([.25, .5, .75, 1.])
     what = torch.randn(64, _D)
@@ -60,10 +61,9 @@ def test_depth_d_sigma_path_completes_in_one_pass():
     torch.testing.assert_close(a[rows, 0, 0, 0], torch.tensor([first, second, third, math.tanh(third)]))
     # Removing both first-rung alternatives removes the only path upward.
     layer = _layer(cs)
-    with torch.no_grad():
-        for (row, _), index in layer._index.items():
-            if row in rows[:2]:
-                layer.values[index] = 0.
+    for (row, _), index in list(layer._index.items()):
+        if row in rows[:2]:
+            weigh(cs, index, 0.)
     absent = cs.cs_forward_content(_evidence(a0))
     assert absent[rows[-1]].count_nonzero() == 0
 

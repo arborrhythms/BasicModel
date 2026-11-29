@@ -3983,7 +3983,7 @@ class BaseModel(Mereology, nn.Module):
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "named_identities", "formal_arguments", "operator_concepts",
-            "declared_classes", "brought", "reserved_word_symbols",
+            "declared_classes", "brought", "owned", "reserved_word_symbols",
         )
         cs_fields = (
             "_autobound_percept_ids", "_recognized_words",
@@ -4013,7 +4013,6 @@ class BaseModel(Mereology, nn.Module):
                 a["symbol_table"] = alloc.symbol_table().state()
                 layers = {}
                 for order, layer in getattr(alloc, "_layers", {}).items():
-                    values = getattr(layer, "values", None)
                     layers[int(order)] = {
                         "nInput": int(layer.nInput),
                         "nOutput": int(layer.nOutput),
@@ -4023,20 +4022,12 @@ class BaseModel(Mereology, nn.Module):
                             getattr(layer, "_tensor_rows", {})),
                         "row_next": _checkpoint_host_copy(
                             getattr(layer, "_row_next", {})),
-                        "rows": [int(v) for v in getattr(layer, "_rows", ())],
-                        "cols": [int(v) for v in getattr(layer, "_cols", ())],
-                        # Each column is a symbol of the table, or the
-                        # bias; each entry one signed number.
+                        # Each column is a symbol of the table, the bias,
+                        # or a concept one step back; each order's entries
+                        # are its Sigma's.
                         "columns": layer.COLUMNS,
                         "symbols": getattr(layer, "_room", None),
-                        "init_vals": [
-                            float(v) for v in getattr(layer, "_init_vals", ())
-                        ],
-                        "values": (
-                            None if values is None
-                            else _checkpoint_host_copy(values)),
-                        "values_requires_grad": bool(
-                            values is not None and values.requires_grad),
+                        "orders": layer.orders_state(),
                         "parts": layer.parts_extras(),
                     }
                 a["layers"] = layers
@@ -4153,7 +4144,7 @@ class BaseModel(Mereology, nn.Module):
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "named_identities", "formal_arguments", "operator_concepts",
-            "declared_classes", "brought", "reserved_word_symbols",
+            "declared_classes", "brought", "owned", "reserved_word_symbols",
         )
         for name in fields:
             if name not in saved:
@@ -4205,87 +4196,21 @@ class BaseModel(Mereology, nn.Module):
         for raw_order, blob in layer_blobs.items():
             order = int(raw_order)
             layer = alloc.layer(order)
-            saved_n_input = int(blob.get("nInput", layer.nInput))
-            saved_n_output = int(blob.get("nOutput", layer.nOutput))
-            if (layer.nOutput < saved_n_output <= int(getattr(cs, 'nVectors', layer.nOutput))
-                    and getattr(cs, '_sparse_active', lambda: False)()):
-                layer.grow_inventory(saved_n_output)
-            live_n_input = int(layer.nInput)
-            live_n_output = int(layer.nOutput)
             if blob.get('columns') != layer.COLUMNS:
                 raise ValueError(layer.REFUSED)
-            shape_mismatch = saved_n_output != live_n_output
-            square_expansion = bool(
-                shape_mismatch and self._aligned_inventory_capacity() is not None
-                and layer._thing_columns
-                and saved_n_output < live_n_output)
-            if shape_mismatch and not square_expansion:
+            if (int(blob.get("nInput", layer.nInput)) != int(layer.nInput)
+                    or int(blob.get("nOutput", layer.nOutput)) != int(layer.nOutput)
+                    or blob.get('symbols') != layer._room):
                 raise ValueError('ConceptAllocator store shape mismatch')
-            rows = [int(v) for v in blob.get('rows', ())]
-            cols = [int(v) for v in blob.get('cols', ())]
-            if square_expansion:
-                bases = [int(base) for base in (blob.get('row_next') or {}) if int(base) != 0]
-                if bases:
-                    raise ValueError('ConceptAllocator capacity expansion is unsafe for a partitioned row map')
-            values = blob.get('values')
-            if values is not None and int(values.numel()) != len(rows):
-                raise ValueError('ConceptAllocator sparse values/indices length mismatch')
-            if layer._thing_columns and blob.get('symbols') != layer._room:
-                # Another room: each column keeps its symbol; the bias is last.
-                saved_bias = int(blob['symbols'])
-                cols = [layer.bias_column() if col == saved_bias else col for col in cols]
-            if len(rows) != len(cols) or len(set(zip(rows, cols))) != len(rows):
-                raise ValueError(
-                    "ConceptAllocator sparse COO checkpoint is malformed")
-            if any(r < 0 or r >= int(layer.nOutput) for r in rows) or any(
-                    c < 0 or c >= int(layer.nInput) for c in cols):
-                raise ValueError(
-                    "ConceptAllocator sparse COO checkpoint is out of bounds")
-            if values is not None and int(values.numel()) != len(rows):
-                raise ValueError(
-                    "ConceptAllocator sparse values/indices length mismatch")
-            init_vals = [float(v) for v in blob.get("init_vals", ())]
-            if len(init_vals) != len(rows):
-                if values is None:
-                    raise ValueError(
-                        "ConceptAllocator sparse initial-values length mismatch")
-                init_vals = [float(v) for v in values.reshape(-1).tolist()]
-
             layer._constituents = _checkpoint_host_copy(
                 blob.get("constituents") or {})
             layer._record_revision = getattr(layer, '_record_revision', 0) + 1
             layer._tensor_rows = _checkpoint_host_copy(
                 blob.get("tensor_rows") or {})
-            # A checkpoint from before concepts and symbols were split keyed a
-            # concept's row as shared with its symbol; the row is the concept's.
-            layer._tensor_rows = {(('concept', key[1]) if isinstance(key, tuple) and key[:1] == ('shared',)
-                                   else key): row for key, row in layer._tensor_rows.items()}
             layer._tensor_row_keys = {row: key for key, row in layer._tensor_rows.items()}
             layer._row_next = _checkpoint_host_copy(blob.get("row_next") or {})
-            layer._rows = rows
-            layer._cols = cols
-            layer._init_vals = init_vals
-            layer._index = {
-                (r, c): i for i, (r, c) in enumerate(zip(rows, cols))
-            }
-            layer._dev_cache = None
-            layer._edge_ids = list(range(len(rows)))
-            layer._next_edge_id = len(rows)
-            layer._parameter_edge_ids = tuple(layer._edge_ids)
-            if values is None:
-                layer.values = None
-            else:
-                target = getattr(layer, "_target_device", None)
-                if target is None:
-                    target = next(
-                        (p.device for p in cs.parameters()), torch.device("cpu"))
-                layer.values = nn.Parameter(
-                    values.detach().to(target).clone(),
-                    requires_grad=bool(blob.get("values_requires_grad", True)),
-                )
-
-            layer.load_parts_extras(blob.get("parts"),
-                                    old_size=saved_n_output if square_expansion else None)
+            layer.load_orders_state(blob.get("orders"))
+            layer.load_parts_extras(blob.get("parts"))
         # Every concept row has its symbol: the principals are the rows, and
         # the record holds the entries of coverage.
         table = alloc.symbol_table()
@@ -10563,6 +10488,14 @@ class BasicModel(BaseModel):
                 seen.add(id(sigma))
                 errors.add(f"sigma_l1.{k}", sigma.distance(), weight=sigma.l1,
                            space="ConceptualSpace", category="reg", objective="output")
+            # Each order above zero's Sigma, as order zero's.
+            alloc = getattr(cs, '_concept_allocator', None)
+            store = None if alloc is None else alloc._layers.get(0)
+            for order, sigma in zip(getattr(store, '_order_of_sigma', ()), getattr(store, 'orders', ())):
+                if sigma.l1 > 0 and sigma.nnz and id(sigma) not in seen:
+                    seen.add(id(sigma))
+                    errors.add(f"sigma_l1.{k}.{order}", sigma.distance(), weight=sigma.l1,
+                               space="ConceptualSpace", category="reg", objective="output")
 
     def _primary_loss(self, loss_out, loss_in=None, sbow=None):
         """Compose the established task and reconstruction objective."""

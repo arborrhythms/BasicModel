@@ -18,6 +18,7 @@ import uuid
 import hashlib
 import json
 import copy
+import functools
 import torch.nn as nn
 import torch.nn.functional as F
 from itertools import chain
@@ -5380,6 +5381,9 @@ class SparseLDULayer(Layer):
             self.register_buffer(name, torch.full((size,), -1, dtype=torch.long), persistent=False)
         self._entry_of, self._n = {}, 0
         self._entry_pairs = []
+        # Raised at every placement and removal: a reader of the entries
+        # keeps what it built from them until this moves.
+        self._topology = 0
         self._reset_slots()
         self._rows = _EntryIndex(self.nOutput, self.entry_row.device)
         self._columns = _EntryIndex(self.nInput, self.entry_row.device)
@@ -5447,6 +5451,7 @@ class SparseLDULayer(Layer):
         return len(self._tri[self.LOWER]['edges'])
 
     def _index_entries(self):
+        self._topology += 1
         n = self._n = int(self.count)
         self._rows = _EntryIndex(self.nOutput, self.entry_row.device)
         self._rows.rebuild(self.entry_row, n)
@@ -5603,6 +5608,7 @@ class SparseLDULayer(Layer):
         where U would close a cycle. An entry at nothing (``zero``) makes no
         diagonal."""
         self._returned = None
+        self._topology += 1
         k, m = self._in_slot.get(input), self._out_slot.get(row)
         if k is None and m is None:
             if zero:
@@ -5864,6 +5870,7 @@ class SparseLDULayer(Layer):
         """The body of :meth:`remove`: the last entry takes ``entry``'s
         index; the indexes are not made again."""
         self._returned = None
+        self._topology += 1
         kind = self._kind_of(entry)
         if kind != self.DIAGONAL:
             del self._tri[kind]['edges'][entry]
@@ -6557,7 +6564,7 @@ class SparseLayer(Layer):
     fast path. Empty layer -> zeros (both directions). Optional role-tagged
     column blocks partition the input columns (role_slice); forbid_self_edges
     rejects the r == c diagonal. Carries NO concept vocabulary -- the concept
-    relation store lives on :class:`ConceptualAttentionLayer`.
+    relation store lives on :class:`ConceptStore`.
     """
 
     def __init__(self, nInput, nOutput, nonlinear=True, kernel="scatter",
@@ -6842,7 +6849,7 @@ class SparseLayer(Layer):
         """Gather a differentiable sparse view of the rows in
         ``inventory_rows``, each at its seat, with the columns as they are.
         (The concept store's view over its things is
-        :meth:`ConceptualAttentionLayer.bind`.)
+        :meth:`ConceptStore.bind`.)
         """
         device = self._device()
         addresses = torch.as_tensor(inventory_rows, dtype=torch.long, device=device)
@@ -6871,50 +6878,92 @@ class SparseLayer(Layer):
         return view
 
 
-class ConceptualAttentionLayer(SparseLayer):
-    """The concepts above order zero: a sparse Sigma over the options of the
-    symbols (the Not's), with the records and the row map of the concepts.
+def _zero_frozen_rows(sigma, grad):
+    """No gradient on the entries of a Sigma's frozen rows."""
+    if not sigma.frozen_rows:
+        return grad
+    frozen = torch.tensor(sorted(sigma.frozen_rows), dtype=torch.long, device=sigma.entry_row.device)
+    held = torch.isin(sigma.entry_row, frozen).to(grad.device)
+    return torch.where(held, torch.zeros_like(grad), grad)
 
-    Each entry is one learned signed number, as in :class:`SparseSigmaLDU`:
-    its size is the Sigma's weight and its side of zero the option it reads,
-    the symbol's value at or above zero and its not-value below (a Not
-    entry). The read is :func:`sigma_fold`. What this class adds
-    is the bookkeeping a sparse Sigma of fixed capacity has not: entries
-    written and removed while the model learns, with their optimizer state,
-    the records of the concepts and their rows.
+
+class ConceptStore(Layer):
+    """The concepts above order zero: one :class:`SparseSigmaLDU` for each
+    order, its outputs the concept rows of that order's block and its inputs
+    the columns of the store (the symbols, whose rows are of every order,
+    the bias, and with the unit delay each concept one step back), with the
+    records and the row map of the concepts.
+
+    An order reads, at the present step, the symbols of the orders below
+    its own (the owner refuses any other). Each entry is one learned signed
+    number, W of its order's Sigma: its size is the weight and its side of
+    zero the option it reads. Every link is admitted at zero
+    (:meth:`admit`); a row read at an order has a concept of its own there,
+    its slot's diagonal, begun at one (:meth:`own`). Nothing else writes a
+    weight.
+
+    The readers see the orders joined as one sparse matrix over the store's
+    rows and columns: ``_rows``, ``_cols``, ``_index`` and ``values`` (W at
+    each entry, :meth:`SparseLDULayer.w`), order by order, each order's
+    entries in its own order. A view may stand its own in its ``__dict__``.
     """
 
     #: The mark of a checkpoint whose store this class reads.
-    COLUMNS = 'signed symbols'
-    REFUSED = ('the concept store of this checkpoint joins its inputs by the least and the greatest, '
-               'with a column for each lane of each input; the store is a sparse Sigma now, one '
-               'signed entry for each symbol it reads, whose sign is the option the Not offers. '
-               'An entry of the old store has no single reading in the new one: teach the model again')
+    COLUMNS = 'order sigmas'
+    REFUSED = ('the concept store of this checkpoint is one sparse matrix of given values; the store '
+               'is one sparse LDU Sigma for each order now, whose entries are admitted at zero and '
+               'learned: teach the model again')
 
-    def __init__(self, nInput, nOutput, nonlinear=True, kernel="scatter",
-                 device=None, roles=None, forbid_self_edges=False):
-        super().__init__(nInput, nOutput, nonlinear=nonlinear, kernel=kernel,
-                         device=device, roles=roles,
-                         forbid_self_edges=forbid_self_edges)
-        # Discrete relation store (doc/plans/2026-07-02-two-phase-loops-
-        # sparse-relation.md P1): ordered role-tagged constituent records per
-        # row key (GLOBAL concept id), plus the capacity-bounded tensor-row
-        # map. Host-side (no tensor shape dependence).
+    #: Entries of each order's Sigma allocated beforehand, for each input
+    #: and each concept: a row's own concept, and the links that join it.
+    ENTRIES = 2
+
+    def __init__(self, nInput, nOutput, *, blocks=None, device=None):
+        super().__init__(int(nInput), int(nOutput))
+        self._target_device = device
+        # Discrete relation store: ordered role-tagged constituent records
+        # per row key (GLOBAL concept id), plus the capacity-bounded
+        # tensor-row map. Host-side (no tensor shape dependence).
         self._constituents = {}    # key -> [(role, ref), ...] insertion order
         self._tensor_rows = {}     # key -> GLOBAL tensor row
         self._tensor_row_keys = {} # derived reverse map; updated at allocation/load
         self._row_next = {}        # region base -> next unallocated local row
-
-        self._sidecar_owned = True
         # A square store's columns are things: see :meth:`square`.
         self._thing_columns = False
         self._room = None
+        self._optimizer = None
         # A definition's entries on rows of the first Pi, basic percepts'
         # rows: ``{(concept row, basic percept row): signed number}``, each
         # reading that row's options from the Not of order zero, its value
         # at or above zero and its not-value below (``FieldProjection.close``).
         # Written explicitly; nothing makes one by itself.
         self.percept_entries = {}
+        # The rows of each order: order zero's are read in the order-zero
+        # Sigma, so it has none here.
+        blocks = (0, self.nOutput) if blocks is None else tuple(int(b) for b in blocks)
+        if sum(blocks) != self.nOutput:
+            raise ValueError('the order blocks do not cover the concept rows')
+        held = int(TheXMLConfig.get('architecture.sigmaConceptEntries'))
+        sigmas, starts, at = [], [], 0
+        self._order_of_sigma = []
+        for order, width in enumerate(blocks):
+            if order and width:
+                sigma = SparseSigmaLDU(
+                    self.nInput, width, max(self.ENTRIES * (self.nInput + width), held * width),
+                    period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')),
+                    share=float(TheXMLConfig.get('architecture.sigmaDropShare')), held=held,
+                    l1=float(TheXMLConfig.get('architecture.sigmaL1')))
+                # Saved and restored with the records (:meth:`orders_state`).
+                sigma._sidecar_owned = True
+                # A frozen concept learns nothing.
+                sigma.value.register_hook(functools.partial(_zero_frozen_rows, sigma))
+                sigmas.append(sigma.to(device) if device is not None else sigma)
+                starts.append(at)
+                self._order_of_sigma.append(order)
+            at += width
+        self.orders = nn.ModuleList(sigmas)
+        self._starts = tuple(starts)
+        self._ends = tuple(s + int(sigma.nOutput) for s, sigma in zip(starts, sigmas))
         for name, value in (
                 ('assigned', torch.zeros(nOutput, dtype=torch.bool)),
                 ('witnessed', torch.zeros(nOutput, dtype=torch.bool)),
@@ -6922,50 +6971,207 @@ class ConceptualAttentionLayer(SparseLayer):
                 ('refinement_stale', torch.zeros(nOutput, dtype=torch.long)),
                 ('refinement_step', torch.full((nOutput,), -1, dtype=torch.long)),
                 ('observation', torch.zeros((), dtype=torch.long))):
-            # The structural sidecar owns these row-aligned values. Keeping
-            # them out of state_dict also preserves strict loads for a store
-            # whose sparse module had not been registered before saving.
+            # The structural sidecar owns these row-aligned values.
             self.register_buffer(name, value, persistent=False)
 
-    def part_matrices(self):
-        return (self,)
+    # -- the orders joined: one sparse matrix over the store's rows --------
+
+    def _joined(self):
+        """``(stamp, rows, cols, index, device cache)`` of the orders' entries."""
+        stamp = tuple(sigma._topology for sigma in self.orders)
+        held = self.__dict__.get('_joined_entries')
+        if held is None or held[0] != stamp:
+            rows, cols = [], []
+            for start, sigma in zip(self._starts, self.orders):
+                pairs = sigma._entry_pairs[:sigma.nnz]
+                rows.extend(start + row for row, _ in pairs)
+                cols.extend(col for _, col in pairs)
+            index = {pair: i for i, pair in enumerate(zip(rows, cols))}
+            held = self.__dict__['_joined_entries'] = (stamp, rows, cols, index, {})
+        return held
+
+    _JOINED = {'_rows': 1, '_cols': 2, '_index': 3}
+
+    def __getattr__(self, name):
+        at = ConceptStore._JOINED.get(name)
+        if at is not None:
+            return self._joined()[at]
+        if name == 'values':
+            return self._weights()
+        return super().__getattr__(name)
+
+    def _weights(self):
+        """W at every entry, order by order (``None`` where there is none)."""
+        parts = [sigma.w(occupied_only=True) for sigma in self.orders if sigma.nnz]
+        return torch.cat(parts) if parts else None
+
+    @property
+    def nnz(self):
+        view = self.__dict__.get('_rows')
+        return len(view) if view is not None else sum(sigma.nnz for sigma in self.orders)
+
+    def _device(self):
+        for sigma in self.orders:
+            return sigma.value.device
+        return self._target_device or torch.device('cpu')
+
+    def _apply(self, fn, *args, **kwargs):
+        result = super()._apply(fn, *args, **kwargs)
+        probe = fn(torch.empty(0, device=self._device()))
+        if torch.is_tensor(probe):
+            self._target_device = probe.device
+        self.__dict__.pop('_joined_entries', None)
+        return result
+
+    def _indices(self, device):
+        """The entries' rows and columns as long tensors on ``device``, kept
+        until the entries change."""
+        view = self.__dict__.get('_rows')
+        if view is not None:
+            cache = self.__dict__.get('_dev_cache')
+            if cache is not None and cache[0] == device:
+                return cache[1], cache[2]
+            rows_t = torch.tensor(view, dtype=torch.long, device=device)
+            cols_t = torch.tensor(self._cols, dtype=torch.long, device=device)
+            self.__dict__['_dev_cache'] = (device, rows_t, cols_t)
+            return rows_t, cols_t
+        joined = self._joined()
+        found = joined[4].get(torch.device(device))
+        if found is None:
+            found = joined[4][torch.device(device)] = (
+                torch.tensor(joined[1], dtype=torch.long, device=device),
+                torch.tensor(joined[2], dtype=torch.long, device=device))
+        return found
+
+    def sigma_of(self, row):
+        """``(order, Sigma, local row)`` of store row ``row``; ``None`` for a
+        row of order zero, which the order-zero Sigma reads."""
+        row = int(row)
+        for order, start, end, sigma in zip(self._order_of_sigma, self._starts, self._ends, self.orders):
+            if start <= row < end:
+                return order, sigma, row - start
+        return None
+
+    def order_sigma(self, order):
+        """The Sigma of ``order``, or ``None``."""
+        for at, sigma in zip(self._order_of_sigma, self.orders):
+            if at == int(order):
+                return sigma
+        return None
+
+    def order_start(self, order):
+        """The first store row of ``order``'s Sigma."""
+        return self._starts[self._order_of_sigma.index(int(order))]
+
+    def _checked(self, row, col):
+        row, col = int(row), int(col)
+        if not (0 <= row < self.nOutput and 0 <= col < self.nInput):
+            raise IndexError(f'the concept store has no entry ({row}, {col}) in [{self.nOutput}, {self.nInput}]')
+        if self._thing_columns:
+            thing = self.thing_of_column(col)
+            if thing is not None and thing[0] == 'sym' and self.symbol_table.brought[int(thing[1])] < 0:
+                raise ValueError(f'column {col} reads symbol {thing[1]}, whose row is not made')
+            if row in self.column_rows(col):
+                raise ValueError(f'self-edge ({row}, {col}) forbidden')
+        found = self.sigma_of(row)
+        if found is None:
+            raise ValueError('a concept of order zero reads basic percepts in the order-zero Sigma')
+        return found
+
+    @torch.no_grad()
+    def admit(self, row, col, *, negated=False):
+        """The entry of ``row`` on column ``col`` admitted at zero in its
+        order's Sigma (:meth:`SparseSigmaLDU.admit`); one already there is
+        kept as it is. Returns its place among the store's entries."""
+        _, sigma, local = self._checked(row, col)
+        sigma.admit(local, int(col), negated=bool(negated))
+        return self._index[(int(row), int(col))]
+
+    @torch.no_grad()
+    def own(self, row, col):
+        """``row``'s entry on column ``col`` as its slot's diagonal, begun at
+        one: the concept of its own of the row ``col`` reads. Returns its
+        place among the store's entries."""
+        _, sigma, local = self._checked(row, col)
+        if sigma.find(local, int(col)) is None:
+            sigma.add(local, int(col), 1.)
+        return self._index[(int(row), int(col))]
+
+    def owner_of_column(self, order, col):
+        """The store row of the concept whose diagonal is on column ``col``
+        in ``order``'s Sigma, or ``None``."""
+        sigma = self.order_sigma(order)
+        slot = None if sigma is None else sigma._in_slot.get(int(col))
+        if slot is None or sigma._diagonal[slot] < 0:
+            return None
+        return self.order_start(order) + sigma._slot_out[slot]
+
+    @torch.no_grad()
+    def remove_edges(self, pairs):
+        """Drop the ``(row, col)`` entries held; returns how many."""
+        by = {}
+        for row, col in pairs:
+            found = self.sigma_of(row)
+            if found is None:
+                continue
+            _, sigma, local = found
+            entry = sigma.find(local, int(col))
+            if entry is not None:
+                by.setdefault(id(sigma), (sigma, []))[1].append(entry)
+        for sigma, entries in by.values():
+            sigma.remove_entries(entries)
+        return sum(len(entries) for _, entries in by.values())
+
+    def freeze_rows(self, rows):
+        """Each order's Sigma learns nothing, and is admitted nothing, on the
+        store rows ``rows``."""
+        rows = {int(r) for r in rows}
+        for start, end, sigma in zip(self._starts, self._ends, self.orders):
+            sigma.frozen_rows = frozenset(r - start for r in rows if start <= r < end)
+
+    def distance(self):
+        """The sum of the sizes of W at every entry of every order."""
+        return sum(sigma.distance() for sigma in self.orders)
+
+    def orders_state(self):
+        """Each order's Sigma, as the checkpoint keeps it."""
+        return {int(order): {name: getattr(sigma, name).detach().cpu().clone()
+                             for name in ('value', 'entry_row', 'entry_input', 'entry_apart', 'count')}
+                for order, sigma in zip(self._order_of_sigma, self.orders)}
+
+    @torch.no_grad()
+    def load_orders_state(self, saved):
+        for order, sigma in zip(self._order_of_sigma, self.orders):
+            held = (saved or {}).get(int(order))
+            if held is None:
+                sigma.clear()
+                continue
+            for name, value in held.items():
+                target = getattr(sigma, name)
+                if target.shape != value.shape:
+                    raise ValueError(f'the Sigma of order {order} was saved at another construction')
+                target.copy_(value.to(target))
+            sigma._index()
 
     def definition_matrices(self):
         return (self,)
 
-    def grow_inventory(self, size):
-        """Grow definition storage independently of the bounded attended field.
-        A column is a thing, which the rows do not move."""
-        size, old = int(size), self.nOutput
-        if size <= old:
-            return
-        for matrix in self.part_matrices():
-            matrix.nOutput = size
-            matrix._dev_cache = None
-        if self.__dict__.get('_delayed_columns'):
-            # A row's input one step back is a column of its own.
-            self.nInput = self._room + 1 + size
-        for name, value in list(self.named_buffers(recurse=False)):
-            if value.ndim == 1:
-                fill = {'refinement_best': float('inf'),
-                        'refinement_step': -1}.get(name, 0)
-                setattr(self, name, torch.cat((value, value.new_full((size - old,), fill))))
-
     @classmethod
-    def square(cls, n_concepts, device=None, *, symbols=None, delayed=False):
+    def square(cls, n_concepts, device=None, *, symbols=None, delayed=False, blocks=None):
         """``n_concepts`` concept rows read things: the rows of the symbols'
         Pi (room for ``symbols``, by default one for each concept row) and
         the bias (EVERYTHING, whose value is one), one column each; neither
-        is a concept's row. A concept may not read a symbol that
-        holds it. With ``delayed`` (the unit delay, item 1.4), each concept
-        row has a further column after the bias: that concept one step
-        back (:meth:`delayed_column`).
+        is a concept's row. A concept may not read a symbol that holds it.
+        With ``delayed`` (the unit delay, item 1.4), each concept row has a
+        further column after the bias: that concept one step back
+        (:meth:`delayed_column`). ``blocks`` gives the rows of each order
+        (by default every row is of order one).
         """
         n = int(n_concepts)
         symbols = n if symbols is None else int(symbols)
         if symbols < 1:
             raise ValueError('the concept store needs room for its symbols')
-        layer = cls(symbols + 1 + (n if delayed else 0), n, device=device, forbid_self_edges=True)
+        layer = cls(symbols + 1 + (n if delayed else 0), n, blocks=blocks, device=device)
         layer._thing_columns = True
         layer._room = symbols
         layer._delayed_columns = bool(delayed)
@@ -7069,13 +7275,6 @@ class ConceptualAttentionLayer(SparseLayer):
         (a Not entry)."""
         return bool(self.values is not None and float(self.values[int(position)]) < 0)
 
-    @torch.no_grad()
-    def raise_entry(self, position, weight):
-        """Raise the weight of the entry at ``position`` to at least
-        ``weight``, keeping the option it reads."""
-        value = self.values[int(position)]
-        raised = value.abs().clamp_min(weight)
-        value.copy_(torch.where(value < 0, -raised, raised))
 
     def thing_rows(self, thing):
         """The store rows of the concepts a symbol's Pi reads, its
@@ -7153,27 +7352,6 @@ class ConceptualAttentionLayer(SparseLayer):
             cached = self.__dict__['_spread_indices'] = topology[0], result
         return cached[1]
 
-    def _edge_sources(self, column):
-        if not self._thing_columns:
-            return (int(column),)
-        return self.column_rows(column)
-
-    def add_edge(self, row, col, weight=0.0, role=None):
-        """An entry of ``row`` on column ``col`` (the symbol of a row that is
-        made, the bias, or a symbol one step back) at the signed number ``weight``: its size the weight,
-        below zero a Not entry. An entry already written keeps its number,
-        but for one at zero, which takes ``weight``."""
-        if self._thing_columns and role is None and 0 <= int(col) < self.nInput:
-            thing = self.thing_of_column(col)
-            if thing is not None and thing[0] == 'sym' and self.symbol_table.brought[int(thing[1])] < 0:
-                raise ValueError(f'column {int(col)} reads symbol {thing[1]}, whose row is not made')
-        position = self._index.get((int(row), int(col)))
-        if position is not None:
-            if float(weight) and self.values is not None and float(self.values[position]) == 0.:
-                with torch.no_grad():
-                    self.values[position] = float(weight)
-            return position
-        return super().add_edge(row, col, weight=weight, role=role)
 
     def bind(self, inventory_rows):
         """A differentiable view of the entries whose rows are seated in
@@ -7191,7 +7369,7 @@ class ConceptualAttentionLayer(SparseLayer):
         if projected is not self:
             return projected.bind(inventory_rows)
         if not self._thing_columns:
-            return super().bind(inventory_rows)
+            return SparseLayer.bind(self, inventory_rows)
         device = self._device()
         if torch.is_tensor(inventory_rows) and not self._rows:
             # An empty definition matrix only needs the shape of the field.
@@ -7439,33 +7617,6 @@ class ConceptualAttentionLayer(SparseLayer):
         at = torch.searchsorted(names[:-1], ids.contiguous())
         return torch.where((ids >= 0) & (names[at] == ids), seats[at], -1)
 
-    def hebbian_strengthen_row(self, row, eta=0.1, cap=4.0):
-        """Raise the weight of every entry on ``row`` by ``eta`` (to at most
-        ``cap``), keeping each entry's option; ``no_grad`` -- evidence
-        weights update by their own law."""
-        if self.values is None:
-            return
-        with torch.no_grad():
-            for (r, _c), i in self._index.items():
-                if r == int(row):
-                    value = float(self.values[i])
-                    size = min(float(cap), abs(value) + float(eta))
-                    self.values[i] = -size if value < 0 else size
-
-    def decay_row(self, row, factor=0.9):
-        """Scale every edge on ``row`` by ``factor`` (the forgetting
-        counterpart of :meth:`hebbian_strengthen_row`); ``no_grad``.
-        Returns the max ``|value|`` remaining on the row (0.0 when the
-        row carries no edges) so callers can retire fully-decayed rows."""
-        if self.values is None:
-            return 0.0
-        peak = 0.0
-        with torch.no_grad():
-            for (r, _c), i in self._index.items():
-                if r == int(row):
-                    self.values[i] = float(self.values[i]) * float(factor)
-                    peak = max(peak, abs(float(self.values[i])))
-        return peak
 
     def definition_sparsity_penalty(self, free_size=2):
         """Rank-ordered soft-L0 on each concept's DEFINITION SIZE (snap
@@ -7685,7 +7836,7 @@ class ConceptAllocator:
     order derivation (bookkeeping only), raise/retire bookkeeping, the
     resolved-identity map, and the global idempotency caches. ALL concept
     records and tensor rows live on ONE shared store
-    (``self.layer()``, a :class:`ConceptualAttentionLayer`); rows are
+    (``self.layer()``, a :class:`ConceptStore`); rows are
     permanent -- nothing migrates by order."""
 
     def __init__(self, layer_sizer=None, order_cap=None, *, member_capacity=8192, member_width=0, relation_capacity=8192):
@@ -7710,6 +7861,8 @@ class ConceptAllocator:
         self.declared_classes = {}       # "words", "objects" -> declared class concept
         self.brought = {}                # basic percept -> the order-zero concept its nomination brought
         self.order_from_row = None       # construction-owned physical block read
+        self.order_blocks = None         # () -> the rows of each order, the store's Sigmas
+        self.owned = {}                  # (order, column) -> the concept of its own of that row there
         self.testimony_seen = {}         # object id -> first two distinct occurrences
         self.testimony_current = {}      # deduplication within this observation boundary
         from Memory import LTM1
@@ -7754,25 +7907,25 @@ class ConceptAllocator:
         return self.singleton_members[right]
 
     def layer(self, order=0):
-        """THE shared store (v3: ``order`` ignored, every order gets the same
-        object) -- always a :class:`ConceptualAttentionLayer` so the concept
-        relation store is present. A square sizer (roles=None, one
-        input column more than rows) builds the square store over things; no sizer keeps the
-        host-sized 1x1 record-container stub (never runs the wave)."""
+        """THE shared store (every order gets the same object, a
+        :class:`ConceptStore` holding one Sigma for each order). A square
+        sizer (one input column more than rows, or with the unit delay one
+        more than twice the rows) builds the square store over things, its
+        order blocks from ``order_blocks``; no sizer keeps the host-sized
+        1x1 record-container stub."""
         got = self._layers.get(0)
         if got is None:
             n_in, n_out, dev, roles = (self._layer_sizer(0)
                                        if self._layer_sizer
                                        else (1, 1, None, None))
+            blocks = None if self.order_blocks is None else tuple(self.order_blocks())
             if roles is None and int(n_in) == int(n_out) + 1:
-                got = ConceptualAttentionLayer.square(int(n_out), device=dev)
+                got = ConceptStore.square(int(n_out), device=dev, blocks=blocks)
             elif roles is None and int(n_in) == 2 * int(n_out) + 1:
                 # The unit delay (item 1.4): each row one step back as well.
-                got = ConceptualAttentionLayer.square(int(n_out), device=dev, delayed=True)
+                got = ConceptStore.square(int(n_out), device=dev, delayed=True, blocks=blocks)
             else:
-                got = ConceptualAttentionLayer(
-                    max(1, int(n_in)), max(1, int(n_out)),
-                    device=dev, roles=roles)
+                got = ConceptStore(max(1, int(n_in)), max(1, int(n_out)), device=dev)
             self._layers[0] = got
         return got
 

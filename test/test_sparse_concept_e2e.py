@@ -1,6 +1,6 @@
 """End-to-end: the shared untyped square concept store (v3).
 
-Population (at mint) writes untyped edges onto ONE shared ConceptualAttentionLayer;
+Population (at mint) writes untyped edges onto ONE shared ConceptStore;
 the forward (gated on symbolicOrder>0 + parallel) runs the iterated wave
 encoder + dictionary decoder. Byte-identical when off.
 """
@@ -29,6 +29,7 @@ from Layers import WORD
 from test_basicmodel import _populate_test_config
 from nomination_fixtures import recurrent_interpretation
 from order_fixtures import set_order_zero_weight
+from symbol_fixtures import weigh
 
 _DATA = os.path.join(os.path.dirname(_BIN), "data")
 _DEFAULTS = os.path.join(_DATA, "model.xml")
@@ -102,7 +103,7 @@ def test_symbolic_order_reads_a_same_order_edge_one_step_back():
     target = cs._csw_concept_row(1, 100)
     source = cs._csw_concept_row(1, 101)
     store = cs._concept_allocator.layer(0)
-    cs.add_concept_edge(target, source, 1.)
+    weigh(cs, cs.add_concept_edge(target, source), 1.)
     assert (target, store.delayed_column(source)) in store._index
     assert cs.concept_weights(target) == []
 
@@ -261,17 +262,18 @@ def test_csw_weights_update_under_optimizer_step():
     r2 = cs._csw_concept_row(1, 102)
     from symbol_fixtures import readable
     readable(cs, 0, 2)
-    cs.add_concept_edge(r1, 0, weight=0.5)
-    cs.add_concept_edge(r2, 2, weight=1.0)
+    weigh(cs, cs.add_concept_edge(r1, 0), 0.5)
+    weigh(cs, cs.add_concept_edge(r2, 2), 1.0)
     a_0 = torch.rand(8, 2)
-    vals = cs._sparse_families(1).values
-    before = vals.detach().clone()
-    opt = torch.optim.SGD([vals], lr=1.0)
+    from symbol_fixtures import store_parameters
+    store = cs._sparse_families(1)
+    before = store.values.detach().clone()
+    opt = torch.optim.SGD(store_parameters(store), lr=1.0)
     field = cs.cs_forward_content(_evidence(a_0))
     opt.zero_grad()
     field.sum().backward()
     opt.step()
-    assert not torch.allclose(vals.detach(), before)              # trained
+    assert not torch.allclose(store.values.detach(), before)      # trained
 
 
 @pytest.mark.slow

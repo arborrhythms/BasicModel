@@ -4,6 +4,7 @@ import warnings
 import pytest
 import math
 import torch
+from symbol_fixtures import weigh
 
 
 def test_unplaced_concepts_start_at_their_own_seed_and_keep_their_position():
@@ -146,7 +147,7 @@ def test_intuit_deposits_only_when_selected_and_derives_higher_orders(monkeypatc
     a, b = [owner._concept_row_of(ref[1]) for ref in refs[:2]]
     parent = owner.new_concept(order=1)
     row = owner._concept_row_of(parent)
-    for member in (a, b): owner.add_concept_edge(row, member, 1.)
+    for member in (a, b): weigh(owner, owner.add_concept_edge(row, member), 1.)
     ids = torch.tensor([*map(lambda ref: ref[1], refs), parent])
     initial = ConceptualField(ids, torch.zeros(4, 1, 1, 2),
         torch.tensor([[[0, 1]]]), torch.tensor([[[0, 1]]]), None)

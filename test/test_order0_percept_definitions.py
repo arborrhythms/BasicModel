@@ -9,6 +9,7 @@ from PerceptProperties import PrimitiveProperties
 from test_cs_sparse_weights import _cs
 from nomination_fixtures import recurrent_interpretation
 from order_fixtures import order_zero_reads
+from symbol_fixtures import weigh
 
 
 @pytest.mark.parametrize('conceptual_pi', [False, True])
@@ -29,7 +30,7 @@ def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     # Order zero's alternatives are entries of the order-zero Sigma; the
     # concept store holds kinds above order zero only.
     with pytest.raises(ValueError, match='order-zero Sigma'):
-        cs.add_concept_edge(0, 1, 1.)
+        weigh(cs, cs.add_concept_edge(0, 1), 1.)
     raw = torch.tensor([[65]])
     spans = torch.tensor([[[0, 1]]])
     result = cs.cs_read_memberships((raw, spans, primitive, raw, spans), spans)

@@ -8,6 +8,7 @@ import torch
 import Salience
 from symbol_fixtures import readable
 from test_cs_sparse_weights import _cs, _mint_row
+from symbol_fixtures import entry_grads, weigh
 
 
 def _order_zero(cs, *entries):
@@ -66,9 +67,9 @@ def test_with_nothing_above_order_zero_the_reconstruction_is_the_order_zero_one(
     assert bool(Salience.tops(cs, concepts.amax(-1) > 0).all())
     assert torch.equal(_reconstructed(cs, concepts), order_zero)
     for part in (x, y):
-        cs.add_concept_edge(A, part, weight=1.)
-    with torch.no_grad():
-        visible_store(cs._concept_allocator.layer(0)).values.zero_()
+        weigh(cs, cs.add_concept_edge(A, part), 1.)
+    for part in (x, y):
+        weigh(cs, cs.add_concept_edge(A, part), 0.)
     print(dict(order_zero=order_zero.flatten().tolist()))
     assert bool(Salience.tops(cs, concepts.amax(-1) > 0).all())
     assert torch.equal(_reconstructed(cs, concepts), order_zero)
@@ -81,7 +82,7 @@ def test_the_reconstructions_gradient_reaches_a_weight_above_order_zero():
     from CandidateGrowth import visible_store
     cs, sigma, (x, y, A), concepts = _kind()
     for part in (x, y):
-        cs.add_concept_edge(A, part, weight=.5)
+        weigh(cs, cs.add_concept_edge(A, part), .5)
     store = visible_store(cs._concept_allocator.layer(0))
     tops = Salience.tops(cs, concepts.amax(-1) > 0)
     assert not bool(tops[x].all()) and not bool(tops[y].all()) and bool(tops[A].all())
@@ -96,7 +97,7 @@ def test_the_reconstructions_gradient_reaches_a_weight_above_order_zero():
     expected = sigma.reverse(torch.stack((alone[:sigma.nOutput, ..., 0], -alone[:sigma.nOutput, ..., 1]), -1),
                              [0, 1]).clamp_min(0).sum(-1)
     torch.testing.assert_close(held, expected)
-    grad, = torch.autograd.grad(held.sum(), store.values)
+    grad = entry_grads(held.sum(), store, [cs.concept_entries(A, part)[0] for part in (x, y)])
     print(dict(held=held.flatten().tolist(), grad=grad.tolist()))
     assert bool((grad != 0).all())
 
@@ -183,17 +184,18 @@ def _read_up_and_back(entries):
     readable(cs, x, y)
     _order_zero(cs, (x, 0, .5), (y, 1, .25))
     for part in (x, y):
-        cs.add_concept_edge(A, part, weight=1.)
+        weigh(cs, cs.add_concept_edge(A, part), 1.)
     store = visible_store(cs._concept_allocator.layer(0))
-    with torch.no_grad():
-        store.values.copy_(torch.tensor(entries))
+    for part, entry in zip((x, y), entries):
+        weigh(cs, cs.add_concept_edge(A, part), entry)
     opening = torch.zeros(cs._order_caps()[0], 1, 1, 2)
     opening[x, 0, 0, 0], opening[y, 0, 0, 0] = .3, .6
     field = cs.cs_forward_content(opening)
     V = int(cs.nVectors)
     rows = cs._field_inventory_rows()
     concepts = torch.zeros(V + 1, 1, 1, 2).index_add(0, torch.where(rows >= 0, rows, V), field)[:V]
-    grad, = torch.autograd.grad(_reconstructed(cs, concepts).sum(), store.values)
+    grad = entry_grads(_reconstructed(cs, concepts).sum(), store,
+                       [cs.concept_entries(A, part)[0] for part in (x, y)])
     return float(concepts[A, 0, 0, 0]), grad
 
 

@@ -73,9 +73,8 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
     layer.assign_row(("concept", meta), capacity=4, base=4)
     # Row 5 reads the word's own symbol, made with its row.
     column = layer.column_of_thing(('sym', layer.symbol_table.of(word)))
-    layer.add_edge(5, column, weight=0.4)
-    with torch.no_grad():
-        layer.values[0] = 0.625
+    from symbol_fixtures import write_entry
+    write_entry(layer, 5, column, 0.625)
 
     cs = types.SimpleNamespace(
         _concept_allocator=alloc,

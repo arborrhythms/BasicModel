@@ -221,7 +221,7 @@ def test_57d_a_stage_cost_reaches_its_own_entries_alone_and_is_written_anew():
     # Only the concepts' own entries: the store's Sigma (and the Sigma of
     # order zero, where it has entries). Nothing of intuit's map, of the
     # codebook, or of any other parameter.
-    allowed = {id(store.values)} | ({id(owner.order_zero.value)} if getattr(owner, 'order_zero', None) is not None else set())
+    allowed = {id(sigma.value) for sigma in store.orders} | ({id(owner.order_zero.value)} if getattr(owner, 'order_zero', None) is not None else set())
     assert reached and all(id(p) in allowed for p in reached)
     # Written anew at each look: nothing earlier is kept.
     owner._expected_knowing.fill_(.3)

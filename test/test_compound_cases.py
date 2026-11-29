@@ -1,6 +1,7 @@
 """Compound selection is a native sigma case read, never a learned new map."""
 import pytest
 import torch
+from symbol_fixtures import weigh
 
 
 def _bank():
@@ -72,9 +73,9 @@ def test_native_case_staging_uses_existing_sigma_and_allocates_nothing():
     second=_mint_row(cs,0,102)
     head=_mint_row(cs,1,103)
     modifier=_mint_row(cs,1,104)
-    cs.add_concept_edge(head,first,1.)
-    cs.add_concept_edge(head,second,1.)
-    cs.add_concept_edge(modifier,second,1.)
+    weigh(cs, cs.add_concept_edge(head, first), 1.)
+    weigh(cs, cs.add_concept_edge(head, second), 1.)
+    weigh(cs, cs.add_concept_edge(modifier, second), 1.)
     before=dict(cs._concept_allocator.concepts)
     bank=stage_case_bank(cs,torch.tensor([103,104]),limit=8)
     assert cs._concept_allocator.concepts == before
@@ -90,10 +91,10 @@ def test_observed_reverse_closure_matches_signed_sparse_descent_under_fullgraph(
     cs = _cs(nS=24, order=2)
     a, b = (_mint_row(cs, 0, i) for i in (101, 102))
     mid, top = _mint_row(cs, 1, 103), _mint_row(cs, 2, 104)
-    cs.add_concept_edge(mid, a, .7, negated=True)
-    cs.add_concept_edge(mid, b, 0.)
-    cs.add_concept_edge(top, mid, .4)
-    cs.add_concept_edge(top, b, .6)
+    weigh(cs, cs.add_concept_edge(mid, a, negated=True), .7, negated=True)
+    cs.add_concept_edge(mid, b)
+    weigh(cs, cs.add_concept_edge(top, mid), .4)
+    weigh(cs, cs.add_concept_edge(top, b), .6)
     for seats in ([top, a, b, mid], [top, mid, -1, a]):
         addresses = torch.tensor(seats)
         view = cs._concept_field_store(addresses)
@@ -230,10 +231,10 @@ def test_case_bank_seat_order_and_signed_descendants_match_bound_sigma():
     cs = _cs(nS=32, order=2)
     leaf, other, omitted = [_mint_row(cs, 0, i) for i in (303, 302, 301)]
     mid, top = _mint_row(cs, 1, 305), _mint_row(cs, 2, 304)
-    cs.add_concept_edge(mid, leaf, .6, negated=True)
-    cs.add_concept_edge(mid, other, .9)
-    cs.add_concept_edge(mid, omitted, 0.)
-    cs.add_concept_edge(top, mid, .4, negated=True)
+    weigh(cs, cs.add_concept_edge(mid, leaf, negated=True), .6, negated=True)
+    weigh(cs, cs.add_concept_edge(mid, other), .9)
+    cs.add_concept_edge(mid, omitted)
+    weigh(cs, cs.add_concept_edge(top, mid, negated=True), .4, negated=True)
     required = torch.tensor([[305, 304, 305], [-1, 500, 304]])
     for limit in (1, 3, 7):
         rows = [top, mid, leaf, other][:limit]
