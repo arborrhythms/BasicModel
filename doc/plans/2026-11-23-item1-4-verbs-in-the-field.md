@@ -3449,6 +3449,27 @@ to." To build with the lesson that teaches attention: about 16 operators `Delimi
 `Delimiter16` in the grammar, none bound to a character by rule; which delimiter each answers to,
 and its use in the parse, are learned.
 
+**No weight is taught; and no rule gives a percept its concept (Alec, later the same day).** On
+the two entries Claude's reading above left at one, Alec: "we have implicit and explicit promotion.
+you have a rule for implicit promotion that every token has a type; in fact, every token probably
+as many types, and if we have to learn by manual introduction of an edge we are in trouble. So for
+the implicit case, rely on SET algorithm that we discussed before (?) to do random edges in a temp
+pool (actually, the algorithm might have been error times activation brings the percept into one or
+multiple categories, via a temporary edge pool). In those cases, the edge weights are idempotent.
+For the explicit case, a link is created when the parse indicates the relation in question." And
+on the word: "idempotent means: evidence for the conceptual strength must be learned by experience.
+We can manufacture that experience, but we cannot didactically teach its value. Thats the system1
+MO that I am proposing". On the symbol's link to the concept it stands for: "that should be one."
+
+So Claude's reading above is withdrawn: no entry of the Sigma begins at a value given by rule or by
+a statement, the first entry of a concept and a promoted conjunction's entries included. Implicit
+edges come by error times activity through the one pool; explicit edges when the parse shows the
+relation; both begin at zero. Open, and to be tried on a toy before any pass is written: what
+gives a free concept row its error once no rule makes a concept for each percept (Claude's two
+candidates: what the concepts fail to reconstruct of the percepts; demand from a symbol, word or
+answer), and what replaces the record of the percept a concept was brought by (`brought`), which
+place, the way back and a concept's order read today.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
