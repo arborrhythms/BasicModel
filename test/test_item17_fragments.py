@@ -1,8 +1,9 @@
 """Certificate 50 (plan §9.17.5.14): fragments by part of speech. One
 operator of the compose loop for each composing operation with a result,
-taken by the round's chooser; taking it reads what the look returned as one
-idea, which stands in the syntax as that operation's result, with its seat
-``<op>_argout1``; System 2 teaches it."""
+taken by the round's chooser once it runs (``rulesAvailable`` names it or
+``*Fragment``; ``*`` names none); taking it reads what the look returned as
+one idea, which stands in the syntax as that operation's result, with its
+seat ``<op>_argout1``; System 2 teaches it whether or not it runs."""
 import torch
 
 import FragmentRead
@@ -33,6 +34,12 @@ def root_seat(model, entry):
     return [FragmentRead.seat(model.languageSpace, program, at, entry['slots'], nodes) for at in index.roots]
 
 
+def raise_fragments(model):
+    """Every fragment operator raised, as a curriculum raises an operator."""
+    for name, _ in model._stm_reducer().fragment_kinds:
+        model.languageSpace.make_available(name)
+
+
 def taught_lower(tmp_path, monkeypatch, passes=4):
     """A model of the grammar with ``lower`` (a determiner and a noun) as its
     one composing rule, taught on sentences of a determiner and a noun while
@@ -44,18 +51,15 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     from nomination_fixtures import nominated_sentences
     use_eager_reading(monkeypatch)
     model = taught(lambda: model_for(tmp_path, monkeypatch, rules='lower', grammar='default.grammar'))
-    language = model.languageSpace
-    with torch.no_grad():
-        # Taught before its fragments run, as a curriculum raises an operator.
-        language.rule_available[language._fragment_availability] = False
+    # Taught before its fragments run: none runs under the default flags.
+    assert not model.languageSpace.fragments_run()
     nominated_sentences(model, list(DETERMINED))
     seen = closes(monkeypatch)
     for _ in range(passes):
         for text in DETERMINED:
             read(model, text, training=True)
             model.End()
-    for name, _ in model._stm_reducer().fragment_kinds:
-        language.make_available(name)
+    raise_fragments(model)
     return model, list(seen)
 
 
@@ -78,10 +82,11 @@ def test_50a_each_kind_is_an_operator_derived_from_the_grammar(tmp_path, monkeyp
         # the operations of thought have none.
         for op in ('interpret', 'sign', 'swap', 'intersection', 'union', 'query', 'isTrue', 'output'):
             assert op + 'Fragment' not in kinds
-        # Each is an operator of the model with its running flag, last.
+        # Each is an operator of the model with its running flag, last; under
+        # the default flags (``* -done``) none runs.
         names = language.rule_names
         assert names[-len(kinds):] == tuple(kinds)
-        assert bool(language.available_fragments().all())
+        assert not bool(language.available_fragments().any())
         rows = layer.r_reduce + layer.r_apply + 6 + len(kinds)
         assert layer.chooser.tool_embedding.shape[0] == layer.chooser.n_copy + rows
         assert layer._look_operator_rows.tolist() == list(range(rows - len(kinds) - 2, rows))
@@ -95,11 +100,21 @@ def test_50b_an_untaught_chooser_gives_no_fragment_more_than_another_operator(tm
         layer = model._stm_reducer()
         K = len(layer.fragment_kinds)
         keys = torch.randn(256, layer.d_model)
+        can = torch.ones(len(keys), dtype=torch.bool)
+        # With the default flags no fragment runs, and done does not: the
+        # untaught model takes attend at every state.
         with torch.no_grad():
-            choice = layer.choose_look(keys, torch.ones(len(keys), dtype=torch.bool))
+            choice = layer.choose_look(keys, can)
+        legal = torch.isfinite(choice['logits']).all(0)
+        assert legal.tolist() == [True, False] + [False] * K
+        assert bool(choice['action'].eq(0).all()) and bool((choice['fragment'] < 0).all())
+        # With every fragment raised (``*Fragment``) each legal operator is
+        # equally likely to the untaught chooser.
+        raise_fragments(model)
+        with torch.no_grad():
+            choice = layer.choose_look(keys, can)
         probability = torch.softmax(choice['logits'], -1)
         legal = torch.isfinite(choice['logits']).all(0)
-        # done does not run by default; attend and every fragment do.
         assert legal.tolist() == [True, False] + [True] * K
         mean = probability.mean(0)[legal]
         taken = torch.bincount(choice['action'], minlength=2 + K)
@@ -185,6 +200,7 @@ def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch)
     try:
         from nomination_fixtures import nominated_sentences
         from Spaces import _concept_alloc_of
+        raise_fragments(model)
         nominated_sentences(model, list(DETERMINED))
         alloc = _concept_alloc_of(model._concept_owner())
 
@@ -241,8 +257,8 @@ def test_50f_a_saved_model_with_the_old_flags_loads(tmp_path, monkeypatch):
         running = [n for n, a in zip(names, language.rule_available.tolist()) if a]
         assert 'done' in running and 'surface' not in running
         # Each fragment runs as the model held it at the load: as
-        # rulesAvailable names it.
-        assert all(name in running for name, _ in layer.fragment_kinds)
+        # rulesAvailable names it, under the default not at all.
+        assert not any(name in running for name, _ in layer.fragment_kinds)
         table = layer.chooser.tool_embedding.detach()
         rows = len(table) - K
         key = next(k for k in old if k.endswith('operation_layer.chooser.tool_embedding'))
@@ -251,3 +267,30 @@ def test_50f_a_saved_model_with_the_old_flags_loads(tmp_path, monkeypatch):
         torch.testing.assert_close(table[rows:], saved[key][rows:] + 1.)
     finally:
         model.End(); model.symbolSpace.soft_reset()
+
+
+def test_50g_the_tokens_of_rulesAvailable_raise_the_fragments(tmp_path, monkeypatch):
+    """``*`` names every operator that is not a fragment, ``*Fragment``
+    every fragment and ``lowerFragment`` that one; ``-`` leaves out what it
+    names, whatever else names it."""
+    from test_compiled_word_chunk import _tiny_canonical_model
+    import util
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    found = {}
+    for k, rules in enumerate(('* -done', '* *Fragment -lowerFragment', '* lowerFragment', '* *Fragment -*Fragment')):
+        (tmp_path / str(k)).mkdir()
+        model = _tiny_canonical_model(tmp_path / str(k), monkeypatch, word_buckets='8', input_width=32,
+                                      concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
+                                      language_overrides={'rulesAvailable': rules})
+        try:
+            language = model.languageSpace
+            kinds = [name for name, _ in language._fragment_kinds]
+            found[rules] = {name for name, on in zip(kinds, language.available_fragments().tolist()) if on}
+            assert bool(language.runs('attend')) and bool(language.runs('interpret'))
+            assert language.fragments_run() == bool(found[rules])
+        finally:
+            model.End(); model.symbolSpace.soft_reset()
+    print({rules: sorted(on) for rules, on in found.items()})
+    assert found['* -done'] == set() and found['* *Fragment -*Fragment'] == set()
+    assert found['* lowerFragment'] == {'lowerFragment'}
+    assert found['* *Fragment -lowerFragment'] == set(kinds) - {'lowerFragment'} and len(kinds) > 1

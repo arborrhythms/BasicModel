@@ -14,13 +14,16 @@ have composed them (:func:`as_node`): its value is the read idea, its part of
 speech the seat, and it carries up the words' occupations where the
 operation's flow carries any (``PartsOfSpeech.flow_mask``). The other words
 of the run are read with it and do not arrive. No form, row or symbol is
-made for the run.
+made for the run. A fragment runs only once its flag is raised
+(``rulesAvailable`` names it, or :data:`ALL` names every one); while none
+runs, a look makes no read for one.
 
-System 2 teaches it (:func:`complete`). At a kept sentence's close, on a
-path that took no fragment, each constituent composed one operation at a
-time gives two targets: its composed point (the compose's value at that
-node) for the read of its words, and its operation for which fragment is
-taken at the round whose look took its first word.
+System 2 teaches it (:func:`complete`), whether or not it runs. At a kept
+sentence's close, on a path that took no fragment, each constituent composed
+one operation at a time gives two targets: its composed point (the compose's
+value at that node) for the read of its words, and its operation for which
+fragment is taken at the round whose look took its first word, from the
+round's scores before what runs masks them.
 """
 import math
 
@@ -28,6 +31,9 @@ import torch
 import torch.nn.functional as F
 
 SUFFIX = 'Fragment'
+# The token of ``rulesAvailable`` that names every fragment operator; ``*``
+# names every operator that is not one.
+ALL = '*' + SUFFIX
 # The operations that read a word into a leaf (the reducer's reference
 # leaves): a fragment stands for no leaf.
 LEAF_READINGS = ('interpret', 'sign')

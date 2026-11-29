@@ -1487,6 +1487,12 @@
       <xs:element name="start" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
       <xs:element name="grammar" type="grammarType" minOccurs="0"/>
       <xs:element name="interpretation" type="unitInterval" minOccurs="0"/>
+      <!-- rulesAvailable: the operators that run at the start, names
+           separated by spaces. "*" is every operator that is not a
+           fragment; "*Fragment" is every fragment (<op>Fragment); a name is
+           that operator; "-" before a name or "*Fragment" leaves it out,
+           whatever else names it; empty is none. Default "* -done": no
+           fragment runs. -->
       <xs:element name="rulesAvailable" type="xs:string" minOccurs="0"/>
     </xs:sequence>
   </xs:complexType>

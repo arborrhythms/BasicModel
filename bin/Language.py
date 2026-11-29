@@ -6071,7 +6071,7 @@ class MLPTransformChooser(nn.Module):
     WHAT_CONTEXT_DIM = 41
 
     def __init__(self, *, d_model, n_copy, n_op, embed_dim=8, pos_dim=8,
-                 hidden=None, depth=1, ordered_binary=False, binding_choices=False):
+                 hidden=None, depth=1, ordered_binary=False, binding_choices=False, n_late=0):
         super().__init__()
         self.d_model = int(d_model)
         self.n_copy = int(n_copy)
@@ -6082,8 +6082,15 @@ class MLPTransformChooser(nn.Module):
             hidden if hidden is not None else max(8, self.d_model),
             "transformChooserHidden")
         self.depth = _chooser_size(depth, "transformChooserDepth")
-        self.tool_embedding = nn.Parameter(
-            torch.randn(max(1, self.n_copy + self.n_op), self.embed_dim) * 0.02)
+        # The last ``n_late`` rows of the tool table are drawn from a fork
+        # of the CPU stream: the rows before them, and every module built
+        # after, draw as they would without them.
+        rows = max(1, self.n_copy + self.n_op)
+        late = min(int(n_late), rows - 1)
+        early = torch.randn(rows - late, self.embed_dim)
+        with torch.random.fork_rng(devices=[]):
+            tail = torch.randn(late, self.embed_dim, device='cpu')
+        self.tool_embedding = nn.Parameter(torch.cat((early, tail.to(early))) * 0.02)
         in_dim = (2 * self.d_model + self.embed_dim
                   + self.pos_dim)
         self.mlp = _chooser_mlp(in_dim, self.hidden, self.depth)
@@ -6324,11 +6331,12 @@ class MLPTransformChooser(nn.Module):
         return copy_score, reduce_score
 
 
-def make_transform_chooser(*, d_model, n_copy, n_op, ordered_binary=False):
+def make_transform_chooser(*, d_model, n_copy, n_op, ordered_binary=False, n_late=0):
     """Build the chooser of acts for a structured layer: the
     :class:`MLPTransformChooser`, sized by ``transformChooserHidden`` and
     ``transformChooserDepth``. ``ordered_binary`` retains left/right
-    differences in a binary head."""
+    differences in a binary head; ``n_late`` tool rows, the last, draw
+    nothing from the random stream."""
     hidden = _chooser_size(TheXMLConfig.get(
         "architecture.transformChooserHidden", default=0),
         "transformChooserHidden", minimum=0)
@@ -6337,7 +6345,7 @@ def make_transform_chooser(*, d_model, n_copy, n_op, ordered_binary=False):
         "transformChooserDepth")
     return MLPTransformChooser(
         d_model=d_model, n_copy=n_copy, n_op=n_op,
-        hidden=hidden or None, depth=depth, ordered_binary=ordered_binary,
+        hidden=hidden or None, depth=depth, ordered_binary=ordered_binary, n_late=n_late,
         binding_choices=ordered_binary and any(
             getattr(rule, 'determiner_mode', None) in ('mint', 'bind') or
             bool(getattr(rule, 'reference_roles', ()))
@@ -6469,7 +6477,7 @@ class OperationSelectionLayer(nn.Module):
         self.chooser = make_transform_chooser(
             d_model=self.d_model, n_copy=1,
             n_op=self.r_reduce + self.r_apply + 6 + len(self.fragment_kinds),
-            ordered_binary=True)
+            ordered_binary=True, n_late=len(self.fragment_kinds))
         self.op_names = list(op_names) if op_names is not None else None
         self.unary_names = list(unary_names) if unary_names is not None else None
         self.op_space_roles = list(op_space_roles) if op_space_roles is not None else None
@@ -6731,7 +6739,13 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         return None if owner is None else owner.runs(name)
 
-    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None):
+    def fragments_running(self):
+        """Whether any fragment operator runs (:meth:`LanguageSpace.fragments_run`,
+        a host read); False for a chooser with no language space or none held."""
+        owner = getattr(self, '_rule_owner', None)
+        return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
+
+    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, fragments=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -6747,7 +6761,10 @@ class OperationSelectionLayer(nn.Module):
 
         ``replay_action`` (``-1`` where none) takes the recorded action;
         ``masked_action`` (``-1`` where none) is a departure from it, another
-        operator that can be taken, drawn by :meth:`select_logits`. Returns
+        operator that can be taken, drawn by :meth:`select_logits` where a
+        fragment runs (``fragments``, :meth:`fragments_running` where not
+        given). Every fragment is scored whether or not it runs, for its
+        teaching (``FragmentRead.complete``). Returns
         the choice: ``action``, ``attend`` ``[B]`` bool, ``looks`` (a look is
         made: attend or a fragment), ``fragment`` (``k``, ``-1`` where none),
         ``eligible`` (more than one could be taken), ``probability`` of the
@@ -6773,11 +6790,19 @@ class OperationSelectionLayer(nn.Module):
         eligible = legal.sum(-1) > 1
         replay = torch.full_like(can_attend, -1, dtype=torch.long) if replay_action is None else replay_action
         departing = None
-        if masked_action is not None:
+        proposal = logits.new_zeros(len(logits))
+        if masked_action is not None and not (fragments if fragments is not None else self.fragments_running()):
+            # With no fragment running the departure is the other of attend
+            # and done, taken with proposal one; nothing is drawn.
+            exchange = (masked_action >= 0) & eligible
+            replay = torch.where(exchange, 1 - masked_action.clamp(0, 1), replay)
+            proposal = torch.where(exchange, 1., proposal)
+        elif masked_action is not None:
             departing = torch.where(eligible, masked_action, -1)
-        action, probabilities, valid, proposal = self.select_logits(
+        action, probabilities, valid, drawn = self.select_logits(
             logits, structural=(True,) * logits.shape[-1], masked_action=departing,
             replay_action=replay, departure_eligible=legal, return_proposal=True)
+        proposal = proposal + drawn
         action = torch.where(valid, action, legal.long().argmax(-1))
         return dict(action=action, attend=action.eq(0), looks=action.ne(1),
                     fragment=torch.where(action >= 2, action - 2, -1), eligible=eligible,
@@ -11384,9 +11409,12 @@ class LanguageSpace(nn.Module):
         at a round, ``interpret`` is not taken at a look, and a thought
         operator is not a thought candidate. The key
         ``SymbolSpace.language.rulesAvailable`` names the operators that run
-        at the start (``*``: every one; empty: none; ``-name`` leaves one
-        out). The values are a persistent buffer, saved and loaded with the
-        model; :meth:`make_available` raises one, and nothing lowers it."""
+        at the start: ``*`` every one that is not a fragment, ``*Fragment``
+        every fragment (:data:`FragmentRead.ALL`), a name that one; empty
+        none; ``-`` before a name or ``*Fragment`` leaves it out, whatever
+        else names it. The values are a persistent buffer, saved and loaded
+        with the model; :meth:`make_available` raises one, and nothing
+        lowers it."""
         groups = (self._compose_binary_rules, self._compose_unary_rules,
                   getattr(self, '_generate_binary_rules', ()), getattr(self, '_generate_unary_rules', ()))
         thoughts = tuple(getattr(operation, 'semantic_id', None)
@@ -11403,12 +11431,19 @@ class LanguageSpace(nn.Module):
         self.rule_names = names
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
-        unknown = [name for name in listed if name != '*' and name.removeprefix('-') not in names]
+        from FragmentRead import ALL
+        unknown = [name for name in listed
+                   if name != '*' and name.removeprefix('-') not in (*names, ALL)]
         if unknown:
             raise ValueError(f'rulesAvailable names operators the model does not have: {unknown}')
-        every = '*' in listed
+        fragment_names = {name for name, _ in fragments}
+
+        def runs(name):
+            group = ALL if name in fragment_names else '*'
+            return ((group in listed or name in listed)
+                    and '-' + name not in listed and '-' + group not in listed)
         self.register_buffer('rule_available', torch.tensor(
-            [(every or name in listed) and '-' + name not in listed for name in names], dtype=torch.bool))
+            [runs(name) for name in names], dtype=torch.bool))
         for label, rules in zip(('compose_binary', 'compose_unary', 'generate_binary', 'generate_unary'), groups):
             self.register_buffer(f'_{label}_availability', torch.tensor(
                 [names.index(rule.method_name) for rule in rules], dtype=torch.long), persistent=False)
@@ -11452,6 +11487,16 @@ class LanguageSpace(nn.Module):
     def available_fragments(self):
         """``[K]`` bool: which fragment operators run, in their order."""
         return self.rule_available.index_select(0, self._fragment_availability)
+
+    def fragments_run(self):
+        """Whether any fragment operator runs: a host read of the flags.
+        Under a forward compiled whole it is whether the model holds any,
+        and the flags mask them."""
+        if not len(self._fragment_kinds):
+            return False
+        if torch.compiler.is_compiling():
+            return True
+        return bool(self.available_fragments().any())
 
     def make_available(self, name):
         """Raise one operator's running flag (the curriculum's step); an

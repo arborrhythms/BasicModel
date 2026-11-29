@@ -124,11 +124,10 @@ def test_c_with_every_operator_but_done_three_words_are_read_to_the_end_and_clos
 
 
 def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path, monkeypatch):
-    """With done raised, the compose chooser chooses among attend, done and
-    the fragments at a round where all can be taken; the choice and its
-    probability are recorded; a departure at that round takes another
-    operator, drawn with its inverse proposal, every round before it
-    replayed."""
+    """With done raised, the compose chooser chooses between attend and done
+    at a round where both can be taken, no fragment running; the choice and
+    its probability are recorded; a departure at that round takes the other
+    operator, every round before it replayed."""
     import SentenceCredit
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
@@ -157,14 +156,15 @@ def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path,
         assert greedy and explored and drawn
         first = greedy[0].rounds[0]
         assert bool(first['eligible'][0])
-        assert torch.isfinite(first['logits'][0]).all()
+        assert torch.isfinite(first['logits'][0, :2]).all()
+        assert not torch.isfinite(first['logits'][0, 2:]).any()
         assert 0. < float(first['probability'][0].detach()) <= 1.
         for path in explored:
             if path.prior is not greedy[0]:
                 continue
             other = path.rounds[0]
-            assert int(other['action'][0]) != int(first['action'][0])
-            assert float(other['proposal'][0]) >= 1.
+            assert int(other['action'][0]) == 1 - int(first['action'][0])
+            assert float(other['proposal'][0]) == 1.
     finally:
         model.End()
 

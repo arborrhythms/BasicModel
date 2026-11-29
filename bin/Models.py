@@ -22329,9 +22329,13 @@ class BasicModel(BaseModel):
                     or not look_trials[0].decisions else
                     torch.stack([decision['eligible'] for decision in look_trials[0].decisions], -1))
                 # The compose loop's rounds where more than one operator could
-                # be taken (attend, done, a fragment).
+                # be taken (attend, done, a fragment). With neither done nor a
+                # fragment running none can be, and a reading with no look
+                # offers no round.
                 rounds = () if not look_trials or look_trials[0] is None else look_trials[0].rounds
-                closings = (None if not rounds else
+                language = self.languageSpace
+                closings = (None if not rounds or (interpretations is None and not bool(language.runs('done'))
+                                                   and not language.fragments_run()) else
                     torch.stack([choice['eligible'] for choice in rounds], -1))
                 return eligible, dict(interpretations=interpretations, closings=closings,
                     binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),

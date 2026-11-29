@@ -572,7 +572,9 @@ class Looks:
                                else Looks._look_interpret_and_spread),
             own=own, memory=memory, primed=primed, surprise=surprise, current=held,
             closed=torch.zeros_like(self.present),
-            fragments=bool(getattr(state.chooser, 'fragment_kinds', ())))
+            # Whether a fragment runs, read once for the path: where none
+            # does, a look makes no read for one.
+            fragments=state.chooser.fragments_running())
         # The opening is look zero, and a slot of STM like every look: it
         # has no map, so the bank is read with every occurrence at its own
         # activity, and the slot holds the rows that read lit most.
@@ -611,7 +613,7 @@ class Looks:
         units = read.units(x, observation.request_state(model.where_registry), held_stack)
         chooser = state.chooser
         operator = chooser.choose_look(round_key(chooser, held_stack, held), left,
-                                       **self._round_options(turn))
+                                       fragments=s.fragments, **self._round_options(turn))
         self.rounds.append(operator)
         # A row looks where attend is taken; where done is, its walk ends.
         rows = left & operator['looks']

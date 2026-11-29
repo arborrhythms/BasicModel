@@ -332,33 +332,30 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
 
 def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     """With interpretBias at one each word of a sentence is read once: none
-    twice, none left; the order is the draw's. A word read with a fragment
-    (FragmentRead) is read at the look of the word that fragment took."""
+    twice, none left; the order is the draw's."""
     from SentenceLooks import Looks
     from test_item18_expect import read
     from taught_cut import taught_cut
-    from FragmentRead import taken as fragments_taken
     model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     run, seen = Looks.run, []
     def observed(self, arrive, **kwargs):
         result = run(self, arrive, **kwargs)
-        seen.append((result, self))
+        seen.append(result)
         return result
     monkeypatch.setattr(Looks, 'run', observed)
     try:
         for text in ('alpha gamma', 'beta delta', 'alpha delta beta', 'delta gamma beta alpha'):
             seen.clear()
             read(model, text)
-            reading, looks = seen[0]
+            reading = seen[0]
             # Every unit is read once, a delimiter as a word is (it is looked
             # at and taken, and not interpreted).
             units = model.perceptualSpace._forward_input['unit_spans'][0]
             count = int((units[:, 1] > units[:, 0]).sum())
             taken = [a for a in reading.actions[0].tolist() if a >= 0]
-            with_fragments = [w for _, words in fragments_taken(looks, 0).values() for w in words if w not in taken]
-            assert sorted(taken + with_fragments) == list(range(count)), (text, taken, with_fragments)
-            assert reading.accepted[0, :count].all() and int(reading.looks[0]) == len(taken)
-            print(text, taken, 'read with a fragment', with_fragments)
+            assert sorted(taken) == list(range(count)), (text, taken)
+            assert reading.accepted[0, :count].all() and int(reading.looks[0]) == count
+            print(text, taken)
     finally:
         model.End()
 

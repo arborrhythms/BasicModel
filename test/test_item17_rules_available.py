@@ -3,7 +3,7 @@
 availability, by its name, held on the language space and saved with the
 model; the key ``SymbolSpace.language.rulesAvailable`` names the rules
 available at the start (the default ``* -done``: every operator but the
-compose loop's ``done``). A rule not available
+compose loop's ``done`` and its fragments). A rule not available
 is on neither the compose chooser's menu nor the walk's. Measured input to
 output on the lesson's model as it runs."""
 import os
@@ -23,7 +23,9 @@ def test_the_default_is_every_rule_and_the_values_are_saved(tmp_path, monkeypatc
     model = model_for(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
-        assert [n for n, a in zip(language.rule_names, language.rule_available.tolist()) if not a] == ['done']
+        fragments = [name for name, _ in language._fragment_kinds]
+        assert fragments
+        assert [n for n, a in zip(language.rule_names, language.rule_available.tolist()) if not a] == ['done', *fragments]
         keys = [key for key in model.state_dict() if key.endswith('languageSpace.rule_available')]
         assert keys, 'the availabilities are in the model state'
         saved = model.state_dict()
