@@ -116,13 +116,17 @@ def rung_entries(store, addresses, like):
 
 
 def seated_rung(field, addresses, weights, topology, inventory_size, start, end, entry_plan=None, delayed=None,
-                powers=None):
+                powers=None, symbol_pass=1.):
     """Read a Sigma rung for all pages from their own seats in the same inventory.
 
     ``powers`` (``[T, K]``, the store's :meth:`symbol_powers`) is each
     symbol's member's weight in the symbols' Pi: a symbol's lanes are the
     product of its members' lanes, each raised to its weight. ``None`` is
     every weight at one, the plain product.
+
+    ``symbol_pass`` is the share of the symbols lit in each page and place
+    that pass on to the Sigma (:func:`_symbols_passing`); the rest are read
+    at nothing. At one every symbol passes and the read is unchanged.
 
     ``delayed`` (the unit delay, item 1.4) is ``(rows, positions, lanes)``:
     the entries on concepts one step back, each of the row ``rows`` ``[D]``
@@ -170,6 +174,9 @@ def seated_rung(field, addresses, weights, topology, inventory_size, start, end,
                 sym_active = complete.index_select(0, parents)[None] & (located[..., 0] >= 0)
                 sym_lanes = _weighted_product(operands, source[None], located, powers.index_select(0, parents)[None], 2)
             sym_lanes = sym_lanes * sym_active[..., None, None]
+            passing = _symbols_passing(field, inverse, members, complete, powers, symbol_pass)
+            if passing is not None:
+                sym_lanes = sym_lanes * passing.index_select(1, parents)[..., None].to(sym_lanes)
             lanes = torch.where(is_sym[None, :, None, None], sym_lanes, bias_lanes)
             valid = in_rung & (~is_sym[None] | sym_active)
         else:
@@ -219,6 +226,9 @@ def seated_rung(field, addresses, weights, topology, inventory_size, start, end,
         else:
             active = complete.index_select(0, parents) & (located[:, 0] >= 0)
             product = _weighted_product(operands, source, located, powers.index_select(0, parents), 1)
+        passing = _symbols_passing(field, inverse, members, complete, powers, symbol_pass)
+        if passing is not None:
+            product = product * passing[page[:, 0], parents][..., None].to(product)
         lanes = lanes.index_copy(0, symbolic, product * active[:, None, None])
         valid = valid.index_copy(0, symbolic, active)
     seat = destinations[pages, entries]
@@ -229,6 +239,30 @@ def seated_rung(field, addresses, weights, topology, inventory_size, start, end,
     total = field.new_zeros(width * batch, places).index_add(0, target, terms)
     total = _delayed_terms(total, delayed, field, inverse, weights, start, width)
     return signed_lanes(total.tanh()).reshape(width, batch, places, 2)
+
+
+def _symbols_passing(field, inverse, members, complete, powers, fraction):
+    """Which symbols pass in each page and place, ``[B, T, L]``
+    (:func:`Layers.symbol_pass_mask`): every symbol's lanes are read by the
+    symbols' Pi from the field ``field`` ``[S, B, L, 2]`` as the rung reads
+    them, and of those lit the given share pass, by their greater lane.
+    ``None`` at a share of one, or where the store holds no symbol."""
+    from Layers import symbol_pass_mask
+    if fraction >= 1 or members.shape[0] == 0:
+        return None
+    with torch.no_grad():
+        page = torch.arange(field.shape[1], device=field.device)[:, None, None]
+        source = members[None]
+        located = inverse[:, members.clamp_min(0)]                                 # [B, T, K]
+        operands = field[located.clamp_min(0), page]                               # [B, T, K, L, 2]
+        if powers is None:
+            active = complete[None] & ((source < 0) | (located >= 0)).all(-1)
+            lanes = torch.where(source[..., None, None] >= 0, operands, 1.).prod(2)
+        else:
+            active = complete[None] & (located[..., 0] >= 0)
+            lanes = _weighted_product(operands, source, located, powers[None], 2)
+        lanes = lanes * active[..., None, None]
+        return symbol_pass_mask(lanes.transpose(1, 2), fraction).transpose(1, 2)
 
 
 def _weighted_product(operands, source, located, powers, axis):

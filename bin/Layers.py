@@ -7535,6 +7535,37 @@ def thing_lanes(view, seat_values):
     return lanes * view._thing_complete[:, None, None].to(lanes)
 
 
+def symbol_pass_mask(lanes, fraction):
+    """Which symbols pass (k-sparse, Makhzani and Frey 2013), ``[..., T]``,
+    of the symbols' lanes ``lanes`` ``[..., T, 2]``, ranked apart in each
+    leading index: of the symbols lit there (either lane above zero) the
+    ``ceil(fraction * lit)`` greatest by their greater lane pass, so that
+    one passes wherever any is lit; a tie goes to the earlier symbol. A
+    symbol not lit is not ranked and stays as it is. The mask is a constant:
+    multiplied by the lanes, the gradient passes through what is kept and is
+    nothing for what is cut. ``None`` at a fraction of one, where every
+    symbol passes."""
+    if fraction >= 1:
+        return None
+    rank = lanes.detach().amax(-1)
+    lit = rank > 0
+    count = lit.sum(-1, keepdim=True)
+    keep = torch.ceil(count.to(rank.dtype) * fraction)
+    order = rank.argsort(dim=-1, descending=True, stable=True)
+    place = torch.zeros_like(order).scatter(
+        -1, order, torch.arange(order.shape[-1], device=order.device).expand_as(order))
+    return ~lit | (place < keep)
+
+
+def symbol_pass(lanes, fraction):
+    """The symbols' lanes ``lanes`` ``[..., T, 2]`` with only a fraction of
+    those lit passing (:func:`symbol_pass_mask`): a symbol that passes keeps
+    both lanes, one cut has both at zero. ``lanes`` itself at a fraction of
+    one."""
+    mask = symbol_pass_mask(lanes, fraction)
+    return lanes if mask is None else lanes * mask[..., None].to(lanes)
+
+
 def thing_options(view, seat_values):
     """The Not over a bound ``view``'s columns, ``[T + 1, N, 2]``: each
     symbol's value and not-value from its two lanes (:func:`thing_lanes`),

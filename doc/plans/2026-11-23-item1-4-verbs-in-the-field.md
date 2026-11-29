@@ -3635,6 +3635,26 @@ entry that is not zero, and only a concept whose entries are all zero takes noth
 by a test; (3) the open look runs the ordinary path of a look with nothing special but the forced
 request, and leaves what that path leaves.
 
+**Measured 2026-11-29: the open look's three points, and the fraction of symbols.**
+(1) Descent from every lit concept: over about 2,880 reconstructions a variant, with nothing above
+order zero lit the greater of own and descended value and the upper leaves both equal the
+order-zero reconstruction (0 of 1802, 0 of 1810 differ) and the union does not (38 of 1811); with
+a kind lit none is exact (exact in 26 of 1082, 5 of 1073, 0 of 1074; largest overshoot 9.3, 9.2,
+8.5; largest undershoot 1.0, 1.0, 7.4), since above order zero the way down is the transpose of
+the way up and not its inverse. The upper leaves stay built until Alec chooses.
+(2) A kind's entry at exactly zero takes a gradient of 0.561 from the reconstruction's error where
+the kind has another entry at .5, through the way up, and nothing where every entry of the kind
+is zero (`test/test_open_look.py`).
+(3) The open look run through the path after `attend` observed the first word, interpreted it and
+handed it to the grammar, so that no later look could read it, and took one round of
+`attentionBudget`; it was withdrawn, and what the open look leaves waits on Alec.
+(4) `symbolPassFraction` (default 1, the old code unchanged) is applied at the symbols' Pi on the
+way up (`FieldProjection.seated_rung`), each stream and place ranked apart, at each order. In the
+fixtures 19 to 25 symbols are lit at a place in the lesson-trained cases and 2.5 to 9 in the
+others; at 0.5, 0.25 and 0.125 the share passing is as set, and of 95 cases one that passes at 1
+fails (`test_cert_c_an_operator_class_reads_its_arguments_through_symbols`: an operator class
+learned an entry on a symbol that is no formal argument). No reading or answer changed.
+
 **The meta-concept: discussion of 2026-11-29, for step 4.** Alec: the circular alternative "would
 make propagation circular (which also has benefits, because it avoids the interpretation step; a
 word just primes its object)"; "We could consider lifting the order of the word to the same level";

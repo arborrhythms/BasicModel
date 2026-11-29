@@ -14840,6 +14840,22 @@ class ConceptualSpace(Space):
             object.__setattr__(self, '_percept_delay_on', held)
         return held
 
+    @property
+    def symbol_pass_fraction(self):
+        """The share of the symbols lit in a stream that pass on at each
+        order of the way up (``architecture.symbolPassFraction``): the
+        greatest by their greater lane, the rest set to nothing (the k-sparse
+        autoencoder, Makhzani and Frey 2013). One passes every symbol; a
+        share is a power of two."""
+        held = self.__dict__.get('_symbol_pass_fraction')
+        if held is None:
+            held = float(TheXMLConfig.get('architecture.symbolPassFraction', default=1.))
+            if not 0 < held <= 1 or not math.log2(held).is_integer():
+                raise ValueError('architecture.symbolPassFraction must be a power of two in (0, 1]: '
+                                 f'{held!r}')
+            object.__setattr__(self, '_symbol_pass_fraction', held)
+        return held
+
     #: The registered buffers that keep the unit delay: each one's
     #: activations now and one step back, ``[rows, B, 2]``, and the tick of
     #: the model's clock at which the percepts' present step began. A
@@ -16036,11 +16052,13 @@ class ConceptualSpace(Space):
             return None
         return lam * total
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, symbol_pass=1.):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), the Not (each symbol's value and not-value), and
-        the Sigma (each kind's entries, each reading one option)."""
+        the Sigma (each kind's entries, each reading one option). Of the
+        symbols lit, the share ``symbol_pass`` pass to the Sigma
+        (:func:`FieldProjection.seated_rung`)."""
         from Layers import thing_options, sigma_read, signed_lanes
         addresses = self._field_inventory_rows() if inventory_rows is None else inventory_rows
         from CandidateGrowth import visible_store
@@ -16064,7 +16082,7 @@ class ConceptualSpace(Space):
                     delayed = (rows, positions, self.delayed_concepts(sources, field.shape[1], field.device))
             return seated_rung(field, addresses.to(field.device), store.values,
                                topology, store.nOutput, start, end, plan, delayed=delayed,
-                               powers=store.symbol_powers(topology))
+                               powers=store.symbol_powers(topology), symbol_pass=symbol_pass)
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
                 inventory_rows=addresses[:, b]) for b in range(field.shape[1])], 1)
@@ -16123,7 +16141,8 @@ class ConceptualSpace(Space):
             end = start + count
             rows = torch.arange(start, end, device=field.device)
             from CandidateGrowth import read_streams, row_scope
-            raw = read_streams(self, lambda: self._concept_rung_presence(field, start, end), axis=1)
+            raw = read_streams(self, lambda: self._concept_rung_presence(
+                field, start, end, symbol_pass=self.symbol_pass_fraction), axis=1)
             addresses = self._field_inventory_rows(field.device)[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)

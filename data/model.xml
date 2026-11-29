@@ -290,6 +290,13 @@
          self-organizing map, very slowly, with its ends fixed at 0 and 1. -->
     <intensityLevelsFixed>true</intensityLevelsFixed>
     <perceptDelay>true</perceptDelay>
+    <!-- The share of the symbols lit in a stream that pass on at each
+         order of the way up: the greatest by their greater lane keep both
+         lanes, the rest are set to nothing (the k-sparse autoencoder,
+         Makhzani and Frey 2013). The count kept is the ceiling of the share
+         times the number lit, so one passes where any is lit. A power of
+         two: 1 passes every symbol, then 0.5, 0.25, 0.125. -->
+    <symbolPassFraction>1</symbolPassFraction>
     <!-- true holds every entry of the first Pi: each row over its own
          modality's wires, begun at the code it was reserved with and moved
          only by the gradient; MTM reserves rows and writes no entries. -->
