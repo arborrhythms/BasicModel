@@ -154,6 +154,44 @@ Nothing in it is built before he has answered.
 
 ### 4.1 The audit's tables and the proposal (the builder writes here)
 
+### 4.2 Suggestions to weigh in the audit (Claude, 2026-11-28; Alec: "your suggestions are also welcome")
+
+None of these is decided. Each is to be confirmed or set aside in the proposal, with the
+reason.
+
+1. *One ladder, by age.* The staged corpus is ordered by where its rows came from (lessons,
+   games, math). Order it by the chart instead: for each row of the chart one small stage that
+   teaches it, its own held-out rows that measure it, and its exit by the assessment. A stage
+   then has one question, and a break in the ladder shows as one row.
+2. *Rows for what the cut teaches.* Reading from nothing now begins below the chart's first
+   word: a row of text is one unit until the cut is learned. That is something learned, so it
+   is rows of the chart: a row cut into its words; a delimiter read and said back. They come
+   before 1.00.
+3. *The echo with its delimiters.* "A word said back" (1.00) and "two words taken in order and
+   said back" (1.75) do not say whether the space between is said. It is now read and said
+   again, so the measure can ask for the row exactly as given.
+4. *Pre-training to an age as one command.* The pieces exist (`stage_models.py`,
+   `Assessment.assess_age`, `at_age`, the saved model's age) but nothing runs the loop: train
+   a row's stage, assess, save the model with its age, go to the next, and stop with the name
+   of the row where it cannot go on. That loop is what "pre-train a model to increase its
+   mental age" needs, and it is the first thing I would build after the audit.
+5. *Number by sight before number by word.* The chart puts counting at 3.00 and on, by counting
+   words. A child tells one, two and three apart by sight before counting them; the felt
+   corpus has scenes of a few things. A row for "how many, up to three, from a scene" before
+   the counting rows would ground the first number words in the second modality, and it is the
+   natural first row of mathematics in two modalities.
+6. *Held-out rows by construction.* Measuring rows made from the same recipes as teaching rows
+   with held-out casts, as the felt corpus does, for every stage; then disjointness is checked
+   by the manifest and not by search.
+7. *What was learned is measured again.* After each later stage the earlier rows are assessed
+   again, and a fall in age is reported. Item 1.4 leaves the Sigma's entries free to be
+   dropped when small (no entry is permanent; Alec: "We can add that as future work if
+   concepts start shifting around too much"). This is the measure that would show it.
+8. *An operator is switched on at the row that teaches it.* The grammar's operators have
+   running flags (`rulesAvailable`), and fragments are off until switched on. The stage that
+   teaches an operator and the age at which its flag comes on should be one row of the chart,
+   so that the assessment, not a configuration, turns the grammar on as the model grows.
+
 ## 5. Gaps already seen
 
 These were seen in a first survey and are not the audit. Confirm each in the audit, place it
