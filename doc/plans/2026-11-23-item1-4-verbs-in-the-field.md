@@ -3515,6 +3515,20 @@ On where the function lives, Alec, a moment later: "maybe in Layer()". So it is 
 base class `Layer` (`bin/Layers.py`), beside `ErgodicLayer`, which replaces it later; not
 `bin/util.py`.
 
+**The meta-concept stays per pair (Alec, 2026-11-29).** Alec asked whether it is needed, "given
+that the word and object are isomorphic in virtue of being mutual parts? an equivalence class above
+them adds little except perhaps fast lookup, but we might get that also with a single META class
+over all concepts that imply or are parts or one another." Then: "I have some concern about mutual
+parthood in the order relation, because it really is parthood. Especially if the word is concrete
+and its referent is abstract, we have an identity which holds between entities at different orders.
+That might damage the graph in a way that the META concept would not." Claude's reading: order
+comes from parthood, so mutual parts put each above the other and the order graph is no longer
+well-founded; a parent above the greater of the two orders keeps every link upward; one META class
+over all such concepts does not say which goes with which. Ruling: "Keep the per-pair meta-concept,
+as originally defined." So §15 and step 4 of the item stand; the one made by rule on a word's first
+reading still goes. Had it been mutual links with no parent, Alec asked that it be flagged as
+inconsistent with his work in *The Whole Part*; it is not, so nothing is flagged.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
