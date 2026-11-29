@@ -3764,6 +3764,40 @@ nothing to its other inputs. Measured, a concept reading two rows at .4 and .2 w
 that gives each percept a concept at weight one is removed, no concept has a diagonal and the way
 back returns nothing until some rule chooses one.
 
+**Alec, 2026-11-29, night: the open pass primes before it reconstructs; each row keeps its own
+concept.** On the one-input result he first supposed the L1 ("probably a result of the L1
+regularization doing something bad"); it is not (the probe trained nothing and `sigmaL1` was 0), so
+the L1 stays. On the rule that gives each percept its own concept, which I had slated for removal on
+my reading of "every token probably has many types": "Why are we removing it? I thought it was a way
+to ensure conceptual representation at higher orders." It stays, at every order: "This is fine, it
+guarantees that symbols are available for concepts at all higher orders. But how that (dense?)
+matrix grows to define similar concepts... I think its necessary so that we dont have a
+grandmother-neuron doing all the work." A row's own concept is its slot's diagonal, so the way back
+is exact with no pivoting; further links are entries of U.
+
+On what the open pass is for: "reconstruction can happen on the basis of all active concepts, not
+just the leaves. What I was looking for was why '24', and 'gold' influence an open question 'name a
+vegetable' to name carrot. The reason does not have to be reconstruction; it can be the result of
+spreading activation, which is a known part of system one. So that spreading activation should
+happen at the top of the open attention pass, where it will triangulate on carrot, and influence the
+reconstruction. So recreate from the values, after doing priming for every concept. So that's not
+just what the input activates, that's also what's activated by what the input activates. That
+priming round is also responsible for any location adjustment to the perceptual and conceptual
+spaces. The rule here is that if system2 does not operate, we still have a working mind." The
+priming round "also includes the conceptual delay, as discussed previously". Order: "priming first,
+then reconstruction, because the higher-order conceptual structure is expected to reinforce the
+regular/repeated aspects of the input." The location adjustment: "the basic percept and concept
+vectors are adjusted relative to one another after activation, ang adjust the vectros just like a
+BOW algorithm would."
+
+On the diagonal as a measure of trust, which he asked about and then set aside because the way back
+divides by it: "Diagonal is not good for certainty, in light of your comment about the inverse, so
+lets not worry about that: we solved it with implicit/explicit." The diagonal is "learned, not set".
+"Weights begin at small random values, as for MLP in general." On reading a weight as a membership:
+"One principled way to read it as a membership is to set the value relative to the norm over all
+weights, so that it is a member only in relation to other members. That might suggest an initial
+setting, also. Perhaps symbols can better support a fuzzy-membership read?"
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
