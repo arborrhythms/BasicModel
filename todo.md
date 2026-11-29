@@ -175,11 +175,24 @@ Standing rules:
    - **Waiting on this item:** the XOR of intensities, the name formed by MTM, the order of two
      words through grammar training ([item 1.6
      plan](doc/plans/2026-11-18-item1-6-felt-math-world.md), §44).
-- **1.3. The extend proposal** (Alec, 2026-11-28: "Three major items need attention before a
-   complete run: 1.3 doc/extend_proposal.md; 1.2 more compilation and optimization work; 1.1 more
-   work on the synthetic/multimodal math corpus"). The file `doc/extend_proposal.md` is not in the
-   repository as of this entry; [Extend](doc/Extend.md) is what exists on the subject. To be
-   written out here once the proposal is in hand.
+- **1.3. A shared `extend()`** ([the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
+   major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
+   compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
+   Every grammatical operator has its forward and inverse action on points, and the conceptual
+   hierarchy has one shared operation, `extend(point)`, which lights the lower orders down to the
+   basic phenomena from a point that need have no stored concept row: *the unicorn ran* is
+   `extend(run(unicorn))`. It builds on item 1.4's verbs ([Extend](doc/Extend.md) is the
+   operation as it stands; `compose_extend`, `generate_extend`, `ConceptSpread`, `Extension`).
+   - Step 3 of the proposal is the open engineering question: the descent from a freshly composed
+     point must keep its bindings where the point excites several related concepts (a nearest-row
+     lookup would not).
+   - The hypothesis to measure: one Pi, Not, Sigma pass with attention open holds the consequences
+     of several candidate operators at once, each a selection within the same activation.
+   - First experiment (proposal, last section): hold out every pairing of one noun with a familiar
+     verb, extend the composed point, compare with the held-out later observation and a property
+     that should persist; reverse the roles of a transitive example and recover the operands; then
+     two candidate verbs on one noun, composed apart against two selections from one shared
+     activation, timed at the same batch width to the same held-out accuracy.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
