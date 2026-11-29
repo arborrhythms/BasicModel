@@ -3865,6 +3865,10 @@ Alec, closing it: "I dont need the weight vector in the unit ball: the activatio
 worry about it." The chart already keeps the activation there, and the diagonals alone would not
 (the sum also holds the entries of U), so no renormalizing is built.
 
+Alec, the bottom line on the weights of the LDU: "do tanh and dont try to manage the LDU weights
+except for the nonzero eigenvalue criterion". The chart bounds the activation; no weight is
+rescaled or bounded; a diagonal at zero is left out of the way back and is the signal to drop.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
