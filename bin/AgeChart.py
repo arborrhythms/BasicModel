@@ -31,6 +31,20 @@ def echo_lesson():
     return tuple(Question(case['text'], case['answer']) for case in held['cases'])
 
 
+def early_lessons(split):
+    """Present the same tasks with a reserved cast for assessment."""
+    spec = json.loads((DATA / 'lessons/early-age.json').read_text())
+    if set(spec['train']).intersection(spec['heldout']):
+        raise ValueError('early age lessons must reserve the assessment cast')
+    recall, forms = [], []
+    for word in spec[split]:
+        for question in spec['recall_questions']:
+            recall.append(Question(question, word, context=(word,)))
+        forms.append(Question(word, word, context=(word,)))
+        forms.append(Question(word + spec['near_match_suffix'], '', context=(word,)))
+    return {'one word': tuple(recall), 'recognise a form': tuple(forms)}
+
+
 def chart():
     corpus = DATA / 'corpus-lessons.json'
     stages = json.loads(corpus.read_text())['stages']
@@ -46,8 +60,12 @@ def chart():
     two = tuple(dict.fromkeys(' '.join(sentence.split()[:2]) + '.' for sentence in sentences))
     sources = dict(words=lesson_words, first_ten=lesson_words[:10], two=two,
                    sentences=sentences, four=four_word_sentences)
+    early = early_lessons('heldout')
     rows = []
     for row in measured_rows():
+        if 'early_lesson' in row:
+            rows.append((row['age'], row['measure'], early[row['early_lesson']]))
+            continue
         cases = [Question(text, row.get('answer', text))
                  for text in sources[row['corpus']]] if 'corpus' in row else []
         for case in row.get('cases', ()):

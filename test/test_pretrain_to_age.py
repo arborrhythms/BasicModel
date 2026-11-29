@@ -1,0 +1,63 @@
+from collections import Counter
+from types import SimpleNamespace
+
+from AgeChart import chart, early_lessons
+from training_corpus import units
+from pathlib import Path
+
+
+def test_early_assessment_reserves_cast_and_full_presentations():
+    train = early_lessons('train')
+    held = early_lessons('heldout')
+    measured = {name: cases for _, name, cases in chart()}
+    staged = {text for _, split, _, texts in units(Path(__file__).resolve().parents[1])
+              if split == 'train' for text in texts}
+    for name in train:
+        assert measured[name] == held[name]
+        assert len(set(train[name])) == 32
+        assert len(set(held[name])) == 8
+        reserve = {c.context[0] for c in held[name]}
+        assert reserve.isdisjoint(c.context[0] for c in train[name])
+        assert all(word not in text for word in reserve for text in staged)
+    for split in [train, held]:
+        forms = split['recognise a form']
+        assert sum(c.answer == '' for c in forms) == len(forms) // 2
+        for c in forms:
+            assert c.answer == (c.text if c.text == c.context[0] else '')
+        for q in {c.text for c in split['one word']}:
+            assert all(n == 1 for n in Counter(c.answer for c in split['one word'] if c.text == q).values())
+
+
+def test_loop_reloads_before_advancing_and_stops_on_exhaustion(tmp_path, monkeypatch):
+    import torch
+    import pretrain_to_age as runner
+    from Models import BaseModel
+    class Model:
+        def __init__(self):
+            self.age = torch.tensor(0.)
+        def getOptimizer(self):
+            return object()
+        def End(self):
+            pass
+        def save_weights(self, path):
+            Path(path).write_text(str(self.age.item()))
+        def load_weights(self, path, require_match):
+            self.age.fill_(float(Path(path).read_text()))
+            return require_match
+    models = []
+    def fresh(*args, **kwargs):
+        models.append(Model())
+        return models[-1], {}
+    monkeypatch.setattr(BaseModel, 'from_config', fresh)
+    ages = iter([0., .7, .7, .7])
+    def assess(model, all_rows):
+        age = next(ages)
+        model.age.fill_(age)
+        return dict(age=age, rows=[dict(status='failed', measure='recognise a form' if age else 'one word')])
+    monkeypatch.setattr(runner, 'assess_age', assess)
+    taught = []
+    monkeypatch.setattr(runner, 'teach', lambda model, cases, optimizer: taught.append((model, cases)))
+    result = runner.run(tmp_path / 'config.xml', tmp_path / 'run', .75, 1)
+    assert result['checkpoints'] == ['age-0.70.ckpt']
+    assert result['status'] == 'exhausted' and result['first_unmet'] == 'recognise a form'
+    assert taught == list(zip(models, early_lessons('train').values()))

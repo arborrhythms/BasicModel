@@ -450,8 +450,28 @@ so that the manifest of the full run is made and checked by two commands.
 
 The staged source is `data/lessons/parts-of-speech.json`. AgeChart separately derives cases from `data/corpus-lessons.json`. The implemented checks are `test/test_math_corpus.py` and `test/test_training_corpus.py`. Data.load dispatches mnist, images, xor, phrases, grammar, substitution, queries, sequences, text, curriculum, inline, math and math_chain. The shared model.xml dataset comment belongs to 1.4. The felt manifest declares 89 vocabulary entries. Use this frozen inventory for this revision.
 
+Early recall uses two questions about the immediately preceding presentation. Each question has every name as a possible answer. For form recognition the model first sees the base form. It then receives either the base (say it back) or a longer near-match (silence). The assessment reserves the cast across both tasks. This tests recognition after exposure within an episode. Retention across a longer gap is a later task.
+
 ## 10. What exists (the builder writes here)
 
 Section 4.1 inventories the frozen data and executable chart at `17c627d4aa` using `AgeChart.chart()`, `training_corpus.units(Path("."))`, the lesson records and the three generator manifests. This audit changes no expected failures.
 
 Baseline check: `PYTHONPATH=bin python -m pytest -q test/test_felt_corpus.py test/test_math_corpus.py test/test_lesson_stages.py test/test_game_corpus.py test/test_training_corpus.py` — 40 passed. The existing local part B assembly check skipped because that assembly is absent in the worktree.
+
+### Early text lessons and training to an assessed age
+
+`data/lessons/early-age.json` supplies 16 training names and four reserved names. Each task expands to 32 distinct teaching episodes and eight assessment episodes. `AgeChart.chart()` uses the held-out episodes for the 0.70 and 0.75 rows. The 1.00 teaching stage uses the existing echo-among-words file. The historical baseline table in section 4.1 describes the earlier chart.
+
+From the repository root, with the project Python environment active:
+
+```sh
+python bin/pretrain_to_age.py --config data/XOR_grammar.xml --target 0.75 --epochs 1 --output runs/early-age
+```
+
+Use a new output directory for each trial. The command assesses a fresh model, trains the first unmet task, and repeats the assessment from the beginning after each block. It writes the per-case answers to `report.json`. An advance produces an age-labelled checkpoint after reload and reassessment. The process exits unsuccessfully on exhaustion, regression, a missing lesson, or a reload mismatch. The epoch limit applies to each task. The 1.00 lesson opens the existing echo operators. A target above the available lessons can be requested to identify the first unmet row.
+
+A fresh, unseeded run with `data/XOR_grammar.xml`, target 0.70 and one epoch scored 0/8 before and 0/8 after all 32 teaching episodes. None of the eight cases returned a decodable text answer in either assessment. The loop stopped at “one word” with age 0.00 and produced no qualified checkpoint. Form recognition and echo were not reached in this run. The saved-model advancement path is exercised with a controlled assessment in the loop regression test.
+
+```sh
+PYTHONPATH=bin python -m pytest -q test/test_pretrain_to_age.py test/test_mental_age.py
+```
