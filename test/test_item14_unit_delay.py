@@ -103,8 +103,12 @@ def delayed(tmp_path_factory):
 def test_the_order_zero_sigma_has_an_input_for_each_row_one_step_back(delayed):
     print({k: delayed[k] for k in ('on', 'inputs', 'capacity', 'rows', 'links')})
     assert delayed['on'] and delayed['inputs'] == 2 * delayed['capacity']
-    # MTM's link from each concept to its own row one step back, at zero.
-    assert delayed['links'] == dict(pixel=0., other=0.)
+    # MTM's link from each concept to its own row one step back, begun at
+    # the weight nothing is known of (a size between it and twice it).
+    from util import TheXMLConfig
+    scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
+    assert set(delayed['links']) == {'pixel', 'other'}
+    assert all(scale <= link <= 2 * scale for link in delayed['links'].values())
 
 
 def test_what_was_found_one_step_back_is_given_at_the_next_step(delayed):
@@ -328,7 +332,7 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
         force_order(cs, cid, order)
         concepts[name], rows[name] = cid, cs._csw_concept_row(order, cid)
         if code is not None:
-            feature(cs, rows[name], 'ps', code, 1.)
+            feature(cs, rows[name], 'ps', code, size=1.0)
     cs.link_delayed_concept(rows['lost'], rows['x'], weight=1.)
     cs.add_concept_edge(rows['lost'], rows['x'], weight=1., negated=True)
     extent = torch.tensor([[[0, 1]]])

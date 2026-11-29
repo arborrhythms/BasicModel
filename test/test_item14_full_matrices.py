@@ -38,8 +38,22 @@ def xor_model(tmp_path, full):
 def test_1_an_untaught_model_answers_alike_with_the_setting_on_and_off(tmp_path):
     """The answers of the two untaught models are the same. With the setting
     on each concept's own entry is at one, as with it off, and every other
-    entry of the Sigma is at zero."""
+    entry of the Sigma begins at the weight nothing is known of
+    (``ignorantWeight``, a size drawn between it and twice it); with those
+    starts written alike (at zero) in both, the answers are the same."""
+    from util import TheXMLConfig
     on, off = xor_model(tmp_path, True), xor_model(tmp_path, False)
+    scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
+    for model in (on, off):
+        owner = model._concept_owner()
+        sigma, own = owner.order_zero, set(owner._concept_allocator.brought.items())
+        for entry, (row, percept) in enumerate(zip(sigma.entry_row[:sigma.nnz].tolist(),
+                                                   sigma.entry_input[:sigma.nnz].tolist())):
+            begun = abs(float(sigma.entry_begun[entry]))
+            assert (percept, row) not in own or begun == 1
+            if begun != 1:
+                assert scale <= begun <= 2 * scale
+                sigma.set_w(entry, 0.)
     with torch.no_grad():
         answers = [model.forward(VALUES)[2].reshape(-1) for model in (on, off)]
     sigma, entries = on._concept_owner().order_zero, on._concept_owner().basic_percepts.entries

@@ -18,14 +18,14 @@ def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     primitive = PrimitiveProperties(4)
     with torch.no_grad():
         primitive.members[:, 65] = torch.tensor([.25, .36, .81, .49])
-    basic_feature(cs, 0, 'ws', 0, 1., parts=(65,))
-    basic_feature(cs, 0, 'ws', 1, .5, parts=(65,))
-    basic_feature(cs, 1, 'ws', 2, .5, parts=(65,))
-    basic_feature(cs, 1, 'ws', 3, 1., parts=(65,))
-    basic_feature(cs, 0, 'ws', 2, 1., negated=True, parts=(65,))
-    basic_feature(cs, 0, 'ws', 3, .5, negated=True, parts=(65,))
-    basic_feature(cs, 1, 'ws', 0, .5, negated=True, parts=(65,))
-    basic_feature(cs, 1, 'ws', 1, 1., negated=True, parts=(65,))
+    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(65,))
+    basic_feature(cs, 0, 'ws', 1, size=1.0, parts=(65,))
+    basic_feature(cs, 1, 'ws', 2, size=1.0, parts=(65,))
+    basic_feature(cs, 1, 'ws', 3, size=1.0, parts=(65,))
+    basic_feature(cs, 0, 'ws', 2, size=1.0, negated=True, parts=(65,))
+    basic_feature(cs, 0, 'ws', 3, size=1.0, negated=True, parts=(65,))
+    basic_feature(cs, 1, 'ws', 0, size=1.0, negated=True, parts=(65,))
+    basic_feature(cs, 1, 'ws', 1, size=1.0, negated=True, parts=(65,))
     # Order zero's alternatives are entries of the order-zero Sigma; the
     # concept store holds kinds above order zero only.
     with pytest.raises(ValueError, match='order-zero Sigma'):

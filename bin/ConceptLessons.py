@@ -79,7 +79,7 @@ def teach_concept_lessons(model):
         row = cs._csw_concept_row(alloc.order_of(concept), concept)
         for feature in item['features']:
             cs.add_concept_feature(row, feature['tower'], feature['row'],
-                                   feature['weight'], negated=feature.get('negative', False))
+                                   negated=feature.get('negative', False))
     def read_name(concept):
         carrier = model._combine_last_cs_sub
         ids, evidence = carrier._concept_ids, carrier._concept_activations

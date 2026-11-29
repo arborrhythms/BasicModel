@@ -1106,6 +1106,6 @@ def promote_candidates(owner):
                 owner.basic_percepts.promote(percept)
                 owner.bring_concept(percept, row)
             else:
-                owner.add_concept_feature(row, literal[0], literal[1], 1.)
+                owner.add_concept_feature(row, literal[0], literal[1])
         result.append(cid)
     return result

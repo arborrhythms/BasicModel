@@ -244,8 +244,8 @@ def test_percept_definition_uses_the_same_conjunction_lanes_as_the_field():
     from test_cs_sparse_weights import _cs
     from basic_fixtures import feature
     cs = _cs()
-    feature(cs, 0, 'ps', 1, 1.)
-    feature(cs, 0, 'ps', 2, 1., negated=True)
+    feature(cs, 0, 'ps', 1, size=1.0)
+    feature(cs, 0, 'ps', 2, size=1.0, negated=True)
     ids = torch.tensor([[1, 99, 2]])
     starts = torch.arange(3)
     spans = torch.stack((starts, starts+1), -1)[None]

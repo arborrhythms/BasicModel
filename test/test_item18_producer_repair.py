@@ -53,10 +53,18 @@ def test_02_admitted_word_and_basic_percept_are_positive_before_teaching(eager_r
         concept=next(w for w in captured[-1]['words'] if w['form']=='This.')['concepts'][0]
         sigma=cs.order_zero
         # With the unit delay (item 1.4) the concept also has an entry on
-        # the percept's row one step back, at zero until it is learned.
+        # the percept's row one step back, begun at the weight nothing is
+        # known of (a size between it and twice it) until it is learned.
+        from util import TheXMLConfig
+        scale=float(TheXMLConfig.get('architecture.ignorantWeight'))
         bp=concept['features'][0]['bp']
-        delayed=[(cs.delayed_input(bp),0.,False)] if cs.percept_delay else []
-        assert sigma.entries(concept['row'])==[(bp,1.,False),*delayed]
+        entries=sigma.entries(concept['row'])
+        assert entries[0]==(bp,1.,False)
+        if cs.percept_delay:
+            (source,size,negated),=entries[1:]
+            assert source==cs.delayed_input(bp) and not negated and scale<=size<=2*scale
+        else:
+            assert len(entries)==1
         # Since item 1.5 (`53825210c5`) a form's parts code is graded, read
         # live from the table of forms, so the row's value at its own word
         # is high and below one; and since item 1.4 nothing is read against.
@@ -166,9 +174,10 @@ def test_05_percept_attribution_reads_the_same_signed_feature(weights,expected):
     from test_cs_sparse_weights import _cs
     from basic_fixtures import feature
     cs=_cs()
-    feature(cs,0,'ps',7,weights[0])
+    from order_fixtures import sized_feature
+    feature(cs,0,'ps',7,size=1.0)
     bp=next(iter(cs.basic_percepts.index.values()))
-    cs.add_concept_feature(0,'bp',bp,weights[1],negated=True)
+    sized_feature(cs,0,'bp',bp,1.,negated=True)
     query=torch.zeros(sum(cs._order_caps()),1,1,2)
     query[0,0,0]=torch.tensor([.8,.3])
     columns,values,_=cs.cs_percept_attribution(query)

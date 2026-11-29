@@ -1200,7 +1200,7 @@ def test_two_concepts_of_one_order_contain_each_other_one_step_back(monkeypatch)
         force_order(cs, cid, order)
         concepts[name], rows[name] = cid, cs._csw_concept_row(order, cid)
         if code is not None:
-            feature(cs, rows[name], 'ps', code, 1.)
+            feature(cs, rows[name], 'ps', code, size=1.0)
     store = cs._concept_allocator.layer(0)
     cs.add_concept_edge(rows['a'], rows['x'], 1.)
     # Containment within an order: each on the other one step back.
@@ -1252,7 +1252,7 @@ def test_a_concept_of_order_zero_holds_a_words_percept_and_an_intensitys(tmp_pat
         value = next(p for p in held if basic.is_value(p))
         text = [p for p in owner.concept_percepts(row) if not basic.is_value(p)]
         assert text
-        owner.add_concept_feature(row, 'bp', value, 1.)
+        owner.add_concept_feature(row, 'bp', value)
         percepts = owner.concept_percepts(row)
         print(dict(word=word, intensity=intensity, row=row, percepts=percepts, value=value))
         assert value in percepts and set(text) <= set(percepts)

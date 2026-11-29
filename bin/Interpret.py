@@ -604,7 +604,9 @@ class InterpretLayer(GrammarLayer):
             # The field's case is the word's object. Without one, the
             # word's reading gives it its blank object.
             self.define(word, obj)
-        if not discovering and identity_key is not None:
+        # The word is found again by its identity (``Definitions.word`` reads
+        # the identity alone where one is given), discovered or not.
+        if identity_key is not None:
             alloc.word_descriptions[word]['identity_key'] = identity_key
             self._description_revision += 1
         return word

@@ -30,7 +30,7 @@ def test_inventory_outlives_the_eight_attended_rows():
         force_order(cs, cid, 0)
         row = cs._csw_concept_row(0, cid)
         assert row is not None, 'a field cap must not cap persistent definitions'
-        basic_feature(cs, row, 'ps', 100 + n, 1.)
+        basic_feature(cs, row, 'ps', 100 + n, size=1.0)
         definitions.append((cid, row))
     extent = torch.tensor([[[0, 1]]])
     for n in (11, 0, 9):
@@ -75,7 +75,7 @@ def test_bound_snapshot_and_checkpoint_keep_concept_ids():
         cid = cs.new_concept()
         force_order(cs, cid, 0)
         row = cs._csw_concept_row(0, cid)
-        basic_feature(cs, row, 'ps', 100 + n, 1.)
+        basic_feature(cs, row, 'ps', 100 + n, size=1.0)
         definitions.append((cid, row))
     extent = torch.tensor([[[0, 1]]])
     def read(n):
@@ -176,7 +176,7 @@ def test_batch_members_bind_independently_within_eight_rows():
         cid = cs.new_concept()
         force_order(cs, cid, 0)
         row = cs._csw_concept_row(0, cid)
-        basic_feature(cs, row, 'ps', 100 + n, 1.)
+        basic_feature(cs, row, 'ps', 100 + n, size=1.0)
         cids.append(cid)
     spans = torch.tensor([[[0, 1]]]).expand(12, -1, -1)
     a0 = cs.cs_read_memberships((torch.arange(100, 112)[:, None], spans,

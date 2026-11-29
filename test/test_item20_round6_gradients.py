@@ -78,7 +78,7 @@ def test_knowing_deposit_keeps_the_selected_intuition_weights_live():
     radix = owner.basic_percepts.native
     native = radix.insert(b'a')
     radix.activity_decoder = NativeDecode(radix.capacity, 8, 8)
-    feature(owner, row, 'ps', native, 1.)
+    feature(owner, row, 'ps', native, size=1.0)
     from WhereRegistry import WhereRegistry
     grid = WhereRegistry((('text', 8),))
     decoder_model = NS(_concept_owner=lambda: owner,
@@ -140,8 +140,8 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
            for raw in (b'a', b'b')]
     rows = [cs._concept_row_of(cid) for cid in ids]
     for row, raw in zip(rows, (b'a', b'b')):
-        feature(cs, row, 'ps', radix.insert(raw), 1.)
-    feature(cs, rows[0], 'ps', radix.get_id(b'b'), .5)
+        feature(cs, row, 'ps', radix.insert(raw), size=1.0)
+    feature(cs, rows[0], 'ps', radix.get_id(b'b'), size=1.0)
     radix.activity_decoder = NativeDecode(radix.capacity, 8, 8)
     monkeypatch.setattr(cs, 'word_surface_for_row', lambda row: (b'a', b'b')[rows.index(row)])
     TheXMLConfig.data['architecture']['data']['dataType'] = 'embedding'

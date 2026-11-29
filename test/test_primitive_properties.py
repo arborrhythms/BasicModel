@@ -189,7 +189,7 @@ def test_grounded_read_has_one_owner_and_checkpoint_keeps_native_events(tmp_path
     cs = model.conceptualSpaces[0]
     from basic_fixtures import feature
     ids = model.perceptualSpace.percept_store.spell_out(b'01')
-    feature(cs, 0, 'ws', 0, .7, parts=ids)
+    feature(cs, 0, 'ws', 0, size=1.0, parts=ids)
     model.forward(x)
     carrier = model._combine_last_cs_sub
     optimizer = model.getOptimizer(lr=.001)

@@ -831,6 +831,16 @@ class Layer(nn.Module):
         self.batch        = 0
         self.layers       = []  # child layers; populate in subclass __init__
 
+    @staticmethod
+    def ignorant_weight(shape=(), *, negated=False, device=None):
+        """The start of a weight nothing is known of: a size drawn between
+        ``ignorantWeight`` and twice it, below nothing where ``negated``.
+        The stopgap for ergodic weights (doc/FutureWork.md, "Ergodic
+        exploration everywhere"; :class:`ErgodicLayer` replaces it)."""
+        scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
+        size = scale * (1. + torch.rand(shape, device=device))
+        return -size if negated else size
+
     def freeze(self, learn=False):
         """Freeze all params (learn=False) or unfreeze them (learn=True)."""
         for param in self.parameters():
@@ -6143,8 +6153,7 @@ def _register_admission(sigma):
         _ADMITTING = weakref.WeakSet()
     _ADMITTING.add(sigma)
     if not _ADMISSION_HOOK:
-        from torch.optim.optimizer import register_optimizer_step_pre_hook, register_optimizer_step_post_hook
-        _ADMISSION_HOOK.append(register_optimizer_step_pre_hook(_before_step))
+        from torch.optim.optimizer import register_optimizer_step_post_hook
         _ADMISSION_HOOK.append(register_optimizer_step_post_hook(_admit_after_step))
 
 
@@ -6154,11 +6163,6 @@ def _stepped(optimizer):
         return []
     held = {id(p) for group in optimizer.param_groups for p in group['params']}
     return [sigma for sigma in list(_ADMITTING) if id(sigma.value) in held]
-
-
-def _before_step(optimizer, args, kwargs):
-    for sigma in _stepped(optimizer):
-        sigma.before_step()
 
 
 def _admit_after_step(optimizer, args, kwargs):
@@ -6182,8 +6186,8 @@ class SparseSigmaLDU(SparseLDULayer):
     diagonal, so the way back returns each row from its own concept: the
     chart undone (``atanh``), then :meth:`SparseLDULayer.back`.
 
-    *Admission and dropping* (``period`` steps, ``share``, ``held``,
-    ``decay``; sparse training with rewiring, RigL's rule). The gradient on
+    *Admission and dropping* (``period`` steps, ``share``, ``held``;
+    sparse training with rewiring, RigL's rule). The gradient on
     an absent entry is its concept's error times its row's activity, so it
     is known for every pair read without storing the pair: each read taps
     the concepts' error (:meth:`_tap`) and keeps the largest such
@@ -6191,27 +6195,34 @@ class SparseSigmaLDU(SparseLDULayer):
     budget of ``held`` entries for each concept, the smallest ``share`` are
     dropped (none admitted in the period), and the budget's room is filled
     by absent pairs drawn in proportion to that sum, each begun at
-    nothing (:meth:`end_period`). No entry is held in place. An entry read
-    in a step (its row lit, its concept erring) moves ``decay`` times its
-    own step toward nothing; one whose row is silent, or whose concept is not read, takes
-    no gradient and no decay, and keeps its size.
+    nothing (:meth:`end_period`). No entry is held in place.
+
+    *Sparsity* (``l1``, the model's ``sigmaL1``): the loss is given ``l1``
+    times :meth:`distance`, the sum of each entry's distance from where it
+    began (W at the entry, :attr:`entry_begun`), over the entries read in
+    the step (their row lit, their concept read). An entry whose row is
+    silent, or whose concept is not read, takes no gradient from it, and
+    keeps its size.
     """
 
     #: The candidates kept from one read, and over a period, by size.
     TAP_CANDIDATES = 1 << 12
     PERIOD_CANDIDATES = 1 << 16
 
-    def __init__(self, nInput, nOutput, entries, *, nonlinear=True, period=0, share=0., held=0, decay=0.):
+    def __init__(self, nInput, nOutput, entries, *, nonlinear=True, period=0, share=0., held=0, l1=0.):
         super().__init__(nInput, nOutput, entries)
         # The space's ``nonlinear``: the tanh of the sum and its chart on the
         # way back; else the sum kept within -1 to 1 (:func:`clamp_activation`).
         self.nonlinear = bool(nonlinear)
-        self.period, self.share, self.held, self.decay = int(period), float(share), int(held), float(decay)
+        self.period, self.share, self.held, self.l1 = int(period), float(share), int(held), float(l1)
         # The period in which each entry was admitted; one admitted in the
         # period that ends is not dropped at its end.
         self.register_buffer('entry_period', torch.zeros(self.capacity, dtype=torch.long), persistent=False)
+        # W at each entry where it began: the weight nothing is known of
+        # when admitted, its weight when written; the origin of :meth:`distance`.
+        self.register_buffer('entry_begun', torch.zeros(self.capacity))
         # The entries read in the step, their row lit and their concept read:
-        # only these decay (:meth:`step_period`).
+        # only these are in :meth:`distance` (cleared by :meth:`step_period`).
         self.register_buffer('entry_active', torch.zeros(self.capacity, dtype=torch.bool), persistent=False)
         self._steps = self._periods = 0
         self._keys = self._sizes = None
@@ -6219,7 +6230,7 @@ class SparseSigmaLDU(SparseLDULayer):
         self.frozen_rows = frozenset()
         #: The last period's admission, for measurement: (dropped, admitted).
         self.last_period = (0, 0)
-        if self.period > 0:
+        if self.period > 0 or self.l1 > 0:
             _register_admission(self)
 
     @torch.no_grad()
@@ -6228,13 +6239,24 @@ class SparseSigmaLDU(SparseLDULayer):
         entry = super().add(row, input, weight, negated=negated)
         if fresh:
             self.entry_period[entry] = self._periods
+        self.entry_begun[entry] = self._host_w(entry)
         return entry
 
     @torch.no_grad()
-    def admit(self, row, input):
-        """The entry of output ``row`` on ``input`` begun at nothing: its
-        factor zero, so W changes at no pair. The entry already there is
-        returned as it is."""
+    def set_w(self, entry, weight):
+        """W at the entry written (:meth:`SparseLDULayer.set_w`); where it is
+        written is where it begins."""
+        super().set_w(entry, weight)
+        self.entry_begun[int(entry)] = float(weight)
+
+    @torch.no_grad()
+    def admit(self, row, input, *, negated=False):
+        """The entry of output ``row`` on ``input``, placed as an entry at
+        nothing is (its slots its own, no diagonal: a ``d`` of so small a
+        size would scale every entry through its slot and the way back
+        would divide by it), and begun at W of the weight nothing is known
+        of (:meth:`Layer.ignorant_weight`), below nothing where
+        ``negated``. The entry already there is returned as it is."""
         row, input = int(row), int(input)
         found = self.find(row, input)
         if found is not None:
@@ -6256,13 +6278,32 @@ class SparseSigmaLDU(SparseLDULayer):
         self._rows.add(row, entry, self.entry_row)
         self._columns.add(input, entry, self.entry_input)
         self._product_cache = None
+        self.set_w(entry, float(Layer.ignorant_weight(negated=negated)))
         return entry
 
     def _remove_entry(self, entry):
         last = self._n - 1
-        self.entry_period[entry] = self.entry_period[last]
-        self.entry_period[last] = 0
+        for held in (self.entry_period, self.entry_begun, self.entry_active):
+            held[entry] = held[last]
+            held[last] = 0
         super()._remove_entry(entry)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # A checkpoint from before ``entry_begun``: each entry begun at nothing.
+        if not self._sidecar_owned and prefix + 'value' in state_dict:
+            state_dict.setdefault(prefix + 'entry_begun', torch.zeros_like(self.entry_begun))
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+    def distance(self):
+        """The sum of the distance of W at each entry read in the step
+        from where it began (:attr:`entry_begun`); the L1 term ``l1``
+        weighs. Zero where none was read."""
+        n = self._n
+        if not n:
+            return self.value.sum() * 0
+        read = self.entry_active[:n].to(self.value.device)
+        far = (self.w(occupied_only=True) - self.entry_begun[:n].to(self.value.device)).abs()
+        return torch.where(read, far, far.new_zeros(())).sum()
 
     def entries_read(self):
         """Each entry the way up reads, ``(rows, inputs, weights)``: W at
@@ -6283,19 +6324,10 @@ class SparseSigmaLDU(SparseLDULayer):
         inputs = inputs.clamp(0, nI - 1)
         live_rows = (rows >= 0) & (rows < nO)
         rows = rows.clamp(0, nO - 1)
-        n = self._n
 
         def hook(grad):
             with torch.no_grad():
                 g = grad.detach().float()
-                if self.decay > 0 and n:
-                    # The entries whose row is lit and whose concept errs.
-                    lit = g.new_zeros(nI).index_add_(
-                        0, inputs, (once & (v.reshape(len(v), -1).abs().amax(1) > 0)).float()) > 0
-                    erring = live_rows & (g.reshape(*rows.shape, -1).abs().amax(-1) > 0)
-                    read = g.new_zeros(nO).index_add_(0, rows.reshape(-1), erring.reshape(-1).float()) > 0
-                    er, ei = self.entry_row[:n].to(g.device), self.entry_input[:n].to(g.device)
-                    self.entry_active[:n] |= read[er.clamp_min(0)] & lit[ei.clamp_min(0)] & (er >= 0)
                 if stream_rows:
                     R, B = rows.shape
                     c = torch.einsum('rbx,pbx->rbp', g.reshape(R, B, -1), v.reshape(len(v), B, -1))
@@ -6331,27 +6363,27 @@ class SparseSigmaLDU(SparseLDULayer):
         self._keys, self._sizes = keys, sizes
 
     @torch.no_grad()
-    def before_step(self):
-        """The entries as they stand before an optimizer's step."""
-        self._before = self.value[:self._n].detach().clone() if self.decay > 0 else None
+    def _mark_read(self, value, inputs, once, rows):
+        """The entries this read reaches, their row lit and their concept
+        read, joined to the step's (:attr:`entry_active`)."""
+        n = self._n
+        if not n:
+            return
+        nI, nO = self.nInput, self.nOutput
+        device = value.device
+        lit = value.new_zeros(nI, dtype=torch.bool)
+        shown = once & (value.detach().reshape(len(value), -1).abs().amax(1) > 0)
+        lit[inputs.clamp(0, nI - 1)[shown]] = True
+        rows = rows.reshape(-1)
+        read = value.new_zeros(nO, dtype=torch.bool)
+        read[rows[(rows >= 0) & (rows < nO)]] = True
+        er, ei = self.entry_row[:n].to(device), self.entry_input[:n].to(device)
+        self.entry_active[:n] |= (read[er.clamp_min(0)] & lit[ei.clamp_min(0)] & (er >= 0)).to(self.entry_active)
 
     @torch.no_grad()
     def step_period(self, optimizer=None):
-        """One optimizer step of the period: each entry read in it moves
-        ``decay`` times the size of its own step toward nothing, no further
-        (so an entry the step did not move does not decay); at the period's
-        end, drop and admit."""
-        before = getattr(self, '_before', None)
-        self._before = None
-        if before is not None and len(before) == self._n and self._n:
-            n = self._n
-            active = self.entry_active[:n].to(self.value.device)
-            v = self.value[:n]
-            amount = self.decay * (v - before.to(v)).abs()
-            # A diagonal (a concept's own entry) is kept off nothing by D.
-            toward = torch.where(v.abs() > amount, v - amount * v.sign(), torch.zeros_like(v))
-            keep = active & (self.entry_kind[:n].to(v.device) != self.DIAGONAL)
-            v.copy_(torch.where(keep, toward, v))
+        """One optimizer step of the period: the step's read entries are
+        cleared; at the period's end, drop and admit."""
         self.entry_active.zero_()
         self._steps += 1
         if self.period > 0 and self._steps % self.period == 0:
@@ -6484,9 +6516,13 @@ class SparseSigmaLDU(SparseLDULayer):
             total = y[seats, torch.arange(rows.shape[1], device=device)]
         else:
             total = y.index_select(0, seats)
-        if self.period > 0 and total.requires_grad and not compiling:
+        if total.requires_grad and not compiling and (self.period > 0 or self.l1 > 0):
             # Each input once, at its first place, as the entries read it.
-            self._tap(total, value, inputs, torch.zeros_like(once).scatter(0, by, once), rows, stream_rows)
+            first = torch.zeros_like(once).scatter(0, by, once)
+            if self.period > 0:
+                self._tap(total, value, inputs, first, rows, stream_rows)
+            if self.l1 > 0:
+                self._mark_read(value, inputs, first, rows)
         return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
 
     def reverse(self, y, inputs):

@@ -15,8 +15,8 @@ def binary_features(cs, raw):
     primitive = PrimitiveProperties(2)
     primitive.teach(0, [48, 49], [0., 1.])
     primitive.teach(1, [48, 49], [1., 0.])
-    basic_feature(cs, 0, 'ws', 0, 1., parts=(48, 49))
-    basic_feature(cs, 0, 'ws', 1, -1., parts=(48, 49))
+    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(48, 49))
+    basic_feature(cs, 0, 'ws', 1, size=1.0, negated=True, parts=(48, 49))
     b, length = raw.shape
     ix = torch.arange(length)
     spans = torch.stack((ix, ix + 1), -1)[None].expand(b, -1, -1)
@@ -74,8 +74,8 @@ def test_a_located_part_need_not_pervade_but_the_whole_property_must():
     primitive = PrimitiveProperties(1)
     primitive.teach(0, [48, 49], [0., 1.])
     # A PS percept and a WS property have independent native addresses.
-    basic_feature(cs, 0, 'ps', 7, .5)
-    basic_feature(cs, 0, 'ws', 0, 1., parts=(7, 8))
+    basic_feature(cs, 0, 'ps', 7, size=1.0)
+    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(7, 8))
     raw = torch.tensor([[49, 49], [49, 48], [48, 48]])
     part_ids = torch.tensor([[7, 8], [7, 8], [8, 8]])
     parts = torch.tensor([[[0, 1], [1, 2]]]).expand(3, -1, -1)
@@ -95,7 +95,7 @@ def test_a_located_part_need_not_pervade_but_the_whole_property_must():
 @pytest.mark.parametrize('literal', [(7,), (7, 8)])
 def test_part_containment_belongs_to_the_subject_extent(literal):
     cs = with_own_codes(_cs(), (7, 8, 9))
-    basic_feature(cs, 0, 'ps', literal, 1.)
+    basic_feature(cs, 0, 'ps', literal, size=1.0)
     raw = torch.full((1, 8), 65)
     ids = torch.tensor([[7, 8, 9, 9, 9, 9, 9, 9]])
     starts = torch.arange(8)
@@ -144,8 +144,8 @@ def test_fractional_feature_weights_use_per_pole_min_and_max_extent_union():
     primitive = PrimitiveProperties(2)
     with torch.no_grad():
         primitive.members[:, 65] = torch.tensor([.25, .36])
-    basic_feature(cs, 0, 'ws', 0, .5, parts=(65,))
-    basic_feature(cs, 0, 'ws', 1, -1., parts=(65,))
+    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(65,))
+    basic_feature(cs, 0, 'ws', 1, size=1.0, negated=True, parts=(65,))
     raw = torch.tensor([[65, 65]])
     spans = torch.tensor([[[0, 1], [1, 2]]])
     extent = torch.tensor([[[0, 2]]])
@@ -163,7 +163,7 @@ def test_fractional_feature_weights_use_per_pole_min_and_max_extent_union():
 def test_the_order_zero_entries_have_no_penalty():
     cs = _cs()
     for feature, weight in enumerate((.8, -.6, .4)):
-        basic_feature(cs, 0, 'ws', feature, weight, parts=(65,))
+        basic_feature(cs, 0, 'ws', feature, size=1.0, negated=weight < 0, parts=(65,))
     store = Spaces._concept_alloc_of(cs).layer()
     # What a concept reads is the order-zero Sigma's entries: no penalty on
     # them, and no feature table beside them.
@@ -180,8 +180,8 @@ def test_the_order_zero_entries_have_no_penalty():
 def test_pruning_a_feature_preserves_the_other_tower_at_the_same_address():
     cs = _cs()
     row = _mint_row(cs, 0, 100)
-    basic_feature(cs, row, 'ps', 7, .5)
-    basic_feature(cs, row, 'ws', 7, -.5, parts=(65,))
+    basic_feature(cs, row, 'ps', 7, size=1.0)
+    basic_feature(cs, row, 'ws', 7, size=1.0, negated=True, parts=(65,))
     cs._prepare_part_learning()
     cs._drop_concept_edge(100, 7, side='part')
     bp = cs.basic_percepts.index[((65,), (7,))]
@@ -196,8 +196,8 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     cs = model.conceptualSpaces[0]
     frozen = _mint_row(cs, 0, 100)
     live = _mint_row(cs, 0, 101)
-    basic_feature(cs, frozen, 'ws', 0, .5, parts=(65,))
-    basic_feature(cs, live, 'ws', 1, .5, parts=(65,))
+    basic_feature(cs, frozen, 'ws', 0, size=1.0, parts=(65,))
+    basic_feature(cs, live, 'ws', 1, size=1.0, parts=(65,))
     cs.freeze_concept(100)
     model.getOptimizer(lr=.001)
     assert {row for row, _, _ in order_zero_reads(cs)} == {frozen, live}
@@ -216,7 +216,7 @@ def test_definition_boundary_preserves_gradient_owned_codes(tmp_path):
     from test_grounded_xor import grounded_model
     model, x = grounded_model(tmp_path)
     cs = model.conceptualSpaces[0]
-    basic_feature(cs, 0, 'ws', 0, 1., parts=(65,))
+    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(65,))
     codes = cs.similarity_codebook.getW().detach().clone()
     cs.Reset(hard=True)
     torch.testing.assert_close(cs.similarity_codebook.getW(), codes, rtol=0, atol=0)

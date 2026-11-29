@@ -11,7 +11,7 @@ def test_empty_extension_has_no_native_percept_demand():
     from test_cs_sparse_weights import _cs
     from basic_fixtures import feature
     cs = _cs()
-    feature(cs, 0, 'ws', 0, 1., parts=(65,))
+    feature(cs, 0, 'ws', 0, size=1.0, parts=(65,))
     empty = torch.empty(0, 2, 3, 2)
     columns, support, spans = cs.cs_percept_attribution(
         empty, observed=empty, inventory_rows=torch.empty(0, dtype=torch.long))

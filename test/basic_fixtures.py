@@ -2,9 +2,11 @@
 import torch
 
 
-def feature(owner, row, tower, value, weight=0., *, negated=False, parts=None):
+def feature(owner, row, tower, value, *, size=None, negated=False, parts=None):
     """Declare the fixture occurrences as nominated rows, then exercise the
-    native selector writer."""
+    native selector writer: a declared member is an edge, and ``size``
+    (where a fixture needs one) is written on the Sigma
+    (:func:`order_fixtures.sized_feature`)."""
     basic = owner.basic_percepts
     if tower == 'ps':
         group = tuple(value) if isinstance(value, (tuple, list)) else (int(value),)
@@ -15,7 +17,10 @@ def feature(owner, row, tower, value, weight=0., *, negated=False, parts=None):
         groups = tuple((part,) if isinstance(part, int) else tuple(part) for part in parts)
         for group in groups:
             basic.promote(basic.reserve(group, (int(value),)))
-    return owner.add_concept_feature(row, tower, value, weight, negated=negated)
+    if size is None:
+        return owner.add_concept_feature(row, tower, value, negated=negated)
+    from order_fixtures import sized_feature
+    return sized_feature(owner, row, tower, value, size, negated=negated)
 
 
 def published_presence(owner, batch=0, reading=0):

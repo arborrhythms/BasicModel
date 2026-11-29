@@ -4,7 +4,7 @@ The fixture selects legal compose choices through the actual chooser seam.
 It does not replace a meaning, a driver, a result, a cost, a keep decision or
 the live explore suffix. It is never imported by the measurement helpers.
 """
-from order_fixtures import force_order
+from order_fixtures import force_order, sized_feature
 from contextlib import ExitStack
 from unittest.mock import patch
 import torch
@@ -55,7 +55,7 @@ class ForcedDecompositionGrammar:
                         owner.add_part(obj, part)
                 row = owner._csw_concept_row(0, obj)
                 for parts in description.get('parts', ()):
-                    owner.add_concept_feature(row, 'ps', tuple(parts), 1.)
+                    sized_feature(owner, row, 'ps', tuple(parts), 1.)
                 owner.interpret.define(word, obj)
             return word
         for form, words in allocation.word_forms.items():

@@ -392,10 +392,10 @@ def test_the_sigma_admits_its_true_entries_and_keeps_the_first_lesson_after_the_
     """Plan §9.17.5.15, the Sigma sparse with one pool, on the layer itself:
     a teacher of 4 signed entries a concept on each half of the rows, taught
     one half and then the other with Adam. The learner begins with one entry
-    at zero a concept; every 64 steps it drops the smallest eighth at its
+    a concept, admitted as any is; every 64 steps it drops the smallest eighth at its
     budget of 16 a concept and admits in proportion to error times activity.
     The entries of the first half, whose rows are silent in the second, are
-    still held after it (they take no gradient and no decay) and its error
+    still held after it (they take no gradient) and its error
     stays low."""
     from Layers import SparseSigmaLDU
     g = _start()
@@ -415,7 +415,7 @@ def test_the_sigma_admits_its_true_entries_and_keeps_the_first_lesson_after_the_
     def lanes(x):
         return NotLayer3.options(torch.stack((x.T, torch.zeros_like(x.T)), -1))
 
-    sigma = SparseSigmaLDU(P, C, C * 16 + P, period=64, share=1 / 8, held=16, decay=1 / 16)
+    sigma = SparseSigmaLDU(P, C, C * 16 + P, period=64, share=1 / 8, held=16)
     for c in range(C):
         sigma.admit(c, int(torch.randint(P, (1,), generator=g)))
     optimizer = torch.optim.Adam([sigma.value], lr=2 ** -6)

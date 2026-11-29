@@ -14808,14 +14808,15 @@ class ConceptualSpace(Space):
         # activation one step back (:meth:`delayed_percepts`).
         rows *= 2 if self.percept_delay else 1
         # Sparse with rewiring (``sigmaAdmissionPeriod``, ``sigmaDropShare``,
-        # ``sigmaConceptEntries``, ``sigmaDecay``): room for every concept's
+        # ``sigmaConceptEntries``; ``sigmaL1``, the loss's term on each read
+        # entry's distance from where it began): room for every concept's
         # budget of entries besides the rows and links MTM writes.
         held = int(TheXMLConfig.get('architecture.sigmaConceptEntries'))
         sigma = SparseSigmaLDU(rows, concepts, max(self.ORDER_ZERO_ENTRIES * (rows + concepts), held * concepts),
                                nonlinear=self.nonlinear,
                                period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')),
                                share=float(TheXMLConfig.get('architecture.sigmaDropShare')), held=held,
-                               decay=float(TheXMLConfig.get('architecture.sigmaDecay')))
+                               l1=float(TheXMLConfig.get('architecture.sigmaL1')))
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
@@ -15121,64 +15122,57 @@ class ConceptualSpace(Space):
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
         return signed_lanes(sigma(NotLayer3.options(lanes), inputs, rows, stream_rows=stream_rows), dim=-1)
 
-    def add_concept_feature(self, row, tower, feature, weight=0.0, *, negated=False):
-        """Concept literals address basic percepts; native selectors collect them."""
+    def add_concept_feature(self, row, tower, feature, *, negated=False):
+        """A declared member of an order-zero concept: an edge, not a value.
+        A literal on a basic percept is admitted to the order-zero Sigma as
+        an entry admitted by error times activity is
+        (:meth:`SparseSigmaLDU.admit`), begun at the weight nothing is known
+        of, below nothing where ``negated``, and its size is learned; a
+        literal over a boundary (``ps``, ``ws``) reaches each basic percept
+        carrying it. Returns whether an entry was admitted."""
         row = int(row)
-        if not self._order0_inventory_row(row) or not -1 <= float(weight) <= 1:
-            raise ValueError('basic percept features require an order-zero row and a cube weight')
+        if not self._order0_inventory_row(row):
+            raise ValueError('basic percept features require an order-zero row')
         if tower not in ('bp', 'ps', 'ws'):
             raise ValueError('unknown percept feature kind')
         basic = self.basic_percepts
         if tower != 'bp':
             # Non-word concepts collect basic percepts carrying their boundary.
             group = tuple(feature) if isinstance(feature, (list, tuple)) else (int(feature),)
-            basic.selectors[row, tower, group, bool(negated)] = float(weight)
+            basic.selectors[row, tower, group, bool(negated)] = True
             rows = basic.carrying(tower, group)
             result = None
             for percept in rows:
-                result = self.add_concept_feature(row, 'bp', percept, weight, negated=negated)
+                result = self.add_concept_feature(row, 'bp', percept, negated=negated)
             return result
         if not 0 <= int(feature) < len(basic.index):
             raise ValueError('a concept literal must reference an admitted basic percept')
         if getattr(self, '_frozen_concepts', None) and row in self._frozen_rows():
             return False
-        # The concept reads the percept's row in the order-zero Sigma; a
-        # concept has one entry on a row, so a literal on a row it reads
-        # begins only an entry still at zero. A literal at weight zero is a
-        # candidate: an entry at zero, whose sign the gradient gives it.
-        negated = bool(negated or weight < 0)
-        sign = (-1. if negated else 1.) * (1. if weight else 0.)
+        # A concept has one entry on a row: an edge already held is kept as
+        # it is, its size the gradient's.
         sigma = self.install_order_zero()
-        entry = sigma.find(row, int(feature))
-        added = entry is None or (sign != 0 and float(sigma.w()[entry]) == 0)
-        if added:
-            self._start_order_zero_entry(row, int(feature), sign)
-        return added
+        if row >= sigma.nOutput:
+            raise ValueError('an order-zero concept lies outside the order-zero Sigma')
+        if sigma.find(row, int(feature)) is not None:
+            return False
+        sigma.admit(row, int(feature), negated=bool(negated))
+        return True
 
     @torch.no_grad()
-    def _start_order_zero_entry(self, row, percept, sign):
-        """A member joins the concept: its entry on the member's row is
-        written at one (at zero for a candidate, ``sign`` zero), or added
-        to; a member declared to tell against the concept is an entry below
-        zero. A concept has one entry on a row: where it already has a
-        weighted entry on the row, a member of the other sign leaves it as
-        it is. A candidate is admitted at nothing (``SparseSigmaLDU.admit``)."""
+    def _start_order_zero_entry(self, row, percept):
+        """The concept's entry on the percept that brought it, at one; an
+        edge already admitted there and not yet moved from where it began
+        is written at one."""
         sigma = self.install_order_zero()
         if row >= sigma.nOutput:
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         percept = int(percept)
         entry = sigma.find(row, percept)
         if entry is None:
-            if sign < 0:
-                sigma.add(row, percept, 1., negated=True)
-            elif sign > 0:
-                sigma.add(row, percept, 1.)
-            else:
-                sigma.admit(row, percept)
-        elif sign > 0 and float(sigma.w()[entry]) >= 0:
             sigma.add(row, percept, 1.)
-        elif sign < 0 and float(sigma.w()[entry]) == 0:
-            sigma.set_w(entry, -1.)
+        else:
+            sigma.set_w(entry, 1.)
 
     def concept_of_basic_percept(self, percept):
         """The order-zero concept a nominated row brought, or ``None``, as
@@ -15200,9 +15194,20 @@ class ConceptualSpace(Space):
     def begin_concept_entry(self, row, percept):
         """An entry of the order-zero concept ``row`` on basic percept
         ``percept`` at one, and with the unit delay MTM's link to the row
-        one step back, at zero until it is learned (below zero it reads "now
-        and not before")."""
-        added = self.add_concept_feature(row, 'bp', percept, 1.)
+        one step back, begun at the weight nothing is known of until it is
+        learned (below zero it reads "now and not before")."""
+        row = int(row)
+        if not self._order0_inventory_row(row) or not 0 <= int(percept) < len(self.basic_percepts.index):
+            raise ValueError('a concept begins on an admitted basic percept from an order-zero row')
+        if getattr(self, '_frozen_concepts', None) and row in self._frozen_rows():
+            return False
+        sigma = self.install_order_zero()
+        entry = sigma.find(row, int(percept))
+        # An edge not yet moved from where it was admitted is still unknown.
+        added = entry is None or (float(sigma.entry_begun[entry]) != 1
+                                  and abs(float(sigma.w().detach()[entry]) - float(sigma.entry_begun[entry])) < 2 ** -20)
+        if added:
+            self._start_order_zero_entry(row, int(percept))
         if self.percept_delay:
             sigma = self.install_order_zero()
             if int(row) < sigma.nOutput:
@@ -15316,11 +15321,11 @@ class ConceptualSpace(Space):
 
     def _refresh_basic_selectors(self):
         """A literal over a boundary (``ps``, ``ws``) reaches each row found
-        later that carries it, its entry written at the declared weight."""
+        later that carries it, an edge admitted on it (:meth:`add_concept_feature`)."""
         basic = self.basic_percepts
-        for (row, tower, group, negated), weight in tuple(basic.selectors.items()):
+        for row, tower, group, negated in tuple(basic.selectors):
             for percept in basic.carrying(tower, group):
-                self.add_concept_feature(row, 'bp', percept, weight, negated=negated)
+                self.add_concept_feature(row, 'bp', percept, negated=negated)
 
     def _row_order(self, row):
         """Read order from the fixed contiguous block, without concept metadata."""
@@ -16486,7 +16491,7 @@ class ConceptualSpace(Space):
                 percept = self.basic_percepts.reserve(part_ids, whole_ids, word=concept_id)
                 self.basic_percepts.promote(percept)
                 if pole:
-                    self.add_concept_feature(c_row, 'bp', percept, 1., negated=True)
+                    self.add_concept_feature(c_row, 'bp', percept, negated=True)
                 else:
                     self.bring_concept(percept, c_row)
                 words = alloc.declared_classes.get('words')
@@ -16497,9 +16502,9 @@ class ConceptualSpace(Space):
             else:
                 groups = (part_ids,) if coactive and part_ids else tuple((part,) for part in part_ids)
                 for group in groups:
-                    self.add_concept_feature(c_row, 'ps', group, 1., negated=bool(pole))
+                    self.add_concept_feature(c_row, 'ps', group, negated=bool(pole))
                 for whole in whole_ids:
-                    self.add_concept_feature(c_row, 'ws', whole, 1., negated=bool(pole))
+                    self.add_concept_feature(c_row, 'ws', whole, negated=bool(pole))
             return
         for x in sym_refs:
             so = self._concept_source_order(x[1])
@@ -16555,7 +16560,7 @@ class ConceptualSpace(Space):
                     if bool((present & (evidence[slot, b, :, pole] > 0)).any()):
                         pending.add((cid, pole, col, group))
         for cid, pole, col, group in sorted(pending):
-            self.add_concept_feature(self._concept_row_of(cid), 'bp', col // 2, 1., negated=bool(pole))
+            self.add_concept_feature(self._concept_row_of(cid), 'bp', col // 2, negated=bool(pole))
 
     def cs_symbolic_phase(self, settled, *, extents=None, percepts=None, a_0=None):
         """Read native memberships once after the pump; returns ``(settled, field)``.

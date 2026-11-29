@@ -56,8 +56,8 @@ def test_unequal_attribution_shares_preserve_the_signed_demand():
     from basic_fixtures import feature
     from test_cs_sparse_weights import _cs
     owner = _cs()
-    feature(owner, 0, 'ps', 65, .25)
-    feature(owner, 0, 'ws', 3, -.75, parts=(65,))
+    feature(owner, 0, 'ps', 65, size=1.0)
+    feature(owner, 0, 'ws', 3, size=1.0, negated=True, parts=(65,))
     # Entries begin at one; the unequal shares are written on the Sigma.
     for (row, percept, negated) in order_zero_reads(owner):
         set_order_zero_weight(owner, row, percept, .75 if negated else .25)
@@ -78,10 +78,10 @@ def test_word_form_uses_positive_definitions_then_its_own_percept(gate):
     owner, book, native, allocator = fixture()
     row = word(owner, [(4, .25 * gate)])
     other = owner.basic_percepts.reserve((7,), ())
-    owner.add_concept_feature(row, 'bp', other, .75 * gate)
+    from order_fixtures import sized_feature
+    sized_feature(owner, row, 'bp', other, 1.)
     own = owner.basic_percepts.words[owner.concept_id_at_row(row)]
-    # Each entry begins at one whatever weight was declared: the form is
-    # the two percepts' mean.
+    # Each entry written at one: the form is the two percepts' mean.
     torch.testing.assert_close(book.lookup_rows(row)[:3],
                                .5 * native.W[4] + .5 * native.W[7])
     for target, percept, _, _ in owner.order_zero_reads():

@@ -222,9 +222,10 @@ def test_33_grounded_xor_with_word_boundary(tmp_path, trial, pool):
     test_native_unseeded_xor(tmp_path,pool,trial)
 
 
-def test_training_admission_admits_the_period_as_a_word(monkeypatch):
-    """Ported (fifteenth pass): a mark is a word (Alec, "All content")."""
-    from Corpus import admit_training_forms
+def test_training_admission_reads_the_period_as_a_delimiter_and_no_word(monkeypatch, taught_models):
+    """A mark is a delimiter and no word (Alec, 2026-11-29): taught the cut,
+    ``alpha.`` reads as the word ``alpha`` and the delimiter ``.``, and no
+    word concept is admitted for ``.``."""
     from Models import BaseModel
     from data import TheData
     import util
@@ -234,16 +235,15 @@ def test_training_admission_admits_the_period_as_a_word(monkeypatch):
     model = BaseModel.from_config('data/MM_corpus_orders.xml', data=TheData)[0]
     try:
         owner = model._concept_owner()
-        percepts = model.perceptualSpace.percept_store
-        admitted = nominated_forms(model, ['alpha.'])
-        forms = dict(admitted)
-        assert set(forms) == {b'alpha', b'.'}
+        ws = model.wholeSpace
+        assert ws.unit_spans_of_bytes(b'alpha.') == [(0, 5), (5, 6)]
+        assert ws.delimiter_values('cpu')[ord('.')] and not ws.delimiter_values('cpu')[ord('a')]
+        forms = dict(nominated_forms(model, ['alpha.']))
+        assert set(forms) == {b'alpha'} and forms[b'alpha'] is not None
         assert owner.interpret.word_for_form('alpha') == forms[b'alpha']
-        assert owner.interpret.word_for_form('.') == forms[b'.']
-        assert b'.' in percepts.identity.words
-        assert percepts.bytes_for(percepts.identity.word_rows[b'.']) == b'.'
-        from Meronomy import percept_spans
-        assert (5, 6) in percept_spans(b'alpha.')
+        # The mark is admitted to perception, as every unit is, and no word
+        # concept is admitted for it.
+        assert owner.interpret.word_for_form('.') is None
     finally:
         model.End()
 

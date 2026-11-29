@@ -1,6 +1,6 @@
 """Native form and detached meaning faces, paired by the shared index."""
 from Memory import STM0
-from order_fixtures import force_order
+from order_fixtures import force_order, sized_feature
 from types import SimpleNamespace
 import torch
 from torch import nn
@@ -45,7 +45,7 @@ def word(cs, parts, wholes=()):
         atoms = tuple(dict.fromkeys(atom for part, _ in selected
             for atom in (part if isinstance(part, tuple) else (part,))))
         bp = cs.basic_percepts.reserve(atoms, wholes, word=cid if positive else None)
-        cs.add_concept_feature(row, 'bp', bp, max(abs(weight) for _, weight in selected), negated=not positive)
+        sized_feature(cs, row, 'bp', bp, 1., negated=not positive)
     return row
 
 

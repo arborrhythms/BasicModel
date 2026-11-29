@@ -301,8 +301,9 @@ def test_concept_weights_do_not_change_basic_containment_premises():
     from test_review13_subspaces import word
     cs, cb, ps, ws, alloc, a, b = extended_fixture()
     left, right = word(cs, [(4, 1.)]), word(cs, [(4, 1.)])
-    cs.add_concept_feature(left, 'ws', 0, .25)
-    cs.add_concept_feature(right, 'ws', 0, .75)
+    from order_fixtures import sized_feature
+    sized_feature(cs, left, 'ws', 0, .25)
+    sized_feature(cs, right, 'ws', 0, .75)
     report = cb.mereology.containment_audit()
     assert report['support_pairs_without_weight_order'] == 0
     assert report['premises'] == 'basic_percepts'
@@ -313,8 +314,9 @@ def test_overlapping_feature_groups_collect_basic_percepts_in_the_cube():
     from test_review13_subspaces import word
     cs, cb, ps, ws, alloc, a, b = extended_fixture()
     row = word(cs, [(4, 1.)], (0, 1))
-    cs.add_concept_feature(row, 'ws', (0, 1), 1.)
-    cs.add_concept_feature(row, 'ws', 1, 1.)
+    from order_fixtures import sized_feature
+    sized_feature(cs, row, 'ws', (0, 1), 1.)
+    sized_feature(cs, row, 'ws', 1, 1.)
     bp = cs.basic_percepts.words[cs.concept_id_at_row(row)]
     assert any(member == bp for member, weight in cb.mereology._definitions([row])[row])
     value = cb.lookup_rows(row)[:cb.mereology.percept_width]

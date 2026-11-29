@@ -71,7 +71,7 @@ def test_named_and_unnamed_classes_share_the_teacher_and_opposite_edges_keep_ada
     word=cs.new_concept(order=0)
     alloc.symbol_types[word]={'word'}
     word_row=cs._csw_concept_row(0,word)
-    basic_feature(cs, word_row, "ps", 4, 1.)
+    basic_feature(cs, word_row, "ps", 4, size=1.0)
     from definition_fixtures import agreeing_views
     agreeing_views(cs, word, cid)
     owner=SimpleNamespace(_optimizer=optimizer)

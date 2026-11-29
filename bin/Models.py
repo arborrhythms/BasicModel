@@ -10552,6 +10552,18 @@ class BasicModel(BaseModel):
                 errors.add(f"first_pi_l1.{name}", entries.distance((name,)), weight=self.basic_full_l1,
                            space="PartSpace", category="reg", objective=owner)
 
+    def _sigma_l1(self, errors):
+        """The order-zero Sigma's entries read in the step held near where
+        each began (``sigmaL1``, :meth:`Layers.SparseSigmaLDU.distance`),
+        under the answer's objective, which owns them."""
+        seen = set()
+        for k, cs in enumerate(getattr(self, 'conceptualSpaces', ())):
+            sigma = getattr(cs, 'order_zero', None)
+            if sigma is not None and sigma.l1 > 0 and id(sigma) not in seen:
+                seen.add(id(sigma))
+                errors.add(f"sigma_l1.{k}", sigma.distance(), weight=sigma.l1,
+                           space="ConceptualSpace", category="reg", objective="output")
+
     def _primary_loss(self, loss_out, loss_in=None, sbow=None):
         """Compose the established task and reconstruction objective."""
         return self.loss.total(loss_out, loss_in, sbow)
@@ -15652,6 +15664,8 @@ class BasicModel(BaseModel):
                         space="ConceptualSpace", category="reg")
             if train and self.basic_full_l1 and not self._single_sentence_steps:
                 self._first_pi_l1(self.errors)
+            if train and not self._single_sentence_steps:
+                self._sigma_l1(self.errors)
             if lossRev is not None:
                 if gradient_objectives is not None:
                     gradient_objectives["reconstruction"] = (
@@ -22626,6 +22640,7 @@ class BasicModel(BaseModel):
                     from ObjectiveOwnership import registry_costs
                     if self.basic_full_l1:
                         self._first_pi_l1(close_errors)
+                    self._sigma_l1(close_errors)
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs
                     self._sentence_cost_registry = close_errors

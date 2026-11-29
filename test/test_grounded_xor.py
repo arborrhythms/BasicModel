@@ -92,9 +92,10 @@ def learn_grounded_xor(tmp_path, pool, *, separate_chooser=None, reconstruction_
     # The forms are read until MTM nominates their rows (rule 20).
     from nomination_fixtures import nominated_forms
     nominated_forms(model, ('0', '1', 'A'))
-    cs.add_concept_feature(0, 'ws', 9, 1.)
+    from order_fixtures import sized_feature
+    sized_feature(cs, 0, 'ws', 9, 1.)
     for negative in (False, True):
-        cs.add_concept_feature(0, 'ws', 10, 0., negated=negative)
+        cs.add_concept_feature(0, 'ws', 10, negated=negative)
     native = torch.zeros(3, 1, x.shape[-1], dtype=x.dtype, device=x.device)
     native[:, 0, 0] = torch.tensor([48, 49, 65])
     store = Spaces._concept_alloc_of(cs).layer()

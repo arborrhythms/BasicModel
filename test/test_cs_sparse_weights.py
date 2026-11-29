@@ -66,7 +66,7 @@ def _mint_field(cs, cid):
     """Eight existing native predicates before a composed order-0 row."""
     for i in range(8):
         row = _mint_row(cs, 0, 10000 + i)
-        basic_feature(cs, row, 'ps', 1000 + i, 1.)
+        basic_feature(cs, row, 'ps', 1000 + i, size=1.0)
     return _mint_row(cs, 0, cid)
 
 

@@ -170,11 +170,13 @@
       <xs:element name="basicFullL1" type="xs:double" minOccurs="0"/>
       <!-- The order-zero Sigma's rewiring: the steps of a period, the share
            of entries dropped at its end, the budget of entries for each
-           concept, and the decay of an entry read, a share of its step. -->
+           concept, and the L1 weight on each read entry's distance from where it began. -->
       <xs:element name="sigmaAdmissionPeriod" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="sigmaDropShare" type="xs:double" minOccurs="0"/>
       <xs:element name="sigmaConceptEntries" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="sigmaDecay" type="xs:double" minOccurs="0"/>
+      <xs:element name="sigmaL1" type="xs:double" minOccurs="0"/>
+      <!-- The start of a weight nothing is known of: drawn between this and twice it. -->
+      <xs:element name="ignorantWeight" type="xs:double" minOccurs="0"/>
       <!-- How a bounded weight is kept: clamped where read, or projected after each step. -->
       <xs:element name="clampWeights" type="clampWeightsEnum" minOccurs="0"/>
       <!-- How a clamped activation passes its gradient at a bound. -->
@@ -196,6 +198,8 @@
       <xs:element name="outputIntensity" type="xs:boolean" minOccurs="0"/>
       <!-- Whether interpret makes meta concepts and blank objects directly. -->
       <xs:element name="createMetaConcepts" type="xs:boolean" minOccurs="0"/>
+      <!-- Whether mutual implication makes a parent (true) or a link each way (false). -->
+      <xs:element name="useMetaConcepts" type="xs:boolean" minOccurs="0"/>
       <xs:element name="mereologyRefinePatience" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Radial STM idea folds (Alec 2026-07-13): the bounded reducer's
            conjunction/disjunction hosts use radmin/radmax and the radial

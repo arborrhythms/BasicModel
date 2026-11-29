@@ -304,13 +304,19 @@
          and each concept's room is filled by absent entries drawn in
          proportion to their concept's error times their row's activity
          over the period, each begun at zero; sigmaConceptEntries is the
-         budget of entries for each concept, shared by all of them. An
-         entry read in a step moves toward zero by sigmaDecay times the
-         size of its own step; an entry not read is not moved. -->
+         budget of entries for each concept, shared by all of them. The
+         loss is given sigmaL1 times the sum of the distance of each entry
+         read in the step (its row lit, its concept read) from where it
+         began; an entry not read takes nothing from it. 0 adds nothing. -->
     <sigmaAdmissionPeriod>64</sigmaAdmissionPeriod>
     <sigmaDropShare>0.125</sigmaDropShare>
     <sigmaConceptEntries>16</sigmaConceptEntries>
-    <sigmaDecay>0.0625</sigmaDecay>
+    <sigmaL1>0</sigmaL1>
+    <!-- The start of a weight nothing is known of (an entry admitted, a
+         link, a declared member): a size drawn between this and twice it,
+         below zero where the edge is negated. The stopgap for ergodic
+         weights (doc/FutureWork.md, "Ergodic exploration everywhere"). -->
+    <ignorantWeight>0.015625</ignorantWeight>
     <!-- How a bounded weight is kept in its range: forward clamps it where
          it is read; project reads it as stored and puts it back inside its
          range after each optimizer step, so a weight at its bound takes its
@@ -355,6 +361,12 @@
          and a word's object is what a unit across modality learned over
          the word's symbol holds beside it. -->
     <createMetaConcepts>true</createMetaConcepts>
+    <!-- How the identity of two concepts that imply each other is held.
+         True: a parent above the greater of their orders (the meta
+         concept). False: a link each way and no parent, which leaves the
+         order between them without ground; for the experiment of
+         doc/Philosophy.md, "Identity without a parent". -->
+    <useMetaConcepts>true</useMetaConcepts>
 
     <data>
       <dataType>numeric</dataType>

@@ -1,7 +1,7 @@
 """Compare the batched form table with the per-row read on the §64 source."""
 import torch
 
-from order_fixtures import set_order_zero_weight
+from order_fixtures import set_order_zero_weight, sized_feature
 from test_review13_subspaces import fixture, word
 
 
@@ -45,7 +45,7 @@ def test_scattered_percepts_match_single_grouped_negative_and_retained_rows():
     from test_form_subspaces import extended_fixture
     owner, book, native, _, alloc, a, b = extended_fixture()
     c = word(owner, [(4, .75), (7, -.5)], (0,))
-    owner.add_concept_feature(c, 'bp', owner.basic_percepts.words[owner.concept_id_at_row(b)], .375)
+    sized_feature(owner, c, 'bp', owner.basic_percepts.words[owner.concept_id_at_row(b)], 1.)
     rows = torch.tensor([[b, a, c, a], [a, b, c, c]])
     def check():
         book.mereology._form_valid.zero_()

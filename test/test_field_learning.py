@@ -21,8 +21,8 @@ def test_sentence_boundary_writes_present_percepts_at_the_negative_pole():
     force_order(cs, cid, 0)
     row = cs._csw_concept_row(0, cid)
     for part in (7, 8):
-        basic_feature(cs, row, 'ps', part, 0.)
-    basic_feature(cs, row, 'ws', 0, -1., parts=(7,))
+        basic_feature(cs, row, 'ps', part)
+    basic_feature(cs, row, 'ws', 0, size=1.0, negated=True, parts=(7,))
     primitive = PrimitiveProperties(1)
     primitive.teach(0, [48], [1.])
     spans = torch.tensor([[[0, 1]]])

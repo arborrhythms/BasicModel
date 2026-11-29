@@ -53,8 +53,8 @@ def test_descent_keeps_the_source_pole_and_scope():
 
 def test_percept_attribution_follows_signed_definitions_without_complements():
     cs = _cs()
-    basic_feature(cs, 0, 'ps', 65, 1.)
-    basic_feature(cs, 0, 'ws', 3, -1., parts=(65,))
+    basic_feature(cs, 0, 'ps', 65, size=1.0)
+    basic_feature(cs, 0, 'ws', 3, size=1.0, negated=True, parts=(65,))
     query = torch.zeros(sum(cs._order_caps()), 1, 1, 2)
     query[0, 0, 0] = torch.tensor([.8, .6])
     columns, values, spans = cs.cs_percept_attribution(query)

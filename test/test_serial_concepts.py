@@ -16,7 +16,7 @@ def fixture():
     # words of the staged text.
     x, y, c = b'xyc'
     for part, (_cid, row) in zip((x, y, c), rows[:3]):
-        basic_feature(cs, row, 'ps', part, 1.)
+        basic_feature(cs, row, 'ps', part, size=1.0)
     # Two packed sentences, each with one alternative and the common context.
     spans = torch.tensor([[[0, 1], [2, 3], [4, 5], [6, 7]]])
     native = dict(indices=torch.tensor([[x, c, y, c]]), part_spans=spans)

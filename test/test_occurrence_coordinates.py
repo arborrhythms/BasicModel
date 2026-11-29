@@ -10,7 +10,7 @@ def test_reset_clears_only_the_selected_fields_time_band(tmp_path):
     from test_grounded_xor import grounded_model
     model, _ = grounded_model(tmp_path)
     cs = model._concept_owner()
-    basic_feature(cs, 0, 'ps', 7, 1.)
+    basic_feature(cs, 0, 'ps', 7, size=1.0)
     spans = torch.tensor([[[0, 1]], [[0, 1]]])
     cs.cs_read_memberships((torch.tensor([[7], [7]]), spans, None,
                            torch.tensor([[65], [65]]), spans), spans)
@@ -74,7 +74,7 @@ def test_percept_group_keeps_no_member_band_and_one_field_time(tmp_path):
     from test_grounded_xor import grounded_model
     model, _ = grounded_model(tmp_path)
     cs = model._concept_owner()
-    basic_feature(cs, 0, 'ps', 7, 1.)
+    basic_feature(cs, 0, 'ps', 7, size=1.0)
     spans = torch.tensor([[[0, 1]]])
     cs.cs_read_memberships((torch.tensor([[7]]), spans, None, torch.tensor([[65]]), spans), spans)
     field = cs._percept_field

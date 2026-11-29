@@ -26,9 +26,11 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
         optimizer.zero_grad()
         prediction = model.forward(values)[2].reshape(-1)
         error = (prediction-target).square().mean()
-        error.backward() if backward is None else backward(model,optimizer,error)
+        # The Sigma's L1 term (``sigmaL1``) on the entries this read reached.
+        objective = error + sigma.l1 * sigma.distance() if sigma.l1 else error
+        objective.backward() if backward is None else backward(model,optimizer,objective)
         evaluations[0] += 1
-        return error
+        return objective
     for _ in range(steps):
         optimizer.step(loss)
     # The Sigma's period ends with the fit's steps: the absent pairs whose

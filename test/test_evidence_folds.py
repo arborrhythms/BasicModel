@@ -20,12 +20,12 @@ def test_seam_never_invents_counterevidence_from_an_absent_property():
     primitive = PrimitiveProperties(2)
     primitive.teach(0, [48, 49], [0., 1.])
     primitive.teach(1, [48, 49], [1., 0.])
-    basic_feature(cs, 0, 'ws', 0, 1., parts=(48, 49))
+    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(48, 49))
     spans = torch.tensor([[[0, 1]]])
     raw = torch.tensor([[65]])
     read = cs.cs_read_memberships((raw, spans, primitive, raw, spans), spans)
     assert read.count_nonzero() == 0
-    basic_feature(cs, 0, 'ws', 1, -1., parts=(48, 49))
+    basic_feature(cs, 0, 'ws', 1, size=1.0, negated=True, parts=(48, 49))
     raw = torch.tensor([[48]])
     read = cs.cs_read_memberships((raw, spans, primitive, raw, spans), spans)
     # Item 1.4, §10.2: nothing is read against a row. Property 0's row

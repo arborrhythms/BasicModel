@@ -29,7 +29,7 @@ def read_collection(owner, points, edges):
 def collect(owner, row, percepts):
     """Add witnessed basic percepts to one collection and refresh its bounds."""
     for percept in percepts:
-        owner.add_concept_feature(row, 'bp', int(percept), 1.)
+        owner.add_concept_feature(row, 'bp', int(percept))
     owner.similarity_codebook.W[row].copy_(code(owner, row))
 
 

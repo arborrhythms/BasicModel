@@ -1,5 +1,4 @@
 """Native concept identity, learned output, and its independent ordered inverse."""
-from basic_fixtures import feature as basic_feature
 from order_fixtures import force_order, order_zero_reads, set_order_zero_weight
 from pathlib import Path
 from types import SimpleNamespace
@@ -106,12 +105,11 @@ def test_native_cli_curriculum_learns_output_and_keeps_located_inverse(trial, mo
     unpromoted, _, without_intersection = fit('data/XOR_exact.xml', promotion=False)
     # Without promotion no conjunction row is reserved: the Sigma's entries
     # admitted across the places read XOR through the chart alone, far
-    # below the best affine reading (0.25). They read it exactly (1e-14)
-    # with sigmaDecay at zero; at 1/16 each read entry gives back a
-    # sixteenth of the fit's last step, and the fit ends on that step.
+    # below the best affine reading (0.25), and exactly with no L1 term
+    # (``sigmaL1`` 0).
     assert unpromoted._concept_owner().basic_percepts.full
     assert not unpromoted._concept_owner().basic_percepts.conjunctions
-    assert without_intersection < 2 ** -6
+    assert without_intersection < 1e-6
     values = torch.tensor([[0.,0.],[0.,1.],[1.,0.],[1.,1.]])
     design = torch.cat((values,torch.ones(4,1)),1)
     target = torch.tensor([0.,1.,1.,0.])
@@ -133,7 +131,11 @@ def test_contained_ordered_group_reconstructs_at_its_extent():
         force_order(cs, 30000 + index, 0)
         row = cs._csw_concept_row(0, 30000 + index)
         group = tuple(radix.get_id(bytes([value])) for value in text.encode())
-        basic_feature(cs, row, 'ps', group, 1.)
+        # The concept is brought by its group's row (its entry there at
+        # one, the slot's diagonal the way back reads); a declared member
+        # would be an edge only.
+        basic = cs.basic_percepts
+        cs.bring_concept(basic.promote(basic.reserve(group, ())), row)
         assert radix.get_id(text.encode()) is None
     understanding = model.understand(_bytes(texts))
     # Isolate PartSpace attribution. Its group spans the word extent even

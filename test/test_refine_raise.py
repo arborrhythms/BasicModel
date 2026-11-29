@@ -136,8 +136,8 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
     _mint_row(cs, 0, 100)
     individual = _mint_row(cs, 1, 101)
     cs.add_concept_edge(individual, 0, 1.)
-    basic_feature(cs, 0, 'ps', (1, 2) if grouped else 1, 1.)
-    basic_feature(cs, 0, 'ps', (3, 4) if grouped else 2, -1.)
+    basic_feature(cs, 0, 'ps', (1, 2) if grouped else 1, size=1.0)
+    basic_feature(cs, 0, 'ps', (3, 4) if grouped else 2, size=1.0, negated=True)
     ids = torch.tensor([[1, 2, 99, 3, 4] if grouped else [1, 99, 2]])
     starts = torch.arange(ids.shape[1])
     spans = torch.stack((starts, starts + 1), -1)[None]

@@ -1556,7 +1556,7 @@ class MediumTermMemory(MemoryStore):
                 for _, reference in entry.refinement['members']:
                     if reference[:1] != ('bp',):
                         raise ValueError('a percept collection requires basic percept references')
-                    owner.add_concept_feature(row, 'bp', reference[1], 1.)
+                    owner.add_concept_feature(row, 'bp', reference[1])
                 return
             from MemoryPaths import membership, member
             order = entry.refinement.get('member_order')
