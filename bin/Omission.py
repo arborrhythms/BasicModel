@@ -222,17 +222,21 @@ def stage(model):
     word_values = isp._ar_embedded_N.detach()
     if hiding:
         word_values = word_values.clone()  # the target is about to restore hidden content
+    # A delimiter is said back, not reconstructed: its accuracy is not counted.
+    delimiters = source.get('unit_delimiters')
+    counted = (valid & ~delimiters[..., None] if torch.is_tensor(delimiters)
+               and delimiters.shape == valid.shape[:2] else valid)
     prepared.update(native=native, word_values=word_values, valid=valid.detach().clone(),
+                    counted=counted.detach().clone(),
                     ids=isp._ar_word_part_ids.detach().clone(), spans=spans)
     if hiding or 'unit_spans' not in native:
         surface, units = prepared['units']
         prepared['word_bytes'] = TargetWords((surface, units))
         if hiding and getattr(ps, 'form_links', None) is not None and 'unit_longest' in source:
-            from WordSurfaces import bytes_at, trimmed_spans
-            trimmed = trimmed_spans(surface, units)
-            lengths = trimmed[..., 1] - trimmed[..., 0]
+            from WordSurfaces import bytes_at
+            lengths = (units[..., 1] - units[..., 0]).clamp_min(0)
             width = min(surface.shape[1], source['unit_longest'])
-            data, _ = bytes_at(surface, trimmed, lengths > 0, width)
+            data, _ = bytes_at(surface, units, lengths > 0, width)
             prepared['withheld_form_rows'] = ps.form_links.read(
                 data.flatten(0, 1), lengths.flatten(), admit=False).reshape_as(lengths)
     model._omission_targets = prepared
@@ -285,7 +289,7 @@ def observe(model, sid, reverse, *, active=None):
         return
     raw = targets['raw'][:, 0]
     decoded = reverse.materialize()[:, 0]
-    valid = targets['valid'] & (targets['sentences'] == sid)[..., None]
+    valid = targets['counted'] & (targets['sentences'] == sid)[..., None]
     if active is not None:
         valid = valid & active[:, None, None]
     correct = valid & correct_spans(raw, decoded, targets['spans'])

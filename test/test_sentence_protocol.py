@@ -58,6 +58,7 @@ def test_no_mid_sentence_reopening_even_under_conflict(monkeypatch):
     assert len(calls)==1
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
 def test_repeated_word_is_not_reminted():
     model=_make_model();model.eval()

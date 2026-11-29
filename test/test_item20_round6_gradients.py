@@ -1,10 +1,12 @@
 """Direct gradient ownership certificates for the common order-zero loop."""
+import pytest
 from dataclasses import replace
 from types import SimpleNamespace as NS
 import torch
 from nomination_fixtures import recurrent_word
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, monkeypatch):
     from test_native_attention_field import _model
     model = _model(tmp_path, monkeypatch)
@@ -218,7 +220,9 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     credit = generate_credit(model.languageSpace, audit, parent[:, None], torch.ones(1, 1, 2, 9))
     errors.add('output.walk_credit', credit, category='output', objective='output', side='A')
     assert any(g is not None and bool(g.abs().any()) for g in gradient('output.walk_credit', tuple(policy.parameters())))
-    assert proposal.realization_field.where[0].tolist() == [[0, 1], [2, 3]]
+    # No delimiter was read, so none is said between the two words: no
+    # space is written after a word by rule.
+    assert proposal.realization_field.where[0].tolist() == [[0, 1], [1, 2]]
 
 
 def test_concept_activation_preserves_both_poles_including_neither():

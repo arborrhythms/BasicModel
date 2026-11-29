@@ -18,7 +18,7 @@ class Reading(NamedTuple):
     where it took none); ``alternatives`` marks a look whose word was drawn
     from several eligible words, a departure's menu."""
     values: torch.Tensor              # [B, W, D] each interpreted word's key
-    accepted: torch.Tensor            # [B, W] interpreted
+    accepted: torch.Tensor            # [B, W] taken: interpreted, or a delimiter read
     descended: torch.Tensor           # [B, W] read whole with no word concept
     actions: torch.Tensor             # [B, looks] the word each look took
     alternatives: torch.Tensor        # [B, looks] had multiple eligible occurrences
@@ -31,9 +31,11 @@ class Reading(NamedTuple):
 class SentenceReading:
     """One path's reading of a sentence, advanced look by look."""
     def __init__(self, chooser, keys, spans, known, poles, limit, width, history, *,
-                 exploit=None, departure=None, replay_until=None):
+                 exploit=None, departure=None, replay_until=None, delimiters=None):
         self.chooser, self.keys, self.spans = chooser, keys, spans
         self.known, self.poles, self.limit = known, poles, limit
+        # The units the cut stands alone: looked at and read, never interpreted.
+        self.delimiters = torch.zeros_like(known) if delimiters is None else delimiters
         self.width, self.exploit = width, exploit
         self.departure = spans.new_full((len(keys),), -1) if departure is None else departure
         self.replay_until = self.departure if replay_until is None else replay_until
@@ -54,10 +56,13 @@ class SentenceReading:
         self.proposals[:, turn] = proposal
         self.taken += 1
 
-    def record(self, index, interpreted):
-        """The word ``index`` interpreted where ``interpreted``."""
-        picked = (torch.arange(self.known.shape[1], device=index.device)[None] == index[:, None]) & interpreted[:, None]
-        self.accepted = self.accepted | picked
+    def record(self, index, interpreted, read=None):
+        """The word ``index`` interpreted where ``interpreted``; a delimiter
+        at ``index`` is taken, unread no more, where ``read``."""
+        at = torch.arange(self.known.shape[1], device=index.device)[None] == index[:, None]
+        picked = at & interpreted[:, None]
+        taken = picked if read is None else picked | (at & read[:, None])
+        self.accepted = self.accepted | taken
         self.values = torch.where(picked[..., None], self.keys, self.values)
 
     def reading(self):

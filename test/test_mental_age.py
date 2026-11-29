@@ -1,4 +1,5 @@
 """Mental age is measured on the instance that will use it."""
+import pytest
 import torch
 
 from AgeChart import chart
@@ -129,15 +130,17 @@ def test_identity_at_a_requested_age(tmp_path, monkeypatch, at_mental_age):
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_counting_above_the_input_bound_reports_the_unavailable_presentation(tmp_path, monkeypatch, eager_reading):
     from Assessment import _text_row
     from test_item17_places import model_for
-    model = model_for(tmp_path, monkeypatch)
+    # Eight units, below the fifteen of the sentence.
+    model = model_for(tmp_path, monkeypatch, word_buckets='8')
     try:
         cases = next(cases for _, name, cases in chart() if name == 'count to nine')
         result = _text_row(model, cases)
         assert result['status'] == 'unavailable'
         assert result['passed'] == 0 and result['total'] == result['unavailable'] == 1
-        assert '9 words' in result['cases'][0]['unavailable']
+        assert '15 units' in result['cases'][0]['unavailable']
     finally:
         model.End()

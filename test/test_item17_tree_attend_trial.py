@@ -8,6 +8,7 @@ no assertion is made on the outcome of a draw or of learning. Steps 3 to 5
 the reading lesson) were retired in the eleventh pass: the context's query,
 the request's start and the reading lesson they read are gone (rule 80);
 the model's own reading is measured in ``test_item17_own_reading``."""
+import pytest
 import os
 
 import torch
@@ -811,6 +812,7 @@ def single_period_codes(addresses, period):
     return ((torch.stack((phase.sin(), phase.cos()), -1) + 1) / 2).float()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
     """Step 2, a record. On the lesson's distinct sentences, for every word
     p: a request for p's place concept alone, carried down as the source

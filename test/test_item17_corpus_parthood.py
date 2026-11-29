@@ -1,7 +1,9 @@
 """Verify MTM's fallback decisions while the configured model learns its corpus."""
+import pytest
 from types import SimpleNamespace
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_corpus_candidate_matches_follow_the_two_coverages(monkeypatch):
     import FamiliarTier
     from Memory import MediumTermMemory

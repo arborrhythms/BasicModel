@@ -347,25 +347,6 @@ def word_tiling(byte_seq, separators=_WORD_SEPARATORS):
     return spans
 
 
-def pin_word_spans(byte_seq, spans):
-    """Pin maximal letter runs while retaining the nonword refinement cut.
-
-    Learned property boundaries can still distinguish digits, punctuation
-    and whitespace. They cannot split a word, join it to a nonletter or
-    extend any input extent through the NUL padding sentinel.
-    """
-    raw=bytes(_as_bytes(byte_seq)).split(b'\0',1)[0]
-    result=word_spans(raw)
-    for lo,hi in spans:
-        start=None
-        for at in range(max(0,int(lo)),min(int(hi),len(raw))):
-            if _letter(raw[at]):
-                if start is not None:result.append((start,at));start=None
-            elif start is None:start=at
-        if start is not None:result.append((start,min(int(hi),len(raw))))
-    return sorted(set(result))
-
-
 def span_table(starts, ends, *, padded=False):
     """Pack ordered, disjoint boundary masks. One byte bounds the maximum row count."""
     batch, width = starts.shape
@@ -393,8 +374,8 @@ def sentence_unit_spans(compact, learned, *, include_gaps):
     """Lay out PartSpace units from the observed slab and the model's ordered cuts.
 
     InputSpace removes NULs from its delivered surface. Learned coordinates
-    refer to that surface. A row without a usable cut retains the percept-run
-    fallback. In mixing mode each uncovered run is itself a unit.
+    refer to that surface. A row without a usable cut is one whole. In mixing
+    mode each uncovered run is itself a unit.
     """
     batch, width = compact.shape
     if not width:
@@ -413,22 +394,15 @@ def sentence_unit_spans(compact, learned, *, include_gaps):
         after = torch.nn.functional.pad(starts[:, 1:], (0, 1), value=True)
         starts, ends = live & (starts | before), live & (ends | after | (pos + 1 == lengths))
 
-    letter = ((65 <= compact) & (compact <= 90)) | ((97 <= compact) & (compact <= 122))
-    digit = (48 <= compact) & (compact <= 57)
-    # chr(byte).isspace() over the delivered byte alphabet.
-    space = (((9 <= compact) & (compact <= 13)) | ((28 <= compact) & (compact <= 32))
-             | (compact == 133) | (compact == 160))
-    kind = torch.where(letter, 1, torch.where(digit, 2, torch.where(space, 0, 3)))
-    keep = live if include_gaps else live & ~space
-    fallback_start = keep & (kind != torch.nn.functional.pad(kind[:, :-1], (1, 0), value=-1))
-    fallback_end = keep & ((kind != torch.nn.functional.pad(kind[:, 1:], (0, 1), value=-1))
-                           | (pos + 1 == lengths))
+    # A row with no cut is one whole, as the untaught tiling reads it.
+    fallback_start = live & (pos == 0)
+    fallback_end = live & (pos + 1 == lengths)
     use_learned = valid.any(1, keepdim=True)
     return span_table(torch.where(use_learned, starts, fallback_start),
                       torch.where(use_learned, ends, fallback_end), padded=True)
 
 
-def word_property_runs(surface, spans, active, offsets, signatures, discard, digit_bits, slots, *, dtype):
+def word_property_runs(surface, spans, active, offsets, signatures, discard, slots, *, dtype):
     """Count observed bytes in each word's contiguous primitive-property runs."""
     batch, width = active.shape
     length = surface.shape[1]
@@ -444,8 +418,7 @@ def word_property_runs(surface, spans, active, offsets, signatures, discard, dig
     sig = signatures[surface.long()]
     live = ((word >= 0) & (positions < hi.gather(1, seat)) & active.gather(1, seat)
             & (sig != 0) & ((sig & discard) == 0))
-    separate = ((word[:, 1:] != word[:, :-1]) | (sig[:, 1:] != sig[:, :-1])
-                | ((sig[:, 1:] & digit_bits) != 0))
+    separate = (word[:, 1:] != word[:, :-1]) | (sig[:, 1:] != sig[:, :-1])
     start = live & torch.nn.functional.pad(separate, (1, 0), value=True)
     rank = start.long().cumsum(1)
     before = torch.nn.functional.pad(rank, (1, 0))
@@ -457,28 +430,6 @@ def word_property_runs(surface, spans, active, offsets, signatures, discard, dig
     first = edges.scatter_reduce(1, target, torch.where(keep & start, at, 0), reduce='amax')
     last = edges.scatter_reduce(1, target, torch.where(keep, at + 1, 0), reduce='amax')
     return counts.reshape(batch, width, slots, 256), torch.stack((first, last), -1).reshape(batch, width, slots, 2)
-
-
-def pin_word_table(byte_ids, spans, *, padded=False):
-    """Pin the maximal pre-NUL letter runs over an ordered, disjoint span table."""
-    batch, width = byte_ids.shape
-    if not width or not batch:
-        return spans.new_zeros(batch, max(1, width) if padded else 1, 2)
-    lo, hi = spans.unbind(-1)
-    positions = torch.arange(width, device=byte_ids.device).expand(batch, width).contiguous()
-    valid = hi > lo
-    starts = torch.where(valid, lo, width).contiguous()
-    seat = torch.searchsorted(starts, positions, right=True) - 1
-    end = hi.gather(1, seat.clamp_min(0))
-    live = (byte_ids == 0).long().cumsum(1) == 0
-    letter = live & (((byte_ids >= 65) & (byte_ids <= 90)) | ((byte_ids >= 97) & (byte_ids <= 122)))
-    # A nonword byte inherits its learned extent. Adjacent extents are
-    # distinct even when both have the same byte class.
-    labels = torch.where(letter, -2, torch.where(live & (positions < end), seat, -1))
-    absent = torch.full_like(labels[:, :1], -1)
-    start = (labels != -1) & (labels != torch.cat((absent, labels[:, :-1]), 1))
-    stop = (labels != -1) & (labels != torch.cat((labels[:, 1:], absent), 1))
-    return span_table(start, stop, padded=padded)
 
 
 def attested_divisions(raw, spans, singletons, spellings, lengths, *, padded=False):

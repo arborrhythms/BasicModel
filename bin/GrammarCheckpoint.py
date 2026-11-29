@@ -29,7 +29,8 @@ def catalog(model):
         roles=[], chooser_role_context=0, occupation_schema=4, categories=list(TheGrammar.categories),
         syntactic={name:list(module._by_name) for name,module in model.named_modules()
                    if isinstance(module,SyntacticLayer)},
-        operation={name:dict(binary=module.op_names,unary=module.unary_names)
+        operation={name:dict(binary=module.op_names,unary=module.unary_names,
+                             fragments=[kind for kind,_ in module.fragment_kinds])
                    for name,module in model.named_modules() if isinstance(module,OperationSelectionLayer)})
 
 
@@ -157,7 +158,9 @@ def align(model, state, old):
         tools = (0,)+tuple(-1 if i<0 else 1+i for i in binary)+tuple(
             -1 if i<0 else 1+len(old_ops['binary'])+i for i in unary)+tuple(
             range(1+len(old_ops['binary'])+len(old_ops['unary']),
-                  7+len(old_ops['binary'])+len(old_ops['unary'])))
+                  7+len(old_ops['binary'])+len(old_ops['unary'])))+tuple(
+            -1 if i<0 else 7+len(old_ops['binary'])+len(old_ops['unary'])+i
+            for i in _mapping(old_ops.get('fragments', []), new_ops['fragments']))
         owner = model.get_submodule(prefix)
         for alias,module in model.named_modules(remove_duplicate=False):
             if module is owner:

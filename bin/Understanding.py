@@ -368,6 +368,10 @@ class ConceptualField:
     # Each reading's own .where wires ``[B, readings, wires]``: its
     # percept's, muxed in at the lookup; read on the way back (FieldReverse).
     wires: Any = None
+    # Percepts said with no concept row, each at its own start ``[B, S, 2]``
+    # (percept row, start; ``-1`` where none): the delimiters held between
+    # the readings, pasted whole on the way back.
+    said: Any = None
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -384,6 +388,7 @@ class ConceptualField:
         object.__setattr__(value, 'when', self.when)
         object.__setattr__(value, 'percepts', self.percepts)
         object.__setattr__(value, 'wires', self.wires)
+        object.__setattr__(value, 'said', self.said)
         return value
 
 

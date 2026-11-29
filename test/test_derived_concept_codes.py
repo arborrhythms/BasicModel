@@ -3,6 +3,7 @@
 The outgoing lookup/blend tests are retained in review13-settled-before.
 The settled native-subspace arithmetic is in test_review13_subspaces.py.
 """
+import pytest
 from Memory import STM0
 from types import SimpleNamespace
 import torch
@@ -50,6 +51,7 @@ def test_frozen_lookup_does_not_admit_symbol_concept_pairs():
     assert (alloc.next_id, tuple(alloc.layer()._tensor_row_keys)) == before
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(eager_reading):
     from test_mm_xor import _fresh_model
     model, _, _ = _fresh_model('data/XOR_grammar.xml')

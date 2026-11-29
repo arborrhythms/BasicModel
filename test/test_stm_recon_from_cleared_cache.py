@@ -232,6 +232,7 @@ def test_cache_clears_and_chart_generate_rederives_from_stm():
         f"got {ss.generate_rules!r}")
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_reverse_from_cleared_cache_is_drivable_and_decodable():
     """After clearing the cache, reverseReconstruct reads its owned understanding
     and returns the indexed word bytes (round 3a's rung-zero contract). This

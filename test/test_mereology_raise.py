@@ -64,11 +64,15 @@ def test_conceptualspace_owns_run_structure_layer():
 
 
 def test_run_structure_over_word_spans_counts_words():
-    ws = _word_ws()
-    # "ab cd ef": whitespace (byte 32) at positions 2 and 5 -> word spans
-    # (0,2),(3,5),(6,8); the Layer reports 3 runs (== word count), 2 gaps.
+    from taught_cut import install_space, taught_cut
+    cut = taught_cut()
+    ws = install_space(_word_ws(), cut)
+    # "ab cd ef": the taught cut turned the space on as a delimiter, so the
+    # rung of runs between delimiters is the word spans (0,2),(3,5),(6,8);
+    # the Layer reports 3 runs (== word count), 2 gaps.
     concepts = torch.tensor([[97, 98, 32, 99, 100, 32, 101, 102]], dtype=torch.long)
-    spans = ws.stage_analysis_spans(concepts)              # [B, K, 2]
+    ws.stage_analysis_spans(concepts)
+    _, spans, _ = ws._staged_tiling_ladder                  # [B, K, 2]
     from Layers import RunStructureLayer
     out = RunStructureLayer()(spans.to(torch.float32))        # the forward data path
     assert int(out["n_runs"][0]) == 3

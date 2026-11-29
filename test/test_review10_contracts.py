@@ -102,6 +102,7 @@ def test_margin_probe_records_only_training_gradient_and_actual_policy_motion():
     assert torch.equal(rng, torch.random.get_rng_state())
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_small_frozen_evaluator_keeps_definition_rows_and_reservations():
     from Spaces import _concept_alloc_of
     import eval_nanochat_grammar as gate

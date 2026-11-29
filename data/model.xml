@@ -26,16 +26,13 @@
          fraction of the allowance; the chooser reads the rounds left. -->
     <reductionCost>1</reductionCost>
     <interpretBias>1</interpretBias>
-    <!-- The probability that a look over a run of words takes the idea the
-         basic level reads from it as one constituent. -->
-    <fragmentBias>0</fragmentBias>
     <!-- The pairs of words a sentence may tie (WordTies). -->
     <wordTieCapacity>256</wordTieCapacity>
     <!-- The candidate entries held at a look, and the penalty on each. -->
     <candidateCapacity>64</candidateCapacity>
     <candidatePenalty>0.2</candidatePenalty>
     <!-- The most things present at one look whose offers are read; more raises. -->
-    <candidateThings>64</candidateThings>
+    <candidateThings>128</candidateThings>
     <!-- The least value at which a structure is read. -->
     <structureReadThreshold>0.001</structureReadThreshold>
     <!-- The rows of the table a look presents: the attended percepts, half
@@ -53,6 +50,9 @@
     <generateBudget>32</generateBudget>
     <!-- Raw bytes in one word; lexical tables reserve EOS separately. -->
     <wordSurfaceCapacity>64</wordSurfaceCapacity>
+    <!-- The delimiter units held in a row between two constituents (and
+         before the first and after the last); more are counted, not held. -->
+    <delimiterRun>4</delimiterRun>
     <!-- Cued retrieval scores this many recent candidates, then returns top-K. -->
     <ltmWindow>1024</ltmWindow>
     <!-- LTM retention: bounded age and value choose rows under capacity pressure. -->
@@ -301,6 +301,15 @@
          absolute distance of each weight from where it began, added to the
          objective that owns it. 0 adds nothing. -->
     <basicFullL1>0</basicFullL1>
+    <!-- How a bounded weight is kept in its range: forward clamps it where
+         it is read; project reads it as stored and puts it back inside its
+         range after each optimizer step, so a weight at its bound takes its
+         gradient and moves inward. -->
+    <clampWeights>project</clampWeights>
+    <!-- How a clamped activation passes its gradient: hard as the clamp;
+         inward the same value, and at or beyond a bound the gradient passes
+         only where a step along it brings the value back inside. -->
+    <clampActivations>inward</clampActivations>
     <!-- true links each idea kept in the idea store to the idea kept before
          it in the same stream, as a relation of the idea store over the two
          rows: a graph of transitions, neither counted nor read. -->
@@ -571,12 +580,16 @@
       <interpretation>0.5</interpretation>
       <!-- The operators that run at the start, by name, separated by
            spaces: the compose and generate rules, the compose loop's
-           attend and done, interpret, and each thought operator. "*" is
-           every one, empty is none, "-name" leaves one out. An operator
-           that does not run is never taken: a rule is on neither the
-           compose chooser's menu nor the walk's. Where done does not run,
-           the compose loop takes attend while a word is left, then done.
-           The curriculum raises the flags as it teaches
+           attend, done and fragments (lowerFragment and so on, one for
+           each composing operation with a result), interpret, and each
+           thought operator. "*" is every one that is not a fragment,
+           "*Fragment" every fragment, empty is none; "-name" or
+           "-*Fragment" leaves out what it names, whatever else names it.
+           An operator that does not run is never taken: a rule is on
+           neither the compose chooser's menu nor the walk's. Where done
+           does not run, the compose loop takes attend while a word is
+           left, then done. A fragment not running is still taught which
+           is taken. The curriculum raises the flags as it teaches
            (LanguageSpace.make_available); they are saved with the model. -->
       <rulesAvailable>* -done</rulesAvailable>
     </language>
@@ -757,13 +770,9 @@
     <butterfly>false</butterfly>
     <lbgThreshold>0.5</lbgThreshold>
     <divideWithinWhole>true</divideWithinWhole>
-    <digitWholes>false</digitWholes>
-    <boundaryTypes>canonical</boundaryTypes>
-    <whitespaceUnits>false</whitespaceUnits>
-    <boundaryLearningRate>0.0</boundaryLearningRate>
-    <boundaryDensityWeight>0.05</boundaryDensityWeight>
-    <boundaryUpdateEvery>32</boundaryUpdateEvery>
-    <boundaryTypeWeight>0.25</boundaryTypeWeight>
+    <boundaryTypes>none</boundaryTypes>
+    <boundaryLearningRate>1.0</boundaryLearningRate>
+    <boundaryUpdateEvery>4</boundaryUpdateEvery>
     <!-- 0: the unit seed of the codebooks. -->
     <initScale>0</initScale>
     <attention>off</attention>

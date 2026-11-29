@@ -204,6 +204,7 @@ def test_native_numeric_paths_share_one_head_and_one_update(explores, monkeypatc
         model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_omission_keeps_targets_off_the_reading_path(tmp_path, monkeypatch):
     from Omission import Draw
     from test_compiled_word_chunk import _tiny_canonical_model
@@ -296,6 +297,7 @@ def test_native_verbal_paths_finish_before_one_commit(tmp_path, monkeypatch, exp
         model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from Omission import Draw
@@ -336,8 +338,9 @@ def test_hidden_word_changes_only_loss_targets_through_the_close(tmp_path, monke
         model._tensor_peer_while_eager = True
         model.inputSpace.data.has_supervised_outputs = False
         def hide(valid, *, training):
+            # The second word, unit 2 after the delimiter under the taught cut.
             forms = torch.zeros_like(valid)
-            forms[:, 1] = valid[:, 1]
+            forms[:, 2] = valid[:, 2]
             return Draw(forms.any(-1), forms, torch.zeros(len(valid), dtype=torch.long))
         monkeypatch.setattr(model.omission, 'draw', hide)
         # Compare the forward and its writes before learning from distinct targets.
@@ -508,6 +511,7 @@ def test_old_twin_checkpoint_keys_are_dropped_and_named(tmp_path, monkeypatch):
         model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_kept_verbal_output_reaches_the_live_understanding_and_conditioner(tmp_path, monkeypatch):
     from dataclasses import replace
     from test_compiled_word_chunk import _tiny_canonical_model
@@ -670,6 +674,7 @@ def test_thought_preview_keeps_scored_reference_arrivals_unchanged():
     assert plan['prepared_root'] is committed and view.reference == -1
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
     """The two operands reach grammar right to left through native decisions."""
     from pathlib import Path

@@ -1,5 +1,6 @@
 """Conditional speech through the public answer of the lesson model with its full grammar."""
 
+import pytest
 import torch
 
 from test_item17_echo import answer_text
@@ -78,6 +79,7 @@ def test_the_answer_depends_on_the_spoken_request(tmp_path, monkeypatch, eager_r
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_production_operands_are_available_before_the_answer_is_scored(tmp_path, monkeypatch, eager_reading):
     from Output import emitted_meanings
     import WholePaths

@@ -382,6 +382,7 @@ def test_cost_certificate_has_no_pairwise_or_three_axis_union_workspace():
             pairwise_tensor=False, rows_bytes_width_tensor=False), indent=2)+'\n')
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_lesson_certificate(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, word_buckets='16')
@@ -422,9 +423,6 @@ def test_contrast_table_reads_exactly_one_and_zero():
     names = [name for name, _ in _CANONICAL_PROPERTY_ROWS]
     properties = PrimitiveProperties(len(names) + 1, property_width=P)
     for row, (name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS):
-        if name == 'word':
-            properties.define_word(row)
-            continue
         targets = torch.zeros(256)
         for lo, hi in _CHAR_CLASS_RANGES[int(kind)]:
             targets[lo:hi + 1] = 1.

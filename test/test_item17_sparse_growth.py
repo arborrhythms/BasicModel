@@ -49,6 +49,7 @@ def test_58_the_sparse_sigma_is_the_full_one_on_the_learning_cases(name, lam):
     assert result['written'] > 0
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_58_the_sparse_sigma_is_the_full_one_on_the_lessons_readings():
     """The lesson's sixteen sentences read at a learning rate of zero; the
     rows the order-zero Sigma read, each reading with one word's row hidden

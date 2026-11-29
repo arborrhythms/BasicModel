@@ -3,11 +3,12 @@
 availability, by its name, held on the language space and saved with the
 model; the key ``SymbolSpace.language.rulesAvailable`` names the rules
 available at the start (the default ``* -done``: every operator but the
-compose loop's ``done``). A rule not available
+compose loop's ``done`` and its fragments). A rule not available
 is on neither the compose chooser's menu nor the walk's. Measured input to
 output on the lesson's model as it runs."""
 import os
 
+import pytest
 import torch
 
 from test_item17_places import minimal, model_for, nominate
@@ -23,7 +24,9 @@ def test_the_default_is_every_rule_and_the_values_are_saved(tmp_path, monkeypatc
     model = model_for(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
-        assert [n for n, a in zip(language.rule_names, language.rule_available.tolist()) if not a] == ['done']
+        fragments = [name for name, _ in language._fragment_kinds]
+        assert fragments
+        assert [n for n, a in zip(language.rule_names, language.rule_available.tolist()) if not a] == ['done', *fragments]
         keys = [key for key in model.state_dict() if key.endswith('languageSpace.rule_available')]
         assert keys, 'the availabilities are in the model state'
         saved = model.state_dict()
@@ -90,6 +93,7 @@ def test_with_no_rule_open_reconstruction_still_puts_back_the_words(tmp_path, mo
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatch):
     """With one rule available, the compose chooser applies only it, and the
     walk's menu at the root admits no other rule."""
@@ -100,8 +104,10 @@ def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatc
     model = model_for(tmp_path, monkeypatch, rules='surface')
     use_eager_reading(monkeypatch)
     try:
-        one, _, _ = minimal()
-        nominate(model, one)
+        # Rows of two words, which the taught cut divides at the space; a
+        # word and its mark are one unit until a cut is learned there.
+        _, two, _ = minimal()
+        nominate(model, two)
         language = model.languageSpace
         names = (*language._generate_binary_names, *language._generate_unary_names, 'STOP')
         applied, admitted = [], set()
@@ -121,9 +127,9 @@ def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatc
             return result
         monkeypatch.setattr(language, 'choose_operation', chosen)
         monkeypatch.setattr(Generative, 'inverse_menu', menus)
-        for word in one[:4]:
+        for text in two[:4]:
             with torch.no_grad():
-                read(model, word)
+                read(model, text)
                 model.End()
         print('applied', applied, '| admitted on the walk\'s menus', sorted(admitted))
         assert applied and set(applied) == {'surface'}

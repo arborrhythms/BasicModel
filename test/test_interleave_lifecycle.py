@@ -8,6 +8,7 @@ import pytest
 import torch
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('packed',[False,True])
 def test_open_read_covers_exact_native_input(tmp_path,monkeypatch,packed,eager_reading):
     import ModelAttention
@@ -43,6 +44,7 @@ def test_epoch_keeps_the_short_final_batch_once(tmp_path,monkeypatch,eager_readi
     assert seen==texts
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_checkpoint_has_no_pending_attention_queue(tmp_path,monkeypatch,eager_reading):
     from test_packed_reconstruction_parity import build_model
     model=build_model(tmp_path,word_capacity=8)
@@ -60,6 +62,7 @@ def test_checkpoint_has_no_pending_attention_queue(tmp_path,monkeypatch,eager_re
     assert int(restored._attention_words.accepted.sum())==3
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_failed_open_read_leaves_the_input_and_teacher_address(tmp_path,monkeypatch,eager_reading):
     import ModelAttention
     from test_packed_reconstruction_parity import build_model
@@ -79,6 +82,7 @@ def test_failed_open_read_leaves_the_input_and_teacher_address(tmp_path,monkeypa
     assert model._attention_words.accepted.sum()==3
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('packed',[False,True])
 def test_input_encoder_bytes_and_packed_sentence_boundaries(tmp_path,monkeypatch,packed,eager_reading):
     from test_packed_reconstruction_parity import build_model
@@ -89,10 +93,12 @@ def test_input_encoder_bytes_and_packed_sentence_boundaries(tmp_path,monkeypatch
     raw=model.inputSpace.prepPackedInput([texts]) if packed else model.inputSpace.prepInput(texts)
     with torch.no_grad():model(raw)
     spans=model._attention_spans;accepted=model._attention_words.accepted
-    assert int(accepted.sum())==6
+    # The taught cut divides at the space; no rule cuts a number from a
+    # word or into its digits: abc1, cat, dog, 01.
+    assert int(accepted.sum())==4
     assert ((spans[...,1]>spans[...,0])|~accepted).all()
     if packed:
         ids=model.inputSpace._packed_sentence_ids
-        assert ids[accepted].tolist()==[0,0,0,1,1,1]
+        assert ids[accepted].tolist()==[0,0,1,1]
     encoded=model.inputSpace.prepInput(['éééé'])
     assert encoded.flatten()[:4].tolist()==[63,63,63,63]

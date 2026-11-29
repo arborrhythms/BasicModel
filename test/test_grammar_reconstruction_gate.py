@@ -18,6 +18,7 @@ def test_symmetric_reverse_returns_one_least_residual_pair_without_search_gradie
     assert parent.grad is None
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_grammar_reconstruction_reads_the_concluded_state_before_trace_disposal(monkeypatch):
     from pathlib import Path
     import Models

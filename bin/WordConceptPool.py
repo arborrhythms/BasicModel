@@ -235,24 +235,25 @@ def prepare(model):
     ps.percept_store.identity.registered_roots()
 
 
-def read_units(pool, table, surface, units, longest, chart, discard, *, learn):
-    """Read native word names, physical seats and their property witnesses together."""
-    from WordSurfaces import bytes_at, reading_property_signatures, trimmed_spans
-    trimmed = trimmed_spans(surface, units)
-    lengths = trimmed[..., 1] - trimmed[..., 0]
-    data, valid = bytes_at(surface, trimmed, lengths > 0, longest)
+def read_units(pool, table, surface, units, longest, chart, discard, *, learn, delimiters=None):
+    """Read native word names, physical seats and their property witnesses together.
+    A delimiter (``delimiters`` ``[B, W]``) keeps its form row but names no word."""
+    from WordSurfaces import bytes_at, reading_property_signatures
+    lengths = (units[..., 1] - units[..., 0]).clamp_min(0)
+    data, valid = bytes_at(surface, units, lengths > 0, longest)
     visible = (lengths > 0) & ((data != 0) | ~valid).all(-1)
-    forms = table.read(data.flatten(0, 1), torch.where(visible, lengths, 0).flatten(),
-                       admit=False).reshape_as(lengths)
+    read = table.read(data.flatten(0, 1), torch.where(visible, lengths, 0).flatten(),
+                      admit=False).reshape_as(lengths)
+    forms = read if delimiters is None else torch.where(delimiters, -1, read)
     first = pool.used.clone()
     words, seats, arrivals = pool.read_seated(forms, learn=learn)
     live = arrivals[..., 0] >= 0
     ordinal = first + live.flatten().long().cumsum(0).reshape_as(forms) - 1
-    properties = reading_property_signatures(surface, trimmed, chart, discard, latin1_text=False)
+    properties = reading_property_signatures(surface, units, chart, discard, latin1_text=False)
     # The form row owns its spelling, and the reserved ordinal owns its
     # initial geometry. Neither needs duplicating at every input occurrence.
     records = torch.stack((arrivals[..., 0], words, seats, ordinal, properties), -1)
-    return words, seats, forms, trimmed, visible, properties, records
+    return words, seats, forms, units, visible, properties, records
 
 
 def registration_witnesses(table, roots, data, lengths):
@@ -463,10 +464,11 @@ def stage(model, fi):
     from Spaces import _analysis_property_signature
     chart, discard = _analysis_property_signature(model.wholeSpace, device=surface.device)
     learn = not getattr(owner, '_online_learning_frozen', False)
-    words, seats, forms, trimmed, visible, properties, records = read_units(
-        pool, table, surface, units, longest, chart, discard, learn=learn)
+    words, seats, forms, spans, visible, properties, records = read_units(
+        pool, table, surface, units, longest, chart, discard, learn=learn,
+        delimiters=fi.get('unit_delimiters'))
     fi.update(pool_visible=visible, pool_concept_rows=seats, pool_word_ids=words,
-              pool_form_rows=forms, pool_spans=trimmed, pool_properties=properties)
+              pool_form_rows=forms, pool_spans=spans, pool_properties=properties)
     if learn:
         # Sparse catalog updates retain the order of the actual nominations.
         # Ordinary named occurrences and padding have no record to install.

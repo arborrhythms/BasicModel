@@ -10,13 +10,17 @@ the slots alone. The slow measurement (test 8) is
 import torch
 
 
-def model_with(tmp_path, monkeypatch, texts, *, words=8, width=32):
+def model_with(tmp_path, monkeypatch, texts, *, words=8, width=32, cut=None):
     """The small model of the looks' tests with ``attend`` and ``done``
-    running, each of ``texts`` read as often as nominates its forms."""
+    running, each of ``texts`` read as often as nominates its forms;
+    ``cut``, a cut taught by the lesson of words first (``taught_cut``)."""
     from test_item14_single_output import running
     from Assessment import begin_echo_lesson
     from test_item17_places import nominate
+    from taught_cut import install
     model = running(tmp_path, monkeypatch, 'attend', words=words, width=width)
+    if cut is not None:
+        install(model, cut)
     begin_echo_lesson(model)
     nominate(model, tuple(texts))
     return model
@@ -99,7 +103,8 @@ def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, 
     import SentenceLooks
     words = ('This', 'is', 'Felix', 'Ciao')
     text = ' '.join(words)
-    model = model_with(tmp_path, monkeypatch, words + (text,))
+    from taught_cut import taught_cut
+    model = model_with(tmp_path, monkeypatch, words + (text,), cut=taught_cut())
     try:
         bank = opened_bank(model, monkeypatch, text)
         concepts = model._attention_word_concepts[:, :len(words)]
@@ -339,7 +344,8 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     from test_item14_single_output import supervise
     from test_item17_echo import echo
     text = 'This is Felix'
-    model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text))
+    from taught_cut import taught_cut
+    model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text), cut=taught_cut())
     try:
         supervise(model, monkeypatch, [text])
         # One look, then done, forced in the test only.

@@ -30,13 +30,15 @@ def lexical_forms(model, texts):
     if getattr(store, 'identity', None) is not None:
         from Corpus import admit_training_forms
         return tuple(admit_training_forms(model, texts))
-    from Meronomy import percept_spans
     from WordSurfaces import is_lexical_form
+    # The forms are the units of the model's own cut; a delimiter is none.
+    units = model.wholeSpace.unit_spans_of_bytes
+    delimiter = model.wholeSpace.delimiter_values('cpu').tolist()
     forms = set()
     for text in texts:
         raw = text.encode('ascii', errors='replace')
-        forms.update(raw[start:end] for start, end in percept_spans(raw)
-                     if end > start and is_lexical_form(raw[start:end]))
+        forms.update(raw[start:end] for start, end in units(raw)
+                     if end > start and not delimiter[raw[start]] and is_lexical_form(raw[start:end]))
     return tuple((raw, tuple(store.spell_out(raw))) for raw in sorted(forms))
 
 

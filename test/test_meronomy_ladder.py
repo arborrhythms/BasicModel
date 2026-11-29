@@ -150,15 +150,23 @@ def ladder():
 
 
 @pytest.fixture(scope="module")
+def taught_ladder():
+    """A ladder model with the cut taught by the lesson of words first."""
+    from taught_cut import taught
+    return taught(_build_ladder)
+
+
+@pytest.fixture(scope="module")
 def trained_ladder():
     """One two-presentation training pass for utility and epoch-report reads."""
     from contextlib import redirect_stdout
     from io import StringIO
     from reading_fixtures import use_eager_reading
     output = StringIO()
+    from taught_cut import taught
     with pytest.MonkeyPatch.context() as patch:
         use_eager_reading(patch)
-        m = _build_ladder()
+        m = taught(_build_ladder)
         # Numeric labels retain the forward head (loop D4).
         m.answer_synthesis = False
         # Rule 20: MTM nominates a form after recurrence. The training
@@ -183,7 +191,11 @@ def _stage(m, surfaces, *, byte_witness=False):
     x = m.inputSpace.prepInput(list(surfaces))
     with torch.no_grad():
         m._lex_embed_stem(x)
-    units = ps._forward_input["word_texts"]
+    units = ps._forward_input.get("word_texts")
+    if units is None:
+        # The word-major reading names its units by their byte extents.
+        from WordSurfaces import unit_texts
+        units, _ = unit_texts(ps._forward_input["sentence_bytes"], ps._forward_input["unit_spans"])
     ids, mask = m.inputSpace._ar_word_part_ids, m.inputSpace._ar_word_part_mask
     if byte_witness:
         fi = ps._forward_input
@@ -212,21 +224,20 @@ def _stage(m, surfaces, *, byte_witness=False):
     return units, atoms, ids, mask, m.inputSpace._ar_word_part_offsets
 
 
-def test_ladder_stem_units_are_the_staged_wholes_and_atoms_are_bytes(ladder):
-    m = ladder
-    assert m.perceptualSpace._meronomy and m.wholeSpace.digit_wholes
-    units, atoms, ids, mask, offsets = _stage(m, ["12 plus 1", "hi, there"], byte_witness=True)
-    # Digit wholes are units; whitespace runs are units (the null operation).
-    assert units[0] == ["1", "2", " ", "plus", " ", "1"]
-    assert units[1] == ["hi", ",", " ", "there"]         # punctuation is a unit
-    assert atoms[0][3] == [b"p", b"l", b"u", b"s"]       # bytes in surface order
-    assert atoms[0][0] == [b"1"] and atoms[0][1] == [b"2"]
-    assert offsets[0, :6, 0].tolist() == [0, 1, 2, 3, 7, 8]   # unit starts in bytes
-    store = m.perceptualSpace.percept_store
-    assert store.get_id(b"12") is None                   # never fused below the grammar
+def test_ladder_stem_units_are_the_staged_wholes_and_atoms_are_bytes(taught_ladder):
+    m = taught_ladder
+    assert m.perceptualSpace._meronomy
+    units, atoms, ids, mask, offsets = _stage(m, ["12 + 1", "hi, a"], byte_witness=True)
+    # The units are the cut the lesson taught: the delimiter it learned
+    # stands alone, and what lies between delimiters is one unit, a number
+    # and a word with its mark included; the atoms are the bytes.
+    assert units[0] == ["12", " ", "+", " ", "1"]
+    assert units[1] == ["hi,", " ", "a"]
+    assert atoms[0] == [[b"1", b"2"], [b" "], [b"+"], [b" "], [b"1"]]
+    assert offsets[0, :5, 0].tolist() == [0, 2, 3, 4, 5]   # unit starts in bytes
 
 
-@pytest.mark.parametrize("surface", ["21 plus 1", "11 plus 1", "1 plus 12", "aab ba"])
+@pytest.mark.parametrize("surface", ["21 + 1", "11 + 1", "1 + 12", "aab ba"])
 def test_witness_replay_is_byte_exact(ladder, surface):
     m = ladder
     units, atoms, ids, mask, offsets = _stage(m, [surface], byte_witness=True)
@@ -238,10 +249,10 @@ def test_witness_replay_is_byte_exact(ladder, surface):
     assert live == sorted(live) and all(e == s + 1 for s, e in live)
 
 
-def test_long_unit_presents_every_atom(ladder):
+def test_long_unit_presents_every_atom(taught_ladder):
     """The eager stem never truncates a unit: a 20-letter word is 20 atoms
     (the compiled loop's fixed capacity keeps its own fail-loud contract)."""
-    m = ladder
+    m = taught_ladder
     long_word = "abcdefghijklmnopqrst"
     units, atoms, ids, mask, offsets = _stage(m, [long_word + " y"], byte_witness=True)
     assert units[0] == [long_word, " ", "y"]
@@ -252,17 +263,18 @@ def test_long_unit_presents_every_atom(ladder):
 
 # -- Phase 1, step D-0: rung-0 admission by recurrence --------------------------
 
-def test_recurring_units_are_admitted_at_rung_zero_and_digits_never_fuse():
-    m = _build_ladder()                      # fresh store: no prior sightings
+def test_recurring_units_are_admitted_at_rung_zero():
+    from taught_cut import taught
+    m = taught(_build_ladder)      # fresh store: no prior sightings
     ps = m.perceptualSpace
     store = ps.percept_store
     threshold = max(1, int(getattr(ps, "chunk_promotion_threshold", 2) or 2))
-    assert store.get_id(b"plus") is None
+    assert store.get_id(b"plus") is None and store.get_id(b"12") is None
     for _ in range(threshold):
         _stage(m, ["12 plus 1"])
         ps.flush_pending_promotions()
-    assert store.get_id(b"plus") is not None            # the recurring unit
-    assert store.get_id(b"12") is None                  # digits are separate units
+    # Each recurring unit of the learned cut, a number as a word.
+    assert store.get_id(b"plus") is not None and store.get_id(b"12") is not None
     row = store._basis.lookup_rows(torch.tensor([store.get_id(b"plus")]))[0]
     atoms = store._basis.lookup_rows(torch.tensor(
         list(store.identity.admit(b"plus")))).clamp(0.0, 1.0).amax(dim=0)
@@ -281,25 +293,32 @@ def test_recurring_units_are_admitted_at_rung_zero_and_digits_never_fuse():
 
 # -- Phase 2, step 1: the descending tiling ladder (coarse over fine) -----------
 
-def test_tiling_ladder_nests_units_in_space_bounded_wholes():
-    fake = property_reader(analysis_mode="meronomy", digit_wholes=True)
-    WholeSpace.stage_analysis_spans(fake, _bytes("12 plus 1, ok"))
-    clause, coarse, fine = fake._staged_tiling_ladder
-    assert [tuple(x) for x in clause[0].tolist() if x[1] > x[0]] == [(0, 9), (10, 13)]   # cut at the comma
-    assert fake._staged_unit_clause[0].tolist() == [0, 0, 0, 0, -1, 1]   # the comma bounds, belongs to none
-    assert [tuple(x) for x in coarse[0].tolist() if x[1] > x[0]] == [(0, 2), (3, 7), (8, 10), (11, 13)]
-    assert [tuple(x) for x in fine[0].tolist() if x[1] > x[0]] == \
-        [(0, 1), (1, 2), (3, 7), (8, 9), (9, 10), (11, 13)]
-    assert fake._staged_unit_parent[0].tolist() == [0, 0, 1, 2, 2, 3]
-    assert torch.equal(fake._staged_unit_spans, fine)
-    # Fixed words end at digits even with digitWholes disabled.
-    fake = property_reader(analysis_mode="meronomy", digit_wholes=False)
-    WholeSpace.stage_analysis_spans(fake, _bytes("w0 abc123"))
-    assert [tuple(x) for x in fake._staged_unit_spans[0].tolist() if x[1] > x[0]] == [(0, 1), (1, 2), (3, 6), (6, 9)]
-    # Without digit wholes the digit run is one unit under one coarse whole.
-    fake = property_reader(analysis_mode="meronomy", digit_wholes=False)
-    WholeSpace.stage_analysis_spans(fake, _bytes("12 plus 1"))
-    assert fake._staged_unit_parent[0].tolist() == [0, 1, 2]
+def test_tiling_ladder_nests_units_in_delimiter_bounded_wholes(tmp_path):
+    ws = _build_ladder().wholeSpace
+    WholeSpace.stage_analysis_spans(ws, _bytes("12 ab, ok"))
+    clause, coarse, fine = ws._staged_tiling_ladder
+    # The cold start: nothing is learned, so there is no delimiter; the row
+    # is one unit of the fine rung, one whole and one clause.
+    assert [tuple(x) for x in clause[0].tolist() if x[1] > x[0]] == [(0, 9)]
+    assert [tuple(x) for x in coarse[0].tolist() if x[1] > x[0]] == [(0, 9)]
+    assert [tuple(x) for x in fine[0].tolist() if x[1] > x[0]] == [(0, 9)]
+    assert ws._staged_unit_parent[0, :1].tolist() == [0]
+    assert ws._staged_unit_clause[0, :1].tolist() == [0]
+    assert torch.equal(ws._staged_unit_spans, fine)
+    # The whitespace row at the atom level cuts the fine rung there.
+    A = ws._ATOMIC_COLUMNS
+    space = A + ws.well_known_atoms["whitespace"]
+    with torch.no_grad():
+        ws.atom_level[space] = 8.
+    ws._prime_predicate_masks()
+    WholeSpace.stage_analysis_spans(ws, _bytes("12 ab, ok"))
+    assert [tuple(x) for x in ws._staged_unit_spans[0].tolist() if x[1] > x[0]] == \
+        [(0, 2), (2, 3), (3, 6), (6, 7), (7, 9)]
+    # The coarse wholes are the runs between the delimiters the cut learned.
+    clause, coarse, fine = ws._staged_tiling_ladder
+    assert [tuple(x) for x in coarse[0].tolist() if x[1] > x[0]] == [(0, 2), (3, 6), (7, 9)]
+    assert ws._staged_unit_parent[0, :5].tolist() == [0, -1, 1, -1, 2]
+    assert ws._staged_unit_clause[0, :5].tolist() == [0] * 5
 
 
 # -- Phase 2b: chunk in the grammar, licensed by the tiling, admitted by utility --
@@ -427,23 +446,27 @@ def test_admitted_phrase_row_snaps_at_the_folded_slot():
     """Contract 7 inside the loop primitives: a chunk of an admitted pair
     references the phrase's row (activation one) at slot 0."""
     from Memory import ShortTermMemory
-    m = _chunk_forced_ladder()
+    from taught_cut import taught
+    m = taught(_chunk_forced_ladder)
     cs = m._concept_owner()
     # Rule 20: MTM nominates a form after recurrence; a unit carries a
-    # concept id once its form is nominated (the digits of 12 are units).
+    # concept id once its form is nominated. The pair is the first two words
+    # of the learned cut, 12 and plus, the delimiter between them no word;
+    # their shared whole is supplied below.
     from nomination_fixtures import nominated_forms
     nominated_forms(m, ["12 plus 1", "1 2"])
     _stage_tensor_peer(m, ["12 plus 1"])
     stm = m.conceptualSpace.stm
     from PrependedSymbols import word_view
     ids = word_view(m.inputSpace, "concept_ids")
-    members = (int(ids[0, 0]), int(ids[0, 1]))
+    assert int(ids[0, 1]) < 0
+    members = (int(ids[0, 0]), int(ids[0, 2]))
     cs.__dict__["_chunk_rows"] = {members: 5}
     table = cs.chunk_row_table(ids.device)
     B = 1
     wholes = torch.full((B, int(stm.capacity), 3), -1, dtype=torch.long)
     on = torch.ones(B, dtype=torch.bool)
-    for p in (0, 1):
+    for p in (0, 2):
         wholes = ShortTermMemory.functional_wholes_push(
             wholes, on, torch.tensor([0]), torch.tensor([p]), torch.tensor([0]))
     slab, count = cs.ensure_chunk_proposal_state(B, ids.device)
@@ -469,31 +492,14 @@ def test_admitted_phrase_row_snaps_at_the_folded_slot():
 # -- Word-unit assurance (Alec 2026-09-11): the tiling is learned, so the
 # model reports how many whitespace words it actually stages as one unit.
 
-def test_word_unit_fraction_is_one_on_plain_text(ladder):
-    m = ladder
+def test_word_unit_fraction_is_one_on_plain_text(taught_ladder):
+    m = taught_ladder
     m.reset_word_unit_stats()
     _stage(m, ["the quick brown fox", "jumps over it"])
     assert m.word_unit_fraction() == 1.0
     assert m.__dict__["_word_unit_stats"] == [7, 7, 7, 7]
     units = m.perceptualSpace._forward_input["word_texts"][0]
     assert [u for u in units if u.strip()] == ["the", "quick", "brown", "fox"]
-
-
-def test_word_unit_fraction_counts_digit_wholes_as_sub_word_units(ladder):
-    """``12`` is two digit units under ``digitWholes``; ``plus`` and ``1``
-    are whole words: 2 of 3 words are one unit."""
-    m = ladder
-    m.reset_word_unit_stats()
-    _stage(m, ["12 plus 1"])
-    assert m.__dict__["_word_unit_stats"] == [3, 2, 1, 1]
-    assert abs(m.word_unit_fraction() - 2.0 / 3.0) < 1e-9
-
-
-def test_fixed_words_are_units_even_on_the_atomic_cold_start(tmp_path):
-    m = _build_none_ladder(tmp_path)
-    m.reset_word_unit_stats()
-    _stage(m, ["the quick brown fox"])
-    assert m.word_unit_fraction() == 1.0
 
 
 def test_epoch_report_carries_the_word_unit_fraction(capsys, eager_reading, trained_ladder):
@@ -526,33 +532,34 @@ def _build_ladder_variant(tmp_path, name, replacements, dataset="math"):
 
 def test_packed_rows_are_laid_out_in_units_of_the_ladder(tmp_path):
     """Sentence packing budgets and lays out rows in the loop's own units
-    (whitespace and digit units included), so the staged unit mask and the
+    (the learned delimiters included), so the staged unit mask and the
     packed sentence ids agree and the stem's alignment check passes."""
-    m = _build_ladder_variant(tmp_path, "w16", [
+    from taught_cut import taught
+    m = taught(lambda: _build_ladder_variant(tmp_path, "w16", [
         ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>")])
+        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>")]))
     isp = m.inputSpace
     m._install_unit_span_fn()
     assert isp._unit_span_fn is not None
-    # "12 plus 1" = 1,2,' ',plus,' ',1 (6 units) + the joining space.
-    assert isp.sentence_unit_count("12 plus 1") == 6
-    assert isp.sentence_unit_count("12 plus 1", trailing_space=True) == 7
-    assert isp._unit_counts_by_sentence(["12 plus 1", "3 plus 4"]) == [7, 5]
-    x = isp.prepPackedInput([["12 plus 1", "3 plus 4"], ["ab cd"]])
+    # Under the learned cut "12 + 1" is five units, then the joining space.
+    assert isp.sentence_unit_count("12 + 1") == 5
+    assert isp.sentence_unit_count("12 + 1", trailing_space=True) == 6
+    assert isp._unit_counts_by_sentence(["12 + 1", "3 + 4"]) == [6, 5]
+    x = isp.prepPackedInput([["12 + 1", "3 + 4"], ["ab cd"]])
     ids = isp._packed_sentence_ids
-    assert ids[0].tolist() == [0] * 7 + [1] * 5 + [-1] * 4
+    assert ids[0].tolist() == [0] * 6 + [1] * 5 + [-1] * 5
     assert ids[1].tolist() == [0] * 3 + [-1] * 13
-    assert isp._packed_sentence_intermediate_end_mask[0, 6].item()
+    assert isp._packed_sentence_intermediate_end_mask[0, 5].item()
     with torch.no_grad():
         m._lex_embed_stem(x)                     # the alignment check passes
     active = isp._word_active_mask
     assert torch.equal(active.to("cpu"), (ids >= 0).to("cpu"))
     units = m.perceptualSpace._forward_input["word_texts"]
-    assert units[0] == ["1", "2", " ", "plus", " ", "1", " ", "3", " ", "plus", " ", "4"]
+    assert units[0] == ["12", " ", "+", " ", "1", " ", "3", " ", "+", " ", "4"]
     # A brick that does not fit in units is refused, not clipped.
     import pytest
     with pytest.raises(ValueError, match="units"):
-        isp.prepPackedInput([["12 plus 1", "3 plus 4", "5 plus 6"]])
+        isp.prepPackedInput([["12 + 1", "3 + 4", "5 + 6"]])
 
 
 def test_stem_stages_loop_constants_with_fixed_shapes(ladder):
@@ -561,13 +568,13 @@ def test_stem_stages_loop_constants_with_fixed_shapes(ladder):
     count or the STM's construction-time seed (each variation cost one
     recompile of the loop; benchmark doc, "Where did the throughput go?")."""
     m = ladder
-    _stage(m, ["12 plus 1", "ab"])
+    _stage(m, ["12 + 1", "ab"])
     isp = m.inputSpace
     W = int(isp._ar_embedded_N.shape[1]); B = int(isp._ar_embedded_N.shape[0])
     ws = m.wholeSpace
     assert tuple(ws._staged_unit_parent.shape) == (B, W)
     assert tuple(ws._staged_unit_clause.shape) == (B, W)
-    assert ws._staged_unit_parent[1, 2:].tolist() == [-1] * (W - 2)   # "ab" = 1 unit... padded
+    assert ws._staged_unit_parent[1, 2:].tolist() == [-1] * (W - 2)   # "ab" = 2 units, padded
     cs = m._concept_owner()
     assert tuple(cs._chunk_prop_slab.shape) == (B, cs.CHUNK_PROPOSAL_CAPACITY, 3)
     assert cs._chunk_prop_slab.device == isp._ar_embedded_N.device
@@ -620,57 +627,19 @@ def test_recurring_same_whole_pair_is_proposed_and_admitted_as_a_phrase(tmp_path
 
 # -- Phase 2, step 2: learned boundary predicates ---------------------------------
 
-def test_boundary_predicates_reproduce_the_priors_tiling(ladder):
+def test_boundary_predicates_start_off_and_read_bytes(ladder):
+    """Nothing about the cut is given: every atom weight starts off, only the absence of input (byte 0) is discarded, and the
+    cold start reads a row of input as one unit."""
     ws = ladder.wholeSpace
-    assert all(torch.is_tensor(getattr(ws, n)) for n in ("begins_weight", "ends_weight", "atom_level"))
-    begins_on, ends_on, atom_on, discard_on = ws._predicate_masks()
-    from Layers import WHITESPACE, PUNCT, DIGIT, LETTER
-    A = ws._ATOMIC_COLUMNS
-    for r, cls in ws._predicate_rows.items():
-        col = A + r
-        if cls & {WHITESPACE, PUNCT}:
-            assert bool(begins_on[col]) and bool(ends_on[col])
-        if cls == {LETTER}:
-            assert not bool(begins_on[col]) and not bool(ends_on[col])
-        if DIGIT in cls:
-            assert bool(atom_on[col])                # digit wholes on this fixture
-    assert not bool(begins_on[:A].any())             # atomic columns start off
-    assert not bool(discard_on[1:A].any())           # whitespace units: only the pad is discarded
-    units, atoms, ids, mask, offsets = _stage(ladder, ["12 plus 1", "hi, there", "w0 abc123"])
-    assert units == [["1", "2", " ", "plus", " ", "1"], ["hi", ",", " ", "there"],
-                     ["w", "0", " ", "abc", "1", "2", "3"]]
-
-
-def _build_none_ladder(tmp_path):
-    """The ladder fixture with ``<boundaryTypes>none</boundaryTypes>``: the
-    atomic cold start (every byte a whole)."""
-    import Language
-    from util import init_config
-    from data import TheData
-    import Models
-    src = (_DATA / "MM_ladder.xml").read_text()
-    assert "<digitWholes>true</digitWholes>" in src
-    config = tmp_path / "MM_ladder_none.xml"
-    config.write_text(src.replace("<digitWholes>true</digitWholes>",
-                                  "<digitWholes>true</digitWholes>\n    <boundaryTypes>none</boundaryTypes>", 1))
-    init_config(path=str(config), defaults_path=str(_DATA / "model.xml"))
-    Language.TheGrammar._configured = False
-    cfg = Models.BaseModel.load_config(str(config))
-    TheData.load("math", dat=dict(cfg["architecture"]["data"]))
-    torch.manual_seed(0)
-    m, _ = Models.BaseModel.from_config(str(config), data=TheData)
-    return m
-
-
-def test_boundary_types_none_starts_without_boundaries(tmp_path):
-    m = _build_none_ladder(tmp_path)
-    ws = m.wholeSpace
     assert ws.boundary_types == "none"
-    b_on, e_on, a_on, _ = ws._predicate_masks()
-    assert not bool(b_on.any() or e_on.any() or a_on.any())
-    units, atoms, ids, mask, offsets = _stage(m, ["12 plus 1"])
-    # Nonwords keep the atomic cold start; fixed letter runs remain words.
-    assert units[0] == ["1", "2", " ", "plus", " ", "1"]
+    assert torch.is_tensor(ws.atom_level)
+    atom_on, discard_on = ws._predicate_masks()
+    assert not bool(atom_on.any())
+    assert discard_on.nonzero().flatten().tolist() == [0]
+    assert ws.unit_spans_of_bytes(b"hi, 12") == [(0, 6)]
+    assert ws.unit_spans_of_bytes(b"hi\x00 12") == [(0, 2), (3, 6)]
+    units, atoms, ids, mask, offsets = _stage(ladder, ["w0 ab1"])
+    assert units[0] == ["w0 ab1"]
 
 
 # -- Phase 2, step 3: the cold start learns space as the basic boundary ---------
@@ -679,11 +648,11 @@ def test_boundary_types_none_starts_without_boundaries(tmp_path):
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.slow
 def test_cold_start_learns_space_as_the_basic_boundary(tmp_path):
-    """Under <boundaryTypes>none</boundaryTypes> with the learner on, a
+    """From the default cold start (no boundary given) with the learner on, a
     small varied text corpus (the idiom fixture's sentences) turns a
-    whitespace boundary on within a few epochs: cutting where space runs
-    begin or end yields the most recurring wholes at the lowest density,
-    while a letter byte's own boundaries do not recur across sentences."""
+    whitespace boundary on within a few epochs: a space standing as a unit
+    of its own leaves the words, which recur, while a letter standing so
+    leaves fragments that do not."""
     import Language
     from util import init_config
     from data import TheData
@@ -701,11 +670,7 @@ def test_cold_start_learns_space_as_the_basic_boundary(tmp_path):
     src = re.sub(r'<input use="test">[^<]*</input>', '<input use="test">' + "|".join(sents[:8]) + "</input>", src)
     src = re.sub(r'<output use="test">[^<]*</output>', '<output use="test">' + "|".join(labels[:8]) + "</output>", src)
     config = tmp_path / "MM_ladder_learn.xml"
-    config.write_text(src.replace(
-        "<digitWholes>false</digitWholes>",
-        "<digitWholes>false</digitWholes>\n    <boundaryTypes>none</boundaryTypes>\n"
-        "    <boundaryLearningRate>40.0</boundaryLearningRate>\n"
-        "    <boundaryUpdateEvery>16</boundaryUpdateEvery>", 1))
+    config.write_text(src)
     init_config(path=str(config), defaults_path=str(_DATA / "model.xml"))
     Language.TheGrammar._configured = False
     cfg = Models.BaseModel.load_config(str(config))
@@ -716,49 +681,49 @@ def test_cold_start_learns_space_as_the_basic_boundary(tmp_path):
     A = ws._ATOMIC_COLUMNS
     space_cols = [A + r for r, cl in ws._predicate_rows.items() if WHITESPACE in cl]
     assert space_cols
-    b0, e0, a0, _ = ws._predicate_masks()
-    assert not bool(b0.any() or e0.any() or a0.any())
+    a0, _ = ws._predicate_masks()
+    assert not bool(a0.any())
     opt = m.getOptimizer(lr=1e-3)
     from slow_budget import slow_count
     for _ in range(slow_count(6)):
         m.runEpoch(optimizer=opt, batchSize=4, split="train")
-    b_on, e_on, a_on, _ = ws._predicate_masks()
-    assert any(bool(b_on[c]) or bool(e_on[c]) or bool(a_on[c]) for c in space_cols), \
-        (ws.begins_weight[space_cols].tolist(), ws.ends_weight[space_cols].tolist())
+    a_on, _ = ws._predicate_masks()
+    assert any(bool(a_on[c]) for c in space_cols + [ord(" ")]), ws.atom_level[space_cols].tolist()
     letter_bytes = list(range(ord("a"), ord("z") + 1))
-    assert not any(bool(b_on[c]) or bool(e_on[c]) or bool(a_on[c]) for c in letter_bytes)
+    assert not any(bool(a_on[c]) for c in letter_bytes)
     units, atoms, ids, mask, offsets = _stage(m, ["the cat saw a dog"])
-    # Words are units now; whether the space is its own unit or attached to
-    # the word depends on which of the two space boundaries turned on first
-    # (both are legitimate under the memory-load criterion).
-    stripped = [u.strip() for u in units[0]]
-    assert "cat" in stripped and "dog" in stripped
+    # Words are units now, each space a unit of its own.
+    assert "cat" in units[0] and "dog" in units[0]
 
 
 # -- Phase 1 acceptance (c): digit identity, order, repetition, translation ------
 
-def test_digit_identity_order_and_repetition_are_distinct_occurrences(ladder):
-    """``12``, ``21`` and ``11`` share the digit concepts and differ as
-    ordered occurrences: the witness (atoms with spans) and the STM units
-    differ, while a digit's concept is the same at any position."""
-    m = ladder
-    units, atoms, ids, mask, offsets = _stage(m, ["12 plus 1", "21 plus 1", "11 plus 1"])
-    assert units[0][:2] == ["1", "2"] and units[1][:2] == ["2", "1"] and units[2][:2] == ["1", "1"]
-    # Same digit, same atom row (reusable concept), different positions.
-    one_rows = {int(ids[b, w][mask[b, w]][0]) for b, row in enumerate(units) for w, u in enumerate(row) if u == "1"}
+def test_digit_identity_order_and_repetition_are_distinct_occurrences(taught_ladder):
+    """``12``, ``21`` and ``11`` are three units of the learned cut over the
+    same digit atoms, distinct as ordered occurrences of those atoms, while
+    a unit's concept is the same at any position."""
+    m = taught_ladder
+    units, atoms, ids, mask, offsets = _stage(m, ["12 + 1", "21 + 1", "11 + 1"], byte_witness=True)
+    assert [row[0] for row in units] == ["12", "21", "11"]
+    # The ordered atoms distinguish the three numerals.
+    assert [atoms[b][0] for b in range(3)] == [[b"1", b"2"], [b"2", b"1"], [b"1", b"1"]]
+    # Same digit, same atom row (reusable), at any position.
+    one_rows = {int(i) for b in range(3) for w in range(ids.shape[1])
+                for i, a in zip(ids[b, w][mask[b, w]].tolist(), atoms[b][w] if w < len(atoms[b]) else ())
+                if a == b"1"}
     assert len(one_rows) == 1
-    # The ordered witness distinguishes the three numerals.
-    witness = [tuple((u, int(offsets[b, w, 0])) for w, u in enumerate(row) if u in ("1", "2"))
-               for b, row in enumerate(units)]
-    assert witness[0] != witness[1] != witness[2] and witness[0] != witness[2]
-    # A digit's concept identity is the same at another position (translation).
-    with torch.no_grad():
-        m._lex_embed_stem(m.inputSpace.prepInput(["1 plus 12"]))
+    # A unit's concept identity is the same at another position (translation).
     from PrependedSymbols import word_view
-    cids = word_view(m.inputSpace, "concept_ids")[0].tolist()
-    u2 = m.perceptualSpace._forward_input["word_texts"][0]
-    ones = [cids[w] for w, u in enumerate(u2) if u == "1"]
-    assert len(ones) == 2 and ones[0] == ones[1] and ones[0] >= 0
+    from WordSurfaces import unit_texts
+    def ones(text):
+        with torch.no_grad():
+            m._lex_embed_stem(m.inputSpace.prepInput([text]))
+        cids = word_view(m.inputSpace, "concept_ids")[0].tolist()
+        fi = m.perceptualSpace._forward_input
+        read, _ = unit_texts(fi["sentence_bytes"], fi["unit_spans"])
+        return [cids[w] for w, u in enumerate(read[0]) if u == "1"]
+    first, last = ones("1 + 12"), ones("12 + 1")
+    assert len(first) == len(last) == 1 and first == last and first[0] >= 0
 
 
 # -- Phase 2b acceptance (mechanism): phrases on a text corpus ------------------
@@ -830,4 +795,4 @@ def test_utility_state_and_predicates_round_trip_a_checkpoint(tmp_path):
                                ws.subspace.what.primitive_properties.members)
     assert "_row_bytes" not in ws2.__dict__
     # The learned boundary weights are parameters and round-trip too.
-    assert torch.equal(ws2.begins_weight.detach(), ws.begins_weight.detach())
+    assert torch.equal(ws2.atom_level.detach(), ws.atom_level.detach())

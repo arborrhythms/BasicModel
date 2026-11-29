@@ -48,6 +48,7 @@ def test_canonical_configuration_enables_only_the_selected_prediction_objective(
     assert training.find("sentenceExpectationContrastiveWeight") is None
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_runtime_reports_pairs_without_accumulating_or_updating(tmp_path, monkeypatch, eager_reading):
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setenv("MODEL_COMPILE", "none")
@@ -136,6 +137,7 @@ def test_enable_after_disabled_construction_joins_optimizer_and_off_keeps_input_
         torch._dynamo.reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
 def test_expectation_off_keeps_every_packed_closing_in_ltm(tmp_path, monkeypatch):
     import Models

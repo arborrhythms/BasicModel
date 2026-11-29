@@ -1,4 +1,5 @@
 """Native support reads, independent meters and sentence lifetime isolation."""
+import pytest
 from Memory import STM0
 import torch
 
@@ -14,6 +15,7 @@ def _model(tmp_path, monkeypatch):
     return model
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, monkeypatch):
     model = _model(tmp_path, monkeypatch)
     from reading_fixtures import read_in_source_order
@@ -45,8 +47,11 @@ def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, m
         assert model._last_sentence_field is report
         assert len(report['trials']) == 2
         for trial in report['trials']:
-            assert (trial['when'][:, 0, 1] <= trial['when'][:, 1, 0]).all()
-            assert trial['admission'].bool().all()
+            # The two words are admitted and read in order; the delimiter
+            # between them (unit 1 under the taught cut) is not admitted.
+            admitted = trial['admission'].bool()
+            assert admitted.tolist() == [[True, False, True]] * 2
+            assert (trial['when'][:, 0, 1] <= trial['when'][:, 2, 0]).all()
             assert len(trial['reads']) == 2
             assert all(read['rows'].all() for read in trial['reads'])
         assert report['iterations'].tolist() == [2, 2]
@@ -83,6 +88,7 @@ def test_new_run_resets_trial_scratch_even_if_the_body_raises(tmp_path, monkeypa
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_trial_leaf_mask_does_not_leak_to_the_next_trial_or_commit(tmp_path, monkeypatch):
     model = _model(tmp_path, monkeypatch)
     from SentenceAttention import SentenceField
@@ -117,6 +123,7 @@ def test_trial_leaf_mask_does_not_leak_to_the_next_trial_or_commit(tmp_path, mon
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_reversed_candidate_reads_keep_native_field_order_without_teacher(tmp_path, monkeypatch):
     from test_reverse_traversal import _select_completed_binary_path
     model = _model(tmp_path, monkeypatch)
@@ -142,6 +149,7 @@ def test_reversed_candidate_reads_keep_native_field_order_without_teacher(tmp_pa
         inputs = model.inputSpace.prepInput(['alpha beta', 'beta alpha'])
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=2,
                        batch_override=(inputs, torch.empty(2, 0)))
-        assert int(model._last_sentence_field['trials'][0]['reads'][0]['index']) == 1
+        # The last word, unit 2 after the delimiter, is read first.
+        assert int(model._last_sentence_field['trials'][0]['reads'][0]['index']) == 2
     finally:
         model.End()

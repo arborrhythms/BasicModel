@@ -55,7 +55,6 @@
     <meaningWidth>32</meaningWidth><invertible>true</invertible>
   </ConceptualSpace>
   <WholeSpace>
-    <digitWholes>false</digitWholes><whitespaceUnits>true</whitespaceUnits>
     <analysis>meronomy</analysis><butterfly>true</butterfly>
     <nInput>8</nInput><nInputDim>144</nInputDim><nVectors>4096</nVectors>
     <nDim>112</nDim><nOutput>8</nOutput><nOutputDim>112</nOutputDim>

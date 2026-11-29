@@ -252,11 +252,19 @@ class Tree:
         shifted = (concepts.index_select(0, words) if torch.is_tensor(concepts)
                    else [concepts[word] for word, _ in shifts])
         names = store.append_words(points, shifted)
+        # The delimiters read between constituents ride the pairs that join them.
+        runs = getattr(index, 'runs', None)
+        def between(pairs):
+            if runs is None:
+                return None
+            store.parts.hold_edges(index.before, index.after)
+            return index.pair_runs(pairs, {name: index.units[word]
+                                           for (word, _), name in zip(shifts, names, strict=True)})
         if trace.parse_pairs is not None:
             from STMParse import copy_pairs
             pairs, head = copy_pairs(trace.parse_pairs, trace.parse_roots,
                 trace.parse_words.index_select(0, words), names, trace.parse_order)
-            handles = store.parts.write_tree_pairs(pairs)
+            handles = store.parts.write_tree_pairs(pairs, between(pairs))
             trace.head = (RELATION, handles[head[1]]) if head is not None and head[0] == RELATION else head
             return (concepts <= 0).sum() if torch.is_tensor(concepts) else sum(concept is None for concept in concepts)
         for (_, at), name in zip(shifts, names, strict=True):
@@ -282,7 +290,7 @@ class Tree:
                 operands = sequence([heads[child] for child in index.operands[at]])
                 heads[at] = join((SYMBOL, operator), operands)
         head = sequence([heads[root] for root in index.roots])
-        handles = store.parts.write_tree_pairs(pairs)
+        handles = store.parts.write_tree_pairs(pairs, between(pairs))
         trace.head = (RELATION, handles[head[1]]) if head is not None and head[0] == RELATION else head
         return (concepts <= 0).sum() if torch.is_tensor(concepts) else sum(concept is None for concept in concepts)
 

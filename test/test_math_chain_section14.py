@@ -423,6 +423,7 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('reverse', [False, True])
 def test_forced_ordinary_pending_premise_in_both_orders(tmp_path, reverse, eager_reading):
     """Certificate e: live bind choices may close correctly or remain pending."""

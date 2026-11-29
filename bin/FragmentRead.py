@@ -1,35 +1,69 @@
-"""A part of a sentence read at one time by the basic level.
+"""What a look returned, read at one time and standing in the syntax as the
+result of a composing operation.
 
-A look over the words of one constituent gives the order-zero field of
-those words alone; the idea stack (``ConceptualSpace.idea_stack``) reads it
-to one idea, as it reads a whole sentence's open field (``IdeaRead``). The
-constituent's part of speech is read from that idea by the grammar's
-declared argument concepts (``PartsOfSpeech.value_scores``).
+The compose loop holds one operator for each composing operation of the
+grammar that has one result seat (:func:`kinds`): ``<op>Fragment``, whose part
+of speech is the seat ``<op>_argout1``. The round's chooser takes it as it
+takes ``attend`` and ``done`` (:meth:`OperationSelectionLayer.choose_look`).
+At its round the look is made as ``attend`` makes it. The unread known words
+the look returned (:func:`run`) give the order-zero field of those words
+alone (:func:`knowing`); the idea stack reads it to one idea (:func:`read`),
+as it reads a sentence's open field (``IdeaRead``). The word taken arrives as
+one node of the syntax in place of the words and of the operation that would
+have composed them (:func:`as_node`): its value is the read idea, its part of
+speech the seat, and it carries up the words' occupations where the
+operation's flow carries any (``PartsOfSpeech.flow_mask``). The other words
+of the run are read with it and do not arrive. No form, row or symbol is
+made for the run. A fragment runs only once its flag is raised
+(``rulesAvailable`` names it, or :data:`ALL` names every one); while none
+runs, a look makes no read for one.
 
-System 2 teaches it. At a kept sentence's close each constituent of the
-kept reading whose words are one run of the sentence, of two to ``LENGTH``
-words, gives the targets: its composed point (the compose's recorded value
-at that node) for the read idea, and the argument seat it filled in its
-parent operation for the read part of speech. The field and the targets are
-detached, so the error reaches the idea stack and nothing else.
-
-The grammar's option (``fragmentBias``, the probability of taking the read,
-zero by default): at a look, the run of unread words in the look's extent
-that begins at the word taken, of two to ``LENGTH`` words, may be taken as
-one leaf whose value is the read idea and whose part of speech is the read
-one; the other words of the run are read with it and do not arrive. No form,
-row or symbol is made for the run. With the probability at zero nothing here
-runs.
+System 2 teaches it (:func:`complete`), whether or not it runs. At a kept
+sentence's close, on a path that took no fragment, each constituent composed
+one operation at a time gives two targets: its composed point (the compose's
+value at that node) for the read of its words, and its operation for which
+fragment is taken at the round whose look took its first word, from the
+round's scores before what runs masks them.
 """
+import math
+
 import torch
+import torch.nn.functional as F
 
-LENGTH = 3
+SUFFIX = 'Fragment'
+# The token of ``rulesAvailable`` that names every fragment operator; ``*``
+# names every operator that is not one.
+ALL = '*' + SUFFIX
+# The operations that read a word into a leaf (the reducer's reference
+# leaves): a fragment stands for no leaf.
+LEAF_READINGS = ('interpret', 'sign')
 
 
-def bias(model):
-    """The probability of taking a read part, ``fragmentBias``."""
+def kinds(rules):
+    """``(name, seat)`` for each operation of ``rules`` with one result seat
+    ``<op>_argout1``, in their order: ``<op>Fragment`` and that seat. A leaf's
+    reading (:data:`LEAF_READINGS`), an operation of two results and a rule
+    of the field have none."""
+    from PartsOfSpeech import operation_name
+    found = {}
+    for rule in rules:
+        name = operation_name(rule)
+        outputs = tuple(part.strip() for part in str(rule.lhs).split(',') if part.strip())
+        if not name or name in LEAF_READINGS or outputs != (f'{name}_argout1',):
+            continue
+        found.setdefault(name, outputs[0])
+    return tuple((name + SUFFIX, seat) for name, seat in found.items())
+
+
+def operation(name):
+    """The operation a fragment operator ``name`` stands for."""
+    return name.removesuffix(SUFFIX)
+
+
+def held(model):
+    """The fragment kinds of the model's compose loop, ``(name, seat)``."""
     layer = model._stm_reducer()
-    return 0. if layer is None else float(getattr(layer, 'fragment_bias', 0.))
+    return () if layer is None else layer.fragment_kinds
 
 
 def knowing(owner, bank, words):
@@ -41,7 +75,7 @@ def knowing(owner, bank, words):
     held = (reading_scope(bank, words.shape[1]) & words[:, :, None]).any(1)
     activity = torch.where(held, bank.activity, torch.zeros_like(bank.activity))
     with torch.no_grad():
-        evidence = owner.cs_read_bank(bank, activity, publish=False)
+        evidence = owner.cs_read_bank(bank, activity, publish=False, keep=False)
     return evidence.amax(2).transpose(0, 1)[:, :owner._order_caps()[0]].detach()
 
 
@@ -50,18 +84,133 @@ def read(owner, field):
     return owner.idea_stack(field.transpose(-1, -2))
 
 
-def classes(language, idea):
-    """The part of speech read from ``idea``: its coverage of each declared
-    argument concept, ``[B, A]``."""
-    return language.parts_of_speech.value_scores(idea)
+def run(state, extent, index, rows):
+    """The words ``[B, W]`` a look returned that a fragment reads: the known
+    words in the look's extent not read yet and no delimiter, with the word
+    taken, ``index``, in the rows ``rows``."""
+    B, W = state.known.shape
+    width = min(W, extent.shape[1])
+    inside = F.pad(extent[:, :width], (0, W - width))
+    taken = torch.arange(W, device=index.device)[None] == index[:, None]
+    words = (inside & ~state.accepted & state.known & ~state.delimiters) | taken
+    return words & rows[:, None] & (index[:, None] >= 0)
 
 
-def constituents(language, program, slots, length=LENGTH):
-    """The constituents of a kept reading that a look can hold: ``(action,
-    words, seat)`` for each operation whose leaves are the word slots
-    ``words``, one run of the sentence of two to ``length`` words, with
-    ``seat`` the argument it filled in its parent operation (None at a
-    root). ``slots`` gives each leaf's word slot."""
+def take(model, state, bank, extent, index, rows, kind):
+    """The fragment taken at a look: in the rows ``rows`` whose round took
+    fragment ``kind`` ``[B]`` (``-1`` where none), the run, the rows taking it
+    ``[B]``, the kind, and the read idea ``[B, D]``. None where the model has
+    no idea stack."""
+    owner = model._concept_owner()
+    if bank is None or getattr(owner, 'idea_stack', None) is None:
+        return None
+    taking = rows & (kind >= 0)
+    words = run(state, extent, index, taking)
+    idea = read(owner, knowing(owner, bank, words))
+    return dict(run=words, taking=taking, kind=torch.where(taking, kind, -1), idea=idea)
+
+
+def occupation(language, table, run, kind, rows):
+    """A fragment node's part of speech in the word table's terms, ``[B, A]``:
+    the occupations ``table`` ``[B, W, A]`` of its words summed where its
+    operation carries words up, none where it carries none, and its seat at
+    one. The head among the words is not known without the operands, so
+    every word is carried."""
+    seats, flows = language._fragment_seats, language._fragment_flows
+    at = kind.clamp_min(0)
+    carried = (table * run[..., None].to(table)).sum(1) * flows[at][:, None].to(table)
+    seat = F.one_hot(seats[at], table.shape[-1]).to(table)
+    node = torch.maximum(carried, seat)
+    return torch.where(rows[:, None], node, 0.)
+
+
+def as_node(model, payload, index, rows):
+    """The payload of the word taken where its look took a fragment: its
+    value is the read idea, and its part of speech in the word table the
+    node's (:func:`occupation`). Returns the payload and a function that puts
+    the word table back."""
+    held = model.__dict__.get('_fragment_leaf')
+    if held is None:
+        return payload, None
+    taking = rows & held['taking'] & (held['index'] == index)
+    event, atom = payload[0], payload[6]
+    idea = held['idea'] if torch.is_grad_enabled() else held['idea'].detach()
+    if event.shape[-1] == idea.shape[-1]:
+        event = torch.where(taking[:, None, None], idea[:, None].to(event), event)
+    if atom.shape[-1] == idea.shape[-1]:
+        atom = torch.where(taking[:, None], idea.to(atom), atom)
+    payload = (event, *payload[1:6], atom, *payload[7:])
+    table = getattr(model, '_occupation_word_table', None)
+    if not torch.is_tensor(table) or not len(model.languageSpace._fragment_seats):
+        return payload, None
+    W = table.shape[1]
+    words = held['run'][:, :W]
+    words = F.pad(words, (0, W - words.shape[1]))
+    ar = torch.arange(len(taking), device=table.device)
+    slots = (index if torch.is_tensor(index) and index.ndim else
+             torch.as_tensor(index, device=table.device).expand(len(taking))).clamp(0, W - 1)
+    saved = table[ar, slots].clone()
+    node = occupation(model.languageSpace, table.detach(), words, held['kind'], taking)
+    with torch.no_grad():
+        table[ar, slots] = torch.where(taking[:, None], node.to(table), saved)
+
+    def restore():
+        with torch.no_grad():
+            table[ar, slots] = saved
+    return payload, restore
+
+
+def taken(walked, b):
+    """The fragments a path's looks took in row ``b``: ``{slot: (kind,
+    words)}``, the word taken, the kind and the word slots read with it."""
+    found = {}
+    if walked is None:
+        return found
+    for decision in walked.decisions:
+        kind = decision.get('fragment_kind')
+        if kind is None or int(kind[b]) < 0:
+            continue
+        words = decision['fragment'][b].nonzero().flatten().tolist()
+        found[int(decision['index'][b])] = (int(kind[b]), tuple(words))
+    return found
+
+
+def leaf_positions(model, looks, selected):
+    """For each row, the leaf positions of its kept program that stand for
+    a fragment taken: the positions in the row's read order of the words
+    taken. Empty where the reading has no looks or no read order."""
+    orders = getattr(model, '_sentence_read_order', None)
+    if torch.compiler.is_compiling() or orders is None or not looks:
+        return None
+    rows = []
+    for b, path in enumerate(selected.tolist()):
+        walked = looks[path] if path < len(looks) else None
+        slots = taken(walked, b)
+        rows.append(frozenset(p for p, slot in enumerate(orders[b]) if slot in slots)
+                    if b < len(orders) else frozenset())
+    return tuple(rows)
+
+
+def seat(language, program, at, slots, nodes=None):
+    """The part of speech of the parse's node ``at``: an operation's result
+    seat ``<op>_argout1``, a fragment's seat where the leaf at ``at`` is a
+    fragment taken (``nodes``, :func:`taken`, with the kinds of
+    ``language``), None for a word."""
+    from PartsOfSpeech import operation_name
+    kind, local, word = program.action_index.steps[at]
+    if kind == 0:
+        slot = slots[word] if 0 <= word < len(slots) else None
+        if nodes and slot in nodes:
+            return language._fragment_kinds[nodes[slot][0]][1]
+        return None
+    rules = language._compose_unary_rules if kind == 2 else language._compose_binary_rules
+    return f'{operation_name(rules[local])}_argout1'
+
+
+def constituents(language, program, slots):
+    """The constituents of a kept reading: ``(action, words, operation)`` for
+    each operation over the word slots ``words`` (``slots`` gives each leaf's
+    word slot), the last operation over them where several are."""
     from PartsOfSpeech import operation_name
     index = program.action_index
     under = {}
@@ -74,49 +223,43 @@ def constituents(language, program, slots, length=LENGTH):
             continue
         under[at] = tuple(sorted(w for child in index.operands[at] for w in under.get(child, ())))
         words = under[at]
-        if not 2 <= len(words) <= length or len(set(words)) != len(words):
-            continue
-        if words[-1] - words[0] != len(words) - 1:
+        if not words or len(set(words)) != len(words):
             continue
         parent = index.parents[at]
         if parent is not None and index.steps[parent][0] in (1, 2) and tuple(sorted(
                 w for child in index.operands[parent] for w in under.get(child, ()))) == words:
-            # A unary operation over the same words: the constituent is the
-            # last operation over them, the one its parent reads.
+            # The constituent is the last operation over its words, the one
+            # its parent reads.
             continue
-        seat = None
-        if parent is not None and index.steps[parent][0] in (1, 2):
-            pkind, plocal, _ = index.steps[parent]
-            rule = (language._compose_unary_rules if pkind == 2 else language._compose_binary_rules)[plocal]
-            name = f'{operation_name(rule)}_argin{index.operands[parent].index(at) + 1}'
-            seat = name if name in language.parts_of_speech.index else None
-        found.append((at, words, seat))
+        rules = language._compose_unary_rules if kind == 2 else language._compose_binary_rules
+        found.append((at, words, operation_name(rules[local])))
     return found
 
 
 def complete(model, observations, selected, present, registry, sid, looks=()):
-    """Teach the read of each kept constituent at the sentence's close. A
-    kept path that took a read has no composition of those words to teach
-    by, so its stream is not taught."""
-    if torch.compiler.is_compiling() or bias(model) <= 0.:
+    """Teach the read and the choice of fragment at the sentence's close. A
+    kept path that took a fragment has no composition of those words to
+    teach by, so its stream is not taught."""
+    if torch.compiler.is_compiling():
         return
     owner = model._concept_owner()
-    if getattr(owner, 'idea_stack', None) is None:
+    names = held(model)
+    if getattr(owner, 'idea_stack', None) is None or not names:
         return
     bank = model.__dict__.get('_sentence_banks', {}).get(sid)
     orders = getattr(model, '_sentence_read_order', None)
     if bank is None or orders is None:
         return
     language = model.languageSpace
+    by_operation = {operation(name): k for k, (name, _) in enumerate(names)}
     B = len(present)
     W = int(bank.token.max()) + 1 if bank.token.numel() else 0
     idea_error = [[] for _ in range(B)]
-    class_error = [[] for _ in range(B)]
+    kind_error = [[] for _ in range(B)]
     for b in present.nonzero().flatten().tolist():
         path = int(selected[b])
         walked = looks[path] if path < len(looks) else None
-        if walked is not None and any(bool(d.get('fragment_taking', torch.zeros(B, dtype=torch.bool))[b])
-                                      for d in walked.decisions):
+        if walked is None or taken(walked, b):
             continue
         program = observations[path]['entries'][b]
         if program is None or program.operation_values is None or b >= len(orders):
@@ -124,107 +267,31 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
         slots = list(orders[b])
         if len(slots) != len(program.leaves):
             continue
-        for at, words, seat in constituents(language, program, slots):
+        # The round whose look took each word.
+        rounds = {int(d['index'][b]): d['round'] for d in walked.decisions
+                  if bool(d['interpreted'][b]) and 'round' in d}
+        for at, words, name in constituents(language, program, slots):
+            k = by_operation.get(name)
+            if k is None:
+                continue
             mask = torch.zeros(B, max(W, words[-1] + 1), dtype=torch.bool, device=bank.token.device)
             mask[b, list(words)] = True
             idea = read(owner, knowing(owner, bank, mask))[b]
             target = program.operation_values[at, 2].detach().to(idea)
             idea_error[b].append((idea - target).square().mean())
-            if seat is not None:
-                scores = classes(language, idea[None])[0]
-                wanted = torch.zeros_like(scores)
-                wanted[language.parts_of_speech.index[seat]] = 1.
-                class_error[b].append((scores - wanted).square().mean())
-    for name, errors in (('expectation.fragment', idea_error), ('expectation.fragment_class', class_error)):
-        held = torch.tensor([bool(e) for e in errors], device=present.device)
-        if not bool(held.any()):
+            first = min(words, key=slots.index)
+            r = rounds.get(first)
+            if r is None:
+                continue
+            # Which fragment is taught whether or not the fragments run yet.
+            scores = walked.rounds[r]['scores'][b, 2:]
+            kind_error[b].append(-torch.log_softmax(scores, -1)[k])
+    for name, errors, category, baseline in (
+            ('expectation.fragment', idea_error, 'expectation', 1.),
+            ('compose.fragment', kind_error, 'grammar', math.log(max(2, len(names))))):
+        rows = torch.tensor([bool(e) for e in errors], device=present.device)
+        if not bool(rows.any()):
             continue
         like = next(e[0] for e in errors if e)
         error = torch.stack([torch.stack(e).mean() if e else like.new_zeros(()) for e in errors])
-        registry.error(name, error, 1., mask=held, category='expectation')
-
-
-def run_at(state, extent, index, rows, length=LENGTH):
-    """The run of unread words ``[B, W]`` in a look's extent that begins at the
-    word taken, ``index``, and goes on through the next slots while each is
-    in the extent, unread and a known word, up to ``length`` words."""
-    B, W = state.known.shape
-    width = min(W, extent.shape[1])
-    extent = extent[:, :width]
-    open_ = extent & ~state.accepted[:, :width] & state.known[:, :width]
-    if width < 2 or length < 2:
-        return torch.zeros_like(state.known)
-    slots = torch.arange(width, device=index.device)
-    start = index[:, None]
-    blocked = (slots > start) & ~open_
-    end = torch.where(blocked, slots, width).amin(-1, keepdim=True).minimum(start + length)
-    eligible = rows[:, None] & (start >= 0) & (end > start + 1)
-    run = eligible & (slots >= start) & (slots < end)
-    return torch.nn.functional.pad(run, (0, W - width))
-
-
-def take(model, state, bank, extent, index, rows, *, prior=None):
-    """Whether each stream takes the read of the run beginning at ``index``.
-
-    Returns None where nothing is taken; otherwise the run ``[B, W]``, the
-    streams taking it ``[B]``, the read idea ``[B, D]`` and the read part of
-    speech ``[B, A]``. ``prior`` replays a recorded draw."""
-    p = bias(model)
-    if p <= 0. or bank is None:
-        return None
-    owner = model._concept_owner()
-    if getattr(owner, 'idea_stack', None) is None:
-        return None
-    run = run_at(state, extent, index, rows)
-    eligible = rows & run.any(-1)
-    if prior is not None:
-        taking = eligible & prior
-    else:
-        taking = eligible & (torch.rand(len(rows), device=rows.device) < p)
-    if not bool(taking.any()):
-        return dict(run=run, taking=taking, idea=None, classes=None)
-    run = run & taking[:, None]
-    idea = read(owner, knowing(owner, bank, run))
-    return dict(run=run, taking=taking, idea=idea, classes=classes(model.languageSpace, idea).detach())
-
-
-def as_leaf(model, payload, index, rows):
-    """The payload of a word whose arrival is a taken read: its value is the
-    read idea, and its part of speech the read one in the word table. Returns
-    the payload and a function that puts the word table back."""
-    held = model.__dict__.get('_fragment_leaf')
-    if held is None or held['idea'] is None:
-        return payload, None
-    taking = rows & held['taking'] & (held['index'] == index)
-    if not torch.compiler.is_compiling() and not bool(taking.any()):
-        return payload, None
-    event, atom = payload[0], payload[6]
-    idea = held['idea'].detach() if not torch.is_grad_enabled() else held['idea']
-    if event.shape[-1] == idea.shape[-1]:
-        event = torch.where(taking[:, None, None], idea[:, None].to(event), event)
-    if atom.shape[-1] == idea.shape[-1]:
-        atom = torch.where(taking[:, None], idea.to(atom), atom)
-    payload = (event, *payload[1:6], atom, *payload[7:])
-    table = getattr(model, '_occupation_word_table', None)
-    restore = None
-    if torch.is_tensor(table) and table.shape[-1] == held['classes'].shape[-1]:
-        if torch.is_tensor(index) and index.ndim > 0:
-            ar = torch.arange(len(taking), device=table.device)
-            slots = index.clamp(0, table.shape[1] - 1)
-            saved = table[ar, slots].clone()
-            with torch.no_grad():
-                table[ar, slots] = torch.where(taking[:, None], held['classes'].to(table), table[ar, slots])
-
-            def restore():
-                with torch.no_grad():
-                    table[ar, slots] = saved
-        else:
-            slot = int(index)
-            saved = table[:, slot].clone()
-            with torch.no_grad():
-                table[:, slot] = torch.where(taking[:, None], held['classes'].to(table), table[:, slot])
-
-            def restore():
-                with torch.no_grad():
-                    table[:, slot] = saved
-    return payload, restore
+        registry.error(name, error, baseline, mask=rows, category=category)

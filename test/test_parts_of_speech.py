@@ -39,6 +39,7 @@ def chooser():
     return layer, parts
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from What import What

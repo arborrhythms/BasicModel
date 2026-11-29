@@ -20,8 +20,18 @@ def validate_catalog(binary, unary):
     return binary, unary
 
 
+def held(run):
+    """The delimiter units of one held run, by their percept rows."""
+    return tuple(row for row in run if row >= 0)
+
+
 class ParseForest:
-    def __init__(self, actions, records, words, pairs, roots, columns, language):
+    """``runs``: by unit, the delimiter units read after it (slot ``u + 1``)
+    and before the first (slot 0), as ``unit_runs`` holds them. A composed
+    node holds, between each two children, the run read after the left one
+    (``between``); the sentence holds the runs before its first leaf and
+    after its last (``before``, ``after``), and between its roots."""
+    def __init__(self, actions, records, words, pairs, roots, columns, language, runs=None):
         from PartsOfSpeech import operation_name
         self.actions = actions
         self.steps = [tuple(row) for row in records]
@@ -50,6 +60,50 @@ class ParseForest:
                 self.parents[child] = at
             sites[RELATION, 2 * column + 1] = at
         self.roots = tuple(sites[tuple(root)] for root in roots if root[0])
+        self.units = tuple(words)
+        self.runs = None if runs is None else tuple(map(held, runs))
+        self.between, self.before, self.after, self.between_roots = {}, (), (), ()
+        if self.runs is not None and self.word_actions:
+            self._hold_runs(self.runs)
+
+    def _hold_runs(self, runs):
+        extent = {}
+        for at in self.visits:
+            kind, _, word = self.steps[at]
+            if kind == 0:
+                extent[at] = (self.units[word],) * 2
+                continue
+            children = [extent[child] for child in self.operands[at] if child in extent]
+            if children:
+                extent[at] = (min(lo for lo, _ in children), max(hi for _, hi in children))
+            self.between[at] = self._joined(runs, children)
+        self.between_roots = self._joined(runs, [extent[root] for root in self.roots if root in extent])
+        self.before = runs[0]
+        self.after = runs[max(self.units) + 1]
+
+    @staticmethod
+    def _joined(runs, children):
+        """The run read after each child where the next begins after it."""
+        return tuple(runs[left[1] + 1] if right[0] > left[1] else ()
+                     for left, right in zip(children, children[1:]))
+
+    def pair_runs(self, pairs, units):
+        """The run each of ``pairs`` holds, written in order (a relation
+        operand indexes an earlier pair; ``units`` maps an occurrence's name
+        to its unit): between two constituents the run read after the left
+        where the right begins after it; none beside an operator."""
+        extent, out = [], []
+        def span(ref):
+            kind, value = ref
+            if kind == RELATION:
+                return extent[value]
+            return (units[value],) * 2 if kind == OCCURRENCE and value in units else None
+        for left, right in pairs:
+            a, b = span(left), span(right)
+            out.append(self.runs[a[1] + 1] if a and b and b[0] > a[1] else ())
+            found = [x for x in (a, b) if x]
+            extent.append((min(x[0] for x in found), max(x[1] for x in found)) if found else None)
+        return out
 
     @property
     def forest(self):

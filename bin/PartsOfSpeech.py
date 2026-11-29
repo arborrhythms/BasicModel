@@ -293,7 +293,11 @@ class PartsOfSpeech(nn.Module):
         finally:
             self._cached_word_ids = previous
 
-    def observe_kept(self, program, binary_rules, unary_rules, *, field=None, stream=0, placements=None):
+    def observe_kept(self, program, binary_rules, unary_rules, *, field=None, stream=0, placements=None,
+                     nodes=()):
+        """Teach the argument concepts from a kept program. ``nodes`` are
+        the leaf positions that stand for a fragment (``FragmentRead``): no
+        word fills a seat there."""
         if self.frozen or program is None:
             return field
         occupied = {}
@@ -307,6 +311,8 @@ class PartsOfSpeech(nn.Module):
                 words = entry[2]
             else:
                 words = program.word_ids.detach().cpu().tolist()
+        if nodes:
+            words = [None if position in nodes else word for position, word in enumerate(words)]
         stack = []
         operators = []
         from ParseForest import native, visits

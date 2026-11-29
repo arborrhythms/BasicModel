@@ -96,6 +96,7 @@ class TestRuntimeSplitIngestion(unittest.TestCase):
             model.symbolSpace.soft_reset()
         _CACHE.clear()
 
+    @pytest.mark.usefixtures('taught_models')
     @pytest.mark.usefixtures('eager_reading')
     def test_runepoch_runtime_split_no_raise(self):
         # Bug 1: this raised "runBatch: no batch_override supplied".
@@ -105,6 +106,7 @@ class TestRuntimeSplitIngestion(unittest.TestCase):
             out = m.runEpoch(batchSize=2, split="runtime")
         self.assertIsInstance(out, tuple)
 
+    @pytest.mark.usefixtures('taught_models')
     def test_data_loader_runtime_maps_to_train_input(self):
         # ``runtime`` has no ``runtime_input`` attr; it must map to the
         # ``train_input`` runtime_batch staged (was an AttributeError on
@@ -115,6 +117,7 @@ class TestRuntimeSplitIngestion(unittest.TestCase):
                 split="runtime", num_streams=3)
             self.assertEqual(loader.dataset.num_streams, 3)
 
+    @pytest.mark.usefixtures('taught_models')
     def test_store_truths_records_truths(self):
         # The supplied signed trust weights the reading's evidence pair.
         m, Models = _model()
@@ -126,6 +129,7 @@ class TestRuntimeSplitIngestion(unittest.TestCase):
         torch.testing.assert_close(store.trust[rows], _READ * torch.tensor([.9, .4]))
         self.assertIn('trust', store.state_dict())
 
+    @pytest.mark.usefixtures('taught_models')
     @pytest.mark.usefixtures('eager_reading')
     def test_store_truths_repeated_lists_append_immutable_claims(self):
         # Resubmission appends; previous claims keep their original trust.

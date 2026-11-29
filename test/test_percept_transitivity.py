@@ -1,9 +1,11 @@
 """Read-only WordIdentity order certificate, FutureWork clarification 2026-10-25."""
+import pytest
 import json
 
 import torch
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_kept_readings_have_transitive_percept_codes(tmp_path, monkeypatch, eager_reading):
     from Models import BasicModel
     from Layers import Ops

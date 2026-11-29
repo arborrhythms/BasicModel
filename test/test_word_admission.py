@@ -99,8 +99,11 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
     # dimensions; §3.1 now requires its operations to declare that path.
     path = str(Path(_PROJECT) / 'data' / configuration)
     context = field_text_config() if configuration == 'MM_text.xml' else nullcontext(path)
+    from taught_cut import install, taught_cut
+    cut = taught_cut()
     with context as path:
         model, _, data = _fresh_model(path)
+    install(model, cut)
     model.eval()
     texts = ['hello world', 'hello there', 'loving world', 'loving there']
     inp = model.inputSpace.prepInput(texts)
@@ -114,13 +117,16 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
                         lambda carrier: (published.append(carrier), native_publish(carrier))[1])
     with torch.no_grad():
         _, symbols, _, _ = model(inp)
-    # §68.73: these are the starting source's staged brackets, including
-    # the word-major separator slot and the whole-slab word ordinals.
+    # §68.73: these are the starting source's staged brackets, the
+    # word-major delimiter's among them (it is read with its place), and the
+    # whole-slab word ordinals.
     expected = torch.zeros_like(model._attention_spans)
     second = 1 if configuration == 'MM_text.xml' else 2
     for b in range(4):
         length = 5 if b < 2 else 6
         expected[b, 0] = expected.new_tensor((0, length))
+        if second == 2:
+            expected[b, 1] = expected.new_tensor((length, length + 1))
         expected[b, second] = expected.new_tensor((length + 1, length + 6))
     torch.testing.assert_close(model._attention_spans, expected)
     cs = model._concept_owner()
@@ -249,7 +255,7 @@ def test_training_admission_admits_the_period_as_a_word(monkeypatch):
         model.End()
 
 
-@pytest.mark.parametrize('surface', ['', ' ', ' \t\n'])
+@pytest.mark.parametrize('surface', [''])
 def test_eager_admission_never_looks_up_nonlexical_forms(monkeypatch, surface):
     from test_concept_capacity_policy import _cs, _property_ws, _D
     cs = _cs(32)
@@ -294,15 +300,18 @@ def test_grammar_word_admission_keeps_nonlexical_percept_extent(monkeypatch):
     owner = SimpleNamespace(interpret=SimpleNamespace(lookup_word=lambda *a, **kw: lookups.append(kw)))
     raw = torch.tensor([[32]])
     ids, spans = torch.tensor([[0]]), torch.tensor([[[0, 1]]])
-    # Exercise the lexical guard independently of the current word-span
-    # splitter: even a supplied grammar-word span cannot admit whitespace
-    # (ported, fifteenth pass: a mark is a word; whitespace is not).
+    # Exercise the delimiter guard independently of the current word-span
+    # splitter: even a supplied grammar-word span cannot admit a unit the
+    # cut learned to stand alone (plan 9.17.5.13: a delimiter is no word).
     monkeypatch.setattr(Meronomy, 'word_spans', lambda data: [(0, 1)])
     monkeypatch.setattr(Meronomy, 'percept_spans', lambda data: [(0, 1)])
+    learned = torch.zeros(256, dtype=torch.bool)
+    learned[int(raw[0, 0])] = True
     captured = []
     model = SimpleNamespace(inputSpace=SimpleNamespace(_last_sentences=[' ']),
         perceptualSpace=SimpleNamespace(_forward_input={'native_indices':ids,'native_part_spans':spans}),
         wholeSpace=SimpleNamespace(inputShape=(1,), property_rows_for_bytes=lambda raw: (),
+            delimiter_values=lambda: learned,
             concept_evidence_layout=lambda raw, width: (spans,None), subspace=SimpleNamespace(what=None)),
         _staged_concepts_in=raw, _concept_owner=lambda: owner,
         _aligned_serial_word_mode=lambda: False, _stage_mixing_grammar_leaf_mask=lambda: None,
@@ -312,7 +321,7 @@ def test_grammar_word_admission_keeps_nonlexical_percept_extent(monkeypatch):
     torch.testing.assert_close(model._reading_word_extents, spans)
 
 
-@pytest.mark.parametrize('surface, expected', [('', False), (b'', False), (' \t', False),
+@pytest.mark.parametrize('surface, expected', [('', False), (b'', False), (' \t', True),
     ('\u2014\u3002', True), (' \u2014 ', True), (b'\xe2\x80\x94', True),
     ('alpha', True), ('alpha.', True), ('2', True), ('+', True)])
 def test_lexical_form_predicate_uses_unicode_categories(surface, expected):
@@ -325,13 +334,21 @@ def test_device_mixing_witnesses_keep_fixation_coverage_clipping_and_pre_nul_ext
     read = torch.compile(reading_witnesses, fullgraph=True, backend='eager')
     raw = torch.tensor([list(b'a 99!x'), list(b'Bx\x00yz!')])
     # Multiple events can occupy one unit; absent bytes cannot complete one.
-    ids = torch.tensor([[7, 8, 9, -1, 10], [7, -1, 8, 9, 10]])
-    events = torch.tensor([[[0, 1], [2, 3], [3, 4], [4, 5], [5, 6]],
+    ids = torch.tensor([[7, 11, 8, 9, 10], [7, -1, 8, 9, 10]])
+    events = torch.tensor([[[0, 1], [1, 2], [2, 3], [3, 4], [5, 6]],
                            [[0, 2], [0, 1], [2, 3], [3, 4], [4, 6]]])
     attention = (torch.tensor([[[2, 4], [1, 2], [5, 6]], [[0, 2], [3, 5], [0, 0]]]),
                  torch.ones(2, 3, dtype=torch.bool))
     signatures = torch.arange(256, dtype=torch.long)
-    units, seats = read(raw, ids, events, signatures, 0, torch.tensor([True, False]), attention)
+    # The units are the cut's, a delimiter among them; none is found by a
+    # class of character.
+    staged = torch.tensor([[[0, 1], [1, 2], [2, 4], [4, 5], [5, 6]],
+                           [[0, 2], [0, 0], [0, 0], [0, 0], [0, 0]]])
+    delimiters = torch.tensor([[False, True, False, False, False], [False] * 5])
+    units, seats = read(raw, ids, events, staged, delimiters, signatures, 0, torch.tensor([True, False]), attention)
     present = units[..., 1] > units[..., 0]
-    assert units[present].tolist() == [[2, 4, 0, ord('9')], [0, 2, 1, ord('B') & ord('x')]]
-    assert seats.tolist() == [[-1, 1, 1, -1, -1], [0, -1, -1, -1, -1]]
+    # The delimiter is witnessed and is no word (its third field); a run of
+    # digits is a word as any other unit is.
+    assert units[present].tolist() == [[1, 2, 0, raw[0, 1].item()], [2, 4, 1, ord('9')],
+                                       [0, 2, 1, ord('B') & ord('x')]]
+    assert seats.tolist() == [[-1, 1, 2, 2, -1], [0, -1, -1, -1, -1]]

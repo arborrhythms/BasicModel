@@ -153,6 +153,7 @@ def test_luminosity_view_reads_signed_testimony_from_the_pair():
     assert store.trust[:3].tolist() == pytest.approx([.18, -.24, .9])
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_sentence_carries_paired_identification_to_its_row(tmp_path, monkeypatch):
     import util
     from Language import SymbolSpace

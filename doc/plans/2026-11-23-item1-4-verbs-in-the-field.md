@@ -2937,7 +2937,465 @@ Text for the implementer, on the branch `item1-4-learned-cut` (Claude):
    word alone is one unit, and which still assume a cut already learned.
 4. *The measurement of §9.17.5.12 Part 4 again* on `doc/Philosophy.md`, beside the toy's.
 
-Not in this pass, open for Alec: the delimiter in the syntax; the fragments by part of speech.
+Not in this pass: the delimiter in the syntax; the fragments by part of speech.
+
+**The delimiter is whatever was read (Alec, 2026-11-28).** Asked whether the syntax's delimiter
+is the space itself or whatever unit was read there: "Whatever was read". So the syntax has a
+place between constituents that holds the unit read there (a space, a newline, a comma) and
+says it again at the output; no character is named, and the error of reconstruction teaches it.
+To be specified after the pass above reports.
+
+**Built and measured on the branch (Claude, 2026-11-28).** With nothing learned a row is one
+unit, and the score is the share of bytes in units of two bytes or more read three times.
+
+| Stage of the lesson | How a row is cut | Columns on | Overflow |
+|---|---|---|---|
+| single words | `the` is one unit | none | none |
+| rows of two words | words, each space a unit of its own | atom, on the whitespace property | none |
+| sentences | words and spaces | the same | `candidateThings` (64) in 15 of 24 batches; then "ambiguous definition" for the space unit |
+
+The cold-start test passes on the defaults (rate 1, every 4). Of the 30 tests that failed for
+bytes, 14 pass; 16 assume a cut already learned, and 3 more that asserted the byte start now
+need one. On `doc/Philosophy.md` the defaults turn on the whitespace property alone; faster
+rates turn on letters too, because a begins or ends cut keeps the byte inside a unit and so
+costs nothing, where the toy's boundary byte was its own and cost its coverage. A whole row as
+one unit runs to 44 bytes; from 45 the decoder overflows (it is sized at `wordSurfaceCapacity`
+64 and the atom's name adds 20 bytes to the spelling), and over 64 the surface does. What is
+still given: the whitespace property is one of the nine rows begun by rule, and a tie prefers a
+property's column to a byte's.
+
+Text for the implementer, the next pass on the branch (Claude):
+
+1. *A boundary is a unit of its own, and that is the only move.* A candidate is "the bytes of
+   one column stand as units of their own" (the atom move). The begins and ends moves go, with
+   `begins_weight` and `ends_weight`. Then the measurement on `doc/Philosophy.md` again, at the
+   default rate and at 4 and 32.
+2. *A unit's name is not its spelling.* The atom a unit is stored under is named by its row,
+   so the decoder holds a spelling of `wordSurfaceCapacity` bytes and no prefix. Report what a
+   row longer than that meets, with the options; raise nothing.
+3. *The sentence stage.* Trace why sentences of words and spaces overflow `candidateThings`,
+   and why the space's unit is given two meanings at a reset; repair what is a defect, report
+   what is a choice.
+4. *Tests that assume a learned cut.* One shared fixture that teaches the cut by the lesson of
+   words first, used by the 19 tests named above in place of an untaught model; none is
+   skipped and no weight is set by hand.
+
+**A long percept with a few parts, its spelling learned by loss (Alec, 2026-11-28).** "Its
+tempting to give the percept some limited number of known parts, even though that doesn't
+ground it invertably in letters, so we learn that it has a few parts. Hopefully the incorrect
+spelling will incur a loss that will cause attention to learn the spelling, and thus compose
+the percept completely over its parts. Can you see if that is currently happening?"
+
+Traced in the source (a read-only trace, 2026-11-28; nothing run). Partly, partly, and no.
+
+- *A few parts, yes.* `FormLinks.cover` tiles a unit left to right by the longest promoted
+  form, else by bytes, and keeps the first `formLongest` (32); the rest are dropped and
+  nothing is raised. The unit's percept is the greatest, coordinate by coordinate, of the kept
+  parts' codes (`synthesize_word_parts`), under no gradient. The flag `word_truncated` is read
+  by no training code. Beside that, the whole unit is its own row of the form table, spelled
+  in full.
+- *A loss for a wrong spelling, partly.* The target is the unit's whole surface
+  (`WordSurfaces.bytes_at`), not the kept parts. But `_byte_word_cost` on a model with
+  identities is 0 or 1 a word, read back exactly or not, and carries no gradient. The charge
+  at the opening (`SentenceField.charge`) does compare every byte and is differentiable.
+- *Reaching attention, no.* The cover takes no input from attention, so a look cannot change
+  a unit's parts. The opening's charge is made before any look. No differentiable path from
+  spelling to where a look goes was found; whether the byte cost enters the walk's credit
+  (`SentenceCredit`) was not determined.
+- *Composed over its parts later, slowly.* The cover is made afresh at each reading, so a
+  form inside the unit is used once it is promoted and has its row. But a form's count rises
+  only when it is read as a whole unit; a run inside a long unit never counts.
+
+Alec, on that: "you might be right that it does not reach attention, but there is an error
+from reconstruction on every step, and that might warrant attention (which triggers the
+algorithm to identify parts). Again, I don't want to go too far into making this algorithm work
+since we had the powerset of parts algorithm working well, but its worth exploration since it
+is more humanistic." So the counting of every run inside a unit (`FormLinks`) stays as it is.
+Parts identified by need, where reconstruction errs and attention goes, is an exploration, by
+a toy first, and changes no source until he says so.
+
+**Splitting a percept by its error (Alec, 2026-11-28).** "so if we turn on the percept
+gradient, what algorithm might split that percept based on its error? Because this also solves
+the initial single-percept presentation: that single percept would get broken down into two
+parts, and so on, until there was no error. Which would not necessarily drive all the way to
+individual characters."
+
+Proposed (Claude), an exploration; no source changes. The known forms of this are the splitting
+of a codeword whose error is high (Linde, Buzo and Gray 1980, already used here for
+properties), the insertion of a unit where accumulated error is greatest (Fritzke's growing
+networks, 1994-95), and the recursive splitting of a word in two where that lowers its cost,
+stopping where it does not (Creutz and Lagus 2002). Here: a row is read by the percepts
+already known inside it; the bytes they do not account for are the error; an unbroken stretch
+of error is a candidate part, a percept once read three times; a stretch that does not recur
+whole gives up what it shares with the stretches lately in error. Two signals, not one: a
+steady gradient moves a percept's weights, while a gradient that disagrees from one reading
+to the next says one percept is serving two things and is to be split. A split needs a cost
+for a new row, or every new row is simply remembered whole and nothing errs.
+
+**The toy** (`doc/Philosophy.md` in rows of 48 bytes, nothing known at the start, four passes).
+Bytes in error: 29.7%, 5.2%, 4.1%, 3.5%. Percepts made: 1,037, against 38,659 runs of two
+bytes or more inside every word. With single words first: 3.3% and 1,086. It does not go to
+single characters (a row of 48 bytes is read in about 17 pieces), but it does not rest at the
+word either: 428 of the 1,037 are runs of letters and many lie across a boundary (`ing `,
+`. The`). A short part, once known, is taken before a longer one can form, and nothing joins
+parts upward. So splitting by error is half: it needs chunking by recurrence above it to reach
+the word.
+
+**Built on the branch (Claude, 2026-11-28).** Only the atom move is left. On
+`doc/Philosophy.md` at the default rate the whitespace property turns on (76.6% of units of two
+bytes or more are runs of letters); at 4 and 32 the punctuation property too and then a letter
+(97%), because the learner counts recurrence within a window of four rows where the toy
+counted over the whole text. A part is named by its row and a whole row reads to 64 bytes.
+`test/taught_cut.py` teaches the cut once, words first, and of the 19 tests 9 pass; 5 expect
+digits cut apart by the rule that is gone, and 5 fail because the space is read as a word. The
+same cause aborts sentences and the cold-start test: the space's concept stands between every
+pair of words, 66 things are present at a look against `candidateThings` 64, and the space
+enters an equality as a word and is given a second meaning (`PartClosing._admit_member`).
+
+**The UNKNOWN: one part and one whole (Alec, 2026-11-28).** "I think this is valid. We can
+split either by particles or properties. My feeling is that we should represent all characters
+as parts and the whole as one property. Depending on the attention window, we should either
+try to build up the erroneous part with parts or identify it as an intersection of the larger
+whole. All we have to do is find one part and one whole for each opaque thing, and that will
+serve to break apart the opaque thing (lets call it the UNKNOWN) into two parts or two wholes."
+
+My reading (Claude), an exploration, no source changes. The start is every byte as a part and
+one property that holds everything. An UNKNOWN is a stretch that reconstructs badly. Under a
+narrow map, inside it, a part already known is found there: the UNKNOWN is that part and the
+rest, two parts. Under a wide map, around it, a whole it lies in is found: that whole is the
+UNKNOWN and the rest of the whole, two wholes. One of each gives the UNKNOWN a place in both
+towers, a part it holds from below and a whole it falls under from above, which is what a
+percept's code is. The toy above did the first only.
+
+**Ignoto (Alec, 2026-11-28).** "lets call the unknown percept as 'ignoto'. So in the
+beginning we see one of those. Then we see something: perhaps the letter A, perhaps a cup of
+coffee. So we then see the world as ignoto-coffee (property) and coffee (particle)."
+
+My reading (Claude). The whole is not looked for apart from the part: it is what is left.
+Each thing made out is a pair, a particle (the thing, rooted in parts) and a property (the
+ignoto without it, rooted in the whole), figure and ground. What is left is itself an ignoto
+and is divided again when something is made out in it. The name replaces UNKNOWN above.
+
+Alec: "This is mereologically 'open above and below', and was Whitehead's dream." Where the
+build is not yet true to it (Claude): the bytes are a floor, the sensor's grain; and a code has
+a fixed width in each tower.
+
+Alec: "If this works, it is the path to follow. But it does reverse Boole on starting from 0
+and 1 as least and greatest. So I think we need the corners (nothing, everything) in addition
+to ignoto, and we need to start in the middle." My reading (Claude): the corners are the two
+bounds a code already has, its parts at all zeros and its properties at all ones; the ignoto
+is the code that is those two bounds and nothing more; to make a thing out is to raise its
+lower bound and lower its upper one. In `doc/Mereology.md` and `doc/Glossary.md` on main
+(46c02c0481 and the commit after it).
+
+Alec, correcting my "the whole is a corner and the ignoto is the start": "This is not quite
+correct. the ignoto is the start, but we cannot take a whole of it without also characterizing
+a part of it. So starting from the whole is a good emphasis for people who tend to be
+reductionistic, like physicists. But reality as given is not inherently a union of parts or an
+intersection of wholes, and can always be described as both."
+
+**Scope, fragments and the permanent pool (Alec, 2026-11-28).** "the scope is 1.4, the
+fragments plan is approved, and we can skip the permanent pool idea on the basis that unused
+concepts will not be trained. We can add that as future work if concepts start shifting around
+too much, but I think it will be not so much a problem."
+
+So: the learned cut, the delimiter, the classes learned from one whole and the ignoto are all
+within item 1.4. The fragments by part of speech are to be drafted from the grammar and built.
+The Sigma has one pool: an entry is admitted in proportion to error times activity or by MTM's
+teaching, begins at zero, and is dropped by smallness; none is marked permanent, and no weight
+is held in place. A permanent pool is recorded in `doc/FutureWork.md`.
+
+### 9.17.5.13 The delimiter: what the cut turned on is said again, and is no leaf (2026-11-28)
+
+Alec: "we need to add spaces to the syntax as a delimiter, and have that reproduce spaces at
+the output", and, asked which: "Whatever was read".
+
+Text for the implementer, on the branch (Claude).
+
+1. *Which units are delimiters is what the cut learned.* A unit is a delimiter when it stands
+   as a unit of its own because its bytes' column was turned on by the cut (the atom move). No
+   character and no property is named: with nothing learned there is no delimiter, and a row is
+   one unit.
+2. *A delimiter is no leaf.* It is read, it has its percept, its place and its reading (so
+   `test_a_place_concept_asked_lights_its_own_readings_band` holds at a space), and attention
+   may look at it. It is not offered to the grammar as a word: it is not interpreted, enters
+   no equality or definition, raises no concept over words, and is not among the things
+   counted at a look.
+3. *The syntax keeps it.* Between two constituents the syntax holds the delimiter read there,
+   the unit itself, and none where none was read. Going out, what is said after a constituent
+   is the delimiter held after it; the output is scored on those bytes as on any others, so
+   its error teaches them.
+4. *Tests.* The five that fail because the space is read as a word, `test_grammar_separator`
+   and `test_word_admission` are brought to this. The five that expect a number cut into its
+   digits asserted a rule that is removed: each is changed to what is learned or removed with
+   the rule, and listed. The cold-start test and the lesson of sentences
+   (`lesson_words_first.py`) are run again.
+
+Report first how leaves are handed to the grammar (`WordSurfaces.grammar_leaves`,
+`ModelAttention.stage_input`, `FamiliarTier.open_sentence`) and where the output is assembled
+(`OutputOccurrences`), and build on what is there; what `test_grammar_separator` already calls
+a separator ("perceived but not pushed to the grammar") is likely the place.
+
+**Built (Claude, 2026-11-28): items 1, 2 and 4.** Which unit is a delimiter is what the cut
+turned on (`WholeSpace.delimiter_values`, `unit_delimiters`); it is read, has its place and
+reading, names no word, and is not offered to the grammar. The second meaning is gone. The
+lesson of sentences overflows in 2 of 24 batches where it was 15: 65 things are present at a
+look against `candidateThings` 64, and none is the delimiter (22 place concepts, 26 classes of
+formal arguments, 10 classes of operators, 6 words, 1 declared class). The cold-start test
+learns the space and stops on the same limit. Item 3 is not built; the readback of two words
+is `helloworld`.
+
+Text for the implementer, the pass that follows on the branch (Claude):
+
+1. *Item 3 above.* `ParseForest` and the pairs held in STM carry, between two children, the
+   delimiter read between them (the unit's row, or none). Composing keeps it; the generate
+   walk says it between a node's children; where the model generates with nothing read, the
+   delimiter is chosen as any terminal is, from what it has learned stands there. The reverse
+   says a percept that has no concept row. The output is scored on the delimiter's bytes as on
+   any others. `test_grammar_separator`'s readback then expects the delimiter between the two
+   words, not "with or without".
+2. *`candidateThings` is 128.* The classes of formal arguments and of operators alone are 36
+   of the 64. The cold-start test and the lesson of sentences are run again.
+
+### 9.17.5.14 Fragments by part of speech (2026-11-28)
+
+Alec: "Fragment read should probably be turned on, but it must be specialized. There must be as
+many *Fragment as there are different parts of speech that are internal nodes not appearing as
+leaf nodes." And: "the fragments plan is approved".
+
+What the grammar has (a read-only survey, 2026-11-28). The grammar names no category: a part of
+speech is a seat of an operation, `<op>_argin<n>` or `<op>_argout1`, an order-one concept whose
+members are learned from the parses kept (`PartsOfSpeech`), and names such as NP are refused.
+A word may fill any operand seat, so no seat is a leaf's alone. A result seat is internal; its
+words are carried up into it for some operations and not for others
+(`PartsOfSpeech.flow_mask`). The results into which no word is carried, so that no word read
+alone is ever a member, in `complete.grammar`: `change` (a clause), `part`, `whole` and
+`implies` (a relation between two things), `ask` (a question). Every other result (`verb`,
+`preposition`, `lower`, `intersection`, `compound`, `modifier`, `not`, `non`, `surface`,
+`marker`) keeps its words, and a word alone may be a member of the same class.
+
+Today a multi-word read (`FragmentRead`) is one option outside the chooser, drawn with the
+probability `fragmentBias` where `interpret` was taken, over a run of two or three words in the
+look; its idea replaces the leaf (`as_leaf`) and its class is read from the field over every
+seat.
+
+Text for the implementer (Claude).
+
+1. *A fragment kind for each result that is never a leaf.* One operator of the compose loop
+   for each of `change`, `part`, `whole`, `implies` and `ask`, named for its operation
+   (`changeFragment` and so on, no category name). Taking it reads what the look returned at
+   one time as one idea and stands it as that operation's result: an internal node of the
+   parse whose seat is the operation's `argout1`, in place of the operations that would have
+   composed it.
+2. *Chosen, not drawn.* Each is in `rule_names` and under `rulesAvailable` as every operator
+   is, and is taken by the chooser. `fragmentBias` and its draw go. Nothing favours a fragment
+   in a model that has not been taught: its logit starts where the others' do.
+3. *What is read whole and is of a class a word may have* (a phrase whose result keeps its
+   words) stays as it is built: the idea stands as a leaf and its class is read from the
+   field. It too is chosen and not drawn.
+4. *No count of words.* A fragment is over what the look returned, whatever the cut made of
+   it: one unit that recurrence grew across a delimiter, or several units. The bounds of two
+   and three words go.
+5. *Taught as now.* Where System 2 composes the same span one operation at a time, the kept
+   constituent's idea is the target of the read, and the operation that made it is the target
+   of which fragment kind is taken.
+6. Tests: `test_item17_fragments.py` brought to this; each kind taken on a sentence of its
+   kind after teaching and not before; an untaught model takes none more often than any other
+   operator; a saved model with the old flags loads.
+
+**Alec on the five (2026-11-28).** "'implies' is basically 'part', so lets leave it out of the
+grammar for now. The result of 'ask' is a sentence. 'change' is the surface re-write? I think
+it can operate on any word or fragment, not just a clause. part and whole are the basis of
+querying the knowledge structure. Rather than returning a Boolean value, they return the
+difference on the field: so a table leg has a set of parts and wholes that are its pratitya
+samutpada, its extensional definition, and so does the table itself, so the question of
+parthood identifies those parts and wholes of the part which are also in the larger whole: it
+is a set-difference. If we limit that to mereological truth within a space, then we need also
+the operator 'kind' which is a direct query of the abstract fact, if it is known: is there a
+path from a token to a higher-order type along known edges? And that can return the edge set
+that makes the traversal on M1 and M0 entities."
+
+What the code has, for his question (Claude): `change` is not the surface rewrite; that is
+`surface`. `change` is the rule marked `clause="S"`, a subject and a verb phrase, "the verb
+phrase's gain applied to its subject" (`doc/Language.md`); its operands are seats that any word
+or fragment may fill, and its result is the sentence. So the results that are never a leaf
+come to: the sentence (of `change`, and of `ask`), the relation of `part` and `whole` (one
+family in the grammar), and `kind` when it exists.
+
+Changes to item 1 of the text above, and added to the pass:
+
+- The fragment kinds are three, not five: one whose result is the sentence, one whose result
+  is the relation of `part`/`whole`, and one for `kind` once it is an operation.
+- `implies` leaves the grammar: its rules in compose, thought and generate and its start.
+- `part` and `whole` return a field and no truth value. Not specified yet: see the question to
+  Alec on what the field holds.
+- `kind`, a new operation of thought: whether a path of known edges runs from a token to a
+  type of higher order, returning the edges of that path over the things of M0 and M1. Not
+  specified yet.
+
+**A fragment has a part of speech (Alec, 2026-11-28).** "But this is a digression. WRT speech
+fragments that compose over multiple words, I meant 'the cat', DET + N = NP, so we need to have
+a NP_Fragment that can take the place of those two terminals and function like an internal
+node in the syntax (and this is critical if the internal node never appeared as a leaf). so Im
+saying that fragments need a part-of-speech."
+
+So I had the list wrong (Claude): it is not only the results that are never a leaf. Every
+fragment stands for an internal node and carries that node's part of speech. In this grammar a
+part of speech is a seat, so the part of speech of an internal node is the result seat of the
+operation that would have made it: `lower_argout1` for a determiner and a noun (his NP),
+`verb_argout1` for a verb phrase, `preposition_argout1`, `modifier_argout1`,
+`compound_argout1`, `change_argout1` for the sentence, and so on. This replaces items 1 and 3
+of the text above:
+
+1. *One fragment kind for each composing operation that has a result.* Taking the fragment of
+   an operation reads what the look returned at one time as one idea and stands it in the
+   syntax as that operation's result, an internal node whose seat is the operation's
+   `argout1`, in place of the terminals and of the operation. Its part of speech is that seat;
+   it is not read off the field over every seat, and it does not stand as a leaf. Named for
+   its operation (`lowerFragment`, `verbFragment`, `changeFragment`), since the grammar admits
+   no category names.
+3. (withdrawn: no fragment stands as a leaf.)
+
+The operations of thought and the field rules get none. `part`, `whole`, `kind` and `implies`
+are his digression above and are not part of this pass; `implies` stays in the grammar until
+that is taken up.
+
+Alec, correcting "The result of 'ask' is a sentence": "sorry, the result of ASK(sentence) is
+the parsed sentence in STM, as a cognitive structure such as an M0 or M1 over known M0's". So
+`ask` takes a sentence and what it gives is the sentence as parsed and held in STM, a
+structure of M0, or of M1 over known things of M0; it is not a sentence of text. Recorded with
+the digression; not part of this pass.
+
+**The comma (Alec, 2026-11-28).** Measured: the cut does learn the comma as a delimiter, after
+188 rows at the default rate, the score preferring it at every update (0.656 against 0.571).
+Alec: "WRT the comma, it looks like we learn it eventually, so lets just have a good training
+corpus." So the learner is left as it is, and the corpus is to carry what the cut must learn.
+
+**Fragments are off until switched on (Alec, 2026-11-28).** Built (cd275ce1c9): in
+`rulesAvailable`, `*` names every operator that is not a fragment; `*Fragment`, or a
+fragment's name, turns its flag on. Asked whether they are off until switched on, on but
+counted as one choice, or on as eighteen equals: "off until switched on. The model needs to
+learn what order of the hierarchy to place them at, anyway."
+
+### 9.17.5.15 The order from here, and the two passes on the matrices (2026-11-28)
+
+Alec, on the order: "That order is fine, go ahead". The order: the syntax keeps and says the
+delimiter; fragments by part of speech (§9.17.5.14); the branch merged into main with a full
+sweep; the where Pi as the what Pi; the Sigma sparse with one pool, then the symbols' Pi
+without its member list; the lesson that teaches attention, the rest of the one loop, text and
+intensity, verbs; the docs.
+
+**The where Pi as the what Pi (text for the implementer, Claude).** Alec: "the what pi and where
+pi should be treated similarly", and of a Pi: "the point of the PI is to define the
+neighborhood for that concept".
+
+1. A row of the where Pi is learned weights over the where channel, its neighbourhood, begun
+   at the place it was reserved for, as a what row is weights over the what columns begun at
+   its code. The same for when.
+2. The where Pi reads its channel as a field, as the what Pi reads its own: the places lit in
+   what the look returned, all at once. A row's read is the weighted product over that field;
+   it is not a region tested against one occurrence's address.
+3. A row over two places is weights on both. `BasicPercepts.by_members` and what a conjunction
+   of places still keeps in `SparsePiLayer3.value` go; with `basicFullMatrices` on, nothing
+   of the first Pi is read from fixed values.
+4. Where the gradient reaches a place row (the threshold test that passes none today), it
+   moves the weights. Then `basicFullL1` on XOR again.
+5. XOR on the command line, the place lesson and the readings band still pass; report what the
+   where channel as a field costs in memory at `placeCapacity` 1,024.
+
+**The Sigma sparse, with one pool (text for the implementer, Claude).** Alec: "let's keep Pi
+full, and Sigma as sparse. Presumably that will be the case at all orders"; "Your proposal for
+sigma admission is great. Please make promotions enabled from MTM also"; "we can skip the
+permanent pool idea on the basis that unused concepts will not be trained."
+
+1. The order-zero Sigma is the sparse matrix alone. Its full matrix (`SparseSigmaLDU.full`,
+   `_full_sum`, `back_rows`' full branch, `entries_read`'s full branch) is removed, and
+   `basicFullMatrices` then speaks of the first Pi only.
+2. Admission. For every pair of a concept and a percept lit in the sentence, the gradient on
+   the absent entry is the concept's error times the percept's activity; it is accumulated
+   over a period. At the end of a period as many absent entries are admitted as were dropped,
+   drawn in proportion to that sum, each at zero. MTM's teaching admits an entry the same
+   way, at zero, where today it begins one by rule; a concept's own entry is still begun at
+   one.
+3. Dropping. At the end of a period the smallest entries are dropped: a share of those held,
+   by size. An entry admitted in the period just ended is not dropped in it.
+4. No entry is permanent and no weight is held in place. An entry whose percept is silent or
+   whose concept is not active takes no gradient and no decay, so it keeps its size.
+5. Settings in `data/model.xml`: the period, the share dropped, and the entries a concept may
+   hold, each a power of two; the toy used 64 steps, an eighth, and 12 entries a row for 8
+   true ones.
+6. Measured and reported: the entries found against the full matrix's on XOR and on the place
+   lesson; after a second lesson, how many of the first lesson's entries are still held and
+   the first lesson's error (the toy forgot the first wholly when it also decayed what was
+   silent, which item 4 forbids); `test_definition_integrity` and the pretraining checkpoint
+   test, which failed for the full matrix's way back.
+7. The same admission and dropping for the Sigmas of the higher orders, if they are built on
+   the same layer; if not, report what each uses.
+
+Then, as its own pass: the symbols' Pi holds weights and no member list
+(`SymbolTable.cover`, `order_zero_members` go); a weight of zero is "not in the receptive
+field" and counts as one going up and going down.
+
+### 9.17.5.16 A value at its bound hears its error (2026-11-28)
+
+Found in the where Pi pass and checked (torch 2.15): `x.clamp(-1, 1)` and `x.clamp_max(1.)`
+give a gradient of zero at exactly the bound. So a weight that begins at one never moves, and
+the answer's gradient is stopped at every lit lane that is exactly one (`NotLayer3.value`).
+Tanh in their place would cost little (6.6 ms against 4.2 ms for 16.8 million values) but a
+lit value would be 0.76 and never one, and parthood, the lanes and an untaught row's read all
+rest on exactly one.
+
+Alec, asked whether to add a pass that keeps the forward value and repairs how the gradient is
+passed at the bound: "Yes, add that pass after the repair pass, and please set it by global
+'clampWeights' and 'clampActivations' model parameters."
+
+Text for the implementer (Claude).
+
+1. *Two settings of the whole model* in `data/model.xml` and `model.xsd`, read once at
+   construction: `clampWeights` and `clampActivations`. Each names how a bound is kept.
+   - `clampWeights`: `forward` (a weight is clamped where it is read, as now) or `project` (a
+     weight is read as it is stored, and after each optimizer step the stored weight is put back
+     inside its range). Under `project` a weight at its bound takes its gradient, moves inward
+     if that is where the gradient sends it, and cannot leave the range.
+   - `clampActivations`: `hard` (as now) or `inward` (the forward value is the same clamp; going
+     back, a value inside the range passes its gradient, and a value at or beyond a bound passes
+     the gradient only where a step along it would bring the value back inside).
+2. *One function for each*, used wherever a bounded weight or a clamped activation is on the
+   learning path: the first Pi's what and where weights (`what_weights`, the field weights of
+   the where Pi, which the last pass repaired by hand and now uses this), the Not's value
+   (`NotLayer3.value`), and the others found by a search for `clamp` on values that take a
+   gradient. A clamp that guards a domain (the `atanh` charts' `clamp(-1 + eps, 1 - eps)`, a
+   division) is not one of these and is left; list the ones left and why.
+3. *The forward values do not change under either setting*: an untaught model is bitwise what
+   it was, on the small configurations and on a text model.
+4. *Measured*, with each setting at each of its values (four runs): XOR on the command line
+   (its error, and how many first-Pi weights stay within 2^-10 of where they began), the place
+   lesson, the lesson of words first and the echo of one word; and whether any value is seen to
+   go back and forth across a bound from step to step.
+5. *The defaults* are `project` and `inward` if the measurements show no harm, and are reported
+   with the numbers either way.
+
+Alec, on the tanh and inverse-tanh in Sigma and Pi: "Since that is set, we might also remove a
+tanh or atanh guard that are present in Sigma or Pi. Please check." And of the basic Sigma's
+tanh: "I think sigma already has a 'Nonlinear' parameter, that would be the one to switch for
+#3 (if it still exists)."
+
+Checked (Claude). It exists: `<nonlinear>` is a setting of each space in `data/model.xml`
+(true for the part, concept and whole spaces), read by `ConceptualSpace`, and the grammar's
+`SigmaLayer` takes `nonlinear` (true: inverse tanh in, tanh out; false: the map's own result).
+The order-zero Sigma (`SparseSigmaLDU`) does not read it: its tanh of the sum is written in.
+The clamps before an inverse tanh guard its domain and stay; most have a capped slope going
+back (`_BoundedAtanh`), and the callers that ask for the plain one (`bounded=False`) stop the
+gradient at the bound.
+
+6. *The plain guards.* A clamp before an inverse tanh that is asked for without the bounded
+   backward takes its gradient by `clampActivations` as any clamped activation does.
+7. *The order-zero Sigma obeys its space's `nonlinear`.* True, as now: the tanh of the sum, and
+   the inverse tanh on the way back. False: the sum itself, kept within plus and minus one by
+   the clamp of `clampActivations`, with no chart on the way back. The default is unchanged.
+   Measured with `nonlinear` false in the concept space, under `inward`: XOR on the command
+   line, the place lesson, the lesson of words first and the echo of one word, and what a
+   concept reads when its own percept is fully lit (0.76 today).
 
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 

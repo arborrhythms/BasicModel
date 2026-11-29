@@ -1,6 +1,7 @@
 """Item 1.4: the loop of looks is one step at a time (plan §9.10).
 ``Looks.run`` is ``begin``, then ``step`` once per look until it returns
 False, then ``end``; driving those by hand reads as ``run`` does."""
+import pytest
 import torch
 
 
@@ -40,6 +41,7 @@ def by_hand(self, arrive, stack=None):
     return self.end()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_a_run_makes_its_looks_through_step(tmp_path, monkeypatch):
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
@@ -96,6 +98,7 @@ def rounds(monkeypatch):
     return paths
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_c_with_every_operator_but_done_three_words_are_read_to_the_end_and_closed_by_done(
         tmp_path, monkeypatch):
     """The default ``* -done``: at each round attend is taken while a word is
@@ -125,9 +128,9 @@ def test_c_with_every_operator_but_done_three_words_are_read_to_the_end_and_clos
 
 def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path, monkeypatch):
     """With done raised, the compose chooser chooses between attend and done
-    at a round where both can be taken; the choice and its probability are
-    recorded; a departure at that round takes the other operator, every
-    round before it replayed."""
+    at a round where both can be taken, no fragment running; the choice and
+    its probability are recorded; a departure at that round takes the other
+    operator, every round before it replayed."""
     import SentenceCredit
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
@@ -156,7 +159,8 @@ def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path,
         assert greedy and explored and drawn
         first = greedy[0].rounds[0]
         assert bool(first['eligible'][0])
-        assert torch.isfinite(first['logits'][0]).all()
+        assert torch.isfinite(first['logits'][0, :2]).all()
+        assert not torch.isfinite(first['logits'][0, 2:]).any()
         assert 0. < float(first['probability'][0].detach()) <= 1.
         for path in explored:
             if path.prior is not greedy[0]:
