@@ -571,6 +571,21 @@ taught."
 - **The explicit side.** Edges are the promotion of relations of long-term
   memory. Thought reads them: `query` recalls them and `infer` applies them
   ([above](#intuition-understanding-and-thought)).
+- **A statement gives an edge, not a degree.** "I think what MTM is best at is
+  adding edges to the membership graph, not setting those values. This is an
+  example of explicit vs implicit (potential) disagreement. 'A cat is an
+  animal' will create an edge, but it does not say to what degree the token is
+  constitutive of the type." The degree is the weight of that entry in the
+  Sigma, and it is learned from the answer's error like any other weight.
+- **Two kinds of knowing, with two measures.** "concepts are implicitly known
+  truth, LTM has a trust value that we set explicitly based on the source of
+  that information. And the two can differ; we may know a thing with system1
+  differently than we know it with system2." A record in long-term memory
+  keeps what was said and how far its source is trusted
+  ([trust of a row](Architecture.md#trust-of-a-row)); the concept's weight
+  keeps how far the thing has held in experience. Neither is copied into the
+  other, and where they differ the difference is itself evidence
+  ([Philosophy](Philosophy.md#explicit-and-implicit-definitions-judged-together-alec-2026-10-21)).
 - **Symbols have no space.** "symbols are not related as siblings, as they do
   not live in a space of their own; they exist as participants in the vertical
   structure. concepts live in a conceptual space with a distance metric, in
