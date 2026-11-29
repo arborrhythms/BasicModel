@@ -72,9 +72,16 @@ def test_witnesses_write_alternatives_without_conjoining_their_literals():
     assert not basic.conjunctions
     sigma = cs.order_zero
     # With the unit delay (item 1.4) each alternative also has an entry on
-    # its row one step back, at zero until it is learned.
-    delayed = [(cs.delayed_input(p), 0., False) for p in (first, second)] if cs.percept_delay else []
-    assert sorted(sigma.entries(row)) == sorted([(first, 1., False), (second, 1., False), *delayed])
+    # its row one step back, begun at the weight nothing is known of (a
+    # size between it and twice it).
+    from util import TheXMLConfig
+    scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
+    back = {cs.delayed_input(p) for p in (first, second)} if cs.percept_delay else set()
+    entries = sigma.entries(row)
+    assert sorted(e for e in entries if e[0] not in back) == sorted([(first, 1., False), (second, 1., False)])
+    delayed = [e for e in entries if e[0] in back]
+    assert {p for p, _, _ in delayed} == back
+    assert all(not n and scale <= w <= 2 * scale for _, w, n in delayed)
     before = (store.nnz, len(cs.order_zero_reads()), Spaces._concept_alloc_of(cs).next_id)
     weights = sigma.value.detach().clone()
     recurrent_interpretation(cs, [8], [2], key='word')

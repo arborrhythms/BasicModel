@@ -160,10 +160,14 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
                             checked += 1
                     continue
                 # With the unit delay (item 1.4) the concept also has an entry
-                # on its row one step back, at zero until it is learned.
-                delayed = [(0., False)] if cs.percept_delay else []
-                assert [(w, n) for _, w, n in sigma.entries(address)] == [(1., False), *delayed], \
+                # on its row one step back, begun at the weight nothing is
+                # known of (a size between it and twice it).
+                from util import TheXMLConfig
+                scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
+                entries = [(w, n) for _, w, n in sigma.entries(address)]
+                assert entries[0] == (1., False) and len(entries) == 1 + int(cs.percept_delay), \
                     'an untaught concept reads its own row'
+                assert all(not n and scale <= w <= 2 * scale for w, n in entries[1:])
                 for e, (lo, hi) in enumerate(where[b].tolist()):
                     if word.encode() not in reading[lo:hi]:
                         presence = perception.values[:, b:b + 1, e:e + 1].to(evidence)

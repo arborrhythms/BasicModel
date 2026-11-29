@@ -101,40 +101,50 @@ class NumericPercepts:
         return ConceptualField(ids, evidence, bank.where, when, percepts)
 
     def reverse(self, field):
-        """The way back from what is read for: at each place, the centroid
-        of the basic percept of intensity that a concept of order zero of the
-        field reads, by an entry that is not a Not, where the field at that
-        place's reading reads that concept for (its for lane above zero);
-        nothing where none is. A row reads for only inside its region, so
-        one is read for at a place. A thing's concept read for at a reading
-        gives its parts back in their order at their places, each its
-        centroid (:meth:`BasicPercepts.BasicPercepts.thing_back`); where a
-        thing's and a pixel's both give a place back, the lesser."""
+        """The way back from what is read for: each basic percept's row
+        that a concept of order zero of the field reads, by the Sigma's own
+        way back (:meth:`Layers.SparseSigmaLDU.reverse`, the chart undone
+        and the weights inverted) from the concepts' values (for less
+        against) at each reading, kept within 0 to 1; at each place, the
+        centroid of a percept of intensity times that degree, the greatest
+        over the percepts. A row reads for only inside its region, so one
+        is read for at a place. A thing's row gives its parts back in their
+        order at their places, each its centroid times its degree
+        (:meth:`BasicPercepts.BasicPercepts.thing_back`); where a thing's
+        and a pixel's both give a place back, the lesser."""
+        from Layers import clamp_activation
         owner = self.model._concept_owner()
         basic = owner.basic_percepts
         A = self.dimensions
-        found = field.evidence[..., 0].detach() > 0                          # [C, B, K]
-        read = found[..., :A]                                                # [C, B, A]
-        position = {int(cid): index for index, cid in enumerate(field.concept_ids.tolist())}
-        readers, things = {}, {}
-        for concept, percept, negated, weight in owner.order_zero_reads():
-            cid = owner.concept_id_at_row(concept)
-            if not negated and weight > 0 and cid is not None and int(cid) in position:
-                if basic.is_value(percept):
-                    readers.setdefault(percept, []).append(position[int(cid)])
-                elif percept in basic.things:
-                    things.setdefault(percept, []).append(position[int(cid)])
-        values = torch.zeros(read.shape[1:], device=read.device, dtype=basic.value_codes.dtype)
-        for row, concepts in readers.items():
-            here = read[concepts].any(0)
-            values = torch.where(here, torch.maximum(values, basic.felt([row])[0].to(values)), values)
-        if things:
-            registry = self.model.where_registry
-            lo, hi = registry.slices['numeric']
-            degree = torch.stack([found[concepts].any(0) for concepts in things.values()]).to(values)
-            back, given = basic.thing_back(list(things), degree, field.where, registry, lo, hi)
-            back = back.to(values)
-            values = torch.where(given & (values > 0), torch.minimum(values, back), torch.where(given, back, values))
+        evidence = field.evidence
+        values = evidence.new_zeros(evidence.shape[1], A, dtype=basic.value_codes.dtype)
+        sigma = getattr(owner, 'order_zero', None)
+        if sigma is not None and sigma.nnz:
+            # The field's concepts of order zero, the Sigma's outputs, at their rows.
+            rows = torch.tensor([-1 if row is None else int(row) for row in
+                                 (owner._concept_row_of(int(cid)) for cid in field.concept_ids.tolist())],
+                                dtype=torch.long, device=evidence.device)
+            mine = (rows >= 0) & (rows < sigma.nOutput)
+            y = evidence.new_zeros(sigma.nOutput, *evidence.shape[1:3]).index_copy(
+                0, rows[mine], (evidence[..., 0] - evidence[..., 1])[mine])
+            # The basic percepts the Sigma reads: each of intensity, then each thing.
+            width = int(basic.capacity)
+            _, inputs, _ = sigma.entries_read()
+            read = sorted(set(inputs[(inputs >= 0) & (inputs < width)].tolist()))
+            felt = [p for p in read if basic.is_value(p)]
+            things = [p for p in read if p in basic.things]
+            if felt or things:
+                degree = clamp_activation(sigma.reverse(y.to(sigma.value), felt + things), 0., 1.)
+                if felt:
+                    codes = basic.felt(felt).to(degree)
+                    values = (degree[:len(felt), :, :A] * codes[:, None, None]).amax(0).to(values)
+                if things:
+                    registry = self.model.where_registry
+                    lo, hi = registry.slices['numeric']
+                    back, given = basic.thing_back(things, degree[len(felt):].to(values), field.where, registry, lo, hi)
+                    back = back.to(values)
+                    values = torch.where(given & (values > 0), torch.minimum(values, back),
+                                         torch.where(given, back, values))
         return values.to(field.evidence).reshape(len(values), *self.model.inputSpace.inputShape)
 
     def forward(self, inputs):
