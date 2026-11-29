@@ -3655,6 +3655,27 @@ others; at 0.5, 0.25 and 0.125 the share passing is as set, and of 95 cases one 
 fails (`test_cert_c_an_operator_class_reads_its_arguments_through_symbols`: an operator class
 learned an entry on a symbol that is no formal argument). No reading or answer changed.
 
+**Alec on the measurements (2026-11-29).** The descent: "'It will try the greater of the two, and
+their union, and keep whichever leaves the reconstruction exact.' Is not principled. Propagating
+back from the leaf nodes would at least reconstruct with the inverse, let's do that (check the
+literature, my guess is mean() of incoming activations)." The literature agrees with the mean:
+where overlapping parts each give an estimate of the same element, the reconstruction is their
+average (patch-based sparse coding: Elad and Aharon 2006, each pixel the mean of the estimates of
+every patch that holds it), and a transposed read that sums uneven overlaps is the known cause of
+artefacts (Odena, Dumoulin and Olah 2016). Claude's reading, to build: the descent starts at the
+upper leaves; each concept gives each of its members an estimate by the inverse of its own read
+(for one row of a Sigma the minimum-norm inverse, the weight times the row's value before its
+chart over the sum of the squares of the row's weights, so that a concept with one member gives
+it back whole at any weight; the transpose gives it back times the weight squared); a member
+reached from several concepts takes the mean of their estimates. The fraction of symbols: "if it
+permanently stops the gradient it may get stuck in a bad place. Perhaps the L1 on concept weights
+achieves the same thing in a more principled way." So `symbolPassFraction` stays at 1. The open
+look: "The open look should not be able to call interpret, it does not have a grammar or chooser
+at that point. If that makes us share a routine between attend() and the open pass, ok." So the
+open look and a look share the routine up to and not including interpretation: the request
+carried down, the read up, the place observed, the slot and the trace; no word is interpreted or
+handed to the grammar, and no round of the loop is taken.
+
 **The meta-concept: discussion of 2026-11-29, for step 4.** Alec: the circular alternative "would
 make propagation circular (which also has benefits, because it avoids the interpretation step; a
 word just primes its object)"; "We could consider lifting the order of the word to the same level";
