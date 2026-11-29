@@ -101,13 +101,15 @@ def test_the_reconstructions_gradient_reaches_a_weight_above_order_zero():
     assert bool((grad != 0).all())
 
 
-def test_the_open_look_masks_nothing_and_leaves_a_slot_and_a_trace(tmp_path, monkeypatch):
-    """On a sentence: the first top-down step is ``attend`` with attention
-    fully open. Its request asks every concept at one and no place;
-    carried down it is at one or more on every concept, so the mask it
-    makes on the opening's cycle passes everything: the trace look zero
-    leaves is the one with nothing masked. Each path keeps the opening's
-    slot in STM, as a look keeps its own."""
+def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable(tmp_path, monkeypatch):
+    """On a sentence, each path's look zero is the open look: ``attend``
+    with attention fully open, its request every concept at one and no
+    place; then the part of a look before its interpretation. It reads
+    every occurrence at its own activity, observes the extent it passed,
+    keeps a slot of STM of its own (the sentence's opening) and leaves the
+    trace with nothing masked. It interprets nothing, hands nothing to the
+    grammar, marks no word read, consults no chooser and takes no round of
+    ``attentionBudget``: every word is still there for the looks after."""
     import SentenceLooks
     import RequestRead
     from Memory import STMChunks
@@ -117,42 +119,53 @@ def test_the_open_look_masks_nothing_and_leaves_a_slot_and_a_trace(tmp_path, mon
     owner = model._concept_owner()
     try:
         assert owner.percept_delay
-        primed, opened, requests = [], [], []
+        primed, holds, requests, after = [], [], [], []
         prime, hold, attend = RequestRead.prime, STMChunks.hold, SentenceLooks.attend
+        begin = SentenceLooks.Looks.begin
 
         def recorded_prime(model_, owner_, observed, before=None, rows=None, asked=None):
             trace = prime(model_, owner_, observed, before, rows, asked)
-            if rows is None:
-                primed.append((observed, before, asked, trace))
+            primed.append((observed, before, rows, asked, trace))
             return trace
 
         def recorded_hold(state, percepts, activity, gate, slot=None, *, where=None, when=None, opening=False):
-            opened.append(opening)
+            holds.append((opening, slot))
             return hold(state, percepts, activity, gate, slot, where=where, when=when, opening=opening)
 
         def recorded_attend(model_, units, *, open=False):
             request = attend(model_, units, open=open)
             requests.append((open, request))
             return request
+
+        def recorded_begin(self, stack=None):
+            begin(self, stack)
+            walk = self.walk
+            live = (walk.spans[..., 1] > walk.spans[..., 0]) & self.present[:, None]
+            after.append(dict(taken=int(walk.taken), accepted=int(walk.accepted.sum()), live=int(live.sum()),
+                              rounds=len(self.rounds), decisions=len(self.decisions),
+                              observed=model.conceptualSpace.stm.model_state.last_where.tolist()))
         monkeypatch.setattr(RequestRead, 'prime', recorded_prime)
         monkeypatch.setattr(STMChunks, 'hold', staticmethod(recorded_hold))
         monkeypatch.setattr(SentenceLooks, 'attend', recorded_attend)
+        monkeypatch.setattr(SentenceLooks.Looks, 'begin', recorded_begin)
         read(model, 'delta gamma beta alpha')
         rows = model.request_read.rows
-        assert requests and requests[0][0], 'the first top-down step is the open attend'
+        print(dict(after=after, requests=[open for open, _ in requests], holds=[h[0] for h in holds]))
+        assert requests and requests[0][0], 'look zero is the open attend'
         request = requests[0][1]
         assert bool((request[:rows, :, 0] == 1).all()) and float(request[:rows, :, 1].abs().sum()) == 0.
         assert float(request[rows:].abs().sum()) == 0.
-        from Salience import concepts_asked
-        assert bool((concepts_asked(owner, request[:rows])[..., 0] >= 1).all())
-        # Look zero's cycle: masked by the open request, it is the cycle with
-        # nothing masked.
-        observed, before, asked, trace = primed[0]
-        assert asked is not None
-        assert torch.equal(trace, prime(model, owner, observed, before, None, None))
-        # The opening keeps its slot in STM, and the looks after it theirs.
-        print(dict(requests=[open for open, _ in requests], holds=opened))
-        assert opened and opened[0] is True and False in opened
+        assert after and all(path['taken'] == 0 and path['accepted'] == 0 and path['rounds'] == 0
+                             and path['decisions'] == 0 for path in after)
+        assert all(path['live'] > 0 for path in after)
+        # The extent the open look passed is observed.
+        assert all(start >= 0 and end > start for path in after for start, end in path['observed'])
+        # Look zero's cycle has nothing masked.
+        observed, before, rows_, asked, trace = primed[0]
+        assert asked is None and rows_ is None
+        # The opening keeps its slot of its own in STM, and the looks after it theirs.
+        assert holds and holds[0] == (True, holds[0][1]) and bool((holds[0][1] < 0).all())
+        assert any(not opening for opening, _ in holds)
     finally:
         model.End()
 

@@ -62,7 +62,7 @@ def lit_rows(perception):
         perception.events.new_zeros(perception.events.shape[:2]))
 
 
-def look(model, bank, request, own, field=None):
+def look(model, bank, request, own, field=None, *, open=False):
     """One look of ``request`` ``[V, B, 2]`` over ``bank`` with the occurrences'
     own activity ``own`` ``[B, occurrences]`` at the current field
     ``field`` ``[V, B, readings, 2]``: the returned field, the look's
@@ -71,10 +71,15 @@ def look(model, bank, request, own, field=None):
     every occurrence (:func:`Salience.salience`, rule 79); an occurrence's
     activity is its salience bounded by its own activity; the bank is read
     once under it, and each reading's values are multiplied once by its
-    where match on that salience (:func:`where_match`).
+    where match on that salience (:func:`where_match`). ``open``: attention
+    is fully open (the open look, :func:`attend`), nothing is masked, and
+    every occurrence is read at its own activity.
     A look takes no ``.where`` of its own: the ``.where`` is in the concepts."""
     from Salience import salience
     owner = model._concept_owner()
+    if open:
+        concepts = perceive(model, own, bank)
+        return concepts, own, lit_rows(owner._percept_field)
     salient = salience(owner, bank, request, field=field)
     # A share is never below zero; at exactly zero its derivative passes, so
     # that a request that starts at nothing is taught through the activity.
@@ -159,7 +164,8 @@ def attend(model, units, *, open=False):
     """Predict one located concept from the open field and STM context,
     ``units`` ``[B, ...]``. With ``open`` attention is fully open: the
     request is the open one (:func:`open_request`) for the ``B`` streams,
-    whatever the read would ask, and the read is not run."""
+    whatever the read would ask, and the read is not run: the open look
+    (:meth:`Looks.begin`)."""
     if open:
         return open_request(model, units)
     return model.request_read(units)
@@ -167,10 +173,8 @@ def attend(model, units, *, open=False):
 
 def open_request(model, like):
     """The open request ``[V + location, B, 2]`` for the ``B`` streams of
-    ``like`` ``[B, ...]``: every concept asked for
-    at one, nothing asked against and no place asked. Carried down
-    (:func:`Salience.concepts_asked`) it is at one or more on every concept,
-    so the mask it makes on the way down passes everything."""
+    ``like`` ``[B, ...]``: every concept asked for at one, nothing asked
+    against and no place asked."""
     owner = model._concept_owner()
     read = getattr(model, 'request_read', None)
     V = int(owner.nVectors) if read is None else read.rows
@@ -181,21 +185,16 @@ def open_request(model, like):
     return request
 
 
-def open_look(model, sid, present, *, reconstruct=True):
-    """The sentence's first top-down step, after the opening has read it up
-    through every order (:meth:`Spaces.ConceptualSpace.cs_forward_content`):
-    ``attend`` with attention forced fully open. Nothing is masked, so what
-    goes down is the opened field itself, from the concepts that nothing
-    above reads, by the model's way back (:func:`Salience.reverse`, in
-    :func:`FieldReverse.reverse`) to the percepts: that descent is the
-    sentence's reconstruction, returned where the sentence is reconstructed
-    (``reconstruct``; ``None`` otherwise), its gradient on every weight it
-    passes. The request is kept (``_sentence_open_request``): each path's
-    look zero masks its cycle by it (:meth:`Looks._opening_primed`), and
-    keeps its STM slot (:meth:`Looks.begin`), as a look does."""
-    model._sentence_open_request = attend(model, present, open=True)
-    if not reconstruct:
-        return None
+def open_look(model, sid):
+    """The open look's descent (:meth:`Looks.begin` makes its read, place,
+    slot and trace at each path's look zero): after the opening has read the
+    sentence up through every order
+    (:meth:`Spaces.ConceptualSpace.cs_forward_content`), attention fully
+    open, what goes down is the opened field itself, from the upper leaves
+    of what it reached, by the model's way back (:func:`Salience.reverse`,
+    in :func:`FieldReverse.reverse`) to the percepts. That descent is the
+    sentence's reconstruction, made once a sentence, its gradient on every
+    weight it passes."""
     from SentenceField import reconstruction
     return reconstruction(model, model._sentence_open_fields[int(sid)])
 
@@ -480,13 +479,8 @@ class Looks:
         if primed is None:
             memory = torch.where(rows[:, None, None], spread_once(owner, observed), memory)
         else:
-            from RequestRead import prime
-            from Salience import concepts_asked
             kept, trace = primed
-            # What attend predicted at this look, carried down: the mask on
-            # the way down of the look's cycle.
-            asked = concepts_asked(owner, request[:model.request_read.rows].detach()).transpose(0, 1)
-            trace = prime(model, owner, observed, trace, rows, asked=asked)
+            trace = Looks._trace(model, owner, observed, trace, rows, request)
             primed = (torch.where(rows[:, None, None], observed, kept), trace)
             memory = trace
         return choice, interpreted, own, memory, primed, fragment_leaf
@@ -615,15 +609,14 @@ class Looks:
             # Whether a fragment runs, read once for the path: where none
             # does, a look makes no read for one.
             fragments=state.chooser.fragments_running())
-        # The opening is look zero, and a slot of STM like every look: it
-        # has no map, so the bank is read with every occurrence at its own
-        # activity, and the slot holds the rows that read lit most.
-        if self._hold is not None:
-            with torch.no_grad():
-                lit = lit_rows(owner.basic_percepts.read_bank(bank))
-            percepts, activity = returned(bank, lit)
-            self._hold(percepts, activity, self.present, None, where=look_place(bank, bank.activity),
-                       when=present_band(model, B, activity), opening=True)
+        # Look zero is the open look: attend with attention fully open, the
+        # part of a look before its interpretation (:meth:`_seen`). It
+        # interprets nothing, consults no chooser and takes no round.
+        request = attend(model, self.present, open=True)
+        _, looked, lit = look(model, bank, request, own, open=True)
+        percepts, kept, place = self._seen(observation, bank, lit, looked)
+        self._keep_look(percepts, kept, place, self.present, torch.zeros_like(self.present),
+                        torch.full((B,), -1, dtype=torch.long, device=own.device), opening=True)
 
     def step(self, arrive, stack=None):
         """One round of the compose loop: one operator is taken in each row,
@@ -687,8 +680,7 @@ class Looks:
             model, bank, request, own, concepts, state.known, unread, current)
         from SentenceField import inventory
         s.current = at_rows(inventory(owner, look_field), look_field, int(owner.nVectors), len(rows))
-        percepts, kept = returned(bank, lit)
-        place = look_place(bank, looked)
+        percepts, kept, place = self._seen(observation, bank, lit, looked, rows)
         prediction = None
         if forecasts is not None:
             prediction = forecasts.forecast(extent, rows)
@@ -771,14 +763,50 @@ class Looks:
         self._keep_look(percepts, kept, place, rows, interpreted, index)
         return True
 
-    def _keep_look(self, percepts, activity, place, rows, interpreted, index):
+    @staticmethod
+    def _seen(observation, bank, lit, activity, rows=None):
+        """What a look has seen before it is interpreted, shared by the open
+        look and every look after its ``attend``: the rows of the first Pi
+        its map lit most (:func:`returned`), its place (:func:`look_place`),
+        and the place observed, the extent of the occurrences it passed (a
+        look that then takes an occurrence observes that occurrence's place
+        in its stead, ``observation.observe``), in ``rows`` (every row where
+        not given)."""
+        percepts, kept = returned(bank, lit)
+        passed = (activity > 0) & (bank.span[..., 1] > bank.span[..., 0])
+        if rows is not None:
+            passed = passed & rows[:, None]
+        # One place past every occurrence, so that a bank of none has a least.
+        span = bank.span
+        beyond = span.new_full((len(span), 1), torch.iinfo(span.dtype).max)
+        start = torch.cat((torch.where(passed, span[..., 0], beyond), beyond), -1).amin(-1)
+        end = torch.cat((torch.where(passed, span[..., 1], -1), -torch.ones_like(beyond)), -1).amax(-1)
+        extent = torch.stack((start, end), -1)[:, None]
+        observation.observe(extent, torch.where(passed.any(-1), 0, -1))
+        return percepts, kept, look_place(bank, activity)
+
+    @staticmethod
+    def _trace(model, owner, observed, before, rows, request, *, open=False):
+        """What a look's cycle leaves (:func:`RequestRead.prime`): masked on
+        the way down by ``request`` carried down
+        (:func:`Salience.concepts_asked`), or, ``open`` (the open look),
+        nothing masked."""
+        from RequestRead import prime
+        asked = None
+        if not open:
+            from Salience import concepts_asked
+            asked = concepts_asked(owner, request[:model.request_read.rows].detach()).transpose(0, 1)
+        return prime(model, owner, observed, before, rows, asked=asked)
+
+    def _keep_look(self, percepts, activity, place, rows, interpreted, index, *, opening=False):
         """Every look is a slot of STM (plan §9.17.5.10, 3): what it returned,
         the rows ``percepts`` ``[B, A]`` at ``activity`` ``[B, A]``, is kept
         in the rows that looked; where its word was interpreted and shifted,
         in that word's slot (found by the word's ``.where`` band,
         :meth:`Memory.STMChunks.locate`), else in a slot of its own, whose
         ``.where`` band is ``place`` ``[B, wires]`` (:func:`look_place`) and
-        whose ``.when`` band is the present's."""
+        whose ``.when`` band is the present's. The ``opening`` look (the open
+        look) first clears what the last sentence's looks left in STM."""
         if self._hold is None:
             return
         from Memory import STMChunks
@@ -790,7 +818,7 @@ class Looks:
             band = bands[stream, index.clamp(0, bands.shape[1] - 1)].detach()
             slot = torch.where(interpreted, STMChunks.locate(self._stack(), band), -1)
         self._hold(percepts, activity, rows, slot, where=place,
-                   when=present_band(self.model, len(index), activity))
+                   when=present_band(self.model, len(index), activity), opening=opening)
 
     def field_at_done(self):
         """The conceptual field as it stands when ``done`` is taken: the
@@ -839,27 +867,18 @@ class Looks:
     def _opening_primed(self, model, owner, B, held):
         """This sentence's look zero, ``(observed, trace)``, each ``[B, V,
         2]``: the field kept at the opening, and what the opening's cycle
-        leaves from the trace the last sentence left, masked on the way down
-        by the open look's request (:func:`open_look`), attention fully open
-        (:func:`RequestRead.prime`). Every path of the sentence starts from it, so
+        leaves from the trace the last sentence left: the open look's cycle,
+        attention fully open (:meth:`_trace`). Every path of the sentence starts from it, so
         a path's looks read nothing another path wrote; it is made once, by
         the first path."""
         if self.prior is not None and getattr(self.prior, 'opening_primed', None) is not None:
             self.opening_primed, self.opening_before = self.prior.opening_primed, self.prior.opening_before
         else:
-            from RequestRead import prime
-            from Salience import concepts_asked
             owner._make_delay('concept', held.shape[1], B, held.device)
             observed = owner._concept_delay_opening.transpose(0, 1).clamp(0., 1.).clone()
             carried = owner._concept_trace.transpose(0, 1).clone()
-            # The open look's request (open_look), carried down: the mask on
-            # the way down of the opening's cycle, which passes everything.
-            request = getattr(model, '_sentence_open_request', None)
-            if request is None or request.shape[1] != B:
-                request = attend(model, self.present, open=True)
-            rows = int(owner.nVectors) if model.request_read is None else model.request_read.rows
-            asked = concepts_asked(owner, request[:rows].detach()).transpose(0, 1)
-            self.opening_primed = (observed, prime(model, owner, observed, carried, asked=asked))
+            # The open look's cycle: attention fully open, nothing masked.
+            self.opening_primed = (observed, Looks._trace(model, owner, observed, carried, None, None, open=True))
             # What the opening had one step back: the opening before it.
             self.opening_before = owner._concept_delay_previous.transpose(0, 1).clone()
         self.final = (self.opening_before, *self.opening_primed)

@@ -21880,14 +21880,12 @@ class BasicModel(BaseModel):
             from HeldConcepts import snapshot as snapshot_held_concepts
             self._sentence_initial_concepts = snapshot_held_concepts(stm)
             self._prime_sentence_symbols(sid)
-            # The first top-down step, the open look: where the sentence is
-            # reconstructed, its descent is the reconstruction.
-            from SentenceLooks import open_look
-            descent = open_look(self, sid, present, reconstruct=self._sentence_reconstruction)
             if self._sentence_reconstruction:
+                # The open look's descent is the sentence's reconstruction.
                 from SentenceField import charge
+                from SentenceLooks import open_look
                 opened = self._sentence_open_fields[sid]
-                self._sentence_order_zero_reverse = descent
+                self._sentence_order_zero_reverse = open_look(self, sid)
                 self._opening_errors = Error(row_mask=present)
                 # These text brackets came from reading_forms on the delivered
                 # surface. A joined modality has its own coordinate range.
