@@ -3375,6 +3375,28 @@ Text for the implementer (Claude).
 5. *The defaults* are `project` and `inward` if the measurements show no harm, and are reported
    with the numbers either way.
 
+Alec, on the tanh and inverse-tanh in Sigma and Pi: "Since that is set, we might also remove a
+tanh or atanh guard that are present in Sigma or Pi. Please check." And of the basic Sigma's
+tanh: "I think sigma already has a 'Nonlinear' parameter, that would be the one to switch for
+#3 (if it still exists)."
+
+Checked (Claude). It exists: `<nonlinear>` is a setting of each space in `data/model.xml`
+(true for the part, concept and whole spaces), read by `ConceptualSpace`, and the grammar's
+`SigmaLayer` takes `nonlinear` (true: inverse tanh in, tanh out; false: the map's own result).
+The order-zero Sigma (`SparseSigmaLDU`) does not read it: its tanh of the sum is written in.
+The clamps before an inverse tanh guard its domain and stay; most have a capped slope going
+back (`_BoundedAtanh`), and the callers that ask for the plain one (`bounded=False`) stop the
+gradient at the bound.
+
+6. *The plain guards.* A clamp before an inverse tanh that is asked for without the bounded
+   backward takes its gradient by `clampActivations` as any clamped activation does.
+7. *The order-zero Sigma obeys its space's `nonlinear`.* True, as now: the tanh of the sum, and
+   the inverse tanh on the way back. False: the sum itself, kept within plus and minus one by
+   the clamp of `clampActivations`, with no chart on the way back. The default is unchanged.
+   Measured with `nonlinear` false in the concept space, under `inward`: XOR on the command
+   line, the place lesson, the lesson of words first and the echo of one word, and what a
+   concept reads when its own percept is fully lit (0.76 today).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
