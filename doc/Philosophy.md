@@ -2785,7 +2785,8 @@ would follow from the one fault.
 
 - Matte Blanco (1975) gives the closest statement. His principle of symmetry:
   the unconscious, and psychotic thought, treats the converse of any relation
-  as identical with the relation. If a is a part of b then b is a part of a,
+  as identical with the relation: "it treats asymmetrical relations as if they
+  were symmetrical". If a is a part of b then b is a part of a,
   from which he derives that the part is identical with the whole and the
   members of a class with one another.
 - Von Domarus (1944) and Arieti (1955) describe paleologic, identity inferred
@@ -2824,16 +2825,19 @@ The prediction is that under false the spread does not die out, order is not
 recoverable for the named concepts and everything between them, and properties
 of words are read from their referents. A null result is recorded as null.
 
-**References.** Arieti, S. (1955), *Interpretation of Schizophrenia*. Cameron,
-N. (1939), "Schizophrenic thinking in a problem-solving situation", *Journal of
-Mental Science* 85. Freud, S. (1915), "The Unconscious". Goldstein, K. (1944),
-"Methodological approach to the study of schizophrenic thought disorder", in
-Kasanin (ed.), *Language and Thought in Schizophrenia*. Kapur, S. (2003),
-"Psychosis as a state of aberrant salience", *American Journal of Psychiatry*
-160. Matte Blanco, I. (1975), *The Unconscious as Infinite Sets*. Von Domarus,
-E. (1944), "The specific laws of logic in schizophrenia", in Kasanin (ed.),
-*Language and Thought in Schizophrenia*. Williams, E. B. (1964), "Deductive
-reasoning in schizophrenia", *Journal of Abnormal and Social Psychology* 69.
+**References.** Arieti, S. (1955), *Interpretation of Schizophrenia*, New York:
+Robert Brunner. Cameron, N. (1939), "Schizophrenic thinking in a
+problem-solving situation", *Journal of Mental Science* 85 (358): 1012--1035.
+Freud, S. (1915), "The Unconscious". Goldstein, K. (1944), "Methodological
+approach to the study of schizophrenic thought disorder", in J. S. Kasanin
+(ed.), *Language and Thought in Schizophrenia*, Berkeley: University of
+California Press. Kapur, S. (2003), "Psychosis as a state of aberrant salience:
+a framework linking biology, phenomenology, and pharmacology in schizophrenia",
+*American Journal of Psychiatry* 160 (1): 13--23. Matte Blanco, I. (1975), *The
+Unconscious as Infinite Sets: An Essay in Bi-Logic*, London: Duckworth. Von
+Domarus, E. (1944), "The specific laws of logic in schizophrenia", in Kasanin
+(ed.), pp. 104--114. Williams, E. B. (1964), "Deductive reasoning in
+schizophrenia", *Journal of Abnormal and Social Psychology* 69: 47--61.
 
 ## Summary
 
