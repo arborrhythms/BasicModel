@@ -515,7 +515,7 @@ def _read(model, bank, concepts):
         units = reader.units(reader.given(opened, memory, can),
                              observation.request_state(model.where_registry))
         operator = chooser.choose_look(round_key(chooser, None, opened), can)
-        active = can & operator['attend']
+        active = can & operator['looks']
         closed = closed | ~active
         if not active.any():
             break

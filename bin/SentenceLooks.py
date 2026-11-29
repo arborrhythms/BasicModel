@@ -371,14 +371,16 @@ class Looks:
     def _look_interpret_and_spread(self, model, owner, bank, state, observation,
                                    look_field, extent, words, rows, index, found,
                                    anticipated, request, found_where, found_code,
-                                   own, memory, stream, word_slots, decision, turn, primed=None):
+                                   own, memory, stream, word_slots, decision, turn, primed=None, kind=None):
         """Interpret the look's word and update what the next request reads
         of this look: with no unit delay, ``memory``, the field at the
         reading taken spread once; with it, ``primed``, the path's kept
         field ``(observed, trace)``: the field observed at the reading taken
         (the delay) and what the look's cycle leaves, masked on the way down
         by what ``request`` asked (:func:`RequestRead.prime`); ``memory`` is
-        the trace."""
+        the trace. Where the round took a fragment, ``kind`` ``[B]`` (``-1``
+        where none), the words the look returned are read as one node
+        (:func:`FragmentRead.take`)."""
         if self.look_credit is not None:
             self.look_credit.observe(
                 anticipated,
@@ -411,18 +413,17 @@ class Looks:
                       code=torch.where(found[:, None], found_code[stream, taken].detach(), 0.),
                       scores=words.detach())
         interpreted = choice['interpreted'] & found & ~stands
-        from FragmentRead import take
-        replayed = None
-        if self.prior is not None and decision < len(self.prior.decisions):
-            replayed = self.prior.decisions[decision].get('fragment_taking')
-        fragment = take(model, state, bank, extent, index, interpreted, prior=replayed)
-        if fragment is not None:
-            choice['fragment_taking'] = fragment['taking']
-            choice['fragment'] = fragment['run']
+        fragment = None
+        if kind is not None:
+            from FragmentRead import take
+            fragment = take(model, state, bank, extent, index, interpreted, kind)
         state.record(word, interpreted, stands)
         own = lower(own, bank, index, interpreted)
         fragment_leaf = None
-        if fragment is not None and fragment['idea'] is not None:
+        if fragment is not None:
+            choice['fragment_kind'] = fragment['kind']
+            choice['fragment'] = fragment['run']
+            # The other words of the run are read with the word taken.
             others = fragment['run'] & (word_slots != index[:, None])
             state.accepted = state.accepted | others
             state.values = torch.where(others[..., None], state.keys, state.values)
@@ -431,8 +432,8 @@ class Looks:
             W = state.known.shape[1]
             taken_occurrences = extra.gather(1, torch.where((token >= 0) & (token < W), token, W))
             own = torch.where(taken_occurrences, 0., own)
-            fragment_leaf = dict(index=index, taking=fragment['taking'],
-                                 idea=fragment['idea'], classes=fragment['classes'])
+            fragment_leaf = dict(index=index, taking=fragment['taking'], kind=fragment['kind'],
+                                 run=fragment['run'], idea=fragment['idea'])
         V = int(owner.nVectors)
         from SentenceField import inventory
         observed = at_rows(inventory(owner, look_field), look_field, V, len(rows), index)
@@ -570,7 +571,8 @@ class Looks:
                                if (regions and 'look_interpret_and_spread' in regions)
                                else Looks._look_interpret_and_spread),
             own=own, memory=memory, primed=primed, surprise=surprise, current=held,
-            closed=torch.zeros_like(self.present))
+            closed=torch.zeros_like(self.present),
+            fragments=bool(getattr(state.chooser, 'fragment_kinds', ())))
         # The opening is look zero, and a slot of STM like every look: it
         # has no map, so the bank is read with every occurrence at its own
         # activity, and the slot holds the rows that read lit most.
@@ -612,7 +614,7 @@ class Looks:
                                        **self._round_options(turn))
         self.rounds.append(operator)
         # A row looks where attend is taken; where done is, its walk ends.
-        rows = left & operator['attend']
+        rows = left & operator['looks']
         s.closed = s.closed | ~rows
         if not compiling and not bool(rows.any()):
             return False
@@ -694,7 +696,9 @@ class Looks:
             self, model, owner, bank, state, observation,
             look_field, extent, words, rows, index, found,
             anticipated, request, found_where, found_code,
-            own, memory, stream, word_slots, decision, turn, primed)
+            own, memory, stream, word_slots, decision, turn, primed,
+            kind=torch.where(rows, operator['fragment'], -1) if s.fragments else None)
+        choice['round'] = len(self.rounds) - 1
         s.own, s.memory, s.primed = own, memory, primed
         if primed is not None:
             self.final = (before, primed[0], primed[1])

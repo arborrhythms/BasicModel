@@ -21260,12 +21260,15 @@ class BasicModel(BaseModel):
         state = (install_held_concepts(state[0],comprehensions),*state[1:])
         self._publish_sentence_scratch(state)
         placements = []
+        # A fragment's leaf is a node, not a word: no word fills its seats.
+        fragments = getattr(self, '_sentence_fragment_leaves', None) or ()
         with self.languageSpace.parts_of_speech.batch_word_ids(entries):
             for b, program in enumerate(entries):
                 if program is not None:
                     kept_field = self.languageSpace.parts_of_speech.observe_kept(program,
                         self.languageSpace._compose_binary_rules, self.languageSpace._compose_unary_rules,
-                        field=kept_field, stream=b, placements=placements)
+                        field=kept_field, stream=b, placements=placements,
+                        nodes=fragments[b] if b < len(fragments) else ())
         stage(self, sid, active, kept_field)
         from SentenceField import publish
         publish(self, kept_field)
@@ -22137,8 +22140,8 @@ class BasicModel(BaseModel):
                                 path=native_path, turn=0 if reading_walk is None else reading_walk.taken)
                         native = sub[3:9] if native_support else ()
                         payload = masked_payload(payload, rows)
-                        from FragmentRead import as_leaf
-                        payload, restore = as_leaf(self, payload, index, rows)
+                        from FragmentRead import as_node
+                        payload, restore = as_node(self, payload, index, rows)
                         if field is not None:
                             field.arrive(index, payload, native, rows)
                         word_step(index, payload, native)
@@ -22192,8 +22195,8 @@ class BasicModel(BaseModel):
                         cached[word] = (index,payload,native,fresh if old is None else old[3]|fresh)
                     _,payload,native,_ = cached[word]
                     payload = masked_payload(payload,rows)
-                    from FragmentRead import as_leaf
-                    payload, restore = as_leaf(self,payload,index,rows)
+                    from FragmentRead import as_node
+                    payload, restore = as_node(self,payload,index,rows)
                     if field is not None:
                         field.arrive(index,payload,native,rows)
                     word_step(index,payload,native)
@@ -22325,12 +22328,10 @@ class BasicModel(BaseModel):
                 interpretations = (None if not look_trials or look_trials[0] is None
                     or not look_trials[0].decisions else
                     torch.stack([decision['eligible'] for decision in look_trials[0].decisions], -1))
-                # The compose loop's rounds where attend and done could both
-                # be taken. With done not running none can be, and a reading
-                # with no look offers no round.
+                # The compose loop's rounds where more than one operator could
+                # be taken (attend, done, a fragment).
                 rounds = () if not look_trials or look_trials[0] is None else look_trials[0].rounds
-                closings = (None if not rounds or (interpretations is None
-                                                   and not bool(self.languageSpace.runs('done'))) else
+                closings = (None if not rounds else
                     torch.stack([choice['eligible'] for choice in rounds], -1))
                 return eligible, dict(interpretations=interpretations, closings=closings,
                     binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),
@@ -22599,6 +22600,8 @@ class BasicModel(BaseModel):
                 for index, path in enumerate(complete_paths):
                     if 'order_zero_reverse' in path.observation:
                         observe_omission(self, sid, path.observation['order_zero_reverse'], active=selected == index)
+                from FragmentRead import leaf_positions
+                self._sentence_fragment_leaves = leaf_positions(self, look_trials, selected)
                 chosen = self._commit_sentence(chosen, sid, present, observations, selected)
                 from ConceptSpread import complete
                 complete(self, present, close_errors)
@@ -22640,7 +22643,7 @@ class BasicModel(BaseModel):
                 if single:
                     batch_errors.merge(close_errors, detach=True, trained=False)
                 self.inputSpace._ar_grammar_leaf_mask = kept_leaf_mask
-                self._sentence_read_order = None
+                self._sentence_read_order = self._sentence_fragment_leaves = None
             from SentenceTraining import finish_sentence
             finish_sentence(self)
             from Meaning import expire_meaning_metadata

@@ -5229,10 +5229,13 @@ class LanguageLayer(Layer):
             table[3].extend(roles or [owner] * len(operations))
             table[4].extend([owner] * len(operations))
         binary, unary = tables[2], tables[1]
+        from FragmentRead import kinds
+        rules = tuple(TheGrammar.rules_upward)
         self.operation_layer = OperationSelectionLayer(
             d_model=self.feature_dim, ops=binary[0], unary_ops=unary[0],
             op_names=binary[2], unary_names=unary[2], op_space_roles=binary[3],
-            temperature=self.temperature)
+            temperature=self.temperature,
+            fragments=kinds(rules[i] for i in (*binary[1], *unary[1]) if 0 <= i < len(rules)))
         self.binary_rule_ids, self.unary_rule_ids = binary[1], unary[1]
         self.binary_roles, self.unary_roles = binary[4], unary[4]
 
@@ -6146,6 +6149,13 @@ class MLPTransformChooser(nn.Module):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        # A table saved before the compose loop's fragment operators lacks
+        # their rows, the last: they keep their initial values.
+        for name, own in (('tool_embedding', self.tool_embedding), ('what_projection.weight', self.what_projection.weight)):
+            saved = state_dict.get(prefix + name)
+            if torch.is_tensor(saved) and saved.ndim == 2 and saved.shape[1] == own.shape[1] \
+                    and saved.shape[0] < own.shape[0]:
+                state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
         if prefix + 'budget_projection.weight' not in state_dict:
             state_dict[prefix + 'budget_projection.weight'] = torch.zeros_like(self.budget_projection.weight)
         if hasattr(self, 'reference_choice') and prefix + 'reference_choice.weight' not in state_dict:
@@ -6397,8 +6407,12 @@ class OperationSelectionLayer(nn.Module):
     """
 
     def __init__(self, *, d_model, ops=(), unary_ops=(), temperature=0.0,
-                 op_names=None, unary_names=None, op_space_roles=None):
+                 op_names=None, unary_names=None, op_space_roles=None, fragments=()):
         super().__init__()
+        # The compose loop's fragment operators, ``(name, seat)``
+        # (FragmentRead.kinds), each with a row of the tool table after
+        # attend's and done's.
+        self.fragment_kinds = tuple(fragments)
         self.operator_cost = configured_operator_cost()
         # The budget's code holds no learned state; kept out of the modules.
         object.__setattr__(self, '_budget_encoding', budget_encoding())
@@ -6423,14 +6437,17 @@ class OperationSelectionLayer(nn.Module):
         if len(matches) > 1:
             raise ValueError('interpret has more than one unary declaration')
         self.interpret_index = next(iter(matches), None)
+        from FragmentRead import LEAF_READINGS
         self.register_buffer('_reference_leaf', torch.tensor([
-            getattr(op, 'rule_name', None) in ('interpret', 'sign') for op in declared
+            getattr(op, 'rule_name', None) in LEAF_READINGS for op in declared
         ], dtype=torch.bool), persistent=False)
-        # attend's and done's rows of the scorer's tool table: two of its
-        # reserved rows past the rules (the fourth is the thought phase's).
-        self.register_buffer('_look_operator_rows', torch.tensor(
-            [self.r_reduce + self.r_apply + 4, self.r_reduce + self.r_apply + 5]), persistent=False)
-        self.register_buffer('_done_only', torch.tensor([False, True]), persistent=False)
+        # attend's and done's rows of the scorer's tool table, two of its
+        # reserved rows past the rules (the fourth is the thought phase's),
+        # then one row for each fragment.
+        looks = 2 + len(self.fragment_kinds)
+        self.register_buffer('_look_operator_rows', torch.arange(looks) + self.r_reduce + self.r_apply + 4,
+                             persistent=False)
+        self.register_buffer('_done_only', torch.arange(looks) == 1, persistent=False)
         self.register_buffer('_unary_inverse_pairs', torch.tensor(tuple(tuple(
             getattr(candidate, 'inverse_identity', None) is not None
             and getattr(candidate, 'inverse_identity', None) == getattr(previous, 'operation_identity', None)
@@ -6442,9 +6459,6 @@ class OperationSelectionLayer(nn.Module):
         self.unary_structural_ops = tuple(operator_is_structural(op) for op in self.unary_ops)
         from Expectation import unit, positive
         self.interpret_bias = unit(TheXMLConfig.get('architecture.interpretBias', default=1.), 'interpretBias')
-        # The probability that a look over a run of words takes its read idea
-        # as one constituent (FragmentRead); at zero nothing of it runs.
-        self.fragment_bias = unit(TheXMLConfig.get('architecture.fragmentBias', default=0.), 'fragmentBias')
         self.exploration_fraction = unit(TheXMLConfig.training('explorationUniformFraction', .5), 'explorationUniformFraction')
         if self.exploration_fraction == 0.:
             raise ValueError('explorationUniformFraction must be positive')
@@ -6454,7 +6468,7 @@ class OperationSelectionLayer(nn.Module):
             raise ValueError("compose temperature must be finite and nonnegative")
         self.chooser = make_transform_chooser(
             d_model=self.d_model, n_copy=1,
-            n_op=self.r_reduce + self.r_apply + 6,
+            n_op=self.r_reduce + self.r_apply + 6 + len(self.fragment_kinds),
             ordered_binary=True)
         self.op_names = list(op_names) if op_names is not None else None
         self.unary_names = list(unary_names) if unary_names is not None else None
@@ -6719,48 +6733,56 @@ class OperationSelectionLayer(nn.Module):
 
     def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
-        one look) or ``done`` (action 1, the sentence closes). ``attend`` can
-        be taken where ``can_attend`` ``[B]`` (a word is left) and it runs;
-        ``done`` can always be taken where it runs. Where both can be taken
-        the grammar's unary scorer chooses between them, as it chooses
-        interpretation (:meth:`choose_interpret`): ``key`` ``[B, D]`` is the
-        state the round reads, each operator its own reserved row of the
-        scorer's tool table, and neither pays a cost: the choice is the
-        scorer's alone. Where one alone can be taken it is taken; where
-        neither, ``done`` is.
+        one look), ``done`` (action 1, the sentence closes) or a fragment
+        (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
+        returned words are read as one node, :mod:`FragmentRead`).
+        ``attend`` and each fragment can be taken where ``can_attend`` ``[B]``
+        (a word is left) and it runs; ``done`` can always be taken where it
+        runs. The grammar's unary scorer chooses among those that can be
+        taken, as it chooses interpretation (:meth:`choose_interpret`):
+        ``key`` ``[B, D]`` is the state the round reads, each operator its own
+        reserved row of the scorer's tool table, and none pays a cost: the
+        choice is the scorer's alone. Where one alone can be taken it is
+        taken; where none, ``done`` is.
 
         ``replay_action`` (``-1`` where none) takes the recorded action;
-        ``masked_action`` (``-1`` where none) is a departure from it, which
-        with two operators is the other one, taken with proposal one where
-        it can be taken. Returns the choice: ``action``, ``attend`` ``[B]``
-        bool, ``eligible`` (both could be taken), ``probability`` of the
+        ``masked_action`` (``-1`` where none) is a departure from it, another
+        operator that can be taken, drawn by :meth:`select_logits`. Returns
+        the choice: ``action``, ``attend`` ``[B]`` bool, ``looks`` (a look is
+        made: attend or a fragment), ``fragment`` (``k``, ``-1`` where none),
+        ``eligible`` (more than one could be taken), ``probability`` of the
         action, ``proposal`` (the departure's inverse proposal, zero where
-        none) and ``logits``."""
+        none), ``logits`` and ``scores`` (every operator's, before what can
+        be taken masks them)."""
         runs_attend, runs_done = self.operator_runs('attend'), self.operator_runs('done')
         attend_legal = can_attend if runs_attend is None else can_attend & runs_attend
         done_legal = torch.ones_like(can_attend) if runs_done is None else runs_done.expand_as(can_attend)
+        owner = getattr(self, '_rule_owner', None)
+        K = len(self.fragment_kinds)
+        fragments_run = (can_attend.new_ones(K) if owner is None else owner.available_fragments())
         key = key.detach()[:, None]
-        _, scores = self.chooser.score_unary(key, key[:, :, None].expand(-1, -1, 2, -1),
-                                             op_indices=self._look_operator_rows)
+        rows = self._look_operator_rows
+        _, scores = self.chooser.score_unary(key, key[:, :, None].expand(-1, -1, len(rows), -1),
+                                             op_indices=rows)
         scores = scores[:, 0]
-        logits = torch.stack((scores[:, 0], scores[:, 1]), -1)
-        legal = torch.stack((attend_legal, done_legal), -1)
-        # With neither legal, done closes the sentence.
+        legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
+                           can_attend[:, None] & fragments_run[None]), -1)
+        # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, self._done_only)
-        logits = logits.masked_fill(~legal, -torch.inf)
-        eligible = legal.all(-1)
+        logits = scores.masked_fill(~legal, -torch.inf)
+        eligible = legal.sum(-1) > 1
         replay = torch.full_like(can_attend, -1, dtype=torch.long) if replay_action is None else replay_action
-        proposal = logits.new_zeros(len(logits))
+        departing = None
         if masked_action is not None:
-            departing = (masked_action >= 0) & eligible
-            replay = torch.where(departing, 1 - masked_action.clamp(0, 1), replay)
-            proposal = torch.where(departing, 1., proposal)
-        action, probabilities, valid = self.select_logits(
-            logits, structural=(True, True), replay_action=replay)
+            departing = torch.where(eligible, masked_action, -1)
+        action, probabilities, valid, proposal = self.select_logits(
+            logits, structural=(True,) * logits.shape[-1], masked_action=departing,
+            replay_action=replay, departure_eligible=legal, return_proposal=True)
         action = torch.where(valid, action, legal.long().argmax(-1))
-        return dict(action=action, attend=action.eq(0), eligible=eligible,
+        return dict(action=action, attend=action.eq(0), looks=action.ne(1),
+                    fragment=torch.where(action >= 2, action - 2, -1), eligible=eligible,
                     probability=probabilities.gather(1, action[:, None])[:, 0],
-                    proposal=proposal, logits=logits)
+                    proposal=proposal, logits=logits, scores=scores)
 
     def interpret_at_look(self, word, allowed, *, replay_bias=None, **options):
         """Take a declared call by bias, or consult the learned grammar.
@@ -11369,9 +11391,15 @@ class LanguageSpace(nn.Module):
                   getattr(self, '_generate_binary_rules', ()), getattr(self, '_generate_unary_rules', ()))
         thoughts = tuple(getattr(operation, 'semantic_id', None)
                          for operation in getattr(TheGrammar, 'thought_operations', ()))
+        operations = getattr(self.language_layer, 'operation_layer', None)
+        # The compose loop's fragment operators, one for each composing
+        # operation with a result (FragmentRead.kinds), last.
+        fragments = () if operations is None else operations.fragment_kinds
+        self._fragment_kinds = fragments
         names = tuple(dict.fromkeys((*(rule.method_name for rules in groups for rule in rules),
                                      *self.LOOK_OPERATORS, 'interpret',
-                                     *(name for name in thoughts if isinstance(name, str)))))
+                                     *(name for name in thoughts if isinstance(name, str)),
+                                     *(name for name, _ in fragments))))
         self.rule_names = names
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
@@ -11390,11 +11418,40 @@ class LanguageSpace(nn.Module):
             {names.index(rule.method_name) for rules in groups[2:] for rule in rules}
             | {names.index(name) for name in thoughts if isinstance(name, str)}), dtype=torch.long),
             persistent=False)
-        operations = getattr(self.language_layer, 'operation_layer', None)
+        # Each fragment's flag, its seat among the parts of speech and
+        # whether its operation carries words up.
+        from PartsOfSpeech import flow_mask, operation_name
+        flows = {operation_name(rule): flow_mask(rule) != 0
+                 for rules in groups[:2] for rule in rules}
+        arguments = self.parts_of_speech.index
+        from FragmentRead import operation
+        self.register_buffer('_fragment_availability', torch.tensor(
+            [names.index(name) for name, _ in fragments], dtype=torch.long), persistent=False)
+        self.register_buffer('_fragment_seats', torch.tensor(
+            [arguments[seat] for _, seat in fragments], dtype=torch.long), persistent=False)
+        self.register_buffer('_fragment_flows', torch.tensor(
+            [flows.get(operation(name), False) for name, _ in fragments], dtype=torch.bool), persistent=False)
         if operations is not None:
             # A reference, not a submodule: the buffer stays the language
             # space's alone in the state dict.
             object.__setattr__(operations, '_rule_owner', self)
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        # Flags saved before the fragment operators are the leading names;
+        # each later one keeps the flag the model was built with
+        # (``rulesAvailable``).
+        key = prefix + 'rule_available'
+        saved = state_dict.get(key)
+        if torch.is_tensor(saved) and saved.ndim == 1 and len(saved) < len(self.rule_available):
+            state_dict[key] = torch.cat((saved.to(self.rule_available),
+                                         self.rule_available[len(saved):]))
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
+
+    def available_fragments(self):
+        """``[K]`` bool: which fragment operators run, in their order."""
+        return self.rule_available.index_select(0, self._fragment_availability)
 
     def make_available(self, name):
         """Raise one operator's running flag (the curriculum's step); an
