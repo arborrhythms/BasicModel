@@ -3336,6 +3336,45 @@ Then, as its own pass: the symbols' Pi holds weights and no member list
 (`SymbolTable.cover`, `order_zero_members` go); a weight of zero is "not in the receptive
 field" and counts as one going up and going down.
 
+### 9.17.5.16 A value at its bound hears its error (2026-11-28)
+
+Found in the where Pi pass and checked (torch 2.15): `x.clamp(-1, 1)` and `x.clamp_max(1.)`
+give a gradient of zero at exactly the bound. So a weight that begins at one never moves, and
+the answer's gradient is stopped at every lit lane that is exactly one (`NotLayer3.value`).
+Tanh in their place would cost little (6.6 ms against 4.2 ms for 16.8 million values) but a
+lit value would be 0.76 and never one, and parthood, the lanes and an untaught row's read all
+rest on exactly one.
+
+Alec, asked whether to add a pass that keeps the forward value and repairs how the gradient is
+passed at the bound: "Yes, add that pass after the repair pass, and please set it by global
+'clampWeights' and 'clampActivations' model parameters."
+
+Text for the implementer (Claude).
+
+1. *Two settings of the whole model* in `data/model.xml` and `model.xsd`, read once at
+   construction: `clampWeights` and `clampActivations`. Each names how a bound is kept.
+   - `clampWeights`: `forward` (a weight is clamped where it is read, as now) or `project` (a
+     weight is read as it is stored, and after each optimizer step the stored weight is put back
+     inside its range). Under `project` a weight at its bound takes its gradient, moves inward
+     if that is where the gradient sends it, and cannot leave the range.
+   - `clampActivations`: `hard` (as now) or `inward` (the forward value is the same clamp; going
+     back, a value inside the range passes its gradient, and a value at or beyond a bound passes
+     the gradient only where a step along it would bring the value back inside).
+2. *One function for each*, used wherever a bounded weight or a clamped activation is on the
+   learning path: the first Pi's what and where weights (`what_weights`, the field weights of
+   the where Pi, which the last pass repaired by hand and now uses this), the Not's value
+   (`NotLayer3.value`), and the others found by a search for `clamp` on values that take a
+   gradient. A clamp that guards a domain (the `atanh` charts' `clamp(-1 + eps, 1 - eps)`, a
+   division) is not one of these and is left; list the ones left and why.
+3. *The forward values do not change under either setting*: an untaught model is bitwise what
+   it was, on the small configurations and on a text model.
+4. *Measured*, with each setting at each of its values (four runs): XOR on the command line
+   (its error, and how many first-Pi weights stay within 2^-10 of where they began), the place
+   lesson, the lesson of words first and the echo of one word; and whether any value is seen to
+   go back and forth across a bound from step to step.
+5. *The defaults* are `project` and `inward` if the measurements show no harm, and are reported
+   with the numbers either way.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
