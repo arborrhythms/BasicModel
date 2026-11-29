@@ -3860,6 +3860,11 @@ hyperball." And on part 3: "percept vectors have a mereological sort with option
 dont need any sorting beyond that." So the embedding step of part 3 moves the concepts' vectors
 only.
 
+Alec, closing it: "I dont need the weight vector in the unit ball: the activation needs to be between
+-1..1, otherwise it gets clipped. If that is not achieved by normalizing the eigenvalues, then dont
+worry about it." The chart already keeps the activation there, and the diagonals alone would not
+(the sum also holds the entries of U), so no renormalizing is built.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
