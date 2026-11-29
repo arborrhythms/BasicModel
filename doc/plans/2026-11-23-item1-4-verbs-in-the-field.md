@@ -3855,6 +3855,11 @@ again relative to the norm of its weights (his earlier "set the value relative t
 weights"). Not built in part 1; the implementer reports where it would go, and it is measured before
 it is built.
 
+Alec, following: "renormalizing the diagonal is probably necessary to keep the vector in the unit
+hyperball." And on part 3: "percept vectors have a mereological sort with optional SOM weighting, so
+dont need any sorting beyond that." So the embedding step of part 3 moves the concepts' vectors
+only.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
