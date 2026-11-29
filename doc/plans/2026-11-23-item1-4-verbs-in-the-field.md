@@ -3511,6 +3511,10 @@ of `data/model.xml`; the literal is written nowhere else. The toy, three seeds: 
 zero start counted as one on the way back, 0.55 with a first entry of 1/16 to 1/8, 0.49 with 1/64
 to 1/32, all 48 rows in use in each.
 
+On where the function lives, Alec, a moment later: "maybe in Layer()". So it is a method of the
+base class `Layer` (`bin/Layers.py`), beside `ErgodicLayer`, which replaces it later; not
+`bin/util.py`.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
