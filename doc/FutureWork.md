@@ -2834,3 +2834,39 @@ usefulness over a trial or by MTM marking a teaching unforgettable. A toy (item 
 §9.17.5.11) kept 88% of a first lesson's entries through a second with such a pool, and found
 the level for entering it delicate: too low and it keeps junk that crowds out what is taught
 later, too high and true entries are let go.
+
+## A binary diagonal in the LDU: crisp membership and constant volume (future work, Alec, 2026-11-29)
+
+Alec: "I would like to investigate keeping D approximately binary: we would
+never let it get to zero (it would be dropped if it went there). The sparse form
+allows only 0 and 1 on the diagonal, which is a crisp membership function
+similar to the one we were looking for. constant energy is a nice network
+property also, because its norm continues to reveal the unpredicted residual."
+
+Today each Sigma is `SparseSigmaLDU`, `W = L D U` with L and U unit triangular,
+and a slot's diagonal `d` is a learned number begun at one. With `d` held at
+one for every slot that is kept, and a slot dropped where its `d` would fall:
+
+- **D is the membership.** D is one on the rows the layer holds and zero on
+  the rows it has dropped, so it is the indicator of that set, and `D D = D`
+  (a projection). A row either has a concept of its own at that order or it
+  does not; nothing is in between.
+- **What is graded moves out of D.** How much a row gives to other concepts is
+  the entries of U (and L), which add and are undone by subtracting. How far
+  an input falls inside a symbol's cone is the symbol's value. So the crisp
+  part and the graded part are held by different numbers.
+- **The way back divides by nothing.** With `d` at one the way back is the
+  subtractions alone, and the pseudoinverse on the dropped slots is the same D.
+  A concept of little weight can no longer return a large value.
+- **The volume is constant.** On the kept slots the determinant is one whatever
+  U and L hold, so the layer neither gathers nor spreads the field. What is
+  kept constant is the volume, not the length of each vector (that would need
+  the factors to be rotations); whether length is what he means by "energy"
+  is to be settled when this is taken up.
+- **The residual stays readable.** Up and then back returns the kept rows
+  exactly, so what is left of the input is what lay on the dropped rows, with
+  no gain of the layer's own mixed into its size.
+
+"Approximately" is the open part: whether `d` is fixed at one, or learned and
+drawn back toward one, and at what size it is dropped. A row would also lose
+the multiplier on all it passes on, which `d` is today.
