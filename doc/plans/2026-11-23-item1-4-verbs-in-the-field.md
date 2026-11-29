@@ -3470,6 +3470,26 @@ candidates: what the concepts fail to reconstruct of the percepts; demand from a
 answer), and what replaces the record of the percept a concept was brought by (`brought`), which
 place, the way back and a concept's order read today.
 
+**The toy (Claude, 2026-11-29; `toy_concepts_by_experience.py` in the session scratchpad).** 128
+percepts; 32 hidden types of 4 percepts each (a percept in 1.56 types on average); a presentation
+lights two types; 48 free concept rows with no entries; forward `tanh(W x)`; way back through the
+same entries, an entry at zero counting as one; the error is what is not reconstructed; L1 on the
+entries; an entry below 1/16 after four periods is dropped; no weight is ever written. Three seeds.
+
+| | error (of 7.88 with nothing learned) | rows in use | entries | types matched (Jaccard above .74) | mean best Jaccard | concepts a percept is in |
+|---|---|---|---|---|---|---|
+| a free row is given its first entry, at zero, on the percept with the most residual; further entries by error times activity | 0.39 | 48 of 48 | 120 | 20% | 0.50 | 1.52 |
+| no first entry at all | 7.88 | 0 | 0 | 0% | 0 | 0 |
+
+Read: with nothing given a row its error, nothing forms, since a row with no entry has no error and
+so admits nothing. With the residual giving a free row one entry at zero, 95% of the input is
+reconstructed with no weight written, and a percept lands in about as many concepts as it has types.
+But the rows are pieces of types (two or three of a type's four percepts): reconstruction is
+satisfied by pieces, and nothing here asks a row to be a whole type. What asks that (a word, a
+symbol, an answer) is the demand from above, which this toy does not have. The toy's first run
+learned nothing for another reason, a hard clamp at exactly its bound passing no gradient, which
+is the finding of §9.17.5.16 again.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
