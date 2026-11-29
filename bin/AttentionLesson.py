@@ -117,8 +117,11 @@ def in_order(orders, spans):
 
 def looks_in_order(looks):
     """For each row present in one path's looks (a ``Looks``), whether it
-    read its sentence's words in order (``in_order``)."""
-    scored = in_order(looks.source_orders(), looks.walk.spans)
+    read its sentence's words in order (``in_order``). A delimiter is read
+    and not interpreted: it is no word's slot."""
+    walk = looks.walk
+    words = torch.where(walk.delimiters[..., None], 0, walk.spans)
+    scored = in_order(looks.source_orders(), words)
     return [ok for ok, present in zip(scored, looks.present.tolist()) if present]
 
 

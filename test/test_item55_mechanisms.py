@@ -282,6 +282,7 @@ def test_preposition_idempotence(monkeypatch):
 
 
 @pytest.mark.usefixtures('eager_reading')
+@pytest.mark.usefixtures('taught_models')
 def test_surface_inverses(tmp_path, monkeypatch):
     from Language import (SurfaceLayer, LowerLayer, PrepositionLayer, MarkerUnaryLayer,
         LowerUnaryLayer, DefiniteUnaryLayer, PrepositionUnaryLayer, SurfaceUnaryLayer,
@@ -386,18 +387,24 @@ def _native_step_comparison(tmp_path, monkeypatch):
             ordinary = language.choose_operation
             selected = {}
             observed = []
+            def word_slot(word, step=0):
+                # Each unit has three rounds; a delimiter is a unit and no
+                # word, so the words are the units that are no delimiter.
+                active = model.inputSpace._word_active_mask[0]
+                delimiters = model.perceptualSpace._forward_input['unit_delimiters'][0]
+                return 3 * int((active & ~delimiters).nonzero().flatten()[word]) + step
             def choose(state, gate, **kwargs):
                 slot = int(kwargs['lesson_slot'].flatten()[0])
                 width = model.inputSpace._word_active_mask.shape[1]
-                name = (extra if model._sentence_trial == 'explore' and slot == 6
+                name = (extra if model._sentence_trial == 'explore' and slot == word_slot(2)
                                     else 'add' if slot >= 3*width and bool((state[1]>1).any())
                                     else None)
                 if paired and name == extra:
                     assert state[1].tolist() == [3]
                 selected['names']=[name]*batch
                 if not paired:
-                    if slot==3:selected['names']=['swap','surface','surface']
-                    elif slot==4:selected['names']=['surface']*batch
+                    if slot==word_slot(1):selected['names']=['swap','surface','surface']
+                    elif slot==word_slot(1, 1):selected['names']=['surface']*batch
                     elif slot>=3*width:
                         closing=slot-3*width
                         if closing==0:
@@ -458,8 +465,10 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 return result
             patch.setattr(model,'_sentence_observation',capture)
             try:
+                # The taught cut divides at the space and not before a mark,
+                # so each mark is set apart to be a unit of its own.
                 inputs = model.inputSpace.prepInput(['alpha alpha alpha'] if paired else
-                    ['is Felix here?','Felix is here.','is Felix here?'])
+                    ['is Felix here ?','Felix is here .','is Felix here ?'])
                 model.runBatch(train=paired, optimizer=model.getOptimizer(lr=0.) if paired else None,
                     batchSize=batch,batch_override=(inputs,torch.empty(batch,0)),
                     document_keys=('cost',) if paired else ('question','declarative','control'))

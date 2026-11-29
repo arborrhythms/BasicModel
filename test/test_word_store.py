@@ -776,6 +776,7 @@ def test_dictionary_surface_snapshot_is_independent_of_staged_input_bytes():
         m.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_surface_bytes_belong_to_words_and_objects_follow_their_association():
     m = _surface_snapshot_model()
     try:
@@ -816,6 +817,7 @@ def test_surface_bytes_belong_to_words_and_objects_follow_their_association():
         m.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_word_surface_and_reassociated_object_survive_strict_checkpoint(tmp_path):
     from test_output_walk import _model
     m = _surface_snapshot_model()

@@ -1,221 +1,299 @@
-"""Certificate 50 (sigma-pi §21, rule 58): a run of words read at one time by
-the basic level, taught by System 2, and the grammar's option to take it."""
-import inspect
-
-import pytest
+"""Certificate 50 (plan §9.17.5.14): fragments by part of speech. One
+operator of the compose loop for each composing operation with a result,
+taken by the round's chooser once it runs (``rulesAvailable`` names it or
+``*Fragment``; ``*`` names none); taking it reads what the look returned as
+one idea, which stands in the syntax as that operation's result, with its
+seat ``<op>_argout1``; System 2 teaches it whether or not it runs."""
 import torch
 
 import FragmentRead
-import IdeaRead
 from test_item18_expect import lesson, read
 
-SENTENCE = 'alpha gamma beta'
+DETERMINED = ('the cat', 'a dog', 'the ball', 'a man')
 
 
-def model_with(tmp_path, monkeypatch, texts=(SENTENCE,), bias=0.):
-    model = lesson(tmp_path, monkeypatch)
-    from nomination_fixtures import nominated_sentences
-    nominated_sentences(model, list(texts))
-    model._stm_reducer().fragment_bias = bias
-    # These certificates count the words of a sentence read whole. Once its
-    # words are said back correctly, adaptive omission hides a word in about
-    # one training read in ten, so it is held off here (a target of one draws
-    # nothing and takes no random number).
-    model.omission.target = 1.
-    return model
-
-
-def kept_programs(monkeypatch):
-    """Each close's kept program, its leaves' word slots and the paths' looks."""
+def closes(monkeypatch):
+    """Each close's kept program, its leaves' word slots, its path's looks and
+    the fragment terms the close registered."""
     seen = []
-    complete = IdeaRead.complete
+    complete = FragmentRead.complete
 
-    def capture(host, record, present, registry):
-        f = inspect.currentframe().f_back
-        observations, selected = f.f_locals['observations'], f.f_locals['selected']
-        looks = f.f_locals['look_trials']
-        program = observations[int(selected[0])]['entries'][0]
-        walked = looks[int(selected[0])]
-        seen.append(dict(program=program, slots=list(host._sentence_read_order[0]),
-                         taken=[d['fragment'][0].nonzero().flatten().tolist() for d in walked.decisions
-                                if 'fragment' in d and bool(d['fragment_taking'][0])]))
-        return complete(host, record, present, registry)
-    monkeypatch.setattr(IdeaRead, 'complete', capture)
+    def capture(host, observations, selected, present, registry, sid, looks=()):
+        path = int(selected[0])
+        complete(host, observations, selected, present, registry, sid, looks=looks)
+        seen.append(dict(program=observations[path]['entries'][0], slots=list(host._sentence_read_order[0]),
+                         looks=looks[path], terms={name for name in registry._terms if 'fragment' in name}))
+    monkeypatch.setattr(FragmentRead, 'complete', capture)
     return seen
 
 
-def test_50a_with_the_option_off_nothing_of_the_read_runs(tmp_path, monkeypatch):
-    model = model_with(tmp_path, monkeypatch)
+def root_seat(model, entry):
+    program = entry['program']
+    nodes = FragmentRead.taken(entry['looks'], 0)
+    index = program.action_index
+    return [FragmentRead.seat(model.languageSpace, program, at, entry['slots'], nodes) for at in index.roots]
+
+
+def raise_fragments(model):
+    """Every fragment operator raised, as a curriculum raises an operator."""
+    for name, _ in model._stm_reducer().fragment_kinds:
+        model.languageSpace.make_available(name)
+
+
+def taught_lower(tmp_path, monkeypatch, passes=4):
+    """A model of the grammar with ``lower`` (a determiner and a noun) as its
+    one composing rule, taught on sentences of a determiner and a noun while
+    its fragments do not run, then with every fragment raised. Returns the
+    model and the step-by-step closes."""
+    from taught_cut import taught
+    from test_item17_places import model_for
+    from reading_fixtures import use_eager_reading
+    from nomination_fixtures import nominated_sentences
+    use_eager_reading(monkeypatch)
+    # Read whole: once the reconstruction is right, omission would hide a
+    # word, and a sentence of one word is no determiner and noun.
+    model = taught(lambda: model_for(tmp_path, monkeypatch, rules='lower', grammar='default.grammar',
+                                     architecture_overrides={'omissionTarget': 1}))
+    # Taught before its fragments run: none runs under the default flags.
+    assert not model.languageSpace.fragments_run()
+    nominated_sentences(model, list(DETERMINED))
+    seen = closes(monkeypatch)
+    for _ in range(passes):
+        for text in DETERMINED:
+            read(model, text, training=True)
+            model.End()
+    raise_fragments(model)
+    return model, list(seen)
+
+
+def test_50a_each_kind_is_an_operator_derived_from_the_grammar(tmp_path, monkeypatch):
+    model = lesson(tmp_path, monkeypatch)
     try:
-        assert model._stm_reducer().fragment_bias == 0.
-        def never(*args, **kwargs):
-            raise AssertionError('the read ran with its option off')
-        for name in ('knowing', 'read', 'classes', 'constituents', 'run_at'):
-            monkeypatch.setattr(FragmentRead, name, never)
-        seen = kept_programs(monkeypatch)
-        for _ in range(2):
-            read(model, SENTENCE, training=True)
-            terms = model._sentence_cost_registry._terms
-            assert not any('fragment' in name for name in terms)
-        assert all(not entry['taken'] for entry in seen)
-        assert all(len(entry['program'].leaves) == len(entry['slots']) for entry in seen)
+        from PartsOfSpeech import operation_name
+        language, layer = model.languageSpace, model._stm_reducer()
+        kinds = dict(layer.fragment_kinds)
+        print('fragment kinds', kinds)
+        rules = (*language._compose_binary_rules, *language._compose_unary_rules)
+        composing = {operation_name(rule) for rule in rules}
+        assert kinds['lowerFragment'] == 'lower_argout1'
+        assert kinds['changeFragment'] == 'change_argout1' and kinds['verbFragment'] == 'verb_argout1'
+        for name, seat in kinds.items():
+            op = FragmentRead.operation(name)
+            assert name == op + 'Fragment' and seat == op + '_argout1' and op in composing
+            assert seat in language.parts_of_speech.index
+        # A word's reading, an operation of two results, the field's rules and
+        # the operations of thought have none.
+        for op in ('interpret', 'sign', 'swap', 'intersection', 'union', 'query', 'isTrue', 'output'):
+            assert op + 'Fragment' not in kinds
+        # Each is an operator of the model with its running flag, last; under
+        # the default flags (``* -done``) none runs.
+        names = language.rule_names
+        assert names[-len(kinds):] == tuple(kinds)
+        assert not bool(language.available_fragments().any())
+        rows = layer.r_reduce + layer.r_apply + 6 + len(kinds)
+        assert layer.chooser.tool_embedding.shape[0] == layer.chooser.n_copy + rows
+        assert layer._look_operator_rows.tolist() == list(range(rows - len(kinds) - 2, rows))
     finally:
         model.End(); model.symbolSpace.soft_reset()
 
 
-def test_50b_no_form_row_or_symbol_is_made_for_a_run(tmp_path, monkeypatch):
-    model = model_with(tmp_path, monkeypatch, bias=1.)
+def test_50b_an_untaught_chooser_gives_no_fragment_more_than_another_operator(tmp_path, monkeypatch):
+    model = lesson(tmp_path, monkeypatch)
     try:
+        layer = model._stm_reducer()
+        K = len(layer.fragment_kinds)
+        keys = torch.randn(256, layer.d_model)
+        can = torch.ones(len(keys), dtype=torch.bool)
+        # With the default flags no fragment runs, and done does not: the
+        # untaught model takes attend at every state.
+        with torch.no_grad():
+            choice = layer.choose_look(keys, can)
+        legal = torch.isfinite(choice['logits']).all(0)
+        assert legal.tolist() == [True, False] + [False] * K
+        assert bool(choice['action'].eq(0).all()) and bool((choice['fragment'] < 0).all())
+        # With every fragment raised (``*Fragment``) each legal operator is
+        # equally likely to the untaught chooser.
+        raise_fragments(model)
+        with torch.no_grad():
+            choice = layer.choose_look(keys, can)
+        probability = torch.softmax(choice['logits'], -1)
+        legal = torch.isfinite(choice['logits']).all(0)
+        assert legal.tolist() == [True, False] + [True] * K
+        mean = probability.mean(0)[legal]
+        taken = torch.bincount(choice['action'], minlength=2 + K)
+        print('mean probability, attend then each fragment:', [round(float(p), 4) for p in mean])
+        print('times taken over 256 states, attend then each fragment:', taken[legal].tolist())
+        uniform = 1. / int(legal.sum())
+        assert bool((mean <= 2 * uniform).all()) and bool((mean >= uniform / 2).all())
+        assert bool((mean[1:] <= 2 * mean[0]).all())
+    finally:
+        model.End(); model.symbolSpace.soft_reset()
+
+
+def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_path, monkeypatch):
+    model, taught = taught_lower(tmp_path, monkeypatch)
+    try:
+        seats = model.languageSpace.parts_of_speech.index
+        # The teacher composed each sentence as lower(determiner, noun).
+        composed = [entry for entry in taught if not FragmentRead.taken(entry['looks'], 0)]
+        assert composed and all(
+            [name for _, _, name in FragmentRead.constituents(model.languageSpace, e['program'], e['slots'])] == ['lower']
+            for e in composed)
+        assert all({'expectation.fragment', 'compose.fragment'} <= e['terms'] for e in composed)
+        nodes = []
+        as_node = FragmentRead.as_node
+
+        def capture(host, payload, index, rows):
+            value, restore = as_node(host, payload, index, rows)
+            held = host.__dict__.get('_fragment_leaf')
+            if held is not None and bool((rows & held['taking'] & (held['index'] == index)).any()):
+                nodes.append(dict(slot=int(index if not torch.is_tensor(index) or not index.ndim else index[0]),
+                                  table=host._occupation_word_table[0, int(index if not torch.is_tensor(index)
+                                                                          or not index.ndim else index[0])].clone(),
+                                  value=value[0][0, 0].detach().clone(), idea=held['idea'][0].detach().clone()))
+            return value, restore
+        monkeypatch.setattr(FragmentRead, 'as_node', capture)
+        seen = closes(monkeypatch)
+        for text in DETERMINED:
+            with torch.no_grad():
+                read(model, text)
+                model.End()
+        lower = [n for n, _ in model._stm_reducer().fragment_kinds].index('lowerFragment')
+        for text, entry in zip(DETERMINED, seen):
+            fragments = FragmentRead.taken(entry['looks'], 0)
+            print(f'{text!r}: fragments taken {fragments}, leaves {len(entry["program"].leaves)}')
+        spans = [words for entry in seen for kind, words in FragmentRead.taken(entry['looks'], 0).values()
+                 if kind == lower]
+        # Taken over the determiner and the noun, the delimiter between them
+        # riding as a delimiter does.
+        assert spans and all(words == (0, 2) for words in spans)
+        assert nodes
+        for node in nodes:
+            assert float(node['table'][seats['lower_argout1']]) == 1.
+            torch.testing.assert_close(node['value'], node['idea'].to(node['value']))
+    finally:
+        model.End(); model.symbolSpace.soft_reset()
+
+
+def test_50d_the_parse_with_the_fragment_has_the_root_seat_of_the_parse_composed(tmp_path, monkeypatch):
+    model, taught = taught_lower(tmp_path, monkeypatch)
+    try:
+        composed = [root_seat(model, e) for e in taught if not FragmentRead.taken(e['looks'], 0)]
+        seen = closes(monkeypatch)
+        for text in DETERMINED:
+            with torch.no_grad():
+                read(model, text)
+                model.End()
+        whole = [root_seat(model, e) for e in seen if FragmentRead.taken(e['looks'], 0)]
+        print('root seats composed step by step', composed)
+        print('root seats with the fragment', whole)
+        assert composed and whole
+        assert all(seats == ['lower_argout1'] for seats in composed + whole)
+        # The fragment's parse has one node in place of two words and an operation.
+        assert all(len(e['program'].leaves) == 1 for e in seen if FragmentRead.taken(e['looks'], 0))
+    finally:
+        model.End(); model.symbolSpace.soft_reset()
+
+
+def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch):
+    from taught_cut import taught
+    from reading_fixtures import use_eager_reading
+    use_eager_reading(monkeypatch)
+    model = taught(lambda: lesson(tmp_path, monkeypatch))
+    try:
+        from nomination_fixtures import nominated_sentences
         from Spaces import _concept_alloc_of
+        raise_fragments(model)
+        nominated_sentences(model, list(DETERMINED))
         alloc = _concept_alloc_of(model._concept_owner())
+
         def state():
             return (alloc.next_id, len(alloc.concepts), frozenset(alloc.word_forms))
         calls = []
-        for name in ('take', 'complete', 'as_leaf'):
+        for name in ('take', 'as_node', 'complete'):
             original = getattr(FragmentRead, name)
+
             def wrapped(*args, _original=original, _name=name, **kwargs):
                 before = state()
                 value = _original(*args, **kwargs)
                 calls.append((_name, before == state()))
                 return value
             monkeypatch.setattr(FragmentRead, name, wrapped)
-        seen = kept_programs(monkeypatch)
-        for _ in range(3):
-            read(model, SENTENCE, training=True)
-        assert any(entry['taken'] for entry in seen)
-        assert calls and all(same for _, same in calls)
-        runs = {' '.join(SENTENCE.split()[i] for i in taken) for entry in seen for taken in entry['taken']}
-        print('runs taken', sorted(runs))
-        assert runs and not any(form in runs or ' ' in str(form) for form in alloc.word_forms)
-    finally:
-        model.End(); model.symbolSpace.soft_reset()
-
-
-def test_50c_the_read_has_the_composed_ideas_shape_and_teaches_the_idea_stack_alone(tmp_path, monkeypatch):
-    # A probability that is never drawn: the read is taught, never taken.
-    model = model_with(tmp_path, monkeypatch, bias=1e-12)
-    try:
-        owner = model._concept_owner()
-        own = {id(p) for p in owner.idea_stack.parameters()}
-        found = []
-        complete = FragmentRead.complete
-
-        def capture(host, observations, selected, present, registry, sid, looks=()):
-            from Layers import Error
-            program = observations[int(selected[0])]['entries'][0]
-            slots = list(host._sentence_read_order[0])
-            parts = FragmentRead.constituents(host.languageSpace, program, slots)
-            if parts:
-                at, words, seat = parts[0]
-                bank = host.__dict__['_sentence_banks'][sid]
-                mask = torch.zeros(1, max(words) + 1, dtype=torch.bool)
-                mask[0, list(words)] = True
-                field = FragmentRead.knowing(owner, bank, mask)
-                idea = FragmentRead.read(owner, field)[0]
-                assert idea.shape == program.operation_values[at, 2].shape
-                assert not field.requires_grad
-                mine = Error(row_mask=present)
-                for p in host.parameters():
-                    p.grad = None
-                complete(host, observations, selected, present, mine, sid, looks=looks)
-                assert 'expectation.fragment' in mine._terms
-                mine.total().backward()
-                grads = [(id(p) in own, p.grad is not None and bool(p.grad.any())) for p in host.parameters()]
-                found.append(grads)
-                for p in host.parameters():
-                    p.grad = None
-            return complete(host, observations, selected, present, registry, sid, looks=looks)
-        monkeypatch.setattr(FragmentRead, 'complete', capture)
-        for _ in range(3):
-            read(model, SENTENCE, training=True)
-        assert found
-        for grads in found:
-            assert any(mine and moved for mine, moved in grads)
-            assert not any(moved and not mine for mine, moved in grads)
-    finally:
-        model.End(); model.symbolSpace.soft_reset()
-
-
-def test_50d_with_the_option_on_a_run_is_one_constituent_and_the_walk_is_shorter(tmp_path, monkeypatch):
-    model = model_with(tmp_path, monkeypatch)
-    try:
-        seen = kept_programs(monkeypatch)
-        leaves = []
-        as_leaf = FragmentRead.as_leaf
-
-        def capture(host, payload, index, rows):
-            value, restore = as_leaf(host, payload, index, rows)
-            held = host.__dict__.get('_fragment_leaf')
-            if held is not None and held['idea'] is not None and bool((rows & held['taking']).any()):
-                table = getattr(host, '_occupation_word_table', None)
-                leaves.append(dict(value=value[0][0, 0].detach().clone(), idea=held['idea'][0].detach().clone(),
-                                   classes=held['classes'][0].clone(),
-                                   table=None if table is None else table[0, int(index)].clone()))
-            return value, restore
-        monkeypatch.setattr(FragmentRead, 'as_leaf', capture)
-        counts = {}
-        for bias in (0., 1.):
-            model._stm_reducer().fragment_bias = bias
-            start = len(seen)
-            for _ in range(3):
-                read(model, SENTENCE, training=True)
-            counts[bias] = [(len(e['program'].leaves), len(e['program'].actions), e['taken']) for e in seen[start:]]
-        print('leaves, actions and runs taken, option off:', counts[0.])
-        print('leaves, actions and runs taken, option on: ', counts[1.])
-        assert all(not taken for _, _, taken in counts[0.])
-        assert any(taken for _, _, taken in counts[1.])
-        for n, _, taken in counts[1.]:
-            # Each run taken is one leaf in place of its words.
-            assert n == len(SENTENCE.split()) - sum(len(run) - 1 for run in taken)
-        assert sum(a for _, a, _ in counts[1.]) < sum(a for _, a, _ in counts[0.])
-        assert leaves
-        for leaf in leaves:
-            torch.testing.assert_close(leaf['value'], leaf['idea'].to(leaf['value']))
-            if leaf['table'] is not None:
-                torch.testing.assert_close(leaf['table'], leaf['classes'].to(leaf['table']))
-        print('the word table was', 'present' if leaves[0]['table'] is not None else 'absent',
-              'at the leaves taken')
-    finally:
-        model.End(); model.symbolSpace.soft_reset()
-
-
-def test_50e_learning_how_far_the_read_lies_from_the_composed_idea(tmp_path, monkeypatch):
-    """Recorded, not repaired: the read idea's distance from the composed
-    idea of its constituent, and from another sentence's, before and after
-    teaching."""
-    texts = ('alpha gamma', 'beta delta')
-    model = model_with(tmp_path, monkeypatch, texts=texts, bias=1e-12)
-    try:
-        owner = model._concept_owner()
-        record = {text: [] for text in texts}
-        complete = FragmentRead.complete
-        current = {}
-
-        def capture(host, observations, selected, present, registry, sid, looks=()):
-            program = observations[int(selected[0])]['entries'][0]
-            parts = FragmentRead.constituents(host.languageSpace, program, list(host._sentence_read_order[0]))
-            if parts:
-                at, words, _ = parts[-1]
-                bank = host.__dict__['_sentence_banks'][sid]
-                mask = torch.zeros(1, max(words) + 1, dtype=torch.bool)
-                mask[0, list(words)] = True
-                with torch.no_grad():
-                    idea = FragmentRead.read(owner, FragmentRead.knowing(owner, bank, mask))[0]
-                record[current['text']].append((idea, program.operation_values[at, 2].detach().clone()))
-            return complete(host, observations, selected, present, registry, sid, looks=looks)
-        monkeypatch.setattr(FragmentRead, 'complete', capture)
-        for _ in range(8):
-            for text in texts:
-                current['text'] = text
+        seen = closes(monkeypatch)
+        for _ in range(2):
+            for text in DETERMINED:
                 read(model, text, training=True)
-        if not all(record.values()):
-            pytest.fail(f'a sentence had no constituent of two words: {[len(v) for v in record.values()]}')
-        def distance(a, b):
-            return float((a - b).square().mean())
-        for text, other in (texts, texts[::-1]):
-            first, last = record[text][0], record[text][-1]
-            print(f'{text!r}: read against its composed idea, first {distance(*first):.4f}, '
-                  f'last {distance(*last):.4f}; against {other!r}\'s composed idea, '
-                  f'last {distance(last[0], record[other][-1][1]):.4f}')
+                model.End()
+        taken = [FragmentRead.taken(entry['looks'], 0) for entry in seen]
+        print('fragments taken', taken)
+        assert any(taken)
+        assert {'take', 'as_node'} <= {name for name, _ in calls} and all(same for _, same in calls)
+        assert not any(' ' in str(form) for form in alloc.word_forms)
     finally:
         model.End(); model.symbolSpace.soft_reset()
+
+
+def test_50f_a_saved_model_with_the_old_flags_loads(tmp_path, monkeypatch):
+    model = lesson(tmp_path, monkeypatch)
+    try:
+        language, layer = model.languageSpace, model._stm_reducer()
+        K = len(layer.fragment_kinds)
+        saved = {key: value.clone() if torch.is_tensor(value) else value
+                 for key, value in model.state_dict().items()}
+        old = {}
+        for key, value in saved.items():
+            if key.endswith('languageSpace.rule_available'):
+                # The flags saved before the fragments: every one but the last
+                # K, with done raised and surface lowered to tell them from
+                # the start's.
+                value = value[:-K].clone()
+                value[language.rule_names.index('done')] = True
+                value[language.rule_names.index('surface')] = False
+            elif key.endswith('operation_layer.chooser.tool_embedding') or key.endswith(
+                    'operation_layer.chooser.what_projection.weight'):
+                value = value[:-K].clone()
+            old[key] = value
+        with torch.no_grad():
+            layer.chooser.tool_embedding.add_(1.)
+        model.load_state_dict(old)
+        names = language.rule_names
+        running = [n for n, a in zip(names, language.rule_available.tolist()) if a]
+        assert 'done' in running and 'surface' not in running
+        # Each fragment runs as the model held it at the load: as
+        # rulesAvailable names it, under the default not at all.
+        assert not any(name in running for name, _ in layer.fragment_kinds)
+        table = layer.chooser.tool_embedding.detach()
+        rows = len(table) - K
+        key = next(k for k in old if k.endswith('operation_layer.chooser.tool_embedding'))
+        torch.testing.assert_close(table[:rows], old[key])
+        # The fragments' rows are those the model held at the load.
+        torch.testing.assert_close(table[rows:], saved[key][rows:] + 1.)
+    finally:
+        model.End(); model.symbolSpace.soft_reset()
+
+
+def test_50g_the_tokens_of_rulesAvailable_raise_the_fragments(tmp_path, monkeypatch):
+    """``*`` names every operator that is not a fragment, ``*Fragment``
+    every fragment and ``lowerFragment`` that one; ``-`` leaves out what it
+    names, whatever else names it."""
+    from test_compiled_word_chunk import _tiny_canonical_model
+    import util
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    found = {}
+    for k, rules in enumerate(('* -done', '* *Fragment -lowerFragment', '* lowerFragment', '* *Fragment -*Fragment')):
+        (tmp_path / str(k)).mkdir()
+        model = _tiny_canonical_model(tmp_path / str(k), monkeypatch, word_buckets='8', input_width=32,
+                                      concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
+                                      language_overrides={'rulesAvailable': rules})
+        try:
+            language = model.languageSpace
+            kinds = [name for name, _ in language._fragment_kinds]
+            found[rules] = {name for name, on in zip(kinds, language.available_fragments().tolist()) if on}
+            assert bool(language.runs('attend')) and bool(language.runs('interpret'))
+            assert language.fragments_run() == bool(found[rules])
+        finally:
+            model.End(); model.symbolSpace.soft_reset()
+    print({rules: sorted(on) for rules, on in found.items()})
+    assert found['* -done'] == set() and found['* *Fragment -*Fragment'] == set()
+    assert found['* lowerFragment'] == {'lowerFragment'}
+    assert found['* *Fragment -lowerFragment'] == set(kinds) - {'lowerFragment'} and len(kinds) > 1

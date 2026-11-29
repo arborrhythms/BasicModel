@@ -241,6 +241,7 @@ def test_real_model_forgets_at_document_boundary_then_reads_writes_and_reloads(
 from ClauseRow import ClauseCapacityError
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.xfail(strict=False, raises=ClauseCapacityError, reason='baseline, item 1.8 §43')
 def test_unforced_grammar_turnover_reports_its_retained_occurrences(
         tmp_path, monkeypatch, eager_reading, capsys):

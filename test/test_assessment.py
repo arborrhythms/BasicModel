@@ -142,6 +142,7 @@ def equal(actual, expected):
         assert actual == expected
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_probe_restores_memory_clocks_parameters_and_random_streams(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)

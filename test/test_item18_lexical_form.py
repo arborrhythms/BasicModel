@@ -18,6 +18,7 @@ def named_kind(model, form):
     return word, kind
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('configuration', ('aligned', 'mixing'))
 def test_91_reading_and_free_generation_take_the_mapped_words_form(
         tmp_path, monkeypatch, eager_reading, configuration):

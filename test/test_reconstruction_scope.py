@@ -48,6 +48,7 @@ def test_missing_candidate_cost_is_zero_with_zero_gradient():
         model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_packed_reconstruction_report_zeros_missing_targets_without_diluting_the_owned_cost(tmp_path, monkeypatch):
     import util
     from test_packed_reconstruction_parity import build_model

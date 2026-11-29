@@ -98,8 +98,8 @@ def test_live_default_on_divides_punct_run():
     # ")" and "." appear STANDALONE (their own 1-byte type-runs) first --
     # the plan's "independently attested" condition for 1-byte parts.
     _live_spans(ws, "x ) .")
-    # T2 wholes: "a"(0,1)  ")."(1,3)  "b"(4,5); T3 divides the punct run.
-    assert _live_spans(ws, "a). b") == [(0, 1), (1, 2), (2, 3), (4, 5)]
+    # T2 wholes: "a"(0,1)  ")."(1,3)  " "(3,4)  "b"(4,5); T3 divides the punct run.
+    assert _live_spans(ws, "a). b") == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]
 
 
 def test_live_attested_whole_stays_one_concept():
@@ -110,12 +110,12 @@ def test_live_attested_whole_stays_one_concept():
     ws.perceptualSpace_ref = types.SimpleNamespace(
         percept_store=_radix_store("...", "."))
     _live_spans(ws, "x .")                         # "." appears standalone
-    assert _live_spans(ws, "a ...") == [(0, 1), (2, 5)]
+    assert _live_spans(ws, "a ...") == [(0, 1), (1, 2), (2, 5)]
     ws2 = _whole_space()
     ws2.perceptualSpace_ref = types.SimpleNamespace(
         percept_store=_radix_store("."))
     _live_spans(ws2, "x .")
-    assert _live_spans(ws2, "a ...") == [(0, 1), (2, 3), (3, 4), (4, 5)]
+    assert _live_spans(ws2, "a ...") == [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]
 
 
 def test_live_no_complete_tiling_keeps_span():
@@ -131,7 +131,7 @@ def test_live_no_complete_tiling_keeps_span():
     ws_off.perceptualSpace_ref = types.SimpleNamespace(
         percept_store=_radix_store(")", "."))
     assert (_live_spans(ws_on, "a). b") == _live_spans(ws_off, "a). b")
-            == [(0, 1), (1, 3), (4, 5)])
+            == [(0, 1), (1, 3), (3, 4), (4, 5)])
 
 
 def test_live_seeded_bytes_alone_do_not_divide_words():
@@ -141,7 +141,7 @@ def test_live_seeded_bytes_alone_do_not_divide_words():
     ws = _whole_space()
     ws.perceptualSpace_ref = types.SimpleNamespace(
         percept_store=_radix_store("h", "i"))     # seeded-byte stand-ins
-    assert _live_spans(ws, "hi ox") == [(0, 2), (3, 5)]
+    assert _live_spans(ws, "hi ox") == [(0, 2), (2, 3), (3, 5)]
 
 
 def test_live_knob_off_restores_pre_t3_spans():
@@ -150,7 +150,7 @@ def test_live_knob_off_restores_pre_t3_spans():
     ws = _whole_space(divideWithinWhole=False)
     ws.perceptualSpace_ref = types.SimpleNamespace(
         percept_store=_radix_store(")", ".", "a", "b"))
-    assert _live_spans(ws, "a). b") == [(0, 1), (1, 3), (4, 5)]
+    assert _live_spans(ws, "a). b") == [(0, 1), (1, 3), (3, 4), (4, 5)]
 
 
 def test_live_no_store_is_inert():
@@ -158,7 +158,7 @@ def test_live_no_store_is_inert():
     and lexicon-mode configs stage undivided spans unchanged)."""
     ws = _whole_space()
     assert ws.perceptualSpace_ref is None
-    assert _live_spans(ws, "a). b") == [(0, 1), (1, 3), (4, 5)]
+    assert _live_spans(ws, "a). b") == [(0, 1), (1, 3), (3, 4), (4, 5)]
 
 
 def test_xsd_accepts_divide_within_whole():
@@ -189,6 +189,6 @@ def test_fixed_width_tiling_captures_and_preserves_learned_divisions():
     inputs = torch.tensor([list(b'x !!!?a\x00??'), list(b'!!a???b   ')])
     compiled = torch.compile(ws.stage_analysis_spans, fullgraph=True, backend='eager')
     got = compiled(inputs, padded=True)
-    expected = [[(0, 1), (2, 4), (4, 5), (5, 6), (6, 7)],
-                [(0, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7)]]
+    expected = [[(0, 1), (1, 2), (2, 4), (4, 5), (5, 6), (6, 7), (8, 9), (9, 10)],
+                [(0, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 10)]]
     assert [[tuple(s) for s in row if s[1] > s[0]] for row in got.tolist()] == expected

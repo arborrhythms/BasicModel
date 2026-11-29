@@ -13,7 +13,6 @@ class NativeActivity:
     rows: torch.Tensor
     strength: torch.Tensor
     percepts: torch.Tensor
-    separators: torch.Tensor | None = None
     # The pasted amount of each byte at each place ``[B, position, 256]``,
     # graded: what the reconstruction's two costs read (:func:`cost`).
     amounts: torch.Tensor | None = None
@@ -544,6 +543,20 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
             amounts[:, i:i + A] += torch.einsum('bea,bev->bav', q, offsets[:, :, i])
             if when is not None:
                 when[:, i:i + A] += torch.einsum('bea,be,bed->bad', q, offsets[:, :, i].sum(-1), when_code)
+    # A percept said with no concept row (a delimiter held between two
+    # readings) is pasted whole at its own start: each byte of its spelling.
+    said = getattr(field, 'said', None)
+    if said is not None:
+        rows, starts = said[..., 0], said[..., 1]
+        C = decoder.spellings.shape[1]
+        reach = torch.arange(C, device=value.device)
+        spelt_rows = rows.clamp_min(0)
+        said_in = ((rows >= 0)[..., None] & (reach < decoder.lengths[spelt_rows][..., None])
+                   & (starts[..., None] + reach < width)).flatten(1)
+        said_at = torch.where(said_in, (starts[..., None] + reach).flatten(1), width - 1)
+        said_bytes = decoder.spellings[spelt_rows].long().flatten(1)
+        amounts = amounts.flatten(1).scatter_reduce(1, said_at * 256 + said_bytes,
+            said_in.to(amounts), 'amax', include_self=True).reshape(B, width, 256)
     # The decoded bytes: each leaf's greatest percept at its greatest place.
     rows_of = byte_rows(radix).to(value.device)
     with torch.no_grad():
@@ -558,6 +571,11 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
         live = best & (values.reshape(B, -1) > 0)
         selected = torch.zeros(B, width, dtype=torch.long, device=value.device).scatter(
             1, torch.where(live, at, width - 1), torch.where(live, ids_at.reshape(B, -1).clamp_min(0), 0))
+        if said is not None:
+            # Each byte of a said percept is its byte's row, at full strength.
+            strength = strength.scatter_reduce(1, said_at, said_in.to(strength), 'amax', include_self=True)
+            selected = selected.scatter(1, torch.where(said_in, said_at, width - 1),
+                                        torch.where(said_in, rows_of[said_bytes].clamp_min(0), selected.gather(1, torch.full_like(said_at, width - 1))))
         positions = torch.arange(1, width + 1, device=value.device)
         emitted_end = torch.where((strength > 0).any(0), positions, 0).amax().clamp_min(1)
         # The buffer holds the sentence's extent, so that a percept not put
@@ -584,12 +602,7 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
     if when is not None:
         code[..., -ps.subspace.nWhen:] = when[:, :span]
     recovered = sub.carrier_like()
-    positions = decoder.positions[:span][None]
-    lit = strength > 0
-    first = torch.where(lit, positions, span).amin(-1)
-    last = torch.where(lit, positions, -1).amax(-1)
-    separators = (positions > first[:, None]) & (positions < last[:, None]) & ~lit
-    recovered._radix_activity = NativeActivity(selected, strength, code, separators, amounts)
+    recovered._radix_activity = NativeActivity(selected, strength, code, amounts)
     return recovered
 
 
@@ -597,6 +610,9 @@ def reverse(model, sub, field, *, _core_fn=None):
     """The input's reconstruction leaf by leaf (rule 79; §19.133): draw host
     tie-breakers before entering compiled regions so Inductor preserves host
     RNG replay order."""
+    if getattr(field, 'said', None) is not None:
+        radix = model.perceptualSpace.percept_store
+        radix.activity_decoder.sync(radix.inverse_table)
     if _core_fn is None:
         return _reverse_core(model, sub, field)
     cs, registry = model._concept_owner(), model.where_registry

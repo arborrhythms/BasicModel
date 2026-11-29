@@ -97,19 +97,14 @@ Standing rules:
         `order_zero_members` go. The spread then carries a symbol's members by graded weights
         (it carries each at one today); a binary salience, where one is needed, is made at the
         perceptual input.
-     4. *Verbs as operations* (plan §9.6, 3). "verbs will generalize an operation, presumably into
-        24 verb classes or so, and be capable of transforming their noun. So the word is placed on
-        the stack, but the operation specified by the verb is performed", trained from the
-        corpus. A verb's extension is "the map of running() to the extension of 'things that
-        run'". Then the measures of plan §8, and what follows for the other parts of speech.
-     5. *The meta-concept* (plan §15.1, §9.6, §9.8). "the meta concept is a result of identity,
+     4. *The meta-concept* (plan §15.1, §9.6, §9.8). "the meta concept is a result of identity,
         when a implies b and b implies a (where that implication is a link)." Both get a parent
         above the greater of their orders; "if one was a superset of the other, then it is lowered
         with respect to its element when they are both placed into the same class." It replaces
         the meta-concept `createMetaConcepts` makes on a word's first reading. Testpoint:
         `test/test_item14_meta_concept.py` (A passes; B and C fail until this is built; B also
         waits on 2, the intensity as an answer).
-     6. *Behaviour from LTM by way of the basic level* (plan §9.3). "LTM can be used to train the
+     5. *Behaviour from LTM by way of the basic level* (plan §9.3). "LTM can be used to train the
         basic level network, and ... recursive application (with some measure of previous state
         from output or thought) will yield the behavioral chains that we are hoping for." To
         build: episodic memory as percepts (plan §6; `episodicConcepts`, 4, percepts to an
@@ -125,8 +120,8 @@ Standing rules:
      Claude's reading: at the place of best match). What pushes the concept vectors apart (plan §9.17.3.1: a light
      orthogonalization of the Pis, C-means, the negative lane). How a look is made to pay in the
      lesson (plan §9.17.4). Decided 2026-11-27: "A symbol for every concept is decided" (each
-     Sigma its Pi, with a principal concept and coverage of neighbours; not built; steps 3 and 5
-     are built on it). Verbs as the Not on the pair of now and one step back: to be tried on a toy. The
+     Sigma its Pi, with a principal concept and coverage of neighbours; not built; steps 3 and 4
+     are built on it). The
      slow map's two rates; the Sigma links between neighbouring intensity levels;
      `OrderZero.read_word` still reads a signed match. Closed: the trace's decay is exponential,
      as built.
@@ -158,8 +153,20 @@ Standing rules:
    Every grammatical operator has its forward and inverse action on points, and the conceptual
    hierarchy has one shared operation, `extend(point)`, which lights the lower orders down to the
    basic phenomena from a point that need have no stored concept row: *the unicorn ran* is
-   `extend(run(unicorn))`. It builds on item 1.4's verbs ([Extend](doc/Extend.md) is the
+   `extend(run(unicorn))`. It builds on item 1.4's field of concepts ([Extend](doc/Extend.md) is the
    operation as it stands; `compose_extend`, `generate_extend`, `ConceptSpread`, `Extension`).
+   - **To consider before implementation: verbs as operations**, moved from item 1.4 (Alec,
+     2026-11-29: "The 'verbs as operations' part of this item should move to 1.3, as its work may
+     change the way that verbs work"; [the item 1.4
+     plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.6, 3). "verbs will generalize an
+     operation, presumably into 24 verb classes or so, and be capable of transforming their noun.
+     So the word is placed on the stack, but the operation specified by the verb is performed",
+     trained from the corpus. A verb's extension is "the map of running() to the extension of
+     'things that run'". Then the measures of that plan's §8, and what follows for the other parts
+     of speech. Still to be tried on a toy first: verbs as the Not on the pair of now and one step
+     back. Not built in item 1.4; the shared `extend()` and the operators' forward and inverse
+     actions on points may settle how a verb's operation is performed, so the two are designed
+     together.
    - Step 3 of the proposal is the open engineering question: the descent from a freshly composed
      point must keep its bindings where the point excites several related concepts (a nearest-row
      lookup would not).

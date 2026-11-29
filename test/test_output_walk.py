@@ -590,6 +590,7 @@ def test_question_conditioner_legacy_singular_checkpoint_reloads_strictly(tmp_pa
             model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_materialised_idea_follows_the_symbol_rows(eager_reading, monkeypatch):
     """A completed answer owns its field; a new reading uses its own words.
 

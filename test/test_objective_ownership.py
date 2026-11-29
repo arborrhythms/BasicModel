@@ -1,4 +1,5 @@
 """Disjoint writers and fixed expectation evidence."""
+import pytest
 import torch
 
 
@@ -88,6 +89,7 @@ def test_linear_field_reader_and_definitions_have_their_declared_writers(tmp_pat
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_trial_consumers_share_one_record_and_answer_cannot_write_it(monkeypatch):
     from pathlib import Path
     import Models

@@ -107,6 +107,7 @@ def test_amp_skips_do_not_inflate_training_exposure(skipped, fused, expected):
     assert 'step' not in vars(optimizer)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypatch):
     """Exercise the real small model for plumbing, without a quality assertion."""
     import Models

@@ -14,6 +14,7 @@ def test_old_modes_and_order_budgets_cannot_be_selected(tag,value):
         XMLConfig._apply_legacy_renames({'architecture':{tag:value}},'old-mode.xml')
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('name,grammatical',[('MM_xor_loopback.xml',True),('MM_text.xml',True)])
 def test_native_carrier_contract_replaces_traversal_switch(name,grammatical,eager_reading):
     from test_mm_xor import _fresh_model,_PROJECT
@@ -25,7 +26,8 @@ def test_native_carrier_contract_replaces_traversal_switch(name,grammatical,eage
     assert model.inputSpace._per_word_enabled is grammatical
     with torch.no_grad():model(model.inputSpace.prepInput(['hello world']))
     assert not model._open_read.requires_grad
-    assert model._attention_words.accepted.sum()==2
+    # Taken: the two words and the delimiter read between them.
+    assert model._attention_words.accepted.sum()==3
 
 
 def test_all_shipped_configs_reject_legacy_mode_names():

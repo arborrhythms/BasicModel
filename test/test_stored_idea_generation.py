@@ -491,7 +491,7 @@ def _field_trial(words, returned, *, available=True, meaning_start=None):
         support = words.new_zeros(2).index_add(0, field.concept_ids, field.evidence[:, 0, :, 0].sum(1))
         amounts[0, torch.arange(2), 97 + torch.arange(2)] = support
         return SimpleNamespace(_reconstruction_percepts=percepts,
-            _radix_activity=NativeActivity(None, None, percepts, None, amounts),
+            _radix_activity=NativeActivity(None, None, percepts, amounts),
             materialize=lambda: percepts[..., ::2].sum(-1).gt(0).long()[:, None])
     model.reverse = reverse
     model._reverse_event_loss = MethodType(BasicModel._reverse_event_loss, model)

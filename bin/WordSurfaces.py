@@ -15,8 +15,8 @@ def occupied_width(active):
 
 
 def is_lexical_form(value):
-    """Known text needs a character other than whitespace: all content of
-    the input is a word, marks included.
+    """Known text is any non-empty spelling: every unit of the input is a
+    form, whitespace and marks included.
 
     Bytes use the definition index's decoding. An opaque native part key
     carries no text to classify and retains its existing identity contract.
@@ -26,7 +26,7 @@ def is_lexical_form(value):
     if isinstance(value, str) and '\0' in value:
         # Zero content is the out-of-band omission, never an admitted word.
         return False
-    return not isinstance(value, str) or any(not c.isspace() for c in value)
+    return not isinstance(value, str) or len(value) > 0
 
 
 def capacity(value):
@@ -104,21 +104,6 @@ def bytes_at(surface, spans, active, capacity):
     return data, valid
 
 
-def trimmed_spans(surface, spans):
-    """The visible extent after bytes.strip(), including vertical tab and form feed."""
-    length = surface.shape[1]
-    if not length:
-        return torch.zeros_like(spans)
-    lo, hi = spans.unbind(-1)
-    pos = torch.arange(length, device=surface.device)
-    visible = (surface != 32) & ((surface < 9) | (surface > 13))
-    first = torch.where(visible, pos, length).flip((1,)).cummin(1).values.flip((1,))
-    last = torch.where(visible, pos + 1, 0).cummax(1).values
-    start = torch.nn.functional.pad(first, (0, 1), value=length).gather(1, lo)
-    end = torch.nn.functional.pad(last, (1, 0)).gather(1, hi)
-    return torch.where((start < end)[..., None], torch.stack((start, end), -1), 0)
-
-
 def spelling_sources(surface, bounds, present, *, across_pages=False):
     """The first observed seat with the same length and every byte in the same order."""
     width = surface.shape[1]
@@ -163,14 +148,12 @@ def spelling_sources(surface, bounds, present, *, across_pages=False):
     return torch.where(present, first.reshape_as(present), -1)
 
 
-def reading_forms(surface, spans, active, *, trimmed=None):
+def reading_forms(surface, spans, active):
     """Name each ordered spelling by its first live occurrence on the same page."""
     if not surface.shape[1] or not active.shape[1]:
         return torch.zeros_like(spans), torch.full_like(spans[..., 0], -1)
-    if trimmed is None:
-        trimmed = trimmed_spans(surface, spans)
-    present = active & (trimmed[..., 1] > trimmed[..., 0])
-    bounds = torch.where(present[..., None], trimmed, 0)
+    present = active & (spans[..., 1] > spans[..., 0])
+    bounds = torch.where(present[..., None], spans, 0)
     return bounds, spelling_sources(surface, bounds, present)
 
 
@@ -220,17 +203,18 @@ def reading_property_signatures(surface, spans, signatures, discard, *, latin1_t
     return torch.where(length > 0, result & ~discard, 0)
 
 
-def reading_witnesses(surface, ids, events, signatures, discard, clipped, attention=None):
-    """Locate complete primitive runs and assign their native part witnesses.
+def reading_witnesses(surface, ids, events, units, delimiters, signatures, discard, clipped, attention=None):
+    """Assign the native part witnesses of each unit the cut staged
+    (``units`` ``[B, K, 2]``, ordered and padded on the right); a delimiter
+    (``delimiters`` ``[B, K]``) is witnessed but is no word.
 
     The mixing reader ends at the first NUL. Each native event contributes
-    only to a run that contains both endpoints. Overlapping and incomplete
+    only to a unit that contains both endpoints. Overlapping and incomplete
     inputs keep the original sum-of-extents coverage rule.
     """
-    from Meronomy import sentence_unit_spans
     surface = surface.masked_fill((surface == 0).long().cumsum(1) != 0, 0)
-    units = sentence_unit_spans(surface, events[:, :0], include_gaps=False)
-    start, end = units.unbind(-1)
+    start, end = units.clamp(0, surface.shape[1]).unbind(-1)
+    units = torch.stack((start, end), -1)
     present = end > start
     width = surface.shape[1]
     lo, hi = events.unbind(-1)
@@ -251,8 +235,7 @@ def reading_witnesses(surface, ids, events, signatures, discard, clipped, attent
                 & (end.gather(1, index_at) == attended[..., 1]))
         visited = torch.zeros_like(start).scatter_add(1, index_at, (accepted & same).long())
         present = present & (visited > 0)
-    first = torch.nn.functional.pad(surface, (0, 1)).gather(1, start)
-    lexical = ((65 <= first) & (first <= 90)) | ((97 <= first) & (first <= 122))
+    lexical = ~delimiters
     bits = reading_property_signatures(surface, units, signatures, discard, latin1_text=False)
     return (torch.stack((start, torch.where(present, end, start), lexical.long(), bits), -1),
             torch.where(selected & present.gather(1, index), seat, -1))
@@ -418,7 +401,13 @@ def mixing_word_witnesses(model, raw, ids, spans, attention, *, grammar_starts=N
     attended = getattr(model, '_attention_spans', None)
     fixations = (attended, attention.accepted) if attention is not None and torch.is_tensor(attended) else None
     signatures, discard = _analysis_property_signature(model.wholeSpace, device=rows.device)
-    units, seats = reading_witnesses(surface, ids, spans, signatures, discard, clipped, fixations)
+    stem = model.perceptualSpace._forward_input
+    staged = stem['unit_spans']
+    delimiters = stem.get('unit_delimiters')
+    if delimiters is None:
+        delimiters = torch.zeros_like(staged[..., 0], dtype=torch.bool)
+    units, seats = reading_witnesses(surface, ids, spans, staged, delimiters, signatures, discard,
+                                     clipped, fixations)
     # Unit records preserve source order, including several events covering
     # the same span. The byte column belongs to the input, not to a tiling.
     if grammar_starts is not None:
@@ -495,19 +484,71 @@ def unit_texts(surface, units):
     return texts, intervals
 
 
-def grammar_leaves(surface, spans, active):
-    """Mask all-whitespace Latin-1 units in the native byte presentation."""
-    # Serial word surfaces use lossless Latin-1. Python str.isspace()
-    # includes the four information separators, NEL and NBSP on this chart.
-    space = (((surface >= 9) & (surface <= 13)) | ((surface >= 28) & (surface <= 32))
-             | (surface == 133) | (surface == 160))
-    prefix = torch.nn.functional.pad(space.long().cumsum(-1), (1, 0))
+def delimiter_spans(surface, spans, values):
+    """``[B, K]`` bool: the spans that are one byte whose value the cut
+    turned on (``values`` ``[256]``, ``WholeSpace.delimiter_values``)."""
     lo, hi = spans.unbind(-1)
-    spaces = prefix.gather(1, hi) - prefix.gather(1, lo)
-    return active & ~((hi > lo) & (spaces == hi - lo))
+    first = F.pad(surface.long() & 255, (0, 1)).gather(1, lo.clamp(0, surface.shape[1]))
+    return (hi - lo == 1) & values.to(surface.device)[first]
+
+
+def delimiter_runs(surface, values, rows, lo, hi, capacity):
+    """The delimiter units read in each stretch ``[lo, hi)`` (``[B, G]``) of
+    ``surface`` ``[B, L]``, in order: each one byte whose value the cut
+    turned on (``values`` ``[256]``), held by its percept row (``rows``
+    ``[256]``). Returns ``(held [B, G, capacity], beyond [B, G])``: the
+    first ``capacity`` rows (``-1`` past the last) and how many more were
+    read there and are not held."""
+    surface = surface.long() & 255
+    places = torch.arange(surface.shape[1], device=surface.device)
+    read = (values.to(surface.device)[surface] & (surface != 0))[:, None]
+    inside = read & (places >= lo[..., None]) & (places < hi[..., None])        # [B, G, L]
+    rank = inside.long().cumsum(-1) - 1
+    kept = inside & (rank < capacity)
+    held = lo.new_full((*lo.shape, capacity + 1), -1).scatter(
+        -1, torch.where(kept, rank, capacity),
+        torch.where(kept, rows.to(surface.device)[surface][:, None].expand_as(rank), -1))
+    return held[..., :capacity], (inside.long().sum(-1) - capacity).clamp_min(0)
+
+
+def grammar_leaves(surface, spans, active, delimiters=None):
+    """Every present unit of the native byte presentation is a leaf, but a
+    delimiter (``delimiters`` ``[B, W]``, the units the cut stands alone)."""
+    lo, hi = spans.unbind(-1)
+    leaves = active & (hi > lo)
+    return leaves if delimiters is None else leaves & ~delimiters
 
 
 def primitive_support(data, valid):
     """Compatibility for explicit banks; only scatter indices become int64."""
     return torch.zeros(*data.shape[:2], 256, dtype=torch.int32, device=data.device).scatter_add(
         -1, data.long(), valid.to(torch.int32)).bool()
+
+
+def held_runs(rows):
+    """Host runs by row ``[B][W + 1][R]`` from ``unit_runs`` with its count
+    beyond appended last on each slot; a run longer than ``R`` is warned of,
+    its first ``R`` units held."""
+    unheld(sum(slot[-1] for row in rows for slot in row))
+    return [[slot[:-1] for slot in row] for row in rows]
+
+
+def unheld(count):
+    """Warn of delimiter units read in a row beyond what a run holds."""
+    if count:
+        import warnings
+        warnings.warn(f'{count} delimiter units read in a row beyond architecture.delimiterRun '
+                      'are not held and not said', RuntimeWarning, stacklevel=3)
+
+
+def run_table(runs, width, capacity, *, device=None):
+    """Held runs by row (each ``None`` or a list of runs of percept rows,
+    one before the first terminal and one after each) as ``[B, width + 1,
+    capacity]``, ``-1`` past each run's last."""
+    table = torch.full((len(runs), width + 1, capacity), -1, dtype=torch.long)
+    for b, row in enumerate(runs):
+        for gap, run in enumerate((row or ())[:width + 1]):
+            run = tuple(run)[:capacity]
+            if run:
+                table[b, gap, :len(run)] = torch.tensor(run)
+    return table.to(device)

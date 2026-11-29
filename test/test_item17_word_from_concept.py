@@ -1,4 +1,5 @@
 """The shared input inverse spells a nominated word from its opening field."""
+import pytest
 import torch
 
 from test_item17_own_reading import COUNTING
@@ -37,6 +38,7 @@ def concept_values(owner, field, reading):
     return value
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_the_leaf_filled_by_its_concepts_inverse(tmp_path, monkeypatch):
     import SentenceField
     from test_item18_expect import read

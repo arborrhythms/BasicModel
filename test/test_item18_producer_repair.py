@@ -28,7 +28,9 @@ def test_01_wholes_hold_on_every_byte(eager_reading):
         assert capital in ws.property_rows_for_bytes(b'A')
         assert ws.property_rows_for_bytes(b'This')==ws.property_rows_for_bytes(b'this')
         assert ws.property_rows_for_bytes(b'')==()
-        for form in (b' ',b'\0',b'A ',b'A\0'):
+        # A space is a unit read as any other: the whitespace row holds it.
+        assert ws.property_rows_for_bytes(b' ')==(ws.well_known_atoms['whitespace'],)
+        for form in (b'\0',b'A ',b'A\0'):
             assert ws.property_rows_for_bytes(form)==()
     finally:model.End();model.symbolSpace.soft_reset()
 
@@ -42,12 +44,13 @@ def test_02_admitted_word_and_basic_percept_are_positive_before_teaching(eager_r
         nominated_forms(model,['This.'])
         captured=[]
         with native_provenance(captured.append):record=read_sentence(model,'This.')
-        word=next(w for w in record['words'] if w['form']=='This')
+        # No cut is learned at the mark: the row is one unit, one word.
+        word=next(w for w in record['words'] if w['form']=='This.')
         # The word's concept reads its basic percept by its entry on the
         # percept's row: tanh(w s), w started at one, s the row's signed
         # value from the Not, for less against (rule 62).
         cs=model._concept_owner()
-        concept=next(w for w in captured[-1]['words'] if w['form']=='This')['concepts'][0]
+        concept=next(w for w in captured[-1]['words'] if w['form']=='This.')['concepts'][0]
         sigma=cs.order_zero
         # With the unit delay (item 1.4) the concept also has an entry on
         # the percept's row one step back, at zero until it is learned.

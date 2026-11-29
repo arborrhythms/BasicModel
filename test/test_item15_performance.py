@@ -595,7 +595,7 @@ def test_kept_field_aligns_last_duplicate_seat_and_its_gradient(wireless):
 
 @pytest.mark.parametrize('include_gaps', [False, True])
 def test_learned_unit_layout_fullgraph(include_gaps):
-    from Meronomy import delivered_bytes, percept_spans, sentence_unit_spans
+    from Meronomy import delivered_bytes, sentence_unit_spans
 
     raw = torch.tensor([[0, 0, 0, 0, 0, 0, 0], [97, 98, 0, 99, 32, 100, 0],
                         [160, 133, 65, 49, 33, 0, 0], [32, 32, 0, 0, 0, 0, 0],
@@ -610,7 +610,9 @@ def test_learned_unit_layout_fullgraph(include_gaps):
         got = compiled(slab, learned).tolist()
         for row, cuts, staged in zip(slab.tolist(), learned.tolist(), got, strict=True):
             surface = bytes(row).replace(b'\x00', b'')
-            expected = [(a, z) for a, z in cuts if a < z <= len(surface)] or percept_spans(surface)
+            # With no cut learned a row is one unit.
+            expected = [(a, z) for a, z in cuts if a < z <= len(surface)] or (
+                [(0, len(surface))] if surface else [])
             if include_gaps:
                 full, cursor = [], 0
                 for a, z in expected:
@@ -654,9 +656,9 @@ def test_reading_forms_use_ordered_bytes_and_only_this_page():
         for b, row in enumerate(surface.tolist()):
             prior = {}
             for w, (lo, hi) in enumerate(cuts[b].tolist()):
-                run = bytes(row[lo:hi])
-                spelling = run.strip() if active[b, w] else b''
-                expected = (lo + len(run) - len(run.lstrip()), lo + len(run.rstrip())) if spelling else (0, 0)
+                # Every byte of a unit is its spelling, whitespace too.
+                spelling = bytes(row[lo:hi]) if active[b, w] else b''
+                expected = (lo, hi) if spelling else (0, 0)
                 assert bounds[b, w].tolist() == list(expected)
                 assert int(keys[b, w]) == (prior.setdefault(spelling, w) if spelling else -1)
 
@@ -698,8 +700,8 @@ def test_word_property_runs_fullgraph_matches_observed_bytes():
     active = torch.tensor([[True, True, False], [True, False, True]])
     offsets = torch.tensor([[0, 8, -1], [7, 19, 22]])
     capture = torch.compile(word_property_runs, backend='eager', fullgraph=True)
-    for slots, digit in ((1, 0), (4, 2)):
-        counts, edges = capture(surface, spans, active, offsets, lut, 4, digit, slots, dtype=torch.float32)
+    for slots in (1, 4):
+        counts, edges = capture(surface, spans, active, offsets, lut, 4, slots, dtype=torch.float32)
         expected = torch.zeros_like(counts)
         expected_edges = torch.zeros_like(edges)
         for b, row in enumerate(surface.tolist()):
@@ -708,7 +710,7 @@ def test_word_property_runs_fullgraph_matches_observed_bytes():
                 while active[b,w] and i < hi and slot < slots:
                     signature = int(lut[row[i]])
                     j = i + 1
-                    while j < hi and int(lut[row[j]]) == signature and not signature & digit:
+                    while j < hi and int(lut[row[j]]) == signature:
                         j += 1
                     if signature and not signature & 4:
                         for byte in row[i:j]:
@@ -762,7 +764,7 @@ def test_all_attested_parts_are_found_on_their_own_contiguous_bytes(monkeypatch)
 def test_reading_property_intersections_follow_the_native_text_chart():
     from functools import reduce
     from operator import and_
-    from WordSurfaces import reading_property_signatures, trimmed_spans
+    from WordSurfaces import reading_property_signatures
     raw = b"  A\xe9 B\t\xff  "
     surface = torch.tensor([list(raw)], dtype=torch.uint8)
     spans = torch.tensor([[(a, b) for a in range(len(raw) + 1) for b in range(a, len(raw) + 1)]])
@@ -771,11 +773,10 @@ def test_reading_property_intersections_follow_the_native_text_chart():
     discard = 5
     wanted = []
     for a, b in spans[0].tolist():
-        spelling = raw[a:b].strip().decode('latin1').encode('utf8')
+        spelling = raw[a:b].decode('latin1').encode('utf8')
         wanted.append(reduce(and_, (int(lookup[c]) for c in spelling), -1) & ~discard if spelling else 0)
-    bounds = trimmed_spans(surface, spans)
     actual = torch.compile(reading_property_signatures, backend='eager', fullgraph=True)(
-        surface, bounds, lookup, discard)
+        surface, spans, lookup, discard)
     assert actual.tolist() == [wanted]
 
 

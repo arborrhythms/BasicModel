@@ -2485,6 +2485,11 @@ class BaseModel(Mereology, nn.Module):
         # <basicFullL1>: the weight of the first Pi's weights' distance from
         # where each began (:meth:`BasicPercepts.PlaceEntries.distance`).
         self.basic_full_l1 = float(TheXMLConfig.get('architecture.basicFullL1'))
+        # How every bound is kept: weights clamped where read or put back
+        # after each step; activations clamped hard or passing inward.
+        from Layers import set_clamps
+        set_clamps(str(TheXMLConfig.get('architecture.clampWeights')),
+                   str(TheXMLConfig.get('architecture.clampActivations')))
         if _emb_legacy is not None:
             _emb_legacy.optimize_embedding = self.optimize_embedding
             object.__setattr__(_emb_legacy, "_model", self)
@@ -2569,13 +2574,13 @@ class BaseModel(Mereology, nn.Module):
         synthesis = getattr(self, 'synthesis_parameters', None)
         if synthesis is not None:
             output.update(id(p) for p in synthesis() if id(p) in available)
-        # basicFullMatrices: the order-zero Sigma's full entries begin at zero
-        # and are moved by the answer's gradient.
-        # So are the first Pi's entries on the what columns.
+        # The order-zero Sigma's entries are moved by the answer's gradient;
+        # under basicFullMatrices so are the first Pi's entries on the what
+        # columns and the where rows' weights over the where field.
         for cs in getattr(self, 'conceptualSpaces', ()):
-            full = getattr(getattr(cs, 'order_zero', None), 'full', None)
+            sigma = getattr(getattr(cs, 'order_zero', None), 'value', None)
             entries = getattr(getattr(cs, 'basic_percepts', None), 'entries', None)
-            for held in (full, getattr(entries, 'what_entries', None)):
+            for held in (sigma, getattr(entries, 'what_entries', None), getattr(entries, 'field_entries', None)):
                 if held is not None and id(held) in available:
                     output.add(id(held))
         # Text readout can register the percept vocabulary as a convenience
@@ -9981,13 +9986,15 @@ class BasicModel(BaseModel):
         return list({id(p): p for p in params}.values())
 
     def generate(self, idea, *, structure, occupied, infix_rows, walk_options, prepared, when=None,
-                 references=(), work=None, places=None):
+                 references=(), work=None, places=None, delimiters=None):
         """System 2 emits terminals; the occurrence writer supplies order zero.
         ``places``: by row, ``(start, reference)`` of each terminal put
         out, in order, where the walk was given it (a reconstruction
         following the tree's edges: the place's start and the concept it is
         said by), or ``None``; elsewhere the writer says the terminals in
-        turn."""
+        turn. ``delimiters``: by row, the delimiter runs held before the
+        first terminal and after each (percept rows), or ``None``: the
+        writer says them between the terminals."""
         budget = self._walk_budget()
         if work is not None:
             streams = max(1, int(occupied.any(-1).sum()))
@@ -10086,8 +10093,13 @@ class BasicModel(BaseModel):
                         starts[b, w] = int(start)
                         placed[b, w] = True
             given = (starts, placed)
+        runs = None
+        if delimiters is not None and any(row is not None for row in delimiters):
+            from WordSurfaces import run_table
+            runs = run_table(delimiters, words.shape[1], int(TheXMLConfig.get('architecture.delimiterRun')),
+                             device=words.device)
         return generated(self, words, n_emitted, output_truncated, bank,
-                         self._last_output_walk_trace, when=when, places=given,
+                         self._last_output_walk_trace, when=when, places=given, delimiters=runs,
                          depths=occupied.long().sum(-1),
                          references=tuple(tuple(row) for row in said))
 
@@ -10187,10 +10199,6 @@ class BasicModel(BaseModel):
             texts = generated.texts(surface)
             activity = realized._radix_activity
             amounts = activity.amounts
-            if activity.separators is not None:
-                # The native writer puts a space in each interior separator.
-                space = F.one_hot(surface.new_tensor(32).long(), 256).to(amounts)
-                amounts = torch.where(activity.separators[..., None], space, amounts)
             construction = AnswerConstruction(actual=actual, derivation=derivation, byte_amounts=amounts,
                 concepts=walked, percepts=percepts, surface=surface,
                 trace=derivation.grammar_trace + ({'operation': 'generate:grammar'},
@@ -11673,15 +11681,18 @@ class BasicModel(BaseModel):
     def _legacy_word_witnesses(self, raw, ids, spans, attention):
         """Read non-word-major input whose native units need host decoding."""
         ws = self.wholeSpace
-        from Meronomy import percept_spans, word_spans
         from WordSurfaces import is_lexical_form
         raw_rows = raw.detach().to('cpu').reshape(raw.shape[0], -1).long().tolist()
         id_rows, span_rows = ids.detach().to('cpu').tolist(), spans.detach().to('cpu').tolist()
+        # A delimiter the cut learned keeps its extent but names no word.
+        stands = (ws.delimiter_values().to('cpu').tolist() if hasattr(ws, 'delimiter_values')
+                  else [False] * 256)
         extents, observations = [], []
         for b, values in enumerate(raw_rows):
             data = bytes(values).split(b'\0', 1)[0]
             words = []
-            for lo, hi in percept_spans(data):
+            # The units are the model's own cut, as reading makes them.
+            for lo, hi in ws.unit_spans_of_bytes(data):
                 attended=getattr(self,'_attention_spans',None)
                 if attention is not None and torch.is_tensor(attended):
                     if not bool((attention.accepted[b] & (attended[b,:,0]==lo) & (attended[b,:,1]==hi)).any()):
@@ -11703,18 +11714,20 @@ class BasicModel(BaseModel):
                 if sum(span_rows[b][i][1] - span_rows[b][i][0] for i in selected) != hi - lo:
                     continue
                 words.append((lo, hi))
-                if (lo, hi) in word_spans(data) and is_lexical_form(data[lo:hi]):
+                if hi - lo == 1 and stands[data[lo]]:
+                    continue
+                if is_lexical_form(data[lo:hi]):
                     observations.append((b, lo, hi, data[lo:hi],
                         [id_rows[b][i] for i in selected], selected[-1], ws.property_rows_for_bytes(data[lo:hi])))
             extents.append(words)
         return extents, observations
 
     def _stage_mixing_grammar_leaf_mask(self):
-        """Keep whitespace in perception, but off the mixing grammar's stack.
+        """Keep a delimiter in perception, but off the mixing grammar's stack.
 
-        Classify the staged unit's observed surface, independently of whether
-        its word or object identity has been admitted. Unknown surfaces and
-        punctuation keep their existing grammar admission.
+        A delimiter is a unit the cut learned to stand alone; it is decided
+        by the learned predicate, independently of whether a word or object
+        identity has been admitted. With nothing learned there is none.
         """
         isp = self.inputSpace
         active = getattr(isp, '_word_active_mask', None)
@@ -11724,10 +11737,13 @@ class BasicModel(BaseModel):
         surface, units = percepts.get('sentence_bytes'), percepts.get('unit_spans')
         if torch.is_tensor(surface) and torch.is_tensor(units) and units.shape[:2] == active.shape:
             from WordSurfaces import grammar_leaves
-            leaves = grammar_leaves(surface, units, active)
+            leaves = grammar_leaves(surface, units, active, percepts.get('unit_delimiters'))
             attention = getattr(self, '_attention_words', None)
             isp._ar_grammar_leaf_mask = leaves if attention is None else leaves & attention.accepted
             return
+        whole_space = getattr(self, 'wholeSpace', None)
+        values = (whole_space.delimiter_values().to('cpu')
+                  if hasattr(whole_space, 'delimiter_values') else torch.zeros(256, dtype=torch.bool))
         texts = percepts.get('word_texts')
         spans = percepts.get('part_spans')
         raw = getattr(self, '_staged_concepts_in', None)
@@ -11752,9 +11768,9 @@ class BasicModel(BaseModel):
                         surface = bytes(raw[b][lo:hi]).decode('utf-8', errors='replace')
                 elif b < len(tokens) and w < len(tokens[b]):
                     surface = tokens[b][w]
-                if isinstance(surface, bytes):
-                    surface = surface.decode('utf-8', errors='replace')
-                if isinstance(surface, str) and surface.isspace():
+                if isinstance(surface, str):
+                    surface = surface.encode('utf-8', errors='replace')
+                if isinstance(surface, bytes) and len(surface) == 1 and bool(values[surface[0]]):
                     leaves[b, w] = False
         attention=getattr(self,'_attention_words',None)
         isp._ar_grammar_leaf_mask = leaves.to(active.device)
@@ -13480,14 +13496,28 @@ class BasicModel(BaseModel):
         # selected operations with the source positions it already consumes.
         # On a retained walk the existing index already owns those records.
         need_index = kept_entries is None or any(entry is None for entry in kept_entries)
+        # The delimiter runs read after each unit ride the same transfer; a
+        # host that staged no perception holds none.
+        stem = getattr(getattr(self, 'perceptualSpace', None), '_forward_input', None) or {}
+        runs = stem.get('unit_runs')
+        if torch.is_tensor(runs) and runs.shape[:2] == (rows.shape[0], rows.shape[1] + 1):
+            runs = torch.cat((runs, stem['unit_runs_beyond'][..., None]), -1)
+        else:
+            runs = None
+        host_runs = None
         if need_index:
             records = [header, actions]
             if parse_roots is not None:
                 records.extend((self._reconstruction_stack()._parse_pairs, parse_roots, structural_columns))
+                if runs is not None:
+                    records.append(runs.to(header))
             packed = torch.cat([value.flatten(1) for value in records], 1).cpu()
             host_header, host_actions, *host_parse = [
                 part.reshape(value.shape) for value, part in zip(records,
                     packed.split([value.flatten(1).shape[1] for value in records], dim=1))]
+            if parse_roots is not None and runs is not None:
+                from WordSurfaces import held_runs
+                host_runs = held_runs(host_parse.pop().tolist())
             metadata = host_header.tolist()
             host_actions_list = host_actions.tolist()
             host_parse_lists = tuple(part.tolist() for part in host_parse)
@@ -13574,7 +13604,8 @@ class BasicModel(BaseModel):
                 from ParseForest import ParseForest
                 pairs, roots, choices = host_parse_lists
                 action_index = ParseForest(acts[:L], host_actions_list[b][:L], source_positions[:n],
-                    pairs[b], roots[b], choices[b][:L], self.languageSpace)
+                    pairs[b], roots[b], choices[b][:L], self.languageSpace,
+                    runs=None if host_runs is None else host_runs[b])
             else:
                 action_index = ReadingIndex(acts[:L], n, self.languageSpace,
                     records=host_actions_list[b][:L])
@@ -14080,9 +14111,7 @@ class BasicModel(BaseModel):
         if (getattr(ws, "analysis_mode", "byte") == "meronomy"
                 and hasattr(ws, "unit_spans_of_bytes")):
             fn = ws.unit_spans_of_bytes
-            if (torch.is_tensor(getattr(ws, "begins_weight", None))
-                    and hasattr(ws, "_predicate_masks")):
-                ws._predicate_masks()     # prime the host masks (main thread)
+            ws._predicate_masks()     # prime the host masks (main thread)
         isp._unit_span_fn = fn
 
     def _lex_embed_stem(self, x, *, target_only=False):
@@ -14162,6 +14191,8 @@ class BasicModel(BaseModel):
                 analysis_input = analysis_input[..., :width]
             _spans = (_ss.stage_analysis_spans(analysis_input, padded=self.word_brackets)
                       if hasattr(_ss, "stage_analysis_spans") else None)
+            if hasattr(_ss, "observe_boundaries") and not target_only:
+                _ss.observe_boundaries(analysis_input)
             _kinds = getattr(_ss, "_staged_analysis_kinds", None)
             # Preserve the complete eager cut for diagnostics. The live
             # WS kernel has exactly inputShape[0] locations and already
@@ -14215,6 +14246,8 @@ class BasicModel(BaseModel):
             _spans_full = getattr(_ss, "_staged_unit_spans", None)
             ps._staged_unit_spans = _spans_full
             ps._staged_unit_bytes = analysis_input if _ss is not None else None
+            ps._staged_delimiter_values = (_ss.delimiter_values(analysis_input.device)
+                                           if hasattr(_ss, 'delimiter_values') else None)
             if getattr(self, '_delivery_seated', None) is None and hasattr(ps, 'seat_bytes'):
                 # No delivery was seated before the sentence; its surfaces were read here.
                 ps.seat_bytes(getattr(self.inputSpace, '_analyse_surfaces', None) or ())
@@ -14236,6 +14269,7 @@ class BasicModel(BaseModel):
             finally:
                 ps._staged_unit_spans = None
                 ps._staged_unit_bytes = None
+                ps._staged_delimiter_values = None
                 ps._staged_unit_longest = None
                 object.__setattr__(self.perceptualSpace, '_omission_prepare', None)
             self.inputSpace.finalize_stem(in_sub, self.perceptualSpace)
@@ -14342,7 +14376,6 @@ class BasicModel(BaseModel):
             _ss._staged_analysis_spans_full = None
             _ss._staged_analysis_kinds_full = None
             _ss._staged_unit_spans = None
-            _ss._staged_part_extents = None
             _ss._staged_tiling_ladder = None
             _ss._staged_unit_parent = None
             _ss._staged_word_primitive_counts = None
@@ -20936,9 +20969,10 @@ class BasicModel(BaseModel):
             lesson = getattr(self, '_attention_part_lesson', None)
             if lesson is not None:
                 from SentenceField import taken_steps, sentence_generated
-                slots, occupied, actions, _, given, places = taken_steps(self, record, observation['entries'])
+                slots, occupied, actions, _, given, places, delimiters = taken_steps(
+                    self, record, observation['entries'])
                 lesson_walk = sentence_generated(self, record, slots=slots, occupied=occupied, places=places,
-                    kept_actions=actions, kept_taken=True, kept_operands=given)
+                    delimiters=delimiters, kept_actions=actions, kept_taken=True, kept_operands=given)
                 error, baseline = lesson.cost(record, (lesson_walk.words, lesson_walk.counts))
                 errors.error('reconstruction.part', error, baseline, mask=active,
                     weight=self.loss.reconstruction_scale, category='reconstruction')
@@ -21233,12 +21267,15 @@ class BasicModel(BaseModel):
         state = (install_held_concepts(state[0],comprehensions),*state[1:])
         self._publish_sentence_scratch(state)
         placements = []
+        # A fragment's leaf is a node, not a word: no word fills its seats.
+        fragments = getattr(self, '_sentence_fragment_leaves', None) or ()
         with self.languageSpace.parts_of_speech.batch_word_ids(entries):
             for b, program in enumerate(entries):
                 if program is not None:
                     kept_field = self.languageSpace.parts_of_speech.observe_kept(program,
                         self.languageSpace._compose_binary_rules, self.languageSpace._compose_unary_rules,
-                        field=kept_field, stream=b, placements=placements)
+                        field=kept_field, stream=b, placements=placements,
+                        nodes=fragments[b] if b < len(fragments) else ())
         stage(self, sid, active, kept_field)
         from SentenceField import publish
         publish(self, kept_field)
@@ -22110,8 +22147,8 @@ class BasicModel(BaseModel):
                                 path=native_path, turn=0 if reading_walk is None else reading_walk.taken)
                         native = sub[3:9] if native_support else ()
                         payload = masked_payload(payload, rows)
-                        from FragmentRead import as_leaf
-                        payload, restore = as_leaf(self, payload, index, rows)
+                        from FragmentRead import as_node
+                        payload, restore = as_node(self, payload, index, rows)
                         if field is not None:
                             field.arrive(index, payload, native, rows)
                         word_step(index, payload, native)
@@ -22165,8 +22202,8 @@ class BasicModel(BaseModel):
                         cached[word] = (index,payload,native,fresh if old is None else old[3]|fresh)
                     _,payload,native,_ = cached[word]
                     payload = masked_payload(payload,rows)
-                    from FragmentRead import as_leaf
-                    payload, restore = as_leaf(self,payload,index,rows)
+                    from FragmentRead import as_node
+                    payload, restore = as_node(self,payload,index,rows)
                     if field is not None:
                         field.arrive(index,payload,native,rows)
                     word_step(index,payload,native)
@@ -22298,12 +22335,14 @@ class BasicModel(BaseModel):
                 interpretations = (None if not look_trials or look_trials[0] is None
                     or not look_trials[0].decisions else
                     torch.stack([decision['eligible'] for decision in look_trials[0].decisions], -1))
-                # The compose loop's rounds where attend and done could both
-                # be taken. With done not running none can be, and a reading
-                # with no look offers no round.
+                # The compose loop's rounds where more than one operator could
+                # be taken (attend, done, a fragment). With neither done nor a
+                # fragment running none can be, and a reading with no look
+                # offers no round.
                 rounds = () if not look_trials or look_trials[0] is None else look_trials[0].rounds
-                closings = (None if not rounds or (interpretations is None
-                                                   and not bool(self.languageSpace.runs('done'))) else
+                language = self.languageSpace
+                closings = (None if not rounds or (interpretations is None and not bool(language.runs('done'))
+                                                   and not language.fragments_run()) else
                     torch.stack([choice['eligible'] for choice in rounds], -1))
                 return eligible, dict(interpretations=interpretations, closings=closings,
                     binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),
@@ -22572,6 +22611,8 @@ class BasicModel(BaseModel):
                 for index, path in enumerate(complete_paths):
                     if 'order_zero_reverse' in path.observation:
                         observe_omission(self, sid, path.observation['order_zero_reverse'], active=selected == index)
+                from FragmentRead import leaf_positions
+                self._sentence_fragment_leaves = leaf_positions(self, look_trials, selected)
                 chosen = self._commit_sentence(chosen, sid, present, observations, selected)
                 from ConceptSpread import complete
                 complete(self, present, close_errors)
@@ -22613,7 +22654,7 @@ class BasicModel(BaseModel):
                 if single:
                     batch_errors.merge(close_errors, detach=True, trained=False)
                 self.inputSpace._ar_grammar_leaf_mask = kept_leaf_mask
-                self._sentence_read_order = None
+                self._sentence_read_order = self._sentence_fragment_leaves = None
             from SentenceTraining import finish_sentence
             finish_sentence(self)
             from Meaning import expire_meaning_metadata

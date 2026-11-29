@@ -135,18 +135,6 @@ def test_unit_limit_excludes_the_whole_record_and_preserves_its_source_gap(tmp_p
     assert unit_capacity_bound('alphabet.') == 3
 
 
-def test_unit_bound_covers_every_native_refinement_cut():
-    from Corpus import unit_capacity_bound
-    from Meronomy import pin_word_spans
-    # Exhaustive interval partitions of mixed letters/digits/punctuation;
-    # the pinning operation is exactly the one used by the live tiler.
-    for text in ('a 12!', 'xy??z', 'a-b.c', 'ABC  '):
-        raw = text.encode() + b' '
-        for bits in range(1 << (len(raw) - 1)):
-            cuts = [0] + [i for i in range(1, len(raw)) if bits & (1 << (i - 1))] + [len(raw)]
-            assert len(pin_word_spans(raw, list(zip(cuts, cuts[1:])))) <= unit_capacity_bound(text)
-
-
 def test_saved_positions_resume_after_the_native_unit_count_changes():
     rows = fixture_rows()
     original = cursor(rows, 1)

@@ -1,4 +1,5 @@
 """Producer certificates for the five findings of the whole-path review."""
+import pytest
 from types import SimpleNamespace as NS, MethodType
 
 import torch
@@ -146,6 +147,7 @@ def test_attention_outcome_credits_only_the_sampled_departure():
     torch.testing.assert_close(scores.grad, expected)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_two_explore_paths_credit_their_own_compose_and_attention_state(tmp_path, monkeypatch):
     import WholePaths
     import SentenceCredit
@@ -227,6 +229,7 @@ def test_free_percept_reconstruction_excludes_omitted_places(monkeypatch):
     torch.testing.assert_close(gradient, torch.tensor([[[2.], [0.]]]))
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_partial_omission_admits_only_the_visible_form_parts(tmp_path, monkeypatch):
     from Omission import Draw
     from WordIdentity import base_atoms
@@ -238,9 +241,11 @@ def test_partial_omission_admits_only_the_visible_form_parts(tmp_path, monkeypat
         architecture_overrides={'explorePaths': 0})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
+    # Under the taught cut the space is a unit of its own: gamma is unit 2.
+    g = 2
     def hide(valid, *, training):
         forms = torch.zeros_like(valid)
-        forms[:, 1, 0] = valid[:, 1, 0]
+        forms[:, g, 0] = valid[:, g, 0]
         return Draw(torch.zeros(valid.shape[:2], dtype=torch.bool), forms,
                     torch.zeros(len(valid), dtype=torch.long))
     monkeypatch.setattr(model.omission, 'draw', hide)
@@ -253,17 +258,17 @@ def test_partial_omission_admits_only_the_visible_form_parts(tmp_path, monkeypat
         assert b'gamma' not in identity.words
         # Every delivered byte is seated before the sentence, a hidden one too.
         assert all(part in identity.atoms for part in parts)
-        ids = model.inputSpace._ar_word_part_ids[0, 1]
+        ids = model.inputSpace._ar_word_part_ids[0, g]
         assert int(ids[0]) == -1 and bool((ids[1:len(parts)] >= 0).all())
-        assert bool(model.inputSpace._ar_embedded_N[0, 1, :identity.width].any())
+        assert bool(model.inputSpace._ar_embedded_N[0, g, :identity.width].any())
         # The hidden target is the word's visible reading: its cover by the existing byte parts.
         ps = model.perceptualSpace
         rows = ps.form_part_rows[torch.tensor(list(b'gamma'))][None, None]
         offsets = torch.arange(len(b'gamma'))[None, None]
         visible = ps.synthesize_word_parts(rows, torch.ones_like(rows, dtype=torch.bool), offsets)
-        torch.testing.assert_close(model._omission_targets['word_values'][0, 1, :ps.nWhat],
+        torch.testing.assert_close(model._omission_targets['word_values'][0, g, :ps.nWhat],
                                    visible[0, 0, :ps.nWhat], rtol=0, atol=0)
-        assert model._omission_targets['word_bytes'][0][1] == b'gamma'
+        assert model._omission_targets['word_bytes'][0][g] == b'gamma'
     finally:
         model.End()
         model.symbolSpace.soft_reset()

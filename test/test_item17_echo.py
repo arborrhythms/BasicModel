@@ -27,6 +27,7 @@ default; the measure's patience, no bar of a gate). A start is drawn afresh
 and printed; nothing is asserted of what a start gives but the echo."""
 import os
 
+import pytest
 import torch
 
 from test_item17_own_reading import COUNTING
@@ -200,9 +201,12 @@ def cell(tmp_path, monkeypatch, *, mark, grammar):
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_one_look_says_only_the_word_it_read(tmp_path, monkeypatch, eager_reading):
     model = echo_model(tmp_path, monkeypatch, architecture_overrides={'attentionBudget': 1})
-    words = ('This', 'is', 'Felix', '.')
+    # The units the taught cut makes: a delimiter between each two words,
+    # and the closing mark, learned as the space is, a delimiter of its own.
+    words = ('This', ' ', 'is', ' ', 'Felix', '.')
     sentence = 'This is Felix.'
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix.', sentence))
@@ -277,6 +281,7 @@ def test_echo_a_sentence_of_two_words(tmp_path, monkeypatch):
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
     """Item 11: the state a two-word sentence leaves, counted on the model
     as it runs, against what two words need: the looks taken, the open
@@ -347,7 +352,12 @@ def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
         with torch.no_grad():
             batch = echo(model, 0, sentence, train=False, optimizer=model.getOptimizer())
         emitted = observed.row.get('walk emitted', [])
-        need = len(sentence[:-1].split()) + 1      # the words and the mark
+        # The words the cut makes; the delimiters (the space, the closing
+        # mark) are no words.
+        raw = sentence.encode()
+        delimiter = model.wholeSpace.delimiter_values('cpu')
+        need = sum(1 for a, z in model.wholeSpace.unit_spans_of_bytes(raw)
+                   if not all(bool(delimiter[c]) for c in raw[a:z]))
         counts = {
             'looks taken': sum(1 for index in observed.row.get('looks', ()) if index >= 0),
             "open field's slots": held.get('slots', 0),

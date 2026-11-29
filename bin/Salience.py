@@ -17,16 +17,17 @@ Sigma (:func:`ConceptSpread.structure`). The way down:
   its weights, a Not entry passing the share to the other lane, a symbol by
   its weight times the product of its other members' values;
 * the order-zero Sigma is passed by its way back
-  (:meth:`Layers.SparseSigmaLDU.back_rows`, the one a reconstruction takes,
-  its full entries among it where it has them), each lane of the concepts'
-  request on its own:
+  (:meth:`Layers.SparseSigmaLDU.back_rows`, the one a reconstruction takes),
+  each lane of the concepts' request on its own:
   what each row of the first Pi is asked, a lane's result below nothing
   asking the row's other lane;
 * the first Pi's way back: a row's salience at an occurrence is what it is
   asked for times its read of that occurrence, taken back through the
   reading (the greatest of its occurrences): a what's row reads the
   ``.what`` (:func:`BasicPercepts.held_at`), a place's row its share on the
-  where wires (:meth:`BasicPercepts.BasicPercepts.where_share`).
+  where wires (:meth:`BasicPercepts.BasicPercepts.where_share`), a where row
+  under ``basicFullMatrices`` its places' shares by its weights over the
+  where field (:meth:`BasicPercepts.BasicPercepts.where_back`).
 
 What lands on an occurrence is the sum over the rows, never below zero:
 nothing is multiplied across modalities. Nothing here is a parameter of its
@@ -236,8 +237,7 @@ def rows_asked(sigma, rows, concepts):
     order-zero Sigma's way back of each lane of the concepts' request
     ``concepts`` ``[V, B, 2]``: a lane's result below nothing asks the row's
     other lane (the Not's). A row no concept reads is asked nothing. The
-    way back is the Sigma's own (:meth:`Layers.SparseSigmaLDU.back_rows`),
-    its full entries among it where it holds them."""
+    way back is the Sigma's own (:meth:`Layers.SparseSigmaLDU.back_rows`)."""
     R, B = len(rows), concepts.shape[1]
     if not R:
         return concepts.new_zeros(R, B, 2)
@@ -255,8 +255,9 @@ def rows_read(basic, bank):
     occurrences]``, for alone: a what's row, the percept it keeps matched
     against the occurrence's ``.what`` by shared size (``held_at``); a
     place's row, its share on the where wires (``where_share``, the first
-    Pi's way back to them). A conjunction read through its members' rows
-    (``BasicPercepts.by_members``) reads nothing here."""
+    Pi's way back to them). Under ``basicFullMatrices`` a where row goes
+    back by its weights over the where field (``where_back``); otherwise a
+    conjunction, read through its members' rows, reads nothing here."""
     from BasicPercepts import held_at
     if not bank.rows:
         return bank.table.new_zeros(0, *bank.token.shape)
@@ -266,12 +267,15 @@ def rows_read(basic, bank):
     else:
         part, whole, _, at = bank.read_basis
     places = getattr(basic, 'place_rows', ())
-    keep = torch.tensor([not basic.by_members(row) for row in bank.rows], device=at.device)
+    through = not getattr(basic, 'full', False)
+    keep = torch.tensor([not (through and row in basic.conjunctions) for row in bank.rows], device=at.device)
     read = part * whole * at
     place = [n for n, row in enumerate(bank.rows) if row in places]
     if place:
         share = basic.where_share(bank.table, [bank.rows[n] for n in place]).to(read)
         read = read.index_copy(0, torch.tensor(place, device=read.device), share)
+    if not through:
+        read = basic.where_back(read, bank.rows)
     return read * keep[:, None, None].to(read)
 
 

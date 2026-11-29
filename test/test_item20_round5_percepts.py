@@ -246,6 +246,7 @@ def test_one_admitted_form_uses_one_basic_percept_and_only_two_pole_columns(monk
         model.End(); model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_typed_slots_and_composed_whole_keep_the_basic_member_pullback(tmp_path, monkeypatch):
     from test_compiled_word_chunk import _tiny_canonical_model
     from reading_fixtures import force_absolute_reading

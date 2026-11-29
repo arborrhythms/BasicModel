@@ -1360,7 +1360,7 @@ class MediumTermMemory(MemoryStore):
                 and len(self._relation_trials) >= streams * trials):
             return
         room = int(TheXMLConfig.get('architecture.candidateCapacity', default=64))
-        things = int(TheXMLConfig.get('architecture.candidateThings', default=64))
+        things = int(TheXMLConfig.get('architecture.candidateThings', default=128))
         # The symbols are read over the concept rows, the first transient id.
         inventory = int(self.transient_ids[0])
         dtype = torch.float32 if device.type == 'mps' else torch.float64
@@ -4062,12 +4062,77 @@ class MTMPairRows(MTM1):
 
 
 class STM1(LTM1):
-    """Ordered working branches, with LTM1's storage and tagged-reference reads."""
+    """Ordered working branches, with LTM1's storage and tagged-reference reads.
+
+    A pair of two constituents holds the delimiter units read between them
+    (``between`` ``[capacity, architecture.delimiterRun]``, percept rows,
+    ``-1`` past the last); the sentence holds those read before its first
+    leaf and after its last (``edges`` ``[2, delimiterRun]``). A delimiter
+    is no leaf: it rides between leaves and is said there again."""
+    def __init__(self, capacity=8192):
+        super().__init__(capacity)
+        run = int(TheXMLConfig.get('architecture.delimiterRun'))
+        # Percept rows fit in 32 bits: the runs held cost half.
+        self.register_buffer('between', torch.full((self.capacity, run), -1, dtype=torch.int32), persistent=False)
+        self.register_buffer('edges', torch.full((2, run), -1, dtype=torch.int32), persistent=False)
+
+    def _held(self, run):
+        """A run as a row of ``between``: its first units, ``-1`` after."""
+        out = self.between.new_full((self.between.shape[1],), -1)
+        run = tuple(run or ())[:len(out)]
+        if run:
+            out[:len(run)] = out.new_tensor(run)
+        return out
+
     @torch.no_grad()
-    def write_tree_pairs(self, pairs):
-        """Seat a working tree together. Relation operands index earlier pairs."""
+    def hold_between(self, row, run):
+        self.between[int(row)] = self._held(run)
+
+    @torch.no_grad()
+    def hold_edges(self, before, after):
+        self.edges.copy_(torch.stack((self._held(before), self._held(after))))
+
+    def add(self, *args, **kwargs):
+        row = super().add(*args, **kwargs)
+        self.between[row] = -1
+        return row
+
+    def runs_after(self, head):
+        """The runs said around the occurrences of ``head`` in the order
+        :meth:`leaves` reads them: ``(before, between, after)``: the
+        sentence's run before its first leaf, ``between[i]`` the run held
+        after occurrence ``i`` by the pairs it ends, and the sentence's run
+        after its last leaf."""
+        table = self.between.tolist()
+        edges = [tuple(row for row in run if row >= 0) for run in self.edges.tolist()]
+        after, pending = [], [] if head is None else [(False, head)]
+        while pending:
+            marker, item = pending.pop()
+            if marker:
+                if after:
+                    after[-1] = after[-1] + item
+                continue
+            kind, name = item
+            if kind == RELATION:
+                left, right = self.references(name)
+                run = tuple(row for row in table[name] if row >= 0)
+                pending.extend(((False, right), (True, run), (False, left)))
+            elif kind == OCCURRENCE:
+                after.append(())
+        return edges[0], after, edges[1]
+
+    @torch.no_grad()
+    def write_tree_pairs(self, pairs, between=None):
+        """Seat a working tree together. Relation operands index earlier pairs;
+        ``between``, aligned with ``pairs``, the run each pair holds."""
         if not pairs:
             return []
+        handles = self._write_tree_pairs(pairs)
+        for at, handle in enumerate(handles):
+            self.hold_between(handle, between[at] if between else None)
+        return handles
+
+    def _write_tree_pairs(self, pairs):
         handles = []
         def resolve(ref):
             kind, value = ref
@@ -4120,15 +4185,18 @@ class STM1(LTM1):
         return handles
 
     @torch.no_grad()
-    def append_occurrence(self, head, occurrence):
-        """Extend a live temporal chain. Its head stays stable after the first pair."""
+    def append_occurrence(self, head, occurrence, between=None):
+        """Extend a live temporal chain. Its head stays stable after the first
+        pair. ``between``: the run read between the last occurrence and this."""
         leaf = self.reference(occurrence, OCCURRENCE)
         if leaf[0] != OCCURRENCE:
             raise ValueError('a temporal arrival must be an occurrence')
         if head is None:
             return leaf
         if head[0] == OCCURRENCE:
-            return RELATION, self.add(head, leaf, truth_plus=1.)
+            row = self.add(head, leaf, truth_plus=1.)
+            self.hold_between(row, between)
+            return RELATION, row
         cursor = head
         while True:
             _, tail = self.references(cursor[1])
@@ -4136,6 +4204,7 @@ class STM1(LTM1):
                 break
             cursor = tail
         extension = self.add(tail, leaf, truth_plus=1.)
+        self.hold_between(extension, between)
         self.refs[cursor[1], 1] = extension
         self.ref_kinds[cursor[1], 1] = RELATION
         # The tensor versions invalidate both the pair index and dependency order.
@@ -4143,6 +4212,8 @@ class STM1(LTM1):
 
     def expire(self):
         self.retain(())
+        self.between.fill_(-1)
+        self.edges.fill_(-1)
 
 
 class STM0(IdeaRows):

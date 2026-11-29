@@ -1,6 +1,7 @@
 """The measure of reading a sentence's words in order (sigma-pi §19.124, 3;
 round 6d, ninth pass, step 1): the interpreted arrivals of each row against
 the row's live source slots, not against range(count) over padded forms."""
+import pytest
 import torch
 
 
@@ -31,9 +32,11 @@ def test_a_correct_reading_with_gaps_and_padding_is_in_order_and_an_exchange_is_
     assert all([0, 2, 4, 5] != list(range(count)) for count in (4, 32))
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_not(tmp_path, monkeypatch):
-    """On the places' model, "This is Felix." is staged as 8 forms of which 4
-    are live (padding after them). A reading supplied in the sentence's
+    """On the places' model with the taught cut, "This is Felix." is staged
+    as 8 forms of which 3 are words, a delimiter between each two (padding
+    after them). A reading supplied in the sentence's
     order is scored in order; the same reading with its first two words
     exchanged is not. The old measure (range over the staged forms) is
     printed beside."""
@@ -48,7 +51,10 @@ def test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_
         with torch.no_grad():
             read(model, text)
         model.End()
-        forms, slots = staged(model), live_slots(seen[0].walk.spans)[0]
+        # The word slots: a delimiter's slot is live and is no word's.
+        walk = seen[0].walk
+        forms = staged(model)
+        slots = live_slots(torch.where(walk.delimiters[..., None], 0, walk.spans))[0]
         words = [forms[w] for w in slots]
         scored = {}
         for name, parts in (('in order', words), ('exchanged', [words[1], words[0], *words[2:]])):

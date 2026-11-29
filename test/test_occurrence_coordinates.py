@@ -20,6 +20,7 @@ def test_reset_clears_only_the_selected_fields_time_band(tmp_path):
     torch.testing.assert_close(cs._percept_field.when_band[1], before[1])
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
 def test_native_program_captures_the_symbol_band_and_one_field_time(tmp_path, monkeypatch):
     from test_packed_reconstruction_parity import build_model
@@ -126,6 +127,7 @@ def test_repeated_percept_occurrences_use_input_starts_and_one_time(model):
     assert torch.equal(later[..., -4:], before)
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
 def test_input_symbols_keep_their_word_starts_even_when_the_word_repeats(model, monkeypatch):
     from What import What

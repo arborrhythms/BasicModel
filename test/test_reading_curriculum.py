@@ -50,6 +50,7 @@ def test_derivation_inverse_recovers_composed_children_and_depends_on_the_root()
     assert not torch.equal(changed,leaves)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_training_keeps_one_word_per_read(tmp_path,monkeypatch):
     from test_native_attention_field import _model
     model = _model(tmp_path,monkeypatch)
@@ -67,7 +68,8 @@ def test_native_training_keeps_one_word_per_read(tmp_path,monkeypatch):
         field = model._last_sentence_field
         assert field['iterations'].tolist() == [2,2]
         for b in range(2):
-            assert sorted(int(read['index']) for read in field['trials'][0]['reads'] if bool(read['rows'][b])) == [0, 1]
+            # The words are units 0 and 2: the delimiter between them is unit 1.
+            assert sorted(int(read['index']) for read in field['trials'][0]['reads'] if bool(read['rows'][b])) == [0, 2]
         # Each read is of the rows that took that word at that look; with no
         # order named, the two rows may take different words at one look.
         assert all(read['rows'].any() for read in field['trials'][0]['reads'])
@@ -125,6 +127,7 @@ def test_partial_product_inverse_keeps_defined_coordinates_and_root_gradient():
     torch.testing.assert_close(root.grad,torch.tensor([[[1/3,0.]]]))
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('known', [False, True], ids=['blank-objects', 'admitted-objects'])
 def test_native_four_word_inverse_follows_composed_children_without_free_decoder(tmp_path,monkeypatch,known):
     from test_native_attention_field import _model
@@ -152,7 +155,11 @@ def test_native_four_word_inverse_follows_composed_children_without_free_decoder
         # The derivation inverse is now an explicit audit, outside reconstruction.
         recovered, unavailable, defined = reconstruct(model.languageSpace, record, programs[0],
             lambda b: model._sentence_leaf_positions(record, b))
-        recovered = recovered[:, :4]
+        # A delimiter is no leaf: the leaves are the units that are words.
+        words = model.inputSpace._word_active_mask & ~model.perceptualSpace._forward_input['unit_delimiters']
+        columns = words[0].nonzero().flatten()
+        assert torch.equal(words[1].nonzero().flatten(), columns) and len(columns) == 4
+        recovered = recovered[:, columns.to(recovered.device)]
         result=[' '.join(row) for row in words_from_leaves(recovered,torch.tensor([4,4]),record.primed)]
         assert result==texts
         assert not unavailable.any()
@@ -161,7 +168,7 @@ def test_native_four_word_inverse_follows_composed_children_without_free_decoder
                       if getattr(getattr(op, 'gl', op), 'percept_band', None) is not None)
         # Both admitted and blank objects are evaluated after the word
         # tree. Its inverse retains the word's form presence in either case.
-        target = record.word_values[:, :4]
+        target = record.word_values[:, columns.to(record.word_values.device)]
         if not known:
             ids = [[model._concept_owner().interpret.word_for_form(w) for w in text.split()] for text in texts]
             owner = model._concept_owner()
@@ -194,6 +201,7 @@ def test_supplied_text_reader_preserves_shared_work_spent_during_sentence_scorin
     finally:model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_curriculum_gate_counts_one_word_only_for_active_rows(tmp_path,monkeypatch):
     from test_native_attention_field import _model
     from test_reverse_traversal import _select_completed_binary_path
@@ -214,6 +222,7 @@ def test_curriculum_gate_counts_one_word_only_for_active_rows(tmp_path,monkeypat
     finally:model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_order_lesson_gate_reports_list_inverse_separately(tmp_path,monkeypatch):
     from test_native_attention_field import _model
     import attention_curriculum_gates as curriculum
@@ -227,7 +236,8 @@ def test_order_lesson_gate_reports_list_inverse_separately(tmp_path,monkeypatch)
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_sentences; nominated_sentences(model, ['red blue','blue red'])
         result=curriculum.present(model,dict(fields=['red blue','blue red'],lesson=True))
-        assert result['orders']==[[0,1],[0,1]]
+        # The words are units 0 and 2: the delimiter between them is unit 1.
+        assert result['orders']==[[0,2],[0,2]]
         assert result['read_gate_passed']
         assert result['passed'] == (result['answer_exact'] == len(result['orders']))
         assert not result['reconstruction_passed'] and result['exact_readbacks']==0

@@ -559,6 +559,7 @@ def test_tensor_peer_while_runs_symbolic_reference_transaction_and_releases_owne
     tensor_loop.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_tensor_peer_ws_stages_distinct_word_local_property_views(
         tmp_path, monkeypatch):
     """WS stages each word's primitive observations for its learned read."""
@@ -577,11 +578,12 @@ def test_tensor_peer_ws_stages_distinct_word_local_property_views(
     assert tuple(weights.shape[2:]) == (
         int(model.wholeSpace.inputShape[0]),
         int(model.wholeSpace.subspace.what.getW().shape[0]))
-    # Canonical property rows: letter=0, digit=1, capital=4.
+    # Canonical property rows: letter=0, digit=1, capital=4. The taught cut
+    # reads each space as a delimiter in its own slot: "7" is unit 2.
     assert bool(weights[0, 0, :, 0].any())
     assert bool(weights[0, 0, :, 4].any())
     assert not bool(weights[1, 0, :, 4].any())
-    assert bool(weights[0, 1, :, 1].any())
+    assert bool(weights[0, 2, :, 1].any())
     # This serial reference bank reads property rows, not the first eight
     # columns of the byte histogram (all zero for these ASCII words).
     presence = model.inputSpace._ar_whole_reference_presence

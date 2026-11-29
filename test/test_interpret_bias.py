@@ -5,6 +5,7 @@ import torch
 
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_fresh_reader_interprets_each_word_once(monkeypatch, eager_reading):
     from Corpus import admit_training_forms
     import ModelAttention

@@ -25,6 +25,7 @@ def test_cached_perception_keeps_original_values_across_parameter_updates():
 
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('compiled', [False, pytest.param(True, marks=pytest.mark.slow)])
 def test_real_packed_ends_train_before_the_next_sentence(tmp_path, monkeypatch, compiled):
     from test_compiled_word_chunk import _tiny_canonical_model

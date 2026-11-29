@@ -1,4 +1,5 @@
 """Whole paths share one answer reader and expose the compose alternatives."""
+import pytest
 import torch
 from torch import nn
 
@@ -37,6 +38,7 @@ def test_one_reader_shares_compose_exposure_and_steps_once():
     assert optimizer.state[parameter]['step'] == 1
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_sentence_advantage_and_optimizer_use_the_same_reader(monkeypatch):
     from test_supplied_answer_training import test_real_supplied_paths_cost_before_updates_and_reach_understanding
     test_real_supplied_paths_cost_before_updates_and_reach_understanding(monkeypatch)

@@ -92,17 +92,19 @@ def minimal():
     return one, two, LESSON
 
 
-def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_overrides=None):
+def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_overrides=None, word_buckets='8,16'):
     """The small model of the looks' tests, with room for the lesson's words
     and its places. ``rules``: the grammar's compose and generate rules
     available at the start (the key ``rulesAvailable``: names separated by
     spaces, empty for none), with ``interpret`` and every operator that is
-    not such a rule, but ``done``, then raised by ``make_available``; by
-    default the key's own default, every operator but ``done``."""
+    not such a rule, but ``done`` and the fragments, then raised by
+    ``make_available``; by default the key's own default, every operator
+    but ``done`` and the fragments. ``word_buckets``: room for the units,
+    the delimiters among them."""
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets=word_buckets, input_width=32,
         concept_rows=64, grammar=grammar, architecture_overrides=architecture_overrides,
         training_overrides={'reconstructionPlacement': 'eager'},
         language_overrides=None if rules is None else {'rulesAvailable': rules})
@@ -113,8 +115,9 @@ def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_o
         groups = (language._compose_binary_rules, language._compose_unary_rules,
                   language._generate_binary_rules, language._generate_unary_rules)
         grammar = {rule.method_name for group in groups for rule in group}
+        fragments = {name for name, _ in language._fragment_kinds}
         for name in language.rule_names:
-            if (name not in grammar or name == 'interpret') and name != 'done':
+            if (name not in grammar or name == 'interpret') and name != 'done' and name not in fragments:
                 language.make_available(name)
     return model
 
@@ -175,7 +178,8 @@ def test_a_place_is_nominated_by_the_cone_and_brings_a_concept(tmp_path, monkeyp
     where the occurrences there share a part and a row's code is the what
     they share, that concept's Sigma reads that row too. No content row and
     no concept has an entry on a where wire."""
-    model = model_for(tmp_path, monkeypatch)
+    from taught_cut import taught
+    model = taught(lambda: model_for(tmp_path, monkeypatch))
     try:
         one, two, lesson = minimal()
         nominate(model, one + two + lesson)

@@ -1069,7 +1069,7 @@ def promote_candidates(owner):
                     # The conjunction is a row of the first Pi over its
                     # members' basic percepts, begun at their weights, and
                     # its concept begins at its own entry on that row; the
-                    # full Sigma's other entries on it are learned. A row
+                    # Sigma's other entries on it are admitted and learned. A row
                     # reads one modality: one row for each modality that
                     # holds two or more of the members' percepts.
                     basic = owner.basic_percepts

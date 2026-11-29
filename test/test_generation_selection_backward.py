@@ -169,6 +169,7 @@ def test_only_the_kept_sentence_understanding_has_a_pullback(streams):
     torch.testing.assert_close(values.grad, torch.tensor([2., 1.])[:streams])
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_native_mixed_sentence_keeps_one_live_composition_per_stream(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from SentenceUnderstanding import SentenceUnderstanding

@@ -21,6 +21,7 @@ def native(tmp_path, monkeypatch):
     return model
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_packed_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeypatch):
     import SentenceTraining
     from PrependedSymbols import word_view
@@ -32,7 +33,11 @@ def test_packed_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeyp
         tick = owner._sentence_ticks[sid]
         assert tick == owner.present()
         ids = owner.inputSpace._packed_sentence_ids
-        selected = (ids == sid) & owner.inputSpace._word_active_mask
+        # A delimiter is read but names no symbol, so its symbol band holds
+        # no time: the words of the sentence are those that are none.
+        delimiters = owner.perceptualSpace._forward_input['unit_delimiters']
+        selected = (ids == sid) & owner.inputSpace._word_active_mask & ~delimiters
+        assert selected.any()
         decoded = owner.when_encoding.decode_index(word_view(owner.inputSpace, 'symbol_when'))
         assert (decoded[selected] == tick).all()
         entries.append((sid, tick))
@@ -118,14 +123,19 @@ def test_word_subintervals_preserve_order_on_the_native_device(device):
 
 @pytest.mark.learning_certificate
 def test_trained_numeric_answers_do_not_move_at_nine_clock_offsets(tmp_path):
-    """One ordinary fit; replay its weights without selecting a random draw."""
+    """One ordinary fit; replay its weights without selecting a random draw.
+    Each offset replays the same state: the weights and what the unit delay
+    kept one step back, which a learned where weight makes depend on the
+    weights it was read under."""
     from test_mm_xor import TestMMXorConvergence, _CONFIG
     rows = []
     def inspect(model, source, target):
         reference = None
         parameters = {name: value.detach().clone() for name, value in model.named_parameters()}
+        state = copy.deepcopy(model.state_dict())
         with torch.no_grad():
             for tick in (0, 25, 50, 100, 200, 400, 777, 1500, 3000):
+                model.load_state_dict(state)
                 model.begin_presentation()
                 model.set_present(tick)
                 result, _ = model.runBatch(train=False, batchSize=len(source), split='runtime',

@@ -154,6 +154,7 @@ def test_28_forgotten_definition_does_not_survive_in_any_lookup():
     assert next_word != word and next_obj != obj
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.parametrize('configuration', ['MM_text.xml', 'MM_grammar.xml', 'XOR_grammar.xml'])
 def test_31_read_forms_wait_for_object_testimony_without_changing_the_configuration(configuration):

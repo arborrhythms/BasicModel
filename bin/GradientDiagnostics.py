@@ -70,7 +70,9 @@ _OBJECTIVES = ("reconstruction", "output", "expectation", "chooser", "attention"
 
 def _sum_gradients(left, right):
     if left is None:
-        return right
+        # A gradient may be a broadcast view (the pullback of a sum); a
+        # parameter's .grad owns its memory, since the optimizer writes it.
+        return right if right.is_sparse else right.contiguous()
     if right is None:
         return left
     # PyTorch supports dense + sparse, but not sparse + dense.

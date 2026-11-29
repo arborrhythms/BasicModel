@@ -353,7 +353,8 @@ def binding_names(ids, width):
     first = torch.ones_like(flat, dtype=torch.bool)
     first[1:] = flat[1:] != flat[:-1]
     first &= flat != top
-    place = torch.where(first, first.long().cumsum(0) - 1, width)
+    rank = first.long().cumsum(0) - 1
+    place = torch.where(first & (rank < width), rank, width)
     return flat.new_full((width + 1,), top).scatter_(0, place, flat)[:width]
 
 

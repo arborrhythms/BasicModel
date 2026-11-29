@@ -146,8 +146,8 @@ def _publish_places(owner, basic, plus, minus, kept, publish):
     made = []
     keys = definition_keys(plus, minus, kept)
     parted = [bool(key[-1] and key[-1][0] < iw) for key in keys]
-    # With basicFullMatrices the concept holds an entry on every basic
-    # percept and the gradient finds the what's: no row is looked up.
+    # With basicFullMatrices no row is looked up: the Sigma's admission
+    # finds the what's entry by the concept's error on it.
     shared = (what_rows(basic, kept) if any(parted) and not basic.full
               else [None] * len(keys))
     for i, key in enumerate(keys):

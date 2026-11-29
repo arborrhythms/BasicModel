@@ -13,12 +13,9 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     model.train()
     for _ in range(owner.concept_mint_count):
         model.forward(values)
-    # The readout, and with basicFullMatrices the order-zero Sigma's full
-    # entries, which begin at zero and are moved by the gradient alone.
-    learned = [*model.outputSpace.field_readout.parameters()]
+    # The readout, and the order-zero Sigma's entries.
     sigma = owner.install_order_zero()
-    if sigma.full is not None:
-        learned.append(sigma.full)
+    learned = [*model.outputSpace.field_readout.parameters(), sigma.value]
     # The stop on a change of the loss lies far below the square of the
     # answers' tolerance (1e-6), so a fit is not stopped while one answer
     # still stands a millionth off.
@@ -34,6 +31,11 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
         return error
     for _ in range(steps):
         optimizer.step(loss)
+    # The Sigma's period ends with the fit's steps: the absent pairs whose
+    # error the fit read are admitted at zero, and the fit runs again.
+    if sigma.end_period(optimizer)[1]:
+        for _ in range(steps):
+            optimizer.step(loss)
     model.eval()
     understood = model.understand(values)
     prediction = understood.execution[2].reshape(-1)
@@ -74,10 +76,10 @@ def certificate(config='data/MM_xor.xml'):
 
 def full_certificate(model, prediction, error):
     """With basicFullMatrices MTM reserves the conjunction's row over the two
-    places and its concept's own entry; every other entry is learned in the
-    order-zero Sigma's full entries. Each place's concept has come to hold
-    an entry on the other place's row, begun at zero, so each reads the
-    other's presence; the readout reads those concepts."""
+    places and its concept's own entry; every other entry of the order-zero
+    Sigma is begun at zero (MTM's links, and the pairs admitted by their
+    error) and learned. Each place's concept has come to hold a learned
+    entry on a row other than its own; the readout reads those concepts."""
     owner = model._concept_owner()
     basic = owner.basic_percepts
     sigma = owner.order_zero
@@ -85,9 +87,10 @@ def full_certificate(model, prediction, error):
     assert len(places) == 2
     assert list(basic.conjunctions.values()) == [tuple(places)]
     concepts = [owner.concept_of_basic_percept(place) for place in places]
-    full = sigma.full.detach()
-    across = [float(full[concepts[0], places[1]]), float(full[concepts[1], places[0]])]
-    assert all(abs(value) > 1e-3 for value in across)
-    print(dict(answers=prediction.detach().tolist(), learned_across=across, mse=error,
-               evaluations=getattr(model, 'xor_evaluations', None)))
+    learned = {concept: {source: round(weight * (-1 if negated else 1), 4)
+                         for source, weight, negated in sigma.entries(concept) if source != place}
+               for concept, place in zip(concepts, places)}
+    assert all(any(abs(w) > 1e-3 for w in held.values()) for held in learned.values())
+    print(dict(answers=prediction.detach().tolist(), learned=learned, mse=error,
+               admitted=sigma.last_period, evaluations=getattr(model, 'xor_evaluations', None)))
     return model, prediction, error

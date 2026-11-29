@@ -104,6 +104,7 @@ def build_model(config=None):
     return BaseModel.from_config(str(config), data=TheData)[0]
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention(tmp_path, eager_reading):
     from MathChainTraining import present
     config = tmp_path / 'zero.xml'

@@ -72,6 +72,7 @@ def test_reconstruction_report_batches_within_constructed_streams_and_prints_eve
     assert model.conceptualSpace.nStreams == 2
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_noncanonical_forward_preserves_staged_symbol_slab_views(monkeypatch, eager_reading):
     from test_output_walk import _model
     from PrependedSymbols import word_view

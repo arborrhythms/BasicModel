@@ -1,8 +1,10 @@
 """The mixing reading supplies its own tied inverse bank at the eager boundary."""
+import pytest
 from pathlib import Path
 import torch
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_mixing_reconstruction_keeps_non_ascii_percepts_in_the_target(tmp_path, eager_reading):
     import Models
     from test_mm_xor import _fresh_model
@@ -28,10 +30,10 @@ def test_mixing_reconstruction_keeps_non_ascii_percepts_in_the_target(tmp_path, 
         candidates = [bytes(v[m].tolist()) for v, m, row in
                       zip(isp._ar_bank_bytes[0], isp._ar_bank_valid[0],
                           lookup_view(isp, "lookup_rows")[0]) if int(row) >= 0]
-        # Meronomy.percept_spans keeps high bytes as percepts. Only the
-        # maximal letter run is a word eligible for the reconstruction bank.
-        assert target[1] == 'é'.encode('utf-8')
-        assert candidates == [b'caf'], candidates
+        # The taught cut divides at the space alone: the word keeps its high
+        # bytes, and the space is a delimiter with no row in the bank.
+        assert target == ['café'.encode('utf-8'), b' '], target
+        assert candidates == ['café'.encode('utf-8')], candidates
         assert int(lookup_view(isp, 'lookup_rows')[0, 1]) == -1
         torch.testing.assert_close(model._word_symbol_concept_ids(), word_view(isp, 'concept_ids'))
     finally:
@@ -64,6 +66,7 @@ def test_mixing_bank_uses_byte_preserving_word_texts():
     assert bytes(isp._ar_bank_bytes[isp._ar_bank_valid].tolist()) == observed
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_mixing_reconstruction_stages_words_surfaces_and_occurrences(tmp_path, monkeypatch, eager_reading):
     import Models
     from test_mm_xor import _fresh_model

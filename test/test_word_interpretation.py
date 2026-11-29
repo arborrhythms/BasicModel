@@ -7,6 +7,7 @@ import torch
 from nomination_fixtures import recurrent_word, readings_before_nomination
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('configuration', ['MM_text.xml', 'XOR_grammar.xml', 'aligned'])
 def test_every_read_word_has_a_concept_and_symbol(tmp_path, monkeypatch, configuration):
     import util

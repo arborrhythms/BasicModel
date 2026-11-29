@@ -565,10 +565,14 @@ class WordIdentity(nn.Module):
         """Admission reserves both subspaces; _fixed writes the property fill."""
         return torch.nn.functional.pad(identity_code, (0, self.property_width))
 
+    def _atom_name(self, row):
+        """A part's name in the store: its row, not its spelling."""
+        return self.PREFIX + str(int(row)).encode()
+
     def _atom(self, atom):
         code = self.atom_code(atom)
         if atom not in self.atoms:
-            key = self.PREFIX + atom[0].encode() + b'/' + bytes_of(atom[1])
+            key = self._atom_name(self.store._size)
             self.atoms[atom] = self.store.insert(key, init_vector=self._storage_code(code))
         self._fixed(self.atoms[atom], code, bytes_of(atom[1]))
         return self.atoms[atom]
@@ -608,8 +612,10 @@ class WordIdentity(nn.Module):
         """Write the nominated word, its parts and its holders from their chart rows."""
         members = tuple(dict.fromkeys(self.words[raw]))
         spellings = [bytes_of(atom[1]) for atom in members]
-        keys = [self.atoms[atom] if atom in self.atoms else self.PREFIX + atom[0].encode() + b'/' + spelling
-                for atom, spelling in zip(members, spellings, strict=True)]
+        # A new part is seated at the next free row, in the order listed.
+        fresh = iter(range(self.store._size, self.store._size + len(members)))
+        keys = [self.atoms[atom] if atom in self.atoms else self._atom_name(next(fresh))
+                for atom in members]
         spellings.extend((raw, *carriers))
         keys.append(self.WORD_PREFIX + raw)
         keys.extend(self.word_rows[holder] for holder in carriers)

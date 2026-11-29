@@ -10198,7 +10198,7 @@ class InputSpace(Space):
         needed = max(1, int(max_words))
         if needed > widths[-1]:
             raise SentenceTooLong(
-                "sentence has %d words but the largest configured serial "
+                "sentence has %d units but the largest configured serial "
                 "word bucket is W=%d; add a bucket before training rather "
                 "than clipping the sentence" % (needed, widths[-1]))
         chosen = widths[-1]
@@ -10749,6 +10749,8 @@ class PartSpace(Space):
             self.register_buffer('form_part_rows', torch.full((self.form_links.capacity,), -1, dtype=torch.long))
             self.register_buffer('form_word_rows', torch.full((self.form_links.capacity,), -1, dtype=torch.long))
             self.register_buffer('byte_store_rows', torch.full((256,), -1, dtype=torch.long))
+            # The delimiter units held in a row between two units.
+            self.delimiter_run = int(TheXMLConfig.get('architecture.delimiterRun'))
             # NUL's radix row pads the stem's part grid from the first sentence.
             self.percept_store.ensure_atomic_bytes([b'\x00'], owner_space=self)
             self.byte_store_rows[0] = self.percept_store.hash_map[b'\x00']
@@ -11169,6 +11171,26 @@ class PartSpace(Space):
             return self._embed_ladder_word_major(upstream_vspace)
         return self._embed_radix(upstream_vspace)
 
+    def _delimiter_runs(self, first, active, delimiters):
+        """The delimiter units read after each unit, by their percept rows
+        ``[B, W + 1, delimiter_run]`` (``-1`` past the last): slot ``u + 1``
+        holds those after unit ``u`` up to the next unit that is no delimiter,
+        slot 0 those before the first. With how many more were read in each
+        slot than are held ``[B, W + 1]``."""
+        B, W = delimiters.shape
+        R = self.delimiter_run
+        units = torch.arange(W, device=delimiters.device).expand(B, W)
+        # The unit each delimiter follows: the last before it that is none.
+        slot = torch.where(active & ~delimiters, units, -1).cummax(1).values + 1
+        rank = units - slot
+        kept = delimiters & (rank < R)
+        sink = (W + 1) * R
+        held = units.new_full((B, sink + 1), -1).scatter(
+            1, torch.where(kept, slot * R + rank, sink),
+            torch.where(kept, self.byte_store_rows[first], -1))[:, :sink].reshape(B, W + 1, R)
+        beyond = units.new_zeros(B, W + 1).scatter_add(1, slot, (delimiters & ~kept).long())
+        return held, beyond
+
     def _embed_ladder_word_major(self, upstream_vspace):
         """Read each staged unit by the table of forms, on the device, at fixed shape.
 
@@ -11212,6 +11234,13 @@ class PartSpace(Space):
             include_gaps=not self._serial_object_meta)
         slots = F.pad(layout[:, :W], (0, 0, 0, W - min(W, layout.shape[1])))
         word_active = slots[..., 1] > slots[..., 0]
+        # A unit is a delimiter when the cut turned its byte's column on: it
+        # stands alone, so its first byte is the whole of it.
+        values = getattr(self, '_staged_delimiter_values', None)
+        first = F.pad(compact, (0, 1)).gather(1, slots[..., 0].clamp(0, compact.shape[1]))
+        unit_delimiters = (word_active & values[first] if torch.is_tensor(values)
+                           else torch.zeros_like(word_active))
+        unit_runs, unit_runs_beyond = self._delimiter_runs(first, word_active, unit_delimiters)
         suffix = layout[:, W:]
         sentence_truncated = (suffix[..., 1] > suffix[..., 0]).any(1)
         # A longer form is read only once it has a store row.
@@ -11289,6 +11318,8 @@ class PartSpace(Space):
             "element_input": True,
             "sentence_bytes": surface,
             "unit_spans": slots,
+            "unit_delimiters": unit_delimiters,
+            "unit_runs": unit_runs, "unit_runs_beyond": unit_runs_beyond,
             "native_indices": torch.where(seen & (surface != 0), self.byte_store_rows[surface], -1),
             "native_part_spans": torch.where(seen[..., None], torch.stack((places, places + 1), -1), 0),
         }
@@ -13907,7 +13938,8 @@ class ConceptualSpace(Space):
                 percept_where=percept_where,
                 percept_when=percept_when,
                 tile_spans=ps_fwd.get('tile_spans'),
-                percept_store=ps_fwd.get('percept_store'))
+                percept_store=ps_fwd.get('percept_store'),
+                delimiters=ps_fwd.get('unit_delimiters'))
 
     def _agg_span_matches_ws_property(self, b, slots, tile_spans, ws,
                                       parts=None, percept_store=None):
@@ -13966,13 +13998,14 @@ class ConceptualSpace(Space):
     def _autobind_property_concepts(self, pid_2d, vec_tensor, word_groups,
                                     tokens, word_texts, percept_where,
                                     percept_when, tile_spans, percept_store,
-                                    ws):
+                                    ws, delimiters=None):
         """Form CS concepts from PS parts and fixed WS property references.
 
         This is the canonical replacement for the legacy WS
         ``insert_whole``/``insert_meta`` path.  Surface identity is a CS
         concept; WholeSpace contributes only one or more primitive property
         row ids.  No WS row is minted for a word, META, or class combination.
+        A delimiter (``delimiters`` ``[B, W]``, by word group) is no word.
         """
         from WordSurfaces import is_lexical_form
         if (pid_2d is None or vec_tensor is None
@@ -14002,6 +14035,7 @@ class ConceptualSpace(Space):
         # available; otherwise every overlapping analysis span is suppressed.
         rejected_spans = set()
         rejected_intervals = set()
+        stands = (delimiters.tolist() if grouped and torch.is_tensor(delimiters) else None)
         model = getattr(self, '_model', None)
         forced = (getattr(model, '_reading_word_percepts', None) is not None
                   and not (self._promotion_enabled and self._sparse_active()))
@@ -14037,6 +14071,8 @@ class ConceptualSpace(Space):
                     continue
                 groups.setdefault(g, []).append(n)
             for g, slots in groups.items():
+                if stands is not None and g < len(stands[b]) and stands[b][g]:
+                    continue
                 parts = [int(pid_host[b][n]) for n in slots]
                 key = _surface_key(b, g if grouped else None, parts)
                 if not is_lexical_form(key):
@@ -14118,14 +14154,15 @@ class ConceptualSpace(Space):
     def _maybe_autobind_words(self, pid_2d, vec_tensor, word_groups=None,
                              tokens=None, word_texts=None, percept_where=None,
                              percept_when=None, tile_spans=None,
-                             percept_store=None):
+                             percept_store=None, delimiters=None):
         """Admit native word concepts; WholeSpace supplies property references."""
         ws = getattr(self, 'wholeSpace_ref', None)
         if ws is None:
             return
         return self._autobind_property_concepts(
             pid_2d, vec_tensor, word_groups, tokens, word_texts,
-            percept_where, percept_when, tile_spans, percept_store, ws)
+            percept_where, percept_when, tile_spans, percept_store, ws,
+            delimiters=delimiters)
 
     def _populate_cs_symbols(self, pid_2d, percept_where, spans,
                              percept_when=None, word_texts=None,
@@ -14761,37 +14798,27 @@ class ConceptualSpace(Space):
         # With the unit delay each basic percept has a second input, its
         # activation one step back (:meth:`delayed_percepts`).
         rows *= 2 if self.percept_delay else 1
-        full = self.basic_full
-        if full and rows * concepts > self.FULL_SIGMA_LIMIT:
-            raise ValueError(f'basicFullMatrices: the order-zero Sigma of {concepts} concepts by {rows} '
-                             f'basic percepts holds {rows * concepts} entries, above {self.FULL_SIGMA_LIMIT}')
-        sigma = SparseSigmaLDU(rows, concepts, self.ORDER_ZERO_ENTRIES * (rows + concepts), full=full)
+        # Sparse with rewiring (``sigmaAdmissionPeriod``, ``sigmaDropShare``,
+        # ``sigmaConceptEntries``, ``sigmaDecay``): room for every concept's
+        # budget of entries besides the rows and links MTM writes.
+        held = int(TheXMLConfig.get('architecture.sigmaConceptEntries'))
+        sigma = SparseSigmaLDU(rows, concepts, max(self.ORDER_ZERO_ENTRIES * (rows + concepts), held * concepts),
+                               nonlinear=self.nonlinear,
+                               period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')),
+                               share=float(TheXMLConfig.get('architecture.sigmaDropShare')), held=held,
+                               decay=float(TheXMLConfig.get('architecture.sigmaDecay')))
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
         self.params.append(sigma.value)
         sigma.value.register_hook(self._zero_frozen_entries)
-        if full:
-            self.params.append(sigma.full)
-            sigma.full.register_hook(self._zero_frozen_full)
         return sigma
-
-    #: The most entries the full order-zero Sigma may hold.
-    FULL_SIGMA_LIMIT = 1 << 24
 
     @property
     def basic_full(self):
-        """Whether the first Pi and the order-zero Sigma hold every entry
+        """Whether the first Pi holds every entry
         (``architecture.basicFullMatrices``)."""
         return bool(self.basic_percepts.full)
-
-    def _zero_frozen_full(self, grad):
-        frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
-        if not frozen:
-            return grad
-        grad = grad.clone()
-        grad[torch.tensor(frozen, device=grad.device)] = 0
-        return grad
 
     @property
     def percept_delay(self):
@@ -15066,9 +15093,11 @@ class ConceptualSpace(Space):
 
     def _zero_frozen_entries(self, grad):
         frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
+        sigma = self.order_zero
+        # Nothing is admitted to a frozen concept either.
+        sigma.frozen_rows = frozenset(frozen)
         if not frozen:
             return grad
-        sigma = self.order_zero
         held = torch.isin(sigma.entry_row, torch.tensor(frozen, device=sigma.entry_row.device))
         return torch.where(held.to(grad.device), torch.zeros_like(grad), grad)
 
@@ -15122,25 +15151,19 @@ class ConceptualSpace(Space):
         to; a member declared to tell against the concept is an entry below
         zero. A concept has one entry on a row: where it already has a
         weighted entry on the row, a member of the other sign leaves it as
-        it is. With ``basicFullMatrices`` the entry is the full matrix's."""
+        it is. A candidate is admitted at nothing (``SparseSigmaLDU.admit``)."""
         sigma = self.install_order_zero()
         if row >= sigma.nOutput:
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         percept = int(percept)
-        if sigma.full is not None:
-            # The full matrix holds the entry once: no sparse entry beside it.
-            held = float(sigma.full[row, percept])
-            if sign > 0 and held >= 0:
-                sigma.full[row, percept] = held + 1.
-            elif sign < 0 and held == 0:
-                sigma.full[row, percept] = -1.
-            return
         entry = sigma.find(row, percept)
         if entry is None:
             if sign < 0:
                 sigma.add(row, percept, 1., negated=True)
+            elif sign > 0:
+                sigma.add(row, percept, 1.)
             else:
-                sigma.add(row, percept, abs(float(sign)))
+                sigma.admit(row, percept)
         elif sign > 0 and float(sigma.w()[entry]) >= 0:
             sigma.add(row, percept, 1.)
         elif sign < 0 and float(sigma.w()[entry]) == 0:
@@ -15169,11 +15192,10 @@ class ConceptualSpace(Space):
         one step back, at zero until it is learned (below zero it reads "now
         and not before")."""
         added = self.add_concept_feature(row, 'bp', percept, 1.)
-        # The full Sigma already holds the link to the row one step back.
-        if self.percept_delay and not self.basic_full:
+        if self.percept_delay:
             sigma = self.install_order_zero()
-            if int(row) < sigma.nOutput and sigma.find(int(row), self.delayed_input(percept)) is None:
-                sigma.add(int(row), self.delayed_input(percept), 0.)
+            if int(row) < sigma.nOutput:
+                sigma.admit(int(row), self.delayed_input(percept))
         return added
 
     @torch.no_grad()
@@ -15185,10 +15207,9 @@ class ConceptualSpace(Space):
         learned; where ``h`` is found, ``p`` is found too, so it is the entry
         by which finding the holder can come to tell against the held. Both
         ways from ``percept``: the rows it holds and the rows that hold it.
-        Returns the entries written; none where the full Sigma already
-        holds them (``basicFullMatrices``)."""
-        if self.basic_full:
-            return []
+        Each is admitted at nothing (``SparseSigmaLDU.admit``) and dropped
+        on the Sigma's schedule as any entry is. Returns the entries
+        written."""
         basic, sigma = self.basic_percepts, self.install_order_zero()
         brought = _concept_alloc_of(self).brought
         percept = int(percept)
@@ -15202,7 +15223,7 @@ class ConceptualSpace(Space):
                 continue
             if getattr(self, '_frozen_concepts', None) and concept in self._frozen_rows():
                 continue
-            written.append(sigma.add(concept, holder, 0.))
+            written.append(sigma.admit(concept, holder))
         return written
 
     def concept_fit(self, members, order):
@@ -15269,11 +15290,8 @@ class ConceptualSpace(Space):
 
     def _refresh_basic_selectors(self):
         """A literal over a boundary (``ps``, ``ws``) reaches each row found
-        later that carries it. With ``basicFullMatrices`` the full matrix
-        already holds those entries, and nothing is written by rule."""
+        later that carries it, its entry written at the declared weight."""
         basic = self.basic_percepts
-        if self.basic_full:
-            return
         for (row, tower, group, negated), weight in tuple(basic.selectors.items()):
             for percept in basic.carrying(tower, group):
                 self.add_concept_feature(row, 'bp', percept, weight, negated=negated)
@@ -15531,11 +15549,6 @@ class ConceptualSpace(Space):
         basic._refresh_pi()
         rows = sorted(basic.promoted_rows)
         model = self._model
-        # Synthetic or externally supplied banks own their own geometry.
-        if getattr(model, '_staged_concepts_in', None) is percepts[3]:
-            parts = getattr(getattr(model, 'wholeSpace', None), '_staged_part_extents', None)
-            if parts is not None:
-                percepts = (*percepts[:4], torch.cat((percepts[4], parts.to(percepts[4])), dim=1))
         from Occurrence import event_positions
         positions = event_positions(self, extents.shape[:2], device=extents.device)
         when = torch.stack((positions, positions + 1), -1)
@@ -15645,11 +15658,10 @@ class ConceptualSpace(Space):
             lanes = lanes[:, batch:batch + 1]
         rows = torch.as_tensor(rows, dtype=torch.long, device=lanes.device)
         sigma = getattr(self, 'order_zero', None)
-        if (sigma is None or not (sigma.nnz or getattr(sigma, 'full', None) is not None)
-                or not perception.keys):
+        if sigma is None or not sigma.nnz or not perception.keys:
             return lanes.new_zeros(rows.shape[0], *lanes.shape[1:3])
         inputs = rows.new_tensor([key[1] if key[0] == 'bp' else -1 for key in perception.keys])
-        # The entries the way up reads, the full ones among them where held.
+        # The entries the way up reads.
         entry_row, entry_input, weight = sigma.entries_read()
         return both_on_rows(lanes, inputs, entry_row.to(lanes.device), entry_input.to(lanes.device),
                             weight.detach().to(lanes), rows, n_inputs=sigma.nInput, n_rows=sigma.nOutput)
@@ -19494,41 +19506,12 @@ class ConceptualSpace(Space):
 
 
 
-# Host-eager analysis-cut character TYPE, as a 256-entry byte LUT so the span
-# staging is a vectorised gather instead of a per-element Python scan. A whole
-# is a maximal constant-TYPE run (doc/plans/2026-07-10-wholes-are-types-
-# segmentation.md): the four types mirror ``Layers._CHAR_CLASS_RANGES``
-# (LETTER / DIGIT / WHITESPACE / PUNCT) -- the four type-codebook rows of that
-# design doc. SPACE = the discarded whitespace boundaries (incl. the \0 pad
-# sentinel); DIGIT = 0-9; PUNCT = ASCII punctuation; LETTER = everything else
-# (A-Z, a-z, AND bytes >= 127 / DEL / non-ASCII and any other unassigned byte --
-# they keep their word-char behavior by mapping to the letter type). Byte codes
-# only reach 0..255; values >= 256 clamp to the LETTER slot.
-_TYPE_SPACE, _TYPE_LETTER, _TYPE_DIGIT, _TYPE_PUNCT = 0, 1, 2, 3
-_ANALYSIS_WS = (0, 9, 10, 11, 12, 13, 32)
-_ANALYSIS_PUNCT = tuple(sorted(
-    set(range(33, 48)) | set(range(58, 65))
-    | set(range(91, 97)) | set(range(123, 127))))
-# Host-island LUT: pin CPU (the global default device may be mps).
-_LUT_ANALYSIS_TYPE = torch.full((256,), _TYPE_LETTER, dtype=torch.long,
-                                device="cpu")
-_LUT_ANALYSIS_TYPE[list(_ANALYSIS_WS)] = _TYPE_SPACE
-_LUT_ANALYSIS_TYPE[list(range(48, 58))] = _TYPE_DIGIT
-_LUT_ANALYSIS_TYPE[list(_ANALYSIS_PUNCT)] = _TYPE_PUNCT
-
-# Layers char-CLASS id -> analysis TYPE id. A type-codebook row is tagged with a
-# char class (Layers LETTER/DIGIT/WHITESPACE/PUNCT via Codebook.set_property_kind);
-# the run cut needs the run TYPE (_type_run_spans' _TYPE_*). This is the bridge.
-_CLASS_TO_TYPE = {
-    _CLS_WHITESPACE: _TYPE_SPACE,
-    _CLS_LETTER: _TYPE_LETTER,
-    _CLS_DIGIT: _TYPE_DIGIT,
-    _CLS_PUNCT: _TYPE_PUNCT,
-}
+# A run label of zero is no run (the absence of input); every other label
+# is a run of its own value (``_type_run_spans``).
+_NO_RUN = 0
 
 
-# Canonical property-basis analysis.  Unlike the legacy four-way TYPE LUT
-# above, this is a membership SIGNATURE: bits name WholeSpace property rows,
+# Canonical property-basis analysis: a membership SIGNATURE: bits name WholeSpace property rows,
 # and several bits may be present at once (an ASCII capital is LETTER and
 # CAPITAL).  Signatures cut runs without inventing a prototype for each
 # combination; the combination remains an activation over primitive rows.
@@ -19557,7 +19540,6 @@ def _analysis_property_signature(space, device="cpu"):
     if primitives is None:
         raise RuntimeError('property analysis requires learned primitive definitions')
     names = getattr(space, 'well_known_atoms', {}) or {}
-    ws_row = int(names['whitespace']) if 'whitespace' in names else None
     pad_row = int(names['pad']) if 'pad' in names else None
     given_by = getattr(primitives, 'given_by', None)
     given_key = tuple(sorted(given_by.items())) if isinstance(given_by, dict) and given_by else ()
@@ -19573,7 +19555,7 @@ def _analysis_property_signature(space, device="cpu"):
     target_device = torch.device(device)
     dev_key = (target_device.type, 0 if target_device.type == 'mps' and target_device.index is None else target_device.index)
     if rev is not None:
-        source_key = (id(primitives), rev, given_key, ws_row, pad_row)
+        source_key = (id(primitives), rev, given_key, pad_row)
         cache = getattr(space, '_analysis_signature_cache', None)
         if cache is not None and cache[0] == source_key:
             by_dev = cache[1]
@@ -19588,8 +19570,7 @@ def _analysis_property_signature(space, device="cpu"):
     count = min(int(membership.shape[-1]), 63)
     bits = 1 << torch.arange(count, dtype=torch.long, device=membership.device)
     signature = ((membership[:, :count] > .5).long() * bits).sum(-1)
-    discard = sum(1 << row for row in (ws_row, pad_row)
-                  if row is not None and 0 <= row < count)
+    discard = (1 << pad_row) if pad_row is not None and 0 <= pad_row < count else 0
     if rev is not None:
         src_dev = signature.device
         src_key = (src_dev.type, 0 if src_dev.type == 'mps' and src_dev.index is None else src_dev.index)
@@ -19602,74 +19583,17 @@ def _analysis_property_signature(space, device="cpu"):
     return signature.to(device=target_device), discard
 
 
-def _derive_type_lut(property_kind):
-    """Build the 256-entry byte->TYPE LUT FROM the tagged type-codebook rows
-    (doc/plans/2026-07-10-wholes-are-types-segmentation.md, T2).
-
-    The four binary char-class propositions (isSpace / isLetter / isDigit /
-    isPunctuation) ARE codebook codes now: the analysis cut is a READ of their
-    :meth:`Codebook.set_property_kind` tags + ``Layers._CHAR_CLASS_RANGES``, not
-    a hard-coded module constant. ``property_kind`` is a ``{row: {class_id}}``
-    dict; each tagged row paints its class byte-ranges with the class's TYPE id.
-
-    BYTE-IDENTICAL to the frozen :data:`_LUT_ANALYSIS_TYPE` when all four classes
-    are tagged: the default is LETTER (bytes >= 127 / DEL / control chars keep
-    their word-char behaviour by mapping to the letter type), and byte 0 (the
-    ``\\0`` pad sentinel, which is NOT a member of the WHITESPACE class ranges)
-    is forced to SPACE so the pad is always a discarded boundary."""
-    # Host-island LUT: pin CPU (the global default device may be mps).
-    lut = torch.full((256,), _TYPE_LETTER, dtype=torch.long, device="cpu")
-    lut[0] = _TYPE_SPACE                    # \0 pad sentinel (not a ws-class byte)
-    for _row, classes in property_kind.items():
-        for cid in classes:
-            tid = _CLASS_TO_TYPE.get(int(cid))
-            if tid is None:
-                continue
-            for (lo, hi) in _CHAR_CLASS_RANGES[int(cid)]:
-                lut[lo:hi + 1] = tid
-    return lut
-
-
-def _digit_signature_bits(space):
-    """The named digit property's bit; its membership is learned separately."""
-    row = (getattr(space, 'well_known_atoms', {}) or {}).get('digit')
-    return 1 << int(row) if row is not None and 0 <= int(row) < 63 else 0
-
-
-def _analysis_type_lut(space, device="cpu"):
-    """Read class memberships from the learned type basis, in precedence order."""
-    membership = space.subspace.what.primitive_properties.coefficients().detach().to(device)
-    result = torch.full((256,), _TYPE_LETTER, dtype=torch.long, device=device)
-    for name, kind in (('digit', _TYPE_DIGIT), ('punctuation', _TYPE_PUNCT),
-                       ('whitespace', _TYPE_SPACE), ('pad', _TYPE_SPACE)):
-        row = space.well_known_atoms.get(name)
-        if row is not None and row < len(membership):
-            result = torch.where(membership[row] > .5, kind, result)
-    result[0] = _TYPE_SPACE
-    return result
-
-
-def _predicate_unit_spans(slab, begins_on, ends_on, atom_on, discard_on):
-    """The unit tiling from learned predicates over a bool signature slab
-    (fold-ladder plan, contracts 2-3).  ``slab`` ``[B, N, C]`` bool: which
-    columns (atomic wholes and property rows) hold at each position;
-    ``begins_on`` / ``ends_on`` / ``atom_on`` / ``discard_on`` ``[C]`` bool:
-    a column whose beginning bounds a whole (its left boundary), whose
-    ending bounds one (its right boundary), whose runs cohere at the atom
-    rung (every position its own whole), and whose positions are
-    discarded (the pad).  Boundaries are the typed symmetric difference
-    of adjacent positions; consecutive occurrences of a column produce
-    none."""
+def _predicate_unit_spans(slab, atom_on, discard_on):
+    """The unit tiling from the learned atom predicate over a bool signature
+    slab (fold-ladder plan, contracts 2-3).  ``slab`` ``[B, N, C]`` bool:
+    which columns (atomic wholes and property rows) hold at each position;
+    ``atom_on`` / ``discard_on`` ``[C]`` bool: a column whose positions are
+    each a whole of their own, and one whose positions are discarded (the
+    pad).  With no column on, each run between discarded positions is one
+    whole."""
     B, N, C = int(slab.shape[0]), int(slab.shape[1]), int(slab.shape[2])
     first = torch.zeros(B, 1, dtype=torch.bool, device="cpu")
     is_run = ~((slab & discard_on.view(1, 1, C)).any(dim=-1))
-    edge = torch.zeros(B, 1, C, dtype=torch.bool, device=slab.device)
-    prev = torch.cat([edge, slab[:, :-1]], 1)
-    nxt = torch.cat([slab[:, 1:], edge], 1)
-    begins_here = (slab & ~prev & begins_on.view(1, 1, C)).any(dim=-1)   # left boundary at i
-    ends_next = (slab & ~nxt & ends_on.view(1, 1, C)).any(dim=-1)        # right boundary after i
-    begins_next = torch.cat([begins_here[:, 1:], first], 1)
-    ends_prev = torch.cat([first, ends_next[:, :-1]], 1)
     # A position at the atom level is a whole by itself: it starts and ends
     # a run, and bounds its neighbours' runs on either side.
     atom_here = (slab & atom_on.view(1, 1, C)).any(dim=-1)
@@ -19677,51 +19601,34 @@ def _predicate_unit_spans(slab, begins_on, ends_on, atom_on, discard_on):
     atom_next = torch.cat([atom_here[:, 1:], first], 1)
     prev_run = torch.cat([first, is_run[:, :-1]], 1)
     next_run = torch.cat([is_run[:, 1:], first], 1)
-    run_start = is_run & (~prev_run | begins_here | ends_prev | atom_here | atom_prev)
-    run_end = is_run & (~next_run | ends_next | begins_next | atom_here | atom_next)
+    run_start = is_run & (~prev_run | atom_here | atom_prev)
+    run_end = is_run & (~next_run | atom_here | atom_next)
     from Meronomy import span_table
     return span_table(run_start & is_run, run_end & is_run)
 
 
-def _type_run_spans(type_ids, discard_mask=None, singleton=None, *, padded=False):
-    """Vectorised token spans from per-position TYPE ids (``[B, N]`` long, on
-    CPU). A whole is a MAXIMAL CONSTANT-TYPE RUN; runs of the SPACE type
-    (``_TYPE_SPACE``, incl. the ``\\0`` pad sentinel) are discarded.
-    ``singleton`` (``[B, N]`` bool, optional) marks positions that are
-    wholes BY THEMSELVES: a singleton position starts and ends its own
-    span, and it bounds the runs on either side (the digit whole,
-    ``<digitWholes>``: ``12`` -> ``1``, ``2``).
+def _type_run_spans(type_ids, absent=None, *, padded=False):
+    """Vectorised spans of the maximal constant-label runs of ``type_ids``
+    (``[B, N]`` long). ``absent`` (``[B, N]`` bool) marks positions that
+    belong to no run; by default the label zero.
 
     Returns ``LongTensor [B, K, 2]`` of ``(start, end)`` exclusive spans in
-    left-to-right order, zero-padded ``(0, 0)`` for rows with fewer tokens
-    (``K >= 1``). A run STARTS where the type differs from the previous
-    position (or at position 0), restricted to non-space positions, and ENDS
-    where the type differs from the next position (or at ``N-1``). Reuses the
-    anchor / rank / scatter pattern of :func:`_word_punct_spans`.
+    left-to-right order, zero-padded ``(0, 0)`` for rows with fewer runs
+    (``K >= 1``).
     """
     B, N = int(type_ids.shape[0]), int(type_ids.shape[1])
-    if discard_mask is None:
-        is_run = type_ids != _TYPE_SPACE             # legacy exclusive TYPE
-    else:
-        # Property signatures may carry several predicates at once.  A run is
-        # absent when it has any boundary-only predicate (whitespace or pad),
-        # not when it equals one distinguished class id.
-        is_run = (type_ids & int(discard_mask)) == 0
+    is_run = ~absent if absent is not None else type_ids != _NO_RUN
     if N == 0:
         return torch.zeros(B, 1, 2, dtype=torch.long, device=type_ids.device)
     first = torch.zeros(B, 1, dtype=torch.bool, device=type_ids.device)
     prev_same = torch.cat(
-        [first, type_ids[:, 1:] == type_ids[:, :-1]], 1)   # same type as prev
+        [first, type_ids[:, 1:] == type_ids[:, :-1]], 1)   # same label as prev
     nxt_same = torch.cat(
-        [type_ids[:, :-1] == type_ids[:, 1:], first], 1)    # same type as next
-    run_start = is_run & ~prev_same                  # first char of a run
-    run_end = is_run & ~nxt_same                     # last char of a run (incl)
-    if singleton is not None:
-        single = singleton.to(torch.bool) & is_run
-        after_single = torch.cat([first, single[:, :-1]], 1)   # prev is single
-        before_single = torch.cat([single[:, 1:], first], 1)   # next is single
-        run_start = run_start | (is_run & (single | after_single))
-        run_end = run_end | (is_run & (single | before_single))
+        [type_ids[:, :-1] == type_ids[:, 1:], first], 1)    # same label as next
+    prev_run = torch.cat([first, is_run[:, :-1]], 1)
+    next_run = torch.cat([is_run[:, 1:], first], 1)
+    run_start = is_run & ~(prev_same & prev_run)
+    run_end = is_run & ~(nxt_same & next_run)
     from Meronomy import span_table
     return span_table(run_start, run_end, padded=padded)
 
@@ -19836,24 +19743,15 @@ class WholeSpace(Space):
         else:
             self.divide_within_whole = (
                 str(_dww).strip().lower() not in ("false", "0", "no", "off"))
-        _dw = TheXMLConfig.space(section, "digitWholes")
-        if isinstance(_dw, bool):
-            self.digit_wholes = _dw
-        else:
-            self.digit_wholes = (
-                str(_dw).strip().lower() in ("true", "1", "yes", "on"))
         _bt = TheXMLConfig.space(section, "boundaryTypes")
         self.boundary_types = str(_bt).strip().lower()
-        _wu = TheXMLConfig.space(section, "whitespaceUnits")
-        self.whitespace_units = (bool(_wu) if isinstance(_wu, bool)
-                                 else str(_wu).strip().lower() in ("true", "1", "yes", "on"))
         self.boundary_learning_rate = float(TheXMLConfig.space(section, "boundaryLearningRate"))
-        self.boundary_density_weight = float(TheXMLConfig.space(section, "boundaryDensityWeight"))
         self.boundary_update_every = int(TheXMLConfig.space(section, "boundaryUpdateEvery"))
-        self.boundary_type_weight = float(TheXMLConfig.space(section, "boundaryTypeWeight"))
-        if self.boundary_types not in ("canonical", "none"):
+        # A whole recurs once its surface is read as often as a chunk is promoted.
+        self.boundary_recurrence = int(TheXMLConfig.space("PartSpace", "chunkPromotionThreshold"))
+        if self.boundary_types != "none":
             raise ValueError(
-                f"WholeSpace.boundaryTypes must be canonical|none; got {_bt!r}")
+                f"WholeSpace.boundaryTypes must be none; got {_bt!r}")
         self._staged_analysis_spans = None
         self._staged_word_primitive_counts = None
         self._staged_word_property_spans = None
@@ -19888,14 +19786,6 @@ class WholeSpace(Space):
         if primitives is not None:
             parameters.extend(primitives.parameters())
         return parameters
-
-
-    _TYPE_ROW_ATOMS = (
-        ("type_whitespace", _CLS_WHITESPACE),
-        ("type_letter", _CLS_LETTER),
-        ("type_digit", _CLS_DIGIT),
-        ("type_punct", _CLS_PUNCT),
-    )
 
 
     _ATOMIC_COLUMNS = 256
@@ -19943,23 +19833,12 @@ class WholeSpace(Space):
         return membership
 
     def _predicate_masks(self):
-        C = self._predicate_column_count()
-        bw = getattr(self, "begins_weight", None)
-        zeros = lambda: torch.zeros(C, dtype=torch.bool, device="cpu")
+        """``(atom_on, discard_on)`` over the columns, on the host."""
         with torch.no_grad():
-            begins_on = (torch.sigmoid(bw) > 0.5).to("cpu") if torch.is_tensor(bw) else zeros()
-            ends_on = ((torch.sigmoid(self.ends_weight) > 0.5).to("cpu")
-                       if torch.is_tensor(getattr(self, "ends_weight", None)) else zeros())
-            atom_on = ((torch.sigmoid(self.atom_level) > 0.5).to("cpu")
-                       if torch.is_tensor(getattr(self, "atom_level", None)) else zeros())
-        if int(begins_on.shape[0]) != C:
-            begins_on = zeros(); ends_on = zeros(); atom_on = zeros()
-        discard_on = zeros()
-        discard_on[0] = True                                # the pad byte
-        if not getattr(self, "whitespace_units", False):
-            for lo, hi in _CHAR_CLASS_RANGES.get(int(_CLS_WHITESPACE), ()):
-                discard_on[int(lo):int(hi) + 1] = True
-        masks = (begins_on, ends_on, atom_on, discard_on)
+            atom_on = (torch.sigmoid(self.atom_level) > 0.5).to("cpu")
+        discard_on = torch.zeros_like(atom_on)
+        discard_on[0] = True                                # the absence of input
+        masks = (atom_on, discard_on)
         self.__dict__["_predicate_masks_host"] = masks
         return masks
 
@@ -19990,98 +19869,75 @@ class WholeSpace(Space):
         if not raw:
             return []
         idx = torch.tensor([list(raw)], dtype=torch.long, device="cpu").clamp(0, 255)
-        bw = getattr(self, "begins_weight", None)
-        if torch.is_tensor(bw):
-            slab, columns = self._predicate_slab(idx)
-            begins_on, ends_on, atom_on, discard_on = (
-                self._predicate_masks_host_cached())
-            if not bool(begins_on.any() or ends_on.any() or atom_on.any()):
-                atom_on = torch.ones_like(atom_on)
-            fine = _predicate_unit_spans(slab, *(mask[columns] for mask in
-                (begins_on, ends_on, atom_on, discard_on)))
-        else:
-            type_ids = _analysis_type_lut(self)[idx]
-            single = ((type_ids == _TYPE_DIGIT)
-                      if getattr(self, "digit_wholes", False) else None)
-            unit_types = torch.where(type_ids == _TYPE_DIGIT,
-                                     torch.full_like(type_ids, _TYPE_LETTER), type_ids)
-            fine = _type_run_spans(unit_types, singleton=single)
-        from Meronomy import pin_word_spans
-        return pin_word_spans(byte_values, fine[0].tolist())
+        slab, columns = self._predicate_slab(idx)
+        atom_on, discard_on = self._predicate_masks_host_cached()
+        fine = _predicate_unit_spans(slab, atom_on[columns], discard_on[columns])
+        return [(int(a), int(z)) for a, z in fine[0].tolist() if z > a]
 
-    def _device_unit_tiling(self, idx, *, padded, pin=True):
-        """Apply the learned begins, ends and atom predicates at every byte."""
-        from Meronomy import pin_word_table, span_table
-        # The properties each byte value holds, ``[values, properties]``; the
-        # padding byte holds none. Read by byte value and by pair of byte
-        # values, never gathered over the bytes of the input: with many
-        # properties a table over every byte, ``[B, bytes, properties]``, is
-        # gigabytes (a 20M model's 65,536 properties over 4,096 bytes).
+    def delimiter_values(self, device=None):
+        """``[256]`` bool on the device: the byte values the cut turned on,
+        each standing as a unit of its own because its own column or a
+        property column it holds is at the atom level. With nothing learned
+        none is; byte 0 never is."""
+        # Read by byte value, never gathered over the bytes of the input:
+        # with many properties a table over every byte is gigabytes.
         table = self.subspace.what.primitive_properties.coefficients().detach().t() > .5
-        table = table & (torch.arange(table.shape[0], device=table.device) != 0)[:, None]
-        begins, ends, atoms = (w.detach().sigmoid() > .5 for w in
-                               (self.begins_weight, self.ends_weight, self.atom_level))
-        cold = ~torch.cat((begins, ends, atoms)).any()
-        atomic = torch.where(cold, True, atoms[idx].logical_or((table & atoms[256:]).any(-1)[idx]))
+        atoms = self.atom_level.detach().sigmoid() > .5
+        values = atoms[:256].logical_or((table & atoms[256:]).any(-1))
+        values = values & (torch.arange(256, device=values.device) != 0)
+        return values if device is None else values.to(device)
+
+    def _device_unit_tiling(self, idx, *, padded):
+        """Apply the learned atom predicate at every byte."""
+        from Meronomy import span_table
+        atomic = self.delimiter_values(idx.device)[idx]
         live = idx != 0
-        if not self.whitespace_units:
-            for lo, hi in _CHAR_CLASS_RANGES[int(_CLS_WHITESPACE)]:
-                live = live & ((idx < lo) | (idx > hi))
         if not idx.shape[1]:
             return span_table(live, live, padded=padded)
-        # A cut between two bytes belongs to the run on both sides.
-        changed = idx[:, :-1] != idx[:, 1:]
-        cut = changed.logical_and(begins[idx[:, 1:]].logical_or(ends[idx[:, :-1]]))
-        # A property that begins units starts one where the right byte holds
-        # it and the left does not; one that ends units ends one where the
-        # left holds it and the right does not. Each is a table over pairs
-        # of byte values, ``[left value, right value]``.
-        held, lacked = table.to(self.begins_weight.dtype), (~table).to(self.begins_weight.dtype)
-        started = ((lacked * begins[256:].to(held)) @ held.t()) > 0
-        ended = ((held * ends[256:].to(held)) @ lacked.t()) > 0
-        cut = cut.logical_or(started.logical_or(ended)[idx[:, :-1], idx[:, 1:]])
-        cut = cut.logical_or(atomic[:, 1:]).logical_or(atomic[:, :-1]).logical_or(live[:, 1:] != live[:, :-1])
+        # A byte at the atom level cuts on both its sides.
+        cut = atomic[:, 1:].logical_or(atomic[:, :-1]).logical_or(live[:, 1:] != live[:, :-1])
         edge = torch.ones_like(live[:, :1])
-        spans = span_table(live & torch.cat((edge, cut), 1), live & torch.cat((cut, edge), 1), padded=True)
-        return pin_word_table(idx, spans, padded=padded) if pin else spans
+        return span_table(live & torch.cat((edge, cut), 1), live & torch.cat((cut, edge), 1), padded=padded)
 
-    def _unit_tiling_from_predicates(self, idx, *, pin=True):
-        """The unit tiling and the slab; the cold start (no column on) is
-        the atomic tiling, every byte a whole."""
+    def _unit_tiling_from_predicates(self, idx):
+        """The unit tiling and the slab; with no column on, each run of
+        input between absences is one whole."""
         idx_host = idx.detach().to("cpu")
         slab, columns = self._predicate_slab(idx_host)
-        begins_on, ends_on, atom_on, discard_on = (
-            m.to("cpu") for m in self._predicate_masks())
-        if not bool(begins_on.any() or ends_on.any() or atom_on.any()):
-            atom_on = torch.ones_like(atom_on)
-        spans = _predicate_unit_spans(slab, *(mask[columns] for mask in
-            (begins_on, ends_on, atom_on, discard_on)))
-        from Meronomy import pin_word_table
-        fine = pin_word_table(idx_host, spans) if pin else spans
-        return fine.to(idx.device), (slab, columns)
+        atom_on, discard_on = self._predicate_masks()
+        spans = _predicate_unit_spans(slab, atom_on[columns], discard_on[columns])
+        return spans.to(idx.device), (slab, columns)
+
+    def observe_boundaries(self, IS_concepts):
+        """The boundary learner's evidence for one staged input (host, at
+        the eager stem): the current tiling and each candidate move's."""
+        if (IS_concepts is None or getattr(self, "_online_learning_frozen", False)
+                or not float(getattr(self, "boundary_learning_rate", 0.) or 0.) > 0.):
+            return
+        u = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
+        idx = u.detach().long().clamp(0, 255).cpu()
+        current, slab = self._unit_tiling_from_predicates(idx)
+        self._observe_candidate_tilings(idx, slab, current)
 
     def _observe_candidate_tilings(self, byte_idx, slab, current):
-        """Accrue, per candidate boundary type present in the batch, the
-        surfaces of the wholes its tiling yields (host-side counters).  A
-        candidate is a column c with one of three moves: ``begins``,
-        ``ends`` or ``atom`` turned on beside the current masks; the current
-        tiling is the baseline (key ``("current",)``)."""
+        """Accrue, per candidate column present in the batch, the surfaces
+        of the wholes its tiling yields (host-side counters).  A candidate
+        is a column whose bytes stand as wholes of their own beside the
+        current mask (key ``("atom", c)``); the current tiling is the
+        baseline (key ``("current",)``)."""
         if getattr(self, "_online_learning_frozen", False):
             return
         tab = self.__dict__.setdefault("_boundary_evidence", {})
         vals = byte_idx.tolist()
         slab, columns = slab
-        begins_on, ends_on, atom_on, discard_on = (
-            mask[columns] for mask in self._predicate_masks())
+        atom_on, discard_on = (mask[columns] for mask in self._predicate_masks())
         candidates = [(("current",), current)]
         for local, column in enumerate(columns.tolist()):
-            if bool(discard_on[local]):
+            if bool(discard_on[local]) or bool(atom_on[local]):
                 continue
-            for move in ("begins", "ends", "atom"):
-                b_, e_, a_ = begins_on.clone(), ends_on.clone(), atom_on.clone()
-                {"begins": b_, "ends": e_, "atom": a_}[move][local] = True
-                from Meronomy import pin_word_table
-                candidates.append(((move, column), pin_word_table(byte_idx, _predicate_unit_spans(slab, b_, e_, a_, discard_on))))
+            a_ = atom_on.clone()
+            a_[local] = True
+            candidates.append((("atom", column), _predicate_unit_spans(slab, a_, discard_on)))
         for key, spans in candidates:
             rec = tab.setdefault(key, {"surfaces": {}, "units": 0, "presentations": 0})
             for b in range(int(spans.shape[0])):
@@ -20093,15 +19949,15 @@ class WholeSpace(Space):
                         rec["units"] += 1
 
     def _update_boundary_predicates(self):
-        """Score update of the boundary weights (contract 3): a candidate
-        move's tiling is credited by the recurrence of its wholes and
-        debited by its density (wholes per presentation, the
-        working-memory pressure); the weight moves toward on when its
-        score beats the current tiling's, clipped.  A move that changes
+        """Score update of the boundary weights (contract 3): a tiling's
+        score is the share of the bytes read that lie in wholes of two
+        bytes or more whose surface was read at least ``boundary_recurrence``
+        times in the window; a candidate move's weight moves toward on when
+        its score beats the current tiling's, clipped.  A move that changes
         nothing (its tiling equals the current one) earns nothing.  Runs at
         the boundary, outside autograd."""
         tab = self.__dict__.get("_boundary_evidence")
-        if not tab or not torch.is_tensor(getattr(self, "begins_weight", None)):
+        if not tab:
             return
         rate = float(getattr(self, "boundary_learning_rate", 0.0) or 0.0)
         if rate <= 0.0:
@@ -20111,22 +19967,18 @@ class WholeSpace(Space):
         if base_rec is None or base_rec["presentations"] < every:
             return
         self.__dict__.pop("_boundary_evidence", None)
-        dens_w = float(getattr(self, "boundary_density_weight", 0.05))
-        type_w = float(getattr(self, "boundary_type_weight", 0.25))
+        least = int(self.boundary_recurrence)
         def score(rec):
-            occ = sum(rec["surfaces"].values())
-            if occ <= 0 or rec["presentations"] <= 0:
+            read = sum(len(sk) * c for sk, c in rec["surfaces"].items())
+            if read <= 0:
                 return None
-            recurring = sum(c for c in rec["surfaces"].values() if c >= 2)
-            distinct = len(rec["surfaces"])
-            return (recurring / float(occ)
-                    - dens_w * rec["units"] / float(rec["presentations"])
-                    - type_w * distinct / float(occ))
+            return sum(len(sk) * c for sk, c in rec["surfaces"].items()
+                       if len(sk) >= 2 and c >= least) / float(read)
         base = tab.get(("current",))
         baseline = score(base) if base else None
         if baseline is None:
             return
-        weights = {"begins": self.begins_weight, "ends": self.ends_weight, "atom": self.atom_level}
+        w = self.atom_level
         scored = []
         for key, rec in tab.items():
             if key == ("current",):
@@ -20138,21 +19990,13 @@ class WholeSpace(Space):
                 scored.append((sc, key))
         if not scored:
             return
+        # Every candidate at the best score moves toward on; a tie is not broken.
         best = max(sc for sc, _ in scored)
-        tied = [key for sc, key in scored if sc >= best - 1e-9]
-        if any(int(c) >= self._ATOMIC_COLUMNS for _mv, c in tied):
-            tied = [key for key in tied if int(key[1]) >= self._ATOMIC_COLUMNS]
         with torch.no_grad():
-            for sc, (move, c) in scored:
-                w = weights[move]
-                if not (0 <= int(c) < int(w.shape[0])):
-                    continue
-                if (move, c) in tied and sc > baseline:
+            for sc, (_move, c) in scored:
+                if (sc == best and sc > baseline) or sc < baseline:
                     w[int(c)] += rate * (sc - baseline)
-                elif sc < baseline:
-                    w[int(c)] += rate * (sc - baseline)
-            for w in weights.values():
-                w.clamp_(-8.0, 8.0)
+            w.clamp_(-8.0, 8.0)
 
 
     def _prepare_property_pulls(self, weights):
@@ -20248,28 +20092,13 @@ class WholeSpace(Space):
         target = pulls.split_bytes(row, n, direction).to(device=W.device, dtype=torch.float32)
         cb.primitive_properties.teach(new_row, ids, target)
         self.__dict__["_predicate_byte_lut"] = None
-        self._grow_boundary_weights()
         self._prime_predicate_masks()
         pulls.reset_row(row)
         return new_row
 
     def _prime_predicate_masks(self):
         """Refresh the host masks after the predicate weights changed."""
-        if torch.is_tensor(getattr(self, "begins_weight", None)):
-            self._predicate_masks()
-
-    def _grow_boundary_weights(self):
-        """Keep the three weight vectors sized to the column count (rows may
-        be admitted by a split); new columns start off."""
-        C = self._predicate_column_count()
-        for name in ("begins_weight", "ends_weight", "atom_level"):
-            w = getattr(self, name, None)
-            if torch.is_tensor(w) and int(w.shape[0]) < C:
-                grown = torch.full((C,), -4.0, device=w.device, dtype=w.dtype)
-                grown[: int(w.shape[0])] = w.detach()
-                new_p = nn.Parameter(grown)
-                setattr(self, name, new_p)
-                self.params = [q for q in self.params if q is not w] + [new_p]
+        self._predicate_masks()
 
     def Reset(self, batch=None, hard=True):
         """Sentence / document boundary: commit the boundary learner's score
@@ -20289,33 +20118,17 @@ class WholeSpace(Space):
         super().Reset(batch=batch, hard=hard)
 
     def _build_boundary_predicates(self):
-        """The learned boundary weights over the atomic wholes and the
-        property rows (contract 3): ``begins_weight``, ``ends_weight`` and
-        ``atom_level``, logits thresholded at 0.5 in the cut.  Under
-        ``<boundaryTypes>canonical</boundaryTypes>`` the class prior turns
-        on the whitespace / punctuation / pad rows' begins and ends and, with
-        ``<digitWholes>``, the digit row's atom level; under ``none`` every
-        weight starts off (the cold start: the atomic tiling)."""
-        self.begins_weight = None; self.ends_weight = None; self.atom_level = None
-        self._predicate_rows = {}
+        """The learned boundary weight over the atomic wholes and every
+        property row the inventory can hold (contract 3): ``atom_level``,
+        logits thresholded at 0.5 in the cut, sized once for the inventory's
+        capacity. Every weight starts off, so at first a row of input is one
+        unit; the recurrence score of ``_update_boundary_predicates`` turns
+        them on."""
         self._predicate_rows = {
             row: {kind} for row, (_name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS)
             if row < int(self.nVectors)}
-        C = self._predicate_column_count()
-        begins = torch.full((C,), -4.0); ends = torch.full((C,), -4.0); atom = torch.full((C,), -4.0)
-        if getattr(self, "boundary_types", "canonical") != "none":
-            for r, cls in self._predicate_rows.items():
-                col = self._ATOMIC_COLUMNS + int(r)
-                if col >= C:
-                    continue
-                if cls & {_CLS_WHITESPACE, _CLS_PUNCT, _CLS_PAD}:
-                    begins[col] = 4.0; ends[col] = 4.0
-                if _CLS_DIGIT in cls and getattr(self, "digit_wholes", False):
-                    atom[col] = 4.0
-        self.begins_weight = nn.Parameter(begins)
-        self.ends_weight = nn.Parameter(ends)
-        self.atom_level = nn.Parameter(atom)
-        self.params += [self.begins_weight, self.ends_weight, self.atom_level]
+        self.atom_level = nn.Parameter(torch.full((self._predicate_column_count(),), -4.0))
+        self.params += [self.atom_level]
         self._prime_predicate_masks()
         self.__dict__["_predicate_byte_lut"] = None
 
@@ -20411,10 +20224,9 @@ class WholeSpace(Space):
         if surface is not None and unit_spans is not None:
             from Meronomy import word_property_runs
             lut, discard = _analysis_property_signature(self, device=surface.device)
-            digit = _digit_signature_bits(self) if getattr(self, 'digit_wholes', False) else 0
             offsets = word_offsets if word_offsets is not None else torch.zeros_like(unit_spans[..., 0])
             counts, spans = word_property_runs(surface, unit_spans, active_b_w, offsets, lut,
-                discard, digit, N, dtype=rows.dtype)
+                discard, N, dtype=rows.dtype)
             self._staged_word_primitive_counts = counts
             self._staged_word_property_spans = spans
             return counts
@@ -20431,8 +20243,6 @@ class WholeSpace(Space):
             B, width, N, 2, dtype=torch.long, device="cpu")
         lut, discard = _analysis_property_signature(self)
         lut_values = lut.tolist()
-        digit_bits = (_digit_signature_bits(self)
-                      if getattr(self, "digit_wholes", False) else 0)
 
         for b in range(B):
             row_texts = (
@@ -20467,8 +20277,7 @@ class WholeSpace(Space):
                     signature = signatures[start]
                     end = start + 1
                     while (end < len(signatures)
-                           and signatures[end] == signature
-                           and not (signature & digit_bits)):
+                           and signatures[end] == signature):
                         end += 1
                     if signature and not (signature & int(discard)):
                         atoms = torch.tensor(values[start:end], device='cpu', dtype=torch.long)
@@ -20594,8 +20403,6 @@ class WholeSpace(Space):
         for row, (_name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS):
             if row < int(self.nVectors):
                 basis.set_property_kind(row, kind)
-                if _name == "word":
-                    basis.primitive_properties.define_word(row)
         if derived:
             basis.enable_property_codes(identity_width=identity_width, property_width=property_width)
         basis.freeze_capacity('WholeSpace property basis')
@@ -20606,32 +20413,15 @@ class WholeSpace(Space):
         """Host-eager division of the unity into PARTS (Phase 4b).
 
         Runs in the eager stem (``Models._lex_embed_stem``) so the
-        host-side cutting never enters the compiled graph; the result is
-        parked on ``_staged_analysis_spans`` and consumed as a pure
-        tensor by ``_stage0_unity_forward``. Non-altering: reads a CPU
-        copy of the unity, writes nothing through it.
+        host-side cutting never enters the compiled graph. Non-altering:
+        reads a copy of the unity, writes nothing through it.
 
-        Returns ``LongTensor [B, K, 2]`` of (start, end) atom spans --
-        one row per part, zero-padded ``(0, 0)`` spans for rows with
-        fewer parts -- or None for the ``byte`` mode (uniform regions:
-        the pooling default needs no spans).
-
-        ``word``: type-run-cut parts -- a whole is a maximal
-        constant-TYPE run over the four character types (LETTER / DIGIT /
-        WHITESPACE / PUNCT), and SPACE-type runs (space/tab/newline/CR
-        and the ``\\0`` pad sentinel) are discarded. ``analyse``: the
-        meronymic analyzer's front cut -- its default available op IS the
-        type-run cut, so today this shares the word cut; the learned
-        bottom-up merge integration follows with the deeper WS analyzer
-        work (Phases 5-6).
-
-        Cut policy: maximal constant-type runs
-        (doc/plans/2026-07-10-wholes-are-types-segmentation.md, T2).
-        Deltas vs. the old whitespace/punct cut: (1) mixed alphanumerics
-        split into a letter-run + a digit-run (``abc123`` -> two spans);
-        (2) a multi-char punctuation run is ONE span, no longer one span
-        per punct char (``...`` -> one span)."""
-        object.__setattr__(self, '_staged_part_extents', None)
+        Returns ``LongTensor [B, K, 2]`` of (start, end) spans of the
+        maximal constant property-signature runs (the stage-0 evidence),
+        zero-padded ``(0, 0)`` for rows with fewer runs. Stages the unit
+        tiling of the learned boundary predicates (``_staged_unit_spans``)
+        and its coarser rungs. Only byte 0, the absence of input, is in no
+        span."""
         if IS_concepts is None:
             object.__setattr__(self, "_staged_property_signatures", None)
             object.__setattr__(self, "_staged_unit_spans", None)
@@ -20642,28 +20432,14 @@ class WholeSpace(Space):
         spans = WholeSpace._stage_type_run_spans(self, IS_concepts, padded=padded)
         u = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
         idx = u.detach().long().clamp(0, 255)
-        type_ids = _analysis_type_lut(self, idx.device)[idx]
-        single = ((type_ids == _TYPE_DIGIT)
-                  if getattr(self, "digit_wholes", False) else None)
-        from Meronomy import pin_word_table
-        if torch.is_tensor(getattr(self, "begins_weight", None)):
-            if float(getattr(self, "boundary_learning_rate", 0.) or 0.) > 0.:
-                parts, slab = self._unit_tiling_from_predicates(idx, pin=False)
-                fine = pin_word_table(idx, parts)
-                self._observe_candidate_tilings(idx.cpu(), slab, fine.cpu())
-            else:
-                parts = self._device_unit_tiling(idx, padded=padded, pin=False)
-                fine = pin_word_table(idx, parts, padded=padded)
-            # The reading has a single tiling. Its perceptual field can also
-            # see a learned part whose extent lies inside a pinned word.
-            object.__setattr__(self, '_staged_part_extents', parts)
-        else:
-            fine = pin_word_table(idx, _type_run_spans(type_ids, singleton=single, padded=True), padded=padded)
+        fine = self._device_unit_tiling(idx, padded=padded)
         object.__setattr__(self, "_staged_unit_spans", fine)
-        space_only = torch.where(type_ids == _TYPE_SPACE, _TYPE_SPACE, torch.full_like(type_ids, _TYPE_LETTER))
-        coarse = _type_run_spans(space_only, padded=padded)
-        clause_types = torch.where((type_ids == _TYPE_PUNCT) | (idx == 0), _TYPE_SPACE, torch.full_like(type_ids, _TYPE_LETTER))
-        clause = _type_run_spans(clause_types, padded=padded)
+        # The coarser rungs of the ladder: the runs between the delimiters
+        # the cut learned, and the row between absences.
+        absent = idx == 0
+        coarse = _type_run_spans(torch.ones_like(idx), self.delimiter_values(idx.device)[idx] | absent,
+                                 padded=padded)
+        clause = _type_run_spans(torch.ones_like(idx), absent, padded=padded)
         def containing(spans):
             # Spans are ordered, disjoint, and padded on the right. Only
             # the last span starting before this unit can contain it.
@@ -20683,15 +20459,14 @@ class WholeSpace(Space):
 
     def _stage_type_run_spans(self, IS_concepts, *, padded=False):
         """Cut the live property signatures, then greedily tile each attested whole."""
-        from Meronomy import attested_divisions, pin_word_table
+        from Meronomy import attested_divisions
         u = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
         idx = u.detach().long().clamp(0, 255)
         lut, discard = _analysis_property_signature(self, idx.device)
         type_ids = lut[idx]
         object.__setattr__(self, '_staged_property_signatures', type_ids)
-        single = ((type_ids & _digit_signature_bits(self)) != 0
-                  if getattr(self, 'digit_wholes', False) else None)
-        spans = _type_run_spans(type_ids, discard_mask=discard, singleton=single, padded=True)
+        absent = (idx == 0) | ((type_ids & int(discard)) != 0)
+        spans = _type_run_spans(type_ids, absent, padded=padded)
         if getattr(self, 'divide_within_whole', False) and idx.shape[1]:
             starts, ends = spans.unbind(-1)
             observed = idx.gather(1, starts)
@@ -20707,8 +20482,8 @@ class WholeSpace(Space):
                 decoder.sync(store.inverse_table)
                 occupied = len(store.inverse_table)
                 spans = attested_divisions(idx, spans, self._standalone_bytes_seen,
-                                           decoder.spellings[:occupied], decoder.lengths[:occupied], padded=True)
-        return pin_word_table(idx, spans, padded=padded)
+                                           decoder.spellings[:occupied], decoder.lengths[:occupied], padded=padded)
+        return spans
 
     def property_spans(self, IS_concepts, class_ids):
         """Host-eager CHAR-CLASS property tiling → ``[B, K, 2]`` spans of the

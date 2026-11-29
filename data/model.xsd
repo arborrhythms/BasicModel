@@ -52,7 +52,6 @@
       <xs:element name="operatorCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="reductionCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="interpretBias" type="unitInterval" minOccurs="0"/>
-      <xs:element name="fragmentBias" type="unitInterval" minOccurs="0"/>
       <xs:element name="wordTieCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="candidateCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="candidatePenalty" type="nonNegativeFloat" minOccurs="0"/>
@@ -66,6 +65,7 @@
       <xs:element name="omissionHorizon" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="generateBudget" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="wordSurfaceCapacity" type="xs:positiveInteger" minOccurs="0"/>
+      <xs:element name="delimiterRun" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="ltmWindow" type="xs:positiveInteger" minOccurs="0"/>
       <!-- The retired <modelType> (simple | embedding | passthrough | vq)
            moved into <data> as <dataType> (embedding | numeric) 2026-06-19:
@@ -168,6 +168,17 @@
       <xs:element name="basicFullMatrices" type="xs:boolean" minOccurs="0"/>
       <!-- The L1 weight on the first Pi's weights' distance from where each began. -->
       <xs:element name="basicFullL1" type="xs:double" minOccurs="0"/>
+      <!-- The order-zero Sigma's rewiring: the steps of a period, the share
+           of entries dropped at its end, the budget of entries for each
+           concept, and the decay of an entry read, a share of its step. -->
+      <xs:element name="sigmaAdmissionPeriod" type="xs:positiveInteger" minOccurs="0"/>
+      <xs:element name="sigmaDropShare" type="xs:double" minOccurs="0"/>
+      <xs:element name="sigmaConceptEntries" type="xs:positiveInteger" minOccurs="0"/>
+      <xs:element name="sigmaDecay" type="xs:double" minOccurs="0"/>
+      <!-- How a bounded weight is kept: clamped where read, or projected after each step. -->
+      <xs:element name="clampWeights" type="clampWeightsEnum" minOccurs="0"/>
+      <!-- How a clamped activation passes its gradient at a bound. -->
+      <xs:element name="clampActivations" type="clampActivationsEnum" minOccurs="0"/>
       <!-- Each kept idea linked to the one kept before it in its stream. -->
       <xs:element name="ideaTransitions" type="xs:boolean" minOccurs="0"/>
       <!-- The width in places of the Gaussian aperture about a part's
@@ -585,6 +596,20 @@
     <xs:restriction base="xs:string">
       <xs:enumeration value="embedding"/>
       <xs:enumeration value="numeric"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="clampWeightsEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="forward"/>
+      <xs:enumeration value="project"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="clampActivationsEnum">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="hard"/>
+      <xs:enumeration value="inward"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -1345,25 +1370,14 @@
            percepts alone do not attest. Default TRUE (live wiring); explicit
            false keeps the undivided span (the pre-T3 unattested fallback). -->
       <xs:element name="divideWithinWhole" type="xs:boolean" minOccurs="0"/>
-      <!-- Every DIGIT byte is a whole by itself at the analysis cut, so a
-           numeral word divides into its digits (each with its own .where).
-           Default false (byte-identical). Alec 2026-09-10: the digit whole. -->
-      <xs:element name="digitWholes" type="xs:boolean" minOccurs="0"/>
-      <!-- Initialisation of the learned boundary predicates (fold-ladder
-           plan, contract 3): canonical (the four classes as priors) or none
-           (no boundary type; the cold-start test). -->
+      <!-- The learned boundary predicates (fold-ladder plan, contract 3)
+           start with no boundary (none): at first a row of input is one unit,
+           and the recurrence score at boundaryLearningRate turns boundaries on. -->
       <xs:element name="boundaryLearningRate" type="nonNegativeFloat" minOccurs="0"/>
-      <xs:element name="boundaryDensityWeight" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="boundaryUpdateEvery" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="boundaryTypeWeight" type="nonNegativeFloat" minOccurs="0"/>
-      <!-- Present whitespace runs as units whose grammatical operation is
-           the null operation (fold-ladder plan, contract 3), instead of
-           discarding them as a boundary-only class. Default false. -->
-      <xs:element name="whitespaceUnits" type="xs:boolean" minOccurs="0"/>
       <xs:element name="boundaryTypes" minOccurs="0">
         <xs:simpleType>
           <xs:restriction base="xs:string">
-            <xs:enumeration value="canonical"/>
             <xs:enumeration value="none"/>
           </xs:restriction>
         </xs:simpleType>
@@ -1498,6 +1512,12 @@
       <xs:element name="start" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
       <xs:element name="grammar" type="grammarType" minOccurs="0"/>
       <xs:element name="interpretation" type="unitInterval" minOccurs="0"/>
+      <!-- rulesAvailable: the operators that run at the start, names
+           separated by spaces. "*" is every operator that is not a
+           fragment; "*Fragment" is every fragment (<op>Fragment); a name is
+           that operator; "-" before a name or "*Fragment" leaves it out,
+           whatever else names it; empty is none. Default "* -done": no
+           fragment runs. -->
       <xs:element name="rulesAvailable" type="xs:string" minOccurs="0"/>
     </xs:sequence>
   </xs:complexType>

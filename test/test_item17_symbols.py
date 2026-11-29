@@ -19,11 +19,12 @@ from Layers import NotLayer3, SparseSigmaLDU
 from OrderZero import read_word
 
 
-def _read_lesson_at_start(sentences):
+def _read_lesson_at_start(sentences, cut=None):
     """The lesson's model after ``sentences`` sentences read with a learning
     rate of zero: every entry of the order-zero Sigma is as its writers
     made it, at its start. Returns the model, the patch to undo and every
-    percept field the order-zero Sigma read."""
+    percept field the order-zero Sigma read. ``cut``, a cut taught by the
+    lesson of words first (``taught_cut``), is installed before reading."""
     from pytest import MonkeyPatch
     from reading_fixtures import use_eager_reading
     from Spaces import ConceptualSpace
@@ -46,6 +47,9 @@ def _read_lesson_at_start(sentences):
                       for split in ('train', 'validation', 'test')})
     Language.TheGrammar._configured = False
     model = BaseModel.from_config('data/MM_corpus_lessons.xml', data=TheData)[0]
+    if cut is not None:
+        from taught_cut import install
+        install(model, cut)
     model._tensor_peer_while_eager = True
     optimizer = model.getOptimizer(lr=0.)
     curriculum = json.loads(Path('data/corpus-lessons.json').read_text())
@@ -70,7 +74,8 @@ def _read_lesson_at_start(sentences):
 
 @pytest.fixture(scope='module')
 def lesson_at_start():
-    model, patch, fields = _read_lesson_at_start(16)
+    from taught_cut import taught_cut
+    model, patch, fields = _read_lesson_at_start(16, cut=taught_cut())
     yield model._concept_owner(), fields
     model.End()
     patch.undo()
@@ -273,6 +278,7 @@ def test_54c_where_a_forms_holder_stands_in_its_place_the_concept_reads_zero():
         assert reads(held, held) == pytest.approx(one, abs=1e-6)
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_apart(tmp_path, monkeypatch):
     """(b) In the model of the expectation's test, with ``alpha gamma`` and
     ``beta delta`` read until their words are nominated, each word's concept
@@ -285,7 +291,8 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
     words of the other."""
     import ConceptSpread
     from Spaces import ConceptualSpace
-    from test_item18_expect import lesson, read, omit_second
+    from test_item18_expect import lesson, read
+    from Omission import Draw
     from nomination_fixtures import readings_before_nomination
     from PrependedSymbols import word_view
     model = lesson(tmp_path, monkeypatch)
@@ -295,7 +302,9 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
         for text in examples:
             readings_before_nomination(model, lambda: read(model, text))
             read(model, text)
-            concepts.extend(int(c) for c in word_view(model.inputSpace, 'concept_rows')[0, :2])
+            # The two words are units 0 and 2: the delimiter read between
+            # them has its own unit.
+            concepts.extend(int(c) for c in word_view(model.inputSpace, 'concept_rows')[0, 0:3:2])
         owner = model._concept_owner()
         assert all(c >= 0 for c in concepts)
         seen = {}
@@ -327,7 +336,12 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
             taught.setdefault(model._reading_text, []).append(arrived[0, concepts, 0].tolist())
             return cost(owner, before, arrived)
         monkeypatch.setattr(ConceptSpread, 'look_cost', kept_cost)
-        omit_second(monkeypatch, model)
+        def draw(valid, *, training):
+            # The second word, unit 2, is omitted.
+            hidden = torch.zeros_like(valid)
+            hidden[:, 2] = valid[:, 2]
+            return Draw(hidden.any(-1), hidden, torch.zeros(len(valid), dtype=torch.long))
+        monkeypatch.setattr(model.omission, 'draw', draw)
         optimizer = model.getOptimizer(lr=.01)
         for text in examples:
             model._reading_text = text
@@ -504,10 +518,11 @@ def test_6_a_symbol_has_no_vector_and_nothing_is_one_to_one():
     assert table.principal(0, 40) == 0
     with pytest.raises(ValueError, match='one symbol'):
         table.principal(3, 40)
-    table.cover(0, 41, .5)
-    table.cover(2, 41, 1.)
-    table.cover(2, 40, 0.)
-    assert table.reading(41) == [0, 1, 2] and table.members(2) == [42, 41, 40]
+    table.weigh(0, 41, .5)
+    table.weigh(2, 41, 1.)
+    # A weight of zero is not in the receptive field: no entry is kept.
+    assert table.weigh(2, 40, 0.) is None
+    assert table.reading(41) == [0, 1, 2] and table.members(2) == [42, 41]
     # Read by the weights: (.8)^.5 on symbol 0, .5 * .8 * (.5)^0 on symbol 2.
     lanes = torch.tensor([[[.5, .25]], [[.8, .1]], [[.5, .5]]])
     read = table.read(lanes, [40, 41, 42])
@@ -518,7 +533,7 @@ def test_6_a_symbol_has_no_vector_and_nothing_is_one_to_one():
     # principals are made again from the rows.
     restored = SymbolTable(8)
     restored.restore(table.state(), {0: 40, 1: 41, 2: 42})
-    assert restored.made() == [0, 1, 2] and restored.members(2) == [42, 41, 40]
+    assert restored.made() == [0, 1, 2] and restored.members(2) == [42, 41]
     torch.testing.assert_close(restored.read(lanes, [40, 41, 42]), read, rtol=0, atol=1e-6)
     assert restored.pi.nOutput == 8 and restored.pi.nInput == 8
     # The way back (rule 78): each concept from its own symbol.
@@ -589,13 +604,13 @@ def test_71_a_checkpoint_keeps_the_coverage_and_makes_the_principals_from_the_ro
     saved = SymbolTable(8)
     for row, concept in ((3, 40), (5, 41), (6, 42)):
         saved.principal(row, concept)
-    saved.cover(3, 41, .25)
-    saved.cover(5, 42, 0.)
+    saved.weigh(3, 41, .25)
+    saved.weigh(5, 42, 0.)
     state = saved.state()
-    assert state == dict(version=2, coverage=[(3, 41, .25), (5, 42, 0.)])
+    assert state == dict(version=2, coverage=[(3, 41, .25)])
     table = SymbolTable(8)
     table.restore(state, {3: 40, 5: 41, 6: 42})
-    assert table.made() == [3, 5, 6] and table.members(3) == [40, 41] and table.members(5) == [41, 42]
+    assert table.made() == [3, 5, 6] and table.members(3) == [40, 41] and table.members(5) == [41]
     torch.testing.assert_close(table.weights()[:table.pi.nnz], saved.weights()[:saved.pi.nnz])
     with pytest.raises(ValueError, match='unsupported symbol table checkpoint'):
         table.restore(dict(version=1, symbols=[(('name', 40), 40, (40,))]), {3: 40})
@@ -738,7 +753,7 @@ def test_cert_d_green_things_collect_from_every_lower_epistemic_level():
     cs.add_concept_edge(green, other, 1.)
     assert (green, store.delayed_column(other)) in store._index
     assert ('sym', other) not in {thing for row, thing, _ in _store_things(cs) if row == green}
-    table.cover(felix, ids[1], 1.)
+    table.weigh(felix, ids[1], 1.)
     with pytest.raises(ValueError, match='concepts of one order'):
         cs.add_thing_edge(green, ('sym', felix), 1.)
     assert table.made() == sorted(rows)
@@ -754,7 +769,7 @@ def test_cert_e_a_symbol_of_two_constituents_reads_their_product_once():
     table = store.symbol_table
     assert isinstance(table.pi, SparsePiLDU)
     symbol = rows[1]
-    table.cover(symbol, ids[2], 1.)
+    table.weigh(symbol, ids[2], 1.)
     kind = rows[3]
     cs.add_thing_edge(kind, ('sym', symbol), 1.)
     assert [thing for row, thing, _ in _store_things(cs) if row == kind] == [('sym', symbol)]
@@ -782,7 +797,7 @@ def test_cert_f_nothing_is_one_to_one():
     # A concept's symbol is its row's; a concept is in a second symbol
     # whose Pi covers it.
     assert symbol == cats
-    store.symbol_table.cover(dogs, ids[1], 0.)
+    store.symbol_table.weigh(dogs, ids[1], .5)
     assert set(store.symbol_table.reading(ids[1])) == {symbol, dogs}
 
 
@@ -836,7 +851,7 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
     word, cats, dogs, green, other = rows
     cs.add_concept_edge(cats, word, .5, negated=True)
     # The symbol of cats covers dogs at one: the product of the two.
-    store.symbol_table.cover(cats, ids[2], 1.)
+    store.symbol_table.weigh(cats, ids[2], 1.)
     store.add_edge(green, cats, .7)
     store.add_edge(other, store.bias_column(), .4)
     compiled = torch.compile(seated_rung, fullgraph=True, backend='eager')
@@ -1128,7 +1143,7 @@ def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_ano
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
     table = store.symbol_table
-    table.cover(cats, ids[2], 0.)
+    table.weigh(cats, ids[2], 1.)
     cs.add_concept_edge(green, cats, 1.)
     plain = NotLayer3.value(torch.tensor([.8 * .5, .1 * .2]))
     at_one, _, entry = _covered_read(cs, store, rows, 1.)

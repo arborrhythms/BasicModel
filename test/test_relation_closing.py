@@ -124,6 +124,7 @@ def test_unaligned_mm_forward_can_select_a_relation_without_native_word_rows(mon
         model.symbolSpace.soft_reset()
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.parametrize('preadmit', [False, True], ids=['first-encounter', 'admitted'])
 def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monkeypatch, preadmit):

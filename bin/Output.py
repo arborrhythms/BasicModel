@@ -109,17 +109,11 @@ def single_output(model, derivation, field):
     (:meth:`Models.BasicModel._output_target_cost`) reaches the request that
     narrowed it. Each byte is put back at the place its reading holds in the
     input."""
-    from torch.nn import functional as F
     with model.languageSpace.generation_scope(), model._synthesis_guard():
         realized = model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field)
     surface = realized.materialize()
     activity = realized._radix_activity
     amounts = activity.amounts
-    if activity.separators is not None:
-        # A space in each interior place that no reading put back, as the
-        # occurrence writer puts one between words.
-        space = F.one_hot(surface.new_tensor(32).long(), 256).to(amounts)
-        amounts = torch.where(activity.separators[..., None], space, amounts)
     texts = tuple(bytes(row).rstrip(b'\0').decode('utf8', 'replace')
                   for row in surface[:, 0].detach().long().cpu().tolist())
     return AnswerConstruction(actual=surface, derivation=derivation, byte_amounts=amounts,

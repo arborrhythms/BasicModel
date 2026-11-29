@@ -4,6 +4,7 @@ import torch
 import pytest
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('entry', ['forward_train_mode', 'forward_eval_mode', 'batch_eval'])
 def test_every_entry_writes_once_with_one_trial_and_no_optimizer(tmp_path, monkeypatch, entry):
     from test_meronomy_ladder import _build_ladder_variant
