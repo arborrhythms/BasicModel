@@ -3501,6 +3501,16 @@ reads something, and a declared member, begin at zero as ruled above, their row 
 already. To confirm on the toy before the pass: that a small random start does as well as the
 zero start counted as one on the way back.
 
+**Everywhere, and from one utility (Alec, 2026-11-29).** On Claude's reading just above, that only
+the entry starting a row is random: "Beginning at zero should be a small random amount, everywhere,
+until ergodic. that value should come from a weight-management utility in shared util.py file or
+so, so that we can easily locate instances later." So every entry that was to begin at zero
+(admitted by error times activity, an MTM link, a declared member, the entry that starts a free
+row) begins at a small random amount drawn by one function of `bin/util.py`, its scale one setting
+of `data/model.xml`; the literal is written nowhere else. The toy, three seeds: error 0.39 with the
+zero start counted as one on the way back, 0.55 with a first entry of 1/16 to 1/8, 0.49 with 1/64
+to 1/32, all 48 rows in use in each.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
