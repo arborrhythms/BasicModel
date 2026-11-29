@@ -129,6 +129,12 @@ def preserved(model):
             yield
     finally:
         state.restore()
+        # The probe's objects, displaced by the restore, are held in cycles
+        # the collector reaches by object count, not by bytes: free them
+        # (and the snapshot) before another probe takes its own.
+        import gc
+        del state
+        gc.collect()
 
 
 def reading_forest(language, program, positions):
