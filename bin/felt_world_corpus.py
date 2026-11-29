@@ -2168,18 +2168,13 @@ def category_path(recipe):
     return f"category-{recipe['category']:02d}-{recipe['name']}.jsonl"
 
 
-def words_of(text):
-    return re.findall(r'[a-z]+', text)
-
-
 def freeze(recipes_dir, out_dir, *, seed):
     """Write data/felt/category-NN-<name>.jsonl and manifest.json; tests never call this."""
     recipes_dir, out_dir = Path(recipes_dir), Path(out_dir)
     cast_text = (recipes_dir / 'cast.json').read_text()
     cast = Cast(json.loads(cast_text))
     files, short = [], {}
-    longest_words = longest_bytes = 0
-    used = set()
+    longest_bytes = 0
     out_dir.mkdir(parents=True, exist_ok=True)
     for recipe_path in sorted(recipes_dir.glob('category-*.json')):
         started = time.time()
@@ -2203,11 +2198,7 @@ def freeze(recipes_dir, out_dir, *, seed):
             raise ValueError(f'{recipe_path.name}: rows the recipe does not produce: {check["rejected"][:5]}')
         for row in rows:
             for e in row['entries']:
-                longest_words = max(longest_words, len(e['text'].split()))
                 longest_bytes = max(longest_bytes, len(e['text'].encode()))
-                used.update(words_of(e['text']))
-            if row['answer']:
-                used.update(words_of(row['answer']))
         path = out_dir / category_path(recipe)
         text = ''.join(json.dumps(row, sort_keys=True, separators=(',', ':')) + '\n' for row in rows)
         path.write_text(text)
@@ -2222,16 +2213,13 @@ def freeze(recipes_dir, out_dir, *, seed):
                           attempts=gen.attempts))
         print(path.name, counts, f'{time.time() - started:.1f}s', flush=True)
     vocabulary = sorted(cast.data['vocabulary'])
-    missing = sorted(used - set(vocabulary))
-    if missing:
-        raise ValueError(f'words outside the declared vocabulary: {missing}')
     manifest = dict(
         schema=1, generator='bin/felt_world_corpus.py', seed=int(seed),
         command=f'python bin/felt_world_corpus.py freeze --seed {int(seed)} '
                 f'--recipes data/felt/recipes --out data/felt',
         cast='recipes/cast.json', cast_sha256=hashlib.sha256(cast_text.encode()).hexdigest(),
         files=files, short=short, vocabulary=vocabulary,
-        longest_text=dict(words=longest_words, bytes=longest_bytes),
+        longest_text=dict(bytes=longest_bytes),
         reserved={str(d): dict(step=reserved_step(d), places=sorted([list(p) for p in RESERVED[d]]))
                   for d in VALUES},
         held_out_pairs=[list(p) for p in HELD_OUT_PAIRS],

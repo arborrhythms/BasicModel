@@ -10,8 +10,9 @@ def test_early_assessment_reserves_cast_and_full_presentations():
     train = early_lessons('train')
     held = early_lessons('heldout')
     measured = {name: cases for _, name, cases in chart()}
-    staged = {text for _, split, _, texts in units(Path(__file__).resolve().parents[1])
-              if split == 'train' for text in texts}
+    staged = {row['text'] if isinstance(row,dict) else row
+              for _, split, _, texts in units(Path(__file__).resolve().parents[1])
+              if split == 'train' for row in texts}
     for name in train:
         assert measured[name] == held[name]
         assert len(set(train[name])) == 32

@@ -20,13 +20,15 @@ def teach(model, cases, optimizer):
         data.text_answers = {'train': [case.answer for case in cases]}
         for index, case in enumerate(cases):
             try:
+                data.has_supervised_outputs = case.answer is not None
                 for prior in case.context:
                     with torch.no_grad():
                         model.understand(model.inputSpace.prepInput([prior]))
                     model.End()
                 source = model.inputSpace.prepInput([case.text])
                 batch, _ = model.runBatch(train=True, optimizer=optimizer, batchSize=1,
-                    split='train', questions=(What.supervised(index, prompt=case.prompt),),
+                    split='train', questions=((What.present(index) if case.answer is None else
+                                                What.supervised(index, prompt=case.prompt)),),
                     batch_override=(source, torch.empty(1, 0, device=source.device)))
                 if batch is None:
                     raise RuntimeError(f'no training result for presentation {index}')
@@ -37,13 +39,14 @@ def teach(model, cases, optimizer):
         data.text_answers, data.has_supervised_outputs = previous
 
 
-def run(config, output, target, epochs):
+def run(config, output, target, epochs, *, prepare=None, resume=None):
     from Models import BaseModel
     from data import Data
     if target not in {age for age, _, _ in chart()} or epochs < 1:
         raise ValueError('choose a measured target age and a positive epoch limit')
     output.mkdir(parents=True, exist_ok=False)
-    lessons = early_lessons('train')
+    from age_practice import practice
+    lessons = {**early_lessons('train'), **practice()}
     echo = 'test_echo_a_word_with_its_own_look'
     lessons[echo] = echo_lesson()
     history = []
@@ -63,6 +66,10 @@ def run(config, output, target, epochs):
     try:
         if model.inputSpace.model_type != 'embedding' or not model.answer_synthesis:
             raise ValueError('the early text lessons require an embedding model with answer synthesis enabled')
+        if resume is not None:
+            if not model.load_weights(str(resume),require_match=True):
+                raise ValueError('unable to restore early training checkpoint')
+            report['resumed_from'] = str(resume)
         optimizer = model.getOptimizer()
         model._optimizer = optimizer
         attempts = {}
@@ -110,10 +117,14 @@ def run(config, output, target, epochs):
                 record('missing lesson')
                 break
             if attempts.get(name, 0) >= epochs:
+                if prepare is not None:
+                    model.save_weights(str(output/'working.ckpt'))
                 record('exhausted')
                 break
             if name == echo:
                 begin_echo_lesson(model)
+            if prepare is not None and resume is None and not attempts:
+                prepare(model, optimizer)
             teach(model, lessons[name], optimizer)
             attempts[name] = attempts.get(name, 0) + 1
             report['attempts'] = attempts

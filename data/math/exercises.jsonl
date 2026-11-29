@@ -1,0 +1,640 @@
+{"answer": "one", "context": [], "split": "validation", "stage": "cardinality", "text": {"scene": [[0, 0, 0, 128]], "text": "How many?"}}
+{"answer": "one", "context": [], "split": "test", "stage": "cardinality", "text": {"scene": [[1, 0, 0, 128]], "text": "How many?"}}
+{"answer": "one", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[2, 0, 0, 128]], "text": "How many?"}}
+{"answer": "one", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[3, 0, 0, 128]], "text": "How many?"}}
+{"answer": "one", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[4, 0, 0, 128]], "text": "How many?"}}
+{"answer": "one", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[5, 0, 0, 128]], "text": "How many?"}}
+{"answer": "one", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[6, 0, 0, 128]], "text": "How many?"}}
+{"answer": "one", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[7, 0, 0, 128]], "text": "How many?"}}
+{"answer": "two", "context": [], "split": "test", "stage": "cardinality", "text": {"scene": [[0, 1, 0, 128], [1, 1, 0, 128]], "text": "How many?"}}
+{"answer": "two", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[1, 1, 0, 128], [2, 1, 0, 128]], "text": "How many?"}}
+{"answer": "two", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[2, 1, 0, 128], [3, 1, 0, 128]], "text": "How many?"}}
+{"answer": "two", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[3, 1, 0, 128], [4, 1, 0, 128]], "text": "How many?"}}
+{"answer": "two", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[4, 1, 0, 128], [5, 1, 0, 128]], "text": "How many?"}}
+{"answer": "two", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[5, 1, 0, 128], [6, 1, 0, 128]], "text": "How many?"}}
+{"answer": "two", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[6, 1, 0, 128], [7, 1, 0, 128]], "text": "How many?"}}
+{"answer": "two", "context": [], "split": "validation", "stage": "cardinality", "text": {"scene": [[7, 1, 0, 128], [0, 2, 0, 128]], "text": "How many?"}}
+{"answer": "three", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[0, 2, 0, 128], [1, 2, 0, 128], [2, 2, 0, 128]], "text": "How many?"}}
+{"answer": "three", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[1, 2, 0, 128], [2, 2, 0, 128], [3, 2, 0, 128]], "text": "How many?"}}
+{"answer": "three", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[2, 2, 0, 128], [3, 2, 0, 128], [4, 2, 0, 128]], "text": "How many?"}}
+{"answer": "three", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[3, 2, 0, 128], [4, 2, 0, 128], [5, 2, 0, 128]], "text": "How many?"}}
+{"answer": "three", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[4, 2, 0, 128], [5, 2, 0, 128], [6, 2, 0, 128]], "text": "How many?"}}
+{"answer": "three", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[5, 2, 0, 128], [6, 2, 0, 128], [7, 2, 0, 128]], "text": "How many?"}}
+{"answer": "three", "context": [], "split": "validation", "stage": "cardinality", "text": {"scene": [[6, 2, 0, 128], [7, 2, 0, 128], [0, 3, 0, 128]], "text": "How many?"}}
+{"answer": "three", "context": [], "split": "test", "stage": "cardinality", "text": {"scene": [[7, 2, 0, 128], [0, 3, 0, 128], [1, 3, 0, 128]], "text": "How many?"}}
+{"answer": "four", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[0, 3, 0, 128], [1, 3, 0, 128], [2, 3, 0, 128], [3, 3, 0, 128]], "text": "How many?"}}
+{"answer": "four", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[1, 3, 0, 128], [2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128]], "text": "How many?"}}
+{"answer": "four", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128], [5, 3, 0, 128]], "text": "How many?"}}
+{"answer": "four", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[3, 3, 0, 128], [4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128]], "text": "How many?"}}
+{"answer": "four", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128], [7, 3, 0, 128]], "text": "How many?"}}
+{"answer": "four", "context": [], "split": "validation", "stage": "cardinality", "text": {"scene": [[5, 3, 0, 128], [6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128]], "text": "How many?"}}
+{"answer": "four", "context": [], "split": "test", "stage": "cardinality", "text": {"scene": [[6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128]], "text": "How many?"}}
+{"answer": "four", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128]], "text": "How many?"}}
+{"answer": "five", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128]], "text": "How many?"}}
+{"answer": "five", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[1, 4, 0, 128], [2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128]], "text": "How many?"}}
+{"answer": "five", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128]], "text": "How many?"}}
+{"answer": "five", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128]], "text": "How many?"}}
+{"answer": "five", "context": [], "split": "validation", "stage": "cardinality", "text": {"scene": [[4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128]], "text": "How many?"}}
+{"answer": "five", "context": [], "split": "test", "stage": "cardinality", "text": {"scene": [[5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128]], "text": "How many?"}}
+{"answer": "five", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128]], "text": "How many?"}}
+{"answer": "five", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128]], "text": "How many?"}}
+{"answer": "six", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128]], "text": "How many?"}}
+{"answer": "six", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128]], "text": "How many?"}}
+{"answer": "six", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128]], "text": "How many?"}}
+{"answer": "six", "context": [], "split": "validation", "stage": "cardinality", "text": {"scene": [[3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128]], "text": "How many?"}}
+{"answer": "six", "context": [], "split": "test", "stage": "cardinality", "text": {"scene": [[4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128]], "text": "How many?"}}
+{"answer": "six", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128]], "text": "How many?"}}
+{"answer": "six", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128]], "text": "How many?"}}
+{"answer": "six", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128]], "text": "How many?"}}
+{"answer": "seven", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128]], "text": "How many?"}}
+{"answer": "seven", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128]], "text": "How many?"}}
+{"answer": "seven", "context": [], "split": "validation", "stage": "cardinality", "text": {"scene": [[2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128]], "text": "How many?"}}
+{"answer": "seven", "context": [], "split": "test", "stage": "cardinality", "text": {"scene": [[3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128]], "text": "How many?"}}
+{"answer": "seven", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128]], "text": "How many?"}}
+{"answer": "seven", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128]], "text": "How many?"}}
+{"answer": "seven", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128]], "text": "How many?"}}
+{"answer": "seven", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128]], "text": "How many?"}}
+{"answer": "eight", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128]], "text": "How many?"}}
+{"answer": "eight", "context": [], "split": "validation", "stage": "cardinality", "text": {"scene": [[1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128]], "text": "How many?"}}
+{"answer": "eight", "context": [], "split": "test", "stage": "cardinality", "text": {"scene": [[2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128]], "text": "How many?"}}
+{"answer": "eight", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128]], "text": "How many?"}}
+{"answer": "eight", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128]], "text": "How many?"}}
+{"answer": "eight", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128]], "text": "How many?"}}
+{"answer": "eight", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128], [5, 0, 0, 128]], "text": "How many?"}}
+{"answer": "eight", "context": [], "split": "train", "stage": "cardinality", "text": {"scene": [[7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128], [5, 0, 0, 128], [6, 0, 0, 128]], "text": "How many?"}}
+{"answer": "one", "context": [], "split": "validation", "stage": "number-word", "text": {"scalar": 0.125, "scene": [[0, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "one", "context": [], "split": "test", "stage": "number-word", "text": {"scalar": 0.125, "scene": [[1, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "one", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.125, "scene": [[2, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "one", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.125, "scene": [[3, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "one", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.125, "scene": [[4, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "one", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.125, "scene": [[5, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "one", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.125, "scene": [[6, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "one", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.125, "scene": [[7, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [], "split": "test", "stage": "number-word", "text": {"scalar": 0.25, "scene": [[0, 1, 0, 128], [1, 1, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.25, "scene": [[1, 1, 0, 128], [2, 1, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.25, "scene": [[2, 1, 0, 128], [3, 1, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.25, "scene": [[3, 1, 0, 128], [4, 1, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.25, "scene": [[4, 1, 0, 128], [5, 1, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.25, "scene": [[5, 1, 0, 128], [6, 1, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.25, "scene": [[6, 1, 0, 128], [7, 1, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [], "split": "validation", "stage": "number-word", "text": {"scalar": 0.25, "scene": [[7, 1, 0, 128], [0, 2, 0, 128]], "text": "Name the number."}}
+{"answer": "three", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.375, "scene": [[0, 2, 0, 128], [1, 2, 0, 128], [2, 2, 0, 128]], "text": "Name the number."}}
+{"answer": "three", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.375, "scene": [[1, 2, 0, 128], [2, 2, 0, 128], [3, 2, 0, 128]], "text": "Name the number."}}
+{"answer": "three", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.375, "scene": [[2, 2, 0, 128], [3, 2, 0, 128], [4, 2, 0, 128]], "text": "Name the number."}}
+{"answer": "three", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.375, "scene": [[3, 2, 0, 128], [4, 2, 0, 128], [5, 2, 0, 128]], "text": "Name the number."}}
+{"answer": "three", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.375, "scene": [[4, 2, 0, 128], [5, 2, 0, 128], [6, 2, 0, 128]], "text": "Name the number."}}
+{"answer": "three", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.375, "scene": [[5, 2, 0, 128], [6, 2, 0, 128], [7, 2, 0, 128]], "text": "Name the number."}}
+{"answer": "three", "context": [], "split": "validation", "stage": "number-word", "text": {"scalar": 0.375, "scene": [[6, 2, 0, 128], [7, 2, 0, 128], [0, 3, 0, 128]], "text": "Name the number."}}
+{"answer": "three", "context": [], "split": "test", "stage": "number-word", "text": {"scalar": 0.375, "scene": [[7, 2, 0, 128], [0, 3, 0, 128], [1, 3, 0, 128]], "text": "Name the number."}}
+{"answer": "four", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.5, "scene": [[0, 3, 0, 128], [1, 3, 0, 128], [2, 3, 0, 128], [3, 3, 0, 128]], "text": "Name the number."}}
+{"answer": "four", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.5, "scene": [[1, 3, 0, 128], [2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128]], "text": "Name the number."}}
+{"answer": "four", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.5, "scene": [[2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128], [5, 3, 0, 128]], "text": "Name the number."}}
+{"answer": "four", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.5, "scene": [[3, 3, 0, 128], [4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128]], "text": "Name the number."}}
+{"answer": "four", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.5, "scene": [[4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128], [7, 3, 0, 128]], "text": "Name the number."}}
+{"answer": "four", "context": [], "split": "validation", "stage": "number-word", "text": {"scalar": 0.5, "scene": [[5, 3, 0, 128], [6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128]], "text": "Name the number."}}
+{"answer": "four", "context": [], "split": "test", "stage": "number-word", "text": {"scalar": 0.5, "scene": [[6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128]], "text": "Name the number."}}
+{"answer": "four", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.5, "scene": [[7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128]], "text": "Name the number."}}
+{"answer": "five", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.625, "scene": [[0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128]], "text": "Name the number."}}
+{"answer": "five", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.625, "scene": [[1, 4, 0, 128], [2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128]], "text": "Name the number."}}
+{"answer": "five", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.625, "scene": [[2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128]], "text": "Name the number."}}
+{"answer": "five", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.625, "scene": [[3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128]], "text": "Name the number."}}
+{"answer": "five", "context": [], "split": "validation", "stage": "number-word", "text": {"scalar": 0.625, "scene": [[4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128]], "text": "Name the number."}}
+{"answer": "five", "context": [], "split": "test", "stage": "number-word", "text": {"scalar": 0.625, "scene": [[5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128]], "text": "Name the number."}}
+{"answer": "five", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.625, "scene": [[6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128]], "text": "Name the number."}}
+{"answer": "five", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.625, "scene": [[7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128]], "text": "Name the number."}}
+{"answer": "six", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.75, "scene": [[0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128]], "text": "Name the number."}}
+{"answer": "six", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.75, "scene": [[1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128]], "text": "Name the number."}}
+{"answer": "six", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.75, "scene": [[2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128]], "text": "Name the number."}}
+{"answer": "six", "context": [], "split": "validation", "stage": "number-word", "text": {"scalar": 0.75, "scene": [[3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128]], "text": "Name the number."}}
+{"answer": "six", "context": [], "split": "test", "stage": "number-word", "text": {"scalar": 0.75, "scene": [[4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128]], "text": "Name the number."}}
+{"answer": "six", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.75, "scene": [[5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128]], "text": "Name the number."}}
+{"answer": "six", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.75, "scene": [[6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128]], "text": "Name the number."}}
+{"answer": "six", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.75, "scene": [[7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128]], "text": "Name the number."}}
+{"answer": "seven", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.875, "scene": [[0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128]], "text": "Name the number."}}
+{"answer": "seven", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.875, "scene": [[1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128]], "text": "Name the number."}}
+{"answer": "seven", "context": [], "split": "validation", "stage": "number-word", "text": {"scalar": 0.875, "scene": [[2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128]], "text": "Name the number."}}
+{"answer": "seven", "context": [], "split": "test", "stage": "number-word", "text": {"scalar": 0.875, "scene": [[3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128]], "text": "Name the number."}}
+{"answer": "seven", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.875, "scene": [[4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128]], "text": "Name the number."}}
+{"answer": "seven", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.875, "scene": [[5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128]], "text": "Name the number."}}
+{"answer": "seven", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.875, "scene": [[6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128]], "text": "Name the number."}}
+{"answer": "seven", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 0.875, "scene": [[7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128]], "text": "Name the number."}}
+{"answer": "eight", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 1.0, "scene": [[0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128]], "text": "Name the number."}}
+{"answer": "eight", "context": [], "split": "validation", "stage": "number-word", "text": {"scalar": 1.0, "scene": [[1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "eight", "context": [], "split": "test", "stage": "number-word", "text": {"scalar": 1.0, "scene": [[2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "eight", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 1.0, "scene": [[3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "eight", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 1.0, "scene": [[4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "eight", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 1.0, "scene": [[5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "eight", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 1.0, "scene": [[6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128], [5, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "eight", "context": [], "split": "train", "stage": "number-word", "text": {"scalar": 1.0, "scene": [[7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128], [5, 0, 0, 128], [6, 0, 0, 128]], "text": "Name the number."}}
+{"answer": "two", "context": [{"scene": [[0, 0, 0, 128]], "text": "First group."}], "split": "validation", "stage": "sum-scenes", "text": {"scene": [[0, 0, 0, 128]], "text": "How many altogether?"}}
+{"answer": "three", "context": [{"scene": [[1, 0, 0, 128]], "text": "First group."}], "split": "test", "stage": "sum-scenes", "text": {"scene": [[1, 0, 0, 128], [2, 0, 0, 128]], "text": "How many altogether?"}}
+{"answer": "four", "context": [{"scene": [[2, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128]], "text": "How many altogether?"}}
+{"answer": "five", "context": [{"scene": [[3, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[3, 0, 0, 128], [4, 0, 0, 128], [5, 0, 0, 128], [6, 0, 0, 128]], "text": "How many altogether?"}}
+{"answer": "six", "context": [{"scene": [[4, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[4, 0, 0, 128], [5, 0, 0, 128], [6, 0, 0, 128], [7, 0, 0, 128], [0, 1, 0, 128]], "text": "How many altogether?"}}
+{"answer": "seven", "context": [{"scene": [[5, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[5, 0, 0, 128], [6, 0, 0, 128], [7, 0, 0, 128], [0, 1, 0, 128], [1, 1, 0, 128], [2, 1, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eight", "context": [{"scene": [[6, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[6, 0, 0, 128], [7, 0, 0, 128], [0, 1, 0, 128], [1, 1, 0, 128], [2, 1, 0, 128], [3, 1, 0, 128], [4, 1, 0, 128]], "text": "How many altogether?"}}
+{"answer": "nine", "context": [{"scene": [[7, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[7, 0, 0, 128], [0, 1, 0, 128], [1, 1, 0, 128], [2, 1, 0, 128], [3, 1, 0, 128], [4, 1, 0, 128], [5, 1, 0, 128], [6, 1, 0, 128]], "text": "How many altogether?"}}
+{"answer": "three", "context": [{"scene": [[0, 1, 0, 128], [1, 1, 0, 128]], "text": "First group."}], "split": "test", "stage": "sum-scenes", "text": {"scene": [[0, 1, 0, 128]], "text": "How many altogether?"}}
+{"answer": "four", "context": [{"scene": [[1, 1, 0, 128], [2, 1, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[1, 1, 0, 128], [2, 1, 0, 128]], "text": "How many altogether?"}}
+{"answer": "five", "context": [{"scene": [[2, 1, 0, 128], [3, 1, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[2, 1, 0, 128], [3, 1, 0, 128], [4, 1, 0, 128]], "text": "How many altogether?"}}
+{"answer": "six", "context": [{"scene": [[3, 1, 0, 128], [4, 1, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[3, 1, 0, 128], [4, 1, 0, 128], [5, 1, 0, 128], [6, 1, 0, 128]], "text": "How many altogether?"}}
+{"answer": "seven", "context": [{"scene": [[4, 1, 0, 128], [5, 1, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[4, 1, 0, 128], [5, 1, 0, 128], [6, 1, 0, 128], [7, 1, 0, 128], [0, 2, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eight", "context": [{"scene": [[5, 1, 0, 128], [6, 1, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[5, 1, 0, 128], [6, 1, 0, 128], [7, 1, 0, 128], [0, 2, 0, 128], [1, 2, 0, 128], [2, 2, 0, 128]], "text": "How many altogether?"}}
+{"answer": "nine", "context": [{"scene": [[6, 1, 0, 128], [7, 1, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[6, 1, 0, 128], [7, 1, 0, 128], [0, 2, 0, 128], [1, 2, 0, 128], [2, 2, 0, 128], [3, 2, 0, 128], [4, 2, 0, 128]], "text": "How many altogether?"}}
+{"answer": "ten", "context": [{"scene": [[7, 1, 0, 128], [0, 2, 0, 128]], "text": "First group."}], "split": "validation", "stage": "sum-scenes", "text": {"scene": [[7, 1, 0, 128], [0, 2, 0, 128], [1, 2, 0, 128], [2, 2, 0, 128], [3, 2, 0, 128], [4, 2, 0, 128], [5, 2, 0, 128], [6, 2, 0, 128]], "text": "How many altogether?"}}
+{"answer": "four", "context": [{"scene": [[0, 2, 0, 128], [1, 2, 0, 128], [2, 2, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[0, 2, 0, 128]], "text": "How many altogether?"}}
+{"answer": "five", "context": [{"scene": [[1, 2, 0, 128], [2, 2, 0, 128], [3, 2, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[1, 2, 0, 128], [2, 2, 0, 128]], "text": "How many altogether?"}}
+{"answer": "six", "context": [{"scene": [[2, 2, 0, 128], [3, 2, 0, 128], [4, 2, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[2, 2, 0, 128], [3, 2, 0, 128], [4, 2, 0, 128]], "text": "How many altogether?"}}
+{"answer": "seven", "context": [{"scene": [[3, 2, 0, 128], [4, 2, 0, 128], [5, 2, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[3, 2, 0, 128], [4, 2, 0, 128], [5, 2, 0, 128], [6, 2, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eight", "context": [{"scene": [[4, 2, 0, 128], [5, 2, 0, 128], [6, 2, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[4, 2, 0, 128], [5, 2, 0, 128], [6, 2, 0, 128], [7, 2, 0, 128], [0, 3, 0, 128]], "text": "How many altogether?"}}
+{"answer": "nine", "context": [{"scene": [[5, 2, 0, 128], [6, 2, 0, 128], [7, 2, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[5, 2, 0, 128], [6, 2, 0, 128], [7, 2, 0, 128], [0, 3, 0, 128], [1, 3, 0, 128], [2, 3, 0, 128]], "text": "How many altogether?"}}
+{"answer": "ten", "context": [{"scene": [[6, 2, 0, 128], [7, 2, 0, 128], [0, 3, 0, 128]], "text": "First group."}], "split": "validation", "stage": "sum-scenes", "text": {"scene": [[6, 2, 0, 128], [7, 2, 0, 128], [0, 3, 0, 128], [1, 3, 0, 128], [2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eleven", "context": [{"scene": [[7, 2, 0, 128], [0, 3, 0, 128], [1, 3, 0, 128]], "text": "First group."}], "split": "test", "stage": "sum-scenes", "text": {"scene": [[7, 2, 0, 128], [0, 3, 0, 128], [1, 3, 0, 128], [2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128]], "text": "How many altogether?"}}
+{"answer": "five", "context": [{"scene": [[0, 3, 0, 128], [1, 3, 0, 128], [2, 3, 0, 128], [3, 3, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[0, 3, 0, 128]], "text": "How many altogether?"}}
+{"answer": "six", "context": [{"scene": [[1, 3, 0, 128], [2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[1, 3, 0, 128], [2, 3, 0, 128]], "text": "How many altogether?"}}
+{"answer": "seven", "context": [{"scene": [[2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128], [5, 3, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[2, 3, 0, 128], [3, 3, 0, 128], [4, 3, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eight", "context": [{"scene": [[3, 3, 0, 128], [4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[3, 3, 0, 128], [4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128]], "text": "How many altogether?"}}
+{"answer": "nine", "context": [{"scene": [[4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128], [7, 3, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[4, 3, 0, 128], [5, 3, 0, 128], [6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128]], "text": "How many altogether?"}}
+{"answer": "ten", "context": [{"scene": [[5, 3, 0, 128], [6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128]], "text": "First group."}], "split": "validation", "stage": "sum-scenes", "text": {"scene": [[5, 3, 0, 128], [6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eleven", "context": [{"scene": [[6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128]], "text": "First group."}], "split": "test", "stage": "sum-scenes", "text": {"scene": [[6, 3, 0, 128], [7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128]], "text": "How many altogether?"}}
+{"answer": "twelve", "context": [{"scene": [[7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[7, 3, 0, 128], [0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128]], "text": "How many altogether?"}}
+{"answer": "six", "context": [{"scene": [[0, 4, 0, 128], [1, 4, 0, 128], [2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[0, 4, 0, 128]], "text": "How many altogether?"}}
+{"answer": "seven", "context": [{"scene": [[1, 4, 0, 128], [2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[1, 4, 0, 128], [2, 4, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eight", "context": [{"scene": [[2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[2, 4, 0, 128], [3, 4, 0, 128], [4, 4, 0, 128]], "text": "How many altogether?"}}
+{"answer": "nine", "context": [{"scene": [[3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[3, 4, 0, 128], [4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128]], "text": "How many altogether?"}}
+{"answer": "ten", "context": [{"scene": [[4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128]], "text": "First group."}], "split": "validation", "stage": "sum-scenes", "text": {"scene": [[4, 4, 0, 128], [5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eleven", "context": [{"scene": [[5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128]], "text": "First group."}], "split": "test", "stage": "sum-scenes", "text": {"scene": [[5, 4, 0, 128], [6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128]], "text": "How many altogether?"}}
+{"answer": "twelve", "context": [{"scene": [[6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[6, 4, 0, 128], [7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128]], "text": "How many altogether?"}}
+{"answer": "thirteen", "context": [{"scene": [[7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[7, 4, 0, 128], [0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128]], "text": "How many altogether?"}}
+{"answer": "seven", "context": [{"scene": [[0, 5, 0, 128], [1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[0, 5, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eight", "context": [{"scene": [[1, 5, 0, 128], [2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[1, 5, 0, 128], [2, 5, 0, 128]], "text": "How many altogether?"}}
+{"answer": "nine", "context": [{"scene": [[2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[2, 5, 0, 128], [3, 5, 0, 128], [4, 5, 0, 128]], "text": "How many altogether?"}}
+{"answer": "ten", "context": [{"scene": [[3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128]], "text": "First group."}], "split": "validation", "stage": "sum-scenes", "text": {"scene": [[3, 5, 0, 128], [4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eleven", "context": [{"scene": [[4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128]], "text": "First group."}], "split": "test", "stage": "sum-scenes", "text": {"scene": [[4, 5, 0, 128], [5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128]], "text": "How many altogether?"}}
+{"answer": "twelve", "context": [{"scene": [[5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[5, 5, 0, 128], [6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128]], "text": "How many altogether?"}}
+{"answer": "thirteen", "context": [{"scene": [[6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[6, 5, 0, 128], [7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128]], "text": "How many altogether?"}}
+{"answer": "fourteen", "context": [{"scene": [[7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[7, 5, 0, 128], [0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eight", "context": [{"scene": [[0, 6, 0, 128], [1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[0, 6, 0, 128]], "text": "How many altogether?"}}
+{"answer": "nine", "context": [{"scene": [[1, 6, 0, 128], [2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[1, 6, 0, 128], [2, 6, 0, 128]], "text": "How many altogether?"}}
+{"answer": "ten", "context": [{"scene": [[2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128]], "text": "First group."}], "split": "validation", "stage": "sum-scenes", "text": {"scene": [[2, 6, 0, 128], [3, 6, 0, 128], [4, 6, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eleven", "context": [{"scene": [[3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128]], "text": "First group."}], "split": "test", "stage": "sum-scenes", "text": {"scene": [[3, 6, 0, 128], [4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128]], "text": "How many altogether?"}}
+{"answer": "twelve", "context": [{"scene": [[4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[4, 6, 0, 128], [5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128]], "text": "How many altogether?"}}
+{"answer": "thirteen", "context": [{"scene": [[5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[5, 6, 0, 128], [6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128]], "text": "How many altogether?"}}
+{"answer": "fourteen", "context": [{"scene": [[6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[6, 6, 0, 128], [7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128]], "text": "How many altogether?"}}
+{"answer": "fifteen", "context": [{"scene": [[7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[7, 6, 0, 128], [0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128]], "text": "How many altogether?"}}
+{"answer": "nine", "context": [{"scene": [[0, 7, 0, 128], [1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[0, 7, 0, 128]], "text": "How many altogether?"}}
+{"answer": "ten", "context": [{"scene": [[1, 7, 0, 128], [2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128]], "text": "First group."}], "split": "validation", "stage": "sum-scenes", "text": {"scene": [[1, 7, 0, 128], [2, 7, 0, 128]], "text": "How many altogether?"}}
+{"answer": "eleven", "context": [{"scene": [[2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128]], "text": "First group."}], "split": "test", "stage": "sum-scenes", "text": {"scene": [[2, 7, 0, 128], [3, 7, 0, 128], [4, 7, 0, 128]], "text": "How many altogether?"}}
+{"answer": "twelve", "context": [{"scene": [[3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[3, 7, 0, 128], [4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128]], "text": "How many altogether?"}}
+{"answer": "thirteen", "context": [{"scene": [[4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[4, 7, 0, 128], [5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128]], "text": "How many altogether?"}}
+{"answer": "fourteen", "context": [{"scene": [[5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[5, 7, 0, 128], [6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128]], "text": "How many altogether?"}}
+{"answer": "fifteen", "context": [{"scene": [[6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128], [5, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[6, 7, 0, 128], [7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128]], "text": "How many altogether?"}}
+{"answer": "sixteen", "context": [{"scene": [[7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128], [5, 0, 0, 128], [6, 0, 0, 128]], "text": "First group."}], "split": "train", "stage": "sum-scenes", "text": {"scene": [[7, 7, 0, 128], [0, 0, 0, 128], [1, 0, 0, 128], [2, 0, 0, 128], [3, 0, 0, 128], [4, 0, 0, 128], [5, 0, 0, 128], [6, 0, 0, 128]], "text": "How many altogether?"}}
+{"answer": "3/8", "context": [], "split": "validation", "stage": "fractions", "text": "Add 1/8 and 1/4. Simplify."}
+{"answer": "5/8", "context": [], "split": "test", "stage": "fractions", "text": "Add 1/8 and 2/4. Simplify."}
+{"answer": "7/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 1/8 and 3/4. Simplify."}
+{"answer": "9/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 1/8 and 4/4. Simplify."}
+{"answer": "11/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 1/8 and 5/4. Simplify."}
+{"answer": "13/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 1/8 and 6/4. Simplify."}
+{"answer": "15/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 1/8 and 7/4. Simplify."}
+{"answer": "17/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 1/8 and 8/4. Simplify."}
+{"answer": "1/2", "context": [], "split": "test", "stage": "fractions", "text": "Add 2/8 and 1/4. Simplify."}
+{"answer": "3/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 2/8 and 2/4. Simplify."}
+{"answer": "1", "context": [], "split": "train", "stage": "fractions", "text": "Add 2/8 and 3/4. Simplify."}
+{"answer": "5/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 2/8 and 4/4. Simplify."}
+{"answer": "3/2", "context": [], "split": "train", "stage": "fractions", "text": "Add 2/8 and 5/4. Simplify."}
+{"answer": "7/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 2/8 and 6/4. Simplify."}
+{"answer": "2", "context": [], "split": "train", "stage": "fractions", "text": "Add 2/8 and 7/4. Simplify."}
+{"answer": "9/4", "context": [], "split": "validation", "stage": "fractions", "text": "Add 2/8 and 8/4. Simplify."}
+{"answer": "5/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 3/8 and 1/4. Simplify."}
+{"answer": "7/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 3/8 and 2/4. Simplify."}
+{"answer": "9/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 3/8 and 3/4. Simplify."}
+{"answer": "11/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 3/8 and 4/4. Simplify."}
+{"answer": "13/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 3/8 and 5/4. Simplify."}
+{"answer": "15/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 3/8 and 6/4. Simplify."}
+{"answer": "17/8", "context": [], "split": "validation", "stage": "fractions", "text": "Add 3/8 and 7/4. Simplify."}
+{"answer": "19/8", "context": [], "split": "test", "stage": "fractions", "text": "Add 3/8 and 8/4. Simplify."}
+{"answer": "3/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 4/8 and 1/4. Simplify."}
+{"answer": "1", "context": [], "split": "train", "stage": "fractions", "text": "Add 4/8 and 2/4. Simplify."}
+{"answer": "5/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 4/8 and 3/4. Simplify."}
+{"answer": "3/2", "context": [], "split": "train", "stage": "fractions", "text": "Add 4/8 and 4/4. Simplify."}
+{"answer": "7/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 4/8 and 5/4. Simplify."}
+{"answer": "2", "context": [], "split": "validation", "stage": "fractions", "text": "Add 4/8 and 6/4. Simplify."}
+{"answer": "9/4", "context": [], "split": "test", "stage": "fractions", "text": "Add 4/8 and 7/4. Simplify."}
+{"answer": "5/2", "context": [], "split": "train", "stage": "fractions", "text": "Add 4/8 and 8/4. Simplify."}
+{"answer": "7/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 5/8 and 1/4. Simplify."}
+{"answer": "9/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 5/8 and 2/4. Simplify."}
+{"answer": "11/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 5/8 and 3/4. Simplify."}
+{"answer": "13/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 5/8 and 4/4. Simplify."}
+{"answer": "15/8", "context": [], "split": "validation", "stage": "fractions", "text": "Add 5/8 and 5/4. Simplify."}
+{"answer": "17/8", "context": [], "split": "test", "stage": "fractions", "text": "Add 5/8 and 6/4. Simplify."}
+{"answer": "19/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 5/8 and 7/4. Simplify."}
+{"answer": "21/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 5/8 and 8/4. Simplify."}
+{"answer": "1", "context": [], "split": "train", "stage": "fractions", "text": "Add 6/8 and 1/4. Simplify."}
+{"answer": "5/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 6/8 and 2/4. Simplify."}
+{"answer": "3/2", "context": [], "split": "train", "stage": "fractions", "text": "Add 6/8 and 3/4. Simplify."}
+{"answer": "7/4", "context": [], "split": "validation", "stage": "fractions", "text": "Add 6/8 and 4/4. Simplify."}
+{"answer": "2", "context": [], "split": "test", "stage": "fractions", "text": "Add 6/8 and 5/4. Simplify."}
+{"answer": "9/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 6/8 and 6/4. Simplify."}
+{"answer": "5/2", "context": [], "split": "train", "stage": "fractions", "text": "Add 6/8 and 7/4. Simplify."}
+{"answer": "11/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 6/8 and 8/4. Simplify."}
+{"answer": "9/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 7/8 and 1/4. Simplify."}
+{"answer": "11/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 7/8 and 2/4. Simplify."}
+{"answer": "13/8", "context": [], "split": "validation", "stage": "fractions", "text": "Add 7/8 and 3/4. Simplify."}
+{"answer": "15/8", "context": [], "split": "test", "stage": "fractions", "text": "Add 7/8 and 4/4. Simplify."}
+{"answer": "17/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 7/8 and 5/4. Simplify."}
+{"answer": "19/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 7/8 and 6/4. Simplify."}
+{"answer": "21/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 7/8 and 7/4. Simplify."}
+{"answer": "23/8", "context": [], "split": "train", "stage": "fractions", "text": "Add 7/8 and 8/4. Simplify."}
+{"answer": "5/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 8/8 and 1/4. Simplify."}
+{"answer": "3/2", "context": [], "split": "validation", "stage": "fractions", "text": "Add 8/8 and 2/4. Simplify."}
+{"answer": "7/4", "context": [], "split": "test", "stage": "fractions", "text": "Add 8/8 and 3/4. Simplify."}
+{"answer": "2", "context": [], "split": "train", "stage": "fractions", "text": "Add 8/8 and 4/4. Simplify."}
+{"answer": "9/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 8/8 and 5/4. Simplify."}
+{"answer": "5/2", "context": [], "split": "train", "stage": "fractions", "text": "Add 8/8 and 6/4. Simplify."}
+{"answer": "11/4", "context": [], "split": "train", "stage": "fractions", "text": "Add 8/8 and 7/4. Simplify."}
+{"answer": "3", "context": [], "split": "train", "stage": "fractions", "text": "Add 8/8 and 8/4. Simplify."}
+{"answer": "1/2", "context": [], "split": "validation", "stage": "conditional-probability", "text": "Of the red tiles, 1 are round and 1 square. Given red, what is P(round)?"}
+{"answer": "1/3", "context": [], "split": "test", "stage": "conditional-probability", "text": "Of the red tiles, 1 are round and 2 square. Given red, what is P(round)?"}
+{"answer": "1/4", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 1 are round and 3 square. Given red, what is P(round)?"}
+{"answer": "1/5", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 1 are round and 4 square. Given red, what is P(round)?"}
+{"answer": "1/6", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 1 are round and 5 square. Given red, what is P(round)?"}
+{"answer": "1/7", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 1 are round and 6 square. Given red, what is P(round)?"}
+{"answer": "1/8", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 1 are round and 7 square. Given red, what is P(round)?"}
+{"answer": "1/9", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 1 are round and 8 square. Given red, what is P(round)?"}
+{"answer": "2/3", "context": [], "split": "test", "stage": "conditional-probability", "text": "Of the red tiles, 2 are round and 1 square. Given red, what is P(round)?"}
+{"answer": "1/2", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 2 are round and 2 square. Given red, what is P(round)?"}
+{"answer": "2/5", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 2 are round and 3 square. Given red, what is P(round)?"}
+{"answer": "1/3", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 2 are round and 4 square. Given red, what is P(round)?"}
+{"answer": "2/7", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 2 are round and 5 square. Given red, what is P(round)?"}
+{"answer": "1/4", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 2 are round and 6 square. Given red, what is P(round)?"}
+{"answer": "2/9", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 2 are round and 7 square. Given red, what is P(round)?"}
+{"answer": "1/5", "context": [], "split": "validation", "stage": "conditional-probability", "text": "Of the red tiles, 2 are round and 8 square. Given red, what is P(round)?"}
+{"answer": "3/4", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 3 are round and 1 square. Given red, what is P(round)?"}
+{"answer": "3/5", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 3 are round and 2 square. Given red, what is P(round)?"}
+{"answer": "1/2", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 3 are round and 3 square. Given red, what is P(round)?"}
+{"answer": "3/7", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 3 are round and 4 square. Given red, what is P(round)?"}
+{"answer": "3/8", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 3 are round and 5 square. Given red, what is P(round)?"}
+{"answer": "1/3", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 3 are round and 6 square. Given red, what is P(round)?"}
+{"answer": "3/10", "context": [], "split": "validation", "stage": "conditional-probability", "text": "Of the red tiles, 3 are round and 7 square. Given red, what is P(round)?"}
+{"answer": "3/11", "context": [], "split": "test", "stage": "conditional-probability", "text": "Of the red tiles, 3 are round and 8 square. Given red, what is P(round)?"}
+{"answer": "4/5", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 4 are round and 1 square. Given red, what is P(round)?"}
+{"answer": "2/3", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 4 are round and 2 square. Given red, what is P(round)?"}
+{"answer": "4/7", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 4 are round and 3 square. Given red, what is P(round)?"}
+{"answer": "1/2", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 4 are round and 4 square. Given red, what is P(round)?"}
+{"answer": "4/9", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 4 are round and 5 square. Given red, what is P(round)?"}
+{"answer": "2/5", "context": [], "split": "validation", "stage": "conditional-probability", "text": "Of the red tiles, 4 are round and 6 square. Given red, what is P(round)?"}
+{"answer": "4/11", "context": [], "split": "test", "stage": "conditional-probability", "text": "Of the red tiles, 4 are round and 7 square. Given red, what is P(round)?"}
+{"answer": "1/3", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 4 are round and 8 square. Given red, what is P(round)?"}
+{"answer": "5/6", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 5 are round and 1 square. Given red, what is P(round)?"}
+{"answer": "5/7", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 5 are round and 2 square. Given red, what is P(round)?"}
+{"answer": "5/8", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 5 are round and 3 square. Given red, what is P(round)?"}
+{"answer": "5/9", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 5 are round and 4 square. Given red, what is P(round)?"}
+{"answer": "1/2", "context": [], "split": "validation", "stage": "conditional-probability", "text": "Of the red tiles, 5 are round and 5 square. Given red, what is P(round)?"}
+{"answer": "5/11", "context": [], "split": "test", "stage": "conditional-probability", "text": "Of the red tiles, 5 are round and 6 square. Given red, what is P(round)?"}
+{"answer": "5/12", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 5 are round and 7 square. Given red, what is P(round)?"}
+{"answer": "5/13", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 5 are round and 8 square. Given red, what is P(round)?"}
+{"answer": "6/7", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 6 are round and 1 square. Given red, what is P(round)?"}
+{"answer": "3/4", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 6 are round and 2 square. Given red, what is P(round)?"}
+{"answer": "2/3", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 6 are round and 3 square. Given red, what is P(round)?"}
+{"answer": "3/5", "context": [], "split": "validation", "stage": "conditional-probability", "text": "Of the red tiles, 6 are round and 4 square. Given red, what is P(round)?"}
+{"answer": "6/11", "context": [], "split": "test", "stage": "conditional-probability", "text": "Of the red tiles, 6 are round and 5 square. Given red, what is P(round)?"}
+{"answer": "1/2", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 6 are round and 6 square. Given red, what is P(round)?"}
+{"answer": "6/13", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 6 are round and 7 square. Given red, what is P(round)?"}
+{"answer": "3/7", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 6 are round and 8 square. Given red, what is P(round)?"}
+{"answer": "7/8", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 7 are round and 1 square. Given red, what is P(round)?"}
+{"answer": "7/9", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 7 are round and 2 square. Given red, what is P(round)?"}
+{"answer": "7/10", "context": [], "split": "validation", "stage": "conditional-probability", "text": "Of the red tiles, 7 are round and 3 square. Given red, what is P(round)?"}
+{"answer": "7/11", "context": [], "split": "test", "stage": "conditional-probability", "text": "Of the red tiles, 7 are round and 4 square. Given red, what is P(round)?"}
+{"answer": "7/12", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 7 are round and 5 square. Given red, what is P(round)?"}
+{"answer": "7/13", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 7 are round and 6 square. Given red, what is P(round)?"}
+{"answer": "1/2", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 7 are round and 7 square. Given red, what is P(round)?"}
+{"answer": "7/15", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 7 are round and 8 square. Given red, what is P(round)?"}
+{"answer": "8/9", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 8 are round and 1 square. Given red, what is P(round)?"}
+{"answer": "4/5", "context": [], "split": "validation", "stage": "conditional-probability", "text": "Of the red tiles, 8 are round and 2 square. Given red, what is P(round)?"}
+{"answer": "8/11", "context": [], "split": "test", "stage": "conditional-probability", "text": "Of the red tiles, 8 are round and 3 square. Given red, what is P(round)?"}
+{"answer": "2/3", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 8 are round and 4 square. Given red, what is P(round)?"}
+{"answer": "8/13", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 8 are round and 5 square. Given red, what is P(round)?"}
+{"answer": "4/7", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 8 are round and 6 square. Given red, what is P(round)?"}
+{"answer": "8/15", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 8 are round and 7 square. Given red, what is P(round)?"}
+{"answer": "1/2", "context": [], "split": "train", "stage": "conditional-probability", "text": "Of the red tiles, 8 are round and 8 square. Given red, what is P(round)?"}
+{"answer": "1", "context": [], "split": "validation", "stage": "linear-equations", "text": "Solve 1u + 1 = 2 for u."}
+{"answer": "2", "context": [], "split": "test", "stage": "linear-equations", "text": "Solve 1u + 1 = 3 for u."}
+{"answer": "3", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 1u + 1 = 4 for u."}
+{"answer": "4", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 1u + 1 = 5 for u."}
+{"answer": "5", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 1u + 1 = 6 for u."}
+{"answer": "6", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 1u + 1 = 7 for u."}
+{"answer": "7", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 1u + 1 = 8 for u."}
+{"answer": "8", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 1u + 1 = 9 for u."}
+{"answer": "1", "context": [], "split": "test", "stage": "linear-equations", "text": "Solve 2u + 1 = 3 for u."}
+{"answer": "2", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 2u + 1 = 5 for u."}
+{"answer": "3", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 2u + 1 = 7 for u."}
+{"answer": "4", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 2u + 1 = 9 for u."}
+{"answer": "5", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 2u + 1 = 11 for u."}
+{"answer": "6", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 2u + 1 = 13 for u."}
+{"answer": "7", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 2u + 1 = 15 for u."}
+{"answer": "8", "context": [], "split": "validation", "stage": "linear-equations", "text": "Solve 2u + 1 = 17 for u."}
+{"answer": "1", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 3u + 1 = 4 for u."}
+{"answer": "2", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 3u + 1 = 7 for u."}
+{"answer": "3", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 3u + 1 = 10 for u."}
+{"answer": "4", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 3u + 1 = 13 for u."}
+{"answer": "5", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 3u + 1 = 16 for u."}
+{"answer": "6", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 3u + 1 = 19 for u."}
+{"answer": "7", "context": [], "split": "validation", "stage": "linear-equations", "text": "Solve 3u + 1 = 22 for u."}
+{"answer": "8", "context": [], "split": "test", "stage": "linear-equations", "text": "Solve 3u + 1 = 25 for u."}
+{"answer": "1", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 4u + 1 = 5 for u."}
+{"answer": "2", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 4u + 1 = 9 for u."}
+{"answer": "3", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 4u + 1 = 13 for u."}
+{"answer": "4", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 4u + 1 = 17 for u."}
+{"answer": "5", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 4u + 1 = 21 for u."}
+{"answer": "6", "context": [], "split": "validation", "stage": "linear-equations", "text": "Solve 4u + 1 = 25 for u."}
+{"answer": "7", "context": [], "split": "test", "stage": "linear-equations", "text": "Solve 4u + 1 = 29 for u."}
+{"answer": "8", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 4u + 1 = 33 for u."}
+{"answer": "1", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 5u + 1 = 6 for u."}
+{"answer": "2", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 5u + 1 = 11 for u."}
+{"answer": "3", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 5u + 1 = 16 for u."}
+{"answer": "4", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 5u + 1 = 21 for u."}
+{"answer": "5", "context": [], "split": "validation", "stage": "linear-equations", "text": "Solve 5u + 1 = 26 for u."}
+{"answer": "6", "context": [], "split": "test", "stage": "linear-equations", "text": "Solve 5u + 1 = 31 for u."}
+{"answer": "7", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 5u + 1 = 36 for u."}
+{"answer": "8", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 5u + 1 = 41 for u."}
+{"answer": "1", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 6u + 1 = 7 for u."}
+{"answer": "2", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 6u + 1 = 13 for u."}
+{"answer": "3", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 6u + 1 = 19 for u."}
+{"answer": "4", "context": [], "split": "validation", "stage": "linear-equations", "text": "Solve 6u + 1 = 25 for u."}
+{"answer": "5", "context": [], "split": "test", "stage": "linear-equations", "text": "Solve 6u + 1 = 31 for u."}
+{"answer": "6", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 6u + 1 = 37 for u."}
+{"answer": "7", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 6u + 1 = 43 for u."}
+{"answer": "8", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 6u + 1 = 49 for u."}
+{"answer": "1", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 7u + 1 = 8 for u."}
+{"answer": "2", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 7u + 1 = 15 for u."}
+{"answer": "3", "context": [], "split": "validation", "stage": "linear-equations", "text": "Solve 7u + 1 = 22 for u."}
+{"answer": "4", "context": [], "split": "test", "stage": "linear-equations", "text": "Solve 7u + 1 = 29 for u."}
+{"answer": "5", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 7u + 1 = 36 for u."}
+{"answer": "6", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 7u + 1 = 43 for u."}
+{"answer": "7", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 7u + 1 = 50 for u."}
+{"answer": "8", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 7u + 1 = 57 for u."}
+{"answer": "1", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 8u + 1 = 9 for u."}
+{"answer": "2", "context": [], "split": "validation", "stage": "linear-equations", "text": "Solve 8u + 1 = 17 for u."}
+{"answer": "3", "context": [], "split": "test", "stage": "linear-equations", "text": "Solve 8u + 1 = 25 for u."}
+{"answer": "4", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 8u + 1 = 33 for u."}
+{"answer": "5", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 8u + 1 = 41 for u."}
+{"answer": "6", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 8u + 1 = 49 for u."}
+{"answer": "7", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 8u + 1 = 57 for u."}
+{"answer": "8", "context": [], "split": "train", "stage": "linear-equations", "text": "Solve 8u + 1 = 65 for u."}
+{"answer": "1", "context": [], "split": "validation", "stage": "quadratics", "text": "Find the larger root of u^2 - 2u + 1 = 0."}
+{"answer": "2", "context": [], "split": "test", "stage": "quadratics", "text": "Find the larger root of u^2 - 3u + 2 = 0."}
+{"answer": "3", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 4u + 3 = 0."}
+{"answer": "4", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 5u + 4 = 0."}
+{"answer": "5", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 6u + 5 = 0."}
+{"answer": "6", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 7u + 6 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 8u + 7 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 9u + 8 = 0."}
+{"answer": "2", "context": [], "split": "test", "stage": "quadratics", "text": "Find the larger root of u^2 - 3u + 2 = 0."}
+{"answer": "2", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 4u + 4 = 0."}
+{"answer": "3", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 5u + 6 = 0."}
+{"answer": "4", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 6u + 8 = 0."}
+{"answer": "5", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 7u + 10 = 0."}
+{"answer": "6", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 8u + 12 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 9u + 14 = 0."}
+{"answer": "8", "context": [], "split": "validation", "stage": "quadratics", "text": "Find the larger root of u^2 - 10u + 16 = 0."}
+{"answer": "3", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 4u + 3 = 0."}
+{"answer": "3", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 5u + 6 = 0."}
+{"answer": "3", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 6u + 9 = 0."}
+{"answer": "4", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 7u + 12 = 0."}
+{"answer": "5", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 8u + 15 = 0."}
+{"answer": "6", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 9u + 18 = 0."}
+{"answer": "7", "context": [], "split": "validation", "stage": "quadratics", "text": "Find the larger root of u^2 - 10u + 21 = 0."}
+{"answer": "8", "context": [], "split": "test", "stage": "quadratics", "text": "Find the larger root of u^2 - 11u + 24 = 0."}
+{"answer": "4", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 5u + 4 = 0."}
+{"answer": "4", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 6u + 8 = 0."}
+{"answer": "4", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 7u + 12 = 0."}
+{"answer": "4", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 8u + 16 = 0."}
+{"answer": "5", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 9u + 20 = 0."}
+{"answer": "6", "context": [], "split": "validation", "stage": "quadratics", "text": "Find the larger root of u^2 - 10u + 24 = 0."}
+{"answer": "7", "context": [], "split": "test", "stage": "quadratics", "text": "Find the larger root of u^2 - 11u + 28 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 12u + 32 = 0."}
+{"answer": "5", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 6u + 5 = 0."}
+{"answer": "5", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 7u + 10 = 0."}
+{"answer": "5", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 8u + 15 = 0."}
+{"answer": "5", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 9u + 20 = 0."}
+{"answer": "5", "context": [], "split": "validation", "stage": "quadratics", "text": "Find the larger root of u^2 - 10u + 25 = 0."}
+{"answer": "6", "context": [], "split": "test", "stage": "quadratics", "text": "Find the larger root of u^2 - 11u + 30 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 12u + 35 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 13u + 40 = 0."}
+{"answer": "6", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 7u + 6 = 0."}
+{"answer": "6", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 8u + 12 = 0."}
+{"answer": "6", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 9u + 18 = 0."}
+{"answer": "6", "context": [], "split": "validation", "stage": "quadratics", "text": "Find the larger root of u^2 - 10u + 24 = 0."}
+{"answer": "6", "context": [], "split": "test", "stage": "quadratics", "text": "Find the larger root of u^2 - 11u + 30 = 0."}
+{"answer": "6", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 12u + 36 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 13u + 42 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 14u + 48 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 8u + 7 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 9u + 14 = 0."}
+{"answer": "7", "context": [], "split": "validation", "stage": "quadratics", "text": "Find the larger root of u^2 - 10u + 21 = 0."}
+{"answer": "7", "context": [], "split": "test", "stage": "quadratics", "text": "Find the larger root of u^2 - 11u + 28 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 12u + 35 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 13u + 42 = 0."}
+{"answer": "7", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 14u + 49 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 15u + 56 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 9u + 8 = 0."}
+{"answer": "8", "context": [], "split": "validation", "stage": "quadratics", "text": "Find the larger root of u^2 - 10u + 16 = 0."}
+{"answer": "8", "context": [], "split": "test", "stage": "quadratics", "text": "Find the larger root of u^2 - 11u + 24 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 12u + 32 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 13u + 40 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 14u + 48 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 15u + 56 = 0."}
+{"answer": "8", "context": [], "split": "train", "stage": "quadratics", "text": "Find the larger root of u^2 - 16u + 64 = 0."}
+{"answer": "2", "context": [], "split": "validation", "stage": "derivatives", "text": "For f(t) = 1t^2, find f'( 1 )."}
+{"answer": "4", "context": [], "split": "test", "stage": "derivatives", "text": "For f(t) = 1t^2, find f'( 2 )."}
+{"answer": "6", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 1t^2, find f'( 3 )."}
+{"answer": "8", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 1t^2, find f'( 4 )."}
+{"answer": "10", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 1t^2, find f'( 5 )."}
+{"answer": "12", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 1t^2, find f'( 6 )."}
+{"answer": "14", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 1t^2, find f'( 7 )."}
+{"answer": "16", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 1t^2, find f'( 8 )."}
+{"answer": "4", "context": [], "split": "test", "stage": "derivatives", "text": "For f(t) = 2t^2, find f'( 1 )."}
+{"answer": "8", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 2t^2, find f'( 2 )."}
+{"answer": "12", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 2t^2, find f'( 3 )."}
+{"answer": "16", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 2t^2, find f'( 4 )."}
+{"answer": "20", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 2t^2, find f'( 5 )."}
+{"answer": "24", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 2t^2, find f'( 6 )."}
+{"answer": "28", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 2t^2, find f'( 7 )."}
+{"answer": "32", "context": [], "split": "validation", "stage": "derivatives", "text": "For f(t) = 2t^2, find f'( 8 )."}
+{"answer": "6", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 3t^2, find f'( 1 )."}
+{"answer": "12", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 3t^2, find f'( 2 )."}
+{"answer": "18", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 3t^2, find f'( 3 )."}
+{"answer": "24", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 3t^2, find f'( 4 )."}
+{"answer": "30", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 3t^2, find f'( 5 )."}
+{"answer": "36", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 3t^2, find f'( 6 )."}
+{"answer": "42", "context": [], "split": "validation", "stage": "derivatives", "text": "For f(t) = 3t^2, find f'( 7 )."}
+{"answer": "48", "context": [], "split": "test", "stage": "derivatives", "text": "For f(t) = 3t^2, find f'( 8 )."}
+{"answer": "8", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 4t^2, find f'( 1 )."}
+{"answer": "16", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 4t^2, find f'( 2 )."}
+{"answer": "24", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 4t^2, find f'( 3 )."}
+{"answer": "32", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 4t^2, find f'( 4 )."}
+{"answer": "40", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 4t^2, find f'( 5 )."}
+{"answer": "48", "context": [], "split": "validation", "stage": "derivatives", "text": "For f(t) = 4t^2, find f'( 6 )."}
+{"answer": "56", "context": [], "split": "test", "stage": "derivatives", "text": "For f(t) = 4t^2, find f'( 7 )."}
+{"answer": "64", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 4t^2, find f'( 8 )."}
+{"answer": "10", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 5t^2, find f'( 1 )."}
+{"answer": "20", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 5t^2, find f'( 2 )."}
+{"answer": "30", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 5t^2, find f'( 3 )."}
+{"answer": "40", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 5t^2, find f'( 4 )."}
+{"answer": "50", "context": [], "split": "validation", "stage": "derivatives", "text": "For f(t) = 5t^2, find f'( 5 )."}
+{"answer": "60", "context": [], "split": "test", "stage": "derivatives", "text": "For f(t) = 5t^2, find f'( 6 )."}
+{"answer": "70", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 5t^2, find f'( 7 )."}
+{"answer": "80", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 5t^2, find f'( 8 )."}
+{"answer": "12", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 6t^2, find f'( 1 )."}
+{"answer": "24", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 6t^2, find f'( 2 )."}
+{"answer": "36", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 6t^2, find f'( 3 )."}
+{"answer": "48", "context": [], "split": "validation", "stage": "derivatives", "text": "For f(t) = 6t^2, find f'( 4 )."}
+{"answer": "60", "context": [], "split": "test", "stage": "derivatives", "text": "For f(t) = 6t^2, find f'( 5 )."}
+{"answer": "72", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 6t^2, find f'( 6 )."}
+{"answer": "84", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 6t^2, find f'( 7 )."}
+{"answer": "96", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 6t^2, find f'( 8 )."}
+{"answer": "14", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 7t^2, find f'( 1 )."}
+{"answer": "28", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 7t^2, find f'( 2 )."}
+{"answer": "42", "context": [], "split": "validation", "stage": "derivatives", "text": "For f(t) = 7t^2, find f'( 3 )."}
+{"answer": "56", "context": [], "split": "test", "stage": "derivatives", "text": "For f(t) = 7t^2, find f'( 4 )."}
+{"answer": "70", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 7t^2, find f'( 5 )."}
+{"answer": "84", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 7t^2, find f'( 6 )."}
+{"answer": "98", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 7t^2, find f'( 7 )."}
+{"answer": "112", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 7t^2, find f'( 8 )."}
+{"answer": "16", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 8t^2, find f'( 1 )."}
+{"answer": "32", "context": [], "split": "validation", "stage": "derivatives", "text": "For f(t) = 8t^2, find f'( 2 )."}
+{"answer": "48", "context": [], "split": "test", "stage": "derivatives", "text": "For f(t) = 8t^2, find f'( 3 )."}
+{"answer": "64", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 8t^2, find f'( 4 )."}
+{"answer": "80", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 8t^2, find f'( 5 )."}
+{"answer": "96", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 8t^2, find f'( 6 )."}
+{"answer": "112", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 8t^2, find f'( 7 )."}
+{"answer": "128", "context": [], "split": "train", "stage": "derivatives", "text": "For f(t) = 8t^2, find f'( 8 )."}
+{"answer": "1", "context": [], "split": "validation", "stage": "integrals", "text": "Integrate 2t from 0 to 1."}
+{"answer": "4", "context": [], "split": "test", "stage": "integrals", "text": "Integrate 2t from 0 to 2."}
+{"answer": "9", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 2t from 0 to 3."}
+{"answer": "16", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 2t from 0 to 4."}
+{"answer": "25", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 2t from 0 to 5."}
+{"answer": "36", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 2t from 0 to 6."}
+{"answer": "49", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 2t from 0 to 7."}
+{"answer": "64", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 2t from 0 to 8."}
+{"answer": "2", "context": [], "split": "test", "stage": "integrals", "text": "Integrate 4t from 0 to 1."}
+{"answer": "8", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 4t from 0 to 2."}
+{"answer": "18", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 4t from 0 to 3."}
+{"answer": "32", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 4t from 0 to 4."}
+{"answer": "50", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 4t from 0 to 5."}
+{"answer": "72", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 4t from 0 to 6."}
+{"answer": "98", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 4t from 0 to 7."}
+{"answer": "128", "context": [], "split": "validation", "stage": "integrals", "text": "Integrate 4t from 0 to 8."}
+{"answer": "3", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 6t from 0 to 1."}
+{"answer": "12", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 6t from 0 to 2."}
+{"answer": "27", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 6t from 0 to 3."}
+{"answer": "48", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 6t from 0 to 4."}
+{"answer": "75", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 6t from 0 to 5."}
+{"answer": "108", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 6t from 0 to 6."}
+{"answer": "147", "context": [], "split": "validation", "stage": "integrals", "text": "Integrate 6t from 0 to 7."}
+{"answer": "192", "context": [], "split": "test", "stage": "integrals", "text": "Integrate 6t from 0 to 8."}
+{"answer": "4", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 8t from 0 to 1."}
+{"answer": "16", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 8t from 0 to 2."}
+{"answer": "36", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 8t from 0 to 3."}
+{"answer": "64", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 8t from 0 to 4."}
+{"answer": "100", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 8t from 0 to 5."}
+{"answer": "144", "context": [], "split": "validation", "stage": "integrals", "text": "Integrate 8t from 0 to 6."}
+{"answer": "196", "context": [], "split": "test", "stage": "integrals", "text": "Integrate 8t from 0 to 7."}
+{"answer": "256", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 8t from 0 to 8."}
+{"answer": "5", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 10t from 0 to 1."}
+{"answer": "20", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 10t from 0 to 2."}
+{"answer": "45", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 10t from 0 to 3."}
+{"answer": "80", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 10t from 0 to 4."}
+{"answer": "125", "context": [], "split": "validation", "stage": "integrals", "text": "Integrate 10t from 0 to 5."}
+{"answer": "180", "context": [], "split": "test", "stage": "integrals", "text": "Integrate 10t from 0 to 6."}
+{"answer": "245", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 10t from 0 to 7."}
+{"answer": "320", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 10t from 0 to 8."}
+{"answer": "6", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 12t from 0 to 1."}
+{"answer": "24", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 12t from 0 to 2."}
+{"answer": "54", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 12t from 0 to 3."}
+{"answer": "96", "context": [], "split": "validation", "stage": "integrals", "text": "Integrate 12t from 0 to 4."}
+{"answer": "150", "context": [], "split": "test", "stage": "integrals", "text": "Integrate 12t from 0 to 5."}
+{"answer": "216", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 12t from 0 to 6."}
+{"answer": "294", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 12t from 0 to 7."}
+{"answer": "384", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 12t from 0 to 8."}
+{"answer": "7", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 14t from 0 to 1."}
+{"answer": "28", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 14t from 0 to 2."}
+{"answer": "63", "context": [], "split": "validation", "stage": "integrals", "text": "Integrate 14t from 0 to 3."}
+{"answer": "112", "context": [], "split": "test", "stage": "integrals", "text": "Integrate 14t from 0 to 4."}
+{"answer": "175", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 14t from 0 to 5."}
+{"answer": "252", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 14t from 0 to 6."}
+{"answer": "343", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 14t from 0 to 7."}
+{"answer": "448", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 14t from 0 to 8."}
+{"answer": "8", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 16t from 0 to 1."}
+{"answer": "32", "context": [], "split": "validation", "stage": "integrals", "text": "Integrate 16t from 0 to 2."}
+{"answer": "72", "context": [], "split": "test", "stage": "integrals", "text": "Integrate 16t from 0 to 3."}
+{"answer": "128", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 16t from 0 to 4."}
+{"answer": "200", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 16t from 0 to 5."}
+{"answer": "288", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 16t from 0 to 6."}
+{"answer": "392", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 16t from 0 to 7."}
+{"answer": "512", "context": [], "split": "train", "stage": "integrals", "text": "Integrate 16t from 0 to 8."}
+{"answer": "-1", "context": [], "split": "validation", "stage": "matrix-determinants", "text": "Find the determinant of [[1,1],[2,1]]."}
+{"answer": "0", "context": [], "split": "test", "stage": "matrix-determinants", "text": "Find the determinant of [[1,1],[2,2]]."}
+{"answer": "1", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[1,1],[2,3]]."}
+{"answer": "2", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[1,1],[2,4]]."}
+{"answer": "3", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[1,1],[2,5]]."}
+{"answer": "4", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[1,1],[2,6]]."}
+{"answer": "5", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[1,1],[2,7]]."}
+{"answer": "6", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[1,1],[2,8]]."}
+{"answer": "0", "context": [], "split": "test", "stage": "matrix-determinants", "text": "Find the determinant of [[2,1],[2,1]]."}
+{"answer": "2", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[2,1],[2,2]]."}
+{"answer": "4", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[2,1],[2,3]]."}
+{"answer": "6", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[2,1],[2,4]]."}
+{"answer": "8", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[2,1],[2,5]]."}
+{"answer": "10", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[2,1],[2,6]]."}
+{"answer": "12", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[2,1],[2,7]]."}
+{"answer": "14", "context": [], "split": "validation", "stage": "matrix-determinants", "text": "Find the determinant of [[2,1],[2,8]]."}
+{"answer": "1", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[3,1],[2,1]]."}
+{"answer": "4", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[3,1],[2,2]]."}
+{"answer": "7", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[3,1],[2,3]]."}
+{"answer": "10", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[3,1],[2,4]]."}
+{"answer": "13", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[3,1],[2,5]]."}
+{"answer": "16", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[3,1],[2,6]]."}
+{"answer": "19", "context": [], "split": "validation", "stage": "matrix-determinants", "text": "Find the determinant of [[3,1],[2,7]]."}
+{"answer": "22", "context": [], "split": "test", "stage": "matrix-determinants", "text": "Find the determinant of [[3,1],[2,8]]."}
+{"answer": "2", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[4,1],[2,1]]."}
+{"answer": "6", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[4,1],[2,2]]."}
+{"answer": "10", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[4,1],[2,3]]."}
+{"answer": "14", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[4,1],[2,4]]."}
+{"answer": "18", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[4,1],[2,5]]."}
+{"answer": "22", "context": [], "split": "validation", "stage": "matrix-determinants", "text": "Find the determinant of [[4,1],[2,6]]."}
+{"answer": "26", "context": [], "split": "test", "stage": "matrix-determinants", "text": "Find the determinant of [[4,1],[2,7]]."}
+{"answer": "30", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[4,1],[2,8]]."}
+{"answer": "3", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[5,1],[2,1]]."}
+{"answer": "8", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[5,1],[2,2]]."}
+{"answer": "13", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[5,1],[2,3]]."}
+{"answer": "18", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[5,1],[2,4]]."}
+{"answer": "23", "context": [], "split": "validation", "stage": "matrix-determinants", "text": "Find the determinant of [[5,1],[2,5]]."}
+{"answer": "28", "context": [], "split": "test", "stage": "matrix-determinants", "text": "Find the determinant of [[5,1],[2,6]]."}
+{"answer": "33", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[5,1],[2,7]]."}
+{"answer": "38", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[5,1],[2,8]]."}
+{"answer": "4", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[6,1],[2,1]]."}
+{"answer": "10", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[6,1],[2,2]]."}
+{"answer": "16", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[6,1],[2,3]]."}
+{"answer": "22", "context": [], "split": "validation", "stage": "matrix-determinants", "text": "Find the determinant of [[6,1],[2,4]]."}
+{"answer": "28", "context": [], "split": "test", "stage": "matrix-determinants", "text": "Find the determinant of [[6,1],[2,5]]."}
+{"answer": "34", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[6,1],[2,6]]."}
+{"answer": "40", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[6,1],[2,7]]."}
+{"answer": "46", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[6,1],[2,8]]."}
+{"answer": "5", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[7,1],[2,1]]."}
+{"answer": "12", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[7,1],[2,2]]."}
+{"answer": "19", "context": [], "split": "validation", "stage": "matrix-determinants", "text": "Find the determinant of [[7,1],[2,3]]."}
+{"answer": "26", "context": [], "split": "test", "stage": "matrix-determinants", "text": "Find the determinant of [[7,1],[2,4]]."}
+{"answer": "33", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[7,1],[2,5]]."}
+{"answer": "40", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[7,1],[2,6]]."}
+{"answer": "47", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[7,1],[2,7]]."}
+{"answer": "54", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[7,1],[2,8]]."}
+{"answer": "6", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[8,1],[2,1]]."}
+{"answer": "14", "context": [], "split": "validation", "stage": "matrix-determinants", "text": "Find the determinant of [[8,1],[2,2]]."}
+{"answer": "22", "context": [], "split": "test", "stage": "matrix-determinants", "text": "Find the determinant of [[8,1],[2,3]]."}
+{"answer": "30", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[8,1],[2,4]]."}
+{"answer": "38", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[8,1],[2,5]]."}
+{"answer": "46", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[8,1],[2,6]]."}
+{"answer": "54", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[8,1],[2,7]]."}
+{"answer": "62", "context": [], "split": "train", "stage": "matrix-determinants", "text": "Find the determinant of [[8,1],[2,8]]."}

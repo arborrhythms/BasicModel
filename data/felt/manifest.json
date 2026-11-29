@@ -590,8 +590,7 @@
   ]
  ],
  "longest_text": {
-  "bytes": 48,
-  "words": 10
+  "bytes": 48
  },
  "never_direct": "rows are sentences of words beside images of pixel steps; no digit, numeric code or readout reaches a text",
  "reserved": {

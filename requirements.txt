@@ -16,3 +16,5 @@ lxml
 md2typst
 typst
 tylax
+nbclient
+ipykernel

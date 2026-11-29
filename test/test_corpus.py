@@ -125,14 +125,14 @@ def test_unit_limit_excludes_the_whole_record_and_preserves_its_source_gap(tmp_p
     from data import Data
     from Corpus import unit_capacity_bound
     rows = [dict(text=text, split='train', stage=0, document='one', sentence=i)
-            for i, text in enumerate(('alphabet.', 'a !!!!!!', 'another.'))]
+            for i, text in enumerate(('ab.', 'a !!!!!!', 'xy.'))]
     data = Data()
     data.load('curriculum', dat={'corpusManifest': str(manifest(tmp_path, rows)),
-              'maxSentenceUnits': 4}, max_sentence_words=4)
-    assert data.train_input == ['alphabet.', 'another.']
+              'maxSentenceUnits': 4})
+    assert data.train_input == ['ab.', 'xy.']
     assert [row['sentence'] for row in data.source_addresses['train']] == [0, 2]
     assert data.source_manifest['excluded_unit_bound'] == 1
-    assert unit_capacity_bound('alphabet.') == 3
+    assert unit_capacity_bound('alphabet.') == 10
 
 
 def test_unit_bound_covers_every_native_refinement_cut():

@@ -1,0 +1,16 @@
+{
+ "train": [
+  {"context":["When the ferry stopped, Mara folded the still-dry umbrella. The rain had only been a warning on the radio."],"text":"Did it rain on Mara?","answer":"no"},
+  {"context":["Nico carried a chipped cup across the city. His sister had made it before she left."],"text":"Who made the cup?","answer":"his sister"},
+  {"context":["The study assigned villages, rather than individual houses, to treatment. Houses in the same village shared a water supply."],"text":"What was the unit of assignment?","answer":"village"},
+  {"context":["A bounded sequence can have several accumulation points. Convergence requires a unique limit."],"text":"Does boundedness alone imply convergence?","answer":"no"}
+ ],
+ "validation": [
+  {"context":["The last train left. Nell still held two tickets, although her brother's chair had been empty all winter."],"text":"How many tickets did Nell keep?","answer":"two"},
+  {"context":["Every instrument used the same clock. Agreement among the instruments could therefore conceal a common timing error."],"text":"Could all the instruments agree and still be wrong?","answer":"yes"}
+ ],
+ "test": [
+  {"context":["When the bell rang, Ivo set a second bowl on the table. Only then did he remember posting the key back to his former lodger."],"text":"Who had moved away?","answer":"his former lodger"},
+  {"context":["A survey recruited volunteers at a clinic. Its authors generalized the answers to everyone in the city."],"text":"Where were the volunteers recruited?","answer":"at a clinic"}
+ ]
+}

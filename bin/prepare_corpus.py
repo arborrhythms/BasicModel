@@ -85,7 +85,7 @@ def vocabulary(paths, config):
         label = re.sub(r'\([^)]*\)', '', label)
         for form in label.split('/'):
             form = ' '.join(form.split())
-            if form and all(c.isalpha() or c in " '-" for c in form):
+            if form:
                 first[form] = min(age, first.get(form, age))
     for form, age in sorted(first.items(), key=lambda pair: (pair[1], pair[0])):
         identity = 'vocabulary:' + hashlib.sha256(form.encode()).hexdigest()

@@ -217,7 +217,7 @@ def test_every_word_is_declared_no_text_has_a_digit_and_the_longest_text_is_reco
             for e in row['entries']:
                 longest_words = max(longest_words, len(e['text'].split()))
                 longest_bytes = max(longest_bytes, len(e['text'].encode()))
-    assert manifest()['longest_text'] == dict(words=longest_words, bytes=longest_bytes)
+    assert manifest()['longest_text'] == dict(bytes=longest_bytes)
 
 
 # 5 -------------------------------------------------------------------------

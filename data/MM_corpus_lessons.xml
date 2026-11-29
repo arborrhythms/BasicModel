@@ -5,6 +5,7 @@
        Item 2.7 bounded native lesson measurement. Orders zero through two
        are reserved before construction; words, orders and choices are learned. -->
   <architecture>
+    <inputIntensity>1</inputIntensity><sceneShape>8 8 8</sceneShape>
     <bindingDepth>3</bindingDepth><conceptLayers>3</conceptLayers>
     <conceptBinding>aligned</conceptBinding><syntacticOrder>0</syntacticOrder>
     <mereologyRaise>true</mereologyRaise><serialObjectMeta>true</serialObjectMeta>

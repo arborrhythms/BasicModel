@@ -10,6 +10,14 @@
    "source": "data/games/manifest.json"
   },
   {
+   "name": "felt validation, test, generalization and contrast",
+   "source": "data/felt/manifest.json"
+  },
+  {
+   "name": "academic and multimodal validation and test",
+   "source": "data/math/exercises.jsonl"
+  },
+  {
    "name": "math.validation, math.test, math.beyond",
    "source": "data/math/manifest.json"
   },
@@ -21,7 +29,7 @@
   },
   {
    "name": "held-out cost (H11)",
-   "sha256": "dac3dacc2e1c197e3918d2760237ce720af9709d7f055434d5a725ecaf0bcd4e",
+   "sha256": "9f160791e925dcf64ee4c3ce1d33a0fa0bc3d6843c9d083bd3c82d8bcc9218db",
    "source": "data/eval/heldout-cost.json"
   },
   {
@@ -46,8 +54,8 @@
   "B3"
  ],
  "part_b_scan": {
-  "held_out_digest": "c62f6123b5f8d57b4b71563e347bc28db62539a639b8ba31d33e8240a916b64b",
-  "held_out_sentences": 2456,
+  "held_out_digest": "233e3333f81c8b5187dd5cb275ade108693e45d5f7d19590e22abdc4f3a9b8c8",
+  "held_out_sentences": 3612,
   "occurrences": {
    "a cat.": 13,
    "dog fish.": 1,
@@ -55,8 +63,10 @@
    "hen.": 1,
    "nora.": 2,
    "rests.": 1,
+   "seven.": 103,
    "the cat.": 11,
    "the dog.": 7,
+   "three.": 265,
    "violet.": 43
   },
   "sentences_scanned": 3421205
@@ -68,6 +78,14 @@
     {
      "path": "data/lessons/parts-of-speech.json",
      "sha256": "4c2345434591b73569273da06cedf70af928d3b37eeb8065c355193abea95a72"
+    },
+    {
+     "path": "data/math/cut.jsonl",
+     "sha256": "2efacb5f8895195d63b6390d989c6f57a280a313e42776c637d72c635740a9f4"
+    },
+    {
+     "path": "data/lessons/early-age.json",
+     "sha256": "89cc22d2c72381164d4a2eae4db1f8672ac6643fa3611b97ce08a487ae4e5a54"
     }
    ],
    "lessons": [
@@ -85,6 +103,10 @@
     {
      "path": "data/games/manifest.json",
      "sha256": "694059aab1b6bc6c315198244239b9f6ecdcaa0e439ab0c25c2f0e0524c7a01a"
+    },
+    {
+     "path": "data/felt/manifest.json",
+     "sha256": "9b96f134495787fd73ea6424bdda016812d4dc8b7474266bbaa673689f0ad332"
     }
    ],
    "lessons": [
@@ -103,7 +125,15 @@
    "files": [
     {
      "path": "data/math/manifest.json",
-     "sha256": "d64787a9597ab081c4e16ce246e2b51c2a3a0df05d46aa5801822b742233686b"
+     "sha256": "4942e7cecdf9a6827bbc08e6327721c7c6270fa074ab532bb3268def3f69f52a"
+    },
+    {
+     "path": "data/math/exercises.jsonl",
+     "sha256": "69dc552487883b75a67eff7bf31717ba057941a6d582a27ab53c834aad09cf1c"
+    },
+    {
+     "path": "data/lessons/passage-transfer.json",
+     "sha256": "2cc5b43b8e85554426a3d92e2677d5ce17fa625cd65319070065020f850f2229"
     }
    ],
    "name": "math"

@@ -814,6 +814,8 @@ class Data():
             self.loadInline(dat or {})
         if dataset == "math":
             self.loadMath(dat or {})
+        if dataset == "felt":
+            self.loadFelt()
         if dataset == "math_chain":
             self.loadMathChain(dat or {})
         if dataset == "mnist":
@@ -1414,23 +1416,55 @@ class Data():
         self.test_output       = data["test"]["label"]
         self.processLM(data)
 
+    def loadFelt(self):
+        """Keep the native scene, question index and document address for every row."""
+        from felt_world_corpus import FELT, load, rows
+        from training_corpus import sha256_file
+        manifest = FELT / 'manifest.json'
+        files = json.loads(manifest.read_text())['files']
+        payload, targets, addresses = {}, {}, {}
+        for part in ('train', 'validation', 'test'):
+            payload[part], targets[part], addresses[part] = [], [], []
+            for entry in files:
+                for document in load(entry['category'], part):
+                    inputs, question, answer = rows(document)
+                    for i, item in enumerate(inputs):
+                        addresses[part].append(dict(split=part, row=len(payload[part]),
+                            document=document.key, sentence=i, char_start=0,
+                            char_end=len(item['text']), external_id=None, source_time=None))
+                        payload[part].append(item)
+                        targets[part].append(answer if i == question else None)
+        self.source_manifest = dict(dataset='felt', content_sha256=sha256_file(manifest))
+        self.processLM({k: dict(text=[r['text'] for r in group],label=[])
+                        for k, group in payload.items()})
+        for part, group in payload.items():
+            setattr(self, part+'_input', group)
+        self.text_answers = targets
+        self.has_supervised_outputs = True
+        self.source_addresses = addresses
+
     def loadMathChain(self, dat=None):
         """Opaque-word worked corpus; labels are text, never numeral vectors."""
         self.__dict__.pop('math_range', None)
         self.__dict__.pop('math_problems', None)
-        from math_chain_corpus import MathChainCorpus
-        self.math_chain_corpus = MathChainCorpus()
         self.refresh_math_chain(answer_line=True)
 
     def refresh_math_chain(self, *, answer_line=True):
-        """Fresh source presentations, with premises shuffled each epoch.
+        """Restore the frozen grade order and the requested answer supervision.
 
         Exact records stay on this data/evaluation owner. Only the ordinary
         sentence strings, document addresses and separately held labels reach
         the learner. Validation/test sources stop at the question.
         """
         from math_chain_corpus import flatten
-        presentations = self.math_chain_corpus.presentation(answer_line=answer_line)
+        from pathlib import Path
+        from math_chain_corpus import frozen_documents
+        presentations = frozen_documents(Path(__file__).resolve().parents[1] / 'data/math')
+        if not answer_line:
+            from dataclasses import replace
+            presentations['train'] = [replace(doc, sentences=doc.sentences[:-1])
+                if doc.sentences[-1].startswith('the answer is ') else doc
+                for doc in presentations['train']]
         flat = {name: flatten(documents, supplied=answer_line and name == 'train')
                 for name, documents in presentations.items()}
         self.source_manifest = dict(dataset='math_chain')
@@ -1705,7 +1739,6 @@ class Data():
         # word tokens vs. ~3000 for a full document under the per-char
         # whitespace/punct lexer).
         from util import parse
-        import Meronomy
         split_sentences = {"train": [], "validation": [], "test": []}
         split_addresses = {"train": [], "validation": [], "test": []}
         docs_seen = 0
@@ -1719,18 +1752,17 @@ class Data():
                     parse(doc, lex='sentences')):
                 if sent_text.strip():
                     if max_sentence_words is not None:
-                        n_words = len(Meronomy.word_spans(
-                            sent_text.encode("ascii", errors="replace")))
-                        if n_words > int(max_sentence_words):
+                        n_bytes = len(sent_text.encode("utf-8"))
+                        if n_bytes > int(max_sentence_words):
                             # Whole-sentence contract: exclude the rare
                             # outlier rather than clipping it into a
                             # semantically incomplete training example.
                             overlong_sentences += 1
                             continue
                     if max_tokens is not None:
-                        words = sent_text.split()
-                        sent_text = " ".join(
-                            words[:max(1, int(max_tokens))])
+                        if len(sent_text.encode("utf-8")) > int(max_tokens):
+                            overlong_sentences += 1
+                            continue
                     row = len(split_sentences[split])
                     split_sentences[split].append(sent_text)
                     split_addresses[split].append({

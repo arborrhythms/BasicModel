@@ -23,6 +23,16 @@
   "2: worked steps asked as intermediate questions with supplied answers"
  ],
  "generator": "bin/math_chain_corpus.py",
+ "graded_lessons": [
+  {
+   "file": "cut.jsonl",
+   "sha256": "2efacb5f8895195d63b6390d989c6f57a280a313e42776c637d72c635740a9f4"
+  },
+  {
+   "file": "exercises.jsonl",
+   "sha256": "69dc552487883b75a67eff7bf31717ba057941a6d582a27ab53c834aad09cf1c"
+  }
+ ],
  "grades": [
   {
    "description": "every successor fact, in both stated forms; train only",

@@ -35,7 +35,7 @@ def assembly_manifest_sha256(path):
     return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def units(root):
+def units(root, *, include_extensions=True):
     """Every part A item as (kind, split, key, sentences), the unit of disjointness."""
     root = Path(root)
     out = []
@@ -56,22 +56,39 @@ def units(root):
         for line in (root / 'data/math' / grade['file']).read_text().splitlines():
             row = json.loads(line)
             out.append(('math', row['split'], row['document']['key'], tuple(row['document']['sentences'])))
+    if include_extensions:
+        felt = json.loads((root/'data/felt/manifest.json').read_text())
+        for entry in felt['files']:
+            for line in (root/'data/felt'/entry['path']).read_text().splitlines():
+                row = json.loads(line)
+                out.append(('felt',row['split'],row['key'],tuple(row['entries'])))
+        for i,line in enumerate((root/'data/math/exercises.jsonl').read_text().splitlines()):
+            row = json.loads(line)
+            out.append(('exercises',row['split'],f"{row['stage']}-{i}",
+                        (*row['context'],row['text'])))
     return out
 
 
-HELD = ('heldout', 'validation', 'test', 'transfer', 'beyond')
-VALIDATION = {'lessons': 'heldout', 'games': 'validation', 'math': 'validation'}
+HELD = ('heldout', 'validation', 'test', 'transfer', 'beyond', 'contrast', 'inference', 'witness', 'haystack', 'generalization')
+VALIDATION = {'lessons': 'heldout', 'games': 'validation', 'math': 'validation', 'felt':'validation', 'exercises':'validation'}
 
 
 def unit_text(sentences):
+    if any(isinstance(s,dict) for s in sentences):
+        return json.dumps(sentences,sort_keys=True,separators=(',',':'))
     return normalize(' '.join(sentences))
 
 
 def held_out_sentences(items):
     """Sentences that occur in held-out items and in no part A training item."""
-    trained = {normalize(s) for kind, split, key, sentences in items if split not in HELD for s in sentences}
+    def texts(sentences):
+        for s in sentences:
+            text = s['text'] if isinstance(s,dict) else s
+            if text:
+                yield text
+    trained = {normalize(s) for kind, split, key, sentences in items if split not in HELD for s in texts(sentences)}
     return sorted({normalize(s) for kind, split, key, sentences in items if split in HELD
-                   for s in sentences} - trained)
+                   for s in texts(sentences)} - trained)
 
 
 def scan_assembly(sqlite_path, sentences):
@@ -121,12 +138,14 @@ def freeze(root, local_root):
         order=['A1', 'A2', 'A3', 'B1', 'B2', 'B3'],
         stages=dict(
             A1=dict(name='words only', lessons=['words', 'interpret'],
-                    files=[hashed('data/lessons/parts-of-speech.json')]),
+                    files=[hashed('data/lessons/parts-of-speech.json'), hashed('data/math/cut.jsonl'),
+                           hashed('data/lessons/early-age.json')]),
             A2=dict(name='simple sentences and synthetics',
                     lessons=['clause', 'ask', 'verb', 'modifiers', 'determiners', 'adverb',
                              'prepositions', 'relations'],
-                    files=[hashed('data/lessons/parts-of-speech.json'), hashed('data/games/manifest.json')]),
-            A3=dict(name='math', files=[hashed('data/math/manifest.json')]),
+                    files=[hashed('data/lessons/parts-of-speech.json'), hashed('data/games/manifest.json'),
+                           hashed('data/felt/manifest.json')]),
+            A3=dict(name='math', files=[hashed('data/math/manifest.json'), hashed('data/math/exercises.jsonl'), hashed('data/lessons/passage-transfer.json')]),
             B1=dict(name='developmental text', local=True, path='data/corpus/assembly-01/',
                     recipe=hashed('data/corpus-sources.json'),
                     manifest_hash_rule=ASSEMBLY_HASH_RULE,
@@ -141,6 +160,8 @@ def freeze(root, local_root):
         heldout=[
             dict(name='lessons.heldout', source='data/lessons/parts-of-speech.json'),
             dict(name='games.validation, games.test, games.transfer', source='data/games/manifest.json'),
+            dict(name='felt validation, test, generalization and contrast', source='data/felt/manifest.json'),
+            dict(name='academic and multimodal validation and test', source='data/math/exercises.jsonl'),
             dict(name='math.validation, math.test, math.beyond', source='data/math/manifest.json'),
             dict(name='next-word gate', source='data/eval/nanochat_grammar_gate.json',
                  sha256=sha256_file(root / 'data/eval/nanochat_grammar_gate.json'),

@@ -448,7 +448,7 @@ def _answer(model, case, index, answers):
         question = What.supervised(index, split='train', prompt=case.prompt)
         source = model.inputSpace.prepInput([case.text])
         batch, _ = model.runBatch(train=False, optimizer=None, batchSize=1, split='train',
-            questions=(question,), batch_override=(source, torch.empty(1, 0)))
+            questions=(question,), batch_override=(source, torch.empty(1, 0, device=source.device)))
         returned = None if batch is None else batch.outputPred
         if returned is None or returned.is_floating_point():
             return None
