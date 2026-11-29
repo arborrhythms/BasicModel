@@ -71,12 +71,15 @@ def object_identity(owner, reference):
 
 
 def generated(model, words, counts, truncated, bank, trace, *, when=None, references=(), depths=None,
-              places=None):
+              places=None, delimiters=None):
     """The walk's leaves ``words`` ``[B, W, D]`` as a field of terminals.
     ``places`` (``starts`` ``[B, W]``, ``placed`` ``[B, W]``), where
     given, are each placed leaf's own start (a reconstruction's, from the
     row of the word read), its extent the length of the form it is said
-    by; the other words are said in turn at a cursor."""
+    by; the other words are said in turn at a cursor. ``delimiters``
+    ``[B, W + 1, R]``, where given, are the runs held before the first
+    terminal and after each (percept rows, ``-1`` past the last): each unit
+    is said, in order, after the terminal it follows, by its own spelling."""
     from SentenceUnderstanding import readback_scores
     owner = model._concept_owner()
     B, W, D = words.shape
@@ -136,21 +139,34 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
             if not ordinary:
                 said[b][w] = reference if reference is not None else ('sym', identity)
     where = selected.new_zeros(B, W, 2)
+    held = None if delimiters is None else delimiters.tolist()
+    spelled = model.perceptualSpace.percept_store.inverse_table
+    spoken = (None if held is None else
+              selected.new_full((B, W + 1, delimiters.shape[-1], 2), -1).tolist())
+    def say(b, gap, cursor):
+        # A delimiter is a percept with no concept row, said at the cursor.
+        for k, row in enumerate(held[b][gap] if held is not None else ()):
+            if row < 0:
+                break
+            spoken[b][gap][k] = [row, cursor]
+            cursor += len(spelled[row])
+        return cursor
     for b in range(B):
-        cursor = 0
+        cursor = say(b, 0, 0)
         for w in range(min(W, int(counts[b]))):
             if not bool(active[b, w]):
                 continue
             raw = owner.word_surface_for_row(int(selected[b, w]))
             if raw is None:
                 raise ValueError('a generated terminal has no owned native surface')
-            # Each terminal follows the last; a space is said only as a
-            # terminal of its own. The idea's root carries one place, not its span.
+            # Each terminal follows the last, and the run held after it
+            # follows it. The idea's root carries one place, not its span.
             where[b, w] = where.new_tensor((cursor, cursor + len(raw)))
             if places is not None and bool(places[1][b, w]):
                 start = int(places[0][b, w])
                 where[b, w] = where.new_tensor((start, start + len(raw)))
-            cursor += len(raw)
+            cursor = say(b, w + 1, int(where[b, w, 1])) + cursor + len(raw) - int(where[b, w, 1])
+    spoken = None if spoken is None else torch.tensor(spoken, device=words.device).flatten(1, 2)
     wires = None
     if when is None:
         tick = model.present()
@@ -185,9 +201,10 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         return evidence
     realization = ConceptualField(ids,
         torch.where(has_spelling[None, ..., None], align(realization), align(reconstruction)),
-        where, when, None, wires)
+        where, when, None, wires, spoken)
+    from dataclasses import replace as with_wires
+    reconstruction = with_wires(reconstruction, said=spoken)
     if wires is not None:
-        from dataclasses import replace as with_wires
         reconstruction = with_wires(reconstruction, wires=wires)
     if depths is None:
         raise ValueError('an emitted field requires the native generate walk root count')

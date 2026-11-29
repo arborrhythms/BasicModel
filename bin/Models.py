@@ -9981,13 +9981,15 @@ class BasicModel(BaseModel):
         return list({id(p): p for p in params}.values())
 
     def generate(self, idea, *, structure, occupied, infix_rows, walk_options, prepared, when=None,
-                 references=(), work=None, places=None):
+                 references=(), work=None, places=None, delimiters=None):
         """System 2 emits terminals; the occurrence writer supplies order zero.
         ``places``: by row, ``(start, reference)`` of each terminal put
         out, in order, where the walk was given it (a reconstruction
         following the tree's edges: the place's start and the concept it is
         said by), or ``None``; elsewhere the writer says the terminals in
-        turn."""
+        turn. ``delimiters``: by row, the delimiter runs held before the
+        first terminal and after each (percept rows), or ``None``: the
+        writer says them between the terminals."""
         budget = self._walk_budget()
         if work is not None:
             streams = max(1, int(occupied.any(-1).sum()))
@@ -10086,8 +10088,13 @@ class BasicModel(BaseModel):
                         starts[b, w] = int(start)
                         placed[b, w] = True
             given = (starts, placed)
+        runs = None
+        if delimiters is not None and any(row is not None for row in delimiters):
+            from WordSurfaces import run_table
+            runs = run_table(delimiters, words.shape[1], int(TheXMLConfig.get('architecture.delimiterRun')),
+                             device=words.device)
         return generated(self, words, n_emitted, output_truncated, bank,
-                         self._last_output_walk_trace, when=when, places=given,
+                         self._last_output_walk_trace, when=when, places=given, delimiters=runs,
                          depths=occupied.long().sum(-1),
                          references=tuple(tuple(row) for row in said))
 
@@ -10187,10 +10194,6 @@ class BasicModel(BaseModel):
             texts = generated.texts(surface)
             activity = realized._radix_activity
             amounts = activity.amounts
-            if activity.separators is not None:
-                # The native writer puts a space in each interior separator.
-                space = F.one_hot(surface.new_tensor(32).long(), 256).to(amounts)
-                amounts = torch.where(activity.separators[..., None], space, amounts)
             construction = AnswerConstruction(actual=actual, derivation=derivation, byte_amounts=amounts,
                 concepts=walked, percepts=percepts, surface=surface,
                 trace=derivation.grammar_trace + ({'operation': 'generate:grammar'},
@@ -13488,14 +13491,27 @@ class BasicModel(BaseModel):
         # selected operations with the source positions it already consumes.
         # On a retained walk the existing index already owns those records.
         need_index = kept_entries is None or any(entry is None for entry in kept_entries)
+        # The delimiter runs read after each unit ride the same transfer.
+        stem = getattr(self.perceptualSpace, '_forward_input', None) or {}
+        runs = stem.get('unit_runs')
+        if torch.is_tensor(runs) and runs.shape[:2] == (rows.shape[0], rows.shape[1] + 1):
+            runs = torch.cat((runs, stem['unit_runs_beyond'][..., None]), -1)
+        else:
+            runs = None
+        host_runs = None
         if need_index:
             records = [header, actions]
             if parse_roots is not None:
                 records.extend((self._reconstruction_stack()._parse_pairs, parse_roots, structural_columns))
+                if runs is not None:
+                    records.append(runs.to(header))
             packed = torch.cat([value.flatten(1) for value in records], 1).cpu()
             host_header, host_actions, *host_parse = [
                 part.reshape(value.shape) for value, part in zip(records,
                     packed.split([value.flatten(1).shape[1] for value in records], dim=1))]
+            if parse_roots is not None and runs is not None:
+                from WordSurfaces import held_runs
+                host_runs = held_runs(host_parse.pop().tolist())
             metadata = host_header.tolist()
             host_actions_list = host_actions.tolist()
             host_parse_lists = tuple(part.tolist() for part in host_parse)
@@ -13582,7 +13598,8 @@ class BasicModel(BaseModel):
                 from ParseForest import ParseForest
                 pairs, roots, choices = host_parse_lists
                 action_index = ParseForest(acts[:L], host_actions_list[b][:L], source_positions[:n],
-                    pairs[b], roots[b], choices[b][:L], self.languageSpace)
+                    pairs[b], roots[b], choices[b][:L], self.languageSpace,
+                    runs=None if host_runs is None else host_runs[b])
             else:
                 action_index = ReadingIndex(acts[:L], n, self.languageSpace,
                     records=host_actions_list[b][:L])

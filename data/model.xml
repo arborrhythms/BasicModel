@@ -35,7 +35,7 @@
     <candidateCapacity>64</candidateCapacity>
     <candidatePenalty>0.2</candidatePenalty>
     <!-- The most things present at one look whose offers are read; more raises. -->
-    <candidateThings>64</candidateThings>
+    <candidateThings>128</candidateThings>
     <!-- The least value at which a structure is read. -->
     <structureReadThreshold>0.001</structureReadThreshold>
     <!-- The rows of the table a look presents: the attended percepts, half
@@ -53,6 +53,9 @@
     <generateBudget>32</generateBudget>
     <!-- Raw bytes in one word; lexical tables reserve EOS separately. -->
     <wordSurfaceCapacity>64</wordSurfaceCapacity>
+    <!-- The delimiter units held in a row between two constituents (and
+         before the first and after the last); more are counted, not held. -->
+    <delimiterRun>4</delimiterRun>
     <!-- Cued retrieval scores this many recent candidates, then returns top-K. -->
     <ltmWindow>1024</ltmWindow>
     <!-- LTM retention: bounded age and value choose rows under capacity pressure. -->

@@ -101,8 +101,8 @@ def test_looks_extend_one_head_and_commit_it_once(tmp_path, monkeypatch, eager_r
         arriving, retained, surfaces = {}, [], []
         times = []
 
-        def appended(parts, head, occurrence):
-            result = append(parts, head, occurrence)
+        def appended(parts, head, occurrence, between=None):
+            result = append(parts, head, occurrence, between)
             prior = arriving.get(parts, ())
             assert tuple(parts.leaves(result)) == (*prior, (OCCURRENCE, occurrence))
             assert len(parts) == len(prior)

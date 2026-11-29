@@ -492,6 +492,25 @@ def delimiter_spans(surface, spans, values):
     return (hi - lo == 1) & values.to(surface.device)[first]
 
 
+def delimiter_runs(surface, values, rows, lo, hi, capacity):
+    """The delimiter units read in each stretch ``[lo, hi)`` (``[B, G]``) of
+    ``surface`` ``[B, L]``, in order: each one byte whose value the cut
+    turned on (``values`` ``[256]``), held by its percept row (``rows``
+    ``[256]``). Returns ``(held [B, G, capacity], beyond [B, G])``: the
+    first ``capacity`` rows (``-1`` past the last) and how many more were
+    read there and are not held."""
+    surface = surface.long() & 255
+    places = torch.arange(surface.shape[1], device=surface.device)
+    read = (values.to(surface.device)[surface] & (surface != 0))[:, None]
+    inside = read & (places >= lo[..., None]) & (places < hi[..., None])        # [B, G, L]
+    rank = inside.long().cumsum(-1) - 1
+    kept = inside & (rank < capacity)
+    held = lo.new_full((*lo.shape, capacity + 1), -1).scatter(
+        -1, torch.where(kept, rank, capacity),
+        torch.where(kept, rows.to(surface.device)[surface][:, None].expand_as(rank), -1))
+    return held[..., :capacity], (inside.long().sum(-1) - capacity).clamp_min(0)
+
+
 def grammar_leaves(surface, spans, active, delimiters=None):
     """Every present unit of the native byte presentation is a leaf, but a
     delimiter (``delimiters`` ``[B, W]``, the units the cut stands alone)."""
@@ -504,3 +523,32 @@ def primitive_support(data, valid):
     """Compatibility for explicit banks; only scatter indices become int64."""
     return torch.zeros(*data.shape[:2], 256, dtype=torch.int32, device=data.device).scatter_add(
         -1, data.long(), valid.to(torch.int32)).bool()
+
+
+def held_runs(rows):
+    """Host runs by row ``[B][W + 1][R]`` from ``unit_runs`` with its count
+    beyond appended last on each slot; a run longer than ``R`` is warned of,
+    its first ``R`` units held."""
+    unheld(sum(slot[-1] for row in rows for slot in row))
+    return [[slot[:-1] for slot in row] for row in rows]
+
+
+def unheld(count):
+    """Warn of delimiter units read in a row beyond what a run holds."""
+    if count:
+        import warnings
+        warnings.warn(f'{count} delimiter units read in a row beyond architecture.delimiterRun '
+                      'are not held and not said', RuntimeWarning, stacklevel=3)
+
+
+def run_table(runs, width, capacity, *, device=None):
+    """Held runs by row (each ``None`` or a list of runs of percept rows,
+    one before the first terminal and one after each) as ``[B, width + 1,
+    capacity]``, ``-1`` past each run's last."""
+    table = torch.full((len(runs), width + 1, capacity), -1, dtype=torch.long)
+    for b, row in enumerate(runs):
+        for gap, run in enumerate((row or ())[:width + 1]):
+            run = tuple(run)[:capacity]
+            if run:
+                table[b, gap, :len(run)] = torch.tensor(run)
+    return table.to(device)

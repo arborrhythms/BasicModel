@@ -57,12 +57,15 @@ def open_field(model, sid, a0):
     return field
 
 
-def sentence_generated(model, record, *, slots=None, occupied=None, places=None, **walk_options):
+def sentence_generated(model, record, *, slots=None, occupied=None, places=None, delimiters=None,
+                       **walk_options):
     """Unfold this sentence's idea through the shared generate walk: its
     untransformed end slots, or ``slots`` ``[B, K, D]`` (newest first) with
     ``occupied`` ``[B, K]`` where given. ``places``: by row, the extent of
     each leaf the walk puts out, in order, where its occurrence gives it
-    (``None`` for a row with none)."""
+    (``None`` for a row with none). ``delimiters``: by row, the runs held
+    before the first leaf put out and after each (``None`` for a row with
+    none)."""
     from Generative import walk_bank
     from Output import PreparedGeneration
     if slots is None:
@@ -75,7 +78,7 @@ def sentence_generated(model, record, *, slots=None, occupied=None, places=None,
     prepared = PreparedGeneration((), slots, bank, None, torch.is_grad_enabled())
     return model.generate(slots, structure=record, occupied=occupied, infix_rows=None,
                           walk_options=walk_options, prepared=prepared,
-                          when=record.open_field.when[:, :1], places=places)
+                          when=record.open_field.when[:, :1], places=places, delimiters=delimiters)
 
 
 def walk_action(language, kind, operation):
@@ -110,9 +113,11 @@ def taken_steps(model, record, programs):
 
     Returns the slots ``[B, K, D]``, ``occupied`` ``[B, K]``, the actions
     ``[B, T]`` (``-1`` past a row's last), a count of what was met, the
-    operands given (``values`` ``[B, T, 2, D]``, ``given`` ``[B, T]``) and,
+    operands given (``values`` ``[B, T, 2, D]``, ``given`` ``[B, T]``),
     by row, each said word's ``(start, reference)`` in the order the walk
-    puts them out (``None`` for a row that follows no edge)."""
+    puts them out (``None`` for a row that follows no edge) and, by row, the
+    delimiter runs the reading holds: before the first word put out, then
+    after each, in the same order (``None`` for a row that holds none)."""
     from DerivationReconstruction import recorded_index
     language = model.languageSpace
     stop = len(language._generate_binary_ops) + len(language._generate_unary_ops)
@@ -121,21 +126,22 @@ def taken_steps(model, record, programs):
     met = dict(rows=0, roots_composed=0, roots_alone=0, steps=0, binds=0, lacking=0, over_budget=0,
                unfinished=0, lacking_rules={}, rows_followed=0, words_followed=0, words_unnamed=0)
     said = [said_words(model, programs[b] if b < len(programs) else None, b, met) for b in range(B)]
-    K = max([K] + [len(words) for words in said if words])
+    K = max([K] + [len(words[0]) for words in said if words])
     slots = record.end_slots.new_zeros(B, K, D)
     occupied = torch.zeros(B, K, dtype=torch.bool, device=slots.device)
     actions = torch.full((B, T), -1, dtype=torch.long, device=slots.device)
     operands = record.end_slots.new_zeros(B, T, 2, D)
     followed = torch.zeros(B, T, dtype=torch.bool, device=slots.device)
     places = [None] * B
+    delimiters = [None] * B
     for b in range(B):
         program = programs[b] if b < len(programs) else None
         depth = int(record.end_depth[b])
         if program is None or depth <= 0:
             met['unfinished'] += depth < 0
             continue
-        words = said[b]
-        if words is not None:
+        if said[b] is not None:
+            words, before, after = said[b]
             if not words:
                 continue
             met['rows'] += 1
@@ -150,7 +156,9 @@ def taken_steps(model, record, programs):
                 actions[b, t] = stop
                 followed[b, t] = True
                 operands[b, t, :, :len(code)] = code
-            places[b] = [(start, ('sym', concept)) for concept, start, _ in words[:n]]
+            places[b] = [(start, ('sym', concept)) for concept, start, _, _ in words[:n]]
+            runs = [run for _, _, _, run in words[:n]]
+            delimiters[b] = [before, *runs[:-1], runs[-1] + after]
             continue
         reading = recorded_index(language, program)
         roots = reading.roots
@@ -168,13 +176,28 @@ def taken_steps(model, record, programs):
             slots[b, k] = values[j]
             occupied[b, k] = True
         # The walk's stack, bottom to top: the oldest kept root at the bottom.
-        stack = [roots[depth - 1 - j] for j in reversed(kept)]
-        taken = []
+        # A held run lies on it between the two constituents it was read
+        # between; the words come out in the reverse of the pops, so the run
+        # comes out after the left one's last word.
+        between = getattr(reading, 'between', {})
+        tops = [roots[depth - 1 - j] for j in reversed(kept)]
+        joins = getattr(reading, 'between_roots', ())
+        joins = joins if tops == list(roots) and len(joins) == len(tops) - 1 else ((),) * len(tops)
+        stack = []
+        for at, top in enumerate(tops):
+            if at:
+                stack.append(('run', joins[at - 1]))
+            stack.append(top)
+        taken, popped = [], []
         while stack:
             node = stack.pop()
+            if isinstance(node, tuple):
+                popped.append(node[1])
+                continue
             kind, operation, _ = reading.steps[node]
             if kind == 0:
                 taken.append(stop)
+                popped.append(None)
                 continue
             rules = language._compose_binary_rules if kind == 1 else language._compose_unary_rules
             name = rules[operation].method_name
@@ -187,15 +210,29 @@ def taken_steps(model, record, programs):
                 met['lacking'] += 1
                 met['lacking_rules'][name] = met['lacking_rules'].get(name, 0) + 1
                 taken.append(stop)
+                popped.append(None)
                 continue
             met['steps'] += 1
             taken.append(action)
-            stack.extend(reading.operands[node])
+            children, held = reading.operands[node], between.get(node, ())
+            for at, child in enumerate(children):
+                if at:
+                    stack.append(('run', held[at - 1] if len(held) == len(children) - 1 else ()))
+                stack.append(child)
         if len(taken) > T:
             met['over_budget'] += 1
             taken = taken[:T]
         actions[b, :len(taken)] = torch.tensor(taken, device=actions.device)
-    return slots, occupied, actions, met, (operands, followed), places
+        # In the order put out: the runs before the first word and after each.
+        runs = [getattr(reading, 'before', ())]
+        for item in reversed(popped):
+            if item is None:
+                runs.append(())
+            else:
+                runs[-1] = runs[-1] + item
+        runs[-1] = runs[-1] + getattr(reading, 'after', ())
+        delimiters[b] = runs if any(runs) else None
+    return slots, occupied, actions, met, (operands, followed), places, delimiters
 
 
 def said_words(model, program, stream, met):
@@ -205,8 +242,10 @@ def said_words(model, program, stream, met):
     back from the row's ``.where`` band by the model's where wires (``None``
     where the row claims no place); and the
     concept's code, looked up as the answer looks up a perceived word
-    (:func:`Output.perceived_meanings`). A row that names no concept is not
-    said, and counted. ``None`` where the STM holds no head for the reading."""
+    (:func:`Output.perceived_meanings`); and the delimiter run held after it.
+    A row that names no concept is not said, and counted. With the runs the
+    sentence holds before its first word and after its last; ``None`` where
+    the STM holds no head for the reading."""
     tree = getattr(program, 'tree', None)
     if tree is None:
         return None
@@ -228,8 +267,15 @@ def said_words(model, program, stream, met):
     wires = registry.grid[lo:hi]
     start = store.when_start
     words = []
-    for row, concept, address in owner.mtm.read_occurrences(store, head):
+    # The delimiters the pairs hold ride after the word they follow.
+    before, runs, after = store.parts.runs_after(head)
+    for (row, concept, address), run in zip(owner.mtm.read_occurrences(store, head), runs, strict=True):
         if address is None:
+            # The word is not said; what was read after it still is.
+            if words:
+                words[-1] = (*words[-1][:3], words[-1][3] + run)
+            else:
+                before = before + run
             met['words_unnamed'] += 1
             continue
         band = store.slots[row, start - WHERE_WIRES:start].detach().to(wires)
@@ -240,9 +286,9 @@ def said_words(model, program, stream, met):
         with torch.no_grad():
             code = owner.similarity_codebook.lookup_rows(rows, stream=stream)
             code = owner.interpret.lexical_atoms(rows, code, stream=stream)[0]
-        words.append((concept, place, code))
+        words.append((concept, place, code, run))
         met['words_followed'] += 1
-    return words
+    return words, before, after
 
 
 def put_back(model, field, *, record=None, programs=()):
@@ -254,11 +300,12 @@ def put_back(model, field, *, record=None, programs=()):
     reads = not (getattr(language, '_compose_binary_rules', ()) or getattr(language, '_compose_unary_rules', ()))
     if record is None or reads:
         return None, model.reverse(model.conceptualSpace.subspace.carrier_like(), field=field), None
-    slots, occupied, actions, met, given, places = taken_steps(model, record, programs)
+    slots, occupied, actions, met, given, places, delimiters = taken_steps(model, record, programs)
     # The reading's constituents are kept of the way up: not candidates here.
     idea = replace(record, constituents=None, constituent_valid=None, constituent_families=None)
     generation = sentence_generated(model, idea, slots=slots, occupied=occupied, places=places,
-                                    kept_actions=actions, kept_taken=True, kept_operands=given)
+                                    delimiters=delimiters, kept_actions=actions, kept_taken=True,
+                                    kept_operands=given)
     return generation, realize(model, generation), met
 
 

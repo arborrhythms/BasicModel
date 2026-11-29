@@ -1,4 +1,4 @@
-"""A mixing grammar reads objects; a delimiter the cut learned remains a perceived unit."""
+"""A mixing grammar reads objects; a delimiter the cut learned is perceived, no leaf, and said again."""
 import inspect
 from pathlib import Path
 
@@ -8,7 +8,7 @@ import torch
 
 @pytest.mark.parametrize('unadmitted', [False, True])
 @pytest.mark.parametrize('trailing', [False, True])
-def test_mixing_separator_is_perceived_but_not_pushed_or_read_back(monkeypatch, unadmitted, trailing):
+def test_mixing_delimiter_is_perceived_not_pushed_and_said_again(monkeypatch, unadmitted, trailing):
     import Models
     import util
     from Memory import ShortTermMemory
@@ -142,13 +142,10 @@ def test_mixing_separator_is_perceived_but_not_pushed_or_read_back(monkeypatch, 
         assert [gate.reshape(-1).tolist() for _, gate in closes] == [[False]*4]
         assert len(readings) == 1
         decoded, unavailable = readings[0]
-        # The two words come back in order; between them, what the output
-        # says of the delimiter read there (nothing, until the syntax holds it).
+        # The two words come back in order, the delimiter read between them
+        # said again between them, and one read after the last after it.
         for b, text in enumerate(decoded):
-            units = stem['unit_spans'][b].tolist()
-            source = texts[b].encode()
-            first, between, second = (source[lo:hi].decode() for lo, hi in units[:3])
-            assert text in (first + second, first + between + second), (text, texts[b])
+            assert text == texts[b], (text, texts[b])
         assert not bool(unavailable.any())
         from PrependedSymbols import word_view
         torch.testing.assert_close(model._word_symbol_concept_ids(), word_view(isp, 'concept_ids'))
@@ -225,3 +222,29 @@ def test_native_grammar_leaves_are_the_units_that_are_no_delimiter():
     delimiters = torch.zeros_like(present)
     delimiters[0, ::3] = True
     torch.testing.assert_close(compiled(surface, spans, active, delimiters), present & ~delimiters)
+
+
+def test_a_run_of_delimiters_is_held_in_order_and_the_rest_counted():
+    from WordSurfaces import delimiter_runs
+    surface = torch.tensor([list(b'a , b  c')])
+    stands = _learned(*b' ,').delimiter_values()
+    rows = torch.arange(256) + 1000
+    compiled = torch.compile(delimiter_runs, backend='eager', fullgraph=True)
+    # Before a, between a and b, between b and c, with one place held.
+    lo, hi = torch.tensor([[0, 1, 5]]), torch.tensor([[0, 4, 7]])
+    held, beyond = compiled(surface, stands, rows, lo, hi, 2)
+    assert held.tolist() == [[[-1, -1], [1000 + 32, 1000 + 44], [1000 + 32, 1000 + 32]]]
+    assert beyond.tolist() == [[0, 1, 0]]
+
+
+def test_short_term_pairs_hold_the_run_between_their_children():
+    from Memory import STM1, OCCURRENCE
+    parts = STM1(8)
+    head = None
+    for name, between in ((1, None), (2, (7,)), (3, (7, 9))):
+        head = parts.append_occurrence(head, (OCCURRENCE, name), between)
+    parts.hold_edges((5,), (6,))
+    assert [name for _, name in parts.leaves(head)] == [1, 2, 3]
+    assert parts.runs_after(head) == ((5,), [(7,), (7, 9), ()], (6,))
+    parts.expire()
+    assert parts.runs_after(None) == ((), [], ())

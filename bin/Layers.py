@@ -12716,10 +12716,7 @@ class RadixLayer(Layer):
                 raise ValueError('radix decode requires [batch, position, active row]')
             strength, rows = activity.detach().max(-1)
         self.activity_decoder.sync(self.inverse_table)
-        decoded = self.activity_decoder(rows, strength)
-        if isinstance(activity, NativeActivity) and activity.separators is not None:
-            decoded = torch.where(activity.separators, 32, decoded)
-        return decoded
+        return self.activity_decoder(rows, strength)
 
     def reverse(self, vec, *, symbolic_space=None):
         """Decode native concept candidates through their word-owned inverse.

@@ -486,12 +486,18 @@ def _read(model, bank, concepts):
     looked = opened.transpose(0, 1)[:, :, None]
     memory, own = torch.zeros_like(opened), bank.activity.clone()
     left = bank.activity > 0
-    from WordSurfaces import delimiter_spans, grammar_leaves
+    from WordSurfaces import delimiter_runs, delimiter_spans, grammar_leaves, unheld
     surface = model._staged_concepts_in
     surface = surface[:, 0] if surface.ndim == 3 else surface
     looked_at = bank.span.clamp(0, surface.shape[-1])
-    content = grammar_leaves(surface, looked_at, left,
-                             delimiter_spans(surface, looked_at, model.wholeSpace.delimiter_values()))
+    delimiting = model.wholeSpace.delimiter_values()
+    content = grammar_leaves(surface, looked_at, left, delimiter_spans(surface, looked_at, delimiting))
+    # The delimiters read between two leaves ride the pair that joins them.
+    ps = model.perceptualSpace
+    def runs(lo, hi):
+        return delimiter_runs(surface, delimiting, ps.byte_store_rows, lo, hi, ps.delimiter_run)
+    ends = looked_at.new_full((B,), -1)
+    first = looked_at.new_full((B,), surface.shape[-1])
     # A named whole can annotate its exact occurrence. A smaller fixation
     # at the same start keeps its own content and native address.
     exact = (bank.span[:, :, None] == bank.where[:, None]).all(-1) & left[:, :, None]
@@ -538,6 +544,13 @@ def _read(model, bank, concepts):
         # A separator is a real fixation and updates the next request's
         # location. The existing grammar leaf rule excludes it from the head.
         leaves = torch.where(content[batch, seats], index, -1)
+        start = looked_at[batch, seats, 0]
+        between, beyond = runs(ends[:, None], start[:, None])
+        held = torch.cat((between[:, 0], beyond), 1).tolist()
+        unheld(sum(row.pop() for row in held))
+        placed = leaves >= 0
+        first = torch.where(placed, first.minimum(start), first)
+        ends = torch.where(placed, looked_at[batch, seats, 1], ends)
         for b, (w, cid) in enumerate(zip(leaves.tolist(), names, strict=True)):
             if w < 0:
                 continue
@@ -551,12 +564,21 @@ def _read(model, bank, concepts):
             point[store.when_start:store.when_start+4] = when_of(bank.table[b, w], bank.width)[:, 0]
             row = store.append_idea(point, referent=None if cid < 0 else ('sym', cid),
                 trust=trust[b], entry=(episode[0][b], episode[1][b]))
-            heads[b] = store.parts.append_occurrence(heads[b], store.row_name(row))
+            heads[b] = store.parts.append_occurrence(heads[b], store.row_name(row),
+                                                     [r for r in held[b] if r >= 0])
         seen, _ = extent_members(bank.span, field.where)
         left = left & ~seen[:, 0]
         memory = torch.where(found[:, None, None], spread_once(owner, located(field)), memory)
         looked = torch.where(found[None, :, None, None], located(field).transpose(0, 1)[:, :, None], looked)
         own = torch.where(left, own, 0.)
+    # The sentence's own: before its first leaf and after its last.
+    last = surface.new_full((B,), surface.shape[-1])
+    edges, beyond = runs(torch.stack((first.new_zeros(B), ends), 1), torch.stack((first, last), 1))
+    edges = torch.cat((edges, beyond[..., None]), -1).tolist()
+    unheld(sum(run.pop() for row in edges for run in row))
+    for store, (before, after), head in zip(stores, edges, heads):
+        if head is not None:
+            store.parts.hold_edges([r for r in before if r >= 0], [r for r in after if r >= 0])
     if credit is not None:
         credit.register(model.errors)
     durable = model.symbolSpace.ltm_store

@@ -66,6 +66,7 @@
       <xs:element name="omissionHorizon" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="generateBudget" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="wordSurfaceCapacity" type="xs:positiveInteger" minOccurs="0"/>
+      <xs:element name="delimiterRun" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="ltmWindow" type="xs:positiveInteger" minOccurs="0"/>
       <!-- The retired <modelType> (simple | embedding | passthrough | vq)
            moved into <data> as <dataType> (embedding | numeric) 2026-06-19:

@@ -10749,6 +10749,8 @@ class PartSpace(Space):
             self.register_buffer('form_part_rows', torch.full((self.form_links.capacity,), -1, dtype=torch.long))
             self.register_buffer('form_word_rows', torch.full((self.form_links.capacity,), -1, dtype=torch.long))
             self.register_buffer('byte_store_rows', torch.full((256,), -1, dtype=torch.long))
+            # The delimiter units held in a row between two units.
+            self.delimiter_run = int(TheXMLConfig.get('architecture.delimiterRun'))
             # NUL's radix row pads the stem's part grid from the first sentence.
             self.percept_store.ensure_atomic_bytes([b'\x00'], owner_space=self)
             self.byte_store_rows[0] = self.percept_store.hash_map[b'\x00']
@@ -11169,6 +11171,26 @@ class PartSpace(Space):
             return self._embed_ladder_word_major(upstream_vspace)
         return self._embed_radix(upstream_vspace)
 
+    def _delimiter_runs(self, first, active, delimiters):
+        """The delimiter units read after each unit, by their percept rows
+        ``[B, W + 1, delimiter_run]`` (``-1`` past the last): slot ``u + 1``
+        holds those after unit ``u`` up to the next unit that is no delimiter,
+        slot 0 those before the first. With how many more were read in each
+        slot than are held ``[B, W + 1]``."""
+        B, W = delimiters.shape
+        R = self.delimiter_run
+        units = torch.arange(W, device=delimiters.device).expand(B, W)
+        # The unit each delimiter follows: the last before it that is none.
+        slot = torch.where(active & ~delimiters, units, -1).cummax(1).values + 1
+        rank = units - slot
+        kept = delimiters & (rank < R)
+        sink = (W + 1) * R
+        held = units.new_full((B, sink + 1), -1).scatter(
+            1, torch.where(kept, slot * R + rank, sink),
+            torch.where(kept, self.byte_store_rows[first], -1))[:, :sink].reshape(B, W + 1, R)
+        beyond = units.new_zeros(B, W + 1).scatter_add(1, slot, (delimiters & ~kept).long())
+        return held, beyond
+
     def _embed_ladder_word_major(self, upstream_vspace):
         """Read each staged unit by the table of forms, on the device, at fixed shape.
 
@@ -11218,6 +11240,7 @@ class PartSpace(Space):
         first = F.pad(compact, (0, 1)).gather(1, slots[..., 0].clamp(0, compact.shape[1]))
         unit_delimiters = (word_active & values[first] if torch.is_tensor(values)
                            else torch.zeros_like(word_active))
+        unit_runs, unit_runs_beyond = self._delimiter_runs(first, word_active, unit_delimiters)
         suffix = layout[:, W:]
         sentence_truncated = (suffix[..., 1] > suffix[..., 0]).any(1)
         # A longer form is read only once it has a store row.
@@ -11296,6 +11319,7 @@ class PartSpace(Space):
             "sentence_bytes": surface,
             "unit_spans": slots,
             "unit_delimiters": unit_delimiters,
+            "unit_runs": unit_runs, "unit_runs_beyond": unit_runs_beyond,
             "native_indices": torch.where(seen & (surface != 0), self.byte_store_rows[surface], -1),
             "native_part_spans": torch.where(seen[..., None], torch.stack((places, places + 1), -1), 0),
         }
