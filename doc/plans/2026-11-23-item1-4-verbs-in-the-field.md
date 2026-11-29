@@ -3634,7 +3634,12 @@ order and is paired with each of the referent's concepts by a meta-concept of it
 preference for the highest is learned by the request, and the rule in `Interpret.preferred_ids`
 goes; interpret is a look whose request asks for the word's meta-concept, the descent lighting the
 object, in place of today's lookup in the definitions; a word with no meta-concept is read as a
-form only. To trace first: how a parent reads its two members (whether the form alone lights it).
+form only. To trace first: how a parent reads its two members (whether the form alone lights it). Alec, on
+whether this rewrite of interpret is in this item: "Don't assume. But to have concepts activated
+instead of copied is the only biological possibility. So maybe with a later item, we should include
+an audit over data structures to insure that we are not doing copies, or at least doing as few as
+possible." So activation, not a copy, is the principle; which item holds the rewrite and which the
+audit is not yet said.
 
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
