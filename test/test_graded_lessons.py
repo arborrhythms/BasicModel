@@ -149,6 +149,25 @@ def test_vocabulary_reference_has_observed_counts_and_respects_age_range():
                        for c in counts.values())
 
 
+def test_recall_choice_requires_the_previous_name_and_then_removes_the_cue(monkeypatch):
+    import educate
+    from AgeChart import early_lessons
+    taught = []
+    monkeypatch.setattr(educate, 'teach', lambda model, cases, optimizer, **kw: taught.append(cases))
+    def score(model, cases):
+        return dict(status='failed', cases=cases)
+    monkeypatch.setattr(educate, '_text_row', score)
+    report = educate.practice_recall(None, None, 1)
+    choices = defaultdict(set)
+    for q in taught[-1]:
+        assert q.context == (q.answer,)
+        choices[q.text].add(q.answer)
+    assert len(choices) == 2 and all(len(answers) == 2 for answers in choices.values())
+    held = {q.answer for q in early_lessons('heldout')['one word']}
+    assert all(answers.isdisjoint(held) for answers in choices.values())
+    assert all(q.text not in choices for q in report['uncued recall']['cases'])
+
+
 def test_text_subgoals_have_reserved_presentations_in_each_direction():
     from graded_lessons import reading_subgoals
     groups = defaultdict(lambda: defaultdict(set))
@@ -210,3 +229,29 @@ def test_course_restores_last_passed_cohort_and_reviews_all_three_stages(tmp_pat
     monkeypatch.setattr(eval_operators, 'operator_table', table)
     assert educate.run(config, tmp_path/'continued', ROOT, 1, resume_course=output) == 'course complete'
     assert taught == stage_names[:2] + stage_names[1:]
+
+
+def test_interrupted_continuation_reuses_last_committed_early_weights(tmp_path, monkeypatch):
+    import educate
+    config = tmp_path/'model.xml'
+    config.write_text('<model/>')
+    prior = tmp_path/'interrupted'
+    early = prior/'early'
+    early.mkdir(parents=True)
+    checkpoint = tmp_path/'predecessor.ckpt'
+    checkpoint.write_text('saved first block')
+    (prior/'course-inputs.json').write_text(json.dumps(dict(model=sha256_file(config),
+        defaults=sha256_file(ROOT/'data/model.xml'), corpus=sha256_file(ROOT/'data/training-corpus.json'))))
+    (early/'report.json').write_text(json.dumps(dict(status='error', resumed_from=str(checkpoint),
+        resumed_attempts={'one word': 1}, attempts={'one word': 2})))
+    baseline = tmp_path/'M0.ckpt'
+    baseline.write_text('original')
+    (prior/'milestones.json').write_text(json.dumps({'M0': {'checkpoint': str(baseline)}}))
+    def train(config, directory, target, epochs, **options):
+        assert options['resume'] == checkpoint and options['prior_attempts'] == {'one word': 1}
+        return dict(status='exhausted')
+    monkeypatch.setattr(educate, 'train_early', train)
+    monkeypatch.setattr(educate, 'load_speech', lambda root: {0: {}})
+    output = tmp_path/'next'
+    assert educate.run(config, output, ROOT, 1, resume_course=prior) == 'exhausted'
+    assert Path(json.loads((output/'milestones.json').read_text())['M0']['checkpoint']) == baseline

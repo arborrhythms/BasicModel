@@ -381,6 +381,25 @@ def test_native_pair_candidates_preserve_lru_tallies_and_admission_order():
                 assert state[str(key)] == pytest.approx(entry, abs=1e-7)
 
 
+def test_retained_pair_history_outgrows_one_look_and_isolates_forks():
+    from Memory import MTMPairRows
+    pool = MTMPairRows(2, strength=.2)
+    pool.pack_trial_columns()
+    room = len(pool.tally_refs)
+    expected = [[i, i + 1] for i in range(room + 2)]
+    for pair in expected:
+        pool.append_pairs(torch.tensor([[-1, -1], pair]), 1)
+    assert len(pool.tally_refs) == room
+    assert pool.promoted_pairs().tolist() == expected
+    trial = pool.fork()
+    trial.pack_trial_columns()
+    trial.append_pairs(torch.tensor([[40, 41]]), 1)
+    assert trial.promoted_pairs().tolist() == expected + [[40, 41]]
+    assert pool.promoted_pairs().tolist() == expected
+    trial.reset_from(pool)
+    assert trial.promoted_pairs().tolist() == expected
+
+
 def test_private_mtm_columns_remain_views_when_moved_and_reset():
     from copy import deepcopy
     from Memory import MTMPairRows

@@ -3905,7 +3905,7 @@ class MTMPairRows(MTM1):
     spread reads them as symbols (:func:`ConceptSpread.structure`).
     """
     trial_columns = (*MTM1.trial_columns, 'tally_refs', 'tally_time', 'tally_clock',
-                     'mass_bits', 'gradient_bits', 'value_bits', 'pair_rows')
+                     'mass_bits', 'gradient_bits', 'value_bits')
 
     def __init__(self, capacity, *, strength, hold=3):
         super().__init__(capacity, strength=strength, hold=hold)
@@ -3935,7 +3935,17 @@ class MTMPairRows(MTM1):
 
     def reset_from(self, source):
         super().reset_from(source)
+        self._reserve_promoted_pairs(source.pair_count)
+        self.pair_rows[:source.pair_count].copy_(source.promoted_pairs())
         self.pair_count = source.pair_count
+
+    def _reserve_promoted_pairs(self, count):
+        # The candidate tallies bound a single look. Its accepted pairs also
+        # survive subsequent looks, so their journal has a separate extent.
+        if count > len(self.pair_rows):
+            grown = self.refs.new_full((1 << (count - 1).bit_length(), 2), -1)
+            grown[:self.pair_count].copy_(self.promoted_pairs())
+            self.pair_rows = grown
 
     def append_pairs(self, promoted, number):
         """Write ``number`` promotions (``promoted``'s valid rows, in order)
@@ -3943,8 +3953,7 @@ class MTMPairRows(MTM1):
         if not number:
             return
         start = self.pair_count
-        if start + number > len(self.pair_rows):
-            raise OverflowError('promoted pair rows exceed the room of the pair tallies')
+        self._reserve_promoted_pairs(start + number)
         valid = promoted[:, 0] >= 0
         first = (~valid).to(torch.uint8).argsort(stable=True)[:number]
         self.pair_rows[start:start + number] = promoted.index_select(0, first)

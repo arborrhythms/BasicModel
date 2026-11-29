@@ -180,10 +180,17 @@ def practice_recall(model, optimizer, attempt):
             teach(model, cases, optimizer)
             record[skill]['after'] = _text_row(model, cases)
             break
-    # Give an explicit temporal cue during practice, then withdraw it and ask
-    # in ordinary language. The assessment never receives a temporal offset.
+    # The native temporal request exercises memory, but the text-generation
+    # objective only scores supervised questions. Supply the same alternatives
+    # for two different preceding names, then withdraw the alternatives.
     teach(model, fixed, optimizer, previous_input=True)
-    record['recall after temporal cue'] = _text_row(model, fixed)
+    choices = []
+    for first, second in zip(fixed[::2], fixed[1::2]):
+        text = f'Was it {first.answer} or {second.answer}?'
+        choices.extend(Question(text, q.answer, context=q.context) for q in (first, second))
+    teach(model, choices, optimizer)
+    record['paired choices'] = _text_row(model, choices)
+    record['uncued recall'] = _text_row(model, fixed)
     return record
 
 
@@ -287,27 +294,37 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
         saved = json.loads((prior/'milestones.json').read_text())['M0']['checkpoint']
         if saved:
             baseline = prior/saved
+    elif resume:
+        baseline = Path(resume).resolve().parent.parent/'M0.ckpt'
+    def baseline_record():
+        return dict(config=str(config.resolve()),
+                    checkpoint=str(baseline.resolve()) if baseline.is_file() else None)
+    if baseline.is_file():
+        # Keep the original M0 available even if this continuation is itself
+        # interrupted before completing another cohort.
+        (output/'milestones.json').write_text(json.dumps({'M0': baseline_record()}, indent=2) + '\n')
     if stages:
         checkpoint = Path(stages[-1]['checkpoint'])
     else:
+        prior_attempts = None
         if prior:
             early = prior/'early'
             history = json.loads((early/'report.json').read_text())
+            prior_attempts = history.get('attempts')
             if history['status'] == 'passed':
                 resume = early/history['checkpoints'][-1]
             else:
                 resume = early/'working.ckpt'
+                if not resume.is_file() and history.get('resumed_from'):
+                    resume = Path(history['resumed_from'])
+                    prior_attempts = history.get('resumed_attempts')
             if not resume.is_file():
                 raise ValueError('the interrupted run has no saved early checkpoint')
         report = train_early(config, output/'early', 1., epochs, prepare=prepare,
                              resume=resume, baseline=baseline, vocabulary=True, reinforce=reinforce,
-                             guide_recall=practice_recall)
-        if resume and not baseline.is_file():
-            baseline = Path(resume).resolve().parent.parent/'M0.ckpt'
+                             guide_recall=practice_recall, prior_attempts=prior_attempts)
         if report['status'] != 'passed':
-            (output/'milestones.json').write_text(json.dumps({'M0': {
-                'config': str(config.resolve()),
-                'checkpoint': str(baseline.resolve()) if baseline.is_file() else None}}, indent=2) + '\n')
+            (output/'milestones.json').write_text(json.dumps({'M0': baseline_record()}, indent=2) + '\n')
             return report['status']
         checkpoint = output/'early'/report['checkpoints'][-1]
     model,_ = BaseModel.from_config(str(config),data=Data())
@@ -325,7 +342,7 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
         if stages and previous_age != stages[-1]['age']:
             raise ValueError('restored checkpoint does not reproduce its assessed age')
         # Milestones point to the exact checkpoint that passed the last cohort.
-        milestones = {'M0': dict(config=str(config.resolve()), checkpoint=str(baseline.resolve()) if baseline.is_file() else None)}
+        milestones = {'M0': baseline_record()}
         last_felt = json.loads((ROOT/'data/felt/manifest.json').read_text())['files'][-1]['path']
         boundaries = {'child-directed-recall-1': 'MA1', last_felt: 'MA2',
                       'passage-transfer': 'MA3'}

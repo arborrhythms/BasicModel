@@ -90,7 +90,8 @@ def recall_diagnostics(model):
     return result
 
 
-def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=None, vocabulary=False, reinforce=None, guide_recall=None):
+def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=None, vocabulary=False,
+        reinforce=None, guide_recall=None, prior_attempts=None):
     from Models import BaseModel
     from data import Data
     if target not in {age for age, _, _ in chart()} or epochs < 1:
@@ -124,10 +125,14 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
         if resume is not None:
             if not model.load_weights(str(resume),require_match=True):
                 raise ValueError('unable to restore early training checkpoint')
-            report['resumed_from'] = str(resume)
+            report['resumed_from'] = str(Path(resume).resolve())
         optimizer = model.getOptimizer()
         model._optimizer = optimizer
-        attempts = {}
+        attempts = dict(prior_attempts or {})
+        previous_attempts = attempts.copy()
+        if previous_attempts:
+            report['attempts'] = dict(attempts)
+            report['resumed_attempts'] = previous_attempts
         best = 0.
         while True:
             reading = assess_age(model, all_rows=False)
@@ -175,7 +180,7 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
             if name not in lessons:
                 record('missing lesson')
                 break
-            if attempts.get(name, 0) >= epochs:
+            if attempts.get(name, 0) - previous_attempts.get(name, 0) >= epochs:
                 if prepare is not None:
                     if name == 'one word':
                         report['recall_diagnostics'] = recall_diagnostics(model)
@@ -194,14 +199,16 @@ def run(config, output, target, epochs, *, prepare=None, resume=None, baseline=N
                 guided = guide_recall(model, optimizer, attempt)
                 report.setdefault('recall_practice', []).append(dict(attempt=attempt, skills=guided))
             teach(model, lessons[name], optimizer)
-            attempts[name] = attempts.get(name, 0) + 1
+            attempt = attempts.get(name, 0) + 1
             if reinforce is not None:
-                check = reinforce(model, optimizer, name, attempts[name])
-                report.setdefault('reinforcement', []).append(dict(task=name, attempt=attempts[name],
+                check = reinforce(model, optimizer, name, attempt)
+                report.setdefault('reinforcement', []).append(dict(task=name, attempt=attempt,
                     target_child_year_band=[0, 1], validation=check))
-            report['attempts'] = attempts
             if prepare is not None or resume is not None:
                 save_checkpoint(model, output/'working.ckpt')
+            attempts[name] = attempt
+            report['attempts'] = dict(attempts)
+            record('trained')
     except Exception as error:
         report['error'] = str(error)
         record('error')
