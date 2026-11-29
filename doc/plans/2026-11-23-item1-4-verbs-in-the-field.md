@@ -3622,6 +3622,19 @@ returns is the sentence's one reconstruction. Open, for Alec:
   giving it one broke learning through expectation (`test_item17_looks` test_30). With every start
   at zero such an entry learns only through the forward read.
 
+**Alec on the three open points (2026-11-29).** Where the descent starts: "I think there can be a
+way to activate all concepts and propagate downwards. If not, then just the upper leaves." The zero
+entry above order zero: "This is not the case if we do forward up and reverse down... then the
+whole graph is involved in the reconstruction." The open look observing no occurrence: "It is a
+call to attend(), so it should leave whatever a such a call would leave, right?" Claude's readings:
+(1) every concept the reading lit takes part in the descent, a concept that is lit and is also
+reached from above keeping one value from the two (to be found by trial: the greater, or their
+union), with the upper leaves (`Salience.tops`, as built) the fallback; (2) the error of the
+reconstruction reaches an upper entry at zero through the way up wherever its concept has another
+entry that is not zero, and only a concept whose entries are all zero takes nothing, to be shown
+by a test; (3) the open look runs the ordinary path of a look with nothing special but the forced
+request, and leaves what that path leaves.
+
 **The meta-concept: discussion of 2026-11-29, for step 4.** Alec: the circular alternative "would
 make propagation circular (which also has benefits, because it avoids the interpretation step; a
 word just primes its object)"; "We could consider lifting the order of the word to the same level";
