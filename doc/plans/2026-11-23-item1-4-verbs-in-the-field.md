@@ -3814,6 +3814,41 @@ algorithm: "trace it, its 1.4x for sure." Traced: a bag-of-words step exists (`t
 off by default, and takes no part in the open pass; nothing moves a percept's vector and a concept's
 relative to one another after priming.
 
+**Alec, 2026-11-29, last of the night.** "stop calling Sigma weights memberships in the docs." "If
+we have to keep sibling cones apart, we can do an on-center-off-surround grid, lets watch for that
+condition if possible." "trainEmbedding should be set to on, and it should move vectors after the
+priming from the conceptual activations, which is the 'deep context' as opposed to the context set
+by the sentence (percept vectors are mereological, concept vectors are contextual and
+similarity-based)." "diagonals can start at 1".
+
+**The build these rulings give (2026-11-29), in three parts, in this order, before the branches.**
+
+*Part 1, the store.* The concepts above order zero are held by `SparseSigmaLDU`, one for each
+order, its inputs the rows of every lower order; `ConceptualAttentionLayer` goes, with no second
+path. A row read at an order has a concept of its own there, its slot's diagonal, begun at one and
+learned (my reading: made when the row is first read at that order, as order zero's is made when the
+row is nominated; not one for every row at every order ahead of use). Every other link is admitted
+at zero (`admit`): a stated relation (`add_part`, `add_whole`) admits its entry and gives it no
+value. Admission and dropping, and `sigmaL1`, are each order's as they are order zero's. The tests
+that expect a stated relation to work at once fail until 1.4b answers from LTM; they are listed, not
+changed.
+
+*Part 2, the open pass.* Read up through every order; then one priming round at the top, spreading
+activation from every lit concept (`ConceptSpread.spread`) with the conceptual delay; then the
+reconstruction from the values of every active concept after priming, each layer undone by its own
+inverse (`SparseSigmaLDU.back_rows`, the Not's exchange, `SparsePiLDU.reverse`), no transpose. The
+reconstruction loss is on that reconstruction. Attention's request goes down by the same inverses;
+the members of a kind are lit by the priming, not by the inverse. Nothing here needs System 2.
+
+*Part 3, the vectors.* `trainEmbedding` is on in `data/model.xml`, and its step runs after the
+priming, its context the concepts active after priming and not the sentence's words. My reading,
+to be confirmed: it moves the concepts' vectors toward those active with them; the percepts' vectors
+stay with their parthood codes.
+
+To watch for, not built: sibling cones that cannot be kept apart (then an on-centre, off-surround
+grid). For the docs pass: a Sigma's weight is not called a membership; the graded membership is the
+symbol's value.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
