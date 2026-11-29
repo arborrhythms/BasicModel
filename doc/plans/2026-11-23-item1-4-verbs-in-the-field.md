@@ -3849,6 +3849,12 @@ To watch for, not built: sibling cones that cannot be kept apart (then an on-cen
 grid). For the docs pass: a Sigma's weight is not called a membership; the graded membership is the
 symbol's value.
 
+Alec, as part 1 began: "(note: you may want to renormalize the diagonal after addition/removal)".
+My reading: when a link is admitted to a concept or dropped from it, the concept's diagonal is set
+again relative to the norm of its weights (his earlier "set the value relative to the norm over all
+weights"). Not built in part 1; the implementer reports where it would go, and it is measured before
+it is built.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
