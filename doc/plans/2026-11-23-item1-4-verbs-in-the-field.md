@@ -3891,6 +3891,12 @@ part 2:
 Fixed blocks of wholes by `held` for the links are left for future work ("Leave for future work",
 after the measurement in `doc/FutureWork.md`). The binary diagonal is there too.
 
+Alec, on the branches and the push: "You need not create the two branches." "You can merge and
+push after finishing the 1.4 (less a and b)." My reading: when the build above is finished (the
+store, the link rules, the open pass, the vectors, and the tests reconciled), the queued item 1.1
+and 1.3 branches are merged into `main` and `main` is pushed; what remains of 1.4a and 1.4b is not
+part of that and no branch is made for either.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
