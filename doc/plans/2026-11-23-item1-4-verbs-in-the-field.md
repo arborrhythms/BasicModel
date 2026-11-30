@@ -4071,6 +4071,23 @@ owner is the candidate greatest in that sum times 1/(1 + squared distance), and 
 selected again. A symbol pointed by a stated relation keeps its owner. Not confirmed: that "at the
 same time" is with the symbol's readers, and the form of the nearness factor.
 
+**Alec, 2026-11-30: three rulings on the Sigma as built (`SelectedSigma`, 5e0d04de2b).** (1) On a
+new concept reading every row of order zero weakly and its bringing row no more than the others: "So
+all vectors are equally weighted within the receptive field. I would have thought that the center of
+the cone had a stronger response?" (My reading: the percept that brought a concept is the centre of
+its field, and its weight begins at one; the others begin at the small random start.) (2) On a
+stated "not": "we still need 2 symbols for concept to accommodate sightedness, even though we do not
+have negation for basic level (on purpose)." (My reading: each owner has two lanes, for and against,
+and a symbol points at one of them; a floating symbol's pointer is an owner and a side, a stated
+"not" points its symbol at the against side, and the E step's candidates are the lanes of the nearby
+owners. A weight is one signed number and does not choose the lane. Basic percepts have no against
+side to point at.) (3) On a class with more stated members than `sigmaInputs`: "either build a
+higher order class for words, or make a new concept that is entailed by and entails words (since
+that will be isomorphic). I lean toward the second, since we can create it at the same order and
+therefore it won't break the graph." (My reading: when a concept's list is full, a further row of
+the same order is made that continues it: its sum is added to the concept's before the chart, and it
+has the concept's value, so each entails the other and neither reads the other.)
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
