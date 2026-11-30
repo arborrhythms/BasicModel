@@ -392,9 +392,8 @@ def test_the_sigma_admits_its_true_entries_and_keeps_the_first_lesson_after_the_
     """Plan §9.17.5.15, the Sigma sparse with one pool, on the layer itself:
     a teacher of 4 signed entries a concept on each half of the rows, taught
     one half and then the other with Adam. The learner begins with one entry
-    a concept, admitted as any is; every 64 steps it removes each link below
-    2^-10 for a period and admits to each concept below 16 links at most one,
-    in proportion to error times activity.
+    a concept, admitted as any is; every 64 steps it drops the smallest eighth at its
+    budget of 16 a concept and admits in proportion to error times activity.
     The entries of the first half, whose rows are silent in the second, are
     still held after it (they take no gradient) and its error
     stays low."""
@@ -416,7 +415,7 @@ def test_the_sigma_admits_its_true_entries_and_keeps_the_first_lesson_after_the_
     def lanes(x):
         return NotLayer3.options(torch.stack((x.T, torch.zeros_like(x.T)), -1))
 
-    sigma = SparseSigmaLDU(P, C, C * 16 + P, period=64, held=16)
+    sigma = SparseSigmaLDU(P, C, C * 16 + P, period=64, share=1 / 8, held=16)
     for c in range(C):
         sigma.admit(c, int(torch.randint(P, (1,), generator=g)))
     optimizer = torch.optim.Adam([sigma.value], lr=2 ** -6)
@@ -446,73 +445,6 @@ def test_the_sigma_admits_its_true_entries_and_keeps_the_first_lesson_after_the_
     print(dict(report=report, entries=sigma.nnz, last_period=sigma.last_period))
     assert report[0]['found'] > .9 and report[1]['found'] > .9
     assert report[1]['first_found'] >= report[0]['found'] - .05
-    # Answering nothing errs by about 0.23; removing quiet links may take
+    # Answering nothing errs by about 0.23; dropping by smallness may take
     # the first lesson's least entries, never its true ones.
     assert report[1]['first_error'] < 2 ** -6
-
-
-# Admission and removal (plan §9.17.5.18, Alec 2026-11-29).
-
-def _two_concepts(held=8):
-    """Concepts 0 and 1, each its own diagonal on rows 0 and 1."""
-    from Layers import SparseSigmaLDU
-    sigma = SparseSigmaLDU(4, 3, 16, held=held)
-    sigma.add(0, 0)
-    sigma.add(1, 1)
-    assert [sigma._kind_of(e) for e in range(2)] == [sigma.DIAGONAL] * 2
-    return sigma
-
-
-def _offer(sigma, pairs):
-    """The period's candidates ``{(concept, row): size}``, as :meth:`_tap` keeps them."""
-    keys = torch.tensor([c * sigma.nInput + r for c, r in pairs], dtype=torch.long)
-    sigma._gather(keys, torch.tensor(list(pairs.values()), dtype=torch.float))
-
-
-def test_a_quiet_link_is_removed_after_a_period_and_a_loud_one_is_kept():
-    """A link below 2^-10 at the end of the period after the one it was
-    admitted in is removed; one above is kept, its optimizer state with it;
-    a link admitted in the period that ends is not removed then; a diagonal
-    below the floor is never removed."""
-    sigma = _two_concepts()
-    quiet, loud = sigma.admit(0, 1), sigma.admit(1, 0)
-    sigma.set_w(quiet, 2. ** -12)
-    sigma.set_w(loud, 2. ** -4)
-    sigma.set_w(sigma.find(1, 1), 2. ** -12)
-    optimizer = torch.optim.Adam([sigma.value])
-    sigma.value.grad = torch.zeros_like(sigma.value)
-    optimizer.step()
-    state = optimizer.state[sigma.value]['exp_avg']
-    state.copy_(torch.arange(state.numel(), dtype=state.dtype))
-    loud_state = float(state[loud])
-    # Both were admitted in the period that ends: neither is removed.
-    assert sigma.end_period(optimizer) == (0, 0) and sigma.nnz == 4
-    fresh = sigma.admit(1, 2)
-    sigma.set_w(fresh, 0.)
-    assert sigma.end_period(optimizer)[0] == 1
-    assert sigma.find(0, 1) is None and sigma.find(1, 0) is not None and sigma.find(1, 2) is not None
-    assert sigma.find(1, 1) is not None and sigma.find(0, 0) is not None
-    assert float(state[sigma.find(1, 0)]) == loud_state
-    assert abs(float(sigma.w()[sigma.find(1, 0)])) == pytest.approx(2. ** -4)
-    # The link admitted in the second period is removed at the end of the third.
-    assert sigma.end_period(optimizer)[0] == 1 and sigma.find(1, 2) is None and sigma.nnz == 3
-
-
-def test_one_link_is_admitted_to_a_concept_in_a_period():
-    """Of a concept's candidates one is admitted at a period's end, though it
-    has room for more; each concept gets its own."""
-    sigma = _two_concepts()
-    _offer(sigma, {(0, 2): 1., (0, 3): 1., (1, 2): 1., (1, 3): 1., (0, 1): 1.})
-    assert sigma.end_period()[1] == 2
-    links = [int(sigma.entry_row[e]) for e in range(sigma.nnz) if sigma._kind_of(e) != sigma.DIAGONAL]
-    assert sorted(links) == [0, 1]
-
-
-def test_a_concept_holding_its_links_admits_nothing():
-    """A concept at ``held`` links is admitted nothing; its own diagonal is
-    not one of its links, so a concept holding only its diagonal admits."""
-    sigma = _two_concepts(held=1)
-    sigma.set_w(sigma.admit(0, 1), .5)
-    _offer(sigma, {(0, 2): 1., (0, 3): 1., (1, 2): 1.})
-    assert sigma.end_period()[1] == 1
-    assert sigma.find(0, 2) is None and sigma.find(0, 3) is None and sigma.find(1, 2) is not None

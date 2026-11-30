@@ -298,22 +298,20 @@
          absolute distance of each weight from where it began, added to the
          objective that owns it. 0 adds nothing. -->
     <basicFullL1>0</basicFullL1>
-    <!-- The order-zero Sigma is sparse and rewires itself. At the end of
-         every sigmaAdmissionPeriod optimizer steps a link (an entry other
-         than a slot's diagonal) whose size has been below sigmaRemovalFloor
-         at sigmaRemovalPeriods period ends in a row, not counting the
-         period it was admitted in, is removed; then each concept holding
-         fewer than sigmaConceptEntries links is admitted at most one absent
-         entry, drawn in proportion to its concept's error times its row's
-         activity over the period, begun at zero. A concept's own diagonal
-         is never removed and is not one of its links. The loss is given
-         sigmaL1 times the sum of the sizes of all the links, read in the
-         step or not (each begins at zero, so its size is its distance from
-         where it began); the diagonals are exempt. 0 adds nothing. -->
+    <!-- The order-zero Sigma is sparse and rewires itself: every
+         sigmaAdmissionPeriod optimizer steps the smallest sigmaDropShare of
+         the entries of concepts holding sigmaConceptEntries are dropped,
+         and each concept's room is filled by absent entries drawn in
+         proportion to their concept's error times their row's activity
+         over the period, each begun at zero; sigmaConceptEntries is the
+         budget of entries for each concept, shared by all of them. The
+         loss is given sigmaL1 times the sum of the sizes of all the links
+         (the entries other than a slot's diagonal; the diagonals are
+         exempt), read in the step or not (each begins at zero, so its size
+         is its distance from where it began). 0 adds nothing. -->
     <sigmaAdmissionPeriod>64</sigmaAdmissionPeriod>
+    <sigmaDropShare>0.125</sigmaDropShare>
     <sigmaConceptEntries>16</sigmaConceptEntries>
-    <sigmaRemovalFloor>0.0009765625</sigmaRemovalFloor>
-    <sigmaRemovalPeriods>1</sigmaRemovalPeriods>
     <sigmaL1>0</sigmaL1>
     <!-- The start of a weight nothing is known of (an entry admitted, a
          link, a declared member): a size drawn between this and twice it,

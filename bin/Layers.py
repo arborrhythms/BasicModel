@@ -6194,47 +6194,42 @@ class SparseSigmaLDU(SparseLDULayer):
     diagonal, so the way back returns each row from its own concept: the
     chart undone (``atanh``), then :meth:`SparseLDULayer.back`.
 
-    *Admission and removal* (``period`` steps, ``held``, ``floor``,
-    ``quiet``; sparse training with rewiring, RigL's admission). The
-    gradient on an absent entry is its concept's error times its row's
-    activity, so it is known for every pair read without storing the pair:
-    each read taps the concepts' error (:meth:`_tap`) and keeps the largest
-    such products, summed over the period. At the end of a period a link
-    (an entry other than a slot's diagonal) whose size is below ``floor``
-    at ``quiet`` period ends in a row, not counting the period it was
-    admitted in, is removed; then each concept holding fewer than ``held``
-    links is admitted at most one absent pair, drawn in proportion to that
-    sum, begun at nothing (:meth:`end_period`). A diagonal is never removed
-    and is not a link.
+    *Admission and dropping* (``period`` steps, ``share``, ``held``;
+    sparse training with rewiring, RigL's rule). The gradient on
+    an absent entry is its concept's error times its row's activity, so it
+    is known for every pair read without storing the pair: each read taps
+    the concepts' error (:meth:`_tap`) and keeps the largest such
+    products, summed over the period. At the end of a period, at the
+    budget of ``held`` entries for each concept, the smallest ``share`` are
+    dropped (none admitted in the period), and the budget's room is filled
+    by absent pairs drawn in proportion to that sum, each begun at
+    nothing (:meth:`end_period`). No entry is held in place.
 
     *Sparsity* (``l1``, the model's ``sigmaL1``): the loss is given ``l1``
-    times :meth:`distance`, the sum of the sizes of W at every link, read
-    in the step or not. Every link begins at zero, so its size is its
-    distance from where it began. The diagonals are exempt.
+    times :meth:`distance`, the sum of the sizes of W at every link (an
+    entry other than a slot's diagonal), read in the step or not. Every
+    link begins at zero, so its size is its distance from where it began.
+    The diagonals are exempt.
     """
 
     #: The candidates kept from one read, and over a period, by size.
     TAP_CANDIDATES = 1 << 12
     PERIOD_CANDIDATES = 1 << 16
 
-    def __init__(self, nInput, nOutput, entries, *, nonlinear=True, period=0, held=0, l1=0.,
-                 floor=2. ** -10, quiet=1):
+    def __init__(self, nInput, nOutput, entries, *, nonlinear=True, period=0, share=0., held=0, l1=0.):
         super().__init__(nInput, nOutput, entries)
         # The space's ``nonlinear``: the tanh of the sum and its chart on the
         # way back; else the sum kept within -1 to 1 (:func:`clamp_activation`).
         self.nonlinear = bool(nonlinear)
-        self.period, self.held, self.l1 = int(period), int(held), float(l1)
-        self.floor, self.quiet = float(floor), int(quiet)
+        self.period, self.share, self.held, self.l1 = int(period), float(share), int(held), float(l1)
         # The period in which each entry was admitted; one admitted in the
-        # period that ends is not counted at its end.
+        # period that ends is not dropped at its end.
         self.register_buffer('entry_period', torch.zeros(self.capacity, dtype=torch.long), persistent=False)
-        # Each entry's period ends in a row below ``floor``.
-        self.register_buffer('entry_quiet', torch.zeros(self.capacity, dtype=torch.long), persistent=False)
         self._steps = self._periods = 0
         self._keys = self._sizes = None
         #: Rows not admitted to (frozen concepts), set by the owner.
         self.frozen_rows = frozenset()
-        #: The last period's admission, for measurement: (removed, admitted).
+        #: The last period's admission, for measurement: (dropped, admitted).
         self.last_period = (0, 0)
         if self.period > 0:
             _register_admission(self)
@@ -6245,7 +6240,6 @@ class SparseSigmaLDU(SparseLDULayer):
         entry = super().add(row, input, weight, negated=negated)
         if fresh:
             self.entry_period[entry] = self._periods
-            self.entry_quiet[entry] = 0
         return entry
 
     @torch.no_grad()
@@ -6270,7 +6264,6 @@ class SparseSigmaLDU(SparseLDULayer):
         self.entry_apart[entry] = True
         self.value[entry] = 0.
         self.entry_period[entry] = self._periods
-        self.entry_quiet[entry] = 0
         self._n = entry + 1
         self.count.fill_(self._n)
         self._entry_pairs.append((row, input))
@@ -6283,9 +6276,8 @@ class SparseSigmaLDU(SparseLDULayer):
 
     def _remove_entry(self, entry):
         last = self._n - 1
-        for buffer in (self.entry_period, self.entry_quiet):
-            buffer[entry] = buffer[last]
-            buffer[last] = 0
+        self.entry_period[entry] = self.entry_period[last]
+        self.entry_period[last] = 0
         super()._remove_entry(entry)
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
@@ -6362,7 +6354,7 @@ class SparseSigmaLDU(SparseLDULayer):
 
     @torch.no_grad()
     def step_period(self, optimizer=None):
-        """One optimizer step of the period; at the period's end, remove and
+        """One optimizer step of the period; at the period's end, drop and
         admit."""
         self._steps += 1
         if self.period > 0 and self._steps % self.period == 0:
@@ -6370,64 +6362,55 @@ class SparseSigmaLDU(SparseLDULayer):
 
     @torch.no_grad()
     def end_period(self, optimizer=None):
-        """Each link below ``floor`` now counts one more quiet period end
-        (one admitted in the period that ends is not counted), and one above
-        starts again at none; a link at ``quiet`` is removed. Then each
-        concept holding an entry and fewer than ``held`` links is admitted
-        at most one absent pair, drawn in proportion to its summed gradient
-        (the exponential race: each pair's key ``-log(u) / g``, the
-        concept's smallest taken). Frozen concepts are neither admitted to nor
-        removed from. Returns ``(removed, admitted)``."""
+        """The entries' budget is ``held`` for each concept that holds one.
+        At the budget the smallest ``share`` of the entries are dropped (none
+        admitted in the period); then the budget's room is filled by absent
+        pairs drawn in proportion to their summed gradient, over every
+        concept at once (the exponential race: each pair's key ``-log(u) /
+        g``, the smallest taken). Returns ``(dropped, admitted)``."""
         self._coalesce()
         keys, sizes = self._keys, self._sizes
         self._keys = self._sizes = None
         device = self.value.device
         frozen = sorted(r for r in self.frozen_rows if 0 <= r < self.nOutput)
         frozen = torch.tensor(frozen, dtype=torch.long, device=device)
-        removed = 0
         n = self._n
-        if n:
+        if not n:
+            self._periods += 1
+            self.last_period = (0, 0)
+            return self.last_period
+        budget = self.held * int(torch.unique(self.entry_row[:n]).numel())
+        dropped = 0
+        if self.share > 0 and n >= budget:
             rows = self.entry_row[:n].to(device)
-            counted = ((self.entry_kind[:n].to(device) != self.DIAGONAL)
-                       & (self.entry_period[:n].to(device) < self._periods))
+            eligible = self.entry_period[:n].to(device) < self._periods
             if frozen.numel():
-                counted &= ~torch.isin(rows, frozen)
-            low = counted & (self.w(occupied_only=True).detach().abs() < self.floor)
-            quiet = torch.where(low, self.entry_quiet[:n].to(device) + 1, 0)
-            self.entry_quiet[:n] = quiet.to(self.entry_quiet.device)
-            gone = (quiet >= self.quiet).nonzero().flatten().tolist()
-            if gone:
-                moved = self.remove_entries(gone)
-                removed = len(gone)
+                eligible &= ~torch.isin(rows, frozen)
+            if self._slots >= int(self.slot_input.shape[0]) - 1:
+                # A diagonal dropped takes a slot of its own for its output.
+                eligible &= self.entry_kind[:n].to(device) != self.DIAGONAL
+            k = min(int(self.share * n), int(eligible.sum()))
+            if k:
+                size = torch.where(eligible, self.w(occupied_only=True).detach().abs(),
+                                   torch.full((n,), float('inf'), device=device))
+                moved = self.remove_entries(size.topk(k, largest=False).indices.tolist())
+                dropped = k
                 self._carry_state(optimizer, moved, n)
         admitted = 0
-        room = self.capacity - self._n
-        if keys is not None and keys.numel() and room > 0 and self.held > 0:
-            n, nI, nO = self._n, self.nInput, self.nOutput
-            rows = self.entry_row[:n].to(device)
-            # Each concept's links; a concept that holds no entry is not one.
-            links = torch.full((nO,), self.held, dtype=torch.long, device=device)
-            links[rows] = 0
-            links.index_add_(0, rows, (self.entry_kind[:n].to(device) != self.DIAGONAL).long())
-            stored = rows * nI + self.entry_input[:n].to(device)
+        room = min(budget - self._n, self.capacity - self._n)
+        if keys is not None and keys.numel() and room > 0:
+            n, nI = self._n, self.nInput
+            stored = self.entry_row[:n].to(device) * nI + self.entry_input[:n].to(device)
             keys, sizes = keys.to(device), sizes.to(device)
-            concept = keys // nI
-            open_ = (sizes > 0) & ~torch.isin(keys, stored) & (links[concept] < self.held)
+            open_ = (sizes > 0) & ~torch.isin(keys, stored)
             if frozen.numel():
-                open_ &= ~torch.isin(concept, frozen)
+                open_ &= ~torch.isin(keys // nI, frozen)
             tiny = torch.finfo(sizes.dtype).tiny
             race = -torch.log(torch.rand_like(sizes).clamp_min(tiny)) / sizes.clamp_min(tiny)
             race = torch.where(open_, race, torch.full_like(race, float('inf')))
-            # Each concept's smallest key.
-            best = torch.full((nO,), float('inf'), device=device).scatter_reduce(0, concept, race, 'amin')
-            won = open_ & (race == best[concept])
-            order = race[won].argsort()
-            picked, seen = [], set()
-            for key in keys[won][order].tolist():
-                if key // nI not in seen:
-                    seen.add(key // nI)
-                    picked.append(key)
-            for key in picked[:room]:
+            race, order = race.sort()
+            picked = keys[order][torch.isfinite(race)][:room].tolist()
+            for key in picked:
                 try:
                     self.admit(key // nI, key % nI)
                     admitted += 1
@@ -6436,7 +6419,7 @@ class SparseSigmaLDU(SparseLDULayer):
                     continue
             self._carry_state(optimizer, list(range(n)), n)
         self._periods += 1
-        self.last_period = (removed, admitted)
+        self.last_period = (dropped, admitted)
         return self.last_period
 
     def _carry_state(self, optimizer, moved, before):
@@ -6972,10 +6955,9 @@ class ConceptStore(Layer):
             if order and width:
                 sigma = SparseSigmaLDU(
                     self.nInput, width, max(self.ENTRIES * (self.nInput + width), held * width),
-                    period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')), held=held,
-                    l1=float(TheXMLConfig.get('architecture.sigmaL1')),
-                    floor=float(TheXMLConfig.get('architecture.sigmaRemovalFloor')),
-                    quiet=int(TheXMLConfig.get('architecture.sigmaRemovalPeriods')))
+                    period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')),
+                    share=float(TheXMLConfig.get('architecture.sigmaDropShare')), held=held,
+                    l1=float(TheXMLConfig.get('architecture.sigmaL1')))
                 # Saved and restored with the records (:meth:`orders_state`).
                 sigma._sidecar_owned = True
                 # A frozen concept learns nothing.
