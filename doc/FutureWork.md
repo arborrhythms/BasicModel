@@ -2432,6 +2432,22 @@ positive insult. The model wants nothing, so this shows a condition of
 unkind speech and not that unkindness in people is imagined. It needs the
 scale on the Not, a corpus and a judge, and nothing else new.
 
+**The four personalities, side by side.** The first column is by
+construction. The last is what is expected of each as a speaker; it is a
+prediction (mine, 2026-11-30, from the constructions), to be checked when
+they are built.
+
+| | Thinks with | Speaks | Expected as a personality |
+| --- | --- | --- | --- |
+| **Basis** | every order, with the Not | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
+| **Animus** | order zero only; no symbols | what is present | bound to the present: approaches and avoids, says nothing abstract, supposes nothing, and cannot deceive |
+| **Erasmus** | every order, the Not at nothing | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither |
+| **Basho** | every order, with the Not | scenes only | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
+
+The comparisons in which they are set against one another are below, and
+their ethical reading is in
+[Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30).
+
 The names are also personalities a user selects: "Personalities for the user
 to select will help demonstration of the architecture."
 

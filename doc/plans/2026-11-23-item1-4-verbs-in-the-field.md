@@ -4136,6 +4136,22 @@ bringing row, as built in 08da34e57b); the cone, strongest on its axis, is the P
 the zero start and the start by nearness. Not confirmed: that `bring_concept` is the word-object
 association he means; and whether a stated "not" may still give its entry's side.
 
+**Alec, 2026-11-30: the word and its object without a meta-concept; the Not as a degree of swap.**
+Asked whether the weight on the bringing percept is the word-object association: "No. the
+word-concept and the object-concept that are currently linked with a META concept, and whose test is
+failing. we decided not to have mutual parthood references since it would break the graph if the
+concepts were at different orders. However, I think if we let mutual entailment raise the order of
+the lower-order concept to the same order (though a column existing at multiple orders), then mutual
+parthood *at the same order* would have a mutually-reinforcing effect such that netowrk priming
+would drive the mutual weights to one automatically. In this way, we could learn the word-object
+association without artificially creating a meta-concept. We still might be able to create a meta
+concept with training, but we have not done so in current tests or training." On the sign a stated
+"not" gives: "negation on the NotLayer should be positive by default, with a single trainable value
+determining the degree of swap." Not yet in code names: whether the weight of one on the bringing
+percept stays (he has said both "back out any explicit weight assignment in the implicit network"
+and that the centre's stronger response is the Pi's); what unit holds the Not's value (an entry, a
+row or the layer); and what a stated "not" does to it.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
