@@ -2870,3 +2870,24 @@ one for every slot that is kept, and a slot dropped where its `d` would fall:
 "Approximately" is the open part: whether `d` is fixed at one, or learned and
 drawn back toward one, and at what size it is dropped. A row would also lose
 the multiplier on all it passes on, which `d` is today.
+
+## Fixed blocks for a Sigma's links (future work, Alec, 2026-11-29)
+
+Alec: "Maybe this is a way toward full matrices, and all we manage is a
+permutation matrix that selects the active rows"; "we could use wholes x
+maxPartsPerWhole, and a permutation matrix and view to select the
+maxPartsPerWhole from the parts."
+
+Today `SparseLDULayer` keeps its entries as one flat list, with each entry's
+slots placed on the host. In fixed blocks each whole has `held` places: one
+table `[wholes, held]` of the row each place reads (the selection), one of the
+same shape of the weights. Admission writes a row's number into a free place
+and removal clears it; nothing changes shape.
+
+Measured 2026-11-29, one read with its gradient, flat list against fixed
+blocks, every block full: on the CPU the blocks are 1.4 to 2.5 times faster
+(8,192 to 65,536 wholes, 16 to 32 parts); on Metal they are the same (0.79 to
+1.04). Not measured: admission and removal, which today run on the host and
+would become writes into a tensor, and the way back. He left it for future
+work on this evidence; the measurement that would reopen it is the share of a
+training step spent placing entries on the host with admission on.

@@ -3869,6 +3869,28 @@ Alec, the bottom line on the weights of the LDU: "do tanh and dont try to manage
 except for the nonzero eigenvalue criterion". The chart bounds the activation; no weight is
 rescaled or bounded; a diagonal at zero is left out of the way back and is the signal to drop.
 
+**Alec, 2026-11-29: how links are admitted and removed.** "No budget." "at most one link per period,
+some max number of parts per whole"; "storage should not overfill, since we have a max number of
+parts per whole"; "links are removed if inactive, thats why we were using the L1"; "L1 on every
+entry does not serve a purpose; the point of the regularization was to find which edges to drop."
+His picture: concepts "are admitted when error times input value is strong (or randomly), which grow
+a membership connection. They can also be added by MDM, to augment its explicit knowing" (I read MDM
+as MTM; not confirmed). He first asked for the L1 on the diagonal alone, taking each link to have a
+diagonal; a link is an entry of U and has none, so the L1 is on the links. The rules, built with
+part 2:
+
+- `sigmaL1` is on the stored links only. A row's own diagonal is exempt (my recommendation, which he
+  did not contradict: the penalty wore an own diagonal from one to 0.284 in 30 steps).
+- A link near zero for a sustained time is removed (I proposed below 2^-10 for one whole period,
+  counted from the period after its admission).
+- At most one link is admitted to a whole in a period, the strongest candidate by its concept's
+  error times its row's activity.
+- A whole holds at most `held` links and admits nothing while full.
+- The rule that drops the smallest share at each period's end is removed.
+
+Fixed blocks of wholes by `held` for the links are left for future work ("Leave for future work",
+after the measurement in `doc/FutureWork.md`). The binary diagonal is there too.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
