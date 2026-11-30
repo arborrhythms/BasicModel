@@ -1240,8 +1240,9 @@ def test_a_concept_of_order_zero_holds_a_words_percept_and_an_intensitys(tmp_pat
         inputs = [text[0], value]
         assert all(sigma.find(row, percept) is not None for percept in inputs)
         for lit in inputs:
-            lanes = torch.tensor([[1., 0.] if percept == lit else [0., 0.] for percept in inputs])
-            read = sigma(NotLayer3.options(lanes), inputs, [row])
+            # Order zero reads each basic percept's presence, with no Not.
+            presence = torch.tensor([1. if percept == lit else 0. for percept in inputs])
+            read = sigma(presence, inputs, [row])
             assert float(read[0]) > 0, (lit, read)
     finally:
         model.End()

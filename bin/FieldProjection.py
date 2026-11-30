@@ -38,7 +38,8 @@ def seated_names(allocator, size, like):
         seats = {}
         for layer in allocator._layers.values():
             seats.update((row, key[1] if isinstance(key, tuple) else key)
-                         for row, key in layer._tensor_row_keys.items() if 0 <= row < size)
+                         for row, key in layer._tensor_row_keys.items() if 0 <= row < size
+                         and not (isinstance(key, tuple) and key[0] == layer.CONTINUES))
         names = like.new_full((size + 1,), -1, dtype=torch.long)
         live = torch.ones(size, dtype=torch.bool, device=like.device)
         if seats:
@@ -115,7 +116,10 @@ def _close(owner, rows, evidence, percepts=None):
     # another concept; otherwise every weight is one.
     table = store.symbol_table
     pi_weights = table.weights() if table.covered else None
-    entries = [(row, column, index) for (row, column), index in store._index.items() if row in positions]
+    # The entries of a row that continues a concept are the concept's.
+    heads = store.chain_heads('cpu').tolist() if store.continued else None
+    entries = [(row if heads is None else heads[row], column, index) for (row, column), index in store._index.items()]
+    entries = [entry for entry in entries if entry[0] in positions]
     if values is not None and entries:
         indices = torch.tensor([entry[2] for entry in entries], device=values.device)
         active = values.detach().index_select(0, indices).ne(0).tolist()

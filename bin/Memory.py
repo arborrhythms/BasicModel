@@ -3687,6 +3687,8 @@ class MTM1(LTM1):
         kinds = torch.full(self.kinds.shape, -1, dtype=torch.long)
         orders = torch.full(self.orders.shape, -1, dtype=torch.long)
         for row, key in store._tensor_row_keys.items():
+            if isinstance(key, tuple) and key[0] == store.CONTINUES:
+                continue
             concept = key[1] if isinstance(key, tuple) else key
             orders[row] = owner._row_order(row)
             if alloc.order_of(concept) >= 1:

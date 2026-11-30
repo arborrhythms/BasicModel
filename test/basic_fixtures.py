@@ -32,10 +32,10 @@ def published_presence(owner, batch=0, reading=0):
 
 def order_zero_expected(owner, row, presence):
     """The order-zero concept ``row`` read from ``presence``, computed here
-    from the concept's entries: the Not makes each basic percept one signed
-    value, ``s = for - against``; the Sigma reads ``tanh(sum w s)`` over its
-    entries, a Not entry reading the row exchanged, ``-s``. A percept it has
-    no entry on is not read. Returns the signed value and its two lanes."""
+    from the concept's entries: each basic percept's presence ``s``, its for
+    lane (a basic percept has nothing against, and order zero has no Not),
+    read by the signed weights, ``tanh(sum w s)``. A percept it has no entry
+    on is not read. Returns the signed value and its two lanes."""
     total = 0.
     sigma = owner.order_zero
     entries = sigma.entries(int(row))
@@ -43,7 +43,7 @@ def order_zero_expected(owner, row, presence):
         sign = -1. if negated else 1.
         values = presence.get(percept)
         if values is not None:
-            total += weight * sign * max(-1., min(1., float(values[0]) - float(values[1])))
+            total += weight * sign * float(values[0])
     y = float(torch.tanh(torch.tensor(total, dtype=torch.float64)))
     return y, torch.tensor([max(y, 0.), max(-y, 0.)])
 

@@ -82,37 +82,40 @@ def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other
     _rows, _H, report = transfer((rows, lanes, _count))
     places = sorted(basic.place_rows)
     concepts = [owner.concept_of_basic_percept(place) for place in places]
-    across = [float(sigma.full[concepts[0], places[1]]), float(sigma.full[concepts[1], places[0]])]
+    W = sigma.weights().detach()
+    across = [float(W[concepts[0], places[1]]), float(W[concepts[1], places[0]])]
     print(dict(error=error, calls=readings.calls, readings=len(readings.seen), learned_across=across))
     assert error < 1e-6
     assert report == [] and float(lanes[..., 1].abs().max()) == 0.
     assert basic.full and list(basic.conjunctions.values()) == [tuple(places)]
-    assert sigma.nnz == 0 and len(places) == 2
-    assert all(float(sigma.full[c, p]) != 0. for c, p in zip(concepts, places))
+    assert sigma.full and len(places) == 2
+    assert all(float(W[c, p]) != 0. for c, p in zip(concepts, places))
     assert all(abs(value) > 1e-3 for value in across)
-    assert owner.link_holders(places[0]) == []
 
 
 def test_a_link_at_zero_is_reached_by_the_gradient_and_learned_below_zero():
     """What tells against a concept is learned on the link (§12.1): taught
     that a place's concept is absent where the conjunction is found, the
-    entry on the conjunction's row goes below zero and no other is made."""
-    from Layers import NotLayer3, SparseSigmaLDU
-    sigma, not_ = SparseSigmaLDU(3, 2, 6), NotLayer3(3)
-    sigma.add(0, 0)                       # the place's concept on its own row
-    link = sigma.add(0, 2, 0.)            # MTM's link to the conjunction's row
-    lanes = torch.tensor([[[1., 0.], [1., 0.]], [[0., 0.], [1., 0.]], [[0., 0.], [1., 0.]]])   # [rows, cases, 2]
+    entry on the conjunction's row goes below zero and no other is made.
+    The rows are read as presences by the signed Sigma, with no Not."""
+    from Layers import SelectedSigma
+    from symbol_fixtures import write_place
+    sigma = SelectedSigma(3, 2, 2, presences=True)
+    sigma.select([0], torch.tensor([[0, 2]]))
+    own = write_place(sigma, 0, 0, 1.)    # the place's concept on its own row
+    link = write_place(sigma, 0, 2, 0.)   # the link to the conjunction's row
+    presence = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [rows, cases]
     target = torch.tensor([1., 0.])       # the place alone; the place with the conjunction
     optimizer = torch.optim.SGD([sigma.value], lr=.05)
     before = sigma.nnz
     for _ in range(400):
         optimizer.zero_grad()
-        read = sigma(not_(lanes), [0, 1, 2], [0])[0]
+        read = sigma(presence, [0, 1, 2], [0])[0]
         (torch.atanh(read.clamp(-.999, .999)) - target).square().sum().backward()
         optimizer.step()
     weights = sigma.w().detach()
-    print(dict(own=float(weights[0]), link=float(weights[link])))
-    assert sigma.nnz == before and float(weights[link]) < -.9 and float(weights[0]) > .9
+    print(dict(own=float(weights[own]), link=float(weights[link])))
+    assert sigma.nnz == before and float(weights[link]) < -.9 and float(weights[own]) > .9
 
 
 def test_the_levels_of_intensity_are_linked_as_a_line():
@@ -120,9 +123,10 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     2026-11-26: "Value levels need to be linked as linear SOM, 0..1"): a
     level's neighbours are the levels beside it. With basicFullMatrices
     (``MM_xor.xml``) no link is written: each level's concept holds its own
-    entry once, in the full matrix, at one, and its entry on every other
-    level's row is the full matrix's, at zero, so a level found at a place
-    can come to tell against its neighbours there by the gradient alone."""
+    entry once, in the full matrix, at one (the row that brought it), and
+    its entry on every other level's row is the full matrix's, at the
+    random start, so a level found at a place can come to tell against its
+    neighbours there by the gradient alone."""
     from test_item16_values import _xor
     model = _xor()
     owner = model._concept_owner()
@@ -138,10 +142,11 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     assert basic.level_neighbours(row[k + 3]) == [] and basic.level_neighbours(row[k - 1]) == [row[k]]
     sigma = owner.order_zero
     concept = {i: owner.concept_of_basic_percept(r) for i, r in row.items()}
-    held = {(i, j): float(sigma.full[concept[i], row[j]]) for i in row for j in row}
+    W = sigma.weights().detach()
+    held = {(i, j): float(W[concept[i], row[j]]) for i in row for j in row}
     print(held)
-    assert sigma.full is not None and sigma.nnz == 0
-    assert all(value == (1. if i == j else 0.) for (i, j), value in held.items())
+    assert sigma.full
+    assert all(value == 1. if i == j else abs(value) < 1. for (i, j), value in held.items())
     model.End()
 
 

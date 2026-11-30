@@ -47,24 +47,20 @@ def test_02_admitted_word_and_basic_percept_are_positive_before_teaching(eager_r
         # No cut is learned at the mark: the row is one unit, one word.
         word=next(w for w in record['words'] if w['form']=='This.')
         # The word's concept reads its basic percept by its entry on the
-        # percept's row: tanh(w s), w started at one, s the row's signed
-        # value from the Not, for less against (rule 62).
+        # percept's row: tanh(w s), w started at one, s the row's presence
+        # (order zero has no Not; rule 62).
         cs=model._concept_owner()
         concept=next(w for w in captured[-1]['words'] if w['form']=='This.')['concepts'][0]
         sigma=cs.order_zero
-        # With the unit delay (item 1.4) the concept also has an entry on
-        # the percept's row one step back, begun at the weight nothing is
-        # known of (a size between it and twice it) until it is learned.
-        from util import TheXMLConfig
-        scale=float(TheXMLConfig.get('architecture.ignorantWeight'))
+        # Every other entry, on the percept's row one step back with the
+        # unit delay (item 1.4) among them, is at the random start until it
+        # is learned.
         bp=concept['features'][0]['bp']
-        entries=sigma.entries(concept['row'])
-        assert entries[0]==(bp,1.,False)
+        entries={i:(w,n) for i,w,n in sigma.entries(concept['row'])}
+        assert entries[bp]==(1.,False)
+        assert all(w<1. for i,(w,n) in entries.items() if i!=bp)
         if cs.percept_delay:
-            (source,size,negated),=entries[1:]
-            assert source==cs.delayed_input(bp) and not negated and scale<=size<=2*scale
-        else:
-            assert len(entries)==1
+            assert cs.delayed_input(bp) in entries
         # Since item 1.5 (`53825210c5`) a form's parts code is graded, read
         # live from the table of forms, so the row's value at its own word
         # is high and below one; and since item 1.4 nothing is read against.
@@ -161,10 +157,10 @@ def test_06_reverse_attributes_only_the_signed_definition(value):
 def test_06_cancelled_definition_does_not_create_a_dependency_cycle():
     from types import SimpleNamespace
     from FieldProjection import close
-    from symbol_fixtures import store_columns
+    from symbol_fixtures import store_columns,write_entry
     layer=ConceptStore.square(3)
     for target,source in ((0,2),(2,0)):
-        layer.admit(target,store_columns(layer,source)[0])
+        write_entry(layer,target,store_columns(layer,source)[0],0.)
     owner=SimpleNamespace(_concept_allocator=SimpleNamespace(layer=lambda order:layer))
     evidence=torch.tensor([[.25,0.],[0.,.75]])
     torch.testing.assert_close(close(owner,[0,2],evidence),evidence,rtol=0,atol=0)

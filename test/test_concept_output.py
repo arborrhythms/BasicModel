@@ -104,9 +104,8 @@ def test_native_cli_curriculum_learns_output_and_keeps_located_inverse(trial, mo
     model, prediction, error = certificate('data/XOR_exact.xml')
     unpromoted, _, without_intersection = fit('data/XOR_exact.xml', promotion=False)
     # Without promotion no conjunction row is reserved: the Sigma's entries
-    # admitted across the places read XOR through the chart alone, far
-    # below the best affine reading (0.25), and exactly with no L1 term
-    # (``sigmaL1`` 0).
+    # across the places read XOR through the chart alone, far below the
+    # best affine reading (0.25), and exactly.
     assert unpromoted._concept_owner().basic_percepts.full
     assert not unpromoted._concept_owner().basic_percepts.conjunctions
     assert without_intersection < 1e-6

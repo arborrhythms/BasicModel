@@ -26,18 +26,11 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
         optimizer.zero_grad()
         prediction = model.forward(values)[2].reshape(-1)
         error = (prediction-target).square().mean()
-        # The Sigma's L1 term (``sigmaL1``): the sum of the sizes of every link.
-        objective = error + sigma.l1 * sigma.distance() if sigma.l1 else error
-        objective.backward() if backward is None else backward(model,optimizer,objective)
+        error.backward() if backward is None else backward(model,optimizer,error)
         evaluations[0] += 1
-        return objective
+        return error
     for _ in range(steps):
         optimizer.step(loss)
-    # The Sigma's period ends with the fit's steps: the absent pairs whose
-    # error the fit read are admitted at zero, and the fit runs again.
-    if sigma.end_period(optimizer)[1]:
-        for _ in range(steps):
-            optimizer.step(loss)
     model.eval()
     understood = model.understand(values)
     prediction = understood.execution[2].reshape(-1)
@@ -78,9 +71,9 @@ def certificate(config='data/MM_xor.xml'):
 
 def full_certificate(model, prediction, error):
     """With basicFullMatrices MTM reserves the conjunction's row over the two
-    places and its concept's own entry; every other entry of the order-zero
-    Sigma is begun at zero (MTM's links, and the pairs admitted by their
-    error) and learned. Each place's concept has come to hold a learned
+    places; every concept reads every row of the order-zero Sigma, its
+    bringing row begun at one and every other entry at the random start,
+    and all are learned. Each place's concept has come to hold a learned
     entry on a row other than its own; the readout reads those concepts."""
     owner = model._concept_owner()
     basic = owner.basic_percepts
@@ -94,5 +87,5 @@ def full_certificate(model, prediction, error):
                for concept, place in zip(concepts, places)}
     assert all(any(abs(w) > 1e-3 for w in held.values()) for held in learned.values())
     print(dict(answers=prediction.detach().tolist(), learned=learned, mse=error,
-               admitted=sigma.last_period, evaluations=getattr(model, 'xor_evaluations', None)))
+               evaluations=getattr(model, 'xor_evaluations', None)))
     return model, prediction, error

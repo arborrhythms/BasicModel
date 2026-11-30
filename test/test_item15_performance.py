@@ -421,17 +421,18 @@ def test_menu_percepts_are_live_shared_and_expire_even_on_error():
 
 
 def test_sparse_topology_tracks_swap_removal_and_checkpoint():
-    from Layers import SparseSigmaLDU
-    sigma = SparseSigmaLDU(5, 4, 8)
+    from Layers import SelectedSigma
+    from symbol_fixtures import write_place
+    sigma = SelectedSigma(5, 4, 2)
+    sigma.select([0, 1, 2], torch.tensor([[0, -1], [2, 1], [3, -1]]))
     for row, source, weight in [(1, 2, .3), (2, 3, .5), (1, 1, .6), (0, 0, .2)]:
-        sigma.add(row, source, weight, negated=source == 1)
+        write_place(sigma, row, source, -weight if source == 1 else weight)
     sigma.remove(2, 3)
-    saved = SparseSigmaLDU(5, 4, 8)
+    saved = SelectedSigma(5, 4, 2)
     saved.load_state_dict(sigma.state_dict())
     for layer in (saved, sigma):
         weights = layer.w(occupied_only=True).tolist()
-        edges = list(zip(layer.entry_row[:layer.nnz].tolist(), layer.entry_input[:layer.nnz].tolist(),
-                         weights, strict=True))
+        edges = [(row, c, w) for (row, c), w in zip(layer.entry_pairs(), weights, strict=True)]
         expected = {r: [(c, abs(w), w < 0) for row, c, w in edges if row == r] for r in range(4)}
         assert layer.entries_by_row([1, 1, 2, 0, 3]) == expected
         assert [layer.inputs_read(r) for r in range(4)] == [[e[0] for e in expected[r]] for r in range(4)]
@@ -504,15 +505,20 @@ def test_forecast_keeps_the_same_outside_evidence_with_bounded_history():
 
 
 def test_sparse_entry_backward_retains_values_from_before_online_admission():
-    from Layers import SparseSigmaLDU
-    sigma = SparseSigmaLDU(4, 4, 16)
-    sigma.add(0, 0, .8)
-    sigma.add(1, 0, .3)
+    """A selection that gives another row a new input after a read leaves
+    the read's gradient as it was."""
+    from Layers import SelectedSigma
+    from symbol_fixtures import write_place
+    sigma = SelectedSigma(4, 4, 2)
+    sigma.select([0, 1], torch.tensor([[0, -1], [0, -1]]))
+    write_place(sigma, 0, 0, .8)
+    write_place(sigma, 1, 0, .3)
     rows = torch.tensor([0, 1, 3])
     inputs = torch.tensor([0, 0, 1])
     cost = sigma.entry(rows, inputs).square().sum()
     expected, = torch.autograd.grad(cost, sigma.value, retain_graph=True)
-    sigma.add(2, 1, .7)
+    sigma.select([2], torch.tensor([[1, -1]]))
+    write_place(sigma, 2, 1, .7)
     actual, = torch.autograd.grad(cost, sigma.value)
     assert expected.count_nonzero() == 2
     assert torch.equal(actual, expected)

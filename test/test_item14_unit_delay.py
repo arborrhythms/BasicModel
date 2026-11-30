@@ -22,28 +22,30 @@ PIXEL, OTHER = [3, 2, 0, 50], [5, 5, 0, 200]
 
 
 def test_gained_lost_and_kept_are_each_learned_on_a_row_and_its_delayed_input():
-    """One row now (input 0) and one step back (input 1). Three concepts
-    are each given the two entries, the delayed one at zero as MTM writes
-    it, and taught one of: gained (now and not before), lost (before and
-    not now), kept (both). Each learns its own sign pattern, and reads its
-    own case above the other three."""
-    from Layers import NotLayer3, SparseSigmaLDU
+    """One row now (input 0) and one step back (input 1), read as presences
+    by the signed order-zero Sigma. Three concepts are each given the two
+    entries, the row's own at one (the row that brought it) and the delayed
+    one at zero, and taught one of: gained (now and not before), lost
+    (before and not now), kept (both). Each learns its own sign pattern,
+    and reads its own case above the other three."""
+    from Layers import SelectedSigma
     cases = torch.tensor([[1., 0., 1., 0.],      # now:    gained, lost, kept, neither
                           [0., 1., 1., 0.]])     # before
-    lanes = torch.stack((cases, torch.zeros_like(cases)), -1)          # [inputs, cases, 2]
     targets = dict(gained=[1., -1., 0., 0.], lost=[-1., 1., 0., 0.], kept=[.5, .5, 1., 0.])
     learned = {}
     for name, target in targets.items():
-        sigma, not_ = SparseSigmaLDU(2, 1, 4), NotLayer3(2)
-        own, delayed = sigma.add(0, 0), sigma.add(0, 1, 0.)
+        sigma = SelectedSigma(2, 1, full=True, presences=True)
+        own, delayed = sigma.find(0, 0), sigma.find(0, 1)
+        with torch.no_grad():
+            sigma.value[own], sigma.value[delayed] = 1., 0.
         optimizer = torch.optim.SGD([sigma.value], lr=.05)
         for _ in range(600):
             optimizer.zero_grad()
-            read = sigma(not_(lanes), [0, 1], [0])[0]
+            read = sigma(cases, [0, 1], [0])[0]
             (torch.atanh(read.clamp(-.999, .999)) - torch.tensor(target)).square().sum().backward()
             optimizer.step()
         weights = sigma.w().detach()
-        read = sigma(not_(lanes), [0, 1], [0])[0].detach()
+        read = sigma(cases, [0, 1], [0])[0].detach()
         learned[name] = (float(weights[own]), float(weights[delayed]), read.tolist())
     print(learned)
     assert learned['gained'][0] > .5 and learned['gained'][1] < -.5
@@ -104,12 +106,10 @@ def delayed(tmp_path_factory):
 def test_the_order_zero_sigma_has_an_input_for_each_row_one_step_back(delayed):
     print({k: delayed[k] for k in ('on', 'inputs', 'capacity', 'rows', 'links')})
     assert delayed['on'] and delayed['inputs'] == 2 * delayed['capacity']
-    # MTM's link from each concept to its own row one step back, begun at
-    # the weight nothing is known of (a size between it and twice it).
-    from util import TheXMLConfig
-    scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
+    # Each concept reads its own row one step back: the Sigma is full, and
+    # the entry is learned from the random start.
     assert set(delayed['links']) == {'pixel', 'other'}
-    assert all(scale <= link <= 2 * scale for link in delayed['links'].values())
+    assert all(link is not None and math.isfinite(link) for link in delayed['links'].values())
 
 
 def test_what_was_found_one_step_back_is_given_at_the_next_step(delayed):

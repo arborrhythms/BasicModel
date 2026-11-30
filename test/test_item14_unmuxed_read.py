@@ -302,11 +302,9 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
                    if not n and p not in basic.place_rows]
         (concept, own), (_, other) = members[:2]
         sigma = owner.install_order_zero()
-        entry = sigma.find(concept, other)
-        if entry is None:
-            entry = sigma.add(concept, other, 0.)
-        with torch.no_grad():
-            sigma.set_w(entry, -1.)
+        # The order-zero Sigma is full: the concept reads the other row.
+        from symbol_fixtures import write_place
+        write_place(sigma, concept, other, -1.)
         A = 4
         percepts = torch.full((1, 8, A), -1)
         percepts[0, 0, 0], percepts[0, 1, 0] = own, other

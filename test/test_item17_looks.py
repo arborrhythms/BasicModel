@@ -776,9 +776,9 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
     ``is`` at ``This``, ``here`` at ``There``, ``the`` at ``there``. Nothing
     is read against a row (item 1.4, §12.1), so with every occurrence
     present the word's concept reads its row inside the longer word as at
-    its own token, tanh(1), until the link is learned: the entry MTM wrote
-    at zero from the word's concept to the longer word's row
-    (``ConceptualSpace.link_holders``). With that entry at minus one the
+    its own token, tanh(1), until the link is learned: the word's concept's
+    entry on the longer word's row (the order-zero Sigma is full, the entry
+    at the random start). With that entry at minus one the
     longer word found tells against it, and the concept reads nothing at
     the longer token and tanh(1) at its own. The look that asks for the
     word returns it at its own token and not the longer word."""
@@ -805,14 +805,14 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
             units = model.perceptualSpace._forward_input['unit_spans'][0]
             count = int((units[:, 1] > units[:, 0]).sum())
             concepts = model._attention_word_concepts[:, :count]
-            # The link, as MTM wrote it: the word's concept on its holder's row.
+            # The link: the word's concept on its holder's row.
             brought = _concept_alloc_of(owner).brought
             held, = [row for row in basic.form_rows[word.encode()] if row in brought]
             holder, = [row for row in basic.form_rows[holding.encode()] if row in brought]
             assert holder in basic.holder_rows(held) and held in basic.held_rows(holder)
             concept = brought[held]
             entry = sigma.find(concept, holder)
-            assert entry is not None and float(sigma.w()[entry].detach()) == 0.
+            assert entry is not None and abs(float(sigma.w()[entry].detach())) < 1.
 
             def whole():
                 """The word's concept by reading, every occurrence present."""
@@ -840,7 +840,8 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
             inner, value, _, _ = looked()
             assert inner[longer] > 0 and inner[at] > 0 and torch.isfinite(value[0, at])
             # Learned to minus one, the longer word found tells against it.
-            sigma.set_w(entry, -1.)
+            with torch.no_grad():
+                sigma.value[entry] = -1.
             after = whole()
             assert after[longer] == pytest.approx(0., abs=1e-6) and after[at] == pytest.approx(one, abs=1e-6)
             inner, value, probabilities, index = looked()

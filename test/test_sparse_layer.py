@@ -143,10 +143,10 @@ def test_conceptual_attention_layer_is_square_and_forbids_self_edges():
     from symbol_fixtures import store_columns
     ly = ConceptStore.square(8)   # 8 rows read 8 symbols and the bias, one column each
     assert (ly.nInput, ly.nOutput) == (9, 8)
-    # A row may not read a thing that holds its own concept, by either option.
+    # A row may not read a thing that holds its own concept, for or against.
     for negated in (False, True):
         with pytest.raises(ValueError, match="self-edge"):
-            ly.admit(3, store_columns(ly, 3)[0], negated=negated)
+            ly.state(3, store_columns(ly, 3)[0], negated=negated)
 
 
 def test_conceptual_attention_union_uses_presence_chart():

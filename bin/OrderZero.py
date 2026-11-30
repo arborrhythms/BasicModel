@@ -204,25 +204,22 @@ class SparsePiLayer3(nn.Module):
 
 def read_word(evidence, mask, value):
     """The order-zero concept of a word at each of its locations: the Pi of
-    its row, the Not, the Sigma.
+    its row, then the signed Sigma.
 
     ``evidence`` ``[B, N, K]`` holds the signed match of each of the word's
     basic percept's members (its run of parts and its wholes) at each
     location, and ``mask`` which are its members there. The Pi: the basic
-    percept's value is the product of its members' memberships, each read
-    at zero or above, zero where one is at or below the floor. Nothing is
-    read against a percept; the second lane is empty. The Not: the row's
-    two options, its value and its not-value. The Sigma: ``value`` ``[B, 1,
-    1]`` is the learned number of one concept's entry on the row, the
-    concept the row brought (the word's own concept): its side of zero is
-    the option it reads, its size the Sigma's weight. Other concepts that
-    read the row are read by the order-zero field, not here.
+    percept's presence is the product of its members' memberships, each
+    read at zero or above, zero where one is at or below the floor. A basic
+    percept has nothing against, and there is no Not at order zero. The
+    Sigma: ``value`` ``[B, 1, 1]`` is the signed weight of one concept's
+    entry on the row, the concept the row brought (the word's own concept),
+    times the row's presence. Other concepts that read the row are read by
+    the order-zero field, not here.
     """
-    from Layers import NotLayer3, _EntryRead
     lanes = evidence.clamp(0, 1)
     held = mask
     logs = torch.where(held, membership_log(lanes), 0.).sum(-1)
     absent = (held & (lanes <= EPS_LOG)).any(-1) | ~held.any(-1)
     presence = torch.where(absent, 0., torch.exp(logs))
-    options = NotLayer3.options(torch.stack((presence, torch.zeros_like(presence)), -1))
-    return torch.tanh(_EntryRead.apply(value[..., 0].to(options).expand_as(options[..., 0]), options))
+    return torch.tanh(value[..., 0].to(presence) * presence)

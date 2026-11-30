@@ -165,9 +165,8 @@ def test_the_order_zero_entries_have_no_penalty():
     for feature, weight in enumerate((.8, -.6, .4)):
         basic_feature(cs, 0, 'ws', feature, size=1.0, negated=weight < 0, parts=(65,))
     store = Spaces._concept_alloc_of(cs).layer()
-    # What a concept reads is the order-zero Sigma's entries: no penalty on
-    # them, and no feature table beside them.
-    assert cs.definition_sparsity_loss(1.) is None
+    # What a concept reads is the order-zero Sigma's entries, and no feature
+    # table beside them.
     assert store.definition_matrices() == (store,)
     assert not any('features' in key for key in cs.state_dict())
     percepts = [cs.basic_percepts.index[((65,), (feature,))] for feature in range(3)]
@@ -182,7 +181,6 @@ def test_pruning_a_feature_preserves_the_other_tower_at_the_same_address():
     row = _mint_row(cs, 0, 100)
     basic_feature(cs, row, 'ps', 7, size=1.0)
     basic_feature(cs, row, 'ws', 7, size=1.0, negated=True, parts=(65,))
-    cs._prepare_part_learning()
     cs._drop_concept_edge(100, 7, side='part')
     bp = cs.basic_percepts.index[((65,), (7,))]
     assert set(order_zero_reads(cs)) == {(row, bp, True)}
@@ -203,7 +201,6 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     assert {row for row, _, _ in order_zero_reads(cs)} == {frozen, live}
     # The members are the order-zero Sigma's entries, and a frozen
     # concept's entries receive no gradient.
-    cs._prepare_part_learning()
     assert {row for row, _, _ in order_zero_reads(cs)} == {frozen, live}
     sigma = cs.order_zero
     sigma.weight.sum().backward()

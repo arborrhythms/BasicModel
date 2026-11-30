@@ -4,7 +4,7 @@ saying a word back, which starts from its own idea (Alec). Each sentence is read
 with no gradient. For each leaf of the reading (each reading of the
 sentence's open field with a bracket, the mark included): its own concept
 value (the open field at that reading, for less against) goes through the
-order-zero Sigma's way back (`SparseSigmaLDU.reverse`) and the first Pi's
+order-zero Sigma's way back (`SelectedSigma.reverse`) and the first Pi's
 (`BasicPercepts.kept_percept`), place rows' `.what` left out; the recreated
 `.what` is matched against the percept codebook (every basic percept's code,
 `bank_codes`, place rows left out) by cosine; the leaf's own `.where` wires

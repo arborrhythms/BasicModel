@@ -399,14 +399,18 @@ def test_49_collections_of_values_are_told_apart():
     # has an entry on each member's row, and a value is read by its own row
     # alone, so a collection reads its members and nothing else; alpha's
     # reading of 1.5 lies between its readings of 1 and of 2.
-    from Layers import NotLayer3, SparseSigmaLDU
-    not_, sigma = NotLayer3(basic.capacity), SparseSigmaLDU(basic.capacity, len(collections), 16)
+    from Layers import SelectedSigma
+    from symbol_fixtures import write_place
     names = list(collections)
+    K = max(len(collections[name]) for name in names)
+    sigma = SelectedSigma(basic.capacity, len(names), K, presences=True)
+    sigma.select(range(len(names)), torch.tensor([list(collections[name]) + [-1] * (K - len(collections[name]))
+                                                  for name in names]))
     for c, name in enumerate(names):
         for r in collections[name]:
-            sigma.add(c, r)
-    lanes = torch.tensor([[[1., 0.]]])
-    read = {v: {name: round(float(sigma(not_(lanes), [r], [c])[0, 0].detach()), 3)
+            write_place(sigma, c, r, 1.)
+    presence = torch.tensor([[1.]])
+    read = {v: {name: round(float(sigma(presence, [r], [c])[0, 0].detach()), 3)
                 for c, name in enumerate(names)} for v, r in percept.items()}
     print('on rows', read)
     assert read[2.]['alpha'] <= read[1.5]['alpha'] <= read[1.]['alpha']

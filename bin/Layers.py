@@ -6178,7 +6178,7 @@ def _select_after_step(optimizer, args, kwargs):
 
 class SelectedSigma(Layer):
     r"""A Sigma whose concepts (the outputs) each read a list of at most
-    ``K`` symbols, through the Not,
+    ``K`` symbols,
 
         y_c = tanh( sum_k W_ck s_{o(t_ck)} ),
 
@@ -6190,6 +6190,19 @@ class SelectedSigma(Layer):
     zero its not-value (a Not entry), and its size is the weight
     (:attr:`weight`). A place with no symbol, or whose symbol has no owner,
     reads nothing. There is no bias.
+
+    With ``presences`` the inputs are presences, one value each, read by
+    the signed weights with no Not between (order zero's Sigma over the
+    basic percepts, which have nothing against); otherwise each input is
+    given as its two options (the Not's), and the weight's side of zero
+    chooses between them, which is ``W s`` with ``s`` the value.
+
+    A concept whose list is full is continued by further rows
+    (:meth:`continue_row`): each continuing row has its own list, its sum
+    is added to the concept's sum before the chart, and its value is the
+    concept's. A chain is held as each row's first row (``head``) and the
+    row that continues it (``next_row``, ``-1``: none); the read follows it
+    ``longest`` steps from each row's first row.
 
     With ``symbols`` (a count) the symbols are floating: each points at
     the owner :attr:`owners` gives (a callable set by the holder, ``-1``:
@@ -6206,8 +6219,9 @@ class SelectedSigma(Layer):
 
     *The way down* (:meth:`back_rows`): each concept returns its value times
     its weights over the sum of their squares, the pseudoinverse of its row
-    alone, to its symbols; each symbol gives what it takes to its owner,
-    summed over the concepts and symbols that reach an input.
+    alone (of every row of its chain together), to its symbols; each symbol
+    gives what it takes to its owner, summed over the concepts and symbols
+    that reach an input.
 
     The read keeps to tensors of fixed shape held by the layer: the table,
     the weights, and the lookup of each input's place among those given,
@@ -6233,9 +6247,11 @@ class SelectedSigma(Layer):
     REFUSED = ('the Sigma of this checkpoint is a sparse LDU whose entries were admitted and dropped; a Sigma '
                'is a table of selected symbols with a weight on each: teach the model again')
 
-    def __init__(self, nInput, nOutput, inputs=None, *, nonlinear=True, full=False, symbols=None):
+    def __init__(self, nInput, nOutput, inputs=None, *, nonlinear=True, full=False, symbols=None,
+                 presences=False):
         super().__init__(int(nInput), int(nOutput))
         self.full = bool(full)
+        self.presences = bool(presences)
         K = self.nInput if self.full else int(inputs or 0)
         if self.nInput < 1 or self.nOutput < 1 or K < 1:
             raise ValueError('a Sigma needs room for inputs, outputs and the inputs each output reads')
@@ -6262,6 +6278,13 @@ class SelectedSigma(Layer):
         # last a place for those outside the inputs.
         self.register_buffer('_lookup', torch.zeros(self.nInput + 1, dtype=torch.long), persistent=False)
         self.register_buffer('_places', torch.arange(self.nInput), persistent=False)
+        # The chains of rows that continue a concept: each row's first row
+        # and the row after it (``-1``: none). Saved by the holder of the
+        # rows (:meth:`ConceptStore.orders_state`).
+        self.register_buffer('head', torch.arange(self.nOutput), persistent=False)
+        self.register_buffer('next_row', torch.full((self.nOutput,), -1, dtype=torch.long), persistent=False)
+        #: The most rows that continue one concept: the steps of the read.
+        self.longest = 0
         #: Rows the selector leaves as they are and the gradient does not move.
         self.frozen_rows = frozenset()
         # Raised whenever the table or an owner changes: a reader of the
@@ -6495,6 +6518,61 @@ class SelectedSigma(Layer):
         if not self.full:
             self.table.fill_(-1)
             self.value.data.zero_()
+        self.load_chains(torch.full_like(self.next_row, -1))
+
+    # --- the rows that continue a concept ------------------------------------
+
+    def chain(self, row):
+        """The rows of output ``row``'s concept, its first row first, then
+        each row that continues it in turn."""
+        at = int(self.head[int(row)])
+        rows, after = [at], self.next_row.tolist()
+        while after[at] >= 0:
+            at = after[at]
+            rows.append(at)
+        return rows
+
+    @torch.no_grad()
+    def continue_row(self, row, new):
+        """Output ``new``, which holds no list and is in no chain, continues
+        the concept of output ``row``: it is put after the last row of its
+        chain. Its sum is added to the concept's and its value is the
+        concept's."""
+        if self.full:
+            raise ValueError('a full Sigma reads every input; no row continues another')
+        row, new = int(row), int(new)
+        if not (0 <= row < self.nOutput and 0 <= new < self.nOutput) or new == row:
+            raise IndexError(f'the Sigma has no rows {row} and {new} to continue one by the other')
+        if int(self.head[new]) != new or int(self.next_row[new]) >= 0 or bool((self.next_row == new).any()):
+            raise ValueError(f'row {new} is already in a chain')
+        if bool((self.table[new] >= 0).any()):
+            raise ValueError(f'row {new} holds a list of its own')
+        rows = self.chain(row)
+        self.next_row[rows[-1]] = new
+        self.head[new] = rows[0]
+        self.longest = max(self.longest, len(rows))
+        self._changed()
+
+    @torch.no_grad()
+    def load_chains(self, next_row):
+        """The chains given by each row's next row ``next_row`` ``[nOutput]``
+        (``-1``: none): each row's first row and the longest chain found
+        from them."""
+        self.next_row.copy_(torch.as_tensor(next_row, dtype=torch.long).to(self.next_row.device))
+        after = self.next_row.tolist()
+        before = {b: a for a, b in enumerate(after) if b >= 0}
+        head, longest = list(range(self.nOutput)), 0
+        for at in range(self.nOutput):
+            if at in before or after[at] < 0:
+                continue
+            steps, q = 0, after[at]
+            while q >= 0:
+                head[q] = at
+                steps += 1
+                q = after[q]
+            longest = max(longest, steps)
+        self.head.copy_(torch.tensor(head, dtype=torch.long, device=self.head.device))
+        self.longest = longest
         self._changed()
 
     def _carry_state(self, optimizer, places, source):
@@ -6556,9 +6634,41 @@ class SelectedSigma(Layer):
         read = x.index_select(0, owners.clamp(0, self.nInput - 1))
         return torch.where((owners >= 0).reshape(-1, *([1] * (x.ndim - 1))), read, read.new_zeros(()))
 
+    def values_of(self, given):
+        """Each input's value from what a read is given: the presences
+        themselves, or the first of each input's two options."""
+        return given if self.presences else given[..., 0]
+
+    def _row_sums(self, s, r, live, stream_rows):
+        """Each of rows ``r`` (``[R]``, or ``[R, B]`` with ``stream_rows``)
+        its own list's sum over the symbols' values ``s`` ``[nSymbols,
+        ...]``; nothing where ``live`` is false."""
+        device = s.device
+        W = self.value.view(self.nOutput, self.K).to(device=device, dtype=s.dtype)
+        if not self.full:
+            W = torch.where(self.table.to(device) >= 0, W, W.new_zeros(()))
+        W = W.index_select(0, r.reshape(-1)).reshape(*r.shape, self.K) * live[..., None].to(s.dtype)
+        R, S = r.shape[0], self.nSymbols
+        if not stream_rows:
+            flat = s.reshape(S, -1)                                         # [nSymbols, F]
+            if self.full:
+                return W @ flat
+            at = self.table.index_select(0, r).clamp_min(0).to(device)      # [R, K]
+            return (W[..., None] * flat.index_select(0, at.reshape(-1)).reshape(R, self.K, -1)).sum(1)
+        B = r.shape[1]
+        flat = s.reshape(S, B, -1)                                          # [nSymbols, B, F]
+        if self.full:
+            return torch.einsum('rbk,kbf->rbf', W, flat)
+        F_ = flat.shape[-1]
+        at = self.table.index_select(0, r.reshape(-1)).clamp_min(0).to(device).reshape(R, B, self.K)
+        index = at.permute(1, 0, 2).reshape(B, R * self.K, 1).expand(B, R * self.K, F_)
+        read = flat.permute(1, 0, 2).gather(1, index).reshape(B, R, self.K, F_).permute(1, 0, 2, 3)
+        return (W[..., None] * read).sum(2)
+
     def _sums(self, options, inputs, rows, stream_rows):
         """``(sums, each input's value, each symbol's value)`` of the way
-        up, or ``None`` where nothing is read."""
+        up, or ``None`` where nothing is read. A row's sum is its concept's:
+        the sums of every row of its chain, from the first."""
         device = options.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         rows = torch.as_tensor(rows, dtype=torch.long, device=device)
@@ -6569,43 +6679,30 @@ class SelectedSigma(Layer):
             rows = rows.reshape(-1)
         if not rows.shape[0] or not len(inputs):
             return None
-        x = self._dense(options[..., 0], inputs)                          # [nInput, *T]
+        x = self._dense(self.values_of(options), inputs)                   # [nInput, *T]
         s = self.symbol_values(x)                                           # [nSymbols, *T]
         trailing = x.shape[1:]
         live = (rows >= 0) & (rows < self.nOutput)
         r = rows.clamp(0, self.nOutput - 1)
-        W = self.value.view(self.nOutput, self.K).to(device=device, dtype=x.dtype)
-        if not self.full:
-            W = torch.where(self.table.to(device) >= 0, W, W.new_zeros(()))
-        W = W.index_select(0, r.reshape(-1)).reshape(*r.shape, self.K) * live[..., None].to(x.dtype)
-        R, S = rows.shape[0], self.nSymbols
-        if not stream_rows:
-            flat = s.reshape(S, -1)                                         # [nSymbols, F]
-            if self.full:
-                total = W @ flat
-            else:
-                at = self.table.index_select(0, r).clamp_min(0).to(device)  # [R, K]
-                total = (W[..., None] * flat.index_select(0, at.reshape(-1)).reshape(R, self.K, -1)).sum(1)
-            return total.reshape(R, *trailing), x, s
-        B = rows.shape[1]
-        flat = s.reshape(S, B, -1)                                          # [nSymbols, B, F]
-        if self.full:
-            total = torch.einsum('rbk,kbf->rbf', W, flat)
-        else:
-            F_ = flat.shape[-1]
-            at = self.table.index_select(0, r.reshape(-1)).clamp_min(0).to(device).reshape(R, B, self.K)
-            index = at.permute(1, 0, 2).reshape(B, R * self.K, 1).expand(B, R * self.K, F_)
-            read = flat.permute(1, 0, 2).gather(1, index).reshape(B, R, self.K, F_).permute(1, 0, 2, 3)
-            total = (W[..., None] * read).sum(2)
-        return total.reshape(R, *trailing), x, s
+        if self.longest:
+            r = self.head.to(device).index_select(0, r.reshape(-1)).reshape(r.shape)
+        total = self._row_sums(s, r, live, stream_rows)
+        after = self.next_row.to(device)
+        for _ in range(self.longest):
+            r = after.index_select(0, r.reshape(-1)).reshape(r.shape)
+            live = live & (r >= 0)
+            r = r.clamp_min(0)
+            total = total + self._row_sums(s, r, live, stream_rows)
+        return total.reshape(rows.shape[0], *trailing), x, s
 
     def forward(self, options, inputs, rows, *, stream_rows=False):
         """Each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
         options ``options`` ``[P, ..., 2]`` of inputs ``inputs`` ``[P]`` (the
-        Not's: an input's value and its not-value). An input not among
-        ``inputs`` reads zero, and each input is read once, at its first
-        place. With ``stream_rows``, ``rows`` ``[R, B]`` gives each stream's
-        own output seats."""
+        Not's: an input's value and its not-value), or with ``presences``
+        from their presences ``[P, ...]``. An input not among ``inputs``
+        reads zero, and each input is read once, at its first place. With
+        ``stream_rows``, ``rows`` ``[R, B]`` gives each stream's own output
+        seats."""
         found = self._sums(options, inputs, rows, stream_rows)
         if found is None:
             return options.new_zeros(self._read_shape(options, rows, stream_rows))
@@ -6620,10 +6717,9 @@ class SelectedSigma(Layer):
         found = self._sums(options, inputs, rows, False)
         return options.new_zeros(self._read_shape(options, rows, False)) if found is None else found[0]
 
-    @staticmethod
-    def _read_shape(options, rows, stream_rows):
+    def _read_shape(self, options, rows, stream_rows):
         rows = torch.as_tensor(rows)
-        return (len(rows) if stream_rows else rows.numel(), *options.shape[1:-1])
+        return (len(rows) if stream_rows else rows.numel(), *self.values_of(options).shape[1:])
 
     def reverse(self, y, inputs):
         """The signed values of ``inputs`` ``[P, ...]`` from every concept's
@@ -6638,15 +6734,22 @@ class SelectedSigma(Layer):
         gives each symbol it reads its sum times its weight there over the
         sum of the squares of its weights (the pseudoinverse of its row
         alone), and each symbol gives what it takes to its owner, summed
-        over every concept and symbol that reaches an input. A concept whose
-        weights are all nothing gives nothing; an input outside the inputs,
-        or one nothing reads, takes nothing."""
+        over every concept and symbol that reaches an input. A concept
+        continued by further rows gives through every row of its chain: each
+        row takes the first row's sum, and the sum of the squares is over
+        the weights of the whole chain. A concept whose weights are all
+        nothing gives nothing; an input outside the inputs, or one nothing
+        reads, takes nothing."""
         device = a.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         W = self.weights().to(device=device, dtype=a.dtype)
         norm = W.square().sum(1, keepdim=True)
-        coefficient = torch.where(norm > 0, W / torch.where(norm > 0, norm, norm.new_ones(())), W.new_zeros(()))
         A = a.reshape(self.nOutput, -1)                                       # [nOutput, F]
+        if self.longest:
+            head = self.head.to(device)
+            norm = torch.zeros_like(norm).index_add(0, head, norm).index_select(0, head)
+            A = A.index_select(0, head)
+        coefficient = torch.where(norm > 0, W / torch.where(norm > 0, norm, norm.new_ones(())), W.new_zeros(()))
         if self.full:
             back = coefficient.T @ A                                          # [nInput, F]
         else:
@@ -7249,8 +7352,10 @@ class ConceptStore(Layer):
     ``sigmaInputs`` floating symbols whose owners are of orders below ``n``
     (the owner refuses any other): its stated symbols first
     (:meth:`state`), then the nearest in the wiring space
-    (:class:`WiringSelector`). The pass-through symbols take no part in the
-    wiring. Every ``wiringPeriod`` optimizer steps that move the wiring's
+    (:class:`WiringSelector`). A concept whose list is full of stated
+    symbols is continued by further rows of its order
+    (:meth:`continue_row`), each with its own list. The pass-through
+    symbols take no part in the wiring. Every ``wiringPeriod`` optimizer steps that move the wiring's
     positions (:meth:`step_wiring`) each floating symbol that no statement
     pinned takes the candidate owner active together with its readers
     (:meth:`WiringSelector.assign`, from the evidence :meth:`_observe`
@@ -7273,6 +7378,9 @@ class ConceptStore(Layer):
 
     #: The mark of a checkpoint whose store this class reads.
     COLUMNS = 'selected sigmas'
+    #: The first part of the row-map key of a row that continues a
+    #: concept (:meth:`continue_row`): a row held, but no concept's seat.
+    CONTINUES = 'continues'
     REFUSED = ('the concept store of this checkpoint is not a table of selected inputs for each order with '
                'their weights and the wiring space\'s positions: teach the model again')
 
@@ -7495,42 +7603,124 @@ class ConceptStore(Layer):
         self._stated_pairs = None
 
     @torch.no_grad()
-    def state(self, row, col):
-        """A stated relation: concept ``row`` reads column ``col``. A
-        floating symbol that points at nothing is pointed at the column and
-        pinned (:meth:`WiringSelector.assign_stated`), recorded among the
-        row's stated symbols (a standing positive of the wiring's loss,
-        first in its list), and the selector runs for the row so that it
-        reads it at once. It gives no weight: the entry begins as any new
-        entry does. A row states at most ``sigmaInputs`` symbols; one
-        already stated on the column is kept. Returns the entry's place
-        among the store's entries."""
+    def state(self, row, col, *, negated=False):
+        """A stated relation: concept ``row`` reads column ``col``, for, or
+        against with ``negated``. A floating symbol that points at nothing
+        is pointed at the column and pinned
+        (:meth:`WiringSelector.assign_stated`), recorded among the stated
+        symbols of the first row of the concept's chain with room (a
+        standing positive of the wiring's loss, first in its list), and the
+        selector runs for that row so that it reads it at once. A row states
+        at most ``sigmaInputs`` symbols; where every row of the chain is
+        full, a further row of the same order continues it
+        (:meth:`continue_row`). The statement gives the side and no value:
+        the entry begins at the size of the random start
+        (:meth:`Layer.random_start`), below zero where ``negated`` and at or
+        above zero otherwise. A column already stated on the concept is
+        kept as it stands. Returns the entry's place among the store's
+        entries."""
         _, sigma, local = self._checked(row, col)
         row, col = int(row), int(col)
-        held = self.stated[row].tolist()
+        start = row - local
+        chain = [start + at for at in sigma.chain(local)]
         owners = self.owners.tolist()
-        if not any(s >= 0 and owners[s] == col for s in held):
-            if -1 not in held:
-                raise ValueError(f'concept row {row} states more than {self.K} columns (sigmaInputs)')
-            taken = self.owners.clone()
-            symbol = self.selector.assign_stated(self.owners, self.pinned, col)
-            if symbol is None:
-                raise ValueError('every floating symbol is pinned by a statement')
-            if int(taken[symbol]) >= 0:
-                # Taken from another owner: what it reads has changed.
-                moved = torch.zeros_like(self.pinned)
-                moved[symbol] = True
-                for other in self.orders:
-                    other.renew(moved, self._optimizer)
-            self.stated[row, held.index(-1)] = symbol
-            self._owners_changed()
-        if sigma.find(local, col) is None:
-            self.select([row])
-        return self._index[(row, col)]
+        for at in chain:
+            held = self.stated[at].tolist()
+            if any(s >= 0 and owners[s] == col for s in held):
+                if sigma.find(at - start, col) is None:
+                    self.select([at])
+                return self._index[(at, col)]
+        target = next((at for at in chain if bool((self.stated[at] < 0).any())), None)
+        if target is None:
+            target = self.continue_row(row)
+        held = self.stated[target].tolist()
+        taken = self.owners.clone()
+        symbol = self.selector.assign_stated(self.owners, self.pinned, col)
+        if symbol is None:
+            raise ValueError('every floating symbol is pinned by a statement')
+        if int(taken[symbol]) >= 0:
+            # Taken from another owner: what it reads has changed.
+            moved = torch.zeros_like(self.pinned)
+            moved[symbol] = True
+            for other in self.orders:
+                other.renew(moved, self._optimizer)
+        self.stated[target, held.index(-1)] = symbol
+        self._owners_changed()
+        self.select([target])
+        # The side: the start's size, below zero for a stated "not".
+        place = (sigma.table[target - start] == symbol).nonzero().flatten()
+        if len(place):
+            at = (target - start) * sigma.K + int(place[0])
+            size = sigma.value.data[at].abs()
+            sigma.value.data[at] = -size if negated else size
+        return self._index[(target, col)]
 
-    def has_room(self, row):
-        """Whether concept ``row`` may state another column."""
-        return bool((self.stated[int(row)] < 0).any())
+    @torch.no_grad()
+    def continue_row(self, row):
+        """A further row of the order of concept ``row``, from that order's
+        rows not yet allocated, that continues its chain
+        (:meth:`SelectedSigma.continue_row`): it has its own list, its sum
+        is added to the concept's and its value is the concept's. Its key
+        in the row map is ``(CONTINUES, (first row, place in chain))``;
+        it holds no concept. Raises the capacity error where the order has
+        no row left. Returns the new row."""
+        found = self.sigma_of(row)
+        if found is None:
+            raise ValueError('a concept of order zero reads basic percepts in the order-zero Sigma')
+        order, sigma, local = found
+        start = int(row) - local
+        chain = sigma.chain(local)
+        held = self._row_holds()
+        new = next((r for r in range(start, start + sigma.nOutput) if r not in held), None)
+        if new is None:
+            from Spaces import ConceptRowCapacityError
+            raise ConceptRowCapacityError(f'concept order {order} capacity exhausted')
+        key = (self.CONTINUES, (start + chain[0], len(chain)))
+        self._tensor_rows[key] = new
+        self._tensor_row_keys[new] = key
+        sigma.continue_row(local, new - start)
+        return new
+
+    def chain_rows(self, row):
+        """The store rows of the concept of store row ``row``: its first
+        row, then each row that continues it; ``(row,)`` at order zero."""
+        found = self.sigma_of(row)
+        if found is None:
+            return (int(row),)
+        _, sigma, local = found
+        start = int(row) - local
+        return tuple(start + at for at in sigma.chain(local))
+
+    def chain_heads(self, device):
+        """Each store row's first row ``[nOutput]`` on ``device``: itself,
+        or the concept's row where it continues one. Kept until a chain
+        changes."""
+        stamp = tuple(sigma._topology for sigma in self.orders)
+        held = self.__dict__.get('_chain_heads')
+        if held is None or held[0] != stamp or held[1].device != torch.device(device):
+            heads = torch.arange(self.nOutput, device=device)
+            for start, sigma in zip(self._starts, self.orders):
+                heads[start:start + sigma.nOutput] = sigma.head.to(device) + start
+            held = self.__dict__['_chain_heads'] = (stamp, heads)
+        return held[1]
+
+    def continues(self, row):
+        """Whether store row ``row`` continues another row's concept."""
+        return self.chain_rows(row)[0] != int(row)
+
+    @property
+    def continued(self):
+        """Whether any concept of the store is continued by a further row."""
+        return any(sigma.longest for sigma in self.orders)
+
+    def joined_rows(self, rows):
+        """The store rows ``rows`` (a long tensor) each taken to its
+        concept's first row, so that the entries of every row of a chain
+        are read as the concept's; ``rows`` itself where no concept is
+        continued."""
+        if not self.continued:
+            return rows
+        return self.chain_heads(rows.device).index_select(0, rows)
 
     def stated_columns(self, row):
         """The columns concept ``row`` states (its stated symbols' owners)."""
@@ -7545,7 +7735,7 @@ class ConceptStore(Layer):
         return self._stated_pairs
 
     def _row_holds(self):
-        """The rows that hold a concept or state a column."""
+        """The rows that hold a concept, continue one, or state a column."""
         rows = set(self._tensor_row_keys)
         rows.update(int(r) for r in (self.stated >= 0).any(1).nonzero().flatten().tolist())
         return rows
@@ -7809,11 +7999,13 @@ class ConceptStore(Layer):
     _KEPT = ('stated', 'owners', 'pinned', 'candidates', 'evidence')
 
     def orders_state(self):
-        """Each order's table and weights, the stated symbols, the floating
+        """Each order's table, weights and chains (the row that continues
+        each row, ``-1``: none), the stated symbols, the floating
         symbols' owners, pins, candidates and evidence, the wiring space's
         positions and the count of its steps, as the checkpoint keeps them."""
         return dict(orders={int(order): dict(table=sigma.table.detach().cpu().clone(),
-                                             value=sigma.value.detach().cpu().clone())
+                                             value=sigma.value.detach().cpu().clone(),
+                                             next=sigma.next_row.detach().cpu().clone())
                             for order, sigma in zip(self._order_of_sigma, self.orders)},
                     store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT},
                     wiring=dict(symbols=self.wiring.symbols.detach().cpu().clone(),
@@ -7827,17 +8019,23 @@ class ConceptStore(Layer):
         targets = [(getattr(self, name), saved['store'][name]) for name in self._KEPT]
         targets += [(self.wiring.symbols, saved['wiring']['symbols']),
                     (self.wiring.concepts, saved['wiring']['concepts'])]
+        chains = []
         for order, sigma in zip(self._order_of_sigma, self.orders):
             held = saved['orders'].get(int(order))
             if held is None:
                 sigma.clear()
                 continue
-            targets += [(sigma.table, held['table']), (sigma.value, held['value'])]
+            if 'next' not in held:
+                raise ValueError(self.REFUSED)
+            targets += [(sigma.table, held['table']), (sigma.value, held['value']), (sigma.next_row, held['next'])]
+            chains.append((sigma, held['next']))
         for target, value in targets:
             if target.shape != value.shape:
                 raise ValueError('the concept store was saved at another construction')
         for target, value in targets:
             target.copy_(value.to(target))
+        for sigma, after in chains:
+            sigma.load_chains(after)
         self._owners_changed()
         self._wiring_steps = int(saved['steps'])
         self._candidates_ready = bool(saved['ready'])
@@ -8145,6 +8343,11 @@ class ConceptStore(Layer):
             if 0 <= row < self.nOutput:
                 lookup[row] = seat
         rows_host = self._rows
+        if self.continued:
+            # A row that continues a concept gives its entries to the
+            # concept's seat.
+            heads = self.chain_heads('cpu').tolist()
+            rows_host = [heads[row] for row in rows_host]
         selected = [i for i, row in enumerate(rows_host) if row in lookup]
         if self.__dict__.get('_delayed_columns'):
             # An entry on a concept one step back reads no seat of the
@@ -8426,6 +8629,9 @@ def _entry_range(matrix, start, end, device):
     """The positions of ``matrix``'s entries on rows ``start:end`` that
     are read: a source of the field (not missing)."""
     rows, cols = matrix._indices(device)
+    if isinstance(matrix, ConceptStore):
+        # The entries of a row that continues a concept are the concept's.
+        rows = matrix.joined_rows(rows)
     keep = (rows >= int(start)) & (rows < int(end))
     missing = getattr(matrix, '_missing_sources', None)
     if missing is not None and len(missing):
@@ -8444,6 +8650,9 @@ def sigma_read(matrix, options, start=0, end=None):
     if matrix.values is None or not matrix.nnz or size <= 0:
         return options.new_zeros(max(size, 0), *options.shape[1:-1])
     rows, cols = matrix._indices(options.device)
+    if isinstance(matrix, ConceptStore):
+        # The entries of a row that continues a concept are the concept's.
+        rows = matrix.joined_rows(rows)
     keep = (rows >= int(start)) & (rows < end)
     missing = getattr(matrix, '_missing_sources', None)
     if missing is not None and len(missing):

@@ -247,8 +247,8 @@ def test_v4_a_place_by_its_wires():
     assert sigma.full is not None and sigma.nnz == 0
     for address, row in places.items():
         concept = owner.concept_of_basic_percept(row)
-        assert concept is not None and float(sigma.full[concept, row]) == 1.
-        assert float(sigma.full[concept, value]) == 0., "the place's concept reads the value's row by the gradient"
+        assert concept is not None and float(sigma.weights()[concept, row]) == 1.
+        assert float(sigma.weights()[concept, value]) == 0., "the place's concept reads the value's row by the gradient"
     # Each place's row holds its own place and not the other.
     bank, _ = _bank(model, torch.tensor([[1., 1.]]))
     bank = replace(bank, rows=(places[0], places[1]), codes=basic.bank_codes([places[0], places[1]]))

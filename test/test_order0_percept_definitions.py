@@ -65,24 +65,22 @@ def test_witnesses_write_alternatives_without_conjoining_their_literals():
     recurrent_interpretation(cs, [8], [2], key='word')
     basic = cs.basic_percepts
     first, second = basic.index[((7,), (1,))], basic.index[((8,), (2,))]
-    # The second witness joins the concept as an alternative, an entry on
-    # its row: no
-    # concept is made for it, no edge, and no conjunction of the two.
+    # The second witness joins the concept as an alternative, its row a
+    # centre of the concept's field (its entry there at one): no concept is
+    # made for it, no edge, and no conjunction of the two.
     assert cs.concept_weights(row) == []
-    assert {(p, n) for r, p, n in order_zero_reads(cs) if r == row} == {(first, False), (second, False)}
+    centres = {(p, n) for (r, p, n), w in order_zero_reads(cs).items() if r == row and w == 1.}
+    assert centres == {(first, False), (second, False)}
     assert not basic.conjunctions
     sigma = cs.order_zero
-    # With the unit delay (item 1.4) each alternative also has an entry on
-    # its row one step back, begun at the weight nothing is known of (a
-    # size between it and twice it).
-    from util import TheXMLConfig
-    scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
+    # With the unit delay (item 1.4) each alternative's row one step back is
+    # also read (the Sigma is full), its entry at the random start.
     back = {cs.delayed_input(p) for p in (first, second)} if cs.percept_delay else set()
     entries = sigma.entries(row)
-    assert sorted(e for e in entries if e[0] not in back) == sorted([(first, 1., False), (second, 1., False)])
+    assert {e for e in entries if e[0] in (first, second)} == {(first, 1., False), (second, 1., False)}
     delayed = [e for e in entries if e[0] in back]
     assert {p for p, _, _ in delayed} == back
-    assert all(not n and scale <= w <= 2 * scale for _, w, n in delayed)
+    assert all(w < 1. for _, w, n in delayed)
     before = (store.nnz, len(cs.order_zero_reads()), Spaces._concept_alloc_of(cs).next_id)
     weights = sigma.value.detach().clone()
     recurrent_interpretation(cs, [8], [2], key='word')
