@@ -3897,6 +3897,22 @@ store, the link rules, the open pass, the vectors, and the tests reconciled), th
 and 1.3 branches are merged into `main` and `main` is pushed; what remains of 1.4a and 1.4b is not
 part of that and no branch is made for either.
 
+**Withdrawn the same night: the five rules above. RigL as published, with its decay (Alec,
+2026-11-29).** Built, the five rules failed the lesson that a Sigma finds its true entries (about
+0.5 of them in the first half and 0.06 in the second, where 0.9 is asked): a whole filled its places
+with wrong links that nothing cleared, and with `sigmaL1` on, links were removed while their rows
+were silent. Alec: "this is a solved problem in the literature, we shoud not need to design so
+hard." The rule removed that evening was the literature's (RigL, Evci et al. 2020): at each period's
+end the smallest share of the links by size is dropped and as many are grown where the gradient is
+largest, each begun at zero, the count of links constant; the share falls to zero over training by a
+cosine. Alec: "Yes, restore RigL as published, with the decay added." So: the drop of the smallest
+share and the equal growth are restored; the share decays by the cosine to nothing at a set step,
+after which nothing is dropped or grown; the removal of quiet links and its two settings go; the
+limit of one link to a whole in a period goes; `sigmaConceptEntries` is the constant count of links
+for each whole. `sigmaL1` stays as it is (off, on links only); the method does not use it. This sets
+aside "No budget" and "at most one link per period", which answered questions I had framed around a
+design not checked against the paper.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
