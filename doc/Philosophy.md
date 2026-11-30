@@ -1011,16 +1011,41 @@ structure:
   comes from percepts: the presences at their places and times, in the
   positive cube, before any concept is read of them.
 
-Vasubandhu's own formula fits it: the perfected is the dependent with the
-imagined absent from it (*Triṃśikā* 21). Here the concepts keep reading the
-percepts, and nothing is lit that the percepts do not carry. Where it
-strains: for Vasubandhu the imagined is first the split of grasper and
-grasped, which is wider than a concept lit by a denial; and the perfected is
-not a set of sense contents but the absence of that split. As with
-Shantideva above, "absolute" in Alec's words is nearer Dharmakīrti's
-particular than the school's ultimate. An earlier passage
-([Buddhist Epistemology](#buddhist-epistemology)) reads the three natures of
-identity over time; this one reads them of a single moment's perception.
+Vasubandhu's own formula is that the perfected is the dependent always
+without the imagined (*Triṃśikā* 21). Alec reads it exactly:
+
+> the ultimate (perfected) nature is the relative less the imaginary. So
+> there is a relative structure over ultimate nature which does not involve
+> negation, and that is the higher order without negation.
+
+This looks at first to contradict the bullet above, and Dharmakīrti with
+it. If the absolute is what percepts give, the particular met without a
+concept, it cannot also be a kind of relative structure, which is
+conceptual. The answer is in what the higher orders are once the Not is
+taken out of them. A concept above order zero then reads only the values
+of the concepts below it, never a denial, so its value is a function of the
+presences alone and rises and falls with them: nothing is lit that the
+percepts do not carry. Alec:
+
+> According to modern network theory, the higher order is equivalent to a
+> single layer, or representable within it, which would be true in our case
+> only when negation was removed from higher orders.
+
+The results he refers to are that layers composed without anything between
+them are one layer, and that one layer of sufficient width can represent
+what a deeper network computes (Cybenko 1989; Hornik, Stinchcombe and White
+1989). The first is exact only for layers that are linear; the second is
+representability, which is his "or representable within it". Either way the
+higher orders without negation hold nothing that a single layer over the
+percepts could not hold. So the relative less the imaginary is not a second
+thing standing over the world-line from percepts. It is that world-line,
+read in more than one step. The perfected as "the dependent without the
+imagined" and the absolute as "what the percepts give" are then the same,
+and the model's Augustine variant, the Not removed at every order
+([Future Work](FutureWork.md)), is the configuration in which it holds.
+
+Where it still strains: for Vasubandhu the imagined is first the split of
+grasper and grasped, which is wider than a concept lit by a denial.
 
 **This relative is the conceptual relative only.**
 
@@ -1039,10 +1064,12 @@ What it can show is the consequence. Some definitions go on agreeing with
 the percepts and some do not, and that difference could not persist if the
 world gave no support to one over the other. This is the distinction later
 Madhyamaka draws between true and false convention (*tathya-* and
-*mithyā-saṃvṛti*, in Jñānagarbha's *Satyadvayavibhaṅga*): water and a mirage
-both appear, and only one of them wets. In the model the true relative is a
-definition the percepts keep bearing out, and the false relative is one they
-do not, the imagined among them.
+*mithyā-saṃvṛti*). Jñānagarbha's *Satyadvayavibhaṅga* divides the
+conventional by whether a thing can function as it appears; the stock
+illustration is water and a mirage, which both appear and of which only one
+wets. In the model the true relative is a definition the percepts keep
+bearing out, and the false relative is one they do not, the imagined among
+them.
 
 ### Identity is an expectation
 
