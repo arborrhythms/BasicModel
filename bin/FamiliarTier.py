@@ -1093,8 +1093,6 @@ def promote_candidates(owner):
                         and owner.basic_percepts.one_modality([p for p, in percepts])):
                     percept = owner.basic_percepts.reserve_conjunction([p for p, in percepts])
                     owner.basic_percepts.promote(percept)
-                    # Its members now have a holder: each member's concept
-                    # is linked to the conjunction's row (``link_holders``).
                     owner.bring_concept(percept, row)
             elif literal[0] == 'ps':
                 # The existing field-case curriculum witnesses an entire

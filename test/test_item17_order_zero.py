@@ -1,7 +1,8 @@
 """Item 1.7, order zero: basic percepts as rows of a Pi, nominated by MTM,
-each with one concept: the Pi, the Not (each row's two values as one signed
-value, and the sign of each entry) and a sparse Sigma over the signed values,
-its weights at zero or above.
+each bringing one concept: the Pi, the Not (each row's two values as one
+signed value, and the sign of each entry) and the Sigma over the signed
+values, full in the model (every concept reads every row), its weights the
+sizes of its entries.
 
 Certificates 5, 11, 12 and 23 (a) to (c) of the sigma-pi specification, §21.
 A learning result draws its starts from the system and prints them.
@@ -13,7 +14,8 @@ from pathlib import Path
 import pytest
 import torch
 
-from Layers import EPS_LOG, PiLayer3, NotLayer3, SparseSigmaLDU
+from Layers import EPS_LOG, PiLayer3, NotLayer3, SelectedSigma
+from symbol_fixtures import write_place
 from OrderZero import SparsePiLayer3, read_word
 
 
@@ -87,18 +89,24 @@ def test_a_row_with_no_member_present_or_none_at_all_reads_nothing():
 # Certificate 5: order zero, on rows (rule 62).
 
 class Order0:
-    """The Not and the Sigma over ``rows`` rows and ``concepts`` concepts,
-    with ``entries`` ``[(concept, row, sign)]`` written: sign 1 a for entry,
-    sign -1 a Not entry made by the Not."""
+    """The Not and a Sigma over ``rows`` rows and ``concepts`` concepts, each
+    concept's list the rows of ``entries`` ``[(concept, row, sign)]``, each
+    weight written by hand at its sign: 1 a for entry, -1 a Not entry."""
 
-    def __init__(self, rows, concepts, entries=(), room=None):
+    def __init__(self, rows, concepts, entries=()):
         self.not_ = NotLayer3(rows)
-        self.sigma = SparseSigmaLDU(rows, concepts, room or 2 * (rows + concepts))
+        lists = {}
+        for concept, row, _ in entries:
+            lists.setdefault(concept, []).append(row)
+        K = max([1] + [len(held) for held in lists.values()])
+        self.sigma = SelectedSigma(rows, concepts, K)
+        if lists:
+            table = torch.full((len(lists), K), -1)
+            for k, held in enumerate(lists.values()):
+                table[k, :len(held)] = torch.tensor(held)
+            self.sigma.select(list(lists), table)
         for concept, row, sign in entries:
-            if sign > 0:
-                self.sigma.add(concept, row)
-            else:
-                self.not_.make(self.sigma, concept, row)
+            write_place(self.sigma, concept, row, float(sign))
 
     def __call__(self, lanes, inputs, rows):
         return self.sigma(self.not_(lanes), inputs, rows)
@@ -119,8 +127,8 @@ def test_the_sigma_reads_each_rows_signed_value_and_an_absent_row_changes_nothin
     inputs = [2, 0, 1, 4]
     y = order(lanes, inputs, [0, 1, 2, 3, -1])
     dense = torch.zeros(6, 4)
-    for e in range(sigma.nnz):
-        dense[int(sigma.entry_input[e]), int(sigma.entry_row[e])] = sigma.w()[e].detach()
+    for concept, row, weight, negated in sigma.pairs():
+        dense[row, concept] = -weight if negated else weight
     signed = torch.zeros(6, 3)
     signed[inputs] = lanes[..., 0] - lanes[..., 1]
     expected = torch.tanh(signed.t() @ dense).t()
@@ -206,79 +214,40 @@ def test_how_many_concepts_are_told_apart(lesson):
                largest_other=float(other.max()) if len(rows) > 1 else None))
 
 
-def test_the_way_back_as_far_as_it_goes():
-    """§18.24, certificate 19, on rows: with a concept for each row (and
-    entries besides), the Sigma returns each row's signed value, for less
-    against; with fewer concepts than rows it refuses."""
-    torch.manual_seed(int.from_bytes(os.urandom(4), 'little'))
-    rows = 6
-    entries = [(r, r, 1) for r in range(rows)] + [(0, 3, 1), (5, 2, -1)]
-    order = Order0(rows, rows, entries)
-    with torch.no_grad():
-        order.sigma.value.mul_(1 + torch.rand(order.sigma.capacity))
-    lanes = torch.rand(rows, 2, 2) * .5
-    y = order(lanes, list(range(rows)), list(range(rows)))
-    back = order.sigma.reverse(y, list(range(rows)))
-    error = float((back - (lanes[..., 0] - lanes[..., 1])).abs().max())
-    print(dict(rows=rows, error=error))
-    assert error < 1e-4
-    # Ported (eighth pass): with fewer concepts than rows the way back
-    # refused (a ValueError). It refuses nothing now: it gives the
-    # pseudoinverse the padded D gives, exact on every row it returns
-    # exactly, at nothing for the row with no concept of its own.
-    narrow = Order0(rows, rows - 1, [(r, r, 1) for r in range(rows - 1)] + [(0, rows - 1, 1)])
-    y = narrow(lanes, list(range(rows)), list(range(rows - 1)))
-    back = narrow.sigma.reverse(y, list(range(rows))).detach()
-    truth = lanes[..., 0] - lanes[..., 1]
-    assert sorted(narrow.sigma.returned()) == list(range(1, rows - 1))
-    torch.testing.assert_close(back[1:rows - 1], truth[1:rows - 1], atol=1e-4, rtol=0)
-    assert float(back[rows - 1].abs().max()) == 0.
-
-
-def test_the_order_zero_sigma_is_sparse_and_not_penalized(lesson):
-    """After the first Pi, the Not and the Sigma of order zero: the Sigma is
-    the rows by the order-zero concepts, stored as
-    compressed rows in capacity allocated beforehand, a parameter of the
-    model, saved with it, with no penalty. It has no input but the rows' signed
-    values: no code and no place (rule 62)."""
+def test_the_order_zero_sigma_is_full_and_not_penalized(lesson):
+    """After the first Pi and the Sigma of order zero: the Sigma is the rows
+    by the order-zero concepts, full (every concept reads every row, no
+    wiring), a parameter of the model, saved with it (its weights; its
+    table is the same at every construction), with no penalty. It has no
+    input but the rows' signed values: no code and no place (rule 62)."""
     owner, basic = lesson['owner'], lesson['basic']
     # Item 1.4: no Not stands between the first Pi and this Sigma.
     sigma = owner.order_zero
-    assert isinstance(sigma, SparseSigmaLDU) and not hasattr(owner, 'order_zero_not')
+    assert isinstance(sigma, SelectedSigma) and sigma.full and not hasattr(owner, 'order_zero_not')
     # With the unit delay (architecture.perceptDelay, on by default) each
     # row has a second input, its signed value one step back, at
-    # ``capacity + row``: the inputs are the rows now and the rows one step
-    # back, and still no code and no place.
+    # ``capacity + row``.
     rows = basic.capacity * (2 if owner.percept_delay else 1)
     assert (sigma.nInput, sigma.nOutput) == (rows, owner._order_caps()[0])
+    assert sigma.nnz == sigma.capacity == rows * sigma.nOutput
     assert any(p is sigma.value for p in owner.getParameters())
     keys = {key[key.index('order_zero.'):] for key in owner.state_dict() if 'order_zero.' in key}
-    assert {'order_zero.value', 'order_zero.entry_row', 'order_zero.entry_input', 'order_zero.count'} <= keys
-    assert not hasattr(sigma, 'l1_lambda')
-    n = sigma.nnz
-    assert n > 0 and sum(len(sigma.entries(c)) for c in set(sigma.entry_row[:n].tolist())) == n
-    assert bool((sigma.weight >= 0).all())
-    for concept in sorted(set(sigma.entry_row[:n].tolist()))[:20]:
-        assert all(concept in sigma.rows_reading(i) for i, _, _ in sigma.entries(concept))
-    print(dict(entries=n, capacity=sigma.capacity, concepts=sigma.nOutput, rows=sigma.nInput,
+    assert keys == {'order_zero.value'}
+    assert sigma.rows_reading(3) == list(range(sigma.nOutput))
+    print(dict(capacity=sigma.capacity, concepts=sigma.nOutput, rows=sigma.nInput,
                not_entries=int(NotLayer3.entries(sigma).sum())))
 
 
-def test_the_sparse_sigma_is_stored_in_capacity_allocated_beforehand():
-    sigma, not_ = SparseSigmaLDU(4, 3, 3), NotLayer3(4)
-    before = (sigma.value.data_ptr(), sigma.entry_row.data_ptr(), sigma.entry_input.data_ptr())
-    sigma.add(0, 2)
-    not_.make(sigma, 2, 1, .5)
-    sigma.add(0, 2)  # an entry already written is added to
-    assert (sigma.value.data_ptr(), sigma.entry_row.data_ptr(), sigma.entry_input.data_ptr()) == before
-    assert sigma.entries(0) == [(2, 2., False)] and sigma.entries(2) == [(1, .5, True)]
-    assert [len(sigma.entries(c)) for c in range(3)] == [1, 0, 1] and sigma.rows_reading(2) == [0]
-    with pytest.raises(ValueError):
-        sigma.add(1, 3, -1.)
-    sigma.add(1, 3)
-    with pytest.raises(OverflowError):
-        sigma.add(1, 0)
-    restored = SparseSigmaLDU(4, 3, 3)
+def test_the_sigma_is_held_in_tensors_allocated_beforehand():
+    """Selecting a list writes the table and the weights in place."""
+    sigma = SelectedSigma(4, 3, 2)
+    before = (sigma.value.data_ptr(), sigma.table.data_ptr())
+    sigma.select([0, 2], torch.tensor([[2, -1], [1, 3]]))
+    write_place(sigma, 2, 1, -.5)
+    assert (sigma.value.data_ptr(), sigma.table.data_ptr()) == before
+    assert [i for i, _, _ in sigma.entries(0)] == [2] and sigma.entries(2)[0] == (1, .5, True)
+    assert [len(sigma.entries(c)) for c in range(3)] == [1, 0, 2] and sigma.rows_reading(2) == [0]
+    restored = SelectedSigma(4, 3, 2)
     restored.load_state_dict(sigma.state_dict())
     assert restored.entries(2) == sigma.entries(2) and restored.rows_reading(1) == [2]
 
@@ -316,50 +285,6 @@ def test_a_gradient_reaches_only_the_entries_read():
     assert touched == [10, 14, 42]
 
 
-def test_the_l1_term_pulls_every_link_read_or_not_and_no_diagonal():
-    """``sigmaL1``: the term is the sum of the sizes of W at every link, so a
-    link the step does not read (its concept not read) is pulled toward
-    zero as the links read are; a slot's diagonal is not summed and takes no
-    gradient from it; compiled, the term is the same sum."""
-    order = Order0(5, 6, [(1, 0, 1), (4, 2, 1), (2, 3, 1), (1, 4, 1), (2, 0, 1)])
-    sigma = order.sigma
-    sigma.l1 = .25
-    with torch.no_grad():
-        sigma.value[:sigma.nnz].mul_(1 + torch.rand(sigma.nnz))
-    n = sigma.nnz
-    link = sigma.entry_kind[:n] != sigma.DIAGONAL
-    assert int(link.sum()) and not bool(link.all())
-    sizes = sigma.w(occupied_only=True).detach().abs()
-    torch.testing.assert_close(sigma.distance().detach(), sizes[link].sum(), rtol=0, atol=0)
-    compiled = torch.compile(sigma.distance, backend='eager')
-    torch.testing.assert_close(compiled().detach(), sizes[link].sum(), rtol=0, atol=0)
-    grad, = torch.autograd.grad(sigma.distance(), sigma.value)
-    assert bool((grad[:n][~link] == 0).all()) and bool((grad[:n][link] != 0).all())
-    # Concept 2 on row 0 is a link not read: concept 2 is not among the rows read.
-    unread = sigma.find(2, 0)
-    assert bool(link[unread])
-    (order(torch.rand(3, 2, 2), [0, 2, 4], [1, 4, -1]).sum() + sigma.l1 * sigma.distance()).backward()
-    scale = sigma._scale_of(unread)
-    assert float(sigma.value.grad[unread]) == pytest.approx(
-        sigma.l1 * scale * float(torch.sign(sigma.w()[unread])))
-    before = float(sizes[unread])
-    with torch.no_grad():
-        sigma.value.sub_(.1 * sigma.value.grad)
-    assert abs(float(sigma.w()[unread])) < before
-
-
-def test_a_checkpoint_with_each_entrys_start_still_loads():
-    """A Sigma saved with each entry's start (``entry_begun``) loads; the
-    start is not kept, every entry beginning at zero."""
-    sigma = SparseSigmaLDU(4, 3, 3)
-    sigma.add(0, 2, .5)
-    state = sigma.state_dict()
-    state['entry_begun'] = torch.zeros(sigma.capacity)
-    restored = SparseSigmaLDU(4, 3, 3)
-    restored.load_state_dict(state)
-    assert restored.entries(0) == sigma.entries(0) and not hasattr(restored, 'entry_begun')
-
-
 # Certificates 11 and 12: rows by nomination, one concept for each row.
 
 def test_no_row_on_a_first_reading(lesson):
@@ -392,41 +317,20 @@ def test_no_row_on_a_first_reading(lesson):
     lesson['nominated'] = (word, row, c_row)
 
 
-def test_square_a_new_concept_reads_only_its_own_row(lesson):
+def test_square_every_nominated_row_brings_a_concept(lesson):
     """Certificate 12: at order zero the concepts equal the nominated rows in
-    number; a new concept has one entry, on its own row, at one, so that
-    its own row read for reads one before the squash and read both reads
-    zero; it has no weight on anything else (rule 62)."""
+    number; a new concept reads every row, each weight from the random
+    start and then learned, none set by rule (rule 62)."""
     owner, basic = lesson['owner'], lesson['basic']
     if 'nominated' not in lesson:
         test_no_row_on_a_first_reading(lesson)
     word, row, c_row = lesson['nominated']
-    # With the unit delay (architecture.perceptDelay, on by default) MTM
-    # also links the concept to its row one step back, an entry written at
-    # zero (bring_concept). An entry at zero is still an entry, so it is
-    # counted: on the rows now the concept has the one entry on its own row
-    # at one, and its one other entry is that link, at zero, weighing
-    # nothing until it is learned.
     entries = owner.order_zero.entries(c_row)
-    assert [e for e in entries if e[0] < basic.capacity] == [(row, 1., False)]
-    assert [e for e in entries if e[0] >= basic.capacity] == (
-        [(owner.delayed_input(row), 0., False)] if owner.percept_delay else [])
-    bound = 1 - 1e-7
-    read = lambda lanes: float(torch.atanh(owner.order_zero_field(torch.tensor([[[lanes]]]), [row], [c_row])
-                                           .detach()[0, 0, 0, 0].clamp(-bound, bound)))
-    assert read([1., 0.]) == pytest.approx(1., abs=1e-5) and read([1., 1.]) == 0.
+    assert len(entries) == owner.order_zero.nInput and any(weight != 1. for _, weight, _ in entries)
     nominated = [r for r in range(len(basic.index)) if bool(basic.promoted[r])]
     concepts = {r: owner.concept_of_basic_percept(r) for r in nominated}
-    frozen = set(owner._frozen_rows())
-    from FieldProjection import inventory
-    order_zero = [r for r in inventory(owner) if owner._row_order(r) == 0 and r not in frozen]
-    readers = {}
-    for c in order_zero:
-        for percept in owner.concept_percepts(c):
-            readers.setdefault(percept, []).append(c)
-    print(dict(nominated_rows=len(nominated), order_zero_concepts=len(order_zero),
-               rows_without_concept=sum(concept is None for concept in concepts.values()),
-               rows_read_by_several=sum(len(c) > 1 for c in readers.values())))
+    print(dict(nominated_rows=len(nominated),
+               rows_without_concept=sum(concept is None for concept in concepts.values())))
     assert all(concept is not None for concept in concepts.values())
 
 

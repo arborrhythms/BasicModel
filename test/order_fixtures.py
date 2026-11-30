@@ -17,17 +17,18 @@ def order_zero_reads(owner):
 
 def set_order_zero_weight(owner, row, percept, weight):
     """Write the size of ``row``'s entry on ``percept``, keeping its side of zero."""
+    from symbol_fixtures import write_place
     sigma = owner.order_zero
-    entry = sigma.find(int(row), int(percept))
-    sign = -1. if float(sigma.w().detach()[entry]) < 0 else 1.
-    sigma.set_w(entry, sign * float(weight))
+    sign = -1. if float(sigma.entry([int(row)], [int(percept)])[0]) < 0 else 1.
+    write_place(sigma, int(row), int(percept), sign * float(weight))
 
 
 def sized_feature(owner, row, tower, value, size, *, negated=False):
-    """A declared member (an edge, :meth:`add_concept_feature`) whose
-    entries not yet held on ``row`` are first written at ``size``, below
-    zero where ``negated``, placed as a written entry is (a diagonal where
-    its slots allow): for a fixture that needs given sizes."""
+    """A declared member (:meth:`add_concept_feature`) whose weights on
+    ``row`` over the basic percepts it reaches are written by hand at
+    ``size``, below zero where ``negated``: for a fixture that needs given
+    sizes. The order-zero Sigma is full, so every such entry is there."""
+    from symbol_fixtures import write_place
     sigma, basic = owner.install_order_zero(), owner.basic_percepts
     row = int(row)
     frozen = getattr(owner, '_frozen_concepts', None) and row in owner._frozen_rows()
@@ -35,9 +36,8 @@ def sized_feature(owner, row, tower, value, size, *, negated=False):
         reached = (int(value),)
     else:
         reached = basic.carrying(tower, tuple(value) if isinstance(value, (list, tuple)) else (int(value),))
-    fresh = [p for p in reached if sigma.find(row, p) is None]
     if not frozen:
-        for percept in fresh:
-            sigma.add(row, percept, float(size), negated=bool(negated))
+        for percept in reached:
+            write_place(sigma, row, percept, -float(size) if negated else float(size))
     added = owner.add_concept_feature(row, tower, value, negated=negated)
-    return added or bool(fresh and not frozen)
+    return added or bool(reached and not frozen)

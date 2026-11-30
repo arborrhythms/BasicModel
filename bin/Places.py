@@ -13,9 +13,7 @@ keeps no part.
 A place's row keeps no what: it is read as any row of the first Pi, at
 each attended percept the product of its entries there, on the where and
 the when wires alone (:meth:`BasicPercepts.BasicPercepts.read_bank`). It
-brings a concept of order zero, as any row does (rule 21); where the
-occurrences met there share a what that a row of the bank holds, that
-concept's Sigma reads the place's row and the what's row, two entries.
+brings a concept of order zero, as any row does (rule 21).
 """
 import torch
 
@@ -70,29 +68,6 @@ def _host_key(qrow):
     return tuple(int(v) / 1e6 for v in qrow)
 
 
-def what_rows(basic, kept):
-    """The promoted row whose code is each of ``kept`` ``[N, width]``, each
-    code compared at the cones' own key (:func:`_quantize_keys`), ``None``
-    where no row's is: the what a place's occurrences share, as a row of its
-    own. A place's row and a conjunction hold no what. A shared what that no
-    row holds is reported (a warning)."""
-    import warnings
-    rows = [row for row in sorted(basic.promoted_rows)
-            if row not in basic.place_rows and row not in basic.conjunctions]
-    if not len(kept):
-        return []
-    if rows:
-        codes = _quantize_keys(basic.bank_codes(rows).to(kept.device))
-        same = (codes[None] == _quantize_keys(kept)[:, None]).all(-1)
-        found, first = same.any(-1).tolist(), same.int().argmax(-1).tolist()
-    else:
-        found, first = [False] * len(kept), [0] * len(kept)
-    if not all(found):
-        warnings.warn(f'Places.what_rows: no promoted row holds the what shared at '
-                      f'{found.count(False)} of {len(kept)} places', RuntimeWarning, stacklevel=2)
-    return [rows[j] if f else None for f, j in zip(found, first)]
-
-
 def sync_compiled_places(owner, *, promoted=None):
     """Synchronize host place registry and nominations with compiled cone buffers."""
     basic = getattr(owner, 'basic_percepts', None)
@@ -140,20 +115,10 @@ def sync_compiled_places(owner, *, promoted=None):
 
 
 def _publish_places(owner, basic, plus, minus, kept, publish):
-    """Each nominated cone a place's row with no what, its concept reading
-    the row of the what its occurrences share where one holds it."""
-    iw = basic.identity_width
+    """Each nominated cone a place's row with no what, and its concept."""
     made = []
-    keys = definition_keys(plus, minus, kept)
-    parted = [bool(key[-1] and key[-1][0] < iw) for key in keys]
-    # With basicFullMatrices no row is looked up: the Sigma's admission
-    # finds the what's entry by the concept's error on it.
-    shared = (what_rows(basic, kept) if any(parted) and not basic.full
-              else [None] * len(keys))
-    for i, key in enumerate(keys):
-        has_part = parted[i]
-        row = publish(owner, plus[i], minus[i], key=(*key[:3], ()),
-                      what=shared[i] if has_part else None)
+    for i, key in enumerate(definition_keys(plus, minus, kept)):
+        row = publish(owner, plus[i], minus[i], key=(*key[:3], ()))
         if row is not None:
             made.append(row)
     return made
@@ -299,17 +264,16 @@ def meet(owner, bank, *, promoted=None):
     return made + _publish_places(owner, basic, plus, minus, kept, publish)
 
 
-def admit(owner, plus, minus, *, key=None, promoted=None, what=None):
+def admit(owner, plus, minus, *, key=None, promoted=None):
     """A place's row of the first Pi (it keeps no what), promoted, and its
-    concept of order zero reading it and the row ``what``, where given;
-    ``None`` where there is no room."""
+    concept of order zero; ``None`` where there is no room."""
     basic = owner.basic_percepts
     try:
         owner._preflight_concept_row(0, context='place admission')
         row = basic.reserve_place(plus, minus, key=key)
     except (RuntimeError, OverflowError):
         return None
-    return bring(owner, row, 'place', promoted=promoted, what=what)
+    return bring(owner, row, 'place', promoted=promoted)
 
 
 def nominate(owner, percepts, kind):
@@ -323,11 +287,10 @@ def nominate(owner, percepts, kind):
                     bring(owner, percept, kind)
 
 
-def bring(owner, row, kind, *, promoted=None, what=None):
+def bring(owner, row, kind, *, promoted=None):
     """A nominated row promoted, and its concept of order zero, of the symbol
-    type ``kind``, reading it and, where given, the row ``what`` (each entry
-    begun as :meth:`bring_concept` begins one); ``None`` where order zero has
-    no room."""
+    type ``kind``, recorded as brought by the row (:meth:`bring_concept`);
+    ``None`` where order zero has no room."""
     from Spaces import _concept_alloc_of
     try:
         owner._preflight_concept_row(0, context=f'{kind} admission')
@@ -344,6 +307,4 @@ def bring(owner, row, kind, *, promoted=None, what=None):
     if inventory is None:
         return row
     owner.bring_concept(row, inventory)
-    if what is not None:
-        owner.begin_concept_entry(inventory, what)
     return row

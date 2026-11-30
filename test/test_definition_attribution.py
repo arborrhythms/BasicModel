@@ -41,7 +41,7 @@ def test_descent_keeps_the_source_pole_and_scope():
     cs = _cs()
     parent = _mint_row(cs, 1, 101)
     readable(cs, 0, 1)
-    weigh(cs, cs.add_concept_edge(parent, 0, negated=True), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(parent, 0), 1., negated=True)
     query = torch.zeros(sum(cs._order_caps()), 1, 2, 2)
     query[parent, 0, 1, 0] = .8
     observed = torch.zeros_like(query)

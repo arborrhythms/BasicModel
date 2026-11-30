@@ -2477,11 +2477,6 @@ class BaseModel(Mereology, nn.Module):
         # §20: codes have one unconstrained gradient owner, reconstruction.
         if float(_t("conceptualContextLearningRate")) != 0.0:
             raise ValueError("contextual code rotation is retired; conceptualContextLearningRate must be 0")
-        # <definitionSparsityScale> (snap contract sec 5, 2026-07-06): lambda
-        # for the rank-ordered soft-L0 that keeps concept definitions compact.
-        # 0.0 (default) disables the penalty -- byte-identical.
-        self.loss.definition_sparsity_scale = float(
-            _t("definitionSparsityScale", 0.0) or 0.0)
         # <basicFullL1>: the weight of the first Pi's weights' distance from
         # where each began (:meth:`BasicPercepts.PlaceEntries.distance`).
         self.basic_full_l1 = float(TheXMLConfig.get('architecture.basicFullL1'))
@@ -3983,7 +3978,7 @@ class BaseModel(Mereology, nn.Module):
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "named_identities", "formal_arguments", "operator_concepts",
-            "declared_classes", "brought", "owned", "reserved_word_symbols",
+            "declared_classes", "brought", "reserved_word_symbols",
         )
         cs_fields = (
             "_autobound_percept_ids", "_recognized_words",
@@ -4144,7 +4139,7 @@ class BaseModel(Mereology, nn.Module):
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "named_identities", "formal_arguments", "operator_concepts",
-            "declared_classes", "brought", "owned", "reserved_word_symbols",
+            "declared_classes", "brought", "reserved_word_symbols",
         )
         for name in fields:
             if name not in saved:
@@ -10477,25 +10472,23 @@ class BasicModel(BaseModel):
                 errors.add(f"first_pi_l1.{name}", entries.distance((name,)), weight=self.basic_full_l1,
                            space="PartSpace", category="reg", objective=owner)
 
-    def _sigma_l1(self, errors):
-        """The order-zero Sigma's L1 term: ``sigmaL1`` times the sum of the
-        sizes of all its entries (:meth:`Layers.SparseSigmaLDU.distance`),
-        under the answer's objective, which owns them."""
+    def _wiring_loss(self, errors):
+        """The wiring space's loss of each concept store
+        (:meth:`Layers.ConceptStore.wiring_loss`): skip-gram with negative
+        sampling over the symbols and concepts read together since the last
+        loss and the stated pairs. It moves only the wiring's positions,
+        which the reconstruction's objective owns."""
         seen = set()
         for k, cs in enumerate(getattr(self, 'conceptualSpaces', ())):
-            sigma = getattr(cs, 'order_zero', None)
-            if sigma is not None and sigma.l1 > 0 and id(sigma) not in seen:
-                seen.add(id(sigma))
-                errors.add(f"sigma_l1.{k}", sigma.distance(), weight=sigma.l1,
-                           space="ConceptualSpace", category="reg", objective="output")
-            # Each order above zero's Sigma, as order zero's.
             alloc = getattr(cs, '_concept_allocator', None)
             store = None if alloc is None else alloc._layers.get(0)
-            for order, sigma in zip(getattr(store, '_order_of_sigma', ()), getattr(store, 'orders', ())):
-                if sigma.l1 > 0 and sigma.nnz and id(sigma) not in seen:
-                    seen.add(id(sigma))
-                    errors.add(f"sigma_l1.{k}.{order}", sigma.distance(), weight=sigma.l1,
-                               space="ConceptualSpace", category="reg", objective="output")
+            if store is None or id(store) in seen:
+                continue
+            seen.add(id(store))
+            loss = store.wiring_loss()
+            if loss is not None:
+                errors.add(f"wiring.{k}", loss, weight=1., space="ConceptualSpace",
+                           category="reg", objective="reconstruction")
 
     def _primary_loss(self, loss_out, loss_in=None, sbow=None):
         """Compose the established task and reconstruction objective."""
@@ -15585,20 +15578,10 @@ class BasicModel(BaseModel):
                         space="ConceptualSpace", category="embedding", trained=False,
                     )
                     self.errors.merge(concept_errors, prefix='conceptual_sbow.', weight=_cscale)
-            # Rank-ordered soft-L0 that keeps concept definitions compact
-            # (snap contract sec 5). Default lambda 0.0 -- byte-identical off.
-            _dss = float(getattr(
-                self.loss, "definition_sparsity_scale", 0.0) or 0.0)
-            if train and _dss > 0.0 and self.conceptualSpace is not None:
-                defsp = self.conceptualSpace.definition_sparsity_loss(lam=1.)
-                if defsp is not None:
-                    self.record_loss(
-                        "definition_sparsity", defsp, weight=_dss,
-                        space="ConceptualSpace", category="reg")
             if train and self.basic_full_l1 and not self._single_sentence_steps:
                 self._first_pi_l1(self.errors)
             if train and not self._single_sentence_steps:
-                self._sigma_l1(self.errors)
+                self._wiring_loss(self.errors)
             if lossRev is not None:
                 if gradient_objectives is not None:
                     gradient_objectives["reconstruction"] = (
@@ -22575,7 +22558,7 @@ class BasicModel(BaseModel):
                     from ObjectiveOwnership import registry_costs
                     if self.basic_full_l1:
                         self._first_pi_l1(close_errors)
-                    self._sigma_l1(close_errors)
+                    self._wiring_loss(close_errors)
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs
                     self._sentence_cost_registry = close_errors

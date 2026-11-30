@@ -4,8 +4,10 @@ Certificates 51 and 54 of the sigma-pi specification, §21, at order zero:
 Pi, Not, Sigma. The Not makes each row's two values one signed value and
 holds the sign of every entry; every weight of the Sigma is at zero or
 above (Alec, 2026-11-19, in place of rule 59's two channels); a Not entry is
-made by the gradient or by the Not's teaching; and the Sigma reads the basic
-percepts' rows and never a percept's code (rule 62). The certificates
+made by the gradient; and the Sigma reads the basic
+percepts' rows and never a percept's code (rule 62). Every weight begins
+at a small random value; a test that reads given weights writes them by
+hand. The certificates
 of the round's other steps join this file.
 """
 import json
@@ -15,9 +17,27 @@ from pathlib import Path
 import pytest
 import torch
 
-from Layers import NotLayer3, SparseSigmaLDU
+from Layers import NotLayer3, SelectedSigma
 from OrderZero import read_word
-from symbol_fixtures import store_parameters, weigh, write_entry
+from symbol_fixtures import only_stated, store_parameters, weigh, write_entry, write_place
+
+
+def _sigma(inputs, outputs, entries):
+    """A Sigma whose lists are the inputs of ``entries`` ``[(output, input,
+    weight)]``, each weight written by hand (below zero: a Not entry)."""
+    lists = {}
+    for output, input, _ in entries:
+        lists.setdefault(output, []).append(input)
+    K = max([1] + [len(held) for held in lists.values()])
+    sigma = SelectedSigma(inputs, outputs, K)
+    if lists:
+        table = torch.full((len(lists), K), -1)
+        for k, held in enumerate(lists.values()):
+            table[k, :len(held)] = torch.tensor(held)
+        sigma.select(list(lists), table)
+    for output, input, weight in entries:
+        write_place(sigma, output, input, weight)
+    return sigma
 
 
 def _read_lesson_at_start(sentences, cut=None):
@@ -113,10 +133,9 @@ def test_51b_with_no_not_entry_raising_a_row_never_lowers_a_concept():
     raised in turn."""
     torch.manual_seed(int.from_bytes(__import__('os').urandom(4), 'little'))
     rows, concepts = 6, 4
-    not_, sigma = NotLayer3(rows), SparseSigmaLDU(rows, concepts, 32)
-    for c in range(concepts):
-        for r in torch.randperm(rows)[:3].tolist():
-            sigma.add(c, r, float(torch.rand(())))
+    not_ = NotLayer3(rows)
+    sigma = _sigma(rows, concepts, [(c, r, float(torch.rand(()))) for c in range(concepts)
+                                    for r in torch.randperm(rows)[:3].tolist()])
     assert not bool(NotLayer3.entries(sigma).any())
     lanes = torch.rand(rows, 20, 2)
     y = sigma(not_(lanes), range(rows), range(concepts))
@@ -143,10 +162,7 @@ def test_51c_the_not_offers_the_value_and_the_not_value():
 def test_51c_a_concept_of_presence_and_one_of_absence_over_one_row():
     """Two concepts over one row: one reads its value, one its not-value,
     and both stand; neither row nor concept is limited to one of the other."""
-    not_, sigma = NotLayer3(2), SparseSigmaLDU(2, 3, 8)
-    sigma.add(0, 0)
-    not_.make(sigma, 1, 0)
-    sigma.add(2, 0), sigma.add(2, 1)
+    not_, sigma = NotLayer3(2), _sigma(2, 3, [(0, 0, 1.), (1, 0, -1.), (2, 0, 1.), (2, 1, 1.)])
     lanes = torch.tensor([[[1., 0.]], [[1., 0.]]])
     y = sigma(not_(lanes), [0, 1], [0, 1, 2])[:, 0]
     t = float(torch.tanh(torch.tensor(1.)))
@@ -162,10 +178,9 @@ def test_51d_a_not_entry_is_made_by_the_gradient():
     its entry is carried through zero, and its weight grows from there. The
     value and the not-value of one row are each other's opposite, so it
     cannot read zero on one side and one on the other: it settles between,
-    the two readings each other's opposite. A Not entry is otherwise made
-    only by a declared Not member (``NotLayer3.make``)."""
-    not_, sigma = NotLayer3(1), SparseSigmaLDU(1, 1, 1)
-    sigma.add(0, 0)
+    the two readings each other's opposite. The start at one is written by
+    hand."""
+    not_, sigma = NotLayer3(1), _sigma(1, 1, [(0, 0, 1.)])
     lanes = torch.tensor([[[1., 0.], [0., 1.]]])  # read for, read against
     target = torch.tensor([0., 1.])
     read = lambda: sigma(not_(lanes), [0], [0])[0]
@@ -185,21 +200,21 @@ def test_51d_a_not_entry_is_made_by_the_gradient():
 
 
 def test_a_checkpoint_of_the_dense_sigma_is_refused_with_the_reason():
-    """A Sigma of order zero saved as a dense matrix over the percept code
-    has no reading on rows: it is refused, with the reason."""
-    sigma = SparseSigmaLDU(4, 2, 8)
+    """A Sigma of order zero saved as a dense matrix over the percept code,
+    or as a sparse LDU, is refused, with the reason."""
+    sigma = SelectedSigma(4, 2, full=True)
     saved = {'weight': torch.rand(6, 2), 'against': torch.rand(6, 2)}
-    with pytest.raises(ValueError, match='no reading on the rows of the first Pi'):
+    with pytest.raises(ValueError, match='teach the model again'):
         sigma.load_state_dict(saved, strict=False)
 
 
 # Certificate 54: the Sigma of order zero reads rows (rule 62).
 
 ORDER_ZERO_READERS = {
-    'Layers.py': ('NotLayer3', 'SparseLDULayer', 'SparseSigmaLDU'),
+    'Layers.py': ('NotLayer3', 'SparseLDULayer', 'SelectedSigma'),
     'OrderZero.py': ('read_word',),
     'NumericPercepts.py': ('read',),
-    'Spaces.py': ('order_zero_reading', 'install_order_zero', 'order_zero_field', '_start_order_zero_entry',
+    'Spaces.py': ('order_zero_reading', 'install_order_zero', 'order_zero_field',
                   'cs_read_percept_field', 'add_concept_feature'),
 }
 #: What reads or makes a percept's code (attributes of the basic percepts
@@ -248,10 +263,12 @@ def test_54c_where_a_forms_holder_stands_in_its_place_the_concept_reads_zero():
     words = (b'archer', b'archery', b'is', b'this', b'reach')
     identity, basic, book, rows = coded(words)
     not_ = NotLayer3(basic.capacity)
-    sigma = SparseSigmaLDU(basic.capacity, len(words), 3 * len(words))
     concept = {w: k for k, w in enumerate(words)}
-    for w in words:
-        sigma.add(concept[w], rows[w])
+    holders = {b'archer': b'archery', b'is': b'this'}
+    # Each concept's own row at one, and a held word's holder at nothing.
+    sigma = _sigma(basic.capacity, len(words),
+                   [(concept[w], rows[w], 1.) for w in words]
+                   + [(concept[held], rows[holder], 0.) for held, holder in holders.items()])
     inputs = [rows[w] for w in words]
     def reads(c, form):
         lanes = _read_form(basic, book, form, inputs)
@@ -268,12 +285,11 @@ def test_54c_where_a_forms_holder_stands_in_its_place_the_concept_reads_zero():
     # link is learned a word's concept reads its row inside its holder too.
     assert table['archer on archery'] == pytest.approx(one, abs=1e-6)
     assert table['is on this'] == pytest.approx(one, abs=1e-6)
-    # The link MTM writes is the concept's entry on its holder's row, at
-    # zero; learned to minus one, the holder found tells against the held.
-    for held, holder in ((b'archer', b'archery'), (b'is', b'this')):
-        entry = sigma.add(concept[held], rows[holder], 0.)
+    # A concept's entry on its holder's row at nothing; learned to minus
+    # one (written here), the holder found tells against the held.
+    for held, holder in holders.items():
         assert reads(held, holder) == pytest.approx(one, abs=1e-6)
-        not_.make(sigma, concept[held], rows[holder], weight=1.)
+        entry = write_place(sigma, concept[held], rows[holder], -1.)
         assert float(sigma.w()[entry]) == -1.
         assert reads(held, holder) == pytest.approx(0., abs=1e-6)
         assert reads(held, held) == pytest.approx(one, abs=1e-6)
@@ -362,23 +378,20 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
         model.End(); model.symbolSpace.soft_reset()
 
 
-# The sparse Sigma's read costs the entries it reads (rule 19): the same
-# values and gradients as the read it replaced, which passed over every
-# written entry with an index as long as the inputs' capacity.
+# The Sigma's read costs the entries it reads (rule 19): the same values
+# and gradients as the read over a dense matrix of its weights.
 
 def _present_forward(sigma, signed, inputs, rows):
-    """The read over every written entry: ``tanh`` of each concept's column
-    of W times its rows' signed values. Ported (eighth pass): it read each
-    entry's learned number as W's entry (the read of 1f58fe1511); the learned numbers are the factors now, so W is
-    the dense ``L D U`` of them (``sparse_ldu.dense_w``), products
-    included, differentiable in the factors."""
-    from sparse_ldu import dense_w
+    """The read over a dense matrix of the Sigma's weights, ``[nInput,
+    nOutput]``, each concept's weights at the inputs its list holds,
+    differentiable in the weights: ``tanh`` of each concept's column times
+    the inputs' signed values."""
     inputs = torch.as_tensor(inputs, dtype=torch.long).reshape(-1)
     rows = torch.as_tensor(rows, dtype=torch.long).reshape(-1)
-    shape = (len(rows), *signed.shape[1:])
-    if not sigma.nnz or not len(rows) or not len(inputs):
-        return signed.new_zeros(shape)
-    w = dense_w(sigma).to(signed)
+    held = sigma.table >= 0
+    concepts = torch.arange(sigma.nOutput)[:, None].expand_as(sigma.table)
+    w = signed.new_zeros(sigma.nInput, sigma.nOutput).index_put(
+        (sigma.table[held], concepts[held]), sigma.weights()[held].to(signed), accumulate=True)
     known = (inputs >= 0) & (inputs < sigma.nInput)
     x = signed.new_zeros(sigma.nInput, *signed.shape[1:]).index_add(0, inputs[known], signed[known])
     y = torch.tanh(torch.einsum('i...,ic->c...', x, w))
@@ -389,23 +402,19 @@ def _present_forward(sigma, signed, inputs, rows):
 
 @pytest.mark.parametrize('nots', (0, .4))
 def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(nots):
-    """Random entries (with a share ``nots`` of Not entries, made by the
-    Not), random rows read and asked: the read by the compressed rows gives
-    the values and the gradients, in the entries and in the rows' values,
-    of the read over every entry; entries at zero included. Added in many
-    steps, so the compressed part and the entries added since are both
-    read."""
+    """Random lists (with a share ``nots`` of Not entries), random rows read
+    and asked: the read by the lists gives the values and the gradients, in
+    the weights and in the rows' values, of the read over a dense matrix of
+    the weights; weights at zero included."""
     torch.manual_seed(int.from_bytes(__import__('os').urandom(4), 'little'))
-    P, C = 40, 30
-    not_, sigma = NotLayer3(P), SparseSigmaLDU(P, C, 600)
-    for _ in range(500):
-        c, r = int(torch.randint(C, ())), int(torch.randint(P, ()))
-        if float(torch.rand(())) < nots:
-            not_.make(sigma, c, r, float(torch.rand(())))
-        else:
-            sigma.add(c, r, float(torch.rand(())) * (float(torch.rand(())) > .1))
-    # In 64 bits: the factors' gradients carry products of entries, some
-    # in the tens, which the dense read and the scatters round apart in 32.
+    P, C, K = 40, 30, 8
+    not_, sigma = NotLayer3(P), SelectedSigma(P, C, K)
+    table = torch.stack([torch.randperm(P)[:K] for _ in range(C)])
+    table[torch.rand(C, K) < .2] = -1
+    sigma.select(range(C), table)
+    with torch.no_grad():
+        size = torch.rand(C * K) * (torch.rand(C * K) > .1)
+        sigma.value.copy_(torch.where(torch.rand(C * K) < nots, -size, size))
     sigma.double()
     for _ in range(5):
         inputs = torch.randperm(P)[:int(torch.randint(1, P, ()))]
@@ -419,8 +428,7 @@ def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(nots):
         torch.testing.assert_close(y, y0, atol=1e-6, rtol=0)
         for a, b in zip(got, want):
             torch.testing.assert_close(a, b, atol=1e-6, rtol=0)
-    print(dict(entries=sigma.nnz, not_entries=int(NotLayer3.entries(sigma).sum()),
-               lower=sigma.lower_entries, chains=(sigma.longest_chain, sigma.longest_chain_lower)))
+    print(dict(entries=sigma.nnz, not_entries=int(NotLayer3.entries(sigma).sum())))
 
 
 # Rule 9, in part (certificate 6's first clause is not yet met: the store's
@@ -708,7 +716,10 @@ def test_cert_c_an_operator_class_reads_its_arguments_through_symbols(lesson_at_
     classes = {owner._concept_row_of(c) for c in alloc.operator_concepts.values()}
     entries = _store_things(owner)
     read_symbols = {thing[1] for _, thing, _ in entries if thing is not None}
-    by_class = [(row, thing) for row, thing, lane in entries if row in classes and thing is not None]
+    # What each class states (its other places are the nearest symbols).
+    store = alloc.layer(0)
+    by_class = [(row, store.thing_of_column(column)) for row in classes
+                for column in store.stated_columns(row) if store.thing_of_column(column) is not None]
     assert by_class
     for row, thing in by_class:
         members = table.members(thing[1])
@@ -813,7 +824,7 @@ def test_cert_8_an_old_store_is_refused_with_the_reason():
         'nInput': 2 * (store._room + 1), 'nOutput': store.nOutput, 'constituents': {},
         'tensor_rows': {}, 'row_next': {}, 'rows': [rows[3]], 'cols': [0], 'columns': 'symbols',
         'symbols': store._room, 'init_vals': [.5], 'values': torch.tensor([.5])}}}
-    with pytest.raises(ValueError, match='one sparse LDU Sigma for each order'):
+    with pytest.raises(ValueError, match='teach the model again'):
         BaseModel._restore_allocator_extras(SimpleNamespace(), cs, old)
 
 
@@ -845,19 +856,17 @@ def test_cert_4_the_next_sigma_reads_one_combined_input_for_each_symbol():
 
 
 def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
-    """Each order's own Sigma (:meth:`Layers.SparseSigmaLDU.forward`) reads
+    """Each order's own Sigma (:meth:`Layers.SelectedSigma.forward`) reads
     every page from its own seats as the bound store of that page reads it,
     with the same gradients on the field and the entries."""
     from Layers import signed_lanes, sigma_read, thing_options
 
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, other = rows
-    weigh(cs, cs.add_concept_edge(cats, word, negated=True), .5, negated=True)
+    weigh(cs, cs.add_concept_edge(cats, word), .5, negated=True)
     # The symbol of cats covers dogs at one: the product of the two.
     store.symbol_table.weigh(cats, ids[2], 1.)
-    store.admit(green, cats)
     write_entry(store, green, cats, .7)
-    store.admit(other, store.bias_column())
     write_entry(store, other, store.bias_column(), .4)
     for pages in ([[word, cats, dogs, green, other], [cats, word, word, green, -1]],
                   [[other, -1]], [[word, -1]]):
@@ -892,15 +901,14 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
 def test_the_read_above_order_zero_goes_through_each_orders_sigma(monkeypatch):
     """The way up above order zero is each order's own Sigma, called once
     for each order on every read."""
-    from Layers import SparseSigmaLDU
     cs, store, _, (word, cats, dogs, _, _) = _small_space()
     weigh(cs, cs.add_concept_edge(cats, word), .5)
     seen = []
-    forward = SparseSigmaLDU.forward
+    forward = SelectedSigma.forward
     def observe(self, *args, **kwargs):
         seen.append(self)
         return forward(self, *args, **kwargs)
-    monkeypatch.setattr(SparseSigmaLDU, 'forward', observe)
+    monkeypatch.setattr(SelectedSigma, 'forward', observe)
     inventory = [word, cats]
     cs._concept_rung_presence(_member_lanes(cs, inventory, word, (.7, .2)), 1, 2,
                               inventory_rows=torch.tensor(inventory))
@@ -915,8 +923,10 @@ def test_cert_23d_above_order_zero_a_not_entry_reads_a_symbols_pair_exchanged():
     opposite."""
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
-    weigh(cs, cs.add_concept_edge(cats, word, negated=True), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(cats, word), 1., negated=True)
     weigh(cs, cs.add_concept_edge(dogs, word), 1.)
+    # Each reads only what it states.
+    only_stated(store, cats, dogs)
     assert cs.concept_weights(cats, negated=True) == [(word, 1.)]
     assert cs.concept_weights(cats) == [] and cs.concept_weights(dogs) == [(word, 1.)]
     assert float(store.values.detach().abs().min()) >= 0 and store.negated(cs.concept_entries(cats, word)[0])
@@ -926,27 +936,6 @@ def test_cert_23d_above_order_zero_a_not_entry_reads_a_symbols_pair_exchanged():
     print(f'\ncertificate 23 (d): member (.7, .2): absence {read[0].tolist()}, presence {read[1].tolist()}')
     torch.testing.assert_close(read[0], torch.tensor([0., math.tanh(.5)]))
     torch.testing.assert_close(read[0], read[1].flip(-1))
-
-
-def test_cert_13_an_entry_above_order_zero_that_no_cost_supports_goes_to_zero():
-    """Certificate 13: under the penalty alone (no other cost), a Sigma
-    entry above order zero falls to zero, whichever option it reads; the
-    order-zero Sigma is not in the penalty."""
-    cs, store, ids, rows = _small_space()
-    word, cats, dogs, green, _ = rows
-    weigh(cs, cs.add_concept_edge(cats, word), .3)
-    weigh(cs, cs.add_concept_edge(dogs, word, negated=True), .3, negated=True)
-    optimizer = torch.optim.SGD(store_parameters(store), lr=.02)
-    for _ in range(30):
-        optimizer.zero_grad()
-        cs.definition_sparsity_loss(lam=1., free_size=0).backward()
-        optimizer.step()
-    print(f'\ncertificate 13: after 30 steps {store.values.detach().tolist()}')
-    assert bool((store.values.detach().abs() <= .02).all())
-    order_zero = getattr(cs, 'order_zero', None)
-    if order_zero is not None:
-        penalty = cs.definition_sparsity_loss(lam=1., free_size=0)
-        assert torch.autograd.grad(penalty, order_zero.value, allow_unused=True)[0] is None
 
 
 def test_cert_6_the_symbols_leg_carries_each_symbols_two_lanes_and_no_code():
@@ -995,14 +984,13 @@ def test_cert_18_a_word_with_no_object_gets_one_blank_object_and_one_meta_concep
     cs, word = _word_space()
     alloc = cs._concept_allocator
     assert cs.interpret.no_object(word) and not cs.definitions.objects(word)
-    before, owned = set(alloc.concepts), set(alloc.owned.values())
+    before = set(alloc.concepts)
     obj, row, order = cs.interpret.reading(word)
     # New concepts with a row (the definition's relation takes a handle of
     # its own, with no row): the blank object, one order above its word,
-    # with no members, and the concept of its own of the row read there.
-    own = set(alloc.owned.values()) - owned
+    # with no members.
     made = {cid for cid in set(alloc.concepts) - before if cs._concept_row_of(cid) is not None}
-    assert len(own) == 1 and made == {obj} | own and 'blank' in alloc.symbol_types[obj]
+    assert made == {obj} and 'blank' in alloc.symbol_types[obj]
     assert order == cs._concept_source_order(word) + 1 == 1
     assert row == cs._concept_row_of(obj) and cs._row_order(row) == 1
     assert not alloc.refs(obj, 'part') and not cs.concept_parts(obj)
@@ -1240,12 +1228,13 @@ def test_a_concept_of_order_zero_holds_a_words_percept_and_an_intensitys(tmp_pat
         value = next(p for p in held if basic.is_value(p))
         text = [p for p in owner.concept_percepts(row) if not basic.is_value(p)]
         assert text
-        # The edge's size is given: an edge admitted alone begins at zero.
+        # The concept reads every row (the order-zero Sigma is full); the
+        # sizes on its two rows are given by hand: each begins at random.
         from order_fixtures import sized_feature
         sized_feature(owner, row, 'bp', value, 1.)
-        percepts = owner.concept_percepts(row)
-        print(dict(word=word, intensity=intensity, row=row, percepts=percepts, value=value))
-        assert value in percepts and set(text) <= set(percepts)
+        sized_feature(owner, row, 'bp', text[0], 1.)
+        print(dict(word=word, intensity=intensity, row=row, text=text, value=value))
+        assert owner.order_zero.entry([row, row], [value, text[0]]).tolist() == [1., 1.]
         assert owner._row_order(row) == 0 and owner._concept_allocator.order_of(word) == 0
         sigma = owner.order_zero
         inputs = [text[0], value]

@@ -53,24 +53,49 @@ def store_columns(store, *rows):
 
 
 def write_entry(store, row, col, weight):
-    """A hand-written entry of W at ``weight`` (its size the weight, its
-    sign the option) in the Sigma of ``row``'s order, for tests of the
-    readers; the model itself only admits entries at zero and learns them.
-    Returns the entry's place among the store's entries."""
+    """A hand-written W at ``weight`` (its size the weight, its sign the
+    option) on the pair of ``row`` and column ``col`` in the Sigma of
+    ``row``'s order, the pair stated first where the row does not read the
+    column, for tests of the readers; the model itself begins every weight
+    at random and learns it. Returns the entry's place among the store's
+    entries."""
     row, col, weight = int(row), int(col), float(weight)
     _, sigma, local = store.sigma_of(row)
-    entry = sigma.find(local, col)
-    if entry is None:
-        sigma.add(local, col, abs(weight), negated=weight < 0)
-    else:
-        sigma.set_w(entry, weight)
+    if sigma.find(local, col) is None:
+        store.state(row, col)
+    write_place(sigma, local, col, weight)
     return store._index[(row, col)]
 
 
+def write_place(sigma, row, input, weight):
+    """W of ``sigma`` written by hand at ``weight`` where output ``row``
+    reads ``input``, which it must read already."""
+    entry = sigma.find(row, input)
+    if entry is None:
+        raise ValueError(f'output {row} does not read input {input}')
+    with torch.no_grad():
+        sigma.value[entry] = float(weight)
+    return entry
+
+
+def only_stated(store, *rows):
+    """Each of ``rows`` reads its stated columns alone: every other place of
+    its list written by hand at nothing, for tests that read the weights
+    they wrote."""
+    for row in rows:
+        _, sigma, local = store.sigma_of(row)
+        stated = set(store.stated[int(row)].tolist()) - {-1}
+        with torch.no_grad():
+            W = sigma.value.view(sigma.nOutput, sigma.K)
+            for k, symbol in enumerate(sigma.table[local].tolist()):
+                if symbol not in stated:
+                    W[local, k] = 0.
+
+
 def weigh(cs, position, weight, *, negated=False):
-    """The entry at ``position`` (as the space's writers return it, admitted
-    at zero) written by hand at ``weight``, read against where ``negated``;
-    ``None`` (a frozen row: nothing admitted) is passed on."""
+    """The entry at ``position`` (as the space's writers return it) written
+    by hand at ``weight``, read against where ``negated``; ``None`` (a
+    frozen row: nothing stated) is passed on."""
     if position is None:
         return None
     store = cs._concept_allocator.layer(0)
@@ -79,14 +104,8 @@ def weigh(cs, position, weight, *, negated=False):
 
 
 def entry_factor(store, position):
-    """``(Sigma, entry)`` of the store's entry at ``position``: the orders'
-    entries are joined in order."""
-    position = int(position)
-    for sigma in store.orders:
-        if position < sigma.nnz:
-            return sigma, position
-        position -= sigma.nnz
-    raise IndexError('no such entry in the store')
+    """``(Sigma, place)`` of the store's entry at ``position``."""
+    return store.entry_place(position)
 
 
 def entry_grads(output, store, positions, **kwargs):
@@ -110,8 +129,12 @@ def joined_grad(store):
     (each order's Sigma's factor); ``None`` where no order has one."""
     if all(sigma.value.grad is None for sigma in store.orders):
         return None
-    return torch.cat([(sigma.value.grad if sigma.value.grad is not None
-                       else torch.zeros_like(sigma.value))[:sigma.nnz] for sigma in store.orders])
+    parts = []
+    for sigma in store.orders:
+        grad = sigma.value.grad if sigma.value.grad is not None else torch.zeros_like(sigma.value)
+        parts.append(grad.index_select(0, torch.as_tensor(list(sigma.live_entries()), dtype=torch.long,
+                                                          device=grad.device)))
+    return torch.cat(parts)
 
 
 def store_parameters(store):

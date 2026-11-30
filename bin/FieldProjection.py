@@ -145,6 +145,9 @@ def _close(owner, rows, evidence, percepts=None):
                     if sources is None:
                         item = torch.zeros_like(value)
                         item[..., 0] = 1.
+                    elif not sources:
+                        # A symbol whose concepts hold no row reads nothing.
+                        item = torch.zeros_like(value)
                     elif pi_weights is None:
                         # A symbol is the product of the concepts it holds.
                         held = [done.get(source, torch.zeros_like(value)) for source in sources]

@@ -164,7 +164,7 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
 def test_learned_particular_stays_at_one_scattered_kind_raises_to_two(run):
     cs, felix, _ = field_case([49, 49])
     garfield = _mint_row(cs, 1, 102)
-    weigh(cs, cs.add_concept_edge(garfield, 0, negated=True), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(garfield, 0), 1., negated=True)
     cs._promotion_enabled = True
     store = Spaces._concept_alloc_of(cs).layer()
     # Both primitive poles are now directly observed. Learn the particular's

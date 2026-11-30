@@ -19,7 +19,7 @@ reconstruction takes too (:func:`FieldReverse._reverse_core`):
   the log domain. A model with no symbols has no symbols' Pi, and the same
   code runs;
 * the order-zero Sigma is passed by its way back
-  (:meth:`Layers.SparseSigmaLDU.back_rows`), each lane on its own: what
+  (:meth:`Layers.SelectedSigma.back_rows`), each lane on its own: what
   each row of the first Pi is asked, a lane's result below nothing asking
   the row's other lane;
 * the first Pi's way back: a row's salience at an occurrence is what it is
@@ -79,7 +79,7 @@ def _above(owner, concepts, charted):
     each order the rows below keep their own value, plus what the order's
     inverse returns of the difference between each active concept's value
     and what it reads of those rows as they stand: the Sigma's way back
-    (:meth:`Layers.SparseSigmaLDU.back_rows`, the chart undone first where
+    (:meth:`Layers.SelectedSigma.back_rows`, the chart undone first where
     ``charted``), the Not's exchange (a change of a symbol's value to its
     for lane above zero, its against lane below), and the symbols' Pi's
     way back in the log domain (:meth:`Layers.SparsePiLDU.back_logs`).
@@ -140,9 +140,9 @@ def rows_asked(sigma, rows, concepts, *, charted=False):
     the order-zero Sigma's way back of each lane of the concepts'
     ``concepts`` ``[V, ..., 2]``: a lane's result below nothing goes to the
     row's other lane (the Not's). A row no concept reads is given nothing.
-    The way back is the Sigma's own (:meth:`Layers.SparseSigmaLDU.back_rows`);
+    The way back is the Sigma's own (:meth:`Layers.SelectedSigma.back_rows`);
     ``charted``, the concepts are values the Sigma's chart gave, undone
-    first, as :meth:`Layers.SparseSigmaLDU.reverse` undoes it."""
+    first, as :meth:`Layers.SelectedSigma.reverse` undoes it."""
     R = len(rows)
     if not R:
         return concepts.new_zeros(R, *concepts.shape[1:])

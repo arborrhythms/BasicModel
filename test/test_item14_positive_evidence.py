@@ -238,7 +238,7 @@ def test_both_is_read_one_order_up_across_the_concepts_a_concept_reads():
     weigh(cs, cs.add_concept_edge(tableware, spoon), 1.)
     weigh(cs, cs.add_concept_edge(tableware, fork), 1.)
     weigh(cs, cs.add_concept_edge(cutlery, knife), 1.)
-    weigh(cs, cs.add_concept_edge(cutlery, fork, negated=True), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(cutlery, fork), 1., negated=True)
     lanes = torch.zeros(sum(cs._order_caps()), 1, 4, 2)
     # Reading 0: a spoon, and the fork told against. 1: a spoon and a fork.
     # 2: a spoon alone. 3: a knife and a fork.
@@ -338,7 +338,7 @@ def test_both_above_reads_each_page_by_its_own_bindings(monkeypatch):
     weigh(cs, cs.add_concept_edge(tableware, spoon), 1.)
     weigh(cs, cs.add_concept_edge(tableware, fork), 1.)
     weigh(cs, cs.add_concept_edge(cutlery, knife), 1.)
-    weigh(cs, cs.add_concept_edge(cutlery, fork, negated=True), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(cutlery, fork), 1., negated=True)
     lanes = torch.zeros(sum(cs._order_caps()), 1, 4, 2)
     lanes[spoon, 0, :3, 0] = 1.
     lanes[fork, 0, 0, 1] = 1.

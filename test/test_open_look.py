@@ -8,13 +8,17 @@ import torch
 import Salience
 from symbol_fixtures import readable
 from test_cs_sparse_weights import _cs, _mint_row
-from symbol_fixtures import entry_grads, weigh
+from symbol_fixtures import entry_grads, weigh, write_place
 
 
 def _order_zero(cs, *entries):
+    """The order-zero Sigma with every weight written by hand at nothing
+    but ``entries`` ``(concept, percept, weight)``."""
     sigma = cs.install_order_zero()
+    with torch.no_grad():
+        sigma.value.zero_()
     for row, percept, weight in entries:
-        sigma.add(row, percept, weight)
+        write_place(sigma, row, percept, weight)
     return sigma
 
 
@@ -57,7 +61,8 @@ def test_with_nothing_above_order_zero_the_reconstruction_is_the_order_zero_one(
     """With no entry above order zero the way back gives exactly what the
     order-zero Sigma's reverse gives (each lane apart, against negated,
     summed above nothing); so too where the entries above are at zero: a
-    concept with no diagonal returns nothing to the rows it reads."""
+    concept whose weights are all nothing returns nothing to the rows it
+    reads."""
     from CandidateGrowth import visible_store
     cs, sigma, (x, y, A), concepts = _kind()
     n = sigma.nOutput
@@ -73,29 +78,24 @@ def test_with_nothing_above_order_zero_the_reconstruction_is_the_order_zero_one(
 
 
 def _read_kind(links=.5):
-    """``A`` reads the symbols of ``x`` and ``y`` by links at ``links``;
-    each of ``x`` and ``y`` has its own concept at order one, its slot's
-    diagonal at one. ``x`` at .3 and ``y`` at .6 are read up through every
-    order (:meth:`Spaces.ConceptualSpace.cs_forward_content`). Returns the
-    space, the rows ``(x, y, A, X, Y)`` and every concept's lanes."""
+    """``A`` is stated to read the symbols of ``x`` and ``y``, its weights
+    written at ``links``. ``x`` at .3 and ``y`` at .6 are read up through
+    every order (:meth:`Spaces.ConceptualSpace.cs_forward_content`).
+    Returns the space, the rows ``(x, y, A)`` and every concept's lanes."""
     cs = _cs(nS=64, order=2)
     x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
     A = _mint_row(cs, 1, 9101)
     readable(cs, x, y)
     _order_zero(cs, (x, 0, .5), (y, 1, .25))
-    store = cs._concept_allocator.layer(0)
-    own = []
     for part in (x, y):
         weigh(cs, cs.add_concept_edge(A, part), links)
-        thing, = cs.things_reading(A, part)
-        own.append(store.owner_of_column(1, store.column_of_thing(thing)))
     opening = torch.zeros(cs._order_caps()[0], 1, 1, 2)
     opening[x, 0, 0, 0], opening[y, 0, 0, 0] = .3, .6
     field = cs.cs_forward_content(opening)
     V = int(cs.nVectors)
     rows = cs._field_inventory_rows()
     concepts = torch.zeros(V + 1, 1, 1, 2).index_add(0, torch.where(rows >= 0, rows, V), field)[:V]
-    return cs, (x, y, A, *own), concepts
+    return cs, (x, y, A), concepts
 
 
 def test_with_nothing_primed_beyond_the_reading_every_row_keeps_its_own_value():
@@ -103,9 +103,9 @@ def test_with_nothing_primed_beyond_the_reading_every_row_keeps_its_own_value():
     what it reads of the rows below, so no difference goes down, every row
     keeps its own value exactly, and the reconstruction is the order-zero
     one of the order-zero concepts alone."""
-    cs, (x, y, A, X, Y), concepts = _read_kind()
+    cs, (x, y, A), concepts = _read_kind()
     n = cs.order_zero.nOutput
-    assert float(concepts[A].amax()) > 0 and float(concepts[X].amax()) > 0
+    assert float(concepts[A].amax()) > 0
     down = Salience.above(cs, concepts, charted=True)
     assert torch.equal(down, concepts)
     alone = concepts.clone()
@@ -114,57 +114,49 @@ def test_with_nothing_primed_beyond_the_reading_every_row_keeps_its_own_value():
 
 
 def test_a_concept_primed_by_spreading_changes_the_reconstruction_of_the_rows_it_reads():
-    """One priming round (:func:`ConceptSpread.prime`) from the read raises
-    ``x``'s own concept above what it reads of ``x``'s symbol; the
-    difference goes down its diagonal to ``x``, whose reconstruction rises.
-    The order-zero concepts' own values are kept where nothing came down."""
+    """One priming round (:func:`ConceptSpread.prime`) from the read moves
+    ``A`` from what it reads of ``x``'s and ``y``'s symbols; the difference
+    goes down its row's pseudoinverse to ``x`` and ``y``, whose
+    reconstruction moves with it."""
     import ConceptSpread
-    cs, (x, y, A, X, Y), concepts = _read_kind()
+    cs, (x, y, A), concepts = _read_kind()
     primed = ConceptSpread.prime(cs, concepts)
-    assert float(primed[X, 0, 0, 0]) > float(concepts[X, 0, 0, 0])
     before, after = _reconstructed(cs, concepts), _reconstructed(cs, primed)
-    print(dict(X=(float(concepts[X, 0, 0, 0]), float(primed[X, 0, 0, 0])),
+    print(dict(A=(float(concepts[A, 0, 0, 0]), float(primed[A, 0, 0, 0])),
                before=before.flatten().tolist(), after=after.flatten().tolist()))
-    assert float(after[0, 0, 0]) > float(before[0, 0, 0])
+    assert float(primed[A, 0, 0, 0]) != float(concepts[A, 0, 0, 0])
+    assert not torch.equal(after, before)
 
 
-def test_a_request_on_a_concept_above_order_zero_returns_its_own_row():
-    """A request for ``x``'s own concept at order one goes down its
-    diagonal to ``x``'s symbol, the symbols' Pi to ``x`` and the order-zero
-    Sigma to ``x``'s basic percept: its own row, by the inverse of each
-    weight on the way (1, 1, 1 / .5); ``y``'s row is asked nothing."""
-    cs, (x, y, A, X, Y), _ = _read_kind()
+def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
+    """A request for ``A`` goes down the pseudoinverse of its row (each of
+    its two weights of .5 over the sum of their squares: 1 to each symbol),
+    the symbols' Pi to ``x`` and ``y`` and the order-zero Sigma to their
+    basic percepts, by the inverse of each weight there (1 / .5, 1 / .25)."""
+    cs, (x, y, A), _ = _read_kind()
     request = torch.zeros(int(cs.nVectors), 1, 1, 2)
-    request[X, 0, 0, 0] = 1.
+    request[A, 0, 0, 0] = 1.
     rows = Salience.reverse(cs, request, [0, 1])
     print(dict(rows=rows[:, 0, 0].tolist()))
     torch.testing.assert_close(rows[0, 0, 0], torch.tensor([2., 0.]))
-    assert float(rows[1].abs().sum()) == 0.
+    torch.testing.assert_close(rows[1, 0, 0], torch.tensor([4., 0.]))
 
 
-def test_an_order_above_zero_grows_a_link_by_gradient():
-    """The read above order zero goes through each order's own Sigma, so a
-    cost on an order-one concept taps its error (``_tap``) and, at the
-    period's end, admits the absent pair its gradient names: ``X``, which
-    reads only ``x``'s symbol, is given a link on ``y``'s."""
+def test_a_read_above_order_zero_teaches_the_wiring():
+    """The read above order zero goes through each order's own Sigma; a
+    read that keeps a gradient is kept for the wiring's loss, whose
+    gradient moves the wiring's positions."""
     from CandidateGrowth import visible_store
-    cs, (x, y, A, X, Y), _ = _read_kind()
+    cs, (x, y, A), _ = _read_kind()
     store = visible_store(cs._concept_allocator.layer(0))
-    _, sigma, local = store.sigma_of(X)
-    thing, = cs.things_reading(A, y)
-    column = store.column_of_thing(thing)
-    assert sigma.find(local, column) is None
-    sigma.period, sigma.held = 1, 4
+    store.wiring_loss()
     opening = torch.zeros(cs._order_caps()[0], 1, 1, 2)
     opening[x, 0, 0, 0], opening[y, 0, 0, 0] = .3, .6
-    field = cs.cs_forward_content(opening)
-    rows = cs._field_inventory_rows()
-    seat = int((rows == X).nonzero()[0, 0])
-    (field[seat, 0, 0, 0] - 1.).square().backward()
-    assert sigma._keys is not None and bool((sigma._keys == local * sigma.nInput + column).any())
-    sigma.end_period()
-    print(dict(last_period=sigma.last_period))
-    assert sigma.find(local, column) is not None
+    cs.cs_forward_content(opening.requires_grad_())
+    assert store.wiring._reads
+    loss = store.wiring_loss()
+    loss.backward()
+    assert float(store.wiring.symbols.grad.abs().sum()) > 0 and float(store.wiring.concepts.grad.abs().sum()) > 0
 
 
 def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable(tmp_path, monkeypatch):

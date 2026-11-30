@@ -6,8 +6,8 @@ import time
 import pytest
 import torch
 
-from Layers import InvertibleLinearLayer, NotLayer3
-from sparse_ldu import unit_apply, unit_solve, longest_chain, ldu_up, ldu_back, dense_w
+from Layers import InvertibleLinearLayer
+from sparse_ldu import unit_apply, unit_solve, longest_chain, ldu_up, ldu_back
 
 
 def _start():
@@ -103,18 +103,6 @@ def test_c_an_entry_added_or_removed_leaves_it_invertible_with_nothing_factored_
     assert max(errors.values()) < 1e-12
 
 
-# The order-zero Sigma on the sparse LDU (step 2).
-
-def _dense_read(sigma, lanes, inputs):
-    """What the Sigma of order zero reads by its definition, over every
-    concept: ``tanh`` of each concept's column of W times its rows' values
-    (for less against), W the dense ``L D U`` of the layer's factors."""
-    dense = dense_w(sigma).detach()
-    signed = torch.zeros(sigma.nInput, *lanes.shape[1:-1])
-    signed[inputs] = lanes[..., 0] - lanes[..., 1]
-    return torch.tanh(torch.einsum('i...,ic->c...', signed, dense))
-
-
 @pytest.fixture(scope='module')
 def lesson():
     from test_item17_order_zero import _read_lesson
@@ -122,179 +110,6 @@ def lesson():
     yield model._concept_owner()
     model.End()
     patch.undo()
-
-
-def test_d_the_lessons_sigma_reads_its_entries_and_returns_its_rows(lesson):
-    """(d) After the lesson's sixteen sentences the order-zero Sigma is the
-    sparse LDU. On the way up it gives the Sigma's values by its definition
-    (each concept's entries on its rows, and nothing else); on the way back
-    it returns every row that brought a concept, exactly, all at once, where
-    a least-squares way back through each row's own entries is exact only
-    when every concept reading a row is asked with it."""
-    from Layers import SparseSigmaLDU
-    # Item 1.4: no Not stands between the first Pi and the Sigma of order
-    # zero; the Sigma reads each row's value.
-    sigma, not_ = lesson.order_zero, NotLayer3.options
-    assert isinstance(sigma, SparseSigmaLDU)
-    g = _start()
-    n = sigma.nnz
-    # The basic percepts' rows; with the unit delay (item 1.4) the Sigma also
-    # has an input for each row one step back (past the bank's capacity),
-    # which brings no concept and is not asked for on the way back.
-    rows = sorted({r for r in sigma.entry_input[:n].tolist() if r < int(lesson.basic_percepts.capacity)})
-    lanes = torch.rand(len(rows), 3, 2, generator=g) * .5
-    concepts = list(range(sigma.nOutput))
-    up = sigma(not_(lanes), rows, concepts).detach()
-    torch.testing.assert_close(up, _dense_read(sigma, lanes, rows), atol=1e-6, rtol=0)
-    start = time.perf_counter()
-    back = sigma.reverse(up, rows).detach()
-    seconds = time.perf_counter() - start
-    error = float((back - (lanes[..., 0] - lanes[..., 1])).abs().max())
-    print(dict(rows=sigma.nInput, concepts=sigma.nOutput, entries=n, slots=sigma.slots,
-               diagonal=sum(e >= 0 for e in sigma._diagonal), longest_chain=sigma.longest_chain,
-               way_back_error=error, way_back_seconds=round(seconds, 6)))
-    assert error < 1e-5
-
-
-def test_d_a_cycle_goes_in_l_and_every_row_is_returned():
-    """(d) A concept that reads, through another concept's row, the row of
-    its own slot would close a cycle of U: the entry goes in L, and no
-    concept leaves its slot (rule 78, decided at §23.6.12's review). The
-    way up is the dense ``L D U``, which has a product of entries; the way
-    back returns every row exactly.
-
-    Ported (eighth pass): the seventh pass's test asserted that the concept
-    left its slot (5 slots, a chain of 2), that rows 0 and 1 were refused
-    and rows 2 and 3 returned. Ported (ninth pass): the product falls at
-    concept 1 on row 1, a stored pair (its diagonal), and the eighth pass
-    read W there at .75 where 1 was written; W at a stored pair is now the
-    weight written there, the product included (``d`` of slot 1 is 1.25)."""
-    from Layers import NotLayer3, SparseSigmaLDU
-    g = _start()
-    sigma, not_ = SparseSigmaLDU(4, 4, 16), NotLayer3(4)
-    for r in range(4):
-        sigma.add(r, r, 1.)
-    sigma.add(1, 0, .5)                        # concept 1 reads row 0
-    sigma.add(0, 1, .5, negated=True)          # concept 0 reads row 1: a cycle of U
-    assert sigma.slots == 4 and sigma.lower_entries == 1
-    assert sigma.longest_chain == 1 and sigma.longest_chain_lower == 1
-    dense = dense_w(sigma).detach()
-    # W at the two entries is as written; the product L d U is W's entry of
-    # concept 1 on row 1 (row 1 to slot 0 by L, then slot 0 to concept 1 by U).
-    assert sigma.w()[:6].detach().tolist() == [1., 1., 1., 1., .5, -.5]
-    d = float(sigma.value[1])
-    product = float(dense[1, 1]) - d
-    assert abs(float(dense[1, 1]) - 1.) < 1e-6 and abs(d - 1.25) < 1e-6
-    lanes = torch.rand(4, 2, 2, generator=g) * .5
-    up = sigma(not_(lanes), range(4), range(4)).detach()
-    torch.testing.assert_close(up, _dense_read(sigma, lanes, list(range(4))), atol=1e-6, rtol=0)
-    assert sorted(sigma.returned()) == [0, 1, 2, 3]
-    truth = lanes[..., 0] - lanes[..., 1]
-    back = sigma.reverse(up, range(4)).detach()
-    print(dict(product=product, error=float((back - truth).abs().max())))
-    assert abs(product + .25) < 1e-6
-    torch.testing.assert_close(back, truth, atol=1e-5, rtol=0)
-
-
-def test_d_w_at_each_stored_pair_is_the_weight_written_there():
-    """(d) Entries drawn at random over 12 concepts and 12 rows, cycles
-    among them (so entries in L and products of L and U): W of the dense
-    ``L D U`` at every stored pair is the weight last written there, and
-    :meth:`w` reads it (ninth pass: a product that fell at a stored pair
-    changed the weight written there, sigma-pi §19.122). Read in 64 bits, as
-    the other tests of the sparse LDU: a drawn cycle can solve a diagonal near
-    nothing, and in 32 bits its rounding alone reached 3.2e-4 (start
-    1740210332; 3.6e-13 in 64 bits on the same draw)."""
-    from Layers import SparseSigmaLDU
-    g = _start()
-    sigma, written = SparseSigmaLDU(12, 12, 160).double(), {}
-    for _ in range(120):
-        row, input = (int(v) for v in torch.randint(0, 12, (2,), generator=g))
-        weight = float(torch.rand((), generator=g)) + .1
-        negated = bool(torch.rand((), generator=g) < .3)
-        entry = sigma.add(row, input, weight, negated=negated)
-        if (row, input) in written:
-            old = written[(row, input)]
-            written[(row, input)] = (abs(old) + weight) * (-1. if old < 0 else 1.)
-        else:
-            written[(row, input)] = -weight if negated else weight
-    dense = dense_w(sigma).detach()
-    w = sigma.w().detach()
-    held = [(r, i) for (r, i) in written]
-    error = max(abs(float(dense[i, r]) - written[(r, i)]) for r, i in held)
-    read = max(abs(float(w[sigma.find(r, i)]) - written[(r, i)]) for r, i in held)
-    print(dict(entries=sigma.nnz, lower=sigma.lower_entries, error=error, read=read))
-    assert sigma.lower_entries > 0
-    assert error < 1e-4 and read < 1e-4
-
-
-def test_d_an_entry_added_or_removed_needs_nothing_factored_again():
-    """(d) Entries added and removed in any order: the way up reads exactly
-    the entries left, and the way back returns every row with a concept of
-    its own, with no factoring."""
-    from Layers import NotLayer3, SparseSigmaLDU
-    g = _start()
-    P, C = 24, 30
-    sigma, not_ = SparseSigmaLDU(P, C, 200), NotLayer3(P)
-    for r in range(P):
-        sigma.add(r, r, .5 + float(torch.rand(1, generator=g)))
-    for c in range(P, C):
-        for r in torch.randint(P, (3,), generator=g).tolist():
-            if sigma.find(c, r) is None:
-                sigma.add(c, r, float(torch.rand(1, generator=g)), negated=bool(torch.rand(1, generator=g) < .3))
-    for c in range(P):
-        r = int(torch.randint(P, (1,), generator=g))
-        if r < c and sigma.find(c, r) is None:
-            sigma.add(c, r, .3)                 # an earlier row: by level, no cycle
-    lanes = torch.rand(P, 2, 2, generator=g) * .5
-    truth = lanes[..., 0] - lanes[..., 1]
-    for step in range(4):
-        up = sigma(not_(lanes), range(P), range(C)).detach()
-        torch.testing.assert_close(up, _dense_read(sigma, lanes, list(range(P))), atol=1e-6, rtol=0)
-        kept = sorted(sigma.returned())
-        back = sigma.reverse(up, kept).detach()
-        torch.testing.assert_close(back, truth[kept], atol=1e-5, rtol=0)
-        e = int(torch.randint(sigma.nnz, (1,), generator=g))
-        sigma.remove(int(sigma.entry_row[e]), int(sigma.entry_input[e]))
-        print(dict(step=step, entries=sigma.nnz, slots=sigma.slots, chain=sigma.longest_chain, returned=len(kept)))
-
-
-def test_e_the_longest_chain_and_the_way_back_on_the_dictionary():
-    """(e) The dictionary's forms (the first 20,000 words, 19,821, in the
-    order certificate 46 admits them), each a row that brings its concept:
-    the longest chain and the seconds of a way back; and, as a trial, with
-    each concept also reading the rows of the stored forms it holds as runs
-    (a concept after every row it reads, by level)."""
-    from test_item17_code import dictionary
-    from Layers import NotLayer3, SparseSigmaLDU
-    try:
-        words = dictionary()
-    except OSError:
-        pytest.skip('no /usr/share/dict/words on this host')
-    g = _start()
-    row = {w: i for i, w in enumerate(words)}
-    runs = [(row[w], row[w[a:b]]) for w in words for a in range(len(w)) for b in range(a + 2, len(w) + 1)
-            if (a, b) != (0, len(w)) and w[a:b] in row]
-    P = len(words)
-    lanes = torch.rand(P, 8, 2, generator=g) * .5
-    truth = lanes[..., 0] - lanes[..., 1]
-    report = {}
-    for name, extra in (('one concept a row', ()), ('and the runs it holds', runs)):
-        start = time.perf_counter()
-        sigma, not_ = SparseSigmaLDU(P, P, P + len(extra)), NotLayer3(P)
-        for r in range(P):
-            sigma.add(r, r, 1.)
-        for concept, held in extra:
-            sigma.add(concept, held, .1)
-        added = time.perf_counter() - start
-        up = sigma(not_(lanes), range(P), range(P)).detach()
-        start = time.perf_counter()
-        back = sigma.reverse(up, range(P)).detach()
-        seconds = time.perf_counter() - start
-        report[name] = dict(entries=sigma.nnz, chain=sigma.longest_chain, seconds_to_add=round(added, 2),
-                            way_back_seconds=round(seconds, 4), error=float((back - truth).abs().max()))
-        assert report[name]['error'] < 1e-4
-    print(report)
 
 
 def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
@@ -306,9 +121,8 @@ def test_the_first_pis_way_back_is_the_percept_each_row_keeps(lesson):
     from types import SimpleNamespace
     from BasicPercepts import held_at, field_factor, muxed, where_of, when_of, WHERE_WIRES, WHEN_WIRES
     basic = lesson.basic_percepts
-    # The basic percepts' rows, and not their inputs one step back (item 1.4).
-    rows = sorted({r for r in lesson.order_zero.entry_input[:lesson.order_zero.nnz].tolist()
-                   if r < int(basic.capacity)})
+    # The basic percepts' rows that brought a concept.
+    rows = sorted(lesson._concept_allocator.brought)
     what, where, when = basic.kept_percept(rows)
     R, width = len(rows), basic.width
     assert what.shape == (R, width) and where.shape == (R, WHERE_WIRES, 2) and when.shape == (R, WHEN_WIRES, 2)
@@ -368,17 +182,17 @@ def test_the_symbols_pi_is_a_sparse_ldu_with_a_way_back():
     assert error < 1e-10
 
 
-@pytest.mark.parametrize('device', ['cpu', 'mps'])
-def test_sigma_reads_each_streams_own_output_rows(device):
-    from Layers import SparseSigmaLDU
-    if device == 'mps' and not torch.backends.mps.is_available():
-        pytest.skip('requires Metal')
-    sigma = SparseSigmaLDU(4, 5, 16).to(device)
-    for row, source, weight in [(0, 0, 1.), (2, 2, .5), (2, 0, .25)]:
-        sigma.add(row, source, weight)
-    inputs = torch.tensor([0, 2, 0], device=device)
-    rows = torch.tensor([[2, 0, -1], [4, 2, 8]], device=device)
-    options = torch.linspace(-.5, .5, 36, device=device).reshape(3, 3, 2, 2).requires_grad_()
+@pytest.mark.parametrize('full', [False, True])
+def test_sigma_reads_each_streams_own_output_rows(full):
+    """A Sigma read with each stream's own output rows, compiled whole,
+    gives what each stream read apart gives, and the same gradients."""
+    from Layers import SelectedSigma
+    sigma = SelectedSigma(4, 5, full=True) if full else SelectedSigma(4, 5, 2)
+    if not full:
+        sigma.select([0, 2, 4], torch.tensor([[0, -1], [2, 0], [3, 1]]))
+    inputs = torch.tensor([0, 2, 0])
+    rows = torch.tensor([[2, 0, -1], [4, 2, 8]])
+    options = torch.linspace(-.5, .5, 36).reshape(3, 3, 2, 2).requires_grad_()
     expected = torch.stack([sigma(options[:, b], inputs, rows[:, b]) for b in range(3)], 1)
     read = torch.compile(sigma, backend='eager', fullgraph=True)
     actual = read(options, inputs, rows, stream_rows=True)
@@ -386,65 +200,3 @@ def test_sigma_reads_each_streams_own_output_rows(device):
     for got, want in zip(torch.autograd.grad(actual.sum(), (options, sigma.value)),
                          torch.autograd.grad(expected.sum(), (options, sigma.value)), strict=True):
         torch.testing.assert_close(got, want)
-
-
-def test_the_sigma_admits_its_true_entries_and_keeps_the_first_lesson_after_the_second():
-    """Plan §9.17.5.15, the Sigma sparse with one pool, on the layer itself:
-    a teacher of 4 signed entries a concept on each half of the rows, taught
-    one half and then the other with Adam. The learner begins with one entry
-    a concept, admitted as any is; every 64 steps it drops the smallest eighth at its
-    budget of 16 a concept and admits in proportion to error times activity.
-    The entries of the first half, whose rows are silent in the second, are
-    still held after it (they take no gradient) and its error
-    stays low."""
-    from Layers import SparseSigmaLDU
-    g = _start()
-    C, P, K, LIT, B, steps = 64, 256, 4, 16, 32, 2048
-    T = torch.zeros(C, P)
-    for half in (0, 1):
-        for c in range(C):
-            at = torch.randperm(P // 2, generator=g)[:K] + half * (P // 2)
-            T[c, at] = torch.where(torch.rand(K, generator=g) < .5, -1., 1.)
-
-    def batch(half):
-        x = torch.zeros(B, P)
-        for b in range(B):
-            x[b, torch.randperm(P // 2, generator=g)[:LIT] + half * (P // 2)] = 1.
-        return x
-
-    def lanes(x):
-        return NotLayer3.options(torch.stack((x.T, torch.zeros_like(x.T)), -1))
-
-    sigma = SparseSigmaLDU(P, C, C * 16 + P, period=64, share=1 / 8, held=16)
-    for c in range(C):
-        sigma.admit(c, int(torch.randint(P, (1,), generator=g)))
-    optimizer = torch.optim.Adam([sigma.value], lr=2 ** -6)
-    rows, inputs = list(range(C)), list(range(P))
-
-    def error(half):
-        x = torch.cat([batch(half) for _ in range(8)])
-        with torch.no_grad():
-            return float((sigma(lanes(x), inputs, rows) - torch.tanh(T @ x.T)).square().mean())
-
-    def found(half):
-        n = sigma.nnz
-        held = torch.zeros(C, P, dtype=torch.bool)
-        held[sigma.entry_row[:n].cpu(), sigma.entry_input[:n].cpu()] = True
-        part = slice(half * (P // 2), (half + 1) * (P // 2))
-        return float((held[:, part] & (T[:, part] != 0)).sum() / (T[:, part] != 0).sum())
-
-    report = {}
-    for half in (0, 1):
-        for _ in range(steps):
-            x = batch(half)
-            loss = (sigma(lanes(x), inputs, rows) - torch.tanh(T @ x.T)).square().mean()
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-        report[half] = dict(found=found(half), error=error(half), first_found=found(0), first_error=error(0))
-    print(dict(report=report, entries=sigma.nnz, last_period=sigma.last_period))
-    assert report[0]['found'] > .9 and report[1]['found'] > .9
-    assert report[1]['first_found'] >= report[0]['found'] - .05
-    # Answering nothing errs by about 0.23; dropping by smallness may take
-    # the first lesson's least entries, never its true ones.
-    assert report[1]['first_error'] < 2 ** -6

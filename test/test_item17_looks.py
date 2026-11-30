@@ -153,37 +153,29 @@ def test_56b_a_concept_of_a_property_alone_lights_the_events_that_carry_it():
 def test_56d_a_not_entry_gives_its_share_to_the_rows_against_lane():
     """(d) A requested concept with a Not entry on a row gives its share to
     that row's against lane; with a for entry, to its for lane."""
-    # Above order zero: a kind's way back, the inverse of its diagonal,
-    # 1 / .7, on the lane of the symbol its diagonal reads (the Not's
-    # exchange), and the symbols' Pi to the member.
-    from symbol_fixtures import readable
+    # Above order zero: a kind's way down, the pseudoinverse of its row (its
+    # one weight, .7: 1 / .7), on the lane of the symbol it reads (the
+    # Not's exchange), and the symbols' Pi to the member.
+    from symbol_fixtures import only_stated, readable, weigh, write_place
     from test_cs_sparse_weights import _cs, _mint_row
     for negated, lane in ((True, 1), (False, 0)):
         cs = _cs(nS=64, order=2)
         x, A = _mint_row(cs, 0, 9001), _mint_row(cs, 1, 9101)
         readable(cs, x)
-        cs.install_order_zero().add(x, 0, 1.)
-        cs.add_concept_edge(A, x)
-        store = cs._concept_allocator.layer(0)
-        thing, = cs.things_reading(A, x)
-        own = store.owner_of_column(1, store.column_of_thing(thing))
-        _, sigma, local = store.sigma_of(own)
-        with torch.no_grad():
-            sigma.set_w(sigma.find(local, store.column_of_thing(thing)), -.7 if negated else .7)
+        weigh(cs, cs.add_concept_edge(A, x), .7, negated=negated)
+        only_stated(cs._concept_allocator.layer(0), A)
         request = torch.zeros(int(cs.nVectors), 1, 1, 2)
-        request[own, 0, 0, 0] = 1.
+        request[A, 0, 0, 0] = 1.
         down = Salience.above(cs, request)
         print(dict(negated=negated, row=down[x, 0, 0].tolist()))
         assert float(down[x, 0, 0, lane]) == pytest.approx(1 / .7) and float(down[x, 0, 0, 1 - lane]) == 0.
-    # At order zero (eighth pass, rule 79): the Sigma's way back, the
-    # inverse of the entry, 1 / .7, on the row's lane the entry reads.
-    from Layers import NotLayer3, SparseSigmaLDU
+    # At order zero (eighth pass, rule 79): the Sigma's way down, the
+    # pseudoinverse of the entry, 1 / .7, on the row's lane the entry reads.
+    from Layers import SelectedSigma
     for negated, lane in ((True, 1), (False, 0)):
-        sigma = SparseSigmaLDU(2, 1, 4)
-        if negated:
-            NotLayer3(2).make(sigma, 0, 1, .7)
-        else:
-            sigma.add(0, 1, .7)
+        sigma = SelectedSigma(2, 1, 1)
+        sigma.select([0], torch.tensor([[1]]))
+        write_place(sigma, 0, 1, -.7 if negated else .7)
         asked = Salience.rows_asked(sigma, (1, 0), torch.tensor([[[1., 0.]]])).detach()
         print(dict(negated=negated, rows=asked[:, 0].tolist()))
         assert float(asked[0, 0, lane]) == pytest.approx(1 / .7) and float(asked[0, 0, 1 - lane]) == 0.

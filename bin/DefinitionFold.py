@@ -86,7 +86,7 @@ def prepare_host(owner, device):
         rows_list.append(int(row))
         sources_list.append(int(source))
         evidences_list.append(evidence)
-    owner._prepare_part_learning(witnesses=tuple(witnesses))
+    owner._state_witnessed(witnesses)
     owner._maybe_rebuild_optimizer_for_csw()
     if not rows_list:
         owner._def_fold_host = None
@@ -106,7 +106,7 @@ def prepare(owner, field):
     if torch.compiler.is_compiling():
         return field.detach().clone(), owner._field_inventory_rows(field.device).detach().clone(), None
     records = examples(owner, field)
-    owner._prepare_part_learning(witnesses=tuple((e.row, e.source, e.evidence) for e in records))
+    owner._state_witnessed([(e.row, e.source, e.evidence) for e in records])
     owner._maybe_rebuild_optimizer_for_csw()
     return field.detach().clone(), owner._field_inventory_rows(field.device).detach().clone(), records
 

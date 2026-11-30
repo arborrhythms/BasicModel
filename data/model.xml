@@ -298,26 +298,26 @@
          absolute distance of each weight from where it began, added to the
          objective that owns it. 0 adds nothing. -->
     <basicFullL1>0</basicFullL1>
-    <!-- The order-zero Sigma is sparse and rewires itself: every
-         sigmaAdmissionPeriod optimizer steps the smallest sigmaDropShare of
-         the entries of concepts holding sigmaConceptEntries are dropped,
-         and each concept's room is filled by absent entries drawn in
-         proportion to their concept's error times their row's activity
-         over the period, each begun at zero; sigmaConceptEntries is the
-         budget of entries for each concept, shared by all of them. The
-         loss is given sigmaL1 times the sum of the sizes of all the links
-         (the entries other than a slot's diagonal; the diagonals are
-         exempt), read in the step or not (each begins at zero, so its size
-         is its distance from where it began). 0 adds nothing. -->
-    <sigmaAdmissionPeriod>64</sigmaAdmissionPeriod>
-    <sigmaDropShare>0.125</sigmaDropShare>
-    <sigmaConceptEntries>16</sigmaConceptEntries>
-    <sigmaL1>0</sigmaL1>
-    <!-- The start of a weight nothing is known of (an entry admitted, a
-         link, a declared member): a size drawn between this and twice it,
-         below zero where the edge is negated. 0 begins every such weight
-         at zero, from which the loss's gradient moves it. -->
-    <ignorantWeight>0</ignorantWeight>
+    <!-- Each concept above order zero reads at most sigmaInputs floating
+         symbols, floatingSymbolsPerColumn of them for each column of the
+         concept store, each taking the value of the column it points at
+         (its owner), of an order below the concept's: its stated symbols
+         first, then the nearest in the wiring space, a space of wiringDim
+         numbers with a position for each floating symbol and for each
+         concept row. The positions are learned by skip-gram with negative
+         sampling (wiringNegatives random symbols for each pair read
+         together). Every wiringPeriod optimizer steps each symbol not
+         stated takes the owner among its sigmaInputs nearest that was
+         active with its readers, and the lists are selected again (also
+         when a pair is stated), by the algorithm sigmaSelector names. Each
+         unit of the Pi of nearest centres keeps piNeighbours centres. -->
+    <sigmaInputs>32</sigmaInputs>
+    <floatingSymbolsPerColumn>4</floatingSymbolsPerColumn>
+    <wiringDim>4</wiringDim>
+    <wiringPeriod>1024</wiringPeriod>
+    <wiringNegatives>4</wiringNegatives>
+    <sigmaSelector>nearest</sigmaSelector>
+    <piNeighbours>32</piNeighbours>
     <!-- How a bounded weight is kept in its range: forward clamps it where
          it is read; project reads it as stored and puts it back inside its
          range after each optimizer step, so a weight at its bound takes its
@@ -754,7 +754,6 @@
     <verbGroups>24</verbGroups>
     <verbBasisReflections>4</verbBasisReflections>
     <verbGroupFit>0.1</verbGroupFit>
-    <definitionFreeSize>2</definitionFreeSize>
     <utilitySmoothing>1.0</utilitySmoothing>
     <utilityMinCount>4</utilityMinCount>
     <utilityPriorRate>1.0</utilityPriorRate>

@@ -6,7 +6,7 @@ import torch
 import Spaces
 from symbol_fixtures import readable
 from test_cs_sparse_weights import _cs, _mint_row, _evidence, _mint_field, _field_forward
-from symbol_fixtures import weigh
+from symbol_fixtures import only_stated, weigh
 
 
 def test_union_holds_one_present_part_across_orders():
@@ -20,11 +20,15 @@ def test_union_holds_one_present_part_across_orders():
         start, end = cs.order_slice(order - 1)
         readable(cs, *range(start, end))
         weigh(cs, cs.add_concept_edge(row, source), 1.)
-        for missing in range(start, end):
-            if missing != source:
-                weigh(cs, cs.add_concept_edge(row, missing), 1.)
+        # A concept states at most ``sigmaInputs`` columns.
+        store = Spaces._concept_alloc_of(cs).layer()
+        for missing in [m for m in range(start, end) if m != source][:store.K - 1]:
+            weigh(cs, cs.add_concept_edge(row, missing), 1.)
         source = row
         rows.append(row)
+    # Each reads only what it states (nearest symbols fill the rest of a
+    # list at their random start).
+    only_stated(Spaces._concept_alloc_of(cs).layer(), *rows)
     a = cs.cs_forward_content(a0)
     # The one present part carries its value up each order, through each
     # order's Sigma (tanh of the weight times the value); the absent parts
@@ -39,23 +43,25 @@ def test_union_holds_one_present_part_across_orders():
 
 
 def test_unwritten_alternative_receives_credit_from_present_witness():
+    """A stated entry is given no weight by its statement: it begins at a
+    small random value, as every new entry does, and the gradient reaches
+    it."""
     cs = _cs()
     r = _mint_row(cs, 1, 101)
     readable(cs, 0)
     cs.add_concept_edge(r, 0)
     ly = Spaces._concept_alloc_of(cs).layer()
     link = ly._index[(r, ly.column_of_thing(cs.things_reading(r, 0)[0]))]
-    assert ly.values[link].item() == 0.
+    assert 0. < abs(ly.values[link].item()) < .5
     a0 = _evidence(torch.full((32, 1), .25), torch.full((32, 1), .75))
     a = cs.cs_forward_content(a0)
-    # The for lane: at a value of zero the two lanes' derivatives are
-    # opposite, so their sum would carry none.
-    a[r, ..., 0].sum().backward()
+    # Both lanes: the entry's start is not zero, so the value stands on one
+    # lane or the other, by the start's sign.
+    a[r].sum().backward()
     _, sigma, local = ly.sigma_of(r)
     entry = sigma.find(local, ly.column_of_thing(cs.things_reading(r, 0)[0]))
     assert torch.isfinite(sigma.value.grad).all()
     assert sigma.value.grad[entry].abs() > 0
-    assert a[r].count_nonzero() == 0
 
 
 

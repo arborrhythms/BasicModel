@@ -224,7 +224,7 @@ def test_forward_content_literal_poles_and_standing_bias():
     row = _mint_row(cs, 1, 201)
     readable(cs, 3, 5)
     weigh(cs, cs.add_concept_edge(row, 3), 3.)
-    weigh(cs, cs.add_concept_edge(row, 5, negated=True), .5, negated=True)
+    weigh(cs, cs.add_concept_edge(row, 5), .5, negated=True)
     a = cs.cs_forward_content(a0)
     # A sum of the entries, the Not entry reading row 5's not-value.
     assert float(a[row, 0, 0, 0]) == pytest.approx(math.tanh(3 * .5 + .5 * .25))
@@ -273,7 +273,7 @@ def test_forward_content_kernels_agree():
     cs = _cs(nS=16, order=1)
     row = _mint_row(cs, 1, 101)
     readable(cs, 0, 1)
-    weigh(cs, cs.add_concept_edge(row, 0, negated=True), .4, negated=True)
+    weigh(cs, cs.add_concept_edge(row, 0), .4, negated=True)
     weigh(cs, cs.add_concept_edge(row, 1), .7)
     a0 = _evidence(torch.rand(8, 2), torch.rand(8, 2))
     a1 = cs.cs_forward_content(a0)
@@ -287,7 +287,7 @@ def test_forward_content_reads_a_not_entry_and_holds_no_code():
     a0 = _evidence(torch.rand(8, 1), torch.rand(8, 1))
     row = _mint_row(cs, 1, 101)
     readable(cs, 0)
-    weigh(cs, cs.add_concept_edge(row, 0, negated=True), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(row, 0), 1., negated=True)
     a = cs.cs_forward_content(a0)
     assert a.shape == (cs.nVectors, 1, 1, 2)
     from Layers import signed_lanes

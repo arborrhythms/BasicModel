@@ -103,7 +103,7 @@ class NumericPercepts:
     def reverse(self, field):
         """The way back from what is read for: each basic percept's row
         that a concept of order zero of the field reads, by the Sigma's own
-        way back (:meth:`Layers.SparseSigmaLDU.reverse`, the chart undone
+        way back (:meth:`Layers.SelectedSigma.reverse`, the chart undone
         and the weights inverted) from the concepts' values (for less
         against) at each reading, kept within 0 to 1; at each place, the
         centroid of a percept of intensity times that degree, the greatest

@@ -155,12 +155,11 @@ def positive_weights(sigma, rows, H):
     """The order-zero Sigma's weights over positive rows: ``W (I - H)``,
     ``[concepts, P]`` over the percept rows ``rows``, from its entries as
     built (each ``v`` on a row's signed value)."""
-    count = sigma.nnz
     at = {row: p for p, row in enumerate(rows)}
     W = torch.zeros(sigma.nOutput, len(rows), dtype=torch.float64)
-    weights = sigma.w(occupied_only=True).detach().to('cpu', torch.float64)
-    for concept, percept, weight in zip(sigma.entry_row[:count].tolist(),
-                                        sigma.entry_input[:count].tolist(), weights.tolist()):
+    concepts, inputs, weights = sigma.entries_read()
+    for concept, percept, weight in zip(concepts.tolist(), inputs.tolist(),
+                                        weights.detach().to('cpu', torch.float64).tolist()):
         if percept in at:
             W[concept, at[percept]] += weight
     return W, W @ (torch.eye(len(rows), dtype=torch.float64) - H)

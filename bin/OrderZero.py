@@ -4,14 +4,14 @@ A basic percept is one row of the first Pi over its parts and wholes. Its
 value for a reading is the product of its members' memberships, each to the
 power of its weight. Evidence at order zero is positive (item 1.4): a row is
 read for, to a degree, and nothing is read against it. A row is admitted
-only when MTM nominates it, and it brings a concept, which starts with one
-entry, on that row, at one. The Pi alone reads the percepts' codes.
+only when MTM nominates it, and it brings a concept. The Pi alone reads the
+percepts' codes.
 
-The concepts of order zero are a ``SparseSigmaLDU`` over the rows' values.
-There is no Not between the first Pi and this Sigma. What tells against a
-concept is another row found at the same place, by an entry below zero that
-the Sigma learns on a link MTM writes at zero when that row is nominated
-(``ConceptualSpace.link_holders``). Any number of concepts may read one row.
+The concepts of order zero are a full ``SelectedSigma`` over the rows'
+values: every concept reads every row, each weight begun at a small random
+value and learned. There is no Not between the first Pi and this Sigma. What
+tells against a concept is another row found at the same place, by a weight
+below zero that the Sigma learns.
 """
 import torch
 from torch import nn

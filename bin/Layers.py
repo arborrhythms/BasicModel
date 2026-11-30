@@ -832,16 +832,21 @@ class Layer(nn.Module):
         self.batch        = 0
         self.layers       = []  # child layers; populate in subclass __init__
 
+    #: The size of a weight's start before it is divided by the square root
+    #: of the inputs its unit reads (:meth:`random_start`).
+    START_SCALE = 2. ** -4
+
     @staticmethod
-    def ignorant_weight(shape=(), *, negated=False, device=None):
-        """The start of a weight nothing is known of: a size drawn between
-        ``ignorantWeight`` and twice it, below nothing where ``negated``.
-        At the default of zero every such weight begins at zero. The one
-        place a start is drawn, until ergodic weights (doc/FutureWork.md,
-        "Ergodic exploration everywhere")."""
-        scale = float(TheXMLConfig.get('architecture.ignorantWeight'))
-        size = scale * (1. + torch.rand(shape, device=device))
-        return -size if negated else size
+    def random_start(shape, *, inputs=1, scale=None, device=None, dtype=None):
+        """The start of a learned number: drawn from a normal of standard
+        deviation ``scale``, by default ``START_SCALE`` over the square
+        root of ``inputs`` (the inputs the unit reads), as an MLP's weights
+        begin. Every weight that begins anew begins here: a Sigma's entry
+        when it is made or when its index changes, and a position in the
+        wiring space."""
+        if scale is None:
+            scale = Layer.START_SCALE / math.sqrt(max(1, int(inputs)))
+        return float(scale) * torch.randn(shape, device=device, dtype=dtype)
 
     def freeze(self, learn=False):
         """Freeze all params (learn=False) or unfreeze them (learn=True)."""
@@ -5148,11 +5153,10 @@ class NotLayer3(Layer):
     over one row. An entry that reads the not-value is a Not entry.
 
     Which option an entry reads is held with the Sigma, in the entry's one
-    learned number (``SparseSigmaLDU.value``): at or above zero it reads
+    learned number (``SelectedSigma.value``): at or above zero it reads
     the value, below zero the not-value, and its size is the Sigma's
-    weight. A Not entry is made in two ways: implicitly, by the gradient
-    carrying an entry's number through zero; explicitly, by a Not member
-    declared in the record of a concept's members (:meth:`make`).
+    weight. An entry becomes a Not entry by the gradient carrying its
+    number through zero.
     """
 
     def __init__(self, rows):
@@ -5185,18 +5189,6 @@ class NotLayer3(Layer):
     def entries(sigma):
         """Which of ``sigma``'s entries are Not entries (read the not-value)."""
         return sigma.w(occupied_only=True) < 0
-
-    @torch.no_grad()
-    def make(self, sigma, concept, row, weight=None):
-        """Make the entry of ``concept`` on ``row`` read the row's not-value:
-        an entry on the row keeps its weight (or takes ``weight``); with none,
-        one is written at ``weight`` (one by default)."""
-        entry = sigma.find(concept, row)
-        if entry is None:
-            return sigma.add(concept, row, 1. if weight is None else float(weight), negated=True)
-        size = abs(float(sigma.w()[entry])) if weight is None else float(weight)
-        sigma.set_w(entry, -size)
-        return entry
 
 
 class _EntryIndex:
@@ -5795,8 +5787,8 @@ class SparseLDULayer(Layer):
     @torch.no_grad()
     def add(self, row, input, weight=1.0, *, negated=False):
         """Write the entry of output ``row`` on ``input`` with W at
-        ``weight`` (zero or above), below nothing where ``negated`` (the
-        Not's, through :meth:`NotLayer3.make`), and place it; on an entry
+        ``weight`` (zero or above), below nothing where ``negated``, and
+        place it; on an entry
         already written, W's size there is raised by ``weight`` and its sign
         kept. Returns the entry's index."""
         row, input, weight = int(row), int(input), float(weight)
@@ -6156,336 +6148,417 @@ class SparsePiLDU(SparseLDULayer):
         return back.index_select(0, torch.where(held, slot, S))
 
 
-#: The order-zero Sigmas that admit and drop their own entries, each ticked
-#: after an optimizer step that moves its entries (:func:`_admit_after_step`).
-_ADMITTING = None
-_ADMISSION_HOOK = []
+#: The concept stores whose wiring is selected again every ``wiringPeriod``
+#: optimizer steps (:func:`_select_after_step`).
+_WIRED = None
+_WIRING_HOOK = []
 
 
-def _register_admission(sigma):
-    global _ADMITTING
+def _register_wiring(store):
+    global _WIRED
     import weakref
-    if _ADMITTING is None:
-        _ADMITTING = weakref.WeakSet()
-    _ADMITTING.add(sigma)
-    if not _ADMISSION_HOOK:
+    if _WIRED is None:
+        _WIRED = weakref.WeakSet()
+    _WIRED.add(store)
+    if not _WIRING_HOOK:
         from torch.optim.optimizer import register_optimizer_step_post_hook
-        _ADMISSION_HOOK.append(register_optimizer_step_post_hook(_admit_after_step))
+        _WIRING_HOOK.append(register_optimizer_step_post_hook(_select_after_step))
 
 
-def _stepped(optimizer):
-    """The admitting Sigmas whose entries ``optimizer`` holds."""
-    if not _ADMITTING:
-        return []
+def _select_after_step(optimizer, args, kwargs):
+    """After a step: each concept store whose wiring positions ``optimizer``
+    holds counts it toward its period (:meth:`ConceptStore.step_wiring`)."""
+    if not _WIRED:
+        return
     held = {id(p) for group in optimizer.param_groups for p in group['params']}
-    return [sigma for sigma in list(_ADMITTING) if id(sigma.value) in held]
+    for store in list(_WIRED):
+        if id(store.wiring.symbols) in held:
+            store.step_wiring(optimizer)
 
 
-def _admit_after_step(optimizer, args, kwargs):
-    """After a step: each admitting Sigma whose entries the optimizer holds
-    counts it toward its period (:meth:`SparseSigmaLDU.step_period`)."""
-    for sigma in _stepped(optimizer):
-        sigma.step_period(optimizer)
+class SelectedSigma(Layer):
+    r"""A Sigma whose concepts (the outputs) each read a list of at most
+    ``K`` symbols, through the Not,
 
+        y_c = tanh( sum_k W_ck s_{o(t_ck)} ),
 
-class SparseSigmaLDU(SparseLDULayer):
-    r"""The Sigma of order zero on the sparse LDU: concepts (the outputs)
-    over the rows of the first Pi (the inputs), through the Not,
+    ``t`` the table ``[nOutput, K]`` of the symbols each concept reads
+    (``-1``: none), ``o`` each symbol's owner (the input whose value it
+    takes) and ``W`` the weights ``[nOutput, K]``, one learned number for
+    each place of the table (``value``, held flat). ``s_i`` is input ``i``'s
+    value (for less against); a weight at or above zero reads it, below
+    zero its not-value (a Not entry), and its size is the weight
+    (:attr:`weight`). A place with no symbol, or whose symbol has no owner,
+    reads nothing. There is no bias.
 
-        y_c = tanh( sum_i W_ic s_i ),     W = L D U,
+    With ``symbols`` (a count) the symbols are floating: each points at
+    the owner :attr:`owners` gives (a callable set by the holder, ``-1``:
+    none); otherwise each symbol is its own input. With ``full`` every
+    concept reads every input: ``K`` is ``nInput`` and the table is fixed
+    (order zero's Sigma over the rows of the first Pi). Otherwise the
+    table is written by :meth:`select`: an index a concept keeps keeps its
+    weight, and an index new to it begins anew (:meth:`Layer.random_start`);
+    so does every place whose symbol changes owner (:meth:`renew`).
 
-    ``s_i`` the row's value (for less against). W at an entry at or above
-    zero reads the row's value, below zero its not-value (a Not entry), and
-    its size is the weight (:attr:`weight`). A concept reads the rows it
-    has an entry on and, where an entry is in L, the rows its products
-    reach. There is no bias. The row a concept was brought by is its slot's
-    diagonal, so the way back returns each row from its own concept: the
-    chart undone (``atanh``), then :meth:`SparseLDULayer.back`.
+    The readers see the inputs: :meth:`find`, :meth:`entry`,
+    :meth:`entries`, :meth:`pairs` and :meth:`entries_read` give each
+    place's owner, and only the places that read one.
 
-    *Admission and dropping* (``period`` steps, ``share``, ``held``;
-    sparse training with rewiring, RigL's rule). The gradient on
-    an absent entry is its concept's error times its row's activity, so it
-    is known for every pair read without storing the pair: each read taps
-    the concepts' error (:meth:`_tap`) and keeps the largest such
-    products, summed over the period. At the end of a period, at the
-    budget of ``held`` entries for each concept, the smallest ``share`` are
-    dropped (none admitted in the period), and the budget's room is filled
-    by absent pairs drawn in proportion to that sum, each begun at
-    nothing (:meth:`end_period`). No entry is held in place.
+    *The way down* (:meth:`back_rows`): each concept returns its value times
+    its weights over the sum of their squares, the pseudoinverse of its row
+    alone, to its symbols; each symbol gives what it takes to its owner,
+    summed over the concepts and symbols that reach an input.
 
-    *Sparsity* (``l1``, the model's ``sigmaL1``): the loss is given ``l1``
-    times :meth:`distance`, the sum of the sizes of W at every link (an
-    entry other than a slot's diagonal), read in the step or not. Every
-    link begins at zero, so its size is its distance from where it began.
-    The diagonals are exempt.
+    The read keeps to tensors of fixed shape held by the layer: the table,
+    the weights, and the lookup of each input's place among those given,
+    written in place.
     """
 
-    #: The candidates kept from one read, and over a period, by size.
-    TAP_CANDIDATES = 1 << 12
-    PERIOD_CANDIDATES = 1 << 16
+    #: Rows whose kept and new indices are matched at once (:meth:`select`).
+    CHUNK = 1 << 12
 
-    def __init__(self, nInput, nOutput, entries, *, nonlinear=True, period=0, share=0., held=0, l1=0.):
-        super().__init__(nInput, nOutput, entries)
+    #: Whether a record outside the module tree (the concept store's
+    #: :meth:`ConceptStore.orders_state`) saves and restores this layer.
+    _sidecar_owned = False
+
+    #: Called with each read that keeps a gradient: ``(sigma, inputs'
+    #: values, symbols' values, rows, sums)``, by the concept store for the
+    #: wiring.
+    _observer = None
+
+    #: Each floating symbol's owner ``[nSymbols]``, a callable set by the
+    #: holder of the symbols; ``None`` where each symbol is its own input.
+    owners = None
+
+    REFUSED = ('the Sigma of this checkpoint is a sparse LDU whose entries were admitted and dropped; a Sigma '
+               'is a table of selected symbols with a weight on each: teach the model again')
+
+    def __init__(self, nInput, nOutput, inputs=None, *, nonlinear=True, full=False, symbols=None):
+        super().__init__(int(nInput), int(nOutput))
+        self.full = bool(full)
+        K = self.nInput if self.full else int(inputs or 0)
+        if self.nInput < 1 or self.nOutput < 1 or K < 1:
+            raise ValueError('a Sigma needs room for inputs, outputs and the inputs each output reads')
+        if self.full and symbols is not None:
+            raise ValueError('a full Sigma reads its inputs, not floating symbols')
+        self.K = K
+        self.nSymbols = self.nInput if symbols is None else int(symbols)
+        self.floating = symbols is not None
         # The space's ``nonlinear``: the tanh of the sum and its chart on the
-        # way back; else the sum kept within -1 to 1 (:func:`clamp_activation`).
+        # way down; else the sum kept within -1 to 1 (:func:`clamp_activation`).
         self.nonlinear = bool(nonlinear)
-        self.period, self.share, self.held, self.l1 = int(period), float(share), int(held), float(l1)
-        # The period in which each entry was admitted; one admitted in the
-        # period that ends is not dropped at its end.
-        self.register_buffer('entry_period', torch.zeros(self.capacity, dtype=torch.long), persistent=False)
-        self._steps = self._periods = 0
-        self._keys = self._sizes = None
-        #: Rows not admitted to (frozen concepts), set by the owner.
+        if self.full:
+            table = torch.arange(K).expand(self.nOutput, K).clone()
+            start = Layer.random_start((self.nOutput * K,), inputs=K)
+        else:
+            table = torch.full((self.nOutput, K), -1, dtype=torch.long)
+            start = torch.zeros(self.nOutput * K)
+        # A full table is the same at every construction and is not saved.
+        self.register_buffer('table', table, persistent=not self.full)
+        self.value = nn.Parameter(start)
+        # The concept of each place of the table, flat.
+        self.register_buffer('entry_row', torch.arange(self.nOutput).repeat_interleave(K), persistent=False)
+        # Each input's first place among the inputs given to a read, the
+        # last a place for those outside the inputs.
+        self.register_buffer('_lookup', torch.zeros(self.nInput + 1, dtype=torch.long), persistent=False)
+        self.register_buffer('_places', torch.arange(self.nInput), persistent=False)
+        #: Rows the selector leaves as they are and the gradient does not move.
         self.frozen_rows = frozenset()
-        #: The last period's admission, for measurement: (dropped, admitted).
-        self.last_period = (0, 0)
-        if self.period > 0:
-            _register_admission(self)
+        # Raised whenever the table or an owner changes: a reader of the
+        # entries keeps what it built from them until this moves.
+        self._topology = 0
+        self._host = None
 
-    @torch.no_grad()
-    def add(self, row, input, weight=1.0, *, negated=False):
-        fresh = self.find(row, input) is None
-        entry = super().add(row, input, weight, negated=negated)
-        if fresh:
-            self.entry_period[entry] = self._periods
-        return entry
+    # --- the table and the entries ------------------------------------------
 
-    @torch.no_grad()
-    def admit(self, row, input, *, negated=False):
-        """The entry of output ``row`` on ``input``, placed as an entry at
-        nothing is (its slots its own, no diagonal: a ``d`` of so small a
-        size would scale every entry through its slot and the way back
-        would divide by it), and begun at W of the weight nothing is known
-        of (:meth:`Layer.ignorant_weight`), below nothing where
-        ``negated``. The entry already there is returned as it is."""
+    def _changed(self):
+        self._topology += 1
+        self._host = None
+
+    def _apply(self, fn, *args, **kwargs):
+        result = super()._apply(fn, *args, **kwargs)
+        self._changed()
+        return result
+
+    def owner_table(self):
+        """The input each place of the table reads, ``[nOutput, K]``
+        (``-1``: none)."""
+        if not self.floating:
+            return self.table
+        owners = self.owners().to(self.table.device)
+        read = owners.index_select(0, self.table.clamp_min(0).reshape(-1)).reshape(self.table.shape)
+        return torch.where(self.table >= 0, read, -1)
+
+    def _host_view(self):
+        """``(stamp, live places, (row, input) of each, {pair: place},
+        places on the device)``, kept until the table or an owner
+        changes."""
+        held = self._host
+        if held is None or held[0] != self._topology:
+            flat = self.owner_table().reshape(-1).tolist()
+            K = self.K
+            live = [e for e, i in enumerate(flat) if i >= 0]
+            pairs = [(e // K, flat[e]) for e in live]
+            index = {}
+            for pair, e in zip(pairs, live):
+                index.setdefault(pair, e)
+            places = torch.tensor(live, dtype=torch.long, device=self.table.device)
+            held = self._host = (self._topology, live, pairs, index, places)
+        return held
+
+    @property
+    def entry_input(self):
+        """The input of each place of the table, flat (``-1``: none)."""
+        return self.owner_table().reshape(-1)
+
+    @property
+    def capacity(self):
+        return self.nOutput * self.K
+
+    @property
+    def nnz(self):
+        """How many places of the table read an input."""
+        return self.capacity if self.full else len(self._host_view()[1])
+
+    def live_entries(self):
+        """The places of the table that read an input, flat, in order."""
+        return range(self.capacity) if self.full else self._host_view()[1]
+
+    def entry_pairs(self):
+        """``(row, input)`` of each place that reads an input, in order."""
+        if self.full:
+            return [(e // self.K, e % self.K) for e in range(self.capacity)]
+        return self._host_view()[2]
+
+    def weights(self):
+        """W, ``[nOutput, K]``: nothing at a place that reads no input."""
+        W = self.value.view(self.nOutput, self.K)
+        return W if self.full else torch.where(self.owner_table() >= 0, W, W.new_zeros(()))
+
+    def w(self, *, occupied_only=False):
+        """W at each place of the table, flat; ``occupied_only``, at the
+        places that read an input (:meth:`live_entries`) alone."""
+        flat = self.weights().reshape(-1)
+        if not occupied_only or self.full:
+            return flat
+        return flat.index_select(0, self._host_view()[4].to(flat.device))
+
+    @property
+    def weight(self):
+        """Each place's weight, the size of W at it."""
+        return self.w().abs()
+
+    def find(self, row, input):
+        """The place of the table at which output ``row`` reads ``input``
+        (the first, where two of its symbols point at it), or ``None``."""
         row, input = int(row), int(input)
-        found = self.find(row, input)
-        if found is not None:
-            return found
         if not (0 <= row < self.nOutput and 0 <= input < self.nInput):
-            raise ValueError('a sparse LDU entry lies outside its outputs or its inputs')
-        entry = self._n
-        if entry >= self.capacity:
-            raise OverflowError('the sparse LDU has no room for another entry')
-        self._place(entry, row, input, zero=True)
-        self.entry_row[entry], self.entry_input[entry] = row, input
-        self.entry_apart[entry] = True
-        self.value[entry] = 0.
-        self.entry_period[entry] = self._periods
-        self._n = entry + 1
-        self.count.fill_(self._n)
-        self._entry_pairs.append((row, input))
-        self._entry_of[(row, input)] = entry
-        self._rows.add(row, entry, self.entry_row)
-        self._columns.add(input, entry, self.entry_input)
-        self._product_cache = None
-        self.set_w(entry, float(Layer.ignorant_weight(negated=negated)))
-        return entry
+            return None
+        if self.full:
+            return row * self.K + input
+        return self._host_view()[3].get((row, input))
 
-    def _remove_entry(self, entry):
-        last = self._n - 1
-        self.entry_period[entry] = self.entry_period[last]
-        self.entry_period[last] = 0
-        super()._remove_entry(entry)
+    def entry(self, rows, inputs):
+        """W at the places of each ``rows[k]`` on ``inputs[k]`` (its size the
+        weight, its side of zero the option), summed where two symbols point
+        at it; zero where there is none."""
+        device = self.value.device
+        rows = torch.as_tensor(rows, dtype=torch.long, device=device)
+        inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape_as(rows)
+        live = (rows >= 0) & (rows < self.nOutput) & (inputs >= 0) & (inputs < self.nInput)
+        r = rows.clamp(0, self.nOutput - 1)
+        W = self.weights()
+        if self.full:
+            return W[r, inputs.clamp(0, self.nInput - 1)] * live
+        read = self.owner_table().to(device).index_select(0, r.reshape(-1)).reshape(*r.shape, self.K)
+        match = read == inputs[..., None]
+        return (W.index_select(0, r.reshape(-1)).reshape(*r.shape, self.K) * match).sum(-1) * live
 
-    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        # Each entry's start is not kept: every entry begins at zero.
-        state_dict.pop(prefix + 'entry_begun', None)
-        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+    @torch.no_grad()
+    def entries(self, row):
+        """An output's entries, ``[(input read, weight, negated)]``."""
+        return self.entries_by_row((row,))[int(row)]
 
-    def distance(self):
-        """The sum of the sizes of W at every link (:meth:`w`), the term
-        ``l1`` weighs: each link's distance from zero, where it began. The
-        diagonals are exempt: not summed, and read without a gradient where
-        they scale a link. Past the entries W is zero, so when compiling
-        every place is summed."""
-        diagonal = self.entry_kind == self.DIAGONAL
-        w = self.w(occupied_only=not torch.compiler.is_compiling(), held=diagonal)
-        return torch.where(diagonal[:w.numel()].to(w.device), 0., w.abs()).sum()
+    @torch.no_grad()
+    def entries_by_row(self, rows):
+        """Each requested row's ``[(input read, weight, negated)]``."""
+        rows = list(dict.fromkeys(int(r) for r in rows))
+        if not rows:
+            return {}
+        at = torch.tensor(rows, dtype=torch.long, device=self.table.device)
+        inputs = self.owner_table().index_select(0, at).tolist()
+        weights = self.weights().detach().index_select(0, at.to(self.value.device)).tolist()
+        return {row: [(i, abs(w), w < 0) for i, w in zip(held, weight) if i >= 0]
+                for row, held, weight in zip(rows, inputs, weights)}
+
+    @torch.no_grad()
+    def pairs(self):
+        """Every entry, ``(output, input, weight, negated)`` in the table's
+        order."""
+        flat = self.owner_table().reshape(-1).tolist()
+        weights = self.weights().detach().reshape(-1).tolist()
+        K = self.K
+        return tuple((e // K, i, abs(w), w < 0) for e, (i, w) in enumerate(zip(flat, weights)) if i >= 0)
+
+    def inputs_read(self, row):
+        """The inputs output ``row`` reads, in its list's order."""
+        return [i for i in self.owner_table()[int(row)].tolist() if i >= 0]
+
+    def symbols_read(self, row):
+        """The symbols in output ``row``'s list, in its order."""
+        return [i for i in self.table[int(row)].tolist() if i >= 0]
+
+    def rows_reading(self, input):
+        """The outputs that read ``input``."""
+        if not 0 <= int(input) < self.nInput:
+            return []
+        return (self.owner_table() == int(input)).any(1).nonzero().flatten().tolist()
 
     def entries_read(self):
-        """Each entry the way up reads, ``(rows, inputs, weights)``: W at
-        each (:meth:`w`; ``-1`` past them when compiling)."""
-        n = self.value.numel() if torch.compiler.is_compiling() else self.nnz
-        w = self.w()[:n]
-        return self.entry_row[:n].to(w.device), self.entry_input[:n].to(w.device), w
+        """Each place of the table, ``(rows, inputs, weights)``, flat: the
+        input ``-1`` and the weight zero at a place that reads none."""
+        w = self.w()
+        return self.entry_row.to(w.device), self.entry_input.to(w.device), w
 
-    # --- admission ---------------------------------------------------------
-
-    def _tap(self, total, value, inputs, once, rows, stream_rows):
-        """On the way back of ``total``, each pair's gradient on its entry,
-        present or absent: the concept's error times the row's activity,
-        summed over the streams and readings; the largest kept."""
-        nI, nO = self.nInput, self.nOutput
-        once = once & (inputs >= 0) & (inputs < nI)
-        v = (value.detach() * once.reshape(-1, *([1] * (value.ndim - 1))).to(value)).float()
-        inputs = inputs.clamp(0, nI - 1)
-        live_rows = (rows >= 0) & (rows < nO)
-        rows = rows.clamp(0, nO - 1)
-
-        def hook(grad):
-            with torch.no_grad():
-                g = grad.detach().float()
-                if stream_rows:
-                    R, B = rows.shape
-                    c = torch.einsum('rbx,pbx->rbp', g.reshape(R, B, -1), v.reshape(len(v), B, -1))
-                    keys = rows[:, :, None] * nI + inputs[None, None, :]
-                    live = live_rows[:, :, None] & once[None, None, :]
-                else:
-                    c = g.reshape(len(rows), -1) @ v.reshape(len(v), -1).T
-                    keys = rows[:, None] * nI + inputs[None, :]
-                    live = live_rows[:, None] & once[None, :]
-                size = torch.where(live, c.abs(), 0.).reshape(-1)
-                size, at = size.topk(min(self.TAP_CANDIDATES, size.numel()))
-                self._gather(keys.reshape(-1)[at], size)
-            return None
-
-        total.register_hook(hook)
-
-    def _gather(self, keys, sizes):
-        if self._keys is not None:
-            keys, sizes = torch.cat((self._keys, keys)), torch.cat((self._sizes, sizes))
-        self._keys, self._sizes = keys, sizes
-        if keys.numel() > 4 * self.PERIOD_CANDIDATES:
-            self._coalesce()
-
-    def _coalesce(self):
-        """The period's sums, one for each pair, the largest kept."""
-        if self._keys is None or not self._keys.numel():
-            return
-        keys, inverse = torch.unique(self._keys, return_inverse=True)
-        sizes = self._sizes.new_zeros(keys.numel()).index_add_(0, inverse, self._sizes)
-        if keys.numel() > self.PERIOD_CANDIDATES:
-            sizes, at = sizes.topk(self.PERIOD_CANDIDATES)
-            keys = keys[at]
-        self._keys, self._sizes = keys, sizes
+    # --- the selection ------------------------------------------------------
 
     @torch.no_grad()
-    def step_period(self, optimizer=None):
-        """One optimizer step of the period; at the period's end, drop and
-        admit."""
-        self._steps += 1
-        if self.period > 0 and self._steps % self.period == 0:
-            self.end_period(optimizer)
+    def select(self, rows, table, optimizer=None):
+        """The lists of output ``rows`` ``[N]`` written from ``table``
+        ``[N, K]`` of symbols (``-1``: none): a symbol a row keeps keeps its
+        weight and its optimizer state, wherever its place in the list; a
+        symbol new to the row begins anew (:meth:`Layer.random_start`), with
+        no state; a place with no symbol holds nothing. Returns how many
+        symbols are new."""
+        if self.full:
+            raise ValueError('a full Sigma reads every input; its table is fixed')
+        device = self.table.device
+        rows = torch.as_tensor(rows, dtype=torch.long, device=device).reshape(-1)
+        table = torch.as_tensor(table, dtype=torch.long, device=device).reshape(len(rows), self.K)
+        if not len(rows):
+            return 0
+        K, value = self.K, self.value.data
+        positions = torch.arange(K, device=device)
+        new = 0
+        for lo in range(0, len(rows), self.CHUNK):
+            r, given = rows[lo:lo + self.CHUNK], table[lo:lo + self.CHUNK]
+            old = self.table.index_select(0, r)
+            same = (given[:, :, None] == old[:, None, :]) & (given[:, :, None] >= 0)
+            kept = same.any(-1)
+            base = r[:, None] * K
+            source = torch.where(kept, base + same.to(torch.int8).argmax(-1), -1).reshape(-1)
+            places = (base + positions).reshape(-1)
+            start = Layer.random_start(given.shape, inputs=K, device=value.device, dtype=value.dtype)
+            moved = torch.where(kept.to(value.device), value[source.clamp_min(0).to(value.device)].reshape(given.shape),
+                                torch.where((given >= 0).to(value.device), start, value.new_zeros(())))
+            value[places.to(value.device)] = moved.reshape(-1)
+            self.table[r] = given
+            self._carry_state(optimizer, places, source)
+            new += int((~kept & (given >= 0)).sum())
+        self._changed()
+        return new
 
     @torch.no_grad()
-    def end_period(self, optimizer=None):
-        """The entries' budget is ``held`` for each concept that holds one.
-        At the budget the smallest ``share`` of the entries are dropped (none
-        admitted in the period); then the budget's room is filled by absent
-        pairs drawn in proportion to their summed gradient, over every
-        concept at once (the exponential race: each pair's key ``-log(u) /
-        g``, the smallest taken). Returns ``(dropped, admitted)``."""
-        self._coalesce()
-        keys, sizes = self._keys, self._sizes
-        self._keys = self._sizes = None
-        device = self.value.device
-        frozen = sorted(r for r in self.frozen_rows if 0 <= r < self.nOutput)
-        frozen = torch.tensor(frozen, dtype=torch.long, device=device)
-        n = self._n
-        if not n:
-            self._periods += 1
-            self.last_period = (0, 0)
-            return self.last_period
-        budget = self.held * int(torch.unique(self.entry_row[:n]).numel())
-        dropped = 0
-        if self.share > 0 and n >= budget:
-            rows = self.entry_row[:n].to(device)
-            eligible = self.entry_period[:n].to(device) < self._periods
-            if frozen.numel():
-                eligible &= ~torch.isin(rows, frozen)
-            if self._slots >= int(self.slot_input.shape[0]) - 1:
-                # A diagonal dropped takes a slot of its own for its output.
-                eligible &= self.entry_kind[:n].to(device) != self.DIAGONAL
-            k = min(int(self.share * n), int(eligible.sum()))
-            if k:
-                size = torch.where(eligible, self.w(occupied_only=True).detach().abs(),
-                                   torch.full((n,), float('inf'), device=device))
-                moved = self.remove_entries(size.topk(k, largest=False).indices.tolist())
-                dropped = k
-                self._carry_state(optimizer, moved, n)
-        admitted = 0
-        room = min(budget - self._n, self.capacity - self._n)
-        if keys is not None and keys.numel() and room > 0:
-            n, nI = self._n, self.nInput
-            stored = self.entry_row[:n].to(device) * nI + self.entry_input[:n].to(device)
-            keys, sizes = keys.to(device), sizes.to(device)
-            open_ = (sizes > 0) & ~torch.isin(keys, stored)
-            if frozen.numel():
-                open_ &= ~torch.isin(keys // nI, frozen)
-            tiny = torch.finfo(sizes.dtype).tiny
-            race = -torch.log(torch.rand_like(sizes).clamp_min(tiny)) / sizes.clamp_min(tiny)
-            race = torch.where(open_, race, torch.full_like(race, float('inf')))
-            race, order = race.sort()
-            picked = keys[order][torch.isfinite(race)][:room].tolist()
-            for key in picked:
-                try:
-                    self.admit(key // nI, key % nI)
-                    admitted += 1
-                except ValueError:
-                    # The pair would close a cycle of both triangles.
-                    continue
-            self._carry_state(optimizer, list(range(n)), n)
-        self._periods += 1
-        self.last_period = (dropped, admitted)
-        return self.last_period
+    def renew(self, symbols, optimizer=None):
+        """Every place whose symbol is marked in ``symbols`` (``[nSymbols]``
+        bool: its owner changed, so what it reads changed) begins anew
+        (:meth:`Layer.random_start`), with no optimizer state."""
+        if self.full:
+            return 0
+        held = (self.table >= 0) & symbols.to(self.table.device)[self.table.clamp_min(0)]
+        places = held.reshape(-1).nonzero().flatten()
+        if len(places):
+            value = self.value.data
+            value[places.to(value.device)] = Layer.random_start((len(places),), inputs=self.K,
+                                                                device=value.device, dtype=value.dtype)
+            self._carry_state(optimizer, places, torch.full_like(places, -1))
+        self._changed()
+        return len(places)
 
-    def _carry_state(self, optimizer, moved, before):
-        """The optimizer's state of each entry follows the entry: the entry
-        now at ``k`` takes what was kept for ``moved[k]``; places past the
-        kept entries start empty. A state not kept by entry (L-BFGS's
-        history over every parameter) starts again."""
-        if optimizer is None:
-            return
-        state = optimizer.state.get(self.value)
-        shape = self.value.shape
-        index = torch.tensor(moved, dtype=torch.long, device=self.value.device)
-        k = len(moved)
-        if state:
-            for t in state.values():
-                if torch.is_tensor(t) and t.shape == shape:
-                    kept = t.index_select(0, index.to(t.device))
-                    t[k:].zero_()
-                    t[:k] = kept
+    @torch.no_grad()
+    def remove(self, row, input):
+        """Output ``row`` no longer reads ``input``: each place of its list
+        that reads it holds nothing. Returns how many."""
+        if self.full or not (0 <= int(row) < self.nOutput):
+            return 0
+        held = self.owner_table()[int(row)] == int(input)
+        count = int(held.sum())
+        if count:
+            self.table[int(row)][held] = -1
+            self.value.data.view(self.nOutput, self.K)[int(row)][held.to(self.value.device)] = 0.
+            self._changed()
+        return count
+
+    @torch.no_grad()
+    def clear(self):
+        """Every list emptied (a full Sigma keeps its table)."""
+        if not self.full:
+            self.table.fill_(-1)
+            self.value.data.zero_()
+        self._changed()
+
+    def _carry_state(self, optimizer, places, source):
+        """The optimizer's state of each written place follows its index:
+        the place ``places[k]`` takes what was kept for ``source[k]``, or
+        begins empty where ``source[k]`` is ``-1``; so does the gradient. A
+        state not kept by place (L-BFGS's history over every parameter)
+        starts again."""
+        held = [optimizer.state.get(self.value)] if optimizer is not None else []
+        tensors = [t for state in held if state for t in state.values()
+                   if torch.is_tensor(t) and t.shape == self.value.shape]
         if self.value.grad is not None:
-            grad = self.value.grad
-            kept = grad.index_select(0, index.to(grad.device))
-            grad[k:].zero_()
-            grad[:k] = kept
+            tensors.append(self.value.grad)
+        for t in tensors:
+            at, src = places.to(t.device), source.to(t.device)
+            t[at] = torch.where(src >= 0, t[src.clamp_min(0)], t.new_zeros(()))
         if isinstance(optimizer, torch.optim.LBFGS):
             optimizer.state[optimizer._params[0]].clear()
 
-    # --- the way up and the way back ----------------------------------------
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        if not self._sidecar_owned:
+            super()._save_to_state_dict(destination, prefix, keep_vars)
 
-    def forward(self, options, inputs, rows, *, stream_rows=False):
-        """Each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
-        options ``options`` ``[P, ..., 2]`` of rows ``inputs`` ``[P]`` (the
-        Not's: a row's value and its not-value, the value's negation). A
-        row not among ``inputs`` reads zero, and each row is read once, at
-        its first place. With stream_rows, rows[R,B] supplies each stream's
-        own output seats in the shared inventory."""
-        found = self._sums(options, inputs, rows, stream_rows)
-        if found is None:
-            return options.new_zeros(self._read_shape(options, rows, stream_rows))
-        total, value, inputs, first, rows = found
-        if total.requires_grad and not torch.compiler.is_compiling() and self.period > 0:
-            self._tap(total, value, inputs, first, rows, stream_rows)
-        return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        if self._sidecar_owned:
+            # Restored by the concept store's record (:meth:`ConceptStore.load_orders_state`).
+            return
+        if prefix + 'count' in state_dict or prefix + 'entry_input' in state_dict or prefix + 'weight' in state_dict:
+            raise ValueError(self.REFUSED)
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
+        self._changed()
 
-    def sums(self, options, inputs, rows):
-        """Each of ``rows``' sum before the chart, ``[R, ...]``, read as
-        :meth:`forward` reads it; no candidate is tapped."""
-        found = self._sums(options, inputs, rows, False)
-        return options.new_zeros(self._read_shape(options, rows, False)) if found is None else found[0]
+    # --- the way up and the way down ------------------------------------------
 
-    @staticmethod
-    def _read_shape(options, rows, stream_rows):
-        rows = torch.as_tensor(rows)
-        return (len(rows) if stream_rows else rows.numel(), *options.shape[1:-1])
+    def _dense(self, value, inputs):
+        """Each input's value ``[nInput, ...]`` from the values ``value``
+        ``[P, ...]`` of ``inputs`` ``[P]``: its first place's; nothing for an
+        input not given. The places are found in the layer's lookup."""
+        P = value.shape[0]
+        lookup = self._lookup
+        if P > self._places.numel():
+            self._places = torch.arange(P, device=lookup.device)
+        inputs = inputs.to(lookup.device)
+        at = torch.where((inputs >= 0) & (inputs < self.nInput), inputs, self.nInput)
+        lookup.fill_(P)
+        lookup.scatter_reduce_(0, at, self._places[:P], 'amin')
+        found = lookup[:self.nInput].to(value.device)
+        x = value.index_select(0, found.clamp(max=P - 1))
+        return torch.where((found < P).reshape(-1, *([1] * (value.ndim - 1))), x, x.new_zeros(()))
+
+    def symbol_values(self, x):
+        """Each symbol's value ``[nSymbols, ...]`` from each input's ``x``
+        ``[nInput, ...]``: its owner's; nothing for a symbol with none."""
+        if not self.floating:
+            return x
+        owners = self.owners().to(x.device)
+        read = x.index_select(0, owners.clamp(0, self.nInput - 1))
+        return torch.where((owners >= 0).reshape(-1, *([1] * (x.ndim - 1))), read, read.new_zeros(()))
 
     def _sums(self, options, inputs, rows, stream_rows):
-        """``(sums, values, inputs, first place of each input, rows)`` of
-        the way up, or ``None`` where nothing is read."""
+        """``(sums, each input's value, each symbol's value)`` of the way
+        up, or ``None`` where nothing is read."""
         device = options.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         rows = torch.as_tensor(rows, dtype=torch.long, device=device)
@@ -6494,57 +6567,299 @@ class SparseSigmaLDU(SparseLDULayer):
                 raise ValueError('per-stream Sigma seats require rows[R,B] and options[P,B,...,2]')
         else:
             rows = rows.reshape(-1)
-        compiling = torch.compiler.is_compiling()
-        S = self.slot_diagonal.numel() if compiling else self._slots
-        if not len(rows) or not len(inputs) or not (S if compiling else self.nnz):
+        if not rows.shape[0] or not len(inputs):
             return None
-        value = options[..., 0]
-        ordered, by = torch.sort(inputs, stable=True)
-        first = torch.ones_like(ordered, dtype=torch.bool)
-        first[1:] = ordered[1:] != ordered[:-1]
-        once = first & (ordered >= 0) & (ordered < self.nInput)
-        slot = self.input_slot.to(device).index_select(0, ordered.clamp(0, self.nInput - 1))
-        held = once & (slot >= 0)
-        x = value.new_zeros(S + 1, *value.shape[1:]).index_add(
-            0, torch.where(held, slot, S), value.index_select(0, by))
-        y = self.up(x[:S])
-        y = torch.cat((y, y.new_zeros(1, *y.shape[1:])))
-        at = self.output_slot.to(device)[rows.clamp(0, self.nOutput - 1)]
-        read = (rows >= 0) & (rows < self.nOutput) & (at >= 0)
-        seats = torch.where(read, at, S)
-        if stream_rows:
-            total = y[seats, torch.arange(rows.shape[1], device=device)]
+        x = self._dense(options[..., 0], inputs)                          # [nInput, *T]
+        s = self.symbol_values(x)                                           # [nSymbols, *T]
+        trailing = x.shape[1:]
+        live = (rows >= 0) & (rows < self.nOutput)
+        r = rows.clamp(0, self.nOutput - 1)
+        W = self.value.view(self.nOutput, self.K).to(device=device, dtype=x.dtype)
+        if not self.full:
+            W = torch.where(self.table.to(device) >= 0, W, W.new_zeros(()))
+        W = W.index_select(0, r.reshape(-1)).reshape(*r.shape, self.K) * live[..., None].to(x.dtype)
+        R, S = rows.shape[0], self.nSymbols
+        if not stream_rows:
+            flat = s.reshape(S, -1)                                         # [nSymbols, F]
+            if self.full:
+                total = W @ flat
+            else:
+                at = self.table.index_select(0, r).clamp_min(0).to(device)  # [R, K]
+                total = (W[..., None] * flat.index_select(0, at.reshape(-1)).reshape(R, self.K, -1)).sum(1)
+            return total.reshape(R, *trailing), x, s
+        B = rows.shape[1]
+        flat = s.reshape(S, B, -1)                                          # [nSymbols, B, F]
+        if self.full:
+            total = torch.einsum('rbk,kbf->rbf', W, flat)
         else:
-            total = y.index_select(0, seats)
-        # Each input once, at its first place, as the entries read it.
-        first = torch.zeros_like(once).scatter(0, by, once)
-        return total, value, inputs, first, rows
+            F_ = flat.shape[-1]
+            at = self.table.index_select(0, r.reshape(-1)).clamp_min(0).to(device).reshape(R, B, self.K)
+            index = at.permute(1, 0, 2).reshape(B, R * self.K, 1).expand(B, R * self.K, F_)
+            read = flat.permute(1, 0, 2).gather(1, index).reshape(B, R, self.K, F_).permute(1, 0, 2, 3)
+            total = (W[..., None] * read).sum(2)
+        return total.reshape(R, *trailing), x, s
+
+    def forward(self, options, inputs, rows, *, stream_rows=False):
+        """Each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
+        options ``options`` ``[P, ..., 2]`` of inputs ``inputs`` ``[P]`` (the
+        Not's: an input's value and its not-value). An input not among
+        ``inputs`` reads zero, and each input is read once, at its first
+        place. With ``stream_rows``, ``rows`` ``[R, B]`` gives each stream's
+        own output seats."""
+        found = self._sums(options, inputs, rows, stream_rows)
+        if found is None:
+            return options.new_zeros(self._read_shape(options, rows, stream_rows))
+        total, x, s = found
+        if self._observer is not None and total.requires_grad and not torch.compiler.is_compiling():
+            self._observer(self, x, s, rows, total)
+        return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
+
+    def sums(self, options, inputs, rows):
+        """Each of ``rows``' sum before the chart, ``[R, ...]``, read as
+        :meth:`forward` reads it."""
+        found = self._sums(options, inputs, rows, False)
+        return options.new_zeros(self._read_shape(options, rows, False)) if found is None else found[0]
+
+    @staticmethod
+    def _read_shape(options, rows, stream_rows):
+        rows = torch.as_tensor(rows)
+        return (len(rows) if stream_rows else rows.numel(), *options.shape[1:-1])
 
     def reverse(self, y, inputs):
-        """The signed values of rows ``inputs`` ``[P, ...]`` from every
-        concept's value ``y`` ``[nOutput, ...]``: the pseudoinverse the
-        padded D gives. Exact for every row of :meth:`returned`; a row no
-        concept reads comes back at nothing. Nothing is refused."""
-        # The chart undone; a value at the bound still passes its derivative.
+        """The signed values of ``inputs`` ``[P, ...]`` from every concept's
+        value ``y`` ``[nOutput, ...]``: the chart undone, then
+        :meth:`back_rows`."""
+        # A value at the bound still passes its derivative.
         return self.back_rows(bounded_atanh(y, EPS_LOG) if self.nonlinear else y, inputs)
 
     def back_rows(self, a, inputs):
-        """The way back of ``a`` ``[nOutput, ...]`` (each concept's sum,
-        before the chart) to rows ``inputs`` ``[P]``, ``[P, ...]``, by
-        :meth:`SparseLDULayer.back`. A row beyond the inputs, or one
-        nothing reads, comes back at nothing."""
-        inputs = torch.as_tensor(inputs, dtype=torch.long, device=a.device).reshape(-1)
-        compiling = torch.compiler.is_compiling()
-        S = self.slot_diagonal.numel() if compiling else self._slots
-        if not (S if compiling else self.nnz):
-            return a.new_zeros(len(inputs), *a.shape[1:])
+        """The way down of ``a`` ``[nOutput, ...]`` (each concept's sum,
+        before the chart) to ``inputs`` ``[P]``, ``[P, ...]``: each concept
+        gives each symbol it reads its sum times its weight there over the
+        sum of the squares of its weights (the pseudoinverse of its row
+        alone), and each symbol gives what it takes to its owner, summed
+        over every concept and symbol that reaches an input. A concept whose
+        weights are all nothing gives nothing; an input outside the inputs,
+        or one nothing reads, takes nothing."""
+        device = a.device
+        inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
+        W = self.weights().to(device=device, dtype=a.dtype)
+        norm = W.square().sum(1, keepdim=True)
+        coefficient = torch.where(norm > 0, W / torch.where(norm > 0, norm, norm.new_ones(())), W.new_zeros(()))
+        A = a.reshape(self.nOutput, -1)                                       # [nOutput, F]
+        if self.full:
+            back = coefficient.T @ A                                          # [nInput, F]
+        else:
+            given = (coefficient[..., None] * A[:, None]).reshape(-1, A.shape[1])
+            read = self.owner_table()
+            at = torch.where(read >= 0, read, self.nInput).reshape(-1).to(device)
+            back = A.new_zeros(self.nInput + 1, A.shape[1]).index_add(0, at, given)[:self.nInput]
         inside = (inputs >= 0) & (inputs < self.nInput)
-        at = self.output_slot.to(a.device)
-        x = a.new_zeros(S + 1, *a.shape[1:]).index_add(0, torch.where(at >= 0, at, S), a)
-        back = self.back(x[:S])
-        back = torch.cat((back, back.new_zeros(1, *back.shape[1:])))
-        slot = self.input_slot.to(a.device).index_select(0, inputs.clamp(0, self.nInput - 1))
-        return back.index_select(0, torch.where(inside & (slot >= 0), slot, S))
+        out = back.index_select(0, inputs.clamp(0, self.nInput - 1))
+        out = torch.where(inside[:, None], out, out.new_zeros(()))
+        return out.reshape(len(inputs), *a.shape[1:])
+
+
+class WiringSpace(Layer):
+    r"""The positions by which each concept's Sigma selects the floating
+    symbols it reads (:class:`WiringSelector`): ``wiringDim`` numbers for
+    each floating symbol and for each concept row, learned parameters moved
+    by the model's optimizer, so that their horizon is its learning rate.
+    A concept's position serves it as a reader and as an owner: a column
+    whose value is a concept's (its pass-through symbol, or the concept one
+    step back) stands at that concept's position. One space for every
+    order: a Sigma reads the symbols of every lower order.
+
+    Its loss (:meth:`loss`) is skip-gram with negative sampling (Mikolov et
+    al. 2013), the score of a pair the negative of its squared distance. A
+    floating symbol and a concept read together are a positive pair in
+    proportion to the product of the sizes of their values in the read
+    (:meth:`observe`); each positive is given ``negatives`` floating
+    symbols drawn at random as negative pairs. A stated pair is a positive
+    of weight one at every step. The loss moves only the positions.
+    """
+
+    #: The reads kept for the next loss, the latest.
+    READS = 1 << 6
+    #: The symbols of each stream of a read kept as positives: those of the
+    #: largest values.
+    READ_SYMBOLS = 1 << 6
+
+    _sidecar_owned = False
+
+    def __init__(self, symbols, concepts, dim, negatives):
+        super().__init__(int(symbols), int(concepts))
+        self.dim, self.negatives = int(dim), int(negatives)
+        if self.dim < 1 or self.negatives < 0:
+            raise ValueError('the wiring space needs a dimension and a count of negatives')
+        self.symbols = nn.Parameter(Layer.random_start((self.nInput, self.dim), scale=1.))
+        self.concepts = nn.Parameter(Layer.random_start((self.nOutput, self.dim), scale=1.))
+        self._reads = []
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        if not self._sidecar_owned:
+            super()._save_to_state_dict(destination, prefix, keep_vars)
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        if not self._sidecar_owned:
+            super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+    def distance(self, concepts, symbols):
+        """The squared distance of each concept ``concepts[k]`` from symbol
+        ``symbols[k]``."""
+        return (self.symbols.index_select(0, symbols) - self.concepts.index_select(0, concepts)).square().sum(-1)
+
+    @torch.no_grad()
+    def observe(self, concepts, symbols, weights):
+        """A read's positive pairs: concept rows ``[N]``, floating symbols
+        ``[N]``, the weight of each ``[N]``; kept for the next loss."""
+        self._reads.append((concepts.detach(), symbols.detach(), weights.detach().float()))
+        del self._reads[:-self.READS]
+
+    def _pairs(self, concepts, symbols, weights):
+        """Each positive pair's ``softplus(d^2)`` (``-log sigma(-d^2)``) and
+        its negatives' ``softplus(-d^2)``, weighed by the pair's weight, over
+        the sum of the weights."""
+        concepts = concepts.to(self.concepts.device)
+        symbols = symbols.to(self.symbols.device)
+        weights = weights.to(self.symbols)
+        here = self.concepts.index_select(0, concepts)
+        cost = F.softplus((self.symbols.index_select(0, symbols) - here).square().sum(-1))
+        if self.negatives:
+            drawn = torch.randint(0, self.nInput, (len(concepts), self.negatives), device=symbols.device)
+            away = (self.symbols.index_select(0, drawn.reshape(-1)).reshape(*drawn.shape, self.dim)
+                    - here[:, None]).square().sum(-1)
+            cost = cost + F.softplus(-away).sum(-1)
+        return (weights * cost).sum() / weights.sum().clamp_min(torch.finfo(weights.dtype).tiny)
+
+    def loss(self, stated=None):
+        """The wiring's loss over the reads kept since the last loss (which
+        it empties) and the stated pairs ``stated`` (``(concepts [M],
+        symbols [M])``); ``None`` where there is neither."""
+        reads, self._reads = self._reads, []
+        terms = []
+        if reads:
+            terms.append(self._pairs(*(torch.cat(parts) for parts in zip(*reads))))
+        if stated is not None and len(stated[0]):
+            terms.append(self._pairs(stated[0], stated[1], torch.ones(len(stated[0]), device=self.symbols.device)))
+        return sum(terms) if terms else None
+
+
+class WiringSelector:
+    """The algorithms that compute each concept's list of floating symbols
+    from the wiring space (:meth:`select`, by the method named by
+    ``sigmaSelector``: :meth:`nearest`) and that set each floating symbol's
+    owner (:meth:`assign_stated` for a stated relation, :meth:`assign`
+    at the end of each wiring period). Another algorithm is a method of
+    its own, named there."""
+
+    #: Rows whose distances are found at once.
+    CHUNK = 1 << 10
+
+    #: The algorithms of :meth:`select` that ``sigmaSelector`` may name.
+    SELECTORS = ('nearest',)
+
+    def __init__(self, name):
+        self.name = str(name)
+        if self.name not in self.SELECTORS:
+            raise ValueError(f'no wiring selector is named {name!r}')
+        self._method = getattr(self, self.name)
+
+    def select(self, concepts, symbols, row_orders, symbol_orders, stated, K):
+        """The list ``[N, K]`` of each concept's floating symbols (``-1``:
+        none) from the concepts' positions ``[N, D]`` of orders
+        ``row_orders`` ``[N]``, the symbols' positions ``[S, D]`` whose
+        owners are of orders ``symbol_orders`` ``[S]`` (``-1``: never
+        selected), and each concept's stated symbols ``stated`` ``[N, K]``
+        (``-1``: none)."""
+        return self._method(concepts, symbols, row_orders, symbol_orders, stated, int(K))
+
+    @torch.no_grad()
+    def nearest(self, concepts, symbols, row_orders, symbol_orders, stated, K):
+        """The stated symbols first, then the nearest symbols (by squared
+        distance) whose owners are of orders below the concept's, by brute
+        force in chunks of concepts."""
+        device = concepts.device
+        N, S = concepts.shape[0], symbols.shape[0]
+        result = torch.full((N, K), -1, dtype=torch.long, device=device)
+        if not N:
+            return result
+        stated = stated.to(device)
+        stated = stated.gather(1, (stated < 0).to(torch.int8).argsort(dim=1, stable=True))
+        count = (stated >= 0).sum(1, keepdim=True)
+        places = torch.arange(K, device=device)[None]
+        symbol_orders = symbol_orders.to(device)
+        row_orders = row_orders.to(device)
+        k = min(K, S)
+        for lo in range(0, N, self.CHUNK):
+            hi = min(N, lo + self.CHUNK)
+            held = stated[lo:hi]
+            near = torch.full((hi - lo, K), -1, dtype=torch.long, device=device)
+            if k:
+                d = torch.cdist(concepts[lo:hi], symbols).square()
+                allowed = (symbol_orders[None] >= 0) & (symbol_orders[None] < row_orders[lo:hi, None])
+                taken = torch.zeros(hi - lo, S + 1, dtype=torch.bool, device=device).scatter_(
+                    1, torch.where(held >= 0, held, S), True)[:, :S]
+                d = torch.where(allowed & ~taken, d, torch.full_like(d, float('inf')))
+                found, at = d.topk(k, dim=1, largest=False)
+                near[:, :k] = torch.where(torch.isfinite(found), at, -1)
+            c = count[lo:hi]
+            result[lo:hi] = torch.where(places < c, held, near.gather(1, (places - c).clamp(0, K - 1)))
+        return result
+
+    @torch.no_grad()
+    def candidates(self, symbols, owners, K):
+        """Each floating symbol's ``K`` candidate owners ``[S, K]`` (``-1``:
+        none): the owners nearest its position, from the symbols' positions
+        ``[S, D]`` and the owners' ``[O, D]`` (a row of ``nan``: no position,
+        never a candidate). Owner ``j`` is the ``j``-th of ``owners``."""
+        S = symbols.shape[0]
+        result = torch.full((S, K), -1, dtype=torch.long, device=symbols.device)
+        placed = ~torch.isnan(owners).any(-1)
+        k = min(K, int(placed.sum()))
+        if not k:
+            return result
+        for lo in range(0, S, self.CHUNK):
+            hi = min(S, lo + self.CHUNK)
+            d = torch.cdist(symbols[lo:hi], torch.nan_to_num(owners)).square()
+            d = torch.where(placed[None], d, torch.full_like(d, float('inf')))
+            found, at = d.topk(k, dim=1, largest=False)
+            result[lo:hi, :k] = torch.where(torch.isfinite(found), at, -1)
+        return result
+
+    @torch.no_grad()
+    def assign_stated(self, owners, pinned, owner):
+        """The owner-assignment of a stated relation: a floating symbol that
+        points at nothing is pointed at ``owner`` and pinned (no later step
+        reassigns it); returns its index. Where every unpinned symbol
+        points at something, the unpinned symbol of lowest index is taken
+        from its owner. ``None`` where every symbol is pinned."""
+        free = ((owners < 0) & ~pinned).nonzero().flatten()
+        if not len(free):
+            free = (~pinned).nonzero().flatten()
+        if not len(free):
+            return None
+        symbol = int(free[0])
+        owners[symbol] = int(owner)
+        pinned[symbol] = True
+        return symbol
+
+    @torch.no_grad()
+    def assign(self, owners, pinned, candidates, evidence, distance):
+        """The owner-assignment of a wiring period (the E step): each
+        unpinned floating symbol with evidence takes the candidate owner of
+        the greatest evidence (its activation times the activation of the
+        concepts that read the symbol, summed over the period's reads) times
+        ``1 / (1 + d^2)``, ``distance`` ``[S, K]`` the squared distance of
+        the symbol from each candidate; a symbol with no evidence, or a
+        pinned one, keeps its owner. Writes ``owners`` in place and returns
+        the symbols whose owner changed ``[S]``."""
+        score = torch.where(candidates >= 0, evidence / (1. + distance), torch.full_like(evidence, -1.))
+        best, at = score.max(1)
+        chosen = candidates.gather(1, at[:, None])[:, 0]
+        moved = (best > 0) & ~pinned & (chosen >= 0) & (chosen != owners)
+        owners.copy_(torch.where(moved, chosen, owners))
+        return moved
 
 
 class SigmaPiLayer(Layer):
@@ -6920,38 +7235,46 @@ def _zero_frozen_rows(sigma, grad):
 
 
 class ConceptStore(Layer):
-    """The concepts above order zero: one :class:`SparseSigmaLDU` for each
-    order, its outputs the concept rows of that order's block and its inputs
-    the columns of the store (the symbols, whose rows are of every order,
-    the bias, and with the unit delay each concept one step back), with the
-    records and the row map of the concepts.
+    """The concepts above order zero: one :class:`SelectedSigma` for each
+    order, its outputs the concept rows of that order's block; the columns
+    of the store (the pass-through symbols, one for each concept row, whose
+    rows are of every order; the bias; and with the unit delay each concept
+    one step back); the floating symbols, ``floatingSymbolsPerColumn`` for
+    each column, each pointing at one column, its owner, whose value it
+    takes (``owners``, ``-1``: none); the one :class:`WiringSpace` that
+    places the floating symbols and the concepts; and the records and the
+    row map of the concepts.
 
-    An order reads, at the present step, the symbols of the orders below
-    its own (the owner refuses any other). Each entry is one learned signed
-    number, W of its order's Sigma: its size is the weight and its side of
-    zero the option it reads. Every link is admitted at zero
-    (:meth:`admit`); a row read at an order has a concept of its own there,
-    its slot's diagonal, begun at one (:meth:`own`). Nothing else writes a
-    weight.
+    A concept of order ``n`` reads, at the present step, a list of at most
+    ``sigmaInputs`` floating symbols whose owners are of orders below ``n``
+    (the owner refuses any other): its stated symbols first
+    (:meth:`state`), then the nearest in the wiring space
+    (:class:`WiringSelector`). The pass-through symbols take no part in the
+    wiring. Every ``wiringPeriod`` optimizer steps that move the wiring's
+    positions (:meth:`step_wiring`) each floating symbol that no statement
+    pinned takes the candidate owner active together with its readers
+    (:meth:`WiringSelector.assign`, from the evidence :meth:`_observe`
+    gathers), and then every list is selected again. Each entry is one
+    learned signed number, W of its order's Sigma: its size is the weight
+    and its side of zero the option it reads; it begins at a small random
+    value (:meth:`Layer.random_start`), again when its symbol changes owner,
+    and is only learned.
 
     The way up reads each order through its own Sigma
-    (:meth:`SparseSigmaLDU.forward`, over :meth:`column_lanes`), so each
-    order taps its concepts' error and admits by it as order zero does.
-    Other readers see the orders joined as one sparse matrix over the store's
-    rows and columns: ``_rows``, ``_cols``, ``_index`` and ``values`` (W at
-    each entry, :meth:`SparseLDULayer.w`), order by order, each order's
-    entries in its own order. A view may stand its own in its ``__dict__``.
+    (:meth:`SelectedSigma.forward`, over :meth:`column_lanes`); each read
+    that keeps a gradient is kept for the wiring's loss
+    (:meth:`wiring_loss`) and the owners' evidence. Other readers see the
+    orders joined as one sparse matrix over the store's rows and columns:
+    ``_rows``, ``_cols``, ``_index`` and ``values`` (W at each place whose
+    symbol has an owner, the owner its column, order by order, each order's
+    places in its table's order). A view may stand its own in its
+    ``__dict__``.
     """
 
     #: The mark of a checkpoint whose store this class reads.
-    COLUMNS = 'order sigmas'
-    REFUSED = ('the concept store of this checkpoint is one sparse matrix of given values; the store '
-               'is one sparse LDU Sigma for each order now, whose entries are admitted at zero and '
-               'learned: teach the model again')
-
-    #: Entries of each order's Sigma allocated beforehand, for each input
-    #: and each concept: a row's own concept, and the links that join it.
-    ENTRIES = 2
+    COLUMNS = 'selected sigmas'
+    REFUSED = ('the concept store of this checkpoint is not a table of selected inputs for each order with '
+               'their weights and the wiring space\'s positions: teach the model again')
 
     def __init__(self, nInput, nOutput, *, blocks=None, device=None):
         super().__init__(int(nInput), int(nOutput))
@@ -6978,20 +7301,20 @@ class ConceptStore(Layer):
         blocks = (0, self.nOutput) if blocks is None else tuple(int(b) for b in blocks)
         if sum(blocks) != self.nOutput:
             raise ValueError('the order blocks do not cover the concept rows')
-        held = int(TheXMLConfig.get('architecture.sigmaConceptEntries'))
+        self.K = int(TheXMLConfig.get('architecture.sigmaInputs'))
+        self.nSymbols = int(TheXMLConfig.get('architecture.floatingSymbolsPerColumn')) * self.nInput
         sigmas, starts, at = [], [], 0
         self._order_of_sigma = []
+        self._blocks = blocks
         for order, width in enumerate(blocks):
             if order and width:
-                sigma = SparseSigmaLDU(
-                    self.nInput, width, max(self.ENTRIES * (self.nInput + width), held * width),
-                    period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')),
-                    share=float(TheXMLConfig.get('architecture.sigmaDropShare')), held=held,
-                    l1=float(TheXMLConfig.get('architecture.sigmaL1')))
+                sigma = SelectedSigma(self.nInput, width, self.K, symbols=self.nSymbols)
                 # Saved and restored with the records (:meth:`orders_state`).
                 sigma._sidecar_owned = True
+                sigma.owners = functools.partial(getattr, self, 'owners')
                 # A frozen concept learns nothing.
                 sigma.value.register_hook(functools.partial(_zero_frozen_rows, sigma))
+                sigma._observer = functools.partial(ConceptStore._observe, self, order)
                 sigmas.append(sigma.to(device) if device is not None else sigma)
                 starts.append(at)
                 self._order_of_sigma.append(order)
@@ -6999,6 +7322,30 @@ class ConceptStore(Layer):
         self.orders = nn.ModuleList(sigmas)
         self._starts = tuple(starts)
         self._ends = tuple(s + int(sigma.nOutput) for s, sigma in zip(starts, sigmas))
+        wiring = WiringSpace(self.nSymbols, self.nOutput, int(TheXMLConfig.get('architecture.wiringDim')),
+                             int(TheXMLConfig.get('architecture.wiringNegatives')))
+        wiring._sidecar_owned = True
+        self.wiring = wiring.to(device) if device is not None else wiring
+        self.selector = WiringSelector(str(TheXMLConfig.get('architecture.sigmaSelector')))
+        self.wiring_period = int(TheXMLConfig.get('architecture.wiringPeriod'))
+        self._wiring_steps = 0
+        long = dict(dtype=torch.long, device=device)
+        for name, value in (
+                # Each concept row's stated floating symbols (``-1``: none),
+                # at most ``sigmaInputs``: standing positives of the wiring,
+                # first in its list.
+                ('stated', torch.full((self.nOutput, self.K), -1, **long)),
+                # Each floating symbol's owner, a column (``-1``: none), and
+                # whether a statement pointed it (no period reassigns it).
+                ('owners', torch.full((self.nSymbols,), -1, **long)),
+                ('pinned', torch.zeros(self.nSymbols, dtype=torch.bool, device=device)),
+                # Each floating symbol's candidate owners for the period, the
+                # columns nearest it, and the evidence gathered for each.
+                ('candidates', torch.full((self.nSymbols, self.K), -1, **long)),
+                ('evidence', torch.zeros(self.nSymbols, self.K, device=device))):
+            self.register_buffer(name, value, persistent=False)
+        self._stated_pairs = None
+        self._candidates_ready = False
         for name, value in (
                 ('assigned', torch.zeros(nOutput, dtype=torch.bool)),
                 ('witnessed', torch.zeros(nOutput, dtype=torch.bool)),
@@ -7008,6 +7355,8 @@ class ConceptStore(Layer):
                 ('observation', torch.zeros((), dtype=torch.long))):
             # The structural sidecar owns these row-aligned values.
             self.register_buffer(name, value, persistent=False)
+        if sigmas:
+            _register_wiring(self)
 
     # -- the orders joined: one sparse matrix over the store's rows --------
 
@@ -7018,10 +7367,13 @@ class ConceptStore(Layer):
         if held is None or held[0] != stamp:
             rows, cols = [], []
             for start, sigma in zip(self._starts, self.orders):
-                pairs = sigma._entry_pairs[:sigma.nnz]
+                pairs = sigma.entry_pairs()
                 rows.extend(start + row for row, _ in pairs)
                 cols.extend(col for _, col in pairs)
-            index = {pair: i for i, pair in enumerate(zip(rows, cols))}
+            # Where two symbols of a list point at one column, the first.
+            index = {}
+            for i, pair in enumerate(zip(rows, cols)):
+                index.setdefault(pair, i)
             held = self.__dict__['_joined_entries'] = (stamp, rows, cols, index, {})
         return held
 
@@ -7040,6 +7392,17 @@ class ConceptStore(Layer):
         parts = [sigma.w(occupied_only=True) for sigma in self.orders if sigma.nnz]
         return torch.cat(parts) if parts else None
 
+    def entry_place(self, position):
+        """``(Sigma, place in its table)`` of the store's entry at
+        ``position``: the orders' entries are joined in order."""
+        position = int(position)
+        for sigma in self.orders:
+            live = sigma.live_entries()
+            if position < len(live):
+                return sigma, live[position]
+            position -= len(live)
+        raise IndexError('no such entry in the store')
+
     @property
     def nnz(self):
         view = self.__dict__.get('_rows')
@@ -7056,6 +7419,7 @@ class ConceptStore(Layer):
         if torch.is_tensor(probe):
             self._target_device = probe.device
         self.__dict__.pop('_joined_entries', None)
+        self._stated_pairs = None
         return result
 
     def _indices(self, device):
@@ -7098,6 +7462,15 @@ class ConceptStore(Layer):
         """The first store row of ``order``'s Sigma."""
         return self._starts[self._order_of_sigma.index(int(order))]
 
+    def row_order(self, row):
+        """The order of store row ``row``: the order of its block."""
+        row, at = int(row), 0
+        for order, width in enumerate(self._blocks):
+            if at <= row < at + width:
+                return order
+            at += width
+        raise IndexError(f'the concept store has no row {row}')
+
     def _checked(self, row, col):
         row, col = int(row), int(col)
         if not (0 <= row < self.nOutput and 0 <= col < self.nInput):
@@ -7113,80 +7486,361 @@ class ConceptStore(Layer):
             raise ValueError('a concept of order zero reads basic percepts in the order-zero Sigma')
         return found
 
-    @torch.no_grad()
-    def admit(self, row, col, *, negated=False):
-        """The entry of ``row`` on column ``col`` admitted at zero in its
-        order's Sigma (:meth:`SparseSigmaLDU.admit`); one already there is
-        kept as it is. Returns its place among the store's entries."""
-        _, sigma, local = self._checked(row, col)
-        sigma.admit(local, int(col), negated=bool(negated))
-        return self._index[(int(row), int(col))]
+    # -- stated pairs, owners and the selection -----------------------------
+
+    def _owners_changed(self):
+        """Every reader of an owner reads it again."""
+        for sigma in self.orders:
+            sigma._changed()
+        self._stated_pairs = None
 
     @torch.no_grad()
-    def own(self, row, col):
-        """``row``'s entry on column ``col`` as its slot's diagonal, begun at
-        one: the concept of its own of the row ``col`` reads. Returns its
-        place among the store's entries."""
+    def state(self, row, col):
+        """A stated relation: concept ``row`` reads column ``col``. A
+        floating symbol that points at nothing is pointed at the column and
+        pinned (:meth:`WiringSelector.assign_stated`), recorded among the
+        row's stated symbols (a standing positive of the wiring's loss,
+        first in its list), and the selector runs for the row so that it
+        reads it at once. It gives no weight: the entry begins as any new
+        entry does. A row states at most ``sigmaInputs`` symbols; one
+        already stated on the column is kept. Returns the entry's place
+        among the store's entries."""
         _, sigma, local = self._checked(row, col)
-        if sigma.find(local, int(col)) is None:
-            sigma.add(local, int(col), 1.)
-        return self._index[(int(row), int(col))]
+        row, col = int(row), int(col)
+        held = self.stated[row].tolist()
+        owners = self.owners.tolist()
+        if not any(s >= 0 and owners[s] == col for s in held):
+            if -1 not in held:
+                raise ValueError(f'concept row {row} states more than {self.K} columns (sigmaInputs)')
+            taken = self.owners.clone()
+            symbol = self.selector.assign_stated(self.owners, self.pinned, col)
+            if symbol is None:
+                raise ValueError('every floating symbol is pinned by a statement')
+            if int(taken[symbol]) >= 0:
+                # Taken from another owner: what it reads has changed.
+                moved = torch.zeros_like(self.pinned)
+                moved[symbol] = True
+                for other in self.orders:
+                    other.renew(moved, self._optimizer)
+            self.stated[row, held.index(-1)] = symbol
+            self._owners_changed()
+        if sigma.find(local, col) is None:
+            self.select([row])
+        return self._index[(row, col)]
 
-    def owner_of_column(self, order, col):
-        """The store row of the concept whose diagonal is on column ``col``
-        in ``order``'s Sigma, or ``None``."""
-        sigma = self.order_sigma(order)
-        slot = None if sigma is None else sigma._in_slot.get(int(col))
-        if slot is None or sigma._diagonal[slot] < 0:
+    def has_room(self, row):
+        """Whether concept ``row`` may state another column."""
+        return bool((self.stated[int(row)] < 0).any())
+
+    def stated_columns(self, row):
+        """The columns concept ``row`` states (its stated symbols' owners)."""
+        return [int(self.owners[s]) for s in self.stated[int(row)].tolist() if s >= 0]
+
+    def _stated(self):
+        """The stated pairs ``(rows [M], floating symbols [M])`` on the
+        device, kept until one is stated or removed."""
+        if self._stated_pairs is None:
+            rows, slots = (self.stated >= 0).nonzero(as_tuple=True)
+            self._stated_pairs = (rows, self.stated[rows, slots])
+        return self._stated_pairs
+
+    def _row_holds(self):
+        """The rows that hold a concept or state a column."""
+        rows = set(self._tensor_row_keys)
+        rows.update(int(r) for r in (self.stated >= 0).any(1).nonzero().flatten().tolist())
+        return rows
+
+    def _column_key(self):
+        return (self.symbol_table.revision if self._thing_columns else None, len(self._tensor_rows),
+                len(self._tensor_row_keys), getattr(self, '_record_revision', 0))
+
+    def column_orders(self):
+        """The order of each column ``[nInput]`` as the selector reads it: a
+        pass-through symbol's, the greatest order of the rows of the
+        concepts it holds; ``-1``, never read by a symbol the selector
+        chooses, for the bias, a concept one step back (each is read by a
+        statement alone), a symbol not made, and one with a concept that
+        has no row. The columns of a store whose columns are not things are
+        all of order zero."""
+        key = self._column_key()
+        held = self.__dict__.get('_column_orders')
+        device = self.owners.device
+        if held is not None and held[0] == key and held[1].device == device:
+            return held[1]
+        if not self._thing_columns:
+            orders = [0] * self.nInput
+        else:
+            orders = [-1] * self.nInput
+            for col in range(self.nInput):
+                thing = self.thing_of_column(col)
+                if thing is None or thing[0] != 'sym':
+                    continue
+                symbol = int(thing[1])
+                if self.symbol_table.brought[symbol] < 0:
+                    continue
+                members = self.symbol_table.members(symbol)
+                rows = self.thing_rows(thing)
+                if members and len(rows) == len(members):
+                    orders[col] = max(self.row_order(r) for r in rows)
+        result = torch.tensor(orders, dtype=torch.long, device=device)
+        self.__dict__['_column_orders'] = (key, result)
+        return result
+
+    def column_concepts(self):
+        """The concept row whose value each column takes ``[nInput]``, whose
+        position in the wiring space is the column's as an owner: a
+        pass-through symbol's principal, a concept one step back's own row;
+        ``-1`` for the bias, a symbol not made, and every column of a store
+        whose columns are not things."""
+        key = self._column_key()
+        held = self.__dict__.get('_column_concepts')
+        device = self.owners.device
+        if held is not None and held[0] == key and held[1].device == device:
+            return held[1]
+        rows = [-1] * self.nInput
+        if self._thing_columns:
+            for col in range(self.nInput):
+                thing = self.thing_of_column(col)
+                if thing is None:
+                    continue
+                if thing[0] == 'delayed':
+                    rows[col] = int(thing[1])
+                    continue
+                if self.symbol_table.brought[int(thing[1])] < 0:
+                    continue
+                found = self.thing_rows(thing)
+                if found:
+                    rows[col] = int(found[0])
+        result = torch.tensor(rows, dtype=torch.long, device=device)
+        self.__dict__['_column_concepts'] = (key, result)
+        return result
+
+    def symbol_orders(self):
+        """The order of each floating symbol's owner ``[nSymbols]`` (``-1``:
+        no owner, or one the selector never reads)."""
+        owners = self.owners
+        orders = self.column_orders().index_select(0, owners.clamp_min(0))
+        return torch.where(owners >= 0, orders, -1)
+
+    def owner_positions(self):
+        """Each column's position as an owner ``[nInput, D]``: its concept's
+        (:meth:`column_concepts`); ``nan`` where it has none."""
+        rows = self.column_concepts()
+        places = self.wiring.concepts.detach().index_select(0, rows.clamp_min(0).to(self.wiring.concepts.device))
+        return torch.where((rows >= 0)[:, None].to(places.device), places, float('nan'))
+
+    @torch.no_grad()
+    def refresh_candidates(self):
+        """Each floating symbol's candidate owners for the period, the
+        ``sigmaInputs`` columns nearest it as owners, and its evidence begun
+        at nothing."""
+        self.candidates.copy_(self.selector.candidates(self.wiring.symbols.detach(), self.owner_positions(),
+                                                        self.K).to(self.candidates.device))
+        self.evidence.zero_()
+        self._candidates_ready = True
+
+    @torch.no_grad()
+    def reassign_owners(self, optimizer=None):
+        """The E step of a period: each floating symbol not pinned that
+        gathered evidence takes its best candidate
+        (:meth:`WiringSelector.assign`); each entry whose symbol changed
+        owner begins anew. Returns the symbols that changed owner."""
+        moved = torch.zeros_like(self.pinned)
+        if self._candidates_ready:
+            positions = self.owner_positions()
+            at = self.candidates.clamp_min(0)
+            candidate = positions.index_select(0, at.reshape(-1).to(positions.device)).reshape(*at.shape, -1)
+            distance = torch.nan_to_num((candidate - self.wiring.symbols.detach()[:, None]).square().sum(-1),
+                                        nan=float('inf'))
+            moved = self.selector.assign(self.owners, self.pinned, self.candidates, self.evidence,
+                                         distance.to(self.evidence))
+            if bool(moved.any()):
+                for sigma in self.orders:
+                    sigma.renew(moved, optimizer)
+                self._owners_changed()
+        return moved
+
+    @torch.no_grad()
+    def select(self, rows=None, optimizer=None):
+        """The wiring selector run for the store rows ``rows`` (where not
+        given, every row of an order above zero that holds a concept or
+        states a column and is not frozen): each row's list written to its
+        order's Sigma (:meth:`SelectedSigma.select`), the optimizer's state
+        following each kept symbol."""
+        optimizer = self._optimizer if optimizer is None else optimizer
+        if rows is None:
+            rows = sorted(r for r in self._row_holds()
+                          if not any(r - s in sigma.frozen_rows
+                                     for s, e, sigma in zip(self._starts, self._ends, self.orders) if s <= r < e))
+        rows = sorted({int(r) for r in rows})
+        if not rows:
+            return
+        symbol_orders = self.symbol_orders()
+        symbols = self.wiring.symbols.detach()
+        concepts = self.wiring.concepts.detach()
+        for order, start, end, sigma in zip(self._order_of_sigma, self._starts, self._ends, self.orders):
+            mine = [r for r in rows if start <= r < end]
+            if not mine:
+                continue
+            at = torch.tensor(mine, dtype=torch.long, device=symbols.device)
+            table = self.selector.select(concepts.index_select(0, at), symbols,
+                                         torch.full((len(mine),), order, dtype=torch.long, device=symbols.device),
+                                         symbol_orders, self.stated.index_select(0, at.to(self.stated.device)),
+                                         sigma.K)
+            sigma.select([r - start for r in mine], table, optimizer)
+
+    @torch.no_grad()
+    def step_wiring(self, optimizer=None):
+        """One optimizer step that moved the wiring's positions; at every
+        ``wiringPeriod`` of them the owners are reassigned
+        (:meth:`reassign_owners`), every list is selected again, and the
+        next period's candidates are found."""
+        self._wiring_steps += 1
+        if self.wiring_period > 0 and self._wiring_steps % self.wiring_period == 0:
+            self.reassign_owners(optimizer)
+            self.select(optimizer=optimizer)
+            self.refresh_candidates()
+
+    def _in_lists(self):
+        """Whether each floating symbol is in some concept's list
+        ``[nSymbols]``, kept until a list changes."""
+        stamp = tuple(sigma._topology for sigma in self.orders)
+        held = self.__dict__.get('_listed')
+        if held is None or held[0] != stamp:
+            listed = torch.zeros(self.nSymbols + 1, dtype=torch.bool, device=self.owners.device)
+            for sigma in self.orders:
+                at = torch.where(sigma.table >= 0, sigma.table, self.nSymbols).reshape(-1)
+                listed[at.to(listed.device)] = True
+            held = self.__dict__['_listed'] = (stamp, listed[:self.nSymbols])
+        return held[1]
+
+    @torch.no_grad()
+    def _observe(self, order, sigma, values, symbols, rows, sums):
+        """A read of ``order``'s Sigma that keeps a gradient. For the
+        wiring's loss: each stream's concepts read (``rows``, local, ``-1``
+        none) by the size of their sums, paired with the floating symbols of
+        the largest values in that stream, each pair weighed by the product
+        of the two sizes. For the owners' evidence: each floating symbol's
+        readers' activity (the sizes of the sums of the concepts read whose
+        lists hold it; for a symbol in no list, of those read whose nearest
+        symbols it is among), times each candidate owner's activity
+        (``values``, the size of each column's value), summed over the
+        streams into ``evidence``."""
+        start = self.order_start(order)
+        rows = torch.as_tensor(rows, dtype=torch.long, device=sums.device)
+        if rows.ndim == 1:
+            rows = rows[:, None]
+            B = 1
+        else:
+            B = rows.shape[1]
+        sizes = sums.detach().abs().reshape(*rows.shape, -1).sum(-1)                      # [R, B]
+        columns = values.detach().abs().reshape(self.nInput, B, -1).sum(-1)               # [nInput, B]
+        floating = symbols.detach().abs().reshape(self.nSymbols, B, -1).sum(-1)           # [nSymbols, B]
+        if self._thing_columns:
+            columns[self.bias_column()] = 0.
+            floating = torch.where((self.owners == self.bias_column())[:, None].to(floating.device),
+                                   0., floating)
+        R = rows.shape[0]
+        live = (rows >= 0) & (rows < sigma.nOutput)
+        sizes = torch.where(live, sizes, 0.)
+        local = rows.clamp(0, sigma.nOutput - 1)
+        # The wiring's positives.
+        M = min(self.wiring.READ_SYMBOLS, self.nSymbols)
+        top, held = floating.topk(M, dim=0)                                               # [M, B]
+        weight = sizes[..., None] * top.T[None].to(sizes)
+        concepts = (start + local)[..., None].expand(R, B, M)
+        self.wiring.observe(concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1))
+        # The owners' evidence.
+        if not self._candidates_ready:
+            self.refresh_candidates()
+        streams = torch.arange(B, device=sizes.device)
+        readers = sizes.new_zeros((self.nSymbols + 1) * B)
+        listed = sigma.table.index_select(0, local.reshape(-1)).reshape(R, B, sigma.K)
+        at = torch.where(listed >= 0, listed, self.nSymbols) * B + streams[None, :, None]
+        readers.index_add_(0, at.reshape(-1), sizes[..., None].expand(R, B, sigma.K).reshape(-1))
+        K = min(sigma.K, self.nSymbols)
+        near = torch.cdist(self.wiring.concepts.detach().index_select(0, (start + local).reshape(-1)),
+                           self.wiring.symbols.detach()).topk(K, dim=1, largest=False).indices.reshape(R, B, K)
+        unlisted = ~self._in_lists()
+        near = torch.where(unlisted[near], near, self.nSymbols) * B + streams[None, :, None]
+        readers.index_add_(0, near.reshape(-1), sizes[..., None].expand(R, B, K).reshape(-1))
+        readers = readers.reshape(self.nSymbols + 1, B)[:self.nSymbols]                   # [nSymbols, B]
+        owners = columns.index_select(0, self.candidates.clamp_min(0).reshape(-1)).reshape(self.nSymbols, self.K, B)
+        owners = torch.where((self.candidates >= 0)[..., None], owners, 0.)
+        self.evidence += (owners * readers[:, None, :]).sum(-1).to(self.evidence)
+
+    def wiring_loss(self):
+        """The wiring space's loss (:meth:`WiringSpace.loss`) over the reads
+        kept since the last and the stated pairs; ``None`` where the store
+        has no order above zero or there is nothing to learn from."""
+        if not len(self.orders):
             return None
-        return self.order_start(order) + sigma._slot_out[slot]
+        return self.wiring.loss(self._stated())
 
     @torch.no_grad()
     def remove_edges(self, pairs):
-        """Drop the ``(row, col)`` entries held; returns how many."""
-        by = {}
+        """The ``(row, col)`` pairs no longer stated and no longer read: a
+        stated symbol on the column leaves the row's stated symbols and is
+        no longer pinned (it keeps its owner); returns how many places of
+        the lists no longer read the column."""
+        count = 0
         for row, col in pairs:
             found = self.sigma_of(row)
             if found is None:
                 continue
             _, sigma, local = found
-            entry = sigma.find(local, int(col))
-            if entry is not None:
-                by.setdefault(id(sigma), (sigma, []))[1].append(entry)
-        for sigma, entries in by.values():
-            sigma.remove_entries(entries)
-        return sum(len(entries) for _, entries in by.values())
+            held = self.stated[int(row)]
+            mine = (held >= 0) & (self.owners[held.clamp_min(0)] == int(col))
+            if bool(mine.any()):
+                self.pinned[held[mine]] = False
+                held[mine] = -1
+                self._stated_pairs = None
+            count += sigma.remove(local, int(col))
+        return count
 
     def freeze_rows(self, rows):
-        """Each order's Sigma learns nothing, and is admitted nothing, on the
-        store rows ``rows``."""
+        """Each order's Sigma learns nothing, and is selected nothing, on
+        the store rows ``rows``."""
         rows = {int(r) for r in rows}
         for start, end, sigma in zip(self._starts, self._ends, self.orders):
             sigma.frozen_rows = frozenset(r - start for r in rows if start <= r < end)
 
-    def distance(self):
-        """The sum of the sizes of W at every link of every order."""
-        return sum(sigma.distance() for sigma in self.orders)
+    #: The store's own tensors a checkpoint keeps besides each order's.
+    _KEPT = ('stated', 'owners', 'pinned', 'candidates', 'evidence')
 
     def orders_state(self):
-        """Each order's Sigma, as the checkpoint keeps it."""
-        return {int(order): {name: getattr(sigma, name).detach().cpu().clone()
-                             for name in ('value', 'entry_row', 'entry_input', 'entry_apart', 'count')}
-                for order, sigma in zip(self._order_of_sigma, self.orders)}
+        """Each order's table and weights, the stated symbols, the floating
+        symbols' owners, pins, candidates and evidence, the wiring space's
+        positions and the count of its steps, as the checkpoint keeps them."""
+        return dict(orders={int(order): dict(table=sigma.table.detach().cpu().clone(),
+                                             value=sigma.value.detach().cpu().clone())
+                            for order, sigma in zip(self._order_of_sigma, self.orders)},
+                    store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT},
+                    wiring=dict(symbols=self.wiring.symbols.detach().cpu().clone(),
+                                concepts=self.wiring.concepts.detach().cpu().clone()),
+                    steps=int(self._wiring_steps), ready=bool(self._candidates_ready))
 
     @torch.no_grad()
     def load_orders_state(self, saved):
+        if not isinstance(saved, dict) or set(saved) != {'orders', 'store', 'wiring', 'steps', 'ready'}:
+            raise ValueError(self.REFUSED)
+        targets = [(getattr(self, name), saved['store'][name]) for name in self._KEPT]
+        targets += [(self.wiring.symbols, saved['wiring']['symbols']),
+                    (self.wiring.concepts, saved['wiring']['concepts'])]
         for order, sigma in zip(self._order_of_sigma, self.orders):
-            held = (saved or {}).get(int(order))
+            held = saved['orders'].get(int(order))
             if held is None:
                 sigma.clear()
                 continue
-            for name, value in held.items():
-                target = getattr(sigma, name)
-                if target.shape != value.shape:
-                    raise ValueError(f'the Sigma of order {order} was saved at another construction')
-                target.copy_(value.to(target))
-            sigma._index()
+            targets += [(sigma.table, held['table']), (sigma.value, held['value'])]
+        for target, value in targets:
+            if target.shape != value.shape:
+                raise ValueError('the concept store was saved at another construction')
+        for target, value in targets:
+            target.copy_(value.to(target))
+        self._owners_changed()
+        self._wiring_steps = int(saved['steps'])
+        self._candidates_ready = bool(saved['ready'])
 
     def definition_matrices(self):
         return (self,)
@@ -7722,38 +8376,6 @@ class ConceptStore(Layer):
         return torch.where((ids >= 0) & (names[at] == ids), seats[at], -1)
 
 
-    def definition_sparsity_penalty(self, free_size=2):
-        """Rank-ordered soft-L0 on each concept's DEFINITION SIZE (snap
-        contract sec 1.4 / sec 5, 2026-07-06): sort a concept row's in-edge
-        weights by magnitude (excluding both standing bias poles), EXEMPT the top
-        ``free_size`` (genus + differentia, the minimal definition), and sum
-        the marginal ranks. Shrinkage then lands only on the surplus symbols
-        (the ones to drop) while the core stay at full presence -- a
-        differentiable soft-L0 (``torch.sort`` backprops through the marginal
-        values). Returns the scalar penalty, or ``None`` when the store is
-        empty / has no marginal tail past ``free_size``. Reads the LIVE
-        ``self.values`` (reallocated on growth/prune) -- never cache it.
-        """
-        vals = self.values
-        if vals is None or not torch.is_tensor(vals) or vals.numel() == 0:
-            return None
-        free = max(0, int(free_size))
-        rows_t, cols_t = self._indices(vals.device)
-        # Every column but the bias reads a thing; an entry's weight is its
-        # size, whichever option it reads.
-        concept_col = cols_t != self.bias_column()
-        rows, weights = rows_t[concept_col], vals[concept_col].abs()
-        # Sort edges by magnitude, then stably group rows. Segment ranks
-        # exempt each row's core without allocating an inventory-sized square.
-        by_weight = weights.argsort(descending=True, stable=True)
-        order = by_weight[rows[by_weight].argsort(stable=True)]
-        rows, weights = rows[order], weights[order]
-        positions = torch.arange(len(rows), device=rows.device)
-        starts = torch.cat((torch.ones_like(rows[:1], dtype=torch.bool), rows[1:] != rows[:-1]))
-        base = torch.where(starts, positions, 0).cummax(0).values
-        return weights[(positions - base) >= free].sum()
-
-
 def thing_lanes(view, seat_values):
     """The two lanes of each symbol of a bound ``view``, ``[T, N, 2]``, from
     the seats' lanes ``seat_values`` (``[S, N, 2]``): the product of its
@@ -7966,7 +8588,6 @@ class ConceptAllocator:
         self.brought = {}                # basic percept -> the order-zero concept its nomination brought
         self.order_from_row = None       # construction-owned physical block read
         self.order_blocks = None         # () -> the rows of each order, the store's Sigmas
-        self.owned = {}                  # (order, column) -> the concept of its own of that row there
         self.testimony_seen = {}         # object id -> first two distinct occurrences
         self.testimony_current = {}      # deduplication within this observation boundary
         from Memory import LTM1

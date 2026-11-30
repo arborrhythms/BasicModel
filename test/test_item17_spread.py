@@ -180,7 +180,8 @@ def test_21_the_structure_is_readable_and_unchanged_by_the_read():
     print(dict(parts=found, wholes=above))
     assert [entry.reference for entry in found] == [('sym', member)]
     assert [entry.reference for entry in above] == [('sym', kind)]
-    assert found[0].weight > 0 and not found[0].negated
+    # A stated entry begins at a small random value of either sign.
+    assert found[0].weight > 0
     assert torch.equal(store.values.detach(), values)
     assert torch.equal(owner._expected_knowing, knowing)
 

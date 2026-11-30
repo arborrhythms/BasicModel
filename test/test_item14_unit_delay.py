@@ -246,7 +246,7 @@ def test_a_kind_reads_a_concept_one_step_back_and_the_step_is_the_percepts(monke
     cs, store, rows = _two_orders(monkeypatch)
     x, gained, before = rows['x'], rows['gained'], rows['before']
     weigh(cs, cs.add_concept_edge(gained, x), 1.)
-    weigh(cs, cs.link_delayed_concept(gained, x, negated=True), 1., negated=True)
+    weigh(cs, cs.link_delayed_concept(gained, x), 1., negated=True)
     weigh(cs, cs.link_delayed_concept(before, x), 1.)
     clock = _Clock()
     object.__setattr__(cs, '_model', clock)
@@ -335,7 +335,7 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
         if code is not None:
             feature(cs, rows[name], 'ps', code, size=1.0)
     weigh(cs, cs.link_delayed_concept(rows['lost'], rows['x']), 1.)
-    weigh(cs, cs.add_concept_edge(rows['lost'], rows['x'], negated=True), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(rows['lost'], rows['x']), 1., negated=True)
     extent = torch.tensor([[[0, 1]]])
 
     def opening(code):
