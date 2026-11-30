@@ -3917,6 +3917,20 @@ Alec, on the step at which the decay would end (I had set 65,536): "65536 is arb
 make the sigmaDrop happen whan training is happening." So there is no end step and no decay: the
 share is constant, and links are dropped and grown only while the model trains.
 
+**Part 2 as it is built (2026-11-29, mine, from the rulings above).** (a) The read above order zero
+goes through each order's `SparseSigmaLDU.forward`, so each order taps its concepts' error and
+grows links by gradient as order zero does. (b) After the read up, one priming round:
+`ConceptSpread.spread` from every lit concept, with the conceptual delay; the values after it are
+the concepts' values. (c) The way down starts from every active concept, the top order first. At
+each order the rows below are given their own value after priming, plus what the order's inverse
+(`back_rows`, the chart undone) returns of the difference between each concept's value after
+priming and what it reads of those rows as they stand; the Not is undone by its exchange and the
+symbols' Pi by `SparsePiLDU.reverse`. Where priming changed nothing the difference is nothing and
+every row keeps its own value. No transpose, and no start from the upper leaves. (d) The
+reconstruction, and its loss, are of the values after priming; attention's request goes down the
+same way. The form in (c), own value plus the inverse of the difference, is my recommendation of
+2026-11-29, to which he answered that the reconstruction is from all active concepts after priming.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
