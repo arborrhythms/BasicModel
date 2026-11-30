@@ -4047,6 +4047,20 @@ his "They can also be added by MDM, to augment its explicit knowing." (4) `wirin
 owner has its pass-through symbol and no other. Whether 2^10 percepts is the count of each tower or
 of the pairs. Whether the product stands above order zero or only between the two towers.
 
+**Alec, 2026-11-30, continued: floating symbols and the towers.** "Floating symbols can start off
+randomly distributed. Just to be clear, they will participate in the EM algorithm, not the pass
+throughs." "2^percepts per tower." (My reading: 2^10 percepts in each tower.) "the towers contain
+illuminated smaller parts and larger properties. They are separate spaces, which allows two pi's to
+express parts and wholes separately (which is useful to express small or large wholes even in a
+single set of activations, as opposed to tying parts and wholes together). I think they can probably
+be incorporated below the modality level; so for intensity and letters, we can have two sets of
+basic percepts, each drawn from one modality." In code names (mine): the symbols with positions in
+`WiringSpace`, which a `SelectedSigma` selects, are a table of `nSymbols` floating symbols, each a
+position begun at random and a pointer at its owner (a store column), whose value it takes; the
+pass-through symbols (`SymbolTable`'s principals) have no position and are never selected. Each
+modality has two sets of basic percepts, one for the parts' tower and one for the properties', each
+with its own Pi. Open: by what evidence the EM step sets and changes a floating symbol's owner.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
