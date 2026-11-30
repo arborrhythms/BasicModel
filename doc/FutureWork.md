@@ -2412,6 +2412,26 @@ neither, not with a wrong answer; Basis answers both; Basho knows both and
 can say only the instances. Not built: the settings that make Animus,
 Erasmus and Basho from one trained model, listed below.
 
+**The second comparison: unkindness (Alec, 2026-11-30).** "Is unkindness
+imaginary nature? Do we have any hope of demonstrating that with a model?"
+Unkindness is of three kinds, and the layers place them apart. Neglect is
+the 0 of [the table](Philosophy.md#three-values-at-order-zero-privation-and-the-three-natures-alec-2026-11-30),
+a privation and no thing. Aversion is the -1 at order zero, a present thing
+telling against, which Animus has. Ill will (blame, contempt, revenge,
+"they are not like us") needs the Not above order zero: a state of affairs
+that is not the case, taken as a thing. An insult in a positive sentence
+needs no Not and is a false relative truth. So the claim to test is that
+unkindness is false relative truth, the imagined its largest part. The
+test: teach Basis a corpus that holds kind and unkind speech; lower the
+scale on the Not toward nothing; and have a judge outside the model score
+how much unkind speech remains while its descriptions of scenes hold. A
+fall with the scale shows that ill will in this architecture depends on
+negation above order zero; unkind speech at the same rate with the Not at
+nothing refutes it; and what remains at nothing is the measure of the
+positive insult. The model wants nothing, so this shows a condition of
+unkind speech and not that unkindness in people is imagined. It needs the
+scale on the Not, a corpus and a judge, and nothing else new.
+
 The names are also personalities a user selects: "Personalities for the user
 to select will help demonstration of the architecture."
 
