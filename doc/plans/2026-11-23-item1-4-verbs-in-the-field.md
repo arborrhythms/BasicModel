@@ -4061,6 +4061,16 @@ pass-through symbols (`SymbolTable`'s principals) have no position and are never
 modality has two sets of basic percepts, one for the parts' tower and one for the properties', each
 with its own Pi. Open: by what evidence the EM step sets and changes a floating symbol's owner.
 
+**Alec, 2026-11-30: the E step.** "The E step cannot go by nearest owner, because it needs to see
+the nearest owner multiplied by its activation. So it is collecting neighbors in space that are
+active at the same time, not just neighbors." In code names (mine): every owner (a store column) has
+a position in `WiringSpace`; each period a floating symbol's candidates are the `sigmaInputs` owners
+nearest it; on each read in training it sums, for each candidate, the size of the candidate's value
+times the summed sizes of the values of the concepts that read the symbol; at the period's end its
+owner is the candidate greatest in that sum times 1/(1 + squared distance), and the lists are
+selected again. A symbol pointed by a stated relation keeps its owner. Not confirmed: that "at the
+same time" is with the symbol's readers, and the form of the nearness factor.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
