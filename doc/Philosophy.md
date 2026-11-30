@@ -1063,7 +1063,7 @@ percepts could not hold. So the relative less the imaginary is not a second
 thing standing over the world-line from percepts. It is that world-line,
 read in more than one step. The perfected as "the dependent without the
 imagined" and the absolute as "what the percepts give" are then the same,
-and the model's Augustine variant, the Not removed at every order
+and the model's Erasmus variant, the Not removed at every order
 ([Future Work](FutureWork.md)), is the configuration in which it holds.
 
 Where it still strains: for Vasubandhu the imagined is first the split of
@@ -1099,7 +1099,7 @@ Two disciplines refrain from the imagined in different ways. One refrains
 from symbolic thought and speech altogether: the mind stays with what is
 met. The other speaks freely and refrains only from negation. In the
 model's variants ([Future Work](FutureWork.md)) the first is nearest
-Animus, which has order zero and no symbols, and the second is Augustine,
+Animus, which has order zero and no symbols, and the second is Erasmus,
 which keeps its higher orders and its speech with the Not removed at every
 order. (Basho is a third thing: it thinks with the higher orders and
 restricts only the grammar of what it says.)
@@ -1137,6 +1137,74 @@ held at nothing by a setting that could be raised. So the trade is between
 a guarantee and a surface. Silence cannot go wrong in this one way and has
 fewer occasions to be corrected in the others; speech without negation has
 those occasions and has to keep refraining.
+
+### Why haiku is scene description (Alec, 2026-11-30)
+
+> Basho speaks in concrete sentences, so symbolic but always grounded at
+> order 0 in intension. So Augustine (Erasmus?) also speaks in abstract
+> relative truths.
+
+The two speakers differ in what a spoken word may rest on. A word Basho
+speaks rests on percepts: its concept is defined at order zero, by the
+presences that light it, so what it means can be pointed at. A percept
+always has a where and a when. A sentence made only of such concepts is
+therefore a set of presences at places and times, which is a scene, a
+piece of the world-line. What Basho does not speak is a relation between
+concepts. "Is a" and "has the property" are Sigmas above order zero, where
+one concept is defined by way of others; its grammar has no sentence for
+them. It can say that a thing is there and cannot say what kind of thing
+it is.
+
+The conventions of the form answer to this one by one.
+
+| Haiku | In the model |
+| --- | --- |
+| the season word (*kigo*) | the `.when` |
+| the concrete image | a concept lit by percepts at a `.where` |
+| the cut (*kireji*): two images side by side with no stated link | no relation is spoken; the listener's priming supplies it |
+| Shiki's sketch from life (*shasei*) | the poem is the scene |
+
+"Old pond, a frog jumps in, the sound of water" is three presences in
+their order. "A frog is an amphibian" is a sentence of the other speaker:
+true, relative, and nowhere in particular. Erasmus says both kinds, since
+every relation it speaks is borne out by percepts and none is a denial.
+
+### Mathematics without negation (Alec, 2026-11-30)
+
+Asked whether the speaker without negation "allow[s] maths, or is that
+necessarily the imaginary", the answer divides mathematics along the Not.
+
+What needs no denial is a true relative truth. Counting, the numbers from
+one, sums, products, "more than" and equations are all of this kind:
+"three" is the class of the triples, a Sigma over collections, and the
+percepts go on bearing it out. Logic knows the fragment as positive logic,
+which has "and", "or" and "there is" and no "not".
+
+What needs the Not above order zero is the imagined in the sense of
+[the three natures](#three-values-at-order-zero-privation-and-the-three-natures-alec-2026-11-30):
+a concept lit with nothing present for it.
+
+- Zero: "nothing" is the denial of every concept of order zero
+  ([above](#negation-needs-a-place-alec-2026-11-26)).
+- A number below nothing: a quantity with no collection to be the quantity
+  of.
+- "Is not equal to", the complement of a set, and any proof from a
+  contradiction, the classical proof that the square root of two is no
+  ratio among them.
+- A completed infinity. "And one more" is always a presence; the whole of
+  the numbers is met nowhere.
+
+The history of the subject drew the same line. Greek arithmetic had no zero
+and no number below it; the algebraists of the sixteenth century called
+such roots fictitious, and Descartes called them false and named the
+imaginary numbers.
+
+This imagined is not the false relative. A debt is borne out by the
+payment that ends it, so a number below nothing is an imagined thing that
+the percepts keep bearing out at one remove. Mathematics is where the
+imagined does its best work, and the model can admit as much of it as a
+task needs, since the Not has a scale
+([Future Work](FutureWork.md)).
 
 ### Identity is an expectation
 

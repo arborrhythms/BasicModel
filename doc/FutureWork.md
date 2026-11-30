@@ -2350,6 +2350,13 @@ sentence is what tells which individual a word or pronoun denotes.
 
 Three models are to be trained on the same corpus and compared, "Basis,
 Animus, and Augustine", and a fourth, Basho, differs only in its speech.
+The third is named Erasmus here (Alec, 2026-11-30: "Check out if Augustine
+said/did some bad things, if so make it Erasmus"): Augustine argued for the
+coercion of the Donatists by the state (Letter 93, of 408; *On the Correction
+of the Donatists*), reading "compel them to come in" (Luke 14:23) as a
+warrant for it. The doctrine the variant is built on, evil as the privation
+of good, is still his, and is cited as his. Erasmus's own record is disputed
+in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
 
 - **Basis** is the basic model as it is, with symbols and the higher-order
   logic they allow.
@@ -2359,7 +2366,7 @@ Animus, and Augustine", and a fourth, Basho, differs only in its speech.
   cognition sees particular events not happening, but it does not negate
   ideas" (Alec, 2026-11-17). It is trained "on the same corpus as the basic
   model to see how it differs".
-- **Augustine** is "the basic model which learns as usual and then stops
+- **Erasmus** (in Alec's first naming, Augustine) is "the basic model which learns as usual and then stops
   using its higher-order logic (and possibly continues learning)". It differs
   from Animus in having once had symbols: what it learned with them is still
   in its weights and its memory when the higher orders are turned off.
@@ -2380,19 +2387,40 @@ Animus, and Augustine", and a fourth, Basho, differs only in its speech.
   that is still permitting higher-order and thus negation, but the grammar
   disallows relative truth." It is the basic model speaking
   [Shamatha Speech](Philosophy.md#shamatha-speech-and-single-pointedness).
-  Its restriction is on what it says, and Animus and Augustine are
-  restricted in what they think with. **Buson** is the name kept for the
+  Its restriction is on what it says, and Animus and Erasmus are
+  restricted in what they think with. "Basho speaks in concrete sentences,
+  so symbolic but always grounded at order 0 in intension", where Erasmus
+  "also speaks in abstract relative truths" (Alec, 2026-11-30;
+  [Philosophy](Philosophy.md#why-haiku-is-scene-description-alec-2026-11-30)). **Buson** is the name kept for the
   same model with more than one modality, "if we ever make one".
+
+**The first comparison: the math corpus (Alec, 2026-11-30).** "creat and
+test the models in conjunction with the math corpus, on the basis of what you
+just said. Let's see how they handle things they don't understand." The
+graded math corpus (`data/math`, [Training](Training.md)) divides by what a
+sentence needs. Counting, the successor, sums and "more than" need no
+denial. Zero, a difference below nothing, "is not equal to" and any step
+that argues from a contradiction need the Not above order zero
+([Philosophy](Philosophy.md#mathematics-without-negation-alec-2026-11-30)).
+The four models are taught the same grades and then asked both kinds. What
+is read of each: the answer it gives; its reconstruction error on the
+sentence, which is its surprise; whether the concepts asked about stand at
+neither, for or against; and, for Basho, what it says when the answer is a
+relation it may think and may not speak. The prediction to test: Animus
+and Erasmus answer the first kind as Basis does and meet the second with
+neither, not with a wrong answer; Basis answers both; Basho knows both and
+can say only the instances. Not built: the settings that make Animus,
+Erasmus and Basho from one trained model, listed below.
 
 The names are also personalities a user selects: "Personalities for the user
 to select will help demonstration of the architecture."
 
 To specify: the grammatical change that defines Animus, as a setting of the
 model and not a second code path; the switch that turns the higher orders off
-in a trained model, the removal of the Not at every order in Augustine once
+in a trained model, the removal of the Not at every order in Erasmus once
 the Not is one weight that exchanges a concept's lanes (the item 1.4 plan,
 §10), the scale on negation and where it is applied in understanding and in
-speaking, and whether Augustine goes on learning after it; how
+speaking, and whether Erasmus goes on learning after it; how
 a user selects a personality; and the measurements on which the four are
 compared.
 
