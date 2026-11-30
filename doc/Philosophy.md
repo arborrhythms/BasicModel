@@ -115,12 +115,17 @@ is a seed ripening into a disposition, a concept that persists under
 forgetting by value; recall is a seed ripening into a cognition, the
 concept re-entering MTM; and attachment is re-witnessing, the identity
 mentioned at nearly every close, the self in the limit, never selected by
-forgetting. In the three-natures terms, the stitched continuum is the
-dependent nature (*paratantra*); taking it as an essence is the imagined
-(*parikalpita*), which the architecture does not build, since identity is
-imputed by binding and its concept is the class of its occurrences; and
-the dependent seen without the imagined is the perfected
-(*pariniṣpanna*), which forgetting by value and MTM's expiry leave open.
+forgetting. The stitched continuum of an identity is a relative truth and
+not an ultimate one, and the architecture holds it so. No percept carries an
+identity: perception gives presences at places and times, each complete
+where it stands. An identity is imputed when a sentence binds a mention to
+it; its record is MTM's chain of the noun phrases bound to it; and its
+concept is the class of its occurrences, read by a Sigma over them. Every
+part of it is in conceptual space or in memory, said by way of other
+things, and none of it is in the positive cube of percepts. It is a true
+relative truth where the percepts go on bearing the binding out, and it
+ends when they stop: forgetting by value and MTM's expiry remove it, and
+nothing of what was met is lost with it.
 The ethical reading is in [Ethics](../../doc/Ethics.md#witnessing-plants-the-seeds-of-identity-alec-2026-10-23).
 
 ## Direct Perception and the Conceptual Overlay (Gelug)
@@ -995,6 +1000,12 @@ only as a weight on something that is there, so there is no against without
 a presence, as there is no privation without a good to be deprived. Order
 zero cannot hold a thing made of lack.
 
+The saying attributed to Erasmus puts the same thing as a practice: "Give
+light, and the darkness will disappear of itself." Darkness is not a thing
+to be removed; it is the 0 of the table, and it ends when a presence comes.
+(The line is widely given as his; its place in his works is not
+established.)
+
 **The three natures.** Alec maps Yogācāra's three natures onto the same
 structure:
 
@@ -1070,6 +1081,36 @@ illustration is water and a mirage, which both appear and of which only one
 wets. In the model the true relative is a definition the percepts keep
 bearing out, and the false relative is one they do not, the imagined among
 them.
+
+### Silence, and speech without negation (Alec, 2026-11-30)
+
+Two disciplines refrain from the imagined in different ways. One refrains
+from symbolic thought and speech altogether: the mind stays with what is
+met. The other speaks freely and refrains only from negation. In the
+model's variants ([Future Work](FutureWork.md)) the first is nearest
+Animus, which has order zero and no symbols, and the second is Augustine,
+which keeps its higher orders and its speech with the Not removed at every
+order. (Basho is a third thing: it thinks with the higher orders and
+restricts only the grammar of what it says.)
+
+By the argument above the two are equal in what they can hold: higher
+orders without negation carry nothing that a single layer over the percepts
+could not. Alec:
+
+> while equivalent in complexity, the talking version yields a learning
+> surface which is greater, and thus more teachable moments. So there is a
+> risk of more cognitive obscurations going unnoticed in the silent version.
+
+The difference is in where error can be found. A weight is corrected only
+where what it produces is compared with something: with the percepts, in
+the reconstruction, or with another speaker, in an answer. The silent mind
+has the first comparison alone. The speaking mind has both, and each
+sentence it says is one more statement that a percept or a teacher can
+bear out or contradict. A mistaken weight that never reaches an output is
+never contradicted, so it stays. That is the sense of an obscuration going
+unnoticed: it is not that silence adds error, but that it removes the
+occasions on which error would show. Speech without negation keeps those
+occasions and still says nothing that the percepts do not carry.
 
 ### Identity is an expectation
 
