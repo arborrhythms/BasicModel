@@ -4088,6 +4088,21 @@ therefore it won't break the graph." (My reading: when a concept's list is full,
 the same order is made that continues it: its sum is added to the concept's before the chart, and it
 has the concept's value, so each entails the other and neither reads the other.)
 
+**Alec, 2026-11-30: symbols are unsigned pairs; no sign at any level.** This corrects my reading
+(2) in the paragraph above. "symbols are unsigned, so two symbols represent a single concept, one
+for each sign. Only one will be active for a single conceptual activation, but some concepts are not
+specifically characterized entities, so will accumulate heterogenous evidence even as attention
+wanders over a single perceptual field." "symbols should float in pairs (except at basic level)."
+"Regarding NotLayer, swap channels as usual on the pair." "Not on basic level is nonexistent. Sign
+is not allowed on any level, which is what makes the pi-not-sigma linguistically interpretable". In
+code names (mine): a floating symbol is a pair of unsigned lanes, for and against, pointing at one
+owner; a symbol whose owner is a basic percept has the one lane. A `SelectedSigma` entry has a
+weight at or above zero and a mark of whether it reads its pair through the Not (the lanes
+exchanged); a concept's two lanes are the two weighted sums. A stated "not" sets the mark. For an
+entry no statement made, the E step's candidates are each nearby owner plain and through the Not,
+and the evidence for each uses the lanes as that candidate would give them (this last is my
+proposal, not his words).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
