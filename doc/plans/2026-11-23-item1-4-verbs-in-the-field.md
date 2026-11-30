@@ -4103,6 +4103,20 @@ entry no statement made, the E step's candidates are each nearby owner plain and
 and the evidence for each uses the lanes as that candidate would give them (this last is my
 proposal, not his words).
 
+**Alec, 2026-11-30: the Not combines its poles; the basic level has a signed Sigma and no Not.**
+This withdraws "In code names (mine)" of the paragraph above (an unsigned weight and a mark). "Oh,
+sorry. Not-layer combines its two poles, so concepts process a signed number. That means that
+concepts also can be signed; I think that's what we were doing." Verified in the code: `NotLayer3`
+gives each row's value, for less against, and its not-value, the negative; a `SelectedSigma` entry's
+one learned number reads the value at or above zero and the not-value below, its size the weight; a
+concept's value is signed; a symbol above the basic level is two unsigned lanes
+(`ConceptStore.column_lanes`). "The basic level does not have 'not-layer' it does have signed
+sigma." In code names (mine): order zero's `SelectedSigma` reads each basic percept's presence (its
+one lane, `BasicPercepts.lanes`: for, and nothing against) by a signed weight, with no `NotLayer3`
+between; an absent percept gives nothing to any entry. A floating symbol is a pair pointing at one
+owner. A stated "not" begins its entry at the random start's size below zero (mine: a statement
+gives the side and no value).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
