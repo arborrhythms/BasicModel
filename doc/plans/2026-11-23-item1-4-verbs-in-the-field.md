@@ -3931,6 +3931,122 @@ reconstruction, and its loss, are of the values after priming; attention's reque
 same way. The form in (c), own value plus the inverse of the difference, is my recommendation of
 2026-11-29, to which he answered that the reconstruction is from all active concepts after priming.
 
+**Alec, 2026-11-30: production sizes, and Sigma and Pi by geometry (Metal Baby, V1).** This
+supersedes, for the store and for link management, "Part 1", the RigL paragraphs and the own-concept
+rule above; the open pass keeps its three steps (read up, prime, go down).
+
+*Sizes.* "64+64 pDim, 1024 cDim, 1 sDim; 2^10 nPercepts, 2^16 nConcepts, 2^24 nSymbols. We would
+want at least 1 symbol per word in a large vocabulary, and probably twice that amount for unnamed
+concepts." At 16-bit floats: percept vectors 256 KB, concept vectors 128 MB; a full Sigma from
+percepts to concepts 128 MB (kept full); a full Sigma from symbols to concepts 2 TB, 128 GB at one
+bit an entry (not possible).
+
+*Symbols.* "the symbol corresponds to the vector of an existing percept/concept, so it need not
+store anything." "lots of symbols because they are cheap without a space." "256 symbols don't share
+one vector. 1 symbols is wired to the concept as a pass through, the others can float as sharing
+dictates." "we have a stack of symbols in that spaces and a stack of concepts in that space."
+
+*The exact way back is given up.* "yes. if we want a precise object construed top-down, it must by
+highly conceptually specified."
+
+*Sigma.* "Maybe one way to determine the permutation/selection matrix is to let each of outputs be
+associated by a vector which claims its K-nearest neighbors in the input as the index values that it
+selects. This would forces symbols and concepts to take a small dimensionality in a shared space
+(4D?) which is relevant only to creating the proper sparse selection. This need not do pooling,
+which is the important part; we are just using the shared space to determine which entries are
+selected for the sigma." Match "By co-activity over time (inputs that fire together share a bucket),
+since on symbols there is no vector space, just an activation." The horizon: "Just the ADAM learn
+rate?" No grid: "I don't see that we need a grid for the SIGMA." Against collapse: "negative
+sampling". Dimension: "Lets try 4. Lets also isolate the algorithm that computes the matrix in the
+wiring space, so that we can swap it out if we want." One space for every order: "Since Sigma needs
+to reference all lower symbols, it should be a common wiring space (?)". Churn (a slot changes
+meaning when a list changes): "good point about the churn". K: "K=16 is ok, but unless we can let
+two sigmas compose without being named (and thus represent 16^2), let's make it 32." No toy: "no.
+Lets infer from psychological evidence." (About 13 features listed for a concept, McRae et al.
+2005; shallow, narrow folk taxonomies, Berlin 1992; low-dimensional similarity within a domain,
+Rips, Shoben and Smith 1973.) Timing: "We must build now so that downstream work has a steady
+target."
+
+*Pi.* "PI operates on perceptual space at the first level and conceptual space at subsequent
+levels. If it operates on pDim x 1 or cDim x 1, then it produces a scalar output for each input
+which is just the hypercone defined by the center of the vectors, computing an inner product with
+each. If we have one of these per percept or concept as a moveable center, then is it just an inner
+product distance against its top-K neighbors. The maximal value will always be the vector which it
+represents, assuming that we normalize... the sparsity of that is just K... we can recompute the K
+every so often because the vectors will be pulled around in space... it does not require admission
+or dropping (although we might wish to have an adjustable count K between 1 and several up to some
+angle)." The towers: "Parts form an increasing tower, and the greatest parts that are present at a
+given location determine the lower mereological boundary. The properties are wholes that form a
+decreasing tower, and the greatest parts that are present determine the upper mereological
+boundary. So the Pi will maximize those values by a product to produce BasicPercepts that recognize
+that object... they towers should be separate domains, becuase we do not want to pre-determine
+which lower boundary should be associated with which upper boundary... So they will need separate
+modalities, and should be treated as two towers with individual PI matrices." Above order zero:
+"concepts are not present as conceptual vectors, but as conceptual vectors multiplied by the
+activation of that vector. As a result, the hypercone is not determined by similarity, but by
+similarity and correlation over time."
+
+*Parts and properties.* "Has-property is mostly defined extensionally, so leaves are a subset of
+green I'm not sure there is anywhere that we have the property green applying to leaves in the
+high-level architecture." On a separate Pi list for properties: "then we need to maintain a list of
+where they get applied, and I think that gets complicated." Settled with him: one Pi list; a
+concept's parts are what its Pi reads, its properties are the Sigmas that list it; the two towers
+are separate at order zero only; nothing enforces that a property is stored once.
+
+*The build, in code names (mine, from the above).*
+
+(S1) `WiringSpace` (new, `bin/Layers.py`): one for the model. Two tables of positions of
+`wiringDim` (4) numbers, learned parameters: one row for each symbol (each input a Sigma above order
+zero can read: the store's columns) and one for each concept row. Its loss is skip-gram with
+negative sampling (Mikolov et al. 2013), the score of a pair the negative of its squared distance:
+a pair is positive in proportion to the product of the sizes of the symbol's and the concept's
+values in a read, and each positive is given `wiringNegatives` (4) symbols drawn at random. The
+positions are moved by the model's optimizer, so their horizon is its rate. A stated relation is a
+standing positive pair.
+
+(S2) `WiringSelector` (new, one class behind one method, named by `sigmaSelector`, default
+`nearest`): from the positions, the orders of the rows, and the stated pairs, the table
+`[concepts, sigmaInputs]` of symbol indices each concept reads (`-1`: none). `nearest`: the stated
+pairs first (more than `sigmaInputs` on one concept is refused), then the nearest symbols of lower
+orders. It runs every `wiringPeriod` (1024) optimizer steps and when a pair is stated, never
+outside training otherwise.
+
+(S3) `SelectedSigma` (new) replaces `SparseSigmaLDU`: weights `[concepts, K]` and the table of S2.
+`y_c = tanh(sum_k W_ck s_k)` through the Not as now (a weight below zero reads the not-value). When
+the table changes, an index a concept keeps keeps its weight and a new index begins anew. The way
+down: each concept returns its value, the chart undone, times its weights over the sum of their
+squares (the pseudoinverse of its row alone), summed over the concepts that read a symbol. Order
+zero's Sigma is the same layer with every row of the first Pi selected (full), no wiring.
+
+(S4) `ConceptStore` holds one `SelectedSigma` for each order above zero and the one `WiringSpace`.
+Gone: `SparseSigmaLDU`, its tap, periods, admission and dropping; `own` and the own-concept rule;
+`sigmaAdmissionPeriod`, `sigmaDropShare`, `sigmaConceptEntries`, `sigmaL1` and the L1 term;
+`definition_sparsity_penalty` and `definitionSparsityScale`. New in `data/model.xml` and
+`model.xsd`: `wiringDim` 4, `sigmaInputs` 32, `piNeighbours` 32, `wiringPeriod` 1024,
+`wiringNegatives` 4, `sigmaSelector` nearest. Checkpoints save the positions, the tables and the
+weights; an older checkpoint is refused.
+
+(P1) Pi by nearest centres replaces `SparsePiLDU`: a unit's value is the normalised inner product of
+its input with its centre; each centre keeps the `piNeighbours` nearest centres, recomputed with the
+wiring period. At order zero two Pis, one over the parts' half and one over the properties' half of
+perceptual space, and a basic percept is the product of the two. Above order zero the input is each
+concept's vector times its activation.
+
+(V) The concept-vector step (`trainEmbedding` on): after priming, the concepts' vectors are moved
+toward the vectors of the concepts active with them.
+
+*My readings, not yet confirmed.* (1) Weights begin at small random values, not zero: with no
+diagonal at one, a store of zeros gives every concept nothing and every weight no gradient. His
+words for it: "Weights begin at small random values, as for MLP in general." (2) The way down by
+each row's own pseudoinverse. (3) A stated relation is included in the concept's list at once, on
+his "They can also be added by MDM, to augment its explicit knowing." (4) `wiringPeriod` 1024 and
+`wiringNegatives` 4. (5) The production sizes are recorded here and are not the defaults of
+`data/model.xml`, which the tests build from.
+
+*Open.* How a floating symbol comes to point at an owner ("as sharing dictates"): until ruled, each
+owner has its pass-through symbol and no other. Whether 2^10 percepts is the count of each tower or
+of the pairs. Whether the product stands above order zero or only between the two towers.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
