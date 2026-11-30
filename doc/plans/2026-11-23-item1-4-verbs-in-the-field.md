@@ -3913,6 +3913,10 @@ for each whole. `sigmaL1` stays as it is (off, on links only); the method does n
 aside "No budget" and "at most one link per period", which answered questions I had framed around a
 design not checked against the paper.
 
+Alec, on the step at which the decay would end (I had set 65,536): "65536 is arbitrary. Lets just
+make the sigmaDrop happen whan training is happening." So there is no end step and no decay: the
+share is constant, and links are dropped and grown only while the model trains.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
