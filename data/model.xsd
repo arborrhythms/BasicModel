@@ -168,12 +168,14 @@
       <xs:element name="basicFullMatrices" type="xs:boolean" minOccurs="0"/>
       <!-- The L1 weight on the first Pi's weights' distance from where each began. -->
       <xs:element name="basicFullL1" type="xs:double" minOccurs="0"/>
-      <!-- The order-zero Sigma's rewiring: the steps of a period, the share
-           of entries dropped at its end, the budget of entries for each
-           concept, and the L1 weight on each read entry's distance from where it began. -->
+      <!-- The order-zero Sigma's rewiring: the steps of a period, the most
+           links a concept holds, the size below which a link is quiet, the
+           period ends in a row a link is quiet before it is removed, and the
+           L1 weight on each link's distance from where it began. -->
       <xs:element name="sigmaAdmissionPeriod" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="sigmaDropShare" type="xs:double" minOccurs="0"/>
       <xs:element name="sigmaConceptEntries" type="xs:positiveInteger" minOccurs="0"/>
+      <xs:element name="sigmaRemovalFloor" type="xs:double" minOccurs="0"/>
+      <xs:element name="sigmaRemovalPeriods" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="sigmaL1" type="xs:double" minOccurs="0"/>
       <!-- The start of a weight nothing is known of: drawn between this and twice it. -->
       <xs:element name="ignorantWeight" type="xs:double" minOccurs="0"/>

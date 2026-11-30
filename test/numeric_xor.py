@@ -26,7 +26,7 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
         optimizer.zero_grad()
         prediction = model.forward(values)[2].reshape(-1)
         error = (prediction-target).square().mean()
-        # The Sigma's L1 term (``sigmaL1``): the sum of the sizes of every entry.
+        # The Sigma's L1 term (``sigmaL1``): the sum of the sizes of every link.
         objective = error + sigma.l1 * sigma.distance() if sigma.l1 else error
         objective.backward() if backward is None else backward(model,optimizer,objective)
         evaluations[0] += 1

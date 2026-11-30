@@ -14829,16 +14829,17 @@ class ConceptualSpace(Space):
         # With the unit delay each basic percept has a second input, its
         # activation one step back (:meth:`delayed_percepts`).
         rows *= 2 if self.percept_delay else 1
-        # Sparse with rewiring (``sigmaAdmissionPeriod``, ``sigmaDropShare``,
-        # ``sigmaConceptEntries``; ``sigmaL1``, the loss's term on the sum
-        # of the sizes of every entry): room for every concept's
-        # budget of entries besides the rows and links MTM writes.
+        # Sparse with rewiring (``sigmaAdmissionPeriod``, ``sigmaConceptEntries``,
+        # ``sigmaRemovalFloor``, ``sigmaRemovalPeriods``; ``sigmaL1``, the
+        # loss's term on the sum of the sizes of every link): room for every
+        # concept's links besides the rows and links MTM writes.
         held = int(TheXMLConfig.get('architecture.sigmaConceptEntries'))
         sigma = SparseSigmaLDU(rows, concepts, max(self.ORDER_ZERO_ENTRIES * (rows + concepts), held * concepts),
                                nonlinear=self.nonlinear,
-                               period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')),
-                               share=float(TheXMLConfig.get('architecture.sigmaDropShare')), held=held,
-                               l1=float(TheXMLConfig.get('architecture.sigmaL1')))
+                               period=int(TheXMLConfig.get('architecture.sigmaAdmissionPeriod')), held=held,
+                               l1=float(TheXMLConfig.get('architecture.sigmaL1')),
+                               floor=float(TheXMLConfig.get('architecture.sigmaRemovalFloor')),
+                               quiet=int(TheXMLConfig.get('architecture.sigmaRemovalPeriods')))
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.

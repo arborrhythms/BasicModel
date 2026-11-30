@@ -316,26 +316,32 @@ def test_a_gradient_reaches_only_the_entries_read():
     assert touched == [10, 14, 42]
 
 
-def test_the_l1_term_pulls_every_entry_read_or_not():
-    """``sigmaL1``: the term is the sum of the sizes of W at every entry,
-    so an entry the step does not read (its concept not read, its row not
-    lit) is pulled toward zero as the entries read are; compiled, the term
-    is the same sum."""
-    order = Order0(5, 6, [(1, 0, 1), (4, 2, 1), (2, 3, 1), (1, 4, 1)])
+def test_the_l1_term_pulls_every_link_read_or_not_and_no_diagonal():
+    """``sigmaL1``: the term is the sum of the sizes of W at every link, so a
+    link the step does not read (its concept not read) is pulled toward
+    zero as the links read are; a slot's diagonal is not summed and takes no
+    gradient from it; compiled, the term is the same sum."""
+    order = Order0(5, 6, [(1, 0, 1), (4, 2, 1), (2, 3, 1), (1, 4, 1), (2, 0, 1)])
     sigma = order.sigma
     sigma.l1 = .25
     with torch.no_grad():
         sigma.value[:sigma.nnz].mul_(1 + torch.rand(sigma.nnz))
+    n = sigma.nnz
+    link = sigma.entry_kind[:n] != sigma.DIAGONAL
+    assert int(link.sum()) and not bool(link.all())
     sizes = sigma.w(occupied_only=True).detach().abs()
-    torch.testing.assert_close(sigma.distance().detach(), sizes.sum(), rtol=0, atol=0)
+    torch.testing.assert_close(sigma.distance().detach(), sizes[link].sum(), rtol=0, atol=0)
     compiled = torch.compile(sigma.distance, backend='eager')
-    torch.testing.assert_close(compiled().detach(), sizes.sum(), rtol=0, atol=0)
-    assert float(compiled()) > 0
-    # Concept 2 on row 3 is not read: row 3 is not among the inputs and
-    # concept 2 not among the rows read.
-    unread = sigma.find(2, 3)
+    torch.testing.assert_close(compiled().detach(), sizes[link].sum(), rtol=0, atol=0)
+    grad, = torch.autograd.grad(sigma.distance(), sigma.value)
+    assert bool((grad[:n][~link] == 0).all()) and bool((grad[:n][link] != 0).all())
+    # Concept 2 on row 0 is a link not read: concept 2 is not among the rows read.
+    unread = sigma.find(2, 0)
+    assert bool(link[unread])
     (order(torch.rand(3, 2, 2), [0, 2, 4], [1, 4, -1]).sum() + sigma.l1 * sigma.distance()).backward()
-    assert float(sigma.value.grad[unread]) == pytest.approx(sigma.l1 * float(torch.sign(sigma.value[unread])))
+    scale = sigma._scale_of(unread)
+    assert float(sigma.value.grad[unread]) == pytest.approx(
+        sigma.l1 * scale * float(torch.sign(sigma.w()[unread])))
     before = float(sizes[unread])
     with torch.no_grad():
         sigma.value.sub_(.1 * sigma.value.grad)
