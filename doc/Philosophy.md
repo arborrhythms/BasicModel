@@ -1112,6 +1112,21 @@ unnoticed: it is not that silence adds error, but that it removes the
 occasions on which error would show. Speech without negation keeps those
 occasions and still says nothing that the percepts do not carry.
 
+The silent way has the opposite strength. Alec:
+
+> quietism forces an operation that cannot be negative, insofar as it
+> works, because there is no negation there (even though it might result in
+> less wisdom).
+
+The Not first stands above order zero, so a mind that stays at order zero
+has no place where a denial could be formed. Its freedom from the imagined
+is a fact of its structure and needs no restraint to keep. The speaking
+mind's freedom is a restraint: its higher orders are there, and the Not is
+held at nothing by a setting that could be raised. So the trade is between
+a guarantee and a surface. Silence cannot go wrong in this one way and has
+fewer occasions to be corrected in the others; speech without negation has
+those occasions and has to keep refraining.
+
 ### Identity is an expectation
 
 > Identity has to be carried by expectation or prediction because (at least
