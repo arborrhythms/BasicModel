@@ -126,6 +126,17 @@ things, and none of it is in the positive cube of percepts. It is a true
 relative truth where the percepts go on bearing the binding out, and it
 ends when they stop: forgetting by value and MTM's expiry remove it, and
 nothing of what was met is lost with it.
+This does not make identity nothing. Alec (2026-11-30): "the perfected
+relative truth corresponds to a true basis of suchness, so there is an
+identity in that sense of being a specifically characterized entity." An
+identity with nothing imagined in it, every binding borne out by what was
+met, answers to something that is there: the particulars themselves, each
+specifically characterised (*svalakṣaṇa*,
+[below](#valid-cognition-in-dharmakirti)), and the basis that lets them be
+bound truly
+([the conceptual relative only](#three-values-at-order-zero-privation-and-the-three-natures-alec-2026-11-30)).
+What is denied is an identity over and above them, a thing that would
+remain if they were taken away.
 The ethical reading is in [Ethics](../../doc/Ethics.md#witnessing-plants-the-seeds-of-identity-alec-2026-10-23).
 
 ## Direct Perception and the Conceptual Overlay (Gelug)
