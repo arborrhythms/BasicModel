@@ -962,6 +962,88 @@ is dark. The fork at the spoon's place is not seen to be absent. It is
 unlit, and only a concept above, by a weight learned on the spoon, says
 "not a fork".
 
+### Three values at order zero: privation and the three natures (Alec, 2026-11-30)
+
+A concept of order zero sums its weights on the percepts present. A percept
+is a presence in `[0, 1]` and has nothing against it; a weight may be above
+or below zero. So the concept has three readings and no fourth:
+
+| Value | What it says |
+| --- | --- |
+| +1 | perceived: percepts are present that tell for it |
+| 0 | nothing bearing on it was perceived |
+| -1 | percepts are present that tell against it |
+
+Alec, on the last row:
+
+> a -1 from a signed sigma at basic level [...] does not allow the presence
+> of an imaginary, as would a higher-level negation.
+
+A weight below zero can only take away, and only where a percept stands.
+Nothing at order zero is lit by an absence. Above order zero a symbol has a
+lane against as well as a lane for, and the Not exchanges them, so a concept
+can be lit by the denial of another with no percept behind it. That is the
+first place something can be present to the mind that perception did not
+give.
+
+**Augustine's privation of the good.** In the *Enchiridion* (chapters 11 to
+14) evil has no nature of its own: it is the loss of good in something that
+is good, and "there can be no evil where there is no good". The table says
+the same of the negative. The value 0 is the plain absence, which has no
+being and carries nothing. The value -1 is not an absence either: it exists
+only as a weight on something that is there, so there is no against without
+a presence, as there is no privation without a good to be deprived. Order
+zero cannot hold a thing made of lack.
+
+**The three natures.** Alec maps Yogācāra's three natures onto the same
+structure:
+
+> imaginary as I just said, but absolute/relative as world-line-from-percepts
+> vs definition-via-isomorphic-conceptual-space.
+
+- *The imagined* (*parikalpita*) is what a negation above order zero allows:
+  a concept lit with nothing present for it, and taken as a thing.
+- *The dependent*, the relative (*paratantra*), is a thing's definition in
+  conceptual space: what it is by way of the other concepts, in a space
+  whose relations answer to the relations among things. The spoon as "not a
+  fork" is of this kind ([above](#the-spoon-and-the-fork-ultimate-and-relative-nature-alec-2026-11-26)).
+- *The perfected*, the absolute (*pariniṣpanna*), is the world-line as it
+  comes from percepts: the presences at their places and times, in the
+  positive cube, before any concept is read of them.
+
+Vasubandhu's own formula fits it: the perfected is the dependent with the
+imagined absent from it (*Triṃśikā* 21). Here the concepts keep reading the
+percepts, and nothing is lit that the percepts do not carry. Where it
+strains: for Vasubandhu the imagined is first the split of grasper and
+grasped, which is wider than a concept lit by a denial; and the perfected is
+not a set of sense contents but the absence of that split. As with
+Shantideva above, "absolute" in Alec's words is nearer Dharmakīrti's
+particular than the school's ultimate. An earlier passage
+([Buddhist Epistemology](#buddhist-epistemology)) reads the three natures of
+identity over time; this one reads them of a single moment's perception.
+
+**This relative is the conceptual relative only.**
+
+> the deeper pratitya samutpada means that the world itself is a basis that
+> is capable supporting the conceptual isomorphism. We can't say what it is
+> beyond the words, but there is a true relative truth and a false relative
+> truth which would not otherwise be sustained.
+
+The dependence described above is of one concept on others, inside the
+model. Dependent origination (*pratītyasamutpāda*) in the deeper sense is
+not that. It is that the world is such that a conceptual space can be
+isomorphic to it at all: its relations hold steadily enough for definitions
+to answer to them. The model has no access to what that basis is apart from
+the words and percepts through which it is met, and makes no claim about it.
+What it can show is the consequence. Some definitions go on agreeing with
+the percepts and some do not, and that difference could not persist if the
+world gave no support to one over the other. This is the distinction later
+Madhyamaka draws between true and false convention (*tathya-* and
+*mithyā-saṃvṛti*, in Jñānagarbha's *Satyadvayavibhaṅga*): water and a mirage
+both appear, and only one of them wets. In the model the true relative is a
+definition the percepts keep bearing out, and the false relative is one they
+do not, the imagined among them.
+
 ### Identity is an expectation
 
 > Identity has to be carried by expectation or prediction because (at least
