@@ -8,7 +8,6 @@ import torch
 
 import Salience
 from BasicPercepts import PerceptBank
-from ConceptSpread import Structure
 from PerceptField import PerceptField
 
 
@@ -154,13 +153,28 @@ def test_56b_a_concept_of_a_property_alone_lights_the_events_that_carry_it():
 def test_56d_a_not_entry_gives_its_share_to_the_rows_against_lane():
     """(d) A requested concept with a Not entry on a row gives its share to
     that row's against lane; with a for entry, to its for lane."""
+    # Above order zero: a kind's way back, the inverse of its diagonal,
+    # 1 / .7, on the lane of the symbol its diagonal reads (the Not's
+    # exchange), and the symbols' Pi to the member.
+    from symbol_fixtures import readable
+    from test_cs_sparse_weights import _cs, _mint_row
     for negated, lane in ((True, 1), (False, 0)):
-        graph = Structure(torch.tensor([0]), torch.tensor([1]), torch.tensor([.7]), torch.tensor([negated]),
-                          1, 0, 1, 0, ())
-        request = torch.tensor([[[[1., 0.]]]])
-        grad = Salience._down(graph, request, torch.zeros(2, 1, 1, 2), 1)
-        print(dict(negated=negated, row=grad[1, 0, 0].tolist()))
-        assert grad[1, 0, 0, lane] == pytest.approx(.7) and grad[1, 0, 0, 1 - lane] == 0.
+        cs = _cs(nS=64, order=2)
+        x, A = _mint_row(cs, 0, 9001), _mint_row(cs, 1, 9101)
+        readable(cs, x)
+        cs.install_order_zero().add(x, 0, 1.)
+        cs.add_concept_edge(A, x)
+        store = cs._concept_allocator.layer(0)
+        thing, = cs.things_reading(A, x)
+        own = store.owner_of_column(1, store.column_of_thing(thing))
+        _, sigma, local = store.sigma_of(own)
+        with torch.no_grad():
+            sigma.set_w(sigma.find(local, store.column_of_thing(thing)), -.7 if negated else .7)
+        request = torch.zeros(int(cs.nVectors), 1, 1, 2)
+        request[own, 0, 0, 0] = 1.
+        down = Salience.above(cs, request)
+        print(dict(negated=negated, row=down[x, 0, 0].tolist()))
+        assert float(down[x, 0, 0, lane]) == pytest.approx(1 / .7) and float(down[x, 0, 0, 1 - lane]) == 0.
     # At order zero (eighth pass, rule 79): the Sigma's way back, the
     # inverse of the entry, 1 / .7, on the row's lane the entry reads.
     from Layers import NotLayer3, SparseSigmaLDU
@@ -708,43 +722,13 @@ def test_43_a_word_read_at_for_one_and_against_a_trace_is_interpreted():
     assert select_occurrence(occurrence_probabilities(value), sample=False).tolist() == [0]
 
 
-# --- The salience map against the framework's backward (certificate 31) -----
+# --- The way down above order zero in a model (certificate 31) --------------
 
-def _framework_down(graph, request, values, readings, depth):
-    """The way down of the structure by the framework's backward: the way up
-    unrolled ``depth`` times with each Sigma linear in its children (before
-    its squash) and each symbol's Pi linearized at the open run's values."""
-    keep = graph.child < graph.part_start
-    parent, child = graph.parent[keep], graph.child[keep]
-    weight, negated = graph.weight[keep].detach().to(request), graph.negated[keep]
-    is_symbol = (parent >= graph.concepts) & (parent < graph.percept_start)
-    symbol = is_symbol[:, None, None, None]
-    # A symbol's member is passed the product of its other members' values,
-    # each raised to its weight.
-    others = torch.ones_like(values.index_select(0, child))
-    for e in is_symbol.nonzero().flatten().tolist():
-        for f in (is_symbol & (parent == parent[e])).nonzero().flatten().tolist():
-            if f != e:
-                others[e] = others[e] * values[child[f]] ** weight[f]
-    coeff = torch.where(symbol, others, 1.) * weight[:, None, None, None]
-    leaves = request.new_zeros(graph.size, request.shape[1], readings, 2).requires_grad_()
-    x = leaves
-    for _ in range(depth):
-        lanes = x.index_select(0, child)
-        lanes = torch.where(negated[:, None, None, None], lanes.flip(-1), lanes)
-        x = leaves + torch.zeros_like(leaves).index_add(0, parent, coeff * lanes)
-    asked = request[:graph.concepts, :, None, :].clamp_min(0.)
-    loss = (asked * x[:graph.concepts]).sum()
-    return torch.autograd.grad(loss, leaves)[0]
-
-
-def test_31a_the_transposes_give_the_frameworks_backward_in_the_model(tmp_path, monkeypatch):
-    """(a) In a model, on "alpha gamma": the structure passed down by its
-    weights and the symbols' derivatives (``Salience._down``, which carries
-    the request above order zero) against the framework's backward on the
-    same local derivatives (atol 1e-6). Ported (eighth pass): the first Pi's
-    part (``Salience.first_pi``) is gone with the transposes."""
-    import ConceptSpread
+def test_31a_the_way_down_keeps_each_row_where_nothing_differs_in_the_model(tmp_path, monkeypatch):
+    """(a) In a model, on "alpha gamma": the field read up through every
+    order goes back down unchanged (each concept above order zero is what
+    it reads of the rows below, so no difference goes down), exactly; and a
+    word's request goes down to its basic percept's row by the inverses."""
     import SentenceLooks
     from test_item18_expect import read
     from taught_cut import taught_cut
@@ -753,42 +737,20 @@ def test_31a_the_transposes_give_the_frameworks_backward_in_the_model(tmp_path, 
         banks = held_banks(monkeypatch)
         read(model, 'alpha gamma')
         owner, bank = model._concept_owner(), banks[-1]
-        basic = owner.basic_percepts
-        perception = basic.read_bank(bank)
-        readings = perception.values.shape[2]
-        graph = ConceptSpread.structure(owner, perception.values.device)
-        # The open run's values: the order-zero concepts as read, the
-        # symbols the product of what they hold.
         with torch.no_grad():
-            field = owner.cs_read_bank(bank, publish=False)
-        values = field.new_zeros(graph.size, field.shape[1], readings, 2)
-        width = min(len(field), graph.concepts)
-        values[:width] = field[:width]
-        held = (graph.parent >= graph.concepts) & (graph.parent < graph.percept_start)
-        logs = torch.log(values.index_select(0, graph.child[held]).clamp_min(1e-30))
-        product = torch.exp(values.new_zeros(values.shape).index_add(0, graph.parent[held], logs))
-        is_symbol = torch.zeros(graph.size, dtype=torch.bool)
-        is_symbol[graph.concepts:graph.percept_start] = True
-        values = torch.where(is_symbol[:, None, None, None], product, values)
-        alpha, gamma = word_rows(model, 'alpha', 'gamma')
-        concepts = model._attention_word_concepts[:, :2]
-        words = start_request(model)
-        depth = 2 * (len(owner._order_caps()) + 1)
-        compared = {}
-        for name, request in (('words', words),
-                              ('alpha', SentenceLooks.word_request(model, concepts, torch.tensor([0])))):
-            request = request.to(values)
-            asked = request[:, :, None].expand(-1, -1, readings, -1)
-            mine = Salience._down(graph, asked, values, depth)
-            theirs = _framework_down(graph, request, values, readings, depth)
-            upto = graph.part_start
-            compared[name] = float((mine[:upto] - theirs[:upto]).abs().max())
-            assert float(mine[graph.percept_start:upto].abs().sum()) > 0
-            torch.testing.assert_close(mine[:upto], theirs[:upto], atol=1e-6, rtol=0)
-        # Ported (eighth pass): the first Pi passed down by its transposes
-        # (``Salience.first_pi``) against the framework's backward is gone;
-        # the first Pi's way back is the row's read (``rows_read``).
-        print('largest difference from the framework:', compared)
+            field = owner.cs_forward_content(owner.cs_read_bank(bank))
+        V = int(owner.nVectors)
+        rows = owner._field_inventory_rows(field.device)
+        rows = rows[:, None].expand(-1, field.shape[1]) if rows.ndim == 1 else rows
+        index = torch.where(rows >= 0, rows, V)[..., None, None].expand_as(field)
+        concepts = field.new_zeros(V + 1, *field.shape[1:]).scatter_add(0, index, field)[:V]
+        down = Salience.above(owner, concepts, charted=True)
+        print(dict(lit=int((concepts.amax(-1) > 0).sum()), moved=float((down - concepts).abs().max())))
+        assert torch.equal(down, concepts)
+        concepts_of = model._attention_word_concepts[:, :2]
+        request = SentenceLooks.word_request(model, concepts_of, torch.tensor([0]))
+        asked = Salience.asked_rows(owner, bank.rows, request)
+        assert float(asked[..., 0].amax()) > 0
     finally:
         model.End()
 

@@ -15378,6 +15378,22 @@ class ConceptualSpace(Space):
             rows = torch.arange(sum(self._order_caps()), dtype=torch.long)
         return rows.to(device=device)
 
+    @staticmethod
+    def _field_by_row(field, addresses, rows):
+        """Each of ``rows`` concept rows' lanes ``[rows, B, L, 2]`` from the
+        field ``[S, B, L, 2]`` at its seats ``addresses`` ``[S', B]`` (a
+        row's last seat; nothing where it has none)."""
+        S, B = field.shape[:2]
+        if not S:
+            return field.new_zeros(rows, *field.shape[1:])
+        ids = addresses[:S].T
+        seats = torch.arange(ids.shape[1], device=ids.device).expand_as(ids)
+        inverse = ids.new_full((B, rows + 1), -1).scatter_reduce(
+            1, torch.where((ids >= 0) & (ids < rows), ids, rows), seats, 'amax')[:, :rows]
+        pages = torch.arange(B, device=field.device)[:, None]
+        taken = field.transpose(0, 1)[pages, inverse.clamp_min(0)]                  # [B, rows, L, 2]
+        return (taken * (inverse >= 0)[..., None, None].to(taken)).transpose(0, 1)
+
     def _field_caps(self):
         """Transient packed widths; persistent inventory order slices stay fixed."""
         return getattr(self, '_cs_field_caps', self._order_caps())
@@ -15542,7 +15558,7 @@ class ConceptualSpace(Space):
 
         reached = read_streams(self, closure, axis=1)
         orders = max(2, int(self._symbolic_order)) + 1
-        from FieldProjection import field_seats, reached_entries, seated_names
+        from FieldProjection import field_seats, seated_names
         names, live = seated_names(_concept_alloc_of(self), S, rows_t)
         blocks = self._order_caps()[:orders]
         blocks = tuple(blocks) + (0,) * (orders - len(blocks))
@@ -15564,16 +15580,11 @@ class ConceptualSpace(Space):
                 nomination_ids = None
         else:
             nomination_ids = names[:-1][reached.any(1) & (names[:-1] >= 0)].unique()
-        # Retain only the physical addresses used by the field's Sigma.
-        # A trial that grows a different store gets its own binding on read.
+        # The symbols' members, read by every order's way up, made on the
+        # host before a forward compiled whole reads them.
         parent = visible_store(store)
-        if (not torch.compiler.is_compiling() and getattr(parent, '_thing_columns', False)
-                and parent.nnz and not torch.is_inference(rows)):
-            topology = parent.inventory_indices(parent.nOutput, device)
-            plan = reached_entries(reached, topology)
-            self.__dict__['_cs_rung_entries'] = rows, rows._version, topology, B, plan
-        else:
-            self.__dict__.pop('_cs_rung_entries', None)
+        if not torch.compiler.is_compiling() and getattr(parent, '_thing_columns', False):
+            parent._symbol_members(device)
         object.__setattr__(self, '_cs_field_caps', tuple(caps))
         object.__setattr__(self, '_cs_field_rows', rows)
         object.__setattr__(self, '_cs_field_concept_ids', ids)
@@ -16066,25 +16077,30 @@ class ConceptualSpace(Space):
         from CandidateGrowth import visible_store
         store = visible_store(_concept_alloc_of(self).layer(0))
         if getattr(store, '_thing_columns', False):
-            from FieldProjection import seated_rung
-            if (store.values is None or not store.values.numel()) if torch.compiler.is_compiling() else (not store.nnz or store.values is None):
-                return field.new_zeros(end - start, *field.shape[1:])
-            topology = store.inventory_indices(store.nOutput, field.device)
-            staged = self.__dict__.get('_cs_rung_entries')
-            plan = None
-            if (not torch.compiler.is_compiling() and staged is not None and staged[0] is addresses
-                    and staged[1] == addresses._version and staged[2] is topology and staged[3] == field.shape[1]):
-                plan = staged[4]
+            from Layers import NotLayer3
+            width = end - start
+            if width <= 0 or not len(store.orders) or (not torch.compiler.is_compiling() and not store.nnz):
+                return field.new_zeros(max(width, 0), *field.shape[1:])
+            B = field.shape[1]
+            addresses = addresses.to(field.device)
+            if addresses.ndim == 1:
+                addresses = addresses[:, None].expand(-1, B)
+            lanes = self._field_by_row(field, addresses, int(store.nOutput))
             delayed = None
             if store.__dict__.get('_delayed_columns'):
-                # The entries on concepts one step back read the kept
-                # activations, not the field (item 1.4).
-                rows, sources, positions = store.delayed_entries(field.device)
-                if len(rows):
-                    delayed = (rows, positions, self.delayed_concepts(sources, field.shape[1], field.device))
-            return seated_rung(field, addresses.to(field.device), store.values,
-                               topology, store.nOutput, start, end, plan, delayed=delayed,
-                               powers=store.symbol_powers(topology))
+                # A concept one step back reads the kept activations, not
+                # the field (item 1.4).
+                delayed = self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device)
+            options = NotLayer3.options(store.column_lanes(lanes, delayed))
+            columns = torch.arange(store.nInput, device=field.device)
+            seats = addresses[start:end]
+            # Each seat is of one order, read through that order's Sigma.
+            total = field.new_zeros(width, *field.shape[1:3])
+            for order, sigma in zip(store._order_of_sigma, store.orders):
+                lo = store.order_start(order)
+                local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
+                total = total + sigma.forward(options, columns, local, stream_rows=True)
+            return signed_lanes(total)
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
                 inventory_rows=addresses[:, b]) for b in range(field.shape[1])], 1)

@@ -372,6 +372,10 @@ class ConceptualField:
     # (percept row, start; ``-1`` where none): the delimiters held between
     # the readings, pasted whole on the way back.
     said: Any = None
+    # Each concept's two lanes at its inventory row after the open pass's
+    # priming ``[V, B, readings, 2]``, every concept whether it has a seat
+    # or not; the reconstruction goes down from it where it is given.
+    primed: Any = None
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -389,6 +393,7 @@ class ConceptualField:
         object.__setattr__(value, 'percepts', self.percepts)
         object.__setattr__(value, 'wires', self.wires)
         object.__setattr__(value, 'said', self.said)
+        object.__setattr__(value, 'primed', None)
         return value
 
 

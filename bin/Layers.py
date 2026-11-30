@@ -6135,17 +6135,25 @@ class SparsePiLDU(SparseLDULayer):
         lanes ``z`` ``[nOutput, ..., 2]``: ``exp(back(log z))``, in 0 to 1;
         an input no output reads, or one held by no slot, comes back at one,
         the empty product's."""
-        inputs = torch.as_tensor(inputs, dtype=torch.long).reshape(-1)
-        S = self._slots
         tiny = torch.finfo(z.dtype).tiny
         logs = torch.log(torch.where(z > tiny, z, torch.full_like(z, tiny)).clamp(max=1.))
-        at = self.output_slot.to(z.device)
-        y = logs.new_zeros(S + 1, *z.shape[1:]).index_add(0, torch.where(at >= 0, at, S), logs)[:S]
-        back = torch.exp(self.back(y)) if self.nnz else torch.ones_like(y)
-        back = torch.cat((back, back.new_ones(1, *back.shape[1:])))
-        slot = self.input_slot.to(z.device).index_select(0, inputs.clamp(0, self.nInput - 1).to(z.device))
-        held = (inputs.to(z.device) >= 0) & (slot >= 0)
-        return back.index_select(0, torch.where(held, slot, S)).clamp(0., 1.)
+        return torch.exp(self.back_logs(logs, inputs)).clamp(0., 1.)
+
+    def back_logs(self, y, inputs):
+        """The way back in the log domain: the logs of the memberships of
+        ``inputs`` ``[P]`` from every output's logs ``y`` ``[nOutput, ...,
+        2]``, by :meth:`SparseLDULayer.back`; nothing (the empty product's
+        log) for an input no slot holds."""
+        inputs = torch.as_tensor(inputs, dtype=torch.long).reshape(-1)
+        compiling = torch.compiler.is_compiling()
+        S = self.slot_diagonal.numel() if compiling else self._slots
+        at = self.output_slot.to(y.device)
+        x = y.new_zeros(S + 1, *y.shape[1:]).index_add(0, torch.where(at >= 0, at, S), y)[:S]
+        back = self.back(x) if compiling or self.nnz else torch.zeros_like(x)
+        back = torch.cat((back, back.new_zeros(1, *back.shape[1:])))
+        slot = self.input_slot.to(y.device).index_select(0, inputs.clamp(0, self.nInput - 1).to(y.device))
+        held = (inputs.to(y.device) >= 0) & (slot >= 0)
+        return back.index_select(0, torch.where(held, slot, S))
 
 
 #: The order-zero Sigmas that admit and drop their own entries, each ticked
@@ -6456,6 +6464,28 @@ class SparseSigmaLDU(SparseLDULayer):
         row not among ``inputs`` reads zero, and each row is read once, at
         its first place. With stream_rows, rows[R,B] supplies each stream's
         own output seats in the shared inventory."""
+        found = self._sums(options, inputs, rows, stream_rows)
+        if found is None:
+            return options.new_zeros(self._read_shape(options, rows, stream_rows))
+        total, value, inputs, first, rows = found
+        if total.requires_grad and not torch.compiler.is_compiling() and self.period > 0:
+            self._tap(total, value, inputs, first, rows, stream_rows)
+        return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
+
+    def sums(self, options, inputs, rows):
+        """Each of ``rows``' sum before the chart, ``[R, ...]``, read as
+        :meth:`forward` reads it; no candidate is tapped."""
+        found = self._sums(options, inputs, rows, False)
+        return options.new_zeros(self._read_shape(options, rows, False)) if found is None else found[0]
+
+    @staticmethod
+    def _read_shape(options, rows, stream_rows):
+        rows = torch.as_tensor(rows)
+        return (len(rows) if stream_rows else rows.numel(), *options.shape[1:-1])
+
+    def _sums(self, options, inputs, rows, stream_rows):
+        """``(sums, values, inputs, first place of each input, rows)`` of
+        the way up, or ``None`` where nothing is read."""
         device = options.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         rows = torch.as_tensor(rows, dtype=torch.long, device=device)
@@ -6464,11 +6494,10 @@ class SparseSigmaLDU(SparseLDULayer):
                 raise ValueError('per-stream Sigma seats require rows[R,B] and options[P,B,...,2]')
         else:
             rows = rows.reshape(-1)
-        shape = (len(rows), *options.shape[1:-1])
         compiling = torch.compiler.is_compiling()
         S = self.slot_diagonal.numel() if compiling else self._slots
         if not len(rows) or not len(inputs) or not (S if compiling else self.nnz):
-            return options.new_zeros(shape)
+            return None
         value = options[..., 0]
         ordered, by = torch.sort(inputs, stable=True)
         first = torch.ones_like(ordered, dtype=torch.bool)
@@ -6487,11 +6516,9 @@ class SparseSigmaLDU(SparseLDULayer):
             total = y[seats, torch.arange(rows.shape[1], device=device)]
         else:
             total = y.index_select(0, seats)
-        if total.requires_grad and not compiling and self.period > 0:
-            # Each input once, at its first place, as the entries read it.
-            first = torch.zeros_like(once).scatter(0, by, once)
-            self._tap(total, value, inputs, first, rows, stream_rows)
-        return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
+        # Each input once, at its first place, as the entries read it.
+        first = torch.zeros_like(once).scatter(0, by, once)
+        return total, value, inputs, first, rows
 
     def reverse(self, y, inputs):
         """The signed values of rows ``inputs`` ``[P, ...]`` from every
@@ -6907,7 +6934,10 @@ class ConceptStore(Layer):
     its slot's diagonal, begun at one (:meth:`own`). Nothing else writes a
     weight.
 
-    The readers see the orders joined as one sparse matrix over the store's
+    The way up reads each order through its own Sigma
+    (:meth:`SparseSigmaLDU.forward`, over :meth:`column_lanes`), so each
+    order taps its concepts' error and admits by it as order zero does.
+    Other readers see the orders joined as one sparse matrix over the store's
     rows and columns: ``_rows``, ``_cols``, ``_index`` and ``values`` (W at
     each entry, :meth:`SparseLDULayer.w`), order by order, each order's
     entries in its own order. A view may stand its own in its ``__dict__``.
@@ -7253,6 +7283,75 @@ class ConceptStore(Layer):
         entries = held[1].to(topology[0].device)
         weights = table.weights().to(entries.device)
         return torch.where(entries >= 0, weights[entries.clamp_min(0)], weights.new_ones(()))
+
+    @torch.no_grad()
+    def _symbol_members(self, device):
+        """Each symbol's members as its Pi weighs them: their rows ``[room,
+        K]`` (the principal first, ``-1`` past them), the Pi's entry on each
+        (``-1``: none) and whether every member has a row ``[room]``. Kept
+        until a symbol or a row changes."""
+        table = self.symbol_table
+        key = (id(table), table.revision, len(self._tensor_rows), getattr(self, '_record_revision', 0),
+               self._room, torch.device(device))
+        held = self.__dict__.get('_symbol_members_held')
+        if held is not None and (held[0] == key or torch.compiler.is_compiling()):
+            return held[1]
+        room, K = int(self._room), table.ENTRIES_PER_ROW
+        rows = [[-1] * K for _ in range(room)]
+        entries = [[-1] * K for _ in range(room)]
+        complete = [False] * room
+        pi = table.pi
+        weights = pi.w(occupied_only=True).tolist() if pi.nnz else []
+        members = {}
+        for entry, (symbol, member) in enumerate(pi._entry_pairs[:pi.nnz]):
+            if symbol == member or weights[entry] > 0:
+                members.setdefault(symbol, []).append((symbol != member, entry, member))
+        for symbol in range(room):
+            found = sorted(members.get(symbol, ()))
+            if table.brought[symbol] < 0 or not found or found[0][0]:
+                continue
+            seated = [self._tensor_rows.get(('concept', table.brought[member])) for _, _, member in found]
+            complete[symbol] = all(row is not None for row in seated)
+            for k, ((_, entry, _), row) in enumerate(zip(found[:K], seated)):
+                rows[symbol][k] = -1 if row is None else int(row)
+                entries[symbol][k] = entry
+        result = (torch.tensor(rows, dtype=torch.long, device=device).reshape(room, K),
+                  torch.tensor(entries, dtype=torch.long, device=device).reshape(room, K),
+                  torch.tensor(complete, dtype=torch.bool, device=device))
+        self.__dict__['_symbol_members_held'] = key, result
+        return result
+
+    def column_lanes(self, lanes, delayed=None):
+        """Each column's two lanes ``[nInput, ..., 2]`` from each concept
+        row's ``lanes`` ``[nOutput, ..., 2]``: a symbol's by the symbols' Pi,
+        the product of its members' lanes, each raised to its weight (a
+        symbol with a member that has no row reads nothing); the bias's, one
+        for and nothing against; with the unit delay, each concept's one
+        step back, ``delayed`` ``[nOutput, B, 2]`` (nothing where not given),
+        the same at every place after ``B``."""
+        rows, entries, complete = self._symbol_members(lanes.device)
+        room, K = rows.shape
+        trailing = lanes.shape[1:]
+        ones = (1,) * len(trailing)
+        if self.symbol_table.covered:
+            weights = self.symbol_table.weights().to(lanes)
+            powers = torch.where(entries >= 0, weights[entries.clamp_min(0)], weights.new_ones(()))
+            operands = lanes.index_select(0, rows.clamp_min(0).flatten()).reshape(room, K, *trailing)
+            operands = torch.where((rows >= 0).reshape(room, K, *ones), operands, 1.)
+            symbols = operands.pow(powers.reshape(room, K, *ones)).prod(1)
+        else:
+            symbols = lanes.index_select(0, rows[:, 0].clamp_min(0))
+        symbols = symbols * complete.reshape(room, *ones).to(lanes)
+        bias = torch.zeros_like(lanes[:1])
+        bias[..., 0] = 1.
+        parts = [symbols, bias]
+        if self.__dict__.get('_delayed_columns'):
+            before = torch.zeros_like(lanes)
+            if delayed is not None:
+                before = before + delayed.to(lanes).reshape(
+                    *delayed.shape[:2], *((1,) * (len(trailing) - 2)), 2)
+            parts.append(before)
+        return torch.cat(parts)
 
     def column_of_thing(self, thing):
         """The column of ``thing`` (``None``: the bias; ``('delayed', r)``:

@@ -476,30 +476,16 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
     # Each leaf's concepts of every order at their inventory rows, two
     # lanes each (for, against).
     cs.install_order_zero()
-    from SentenceField import inventory
-    from CandidateGrowth import read_streams
-    from Salience import reverse, tops
-    rows_at = inventory(cs, field)
+    from SentenceField import field_concepts
+    from Salience import reverse
     value = field.evidence
-    if rows_at.ndim == 1:
-        rows_at = rows_at[:, None]
-    # Accumulate every lane of each stream independently. A spare row
-    # absorbs padding without reading its indices back.
-    V = int(cs.nVectors)
-    address = torch.where((rows_at >= 0) & (rows_at < V), rows_at, V)
-    address = address[..., None, None].expand_as(value)
-    concepts = value.new_zeros(V + 1, B, E, 2).scatter_add(0, address, value)[:-1]
+    concepts = field_concepts(cs, field)
     # The model's way back (Salience.reverse, the one attention's request
-    # takes) from the concepts that nothing the reading reached above them
-    # reads: down each higher order's Sigma, Not and symbols' Pi, then the
-    # order-zero Sigma's way back, then the first Pi's: the recreated
-    # .what. A concept a reached concept reads is given what comes down to
-    # it.
+    # takes) from every active concept: each order above zero undone by its
+    # own inverse, then the order-zero Sigma's way back, then the first
+    # Pi's: the recreated .what.
     rows = list(range(len(basic.index)))
-    lit = concepts.detach().amax(-1) > 0
-    top = read_streams(cs, lambda: tops(cs, lit)[..., None], axis=1)
-    held = reverse(cs, concepts * top.to(concepts), rows, values=concepts.detach(),
-                   charted=True)[..., 0]                                     # [R, B, E]
+    held = reverse(cs, concepts, rows, charted=True)[..., 0]                 # [R, B, E]
     kept = basic.kept_percept(rows)[0].to(held)                        # [R, width]
     # A leaf's .what is present as its greatest row that keeps a what is,
     # through the chart (tanh); a place row gives back no .what.

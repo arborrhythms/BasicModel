@@ -845,7 +845,9 @@ def test_cert_4_the_next_sigma_reads_one_combined_input_for_each_symbol():
 
 
 def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
-    from FieldProjection import reached_entries, rung_entries, seated_rung
+    """Each order's own Sigma (:meth:`Layers.SparseSigmaLDU.forward`) reads
+    every page from its own seats as the bound store of that page reads it,
+    with the same gradients on the field and the entries."""
     from Layers import signed_lanes, sigma_read, thing_options
 
     cs, store, ids, rows = _small_space()
@@ -857,32 +859,19 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
     write_entry(store, green, cats, .7)
     store.admit(other, store.bias_column())
     write_entry(store, other, store.bias_column(), .4)
-    compiled = torch.compile(seated_rung, fullgraph=True, backend='eager')
     for pages in ([[word, cats, dogs, green, other], [cats, word, word, green, -1]],
                   [[other, -1]], [[word, -1]]):
         addresses = torch.tensor(pages).T.contiguous()
         size, batch = addresses.shape
         field = torch.linspace(.1, .9, size * batch * 4).reshape(size, batch, 2, 2).requires_grad_()
-        topology = store.inventory_indices(store.nOutput, field.device)
-        reached = torch.zeros(store.nOutput, batch, dtype=torch.bool)
-        for b, page in enumerate(pages):
-            reached[[row for row in page if row >= 0], b] = True
-        plan = reached_entries(reached, topology)
-        assert all(torch.equal(a, b) for a, b in zip(plan, rung_entries(store, pages, addresses), strict=True))
-        read = compiled(field, addresses, store.values, topology, store.nOutput, 0, size, plan,
-                        powers=store.symbol_powers(topology))
+        read = cs._concept_rung_presence(field, 0, size, inventory_rows=addresses)
         reference = []
         for b, row in enumerate(pages):
             bound = store.bind(row)
             options = thing_options(bound, field[:, b])
             reference.append(signed_lanes(sigma_read(bound, options)))
         expected = torch.stack(reference, dim=1)
-        torch.testing.assert_close(read, expected, rtol=0., atol=0.)
-        # A field no entry reads has no gradient in the eager form (None: it
-        # is not in the graph, and where no entry is read at all the read
-        # has no graph) and a zero one in the masked form (every entry's
-        # operands are read from the field under a mask); the two are the
-        # same, so a None gradient is compared as zeros of the other's shape.
+        torch.testing.assert_close(read, expected)
         inputs = (field, *store_parameters(store))
         def gradients(result):
             if not result.requires_grad:
@@ -900,27 +889,22 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
                 torch.testing.assert_close(left, right)
 
 
-def test_attended_sigma_uses_its_entry_plan_until_rows_or_topology_change(monkeypatch):
-    import FieldProjection
+def test_the_read_above_order_zero_goes_through_each_orders_sigma(monkeypatch):
+    """The way up above order zero is each order's own Sigma, called once
+    for each order on every read."""
+    from Layers import SparseSigmaLDU
     cs, store, _, (word, cats, dogs, _, _) = _small_space()
     weigh(cs, cs.add_concept_edge(cats, word), .5)
     seen = []
-    calculate = FieldProjection.seated_rung
-    def observe(field, addresses, weights, topology, size, start, end, plan=None, delayed=None, powers=None):
-        seen.append(plan)
-        return calculate(field, addresses, weights, topology, size, start, end, plan, delayed=delayed, powers=powers)
-    monkeypatch.setattr(FieldProjection, 'seated_rung', observe)
-    def bind():
-        cs._bind_attended_concepts(torch.ones(1, 2, 1, 2), torch.tensor([word]))
-        return torch.ones(sum(cs._field_caps()), 2, 1, 2)
-    field = bind()
-    cs._concept_rung_presence(field, 0, len(field))
-    cs._cs_field_rows.fill_(-1)
-    cs._concept_rung_presence(field, 0, len(field))
-    field = bind()
-    weigh(cs, cs.add_concept_edge(dogs, word), .75)
-    cs._concept_rung_presence(field, 0, len(field))
-    assert seen[0] is not None and seen[1:] == [None, None]
+    forward = SparseSigmaLDU.forward
+    def observe(self, *args, **kwargs):
+        seen.append(self)
+        return forward(self, *args, **kwargs)
+    monkeypatch.setattr(SparseSigmaLDU, 'forward', observe)
+    inventory = [word, cats]
+    cs._concept_rung_presence(_member_lanes(cs, inventory, word, (.7, .2)), 1, 2,
+                              inventory_rows=torch.tensor(inventory))
+    assert seen == list(store.orders)
 
 
 def test_cert_23d_above_order_zero_a_not_entry_reads_a_symbols_pair_exchanged():

@@ -38,6 +38,42 @@ def knowing(model):
         carrier._concept_where, carrier._concept_when, None)
 
 
+def field_concepts(owner, field):
+    """Each concept's two lanes at its inventory row ``[V, B, readings,
+    2]``: the field's values after priming where it holds them
+    (:attr:`ConceptualField.primed`), else its seats' values, two seats of
+    one row summed."""
+    if field.primed is not None:
+        return field.primed
+    value = field.evidence
+    rows_at = inventory(owner, field)
+    if rows_at.ndim == 1:
+        rows_at = rows_at[:, None]
+    # A spare row absorbs padding without reading its indices back.
+    V = int(owner.nVectors)
+    address = torch.where((rows_at >= 0) & (rows_at < V), rows_at, V)
+    address = address[..., None, None].expand_as(value)
+    return value.new_zeros(V + 1, *value.shape[1:]).scatter_add(0, address, value)[:-1]
+
+
+def primed(owner, field):
+    """The field after the open pass's one priming round
+    (:func:`ConceptSpread.prime`): every concept's values after it
+    (:attr:`ConceptualField.primed`), and at each seat its row's."""
+    from dataclasses import replace
+    from ConceptSpread import prime
+    after = prime(owner, field_concepts(owner, field))
+    rows_at = inventory(owner, field)
+    if rows_at.ndim == 1:
+        rows_at = rows_at[:, None].expand(-1, field.evidence.shape[1])
+    V = int(owner.nVectors)
+    seated = (rows_at >= 0) & (rows_at < V)
+    streams = torch.arange(rows_at.shape[1], device=rows_at.device)[None]
+    at = after[rows_at.clamp(0, V - 1), streams]                              # [S, B, readings, 2]
+    evidence = torch.where(seated[..., None, None], at, field.evidence)
+    return replace(field, evidence=evidence, primed=after)
+
+
 def open_field(model, sid, a0):
     owner = model._concept_owner()
     field = ConceptualField(owner._cs_field_concept_ids,
@@ -47,6 +83,9 @@ def open_field(model, sid, a0):
     field = join(model,sid,field)
     from IntuitionField import open_field as intuit
     field = intuit(model, field)
+    # After the read up, one priming round: the values after it are the
+    # concepts' values, what the looks read and the reconstruction undoes.
+    field = primed(owner, field)
     wires = getattr(owner, '_cs_field_wires', None)
     if wires is not None:
         # A reading the bank has no occurrence for (a joined scalar) has none.

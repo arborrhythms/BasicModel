@@ -4,7 +4,7 @@ percept bank, read up again, and what it returns handed to the grammar.
 A look (§21, rules 34, 37, 39, 79 and 80): the request is ``attend``'s read
 of the conceptual field (:mod:`RequestRead`), over concepts; an occurrence's
 activity is its salience, the request carried down by the model's way back
-(:func:`Salience.reverse`) at the current field, capped at its own activity; a reading's where match is
+(:func:`Salience.reverse`), capped at its own activity; a reading's where match is
 ``exp(s - max s)`` of the salience of what it holds, applied once to the
 reading's values; the way up again over every occurrence of the bank gives
 the returned field, and the rows of the first Pi it lit most are what the
@@ -189,12 +189,12 @@ def open_look(model, sid):
     """The open look's descent (:meth:`Looks.begin` makes its read, place,
     slot and trace at each path's look zero): after the opening has read the
     sentence up through every order
-    (:meth:`Spaces.ConceptualSpace.cs_forward_content`), attention fully
-    open, what goes down is the opened field itself, from the upper leaves
-    of what it reached, by the model's way back (:func:`Salience.reverse`,
-    in :func:`FieldReverse.reverse`) to the percepts. That descent is the
-    sentence's reconstruction, made once a sentence, its gradient on every
-    weight it passes."""
+    (:meth:`Spaces.ConceptualSpace.cs_forward_content`) and primed once
+    (:func:`SentenceField.primed`), attention fully open, what goes down is
+    every active concept's value after priming, by the model's way back
+    (:func:`Salience.reverse`, in :func:`FieldReverse.reverse`) to the
+    percepts. That descent is the sentence's reconstruction, made once a
+    sentence, its gradient on every weight it passes."""
     from SentenceField import reconstruction
     return reconstruction(model, model._sentence_open_fields[int(sid)])
 
@@ -983,7 +983,7 @@ def present_band(model, B, like):
 #: What a read of the percept field publishes on the concepts' owner,
 #: restored after the readings STM holds are read (slot_readings).
 PUBLISHED = ('_percept_field', '_cs_field_where', '_cs_field_when', '_cs_field_wires',
-             '_cs_field_caps', '_cs_field_rows', '_cs_field_concept_ids', '_cs_rung_entries',
+             '_cs_field_caps', '_cs_field_rows', '_cs_field_concept_ids',
              '_cs_last_a0', '_cs_order0_raw', '_cs_level_act_tensor', '_cs_level_rows', '_cs_wave_qe')
 
 

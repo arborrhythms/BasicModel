@@ -260,6 +260,62 @@ def spread(owner, observed, *, percepts=None, structure_=None):
     return union(up, down), graph
 
 
+def prime(owner, concepts):
+    """The open pass's one priming round: every concept's values after it,
+    ``[V, B, readings, 2]``, from ``concepts`` ``[V, B, readings, 2]`` (each
+    reading apart). The spread (:func:`spread`) from every lit concept and,
+    with the unit delay, from each concept one step back by the store's
+    entries on it (a node of its own, read up by those entries and given
+    nothing to keep). What it reaches is joined with each concept's own
+    value as the product on complements, written so that a concept it does
+    not reach keeps its own value exactly; the spread is detached, so
+    nothing is taught through it."""
+    from CandidateGrowth import read_streams
+    return read_streams(owner, lambda: _prime(owner, concepts), axis=1)
+
+
+def _prime(owner, concepts):
+    from dataclasses import replace
+    V, B, E = concepts.shape[:3]
+    observed = concepts.detach().clamp(0., 1.).reshape(V, B * E, 2)
+    percepts, native = None, None
+    delayed = _delayed_edges(owner, concepts.device)
+    if delayed is not None:
+        graph = structure(owner, concepts.device)
+        rows, sources, value = delayed
+        start = graph.size
+        graph = replace(graph,
+                        parent=torch.cat((graph.parent, rows)),
+                        child=torch.cat((graph.child, start + sources)),
+                        weight=torch.cat((graph.weight, value.abs().to(graph.weight))),
+                        negated=torch.cat((graph.negated, value < 0)),
+                        parts=graph.parts + V,
+                        upper_depth=None if graph.upper_depth is None else graph.upper_depth + 1)
+        before = owner.delayed_concepts(torch.arange(V, device=concepts.device), B, concepts.device)
+        percepts = torch.cat((observed.new_zeros(graph.parts - V, B * E, 2),
+                              before.to(observed)[:, :, None].expand(V, B, E, 2).reshape(V, B * E, 2)))
+        native = graph
+    value, _ = spread(owner, observed, percepts=percepts, structure_=native)
+    reached = value[:V].reshape(V, B, E, 2).to(concepts)
+    return concepts + reached * (1. - concepts)
+
+
+def _delayed_edges(owner, device):
+    """The store's entries on concepts one step back, ``(rows, sources,
+    weights)``, or ``None`` where there are none."""
+    from Spaces import _concept_alloc_of
+    from CandidateGrowth import visible_store
+    if getattr(owner, '_concept_allocator', None) is None:
+        return None
+    store = visible_store(_concept_alloc_of(owner).layer(0))
+    if not store.__dict__.get('_delayed_columns') or store.values is None:
+        return None
+    rows, sources, positions = store.delayed_entries(device)
+    if not torch.compiler.is_compiling() and not len(rows):
+        return None
+    return rows, sources, store.values.to(device).index_select(0, positions)
+
+
 def _staged(owner, observed, percepts, stage):
     graph = structure(owner, observed.device)
     depth = 4 * (len(owner._order_caps()) + 1)
