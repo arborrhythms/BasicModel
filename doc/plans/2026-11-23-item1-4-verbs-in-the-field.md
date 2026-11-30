@@ -4117,6 +4117,25 @@ between; an absent percept gives nothing to any entry. A floating symbol is a pa
 owner. A stated "not" begins its entry at the random start's size below zero (mine: a statement
 gives the side and no value).
 
+**Alec, 2026-11-30: no explicit weight in the implicit network, but the name.** He first allowed a
+zero start off the centre at order zero ("The zero weighting can be done as you said"), then
+withdrew it the same hour: "We diverged a bit. Sigma at order zero should have small random weights
+if introduced implicitly, I think we are leaving high trust values to be created in LTM (although
+LTM can be used to train the implicit architecture, which will cause them to correspond). As far as
+the one doing the centering, I thought you were talking about the PI matrices." On my proposal that
+a weight above order zero begin by its nearness in the wiring space: "'a concept's field is
+centre-weighted as the cone is' is not what I am going for, concepts are lists of arbitrary things.
+I think we need to back out any explicit weight assignment in the implicit network." On a token and
+its type: "we should be able to establish both of those classes on extension, and take their names
+as a fact of language, and then the relation of their extensions can be used to determine the truth
+of the edge relating them taxonomically. That may even happen implicitly in virtue of slow network
+propagation as long as we set the original word-object association to 1 (which plays into mutual
+parthood...)". So: every Sigma weight begins at the random start, at order zero as above it; the
+one value given is the one of a word and what it names (mine: `bring_concept`'s weight on the
+bringing row, as built in 08da34e57b); the cone, strongest on its axis, is the Pi's (P1). Withdrawn:
+the zero start and the start by nearness. Not confirmed: that `bring_concept` is the word-object
+association he means; and whether a stated "not" may still give its entry's side.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
