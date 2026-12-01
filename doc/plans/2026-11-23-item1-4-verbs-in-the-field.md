@@ -4379,6 +4379,14 @@ withdraws "order zero's Sigma is signed". What moves with it: a present thing te
 concept is first possible at order one, not zero; a concept lit by a denial with nothing present,
 at order two; the exclusive-or of two percepts needs order one.
 
+**Alec, 2026-11-30: Animus has orders zero and one.** Asked whether animals perceive the lack of
+something, and shown that the evidence places absence in judgment and expectation and not in
+perception, he ruled on "Animus should include order one and stop there": "Lets do that, and
+mention in the doc that its a bit of an open issue whether animals can negate ideas. But this seems
+to give us one more layer of flexibility and parameterization, so lets do it." His silence on the
+shift of this morning's three values up one order I take as assent, since Animus so defined depends
+on it; not confirmed in words. Written in [FutureWork](../FutureWork.md), the Animus entry.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

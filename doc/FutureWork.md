@@ -2362,9 +2362,23 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   logic they allow.
 - **Animus** is the model after the grammatical change that makes it
   "resemble animal cognition (cognition without negation or symbols)". It
-  never has the higher orders. What it keeps is order zero, where "animal
-  cognition sees particular events not happening, but it does not negate
-  ideas" (Alec, 2026-11-17). It is trained "on the same corpus as the basic
+  has orders zero and one, and the first Not between them (Alec,
+  2026-11-30). Order zero is presence alone, from 0 to 1, with nothing
+  against. The first Not denies a presence, so at order one a present thing
+  can tell against a concept; that is where "animal cognition sees particular
+  events not happening". It has no order above, so no concept of its own can
+  be denied: "it does not negate ideas" (Alec, 2026-11-17). Whether animals
+  can negate ideas is an open question, and the number of orders Animus is
+  given is the parameter that would follow the answer. The evidence so far:
+  absence is learned poorly when it is the only cue (the feature-positive
+  effect, Jenkins and Sainsbury 1970) and does not stand out in search
+  (Treisman and Souther 1985), and in monkeys it is signalled at the decision
+  in prefrontal cortex and not in the sensory areas (Merten and Nieder 2012);
+  yet bees, crows and monkeys treat an empty set as a quantity (Howard et al.
+  2018; Kirschhock et al. 2021; Ramirez-Cardenas et al. 2016), and an
+  expected thing that fails to come is registered (Schultz 1997). Each
+  positive finding is of a judgment or an expectation, none of a percept
+  (Nieder 2016). It is trained "on the same corpus as the basic
   model to see how it differs".
 - **Erasmus** (in Alec's first naming, Augustine) is "the basic model which learns as usual and then stops
   using its higher-order logic (and possibly continues learning)". It differs
@@ -2440,7 +2454,7 @@ they are built.
 | | Thinks with | Speaks | Expected as a personality |
 | --- | --- | --- | --- |
 | **Basis** | every order, with the Not | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
-| **Animus** | order zero only; no symbols | what is present | bound to the present: approaches and avoids, says nothing abstract, supposes nothing, and cannot deceive |
+| **Animus** | orders zero and one, with the first Not; nothing above | what is present, and that an expected thing is not | bound to the present: approaches and avoids, notices what is missing, says nothing abstract, denies no idea, and cannot deceive |
 | **Erasmus** | every order, every Not fixed at one (no exchange) and not learned | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
 | **Basho** | every order, with the Not | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
 
