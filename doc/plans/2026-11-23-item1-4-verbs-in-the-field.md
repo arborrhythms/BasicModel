@@ -4326,6 +4326,17 @@ several members what is denied is the conjunction, not its members. What is exac
 it are one clause; and a Pi, its Not and the Sigma above are a disjunctive normal form over the
 concepts one order down (a denied conjunction is a clause of denials, which a disjunction absorbs).
 
+**Alec, 2026-11-30: disjunctive normal form; the straight-through Not; vectorized.** "DNF is fine,
+STE for NOT, and please vectorize the NotLayer". "Our layers, Pi then Not then Sigma, should be:
+OR( NOT(AND(a, b))), NOT(AND(c, d), ... )". So ruled: one order reads as an "or" of conjunctions,
+each through its Not, plain or denying by the sign of its number; opened by De Morgan it is a
+disjunctive normal form over the concepts one order down. The proposal of the paragraph "the Not
+stays explicit, is learned, and is not an amplitude" is ruled as written: `NotLayer` emits for less
+against times the sign of its number, the gradient reaches the number by the straight-through
+estimator, the number begins a small amount above zero, and its forward and way down are single
+tensor operations over all the pairs. The Sigma stays a signed sum (he did not take up a clause in
+two lanes).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
