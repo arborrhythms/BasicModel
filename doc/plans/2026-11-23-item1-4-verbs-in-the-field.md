@@ -4556,6 +4556,16 @@ training on LTM should create order relations over indexed concepts. (e.g.
 relation(concept#5, MTM0#7) will end up creating concept#11 eventually at
 its higher order, in virtue of training."
 
+**Alec, 2026-12-01: no explicit network operations.** "We are moving all
+explicit network operations to implicit learning and test-design." So
+nothing in the model writes an entry, ties two concepts or makes a concept
+by rule at the moment of a statement: `define`, a stated kind and the tied
+concept made for a full list stop writing entries. An entry exists where the
+wiring admitted it, and its weight is learned. A test teaches and then
+observes (`ConceptStore.tied_pairs`, `denials`, `interpret`). Tests that
+need the replay of LTM's relations to be taught wait on item 1.3 and are
+listed, not skipped.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
