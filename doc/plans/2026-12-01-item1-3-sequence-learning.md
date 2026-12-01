@@ -108,3 +108,14 @@ A test that waits on this (agreed 2026-12-01):
 expects a word and an intensity to come to read each other through
 alternation. The alternation lesson is this item's, so the test belongs to
 item 1.3 and fails until it is built.
+
+What this item removes (Alec, 2026-12-01): "We are moving all explicit
+network operations to implicit learning and test-design"; "leave the current
+LTM explicit behavior, remove in 1.3". With the training on LTM built, the
+operations that state an entry at the moment of a statement go: `define`
+writing the mutual reading of a word and its object, a stated kind admitting
+its entry, and the tied concept made on the spot for a full list. "MTM can
+help with writing LTM, and conceptual training on LTM should create order
+relations over indexed concepts. (e.g. relation(concept#5, MTM0#7) will end
+up creating concept#11 eventually at its higher order, in virtue of
+training."
