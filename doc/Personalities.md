@@ -34,7 +34,8 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   2026-11-17). Such a denial, one present percept telling against one basic
   concept, is enough for what animals are known to learn, a signal that the
   expected thing will not come (conditioned inhibition) and one cue or the
-  other but not both (negative patterning) (editor's reading); both are
+  other but not both (negative patterning) (Alec, 2026-12-01: "Sure, it
+  depends on the weight"); both are
   cited from memory (Pavlov; Rescorla). Whether animals
   can negate ideas is an open question, and the number of orders Animus is
   given is the parameter that would follow the answer. The evidence so far:
@@ -55,8 +56,8 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   It has no denial above order zero (Alec, 2026-11-24: "Add also the
   removal of NOT at all orders to Augustine"; the NOT he names is, in
   current terms, a Sigma's weight below zero). A denial is a weight below
-  zero in a Sigma, so in Erasmus those weights above order zero are held at
-  or above zero (this construction is the editor's reading): no concept
+  zero in a Sigma, so in Erasmus those weights are held at or above zero at
+  every order, order zero included (Alec, 2026-12-01: "Yes"): no concept
   tells against another, so every concept it has is a positive one, with a
   positive meaning and no negation, and it speaks only of what is
   ([Logic](Logic.md): "the removal of the NOT is exactly what is necessary
@@ -64,12 +65,14 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   nothing: "by modulating the amount of negation, we can control to what
   degree the model operates in terms of counterfactuals. This can apply to
   speech analysis as well as synthesis" (Alec, 2026-11-24). A single
-  scale on the weights below zero above order zero, from nothing to all,
-  sets how far the model thinks in what is not the case, in what it
-  understands of speech as in what it says. Order zero's denials, each one
-  present percept telling against one basic concept, deny no idea and are
-  left as they are (editor's reading; "at all orders" may ask for them to be
-  held too).
+  scale on the weights below zero, from nothing to all, sets how far the
+  model thinks in what is not the case, in what it understands of speech as
+  in what it says. How it is to be built: "I still want to do this with
+  negation and an unsigned Sigma, which would make that work easier. There
+  ought to be an easy way to do that, STE and gradient manipulation need not
+  be involved: we are just treating signed input weights as a sign and
+  magnitude. It would be nice to modularize the negation" (Alec,
+  2026-12-01).
 - **Basho** is "the basic model that only speaks using basic level
   grammar": it "writes without using any relations, only ideas". "I think
   that is still permitting higher-order and thus negation, but the grammar

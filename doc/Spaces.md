@@ -592,8 +592,8 @@ axes: "Text will be 1D: zeros for dim 2 and 3. The perception of intensity
 for dim 3."
 
 - **A place is three whole numbers,** (x, y, z). Its code is twelve wires:
-  the four wires of the one two-rung ladder (`WhereEncoding`) for each
-  axis. One ladder serves the three axes, so a step along any axis moves
+  the four wires of the one multiphasic code (`WhereEncoding`) for each
+  axis. One code serves the three axes, so a step along any axis moves
   a place's code by the same amount.
 - **A range is a box.** Each range of the registry (`WhereRegistry`) has a
   shape on the three axes and an origin. A range given by a count is a
@@ -1301,7 +1301,7 @@ of `(start, end, type)`. Each span $\to$ a vector with two components:
   registry's input slice, not its part row's address. Extent endpoints stay
   in perception's span metadata. A part's end follows from its start and
   byte length; a whole's end cannot be recovered from the start-only band.
-- `nWhen` dims (4): the same two-rung construction over field time, with
+- `nWhen` dims (4): the same multiphasic construction over field time, with
   periods derived from LTM capacity. `.when` is model time, one tick per
   sentence and per new thought idea on one clock
   ([STM.md](STM.md#memory-module-and-thought-stamps)). Every element
@@ -1313,7 +1313,7 @@ of `(start, end, type)`. Each span $\to$ a vector with two components:
   every reader, the spaces and the tense operators among them, reads it
   there. Tense is the onset-vs-`now`
   relation; `shift_time` rotates both pairs coherently, each at its own
-  $\omega$. Both `.where` and `.when` are start-only two-rung ladders
+  $\omega$. Both `.where` and `.when` are start-only multiphasic codes
   (`WhereEncoding`, `WhenStartDurationEncoding`).
 
 Result: `[nActive, nWhat + nWhere + nWhen]` tensor.

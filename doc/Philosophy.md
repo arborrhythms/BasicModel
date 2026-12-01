@@ -1233,7 +1233,11 @@ as a possibility to be flagged and not as settled:
 > degree relative truth and in this way indiscernable, one read has a
 > straightforward interpretation at the implementation layer.
 
-The two sentences are implemented differently.
+The two sentences are implemented differently. Which one a speaker means
+"runs into 'is unhappy a pain or a negation of a pleasure?': the first is
+absolute, the second is relative, and to some degree that should be encoded
+in the words (except that human language has become confuzzled)" (Alec,
+2026-12-01).
 
 - *I don't feel happy* is a happiness told against. Happiness is a
   concept of order zero, and what takes it below zero is something that is

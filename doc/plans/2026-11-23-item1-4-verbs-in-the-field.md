@@ -4597,6 +4597,26 @@ will start with 0,ignoto,1 only, and new percepts can be added. To keep the
 links, there is a part structure (and lookups adjust neaighboring parts, so
 that the partial-order topology manifests in mereological space)."
 
+**Alec, 2026-12-01: answers on the docs' marked readings.** Animus, one
+present percept telling against one basic concept being enough for
+conditioned inhibition and negative patterning: "Sure, it depends on the
+weight". Erasmus, whether order zero's weights are held at or above zero
+too: "Yes. I still want to do this with negation and an unsigned Sigma,
+which would make that work easier. There ought to be an easy way to do that,
+STE and gradient manipulation need not be involved: we are just treating
+signed input weights as a sign and magnitude. It would be nice to modularize
+the negation." The feelings: "this runs into 'is unhappy a pain or a
+negation of a pleasure?': the first is absolute, the second is relative, and
+to some degree that should be encoded in the words (except that human
+language has become confuzzled)." A stated definition's trust: "That is kept
+in the LTM, which is used to train cognition (in accordance of that trust;
+it should never build a certainty greater than that trust)." The two-way
+loop of sequences: "No need to use the word khorlo; we can also speak of a
+(stable?) fixed point that creates a graph isomorphism." The code of a
+place: "two-rung ladder should be multiphasic, no mention of a ladder in
+that context." The embedding: "the docs should talk about the topology of
+conceptual space; that is the embedding of concepts in conceptual space."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

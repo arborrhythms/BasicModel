@@ -73,7 +73,10 @@ identical canonical parts is a lookup,
 even when their property evidence has changed. Where the field discovers
 objects by recurrence, interpretation uses the case the field admits.
 The object reached through a read word is at trust one (Alec, 2026-11-14: "which we should set at 1 for now, along with the object-concept's trust"); a stated
-definition keeps its speaker's trust, and a conversation's is zero.
+definition keeps its speaker's trust, and a conversation's is zero. That
+trust is kept in LTM, and cognition trained from LTM is trained in
+accordance with it: "it should never build a certainty greater than that
+trust" (Alec, 2026-12-01).
 Where the tie's entries are dropped, both lookup directions lose that pair;
 reading the word again interprets it afresh. No spelling heuristic or
 surface-to-operator anchor decides reference order.

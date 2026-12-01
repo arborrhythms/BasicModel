@@ -42,8 +42,8 @@ not ("mutual parthood can create sufficient room"). A word and its object
 are tied in the same way. Two concepts of one order cannot read each other
 directly, so each reads the other at a raised rung of its ladder.
 
-**Embedding.** The training of the topography of conceptual space: where
-each concept's vector lies. It is trained from the activation over concepts
+**Embedding.** The topology of conceptual space: where each concept's
+vector lies among the others, and its training. It is trained from the activation over concepts
 and not from the surface context, so that concepts that are active together
 come to lie together.
 
@@ -214,7 +214,8 @@ each order: "the concepts at every order live in spaces with different
 geometries", "since it is not clear that the space of nouns, for example,
 should be constrained by the space of events". A concept's
 value in a reading is signed; the coordinates of its meaning are held at zero
-or above, in pairs of poles. In the source: `ConceptualSpace`.
+or above, in pairs of poles. Its topology, which concepts lie near which,
+is the *embedding* of the concepts. In the source: `ConceptualSpace`.
 
 **Symbolic space.** The symbols, taken together. Percepts and concepts live in
 topological spaces; symbols do not. It "is a set and a space of

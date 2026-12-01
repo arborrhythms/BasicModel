@@ -784,7 +784,9 @@ beside it) carries order in space, in time and among concepts, and exposure
 to a sequence alone leaves a map of which items belong together. Formally,
 a relation that holds in both directions between two things resolves into
 a class with the order kept among the classes, which is how a loop of two
-sequences becomes a meta-concept (item 1.4 plan, §15).
+sequences, each leading to the other, settles at a stable fixed point that
+makes the two graphs isomorphic (item 1.3's
+[sequence learning](plans/2026-12-01-item1-3-sequence-learning.md)).
 
 What is against it: every system in the review that generalises uses two
 operations, one that joins what follows what into a whole and one that

@@ -674,7 +674,7 @@ representation to an object, for which there is no initial basis."
 - **The trust of the mapping.** The mapping has no trust of its own: "The
   trust index is presumably not necessary, if you mean the one between word
   and object, because they become the same thing in the graph" (Alec,
-  2026-12-01). An object reached through a read word is at trust one ("which we should set at 1 for now, along with the object-concept's trust"). A stated definition keeps its speaker's trust.
+  2026-12-01). An object reached through a read word is at trust one ("which we should set at 1 for now, along with the object-concept's trust"). A stated definition keeps its speaker's trust, in LTM: cognition trained from LTM "should never build a certainty greater than that trust" (Alec, 2026-12-01).
 - **How the mapping is learned.** "so we learn word
   generalizations, and we learn object generalizations, and THEN we learn
   word-object meta-concepts, because those are concsistently associated.
