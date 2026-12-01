@@ -4703,6 +4703,15 @@ brings both and neither to the same nothing, and the refinement
 (`refine_over_collected`) reads how far a concept is both and raises a kind
 from it.
 
+**Alec, 2026-12-01: the Not as a swap, and no negative weights anywhere.**
+"The mind that know a pun lives in high-order cognition. we cannot reduce to
+ternary except by negation, so even if we remove Not, our current
+ternaryConversion involves an implicit negation which would not occur in
+Erasamus' mind. And without that, we cannot combine lanes. So, Pi-Not-Sigma
+can continue with Not as a swap, but not a negation (no subtraction). and no
+negative weights anywhere. Im not sure how to merge the two: If we go this
+way of erasamus, then how do we encode the subtraction of negative people?"
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
