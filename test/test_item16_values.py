@@ -230,6 +230,9 @@ def test_v4_a_place_by_its_wires():
     from dataclasses import replace
     from recon_bench import _build_model
     model = _xor()
+    # Every number of the full Sigma begins at the random start when the
+    # Sigma is made (Layer.random_start); the numbers before the recurrence.
+    started = model._concept_owner().install_order_zero().value.detach().clone()
     owner, basic = _recur(model, torch.tensor([[[1.], [1.]]]))
     registry = model.where_registry
     base = registry.slices['numeric'][0]
@@ -246,15 +249,16 @@ def test_v4_a_place_by_its_wires():
     # With basicFullMatrices (MM_xor) the place's concept holds its own
     # entry once, in the full matrix, at the random start (nothing gives it
     # one); its entry on the value's row is
-    # the full matrix's, at zero until the gradient moves it, and no sparse
-    # entry is written for either: the Sigma is full, every place in its
-    # fixed table.
+    # the full matrix's, its number kept at the random start until the
+    # gradient moves it, and no sparse entry is written for either: the
+    # Sigma is full, every place in its fixed table.
     sigma = owner.order_zero
     assert sigma.full and sigma.nnz == sigma.capacity
     for address, row in places.items():
         concept = owner.concept_of_basic_percept(row)
         assert concept is not None and float(sigma.weights()[concept, row]) != 1.
-        assert float(sigma.weights()[concept, value]) == 0., "the place's concept reads the value's row by the gradient"
+        place = concept * sigma.K + value
+        assert float(sigma.value.detach()[place]) == float(started[place]), "the place's concept reads the value's row by the gradient"
     # Each place's row holds its own place and not the other.
     bank, _ = _bank(model, torch.tensor([[1., 1.]]))
     bank = replace(bank, rows=(places[0], places[1]), codes=basic.bank_codes([places[0], places[1]]))

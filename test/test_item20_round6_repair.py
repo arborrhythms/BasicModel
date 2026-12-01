@@ -82,6 +82,11 @@ def test_word_form_uses_positive_definitions_then_its_own_percept(gate):
     from order_fixtures import sized_feature
     sized_feature(owner, row, 'bp', other, 1.)
     own = owner.basic_percepts.words[owner.concept_id_at_row(row)]
+    # The order-zero Sigma is full and begins each weight at random: the
+    # row's entries on every other percept written by hand at nothing.
+    for target, percept, _ in owner.order_zero_reads():
+        if target == row and percept not in (4, other):
+            set_order_zero_weight(owner, target, percept, 0.)
     # Each entry written at one: the form is the two percepts' mean.
     torch.testing.assert_close(book.lookup_rows(row)[:3],
                                .5 * native.W[4] + .5 * native.W[7])

@@ -33,6 +33,15 @@ def field_case(raw, patience=2):
     primitive.teach(1, [48, 49], [1., 0.])
     basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(48, 49))
     basic_feature(cs, other, 'ws', 1, size=1.0, parts=(48, 49))
+    # Each concept of order zero reads the rows that carry its property
+    # alone: the order-zero Sigma is full and begins each weight at random.
+    from symbol_fixtures import write_place
+    zero = cs.install_order_zero()
+    for row, prop in ((0, 0), (other, 1)):
+        own = set(cs.basic_percepts.carrying('ws', (prop,)))
+        for read in range(zero.nInput):
+            if read not in own:
+                write_place(zero, row, read, 0.)
     weigh(cs, cs.add_concept_edge(individual, 0), 1.)
     weigh(cs, cs.add_concept_edge(individual, other), -1.)
     raw = torch.tensor([raw])
@@ -149,11 +158,23 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
     from clock_fixtures import install
     object.__setattr__(cs, '_model', install(SimpleNamespace(
         _training_step_count=0, conceptualSpace=cs), tick=1))
+    # A concept of order zero is never both: the individual (order one) is
+    # both across the two witnesses, reading one for and the other against.
     _mint_row(cs, 0, 100)
+    other = _mint_row(cs, 0, 110)
     individual = _mint_row(cs, 1, 101)
     weigh(cs, cs.add_concept_edge(individual, 0), 1.)
+    weigh(cs, cs.add_concept_edge(individual, other), -1.)
     basic_feature(cs, 0, 'ps', (1, 2) if grouped else 1, size=1.0)
-    basic_feature(cs, 0, 'ps', (3, 4) if grouped else 2, size=1.0)
+    basic_feature(cs, other, 'ps', (3, 4) if grouped else 2, size=1.0)
+    # Each reads its witness's rows alone (each weight begins at random).
+    from symbol_fixtures import write_place
+    zero = cs.install_order_zero()
+    for row, codes in ((0, (1, 2) if grouped else (1,)), (other, (3, 4) if grouped else (2,))):
+        own = set(cs.basic_percepts.carrying('ps', codes))
+        for read in range(zero.nInput):
+            if read not in own:
+                write_place(zero, row, read, 0.)
     ids = torch.tensor([[1, 2, 99, 3, 4] if grouped else [1, 99, 2]])
     starts = torch.arange(ids.shape[1])
     spans = torch.stack((starts, starts + 1), -1)[None]

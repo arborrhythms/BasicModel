@@ -137,7 +137,9 @@ def test_count_mints_once_with_weighted_definition_form_and_released_transient()
     assert pool.entries[key].transient is None
     assert not pool.transient_used[transient-int(pool.transient_ids[0])]
     row = cs._concept_row_of(minted[0])
-    assert dict(cs.concept_weights(row)) == {r: w*3 for r, w in support.items()}
+    # The mint states the support's members and gives them no value: each
+    # entry begins as any new entry does (System 1 weights by experience).
+    assert set(dict(cs.concept_weights(row))) == set(support)
     torch.testing.assert_close(cs.similarity_codebook.trust.content[row], expected)
     from ConceptPlacement import seed
     torch.testing.assert_close(cs.similarity_codebook.W[row], seed(minted[0], expected))
@@ -205,8 +207,9 @@ def test_cover_merges_by_maximum_and_does_not_reinitialize_learned_edges():
         _close(cs)
     cid = cs.mtm.promote_candidates(cs)[0]
     row = cs._concept_row_of(cid)
-    store = cs._concept_allocator.layer()
-    with torch.no_grad():
-        store.values[cs.concept_entries(row, rows[0][1])[0]] = 4.
+    from symbol_fixtures import weigh
+    weigh(cs, cs.concept_entries(row, rows[0][1])[0], 4.)
     cs.cover_members(cid, {rows[0][1]: .5, rows[1][1]: .1})
-    assert dict(cs.concept_weights(row)) == pytest.approx({rows[0][1]:4., rows[1][1]:.6})
+    # The learned entry is kept as it stands; the cover states, and gives no value.
+    weights = dict(cs.concept_weights(row))
+    assert set(weights) == {rows[0][1], rows[1][1]} and weights[rows[0][1]] == pytest.approx(4.)

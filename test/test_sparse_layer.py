@@ -152,7 +152,9 @@ def test_conceptual_attention_union_uses_presence_chart():
     # The store is a sparse Sigma: a concept reads tanh of its weighted
     # options (here one entry at .5 on a symbol at .75 for).
     from symbol_fixtures import store_columns, write_entry
-    ly = ConceptStore.square(4)
+    # A concept reads a concept of an order below its own: rows 0 and 1 of
+    # order one, rows 2 and 3 of order two.
+    ly = ConceptStore.square(4, blocks=(0, 2, 2))
     column, = store_columns(ly, 0)
     write_entry(ly, 2, column, .5)
     u = torch.zeros(5, 1, 2)

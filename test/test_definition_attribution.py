@@ -53,6 +53,8 @@ def test_descent_keeps_the_source_pole_and_scope():
 
 def test_percept_attribution_follows_signed_definitions_without_complements():
     cs = _cs()
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     basic_feature(cs, 0, 'ps', 65, size=1.0)
     basic_feature(cs, 0, 'ws', 3, size=1.0, negated=True, parts=(65,))
     query = torch.zeros(sum(cs._order_caps()), 1, 1, 2)

@@ -186,18 +186,25 @@ def test_a4_the_aperture(monkeypatch):
     _recur(model, values)
     model.forward(values)
     model.eval()
+    # Every concept of order zero reads the row that brought it alone: the
+    # order-zero Sigma is full and begins each weight at random.
+    from symbol_fixtures import centre_only
+    centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
     field = model.numeric_percepts.read(values)
     pooled = pooled_over_readings(field, owner)
     A = model.numeric_percepts.dimensions
     kinds = {}
-    for concept, percept, _ in owner.order_zero_reads():
+    # The order-zero Sigma is full: every concept reads every row, so a
+    # concept's kind is that of the rows that brought it.
+    for concept in sorted({row for row, _, _ in owner.order_zero_reads()}):
         cid = owner.concept_id_at_row(concept)
         if cid is not None:
-            kind = ('value' if basic.is_value(percept) else 'place' if percept in basic.place_rows
-                    else 'conjunction' if percept in basic.conjunctions else 'other')
-            # A place's concept reads a value's row too: it is a place's.
-            if kind == 'place' or int(cid) not in kinds:
-                kinds[int(cid)] = kind
+            for percept in owner.concept_percepts(concept):
+                kind = ('value' if basic.is_value(percept) else 'place' if percept in basic.place_rows
+                        else 'conjunction' if percept in basic.conjunctions else 'other')
+                # A place's concept may be brought by a value's row too: it is a place's.
+                if kind == 'place' or int(cid) not in kinds:
+                    kinds[int(cid)] = kind
     out = {}
     for c, cid in enumerate(field.concept_ids.tolist()):
         if cid in kinds:
@@ -256,10 +263,11 @@ def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
     recurred, each concept has its own row's symbol, of that one concept,
     and no other. A concept of order one given an entry on a word's
     concept, on an intensity's concept (each through its own symbol, read
-    as the product of what it holds, through the Not) and on a basic
-    percept's row (from the Not of order zero) reads each: the value where
-    the entry is positive, the not-value where it is negative. The entry on
-    the basic percept's row makes no symbol."""
+    as the product of what it holds, for less against) and on a basic
+    percept's row (its presence, 0 to 1) reads each: the value where the
+    entry is positive, the not-value where it is negative; a percept given
+    only against is absent and reads nothing. The entry on the basic
+    percept's row makes no symbol."""
     from FieldProjection import close
     from reading_fixtures import use_eager_reading
     from test_item16_scene_field import known
@@ -291,16 +299,16 @@ def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
             for sign in (1., -1.):
                 for side, (f, a) in lanes.items():
                     # Only this entry: every other written at nothing.
-                    for (r, column), position in store._index.items():
+                    from symbol_fixtures import write_entry
+                    for (r, column) in list(store._index):
                         if r == row:
-                            store.values.data[position] = 0.
+                            write_entry(store, r, column, 0.)
                     store.percept_entries.clear()
                     if target == 'percept':
                         store.percept_entries[(row, percept)] = sign
                     else:
                         column = store.column_of_thing(('sym', things[target]))
-                        position = store.add_edge(row, column, sign)
-                        store.values.data[position] = sign
+                        write_entry(store, row, column, sign)
                     evidence = torch.zeros(3, 1, 1, 2)
                     given = torch.tensor([f, a])
                     if target != 'percept':
@@ -313,6 +321,11 @@ def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
                    symbols_with_the_things=len(symbols), symbols_after_the_entries=len(table.made()),
                    percept_entries=dict(store.percept_entries)))
         for (target, sign, side), (f, a) in read.items():
+            if target == 'percept' and side == 'against':
+                # A percept is a presence, 0 to 1, read on its for lane alone:
+                # given only against, it is absent, and the entry reads nothing.
+                assert (f, a) == (0., 0.), (target, sign, side, f, a)
+                continue
             # The value where the entry is positive, the not-value where negative.
             expected_for = (sign > 0) == (side == 'for')
             assert (f > 0 and a == 0) if expected_for else (a > 0 and f == 0), (target, sign, side, f, a)

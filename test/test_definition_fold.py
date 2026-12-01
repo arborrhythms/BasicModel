@@ -6,6 +6,7 @@ from test_familiar_tier import placed_fixture
 from ConceptIndex import index_part_row
 from DefinitionFold import examples, prepare, loss
 from Memory import SYMBOL
+from symbol_fixtures import entry_factor, joined_grad, store_parameters, weigh
 
 
 def fixture():
@@ -25,8 +26,9 @@ def test_witnessed_lanes_merge_by_max_without_absence_as_a_label():
     cs,cb,alloc,cid,row,a,witness,field=fixture()
     staged=prepare(cs,field)
     matrix=alloc.layer(0)
-    with torch.no_grad():
-        matrix.values[cs.concept_entries(row,a)[0]]=.2
+    # Each Sigma's numbers are its orders' parameters, not the store's
+    # joined values: the entry written by hand.
+    weigh(cs, cs.concept_entries(row,a)[0], .2)
     records=examples(cs,field)
     assert [(e.concept,e.witness,e.source) for e in records]==[(cid,witness,a)]
     assert records[0].names==() and not records[0].activation.requires_grad
@@ -42,13 +44,14 @@ def test_witnessed_lanes_merge_by_max_without_absence_as_a_label():
         q = cs._last_definition_fold['readings'][0]['readings']
         return torch.where(mask, (q-target).square(), 0.).sum()/mask.sum().clamp_min(1)
     index = cs.concept_entries(row,a)[0]
+    sigma, place = entry_factor(matrix, index)
     with torch.no_grad():
-        matrix.values[index] += 1e-3
+        sigma.value[place] += 1e-3
         above = held_cost()
-        matrix.values[index] -= 2e-3
+        sigma.value[place] -= 2e-3
         below = held_cost()
-        matrix.values[index] += 1e-3
-    torch.testing.assert_close(matrix.values.grad[index], (above-below)/.002, atol=2e-4, rtol=.01)
+        sigma.value[place] += 1e-3
+    torch.testing.assert_close(joined_grad(matrix)[index], (above-below)/.002, atol=2e-4, rtol=.01)
     # One signed entry on the symbol, by either option: no opposite
     # parameter (its sign is the Not's option).
     assert len(cs.concept_entries(row,a))==1
@@ -65,9 +68,10 @@ def test_witnessed_lanes_merge_by_max_without_absence_as_a_label():
 def test_named_and_unnamed_classes_share_the_teacher_and_opposite_edges_keep_adam():
     cs,cb,alloc,cid,row,a,witness,field=fixture()
     matrix=alloc.layer(0)
-    optimizer=torch.optim.Adam([matrix.values],lr=.01)
-    matrix.values.sum().backward();optimizer.step();optimizer.zero_grad()
-    old=optimizer.state[matrix.values]['exp_avg'].clone()
+    parameters=store_parameters(matrix)
+    optimizer=torch.optim.Adam(parameters,lr=.01)
+    sum(p.sum() for p in parameters).backward();optimizer.step();optimizer.zero_grad()
+    old=[optimizer.state[p]['exp_avg'].clone() for p in parameters]
     word=cs.new_concept(order=0)
     alloc.symbol_types[word]={'word'}
     word_row=cs._csw_concept_row(0,word)
@@ -77,7 +81,7 @@ def test_named_and_unnamed_classes_share_the_teacher_and_opposite_edges_keep_ada
     owner=SimpleNamespace(_optimizer=optimizer)
     object.__setattr__(cs,'_model',owner)
     staged=prepare(cs,field)
-    assert torch.equal(optimizer.state[matrix.values]['exp_avg'][:len(old)],old)
+    assert all(torch.equal(optimizer.state[p]['exp_avg'][:len(o)],o) for p,o in zip(parameters,old))
     unnamed=loss(cs,staged).detach()
     assert cs.interpret.define(word,cid,description=dict(forms=('label',),parts=((4,),),wholes=())) is not None
     named=loss(cs,prepare(cs,field))
@@ -94,7 +98,8 @@ def test_existing_stronger_pole_is_not_erased_and_missing_lane_has_no_gradient()
     value=loss(cs,staged)
     assert value.eq(0).all()
     value.sum().backward()
-    assert not alloc.layer(0).values.grad.any()
+    grad = joined_grad(alloc.layer(0))
+    assert grad is None or not grad.any()
 
 
 def test_definition_fold_uses_the_kept_row_mask_under_its_existing_writer():

@@ -76,6 +76,9 @@ def test_native_case_staging_uses_existing_sigma_and_allocates_nothing():
     weigh(cs, cs.add_concept_edge(head, first), 1.)
     weigh(cs, cs.add_concept_edge(head, second), 1.)
     weigh(cs, cs.add_concept_edge(modifier, second), 1.)
+    # Each kind reads its written entries alone (the others begin at random).
+    from symbol_fixtures import only_stated
+    only_stated(cs._concept_allocator.layer(0), head, modifier)
     before=dict(cs._concept_allocator.concepts)
     bank=stage_case_bank(cs,torch.tensor([103,104]),limit=8)
     assert cs._concept_allocator.concepts == before
@@ -233,7 +236,8 @@ def test_case_bank_seat_order_and_signed_descendants_match_bound_sigma():
     mid, top = _mint_row(cs, 1, 305), _mint_row(cs, 2, 304)
     weigh(cs, cs.add_concept_edge(mid, leaf), -.6)
     weigh(cs, cs.add_concept_edge(mid, other), .9)
-    cs.add_concept_edge(mid, omitted)
+    # Stated, and written at nothing (an entry begins at the random start).
+    weigh(cs, cs.add_concept_edge(mid, omitted), 0.)
     weigh(cs, cs.add_concept_edge(top, mid), -.4)
     required = torch.tensor([[305, 304, 305], [-1, 500, 304]])
     for limit in (1, 3, 7):

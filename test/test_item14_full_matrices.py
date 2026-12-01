@@ -147,7 +147,9 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
     model.eval()
     places = sorted(owner.basic_percepts.place_rows)
     concepts = [owner.concept_of_basic_percept(place) for place in places]
-    centre_only(owner, *concepts)
+    # Every concept of order zero reads the row that brought it alone (each
+    # begins every weight at random): the places' and the value's.
+    centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
     store = owner._concept_allocator.layer(0)
     only_stated(store, row)
     for member in members:

@@ -9,6 +9,7 @@ import Spaces
 from order_fixtures import order_zero_reads
 from PerceptProperties import PrimitiveProperties
 from test_cs_sparse_weights import _cs, _mint_row, _mint_field
+from symbol_fixtures import readable
 
 
 def binary_features(cs, raw):
@@ -26,6 +27,8 @@ def binary_features(cs, raw):
 
 def test_one_property_has_the_four_extent_corners():
     cs = with_own_codes(_cs(), (48, 49))
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     native, extents = binary_features(cs, torch.tensor([[49, 49], [48, 48], [48, 49], [49, 48]]))
     actual = cs.cs_read_memberships(native, extents)
     # Each row of a basic percept that carries the property reads its part's
@@ -91,6 +94,8 @@ def test_a_located_part_need_not_pervade_but_the_whole_property_must():
 @pytest.mark.parametrize('literal', [(7,), (7, 8)])
 def test_part_containment_belongs_to_the_subject_extent(literal):
     cs = with_own_codes(_cs(), (7, 8, 9))
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     basic_feature(cs, 0, 'ps', literal, size=1.0)
     raw = torch.full((1, 8), 65)
     ids = torch.tensor([[7, 8, 9, 9, 9, 9, 9, 9]])
@@ -137,6 +142,8 @@ def test_raw_analysis_layout_clips_regions_to_observed_input():
 
 def test_fractional_feature_weights_use_per_pole_min_and_max_extent_union():
     cs = with_own_codes(_cs(), (65,))
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     primitive = PrimitiveProperties(2)
     with torch.no_grad():
         primitive.members[:, 65] = torch.tensor([.25, .36])
@@ -158,6 +165,8 @@ def test_fractional_feature_weights_use_per_pole_min_and_max_extent_union():
 
 def test_the_order_zero_entries_have_no_penalty():
     cs = _cs()
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     for feature in range(3):
         basic_feature(cs, 0, 'ws', feature, size=1.0, parts=(65,))
     store = Spaces._concept_alloc_of(cs).layer()

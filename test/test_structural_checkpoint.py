@@ -53,8 +53,18 @@ def _model_with(cs, ws):
     return model
 
 
-def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
+def _two_orders():
+    """An allocator whose store has rows of order one (0..3) and of order
+    two (4..7), so that a concept of order two reads one of order one as it
+    is: a statement on a column of the reader's own order or above raises
+    the reader (:meth:`Layers.ConceptStore._raised`)."""
     alloc = _allocator()
+    alloc.order_blocks = lambda: (0, 4, 4)
+    return alloc
+
+
+def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
+    alloc = _two_orders()
     word, obj, kind = (alloc.new_concept() for _ in range(3))
     alloc.add(word, "part", 7)
     alloc.add(word, "whole", 41)
@@ -71,7 +81,8 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
     layer = alloc.layer()
     layer.assign_row(("concept", word), capacity=4, base=0)
     layer.assign_row(("concept", kind), capacity=4, base=4)
-    # Row 5 reads the word's own symbol, made with its row.
+    # Row 5, of order two, reads the word's own symbol, of order one, made
+    # with its row.
     column = layer.column_of_thing(('sym', layer.symbol_table.of(word)))
     from symbol_fixtures import write_entry
     write_entry(layer, 5, column, 0.625)
@@ -111,7 +122,7 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
     assert "whole_spaces" not in saved["structural_extras"]
     assert "_mereology_raised" not in saved["structural_extras"]["whole_properties"][0]["attributes"]
 
-    restored_alloc = _allocator()
+    restored_alloc = _two_orders()
     restored_cs = types.SimpleNamespace(_concept_allocator=restored_alloc)
     restored_ws = types.SimpleNamespace()
     target = _model_with(restored_cs, restored_ws)

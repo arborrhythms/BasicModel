@@ -180,9 +180,11 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
     records = []
     original_look = SentenceLooks.look
 
-    def look(model, bank, request, own, field=None):
-        result = original_look(model, bank, request, own, field)
-        if len(records) < 2:
+    def look(model, bank, request, own, field=None, *, open=False):
+        result = original_look(model, bank, request, own, field, open=open)
+        # The open look (look zero) shares a look's routine and is no look
+        # of the two measured.
+        if not open and len(records) < 2:
             records.append(_measure(model, bank, request.detach(), own.detach(), result, place_rows, g))
         return result
 

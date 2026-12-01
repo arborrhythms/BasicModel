@@ -38,6 +38,7 @@ def word(cs, parts, wholes=()):
     cid = cs.new_concept()
     force_order(cs, cid, 0)
     row = cs._csw_concept_row(0, cid)
+    written = set()
     for positive in (True, False):
         selected = [(part, weight) for part, weight in parts if (weight > 0) == positive]
         if not selected:
@@ -46,6 +47,13 @@ def word(cs, parts, wholes=()):
             for atom in (part if isinstance(part, tuple) else (part,))))
         bp = cs.basic_percepts.reserve(atoms, wholes, word=cid if positive else None)
         sized_feature(cs, row, 'bp', bp, 1., negated=not positive)
+        written.add(int(bp))
+    # The order-zero Sigma is full and begins each weight at random: the
+    # word's entries on every other percept written by hand at nothing.
+    from order_fixtures import set_order_zero_weight
+    for target, percept, _ in cs.order_zero_reads():
+        if target == row and percept not in written:
+            set_order_zero_weight(cs, target, percept, 0.)
     return row
 
 

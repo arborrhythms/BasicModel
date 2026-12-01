@@ -10,7 +10,10 @@ from nomination_fixtures import recurrent_interpretation
 def test_empty_extension_has_no_native_percept_demand():
     from test_cs_sparse_weights import _cs
     from basic_fixtures import feature
+    from symbol_fixtures import readable
     cs = _cs()
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     feature(cs, 0, 'ws', 0, size=1.0, parts=(65,))
     empty = torch.empty(0, 2, 3, 2)
     columns, support, spans = cs.cs_percept_attribution(

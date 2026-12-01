@@ -145,12 +145,18 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
     # order-zero Sigma, on the rows' presences (rule 62). Where its word is
     # absent, what is published for it is what its entries read of the rows
     # present there, and no more; untaught, its entries are at the random
-    # start, at or above zero, so it reads a little of every row present
-    # and nothing below zero. A concept above order zero publishes nothing
-    # there.
+    # start, signed, so it reads a little of every row present, for or
+    # against. A concept above order zero publishes nothing there.
     perception, sigma = cs._percept_field, cs.order_zero
     n0 = sigma.nOutput
     inputs = [key[1] for key in perception.keys]
+    # With the unit delay (item 1.4) the read also reads each row one step
+    # back, an input of its own whose entry is at the random start as every
+    # other: the rows' presences with what is one step back, as the read was
+    # given them (every stream at once, as the delay keeps them).
+    presences = perception.values.to(evidence)
+    read, at = (cs.delayed_percepts(presences, inputs, publish=False, keep=False)
+                if cs.percept_delay else (presences, inputs))
     checked = 0
     for b, text in enumerate(texts):
         reading = bytes(inp[b].reshape(-1).long().tolist()).split(b'\0', 1)[0]
@@ -168,15 +174,16 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
                     continue
                 # An untaught concept reads every row at the random start,
                 # the row that brought it and its row one step back with the
-                # unit delay (item 1.4) among them: nothing gives it one.
+                # unit delay (item 1.4) among them: nothing gives it one (its
+                # diagonal begins at one plus the random start, every other
+                # entry at the random start).
                 own = [p for p, r in cs._concept_allocator.brought.items() if r == address]
                 entries = dict(sigma.entries(address))
-                assert own and all(abs(w) < 1. for w in entries.values())
+                assert own and all(w != 1. for w in entries.values())
                 for e, (lo, hi) in enumerate(where[b].tolist()):
                     if word.encode() not in reading[lo:hi]:
-                        presence = perception.values[:, b:b + 1, e:e + 1].to(evidence)
-                        expected = cs.order_zero_field(presence, inputs, [address])[0, 0, 0].detach()
-                        assert float(expected[0]) >= 0. and float(expected[1]) == 0.
+                        presence = read[:, b:b + 1, e:e + 1]
+                        expected = cs.order_zero_field(presence, at, [address])[0, 0, 0].detach()
                         torch.testing.assert_close(evidence[indices, b, e].reshape(-1, 2),
                             expected.expand(int(indices.sum()), 2), msg=str((configuration, text, word, lo, hi)))
                         checked += 1
