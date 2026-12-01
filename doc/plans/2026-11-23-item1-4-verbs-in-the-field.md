@@ -4514,6 +4514,13 @@ it; and a basic concept is read by a symbol as any concept is, split into
 its two unsigned lanes. This withdraws the hold of order zero's output at
 0..1 ruled on 2026-11-30.
 
+**Alec, 2026-12-01: inferred absence and non-presence.** Of Animus being
+able to hold a basic concept below zero when something present tells
+against it: "sounds right. We infer the absence of a thing by a negative
+weight on another things presence, the thing itself has at most a
+non-presence, not an asserted absence. This ties in a bit with non-affirming
+negation."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
