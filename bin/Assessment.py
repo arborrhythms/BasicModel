@@ -266,8 +266,8 @@ def _attention_trace(model):
     walks, current = [], []
     run, requested = Looks.run, SentenceLooks.attend
 
-    def observed_request(model_, units):
-        result = requested(model_, units)
+    def observed_request(model_, units, **kwargs):
+        result = requested(model_, units, **kwargs)
         if current and model_ is model:
             asked = (result[..., 0] > 0).nonzero().tolist()
             current[-1]['requests'].append([[row, stream] for row, stream in asked])

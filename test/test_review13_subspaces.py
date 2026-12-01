@@ -48,7 +48,7 @@ def word(cs, parts, wholes=()):
         bp = cs.basic_percepts.reserve(atoms, wholes, word=cid if positive else None)
         sized_feature(cs, row, 'bp', bp, 1., negated=not positive)
         written.add(int(bp))
-    # The order-zero Sigma is full and begins each weight at random: the
+    # The order-zero Sigma begins each weight its wiring reads at random: the
     # word's entries on every other percept written by hand at nothing.
     from order_fixtures import set_order_zero_weight
     for target, percept, _ in cs.order_zero_reads():

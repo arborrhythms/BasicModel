@@ -19,7 +19,7 @@ def _space():
     cs.intuit_map = cs.idea_stack = None
     cs.inputShape = cs.outputShape = [2, 4]
     # Four basic percepts, sixteen concepts of order zero.
-    cs.order_zero = SelectedSigma(4, 16, full=True)
+    cs.order_zero = SelectedSigma(4, 16, 4)
     # The construction's inventory and room of streams, which the unit
     # delay's saved state is shaped by (``ConceptualSpace._save_to_state_dict``).
     from util import TheXMLConfig
@@ -221,6 +221,7 @@ def test_pre_readout_checkpoint_initializes_only_new_modules_with_strict_loading
 def test_conceptual_checkpoint_metadata_and_tensor_state_roundtrip_together():
     source, target = _checkpoint_space(), _checkpoint_space()
     from symbol_fixtures import write_place
+    source.order_zero.select([3], torch.tensor([[0, 1, -1, -1]]))
     write_place(source.order_zero, 3, 0, .8)
     assert all(torch.is_tensor(value) for value in source.state_dict().values())
     target.load_state_dict(source.state_dict(), strict=True)

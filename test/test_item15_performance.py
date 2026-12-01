@@ -504,24 +504,29 @@ def test_forecast_keeps_the_same_outside_evidence_with_bounded_history():
             assert torch.equal(actual, expected[live])
 
 
-def test_sparse_entry_backward_retains_values_from_before_online_admission():
-    """A selection that gives another row a new input after a read leaves
-    the read's gradient as it was."""
-    from Layers import SelectedSigma
+def test_sparse_entry_backward_admits_inputs_only_at_the_sentence_boundary():
+    """No concept gains an input between a read and its backward pass (Alec,
+    2026-12-01): while a sentence's read is open a statement's selection
+    waits, the read's backward runs on the lists it read, and the admission
+    at the boundary (:meth:`ConceptStore.admit_pending`) leaves the
+    gradient the backward gave as it was."""
+    from Layers import ConceptStore
     from symbol_fixtures import write_place
-    sigma = SelectedSigma(4, 4, 2)
-    sigma.select([0, 1], torch.tensor([[0, -1], [0, -1]]))
-    write_place(sigma, 0, 0, .8)
-    write_place(sigma, 1, 0, .3)
-    rows = torch.tensor([0, 1, 3])
-    inputs = torch.tensor([0, 0, 1])
-    cost = sigma.entry(rows, inputs).square().sum()
-    expected, = torch.autograd.grad(cost, sigma.value, retain_graph=True)
-    sigma.select([2], torch.tensor([[1, -1]]))
-    write_place(sigma, 2, 1, .7)
-    actual, = torch.autograd.grad(cost, sigma.value)
-    assert expected.count_nonzero() == 2
-    assert torch.equal(actual, expected)
+    store = ConceptStore(8, 4, blocks=(1, 3))
+    store.state(1, 3)
+    sigma = store.order_sigma(1)
+    write_place(sigma, 0, 3, .8)
+    table = sigma.table.clone()
+    store.reading = True
+    values = torch.rand(8, 1)
+    read = sigma(values, torch.arange(8), torch.tensor([0, 1]))
+    assert store.state(2, 4) == -1 and torch.equal(sigma.table, table)
+    read.square().sum().backward()
+    expected = sigma.value.grad.clone()
+    assert expected.count_nonzero() > 0
+    store.admit_pending()
+    assert not store.reading and sigma.find(1, 4) is not None
+    assert torch.equal(sigma.value.grad, expected)
 
 
 def test_meaning_shares_only_validated_metadata_and_keeps_its_roles():
@@ -883,24 +888,32 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
 @pytest.mark.parametrize('device', ['cpu', 'mps'])
 def test_salience_way_down_fullgraph_preserves_request_gradient(device):
     """The way down to order zero (:func:`Salience.rows_asked`) compiles
-    as one graph: each concept's signed value (for less against) times its
-    row's pseudoinverse, summed over the concepts, one signed number for
-    each row, and the request's gradient is the same as by hand. A silent
-    concept (every weight nothing) gives nothing."""
+    as one graph and gives the LDU's way back: each concept's signed value
+    (for less against) is its sum, and the inputs the concepts' slots hold
+    are the solution of the square system of those concepts' rows on those
+    inputs (the others read nothing), solved here apart from the layer; an
+    input no slot holds is given nothing. The request's gradient is the
+    same as the solution's."""
     import Salience
     from Layers import SelectedSigma
     if device == 'mps' and not torch.backends.mps.is_available():
         pytest.skip('requires Metal')
-    sigma = SelectedSigma(4, 3, full=True).to(device)
+    sigma = SelectedSigma(4, 3, 4)
+    # Every concept lists every row; only row 0 holds a slot, at nothing below it.
+    sigma.select([0, 1, 2], torch.arange(4).repeat(3, 1))
+    sigma = sigma.to(device)
     with torch.no_grad():
         sigma.value.copy_(torch.tensor([1., .5, 0., -.6, 0., .3, .7, 0., 0., 0., 0., 0.], device=device))
     rows = torch.arange(4, device=device)
     request = torch.tensor([[[.3, .1], [.2, .4]], [[.1, .2], [0., .6]], [[.5, 0.], [.4, .1]]],
                            device=device, requires_grad=True)
+    # Row 0 holds input 0 (its diagonal, one); rows 1 and 2 hold none.
     W = sigma.value.detach().view(3, 4)
-    norm = W.square().sum(1, keepdim=True)
-    coefficient = torch.where(norm > 0, W / torch.where(norm > 0, norm, 1.), 0.)
-    expected = coefficient.T @ (request[..., 0] - request[..., 1])
+    held_rows, held_inputs = [0], [0]
+    signed = request[..., 0] - request[..., 1]
+    solved = torch.linalg.solve(W[held_rows][:, held_inputs], signed[held_rows])
+    expected = torch.zeros(4, signed.shape[1], device=device, dtype=signed.dtype).index_put(
+        (torch.tensor(held_inputs, device=device),), solved)
     compiled = torch.compile(Salience.rows_asked, backend='eager', fullgraph=True)
     actual = compiled(sigma, rows, request)
     torch.testing.assert_close(actual, expected, rtol=0, atol=1e-7)

@@ -82,7 +82,7 @@ def test_word_form_uses_positive_definitions_then_its_own_percept(gate):
     from order_fixtures import sized_feature
     sized_feature(owner, row, 'bp', other, 1.)
     own = owner.basic_percepts.words[owner.concept_id_at_row(row)]
-    # The order-zero Sigma is full and begins each weight at random: the
+    # The order-zero Sigma begins each weight its wiring reads at random: the
     # row's entries on every other percept written by hand at nothing.
     for target, percept, _ in owner.order_zero_reads():
         if target == row and percept not in (4, other):

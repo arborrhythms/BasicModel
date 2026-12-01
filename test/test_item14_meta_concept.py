@@ -225,7 +225,7 @@ def test_c_a_word_and_its_object_read_each_other_through_their_columns(tmp_path,
         assert owner.interpret.define(word, intensity)
         unchanged = set(alloc.concepts) == made
         rows = owner._concept_row_of(word), owner._concept_row_of(intensity)
-        columns = store.columns()
+        columns = store.ladders()
         raised = columns[rows[0]][1], columns[rows[1]][1]
         # Each raised row reads its own row below (its slot's diagonal) and
         # the other's: the trace from the word to the intensity and back.

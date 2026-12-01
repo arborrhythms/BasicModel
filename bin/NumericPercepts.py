@@ -128,9 +128,8 @@ class NumericPercepts:
             y = evidence.new_zeros(sigma.nOutput, *evidence.shape[1:3]).index_copy(
                 0, rows[mine], (evidence[..., 0] - evidence[..., 1])[mine])
             # The basic percepts the Sigma reads: each of intensity, then each
-            # thing. A full Sigma lists every row of the first Pi; a row that
-            # holds no basic percept (not admitted, or with no occurrence) is
-            # neither a value nor a thing.
+            # thing; a row that holds no basic percept (not admitted, or with
+            # no occurrence) is neither a value nor a thing.
             width = min(int(basic.capacity), len(basic.index))
             _, inputs, _ = sigma.entries_read()
             read = [p for p in sorted(set(inputs[(inputs >= 0) & (inputs < width)].tolist()))

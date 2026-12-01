@@ -58,7 +58,7 @@ def write_entry(store, row, col, weight):
     stated first where the row does not read the column, for tests of the
     readers; the model itself begins every weight at random and learns it.
     Where the statement is raised (:meth:`Layers.ConceptStore.state`), the
-    entry written is the one the raised row or column holds. Returns the
+    entry written is the one the rung holds. Returns the
     entry's place among the store's entries."""
     row, col, weight = int(row), int(col), float(weight)
     _, sigma, local = store.sigma_of(row)
@@ -95,17 +95,44 @@ def only_stated(store, *rows):
                     W[local, k] = 0.
 
 
+def wire_percepts(cs, row, *inputs):
+    """The order-zero ``row``'s list written by hand: it reads ``inputs``
+    (basic percepts' rows, or their rows one step back) alone, the first its
+    slot's diagonal where no other slot holds it, each number at its start,
+    for tests of the readers; the model's lists are its wiring's. Returns
+    the order-zero Sigma."""
+    sigma = cs.install_order_zero()
+    table = torch.full((1, sigma.K), -1, dtype=torch.long)
+    table[0, :len(inputs)] = torch.tensor([int(i) for i in inputs], dtype=torch.long)
+    sigma.select([int(row)], table)
+    return sigma
+
+
+def wire_more(cs, row, *inputs):
+    """The order-zero ``row``'s list with ``inputs`` added by hand where it
+    does not read them, each new number at its start, the rest kept (a full
+    list giving up its last places, never its first), for tests of the
+    readers. Returns the order-zero Sigma."""
+    sigma = cs.install_order_zero()
+    held = sigma.symbols_read(int(row))
+    added = [int(i) for i in inputs if int(i) not in held]
+    if added:
+        # A full list keeps its first (the concept's own) and gives up its last.
+        kept = held[:1] + held[1:][:max(0, sigma.K - 1 - len(added))]
+        wire_percepts(cs, row, *kept[:1], *added, *kept[1:])
+    return sigma
+
+
 def centre_only(cs, *rows):
     """Each of the order-zero ``rows`` reads the percepts that brought its
-    concept alone, each at one: its row of the order-zero Sigma written by
-    hand, for tests that read exact numbers. The model begins every one of
-    these weights at the random start."""
-    sigma = cs.install_order_zero()
-    with torch.no_grad():
-        W = sigma.value.view(sigma.nOutput, sigma.K)
-        for row in rows:
-            W[int(row)] = 0.
-            W[int(row), cs.concept_percepts(int(row))] = 1.
+    concept alone, each at one: its list and its row of the order-zero Sigma
+    written by hand, for tests that read exact numbers. The model wires each
+    row and begins every one of these weights at the random start."""
+    for row in rows:
+        percepts = cs.concept_percepts(int(row))
+        sigma = wire_percepts(cs, row, *percepts)
+        for percept in percepts:
+            write_place(sigma, int(row), percept, 1.)
 
 
 def brought_at_one(owner):
@@ -117,7 +144,11 @@ def brought_at_one(owner):
     sigma = owner.install_order_zero()
     with torch.no_grad():
         for percept, row in _concept_alloc_of(owner).brought.items():
-            sigma.value[int(row) * sigma.K + int(percept)] = 1.
+            # The concept's own row is its slot's diagonal: W there is its number.
+            place = sigma.diagonal(int(row))
+            if place is None or sigma.inputs_read(int(row))[0] != int(percept):
+                raise ValueError(f'concept row {row} does not hold its percept {percept} as its diagonal')
+            sigma.value[place] = 1.
 
 
 def weigh(cs, position, weight):

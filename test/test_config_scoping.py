@@ -152,7 +152,6 @@ class TestCreateFromConfig(unittest.TestCase):
             limit = max(owner._order_limit, len(seats) - 1)
             taper = sum(max(1, 3 >> order) for order in range(1, limit + 1))
             self.assertEqual(sum(seats), len(formal_arguments(TheGrammar.rules_upward))
-                             + len(ConceptualSpace.WORD_CLASSES)
                              + len(operation_names(TheGrammar.rules_upward)))
             self.assertEqual(owner._order_caps()[0], 3)
             self.assertEqual(m.nSymbols, 3 + taper + sum(seats))

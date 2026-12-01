@@ -364,7 +364,7 @@ class MereologicalCodes(nn.Module):
         revision = (id(layer._tensor_row_keys), len(layer._tensor_row_keys), getattr(layer, '_record_revision', 0))
         if revision != self._inventory_revision:
             self._allocated.zero_()
-            # A column's raised row and a concept made for room hold no form
+            # A ladder's rung and a tied concept hold no form
             # of their own.
             rows = [row for row in layer._tensor_row_keys if not layer.own_column(row)]
             if rows:

@@ -822,6 +822,9 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
             holder, = [row for row in basic.form_rows[holding.encode()] if row in brought]
             assert holder in basic.holder_rows(held) and held in basic.held_rows(holder)
             concept = brought[held]
+            # Wired by hand where the concept's wiring did not choose it.
+            from symbol_fixtures import wire_more
+            wire_more(owner, concept, holder)
             entry = sigma.find(concept, holder)
             assert entry is not None and abs(float(sigma.w()[entry].detach())) < 1.
             # Exact numbers: the concept's weights written by hand (they

@@ -208,9 +208,9 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     assert {row for row, _ in order_zero_reads(cs)} == {frozen, live}
     sigma = cs.order_zero
     sigma.weight.sum().backward()
-    rows = sigma.entry_row[:sigma.nnz]
-    assert float(sigma.value.grad[:sigma.nnz][rows == frozen].abs().sum()) == 0
-    assert float(sigma.value.grad[:sigma.nnz][rows == live].abs().sum()) > 0
+    rows = sigma.entry_row
+    assert float(sigma.value.grad[rows == frozen].abs().sum()) == 0
+    assert float(sigma.value.grad[rows == live].abs().sum()) > 0
 
 
 def test_definition_boundary_preserves_gradient_owned_codes(tmp_path):

@@ -312,6 +312,10 @@
          when a pair is stated), by the algorithm sigmaSelector names. Each
          unit of the Pi of nearest centres keeps piNeighbours centres. -->
     <sigmaInputs>8</sigmaInputs>
+    <!-- Every Sigma entry, at every order, begins at a random start drawn
+         from a normal of this standard deviation over the square root of
+         the concept's inputs; a diagonal at one plus it. -->
+    <sigmaStartScale>0.0625</sigmaStartScale>
     <floatingSymbolsPerColumn>4</floatingSymbolsPerColumn>
     <wiringDim>4</wiringDim>
     <wiringPeriod>1024</wiringPeriod>

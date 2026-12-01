@@ -303,8 +303,9 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
                             if p not in basic.place_rows and p in owner.concept_percepts(c))
         other = next(p for _, p, _ in owner.order_zero_reads() if p != own and p not in basic.place_rows)
         sigma = owner.install_order_zero()
-        # The order-zero Sigma is full: the concept reads the other row.
-        from symbol_fixtures import write_place
+        # The concept reads the other row, wired by hand where its wiring did not.
+        from symbol_fixtures import wire_more, write_place
+        wire_more(owner, concept, other)
         write_place(sigma, concept, other, -1.)
         A = 4
         percepts = torch.full((1, 8, A), -1)

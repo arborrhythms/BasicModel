@@ -25,8 +25,10 @@ def sized_feature(owner, row, tower, value, size, *, negated=False):
     """A declared member (:meth:`add_concept_feature`) whose weights on
     ``row`` over the basic percepts it reaches are written by hand at
     ``size``, below zero where ``negated``: for a fixture that needs given
-    sizes. The order-zero Sigma is full, so every such entry is there."""
-    from symbol_fixtures import write_place
+    sizes. A literal on a basic percept is stated, so the row reads it; one
+    over a boundary is wired into the row's list by hand where it is not
+    read (:func:`symbol_fixtures.wire_more`)."""
+    from symbol_fixtures import wire_more, write_place
     sigma, basic = owner.install_order_zero(), owner.basic_percepts
     row = int(row)
     frozen = getattr(owner, '_frozen_concepts', None) and row in owner._frozen_rows()
@@ -34,8 +36,9 @@ def sized_feature(owner, row, tower, value, size, *, negated=False):
         reached = (int(value),)
     else:
         reached = basic.carrying(tower, tuple(value) if isinstance(value, (list, tuple)) else (int(value),))
+    added = owner.add_concept_feature(row, tower, value, negated=negated)
     if not frozen:
+        wire_more(owner, row, *reached)
         for percept in reached:
             write_place(sigma, row, percept, -float(size) if negated else float(size))
-    added = owner.add_concept_feature(row, tower, value, negated=negated)
     return added or bool(reached and not frozen)

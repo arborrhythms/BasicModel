@@ -103,9 +103,7 @@ def test_sentence_reverse_reaches_native_prototypes_and_evidence(monkeypatch, ea
             # The native prototypes, and the order-zero Sigma that reads the
             # basic percepts (rule 8b; the feature table is no longer read).
             parameters = [self.perceptualSpace.subspace.what.W]
-            # With basicFullMatrices its entries are the full matrix's.
-            sigma = self._concept_owner().order_zero
-            parameters += [sigma.value if sigma.full is None else sigma.full]
+            parameters += [self._concept_owner().order_zero.value]
             parameters = list({id(p):p for p in parameters if torch.is_tensor(p) and p.requires_grad}.values())
             pullback = getattr(self, '_sentence_pullback', None)
             grads = (pullback.gradients(total,parameters) if pullback is not None else

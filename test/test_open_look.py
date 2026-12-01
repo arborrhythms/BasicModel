@@ -8,19 +8,17 @@ import torch
 import Salience
 from symbol_fixtures import readable
 from test_cs_sparse_weights import _cs, _mint_row
-from symbol_fixtures import entry_grads, weigh, write_place
+from symbol_fixtures import entry_grads, weigh, wire_percepts, write_place
 
 
 def _order_zero(cs, *entries):
-    """The order-zero Sigma with every weight written by hand at nothing
-    but ``entries`` ``(concept, percept, weight)``, each concept's slot
-    holding its percept (its diagonal), as a concept brought by it holds
-    it."""
+    """The order-zero Sigma with each concept of ``entries`` ``(concept,
+    percept, weight)`` wired by hand to its percept alone, its diagonal (as
+    a concept brought by it holds it), at ``weight``."""
     sigma = cs.install_order_zero()
-    with torch.no_grad():
-        sigma.value.zero_()
     for row, percept, weight in entries:
-        assert sigma.pair(row, percept)
+        wire_percepts(cs, row, percept)
+        assert sigma.diagonal(row) == row * sigma.K
         write_place(sigma, row, percept, weight)
     return sigma
 

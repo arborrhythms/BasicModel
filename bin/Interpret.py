@@ -628,10 +628,12 @@ class InterpretLayer(GrammarLayer):
         """The sole writer of "word names object": the two read each other,
         each stating an entry on the other's column
         (:meth:`Layers.ConceptStore.state`, which raises the reader above
-        what it reads, so that the reading goes through a column). The
+        what it reads, so that the reading goes through its ladder). The
         entries are given no value: each begins as any new entry does and is
         learned. Returns whether the two now read each other: not where an
-        order has no row left for the raising, or the model is frozen."""
+        order has no row left for the raising or a full list at the top
+        order refused a statement (each counted as a dropped definition),
+        or the model is frozen."""
         from Spaces import _concept_alloc_of, ConceptRowCapacityError
         cs, word, obj = self.owner, int(word), int(obj)
         if NULL_CONCEPT in (word, obj):
@@ -654,23 +656,13 @@ class InterpretLayer(GrammarLayer):
         alloc.symbol_types.setdefault(obj, set()).add('object')
         self._described()
         try:
-            cs.read_each_other(word, obj)
+            tied = cs.read_each_other(word, obj)
         except ConceptRowCapacityError:
+            tied = False
+        if not tied:
             drops = cs.__dict__.setdefault('_concept_admission_drops', {})
             drops['definition'] = drops.get('definition', 0) + 1
-            return False
-        self.member_of_objects(obj)
-        return True
-
-    def member_of_objects(self, obj):
-        """An object that interpret finds or makes for a word is a member of
-        the declared kind "objects", through its own symbol
-        (:meth:`ConceptualSpace.things_reading`).
-        The kind stands one order above the objects of words; an object at
-        or above its order is not one of its members."""
-        from Spaces import _concept_alloc_of
-        kind = _concept_alloc_of(self.owner).declared_classes.get('objects')
-        return None if kind is None else self.owner.kind_entry(kind, obj)
+        return tied
 
     def compose(self, value, **interpretation):
         """The field chooser supplies its resolved row. A direct read uses the word API."""

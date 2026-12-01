@@ -71,9 +71,9 @@ def _recorded(build):
 def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other():
     """The stopping gate's model (``MM_xor.xml``, with basicFullMatrices),
     §12.1 and §9.17.5.11. No row is read against. MTM reserves the
-    conjunction's row and writes no link: each place's concept holds its own entry once, in the
-    full matrix, and has learned an entry on the other place's row from the
-    answer, so finding the one can lower the other."""
+    conjunction's row and writes no link: each place's concept holds its own entry once, its
+    diagonal, and has learned an entry on the other place's row, which its
+    wiring reads, from the answer, so finding the one can lower the other."""
     import numeric_xor
     (model, _prediction, error), readings = _recorded(numeric_xor.fit)
     owner = model._concept_owner()
@@ -82,14 +82,15 @@ def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other
     _rows, _H, report = transfer((rows, lanes, _count))
     places = sorted(basic.place_rows)
     concepts = [owner.concept_of_basic_percept(place) for place in places]
-    W = sigma.weights().detach()
-    across = [float(W[concepts[0], places[1]]), float(W[concepts[1], places[0]])]
+    def W(c, p):
+        return float(sigma.entry([c], [p])[0])
+    across = [W(concepts[0], places[1]), W(concepts[1], places[0])]
     print(dict(error=error, calls=readings.calls, readings=len(readings.seen), learned_across=across))
     assert error < 1e-6
     assert report == [] and float(lanes[..., 1].abs().max()) == 0.
     assert basic.full and list(basic.conjunctions.values()) == [tuple(places)]
-    assert sigma.full and len(places) == 2
-    assert all(float(W[c, p]) != 0. for c, p in zip(concepts, places))
+    assert len(places) == 2 and all(sigma.inputs_read(c)[0] == p for c, p in zip(concepts, places))
+    assert all(W(c, p) != 0. for c, p in zip(concepts, places))
     assert all(abs(value) > 1e-3 for value in across)
 
 
@@ -173,10 +174,8 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     assert basic.level_neighbours(row[k + 3]) == [] and basic.level_neighbours(row[k - 1]) == [row[k]]
     sigma = owner.order_zero
     concept = {i: owner.concept_of_basic_percept(r) for i, r in row.items()}
-    W = sigma.weights().detach()
-    held = {(i, j): float(W[concept[i], row[j]]) for i in row for j in row}
+    held = {(i, j): float(sigma.entry([concept[i]], [row[j]])[0]) for i in row for j in row}
     print(held)
-    assert sigma.full
     assert all(abs(value - 1.) < .5 if i == j else abs(value) < 1. for (i, j), value in held.items())
     model.End()
 

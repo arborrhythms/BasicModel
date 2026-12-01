@@ -45,9 +45,6 @@ def test_one_presentation_updates_detached_context_at_the_close(eager_reading):
         assert derived.context_width == 128 and derived.meaning_pairs == 64 and derived.meaning_ones == 3
         context = derived.context_audit()
         argument_rows = {model._concept_owner()._concept_row_of(cid) for cid in model._concept_owner()._concept_allocator.formal_arguments.values()} | {model._concept_owner()._concept_row_of(cid) for cid in model._concept_owner()._concept_allocator.operator_concepts.values()}
-        # The declared class "words", which each nominated word joins, is a
-        # declared seat like the arguments (sigma-pi §21, rule 20).
-        argument_rows |= {model._concept_owner()._concept_row_of(cid) for cid in model._concept_owner()._concept_allocator.declared_classes.values()}
         # A place brings a concept of order zero as a word does; it is no word.
         owner = model._concept_owner()
         places = {owner._concept_row_of(cid) for cid, kinds in owner._concept_allocator.symbol_types.items()

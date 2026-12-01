@@ -18,6 +18,12 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     for _ in range(owner.concept_mint_count):
         owner.clear_delay()
         model.forward(values)
+    # The readings' end, before the fit: the lists that waited are selected
+    # (the boundary's admissions, without the rest of the hard reset), and
+    # then every list, as at the end of a wiring period, so that a concept
+    # made before a later percept was admitted may read it.
+    owner.admit_pending()
+    owner.order_zero_wiring.select()
     # The readout, and the order-zero Sigma's entries.
     sigma = owner.install_order_zero()
     learned = [*model.outputSpace.field_readout.parameters(), sigma.value]

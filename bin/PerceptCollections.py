@@ -4,12 +4,19 @@ import torch
 
 
 def definitions(owner):
+    """Each collection's members, ``{row: [(percept, weight)]}``: of the
+    basic percepts its row is wired to in the order-zero Sigma, those a
+    collection stated (:func:`collect`), each with its signed weight; a
+    percept its wiring chose as a neighbour, or one dropped, is no member."""
     alloc = owner._concept_allocator
     rows = {owner._concept_row_of(cid): cid for cid, kinds in alloc.symbol_types.items()
             if 'percept_collection' in kinds and cid not in alloc.retired}
     result = {row: [] for row in rows if row is not None}
+    wiring = owner.__dict__.get('_modules', {}).get('order_zero_wiring')
+    if wiring is None:
+        return {}
     for row, percept, weight in owner.order_zero_reads():
-        if row in result and weight > 0:
+        if row in result and bool((wiring.stated[row] == percept).any()):
             result[row].append((percept, weight))
     return {row: edges for row, edges in result.items() if edges}
 

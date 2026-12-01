@@ -182,14 +182,12 @@ def test_the_symbols_pi_is_a_sparse_ldu_with_a_way_back():
     assert error < 1e-10
 
 
-@pytest.mark.parametrize('full', [False, True])
-def test_sigma_reads_each_streams_own_output_rows(full):
+def test_sigma_reads_each_streams_own_output_rows():
     """A Sigma read with each stream's own output rows, compiled whole,
     gives what each stream read apart gives, and the same gradients."""
     from Layers import SelectedSigma
-    sigma = SelectedSigma(4, 5, full=True) if full else SelectedSigma(4, 5, 2)
-    if not full:
-        sigma.select([0, 2, 4], torch.tensor([[0, -1], [2, 0], [3, 1]]))
+    sigma = SelectedSigma(4, 5, 2)
+    sigma.select([0, 2, 4], torch.tensor([[0, -1], [2, 0], [3, 1]]))
     inputs = torch.tensor([0, 2, 0])
     rows = torch.tensor([[2, 0, -1], [4, 2, 8]])
     values = torch.linspace(-.5, .5, 18).reshape(3, 3, 2).requires_grad_()

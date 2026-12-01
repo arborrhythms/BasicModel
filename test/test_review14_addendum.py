@@ -62,14 +62,12 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
         word_rows = set(rows[rows >= 0].tolist())
         # The configured capacity is the room of order zero; each order
         # above has half the one below, one row at least; the declared
-        # seats come on top: the grammar's arguments and operators and the
-        # classes of words and objects above order zero (sigma-pi §21,
-        # rules 20 and 21; §23.4, step 10), the frozen thought predicates
-        # at order zero.
+        # seats come on top: the grammar's arguments and operators above
+        # order zero (sigma-pi §21, rule 21; §23.4, step 10), the frozen
+        # thought predicates at order zero.
         alloc = owner._concept_allocator
         seats = tuple(owner._order_reservations)
-        assert sum(seats[1:]) == (len(alloc.formal_arguments) + len(alloc.declared_classes)
-                                  + len(alloc.operator_concepts))
+        assert sum(seats[1:]) == (len(alloc.formal_arguments) + len(alloc.operator_concepts))
         assert owner._order_caps()[0] == capacity + seats[0]
         taper = sum(max(1, capacity >> order) for order in range(1, max(owner._order_limit, len(seats) - 1) + 1))
         assert owner.nVectors == capacity + taper + sum(seats)

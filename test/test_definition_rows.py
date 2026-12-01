@@ -86,7 +86,7 @@ def test_24_index_is_bidirectional_and_rebuilds_from_saved_rows(monkeypatch):
     index.rebuild()
     def forbidden(*args, **kwargs):
         pytest.fail('a definition lookup scanned or rebuilt the store')
-    monkeypatch.setattr(cs._concept_allocator.layer(0), 'column_reads', forbidden)
+    monkeypatch.setattr(cs._concept_allocator.layer(0), 'ladder_reads', forbidden)
     monkeypatch.setattr(index, 'rebuild', forbidden)
     assert index.word(form='hello') == word
     assert index.objects(word) == (obj,)
@@ -193,7 +193,7 @@ def test_34_learning_codes_cannot_change_definition_identity():
     cs = m._concept_owner()
     word, obj = admit(m, 'hello')
     layer = cs._concept_allocator.layer(0)
-    reads = {row: set(read) for row, read in layer.column_reads().items()}
+    reads = {row: set(read) for row, read in layer.ladder_reads().items()}
     with torch.no_grad():
         cs.similarity_codebook.getW().mul_(.5)
         for sigma in layer.orders:
@@ -201,7 +201,7 @@ def test_34_learning_codes_cannot_change_definition_identity():
     assert cs.definitions.objects(word) == (obj,)
     assert cs.definitions.words(obj) == (word,)
     assert cs.interpret.forward(word) == obj
-    assert {row: set(read) for row, read in layer.column_reads().items()} == reads
+    assert {row: set(read) for row, read in layer.ladder_reads().items()} == reads
 
 
 def test_32_retired_head_meta_checkpoint_is_rejected():

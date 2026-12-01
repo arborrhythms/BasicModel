@@ -34,16 +34,11 @@ def formal_arguments(rules):
 
 def order_reservations(grammar):
     """The fixed declared seats, grouped by their declared concept order: the
-    thought operations at zero; the grammar's formal arguments and the
-    declared class of words at one; the operators and the declared class of
-    objects at two."""
-    from Spaces import ConceptualSpace
-    classes = ConceptualSpace.WORD_CLASSES
-    def declared(order):
-        return sum(at == order for at in classes.values())
+    thought operations at zero; the grammar's formal arguments at one; the
+    operators at two."""
     return (sum(operation.predicate_identity is None for operation in grammar.thought_operations),
-            len(formal_arguments(grammar.rules_upward)) + declared(1),
-            len(operation_names(grammar.rules_upward)) + declared(2))
+            len(formal_arguments(grammar.rules_upward)),
+            len(operation_names(grammar.rules_upward)))
 
 
 def flow_mask(rule):

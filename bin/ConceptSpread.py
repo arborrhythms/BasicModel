@@ -155,26 +155,13 @@ def structure(owner, device=None):
     if sigma is not None and (sigma.value.numel() if compiling else sigma.nnz):
         R = int(sigma.nInput)
         basic = getattr(owner, 'basic_percepts', None)
-        if sigma.full and basic is not None and not compiling:
-            # Every concept reads every row: the edges on the rows admitted
-            # (and each one step back), the others never holding a value.
-            admitted, capacity = len(basic.index), int(basic.capacity)
-            used = torch.arange(admitted, device=device)
-            if R > capacity:
-                used = torch.cat((used, capacity + used))
-            W = sigma.weights().to(device).index_select(1, used)                   # [concepts, used]
-            C = min(int(sigma.nOutput), V)
-            rows = torch.arange(C, device=device).repeat_interleave(len(used))
-            inputs = used.repeat(C)
-            value = W[:C].reshape(-1)
-        else:
-            # The entries the way up reads.
-            rows, inputs, value = (t.to(device) for t in sigma.entries_read())
-            # A place of the table with no input carries nothing.
-            live = (rows >= 0) & (rows < V) & (inputs >= 0) & (inputs < R)
-            value = torch.where(live, value, 0.)
-            rows = rows.clamp(0, max(0, V - 1))
-            inputs = inputs.clamp(0, max(0, R - 1))
+        # The entries the way up reads.
+        rows, inputs, value = (t.to(device) for t in sigma.entries_read())
+        # A place of the table with no input carries nothing.
+        live = (rows >= 0) & (rows < V) & (inputs >= 0) & (inputs < R)
+        value = torch.where(live, value, 0.)
+        rows = rows.clamp(0, max(0, V - 1))
+        inputs = inputs.clamp(0, max(0, R - 1))
         edges.append((rows, V + T + inputs, value.abs(), torch.where(value < 0, -1., 1.).to(value)))
         pi = getattr(basic, 'pi', None)
         if pi is not None and pi.n_rows:
@@ -324,9 +311,9 @@ def _delayed_edges(owner, device):
     """The store's entries on concepts one step back, ``(rows, sources,
     sizes of the weights, their signs)``, or ``None`` where there are none."""
     from Spaces import _concept_alloc_of
-    from CandidateGrowth import visible_store
     if getattr(owner, '_concept_allocator', None) is None:
         return None
+    from CandidateGrowth import visible_store
     store = visible_store(_concept_alloc_of(owner).layer(0))
     if not store.__dict__.get('_delayed_columns') or store.values is None:
         return None

@@ -105,7 +105,7 @@ def delayed(tmp_path_factory):
 def test_the_order_zero_sigma_has_an_input_for_each_row_one_step_back(delayed):
     print({k: delayed[k] for k in ('on', 'inputs', 'capacity', 'rows', 'links')})
     assert delayed['on'] and delayed['inputs'] == 2 * delayed['capacity']
-    # Each concept reads its own row one step back: the Sigma is full, and
+    # Each concept reads its own row one step back, stated with its row, and
     # the entry is learned from the random start.
     assert set(delayed['links']) == {'pixel', 'other'}
     assert all(link is not None and math.isfinite(link) for link in delayed['links'].values())
@@ -349,7 +349,7 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
     zero, basic = cs.install_order_zero(), cs.basic_percepts
     for name, code in (('x', 100), ('y', 101)):
         own = set(basic.carrying('ps', (code,)))
-        for read in range(zero.nInput):
+        for read in zero.inputs_read(rows[name]):
             if read not in own:
                 write_place(zero, rows[name], read, 0.)
     extent = torch.tensor([[[0, 1]]])

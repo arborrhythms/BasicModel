@@ -8,14 +8,18 @@ place is its slot's diagonal, begun near one, every other entry at the
 random start; its way back is the LDU's own and exact where every slot has
 its concept. A kept index keeps its number, a new one begins anew; the
 positions are learned by skip-gram with negative sampling; a checkpoint
-keeps the positions, the tables, the numbers, the slots and the columns.
+keeps the positions, the tables, the numbers, the slots and the ladders.
+Order zero is wired the same way (:class:`Layers.OrderZeroWiring`): each
+concept reads at most ``sigmaInputs`` basic percepts, its own first, as its
+diagonal.
 
-A concept is a column of rows, one at each order it has reached: a member
-far below its reader is raised a row at a time to one order below it, and a
-reader of something of its own order or above is raised above it, so that
-nothing reads within its own order. A concept whose list is full is given
-room by a second concept of its order, the two joined by each reading the
-other through their columns (mutual parthood).
+A concept present at several orders is a ladder: a member far below its
+reader is raised a rung at a time to one order below it, and a reader of
+something of its own order or above is raised above it, so that nothing
+reads within its own order. A concept whose list is full is extended by a
+tied concept of its order, the two each reading the other through their
+ladders (:meth:`ConceptStore.tied_pairs`); at the top order the statement
+is refused and counted.
 
 A statement states its pair and gives neither a weight nor a side. Every
 number of every Sigma is signed. Order zero reads each basic percept's
@@ -30,7 +34,7 @@ import pytest
 import torch
 
 from Layers import ConceptStore, Layer, SelectedSigma, TernaryLayer, WiringSelector, WiringSpace, signed_lanes
-from symbol_fixtures import readable, store_columns, write_place
+from symbol_fixtures import readable, store_columns, wire_percepts, write_place
 from test_cs_sparse_weights import _cs, _mint_row
 
 
@@ -242,28 +246,60 @@ def test_the_way_back_with_two_concepts_that_share_a_row():
     assert float(back[5]) == 0.
 
 
-def test_a_full_sigma_is_the_ldu_of_its_paired_slots():
-    """A full Sigma: every concept reads every input; a concept's slot
-    holds the input :meth:`SelectedSigma.pair` gives it, its place there
-    begun at one plus a start. W is L D U on the paired inputs, a number on
-    every other; its way back returns the paired inputs exactly."""
-    sigma = SelectedSigma(5, 3, full=True, nonlinear=False)
-    assert sigma.nnz == 15 and int((sigma.held >= 0).sum()) == 0
-    before = sigma.value.detach().clone()
-    for row, input in ((0, 3), (1, 0), (2, 4)):
-        assert sigma.pair(row, input)
-    assert not sigma.pair(1, 2) and not sigma.pair(2, 0)
-    changed = (sigma.value.detach() != before).nonzero().flatten().tolist()
-    assert changed == [0 * 5 + 3, 1 * 5 + 0, 2 * 5 + 4]
-    assert all(abs(float(sigma.value[p]) - 1.) < .5 for p in changed)
-    W = sigma.weights().detach()
-    x = torch.zeros(5, 2)
-    x[[3, 0, 4]] = torch.randn(3, 2)
-    y = sigma.sums(x, torch.arange(5), torch.arange(3))
-    torch.testing.assert_close(y, W @ x)
-    torch.testing.assert_close(sigma.back_rows(y, torch.arange(5)), x)
-    a = torch.randn(3, 2)
-    torch.testing.assert_close(sigma.sums(sigma.back_rows(a, torch.arange(5)), torch.arange(5), torch.arange(3)), a)
+def test_order_zero_is_wired_like_every_order():
+    """The order-zero Sigma holds ``sigmaInputs`` places for each concept,
+    not one for each basic percept; a concept brought by a percept reads it
+    first, as its diagonal, and then the admitted percepts nearest it in the
+    order-zero wiring space; a percept not admitted is never read."""
+    cs = _cs(nS=64, order=2)
+    x = _mint_row(cs, 0, 9001)
+    basic = cs.basic_percepts
+    percepts = [basic.promote(basic.reserve((7 + k,), ())) for k in range(12)]
+    sigma = cs.install_order_zero()
+    assert sigma.K == store_K(cs) and sigma.capacity == sigma.nOutput * sigma.K
+    assert cs.bring_concept(percepts[3], x)
+    read = sigma.inputs_read(x)
+    print(read)
+    assert read[0] == percepts[3] and sigma.diagonal(x) == x * sigma.K and len(read) == sigma.K
+    admitted = cs._order_zero_admitted()
+    assert all(bool(admitted[i]) for i in read)
+    assert abs(float(sigma.weights()[x, 0]) - 1.) < .5
+    assert all(abs(w) < .5 for w in sigma.weights()[x, 1:].tolist())
+
+
+def store_K(cs):
+    return cs._concept_allocator.layer(0).K
+
+
+def test_order_zero_selects_again_every_wiring_period_and_a_dropped_input_reads_nothing():
+    """Every ``wiringPeriod`` optimizer steps that move the order-zero
+    positions, each list is selected again: the stated inputs stay first
+    (the concept's own row, and with the unit delay that row one step
+    back), the rest follow the positions. An input dropped and not replaced holds
+    nothing, its weight at zero."""
+    cs = _cs(nS=64, order=2)
+    x = _mint_row(cs, 0, 9001)
+    basic = cs.basic_percepts
+    percepts = [basic.promote(basic.reserve((7 + k,), ())) for k in range(12)]
+    sigma = cs.install_order_zero()
+    wiring = cs.order_zero_wiring
+    cs.bring_concept(percepts[0], x)
+    with torch.no_grad():
+        where = torch.full((sigma.nInput, wiring.wiring.dim), 100.)
+        where[percepts, 0] = torch.arange(len(percepts), dtype=torch.float32)
+        wiring.wiring.symbols.copy_(where)
+        wiring.wiring.concepts[x] = torch.tensor([11.2, 0., 0., 0.])
+    optimizer = torch.optim.SGD(wiring.wiring.parameters(), lr=0.)
+    for _ in range(wiring.wiring_period):
+        optimizer.step()
+    read = sigma.inputs_read(x)
+    print(read)
+    own = [percepts[0], cs.delayed_input(percepts[0])] if cs.percept_delay else [percepts[0]]
+    assert read == (own + [percepts[k] for k in range(11, 0, -1)])[:sigma.K]
+    gone = read[-1]
+    assert wiring.drop(x, gone) == 1
+    assert sigma.find(x, gone) is None and float(sigma.value.view(sigma.nOutput, sigma.K)[x, -1]) == 0.
+    assert gone not in sigma.inputs_read(x)
 
 
 def _kind():
@@ -314,18 +350,18 @@ def test_a_member_two_orders_below_is_raised_a_row_at_a_time():
     member = _concept(store, 0, 100)
     reader = _concept(store, 2, 200)
     store.state(reader, store.column_of_row(member))
-    rows = store.column_rows_of(member)
+    rows = store.ladder_rows_of(member)
     print(rows)
     assert set(rows) == {0, 1} and rows[0] == member
     raised = rows[1]
-    assert store._tensor_row_keys[raised] == (ConceptStore.COLUMN, (member, 1))
+    assert store._tensor_row_keys[raised] == (ConceptStore.LADDER, (member, 1))
     _, sigma, local = store.sigma_of(raised)
     assert sigma.inputs_read(local) == [store.column_of_row(member)] and sigma.diagonal(local) is not None
     assert store.stated_columns(reader) == [store.column_of_row(raised)]
     # A member three orders below takes a row at every order between.
     far = _concept(store, 3, 300)
     store.state(far, store.column_of_row(_concept(store, 0, 101)))
-    assert set(store.column_rows_of(store.row_of(('concept', 101)))) == {0, 1, 2}
+    assert set(store.ladder_rows_of(store.row_of(('concept', 101)))) == {0, 1, 2}
 
 
 def test_a_reader_of_its_own_order_or_above_is_raised_above_it():
@@ -336,15 +372,15 @@ def test_a_reader_of_its_own_order_or_above_is_raised_above_it():
     store = _square()
     a, b = _concept(store, 1, 10), _concept(store, 1, 11)
     store.state(a, store.column_of_row(b))
-    rows = store.column_rows_of(a)
+    rows = store.ladder_rows_of(a)
     assert set(rows) == {1, 2}
     _, sigma, local = store.sigma_of(rows[2])
     assert sigma.inputs_read(local) == [store.column_of_row(a), store.column_of_row(b)]
     assert store.stated_columns(a) == []
     c = _concept(store, 2, 12)
     store.state(a, store.column_of_row(c))
-    assert set(store.column_rows_of(a)) == {1, 2, 3}
-    assert store.stated_columns(store.column_rows_of(a)[3]) == [store.column_of_row(rows[2]),
+    assert set(store.ladder_rows_of(a)) == {1, 2, 3}
+    assert store.stated_columns(store.ladder_rows_of(a)[3]) == [store.column_of_row(rows[2]),
                                                                 store.column_of_row(c)]
     for row in store._tensor_row_keys:
         for col in store.stated_columns(row):
@@ -353,7 +389,7 @@ def test_a_reader_of_its_own_order_or_above_is_raised_above_it():
 
 
 def test_a_columns_rows_hold_its_one_concept():
-    """Every row of a column maps to its concept; a concept made for room
+    """Every rung of a ladder maps to its concept; a tied concept
     maps to none."""
     cs = _cs(nS=64, order=3)
     x = _mint_row(cs, 0, 9001)
@@ -361,7 +397,7 @@ def test_a_columns_rows_hold_its_one_concept():
     readable(cs, x)
     cs.add_concept_edge(A, x)
     store = cs._concept_allocator.layer(0)
-    rows = store.column_rows_of(x)
+    rows = store.ladder_rows_of(x)
     assert len(rows) == 2
     assert {cs.concept_id_at_row(r) for r in rows.values()} == {9001}
     assert {store.concept_of_row(r) for r in rows.values()} == {9001}
@@ -377,20 +413,20 @@ def _full_class(store, members, order=1, name=500):
     return A
 
 
-def test_a_full_concept_is_given_room_by_a_second_joined_by_mutual_parthood():
+def test_a_full_concept_is_extended_by_a_tied_concept():
     """Nine members stated on a class of order 1 (``sigmaInputs`` is 8): the
-    ninth goes to a second concept of order 1, B; B's row at order 2 reads
-    A, A's row at order 2 reads B, each a diagonal and one entry; neither A
-    nor B reads the other at order 1. The joining entries begin at the
-    random start."""
+    ninth goes to a second concept of order 1, B, tied to A: B's rung at
+    order 2 reads A, A's rung at order 2 reads B, each a diagonal and one
+    entry; neither A nor B reads the other at order 1. The joining entries
+    begin at the random start."""
     store = _square()
     members = [_concept(store, 0, 100 + k) for k in range(9)]
     A = _full_class(store, members)
     assert store.K == 8 and store.stated_columns(A) == [store.column_of_row(m) for m in members[:8]]
-    B, = store.rooms(A)
-    assert store.row_order(B) == 1 and store._tensor_row_keys[B] == (ConceptStore.ROOM, (A, 0))
+    B, = store.tied(A)
+    assert store.row_order(B) == 1 and store._tensor_row_keys[B] == (ConceptStore.TIED, (A, 0))
     assert store.stated_columns(B) == [store.column_of_row(members[8])]
-    A2, B2 = store.column_rows_of(A)[2], store.column_rows_of(B)[2]
+    A2, B2 = store.ladder_rows_of(A)[2], store.ladder_rows_of(B)[2]
     print(dict(A=A, B=B, A2=A2, B2=B2))
     assert store.stated_columns(A2) == [store.column_of_row(A), store.column_of_row(B)]
     assert store.stated_columns(B2) == [store.column_of_row(B), store.column_of_row(A)]
@@ -402,19 +438,19 @@ def test_a_full_concept_is_given_room_by_a_second_joined_by_mutual_parthood():
     assert store.concept_of_row(A2) == 500 and store.concept_of_row(B) is None
     # The tenth statement goes to B too, which has room.
     store.state(A, store.column_of_row(_concept(store, 0, 120)))
-    assert store.rooms(A) == [B] and len(store.stated_columns(B)) == 2
+    assert store.tied(A) == [B] and len(store.stated_columns(B)) == 2
 
 
-def test_a_full_concept_in_a_store_of_bare_columns_is_given_room_unjoined():
+def test_a_full_concept_in_a_store_of_bare_columns_is_extended_untied():
     """In a store whose columns are not concepts' rows nothing can read a
     concept: the ninth statement goes to a second concept of the order,
     which reads it, and no row is raised."""
     store = ConceptStore(40, 4, blocks=(1, 3))
     for col in range(store.K + 1):
         store.state(1, col)
-    B, = store.rooms(1)
+    B, = store.tied(1)
     assert store.stated_columns(1) == list(range(store.K)) and store.stated_columns(B) == [store.K]
-    assert store.columns() == {}
+    assert store.ladders() == {}
 
 
 def test_a_full_list_with_no_row_left_in_its_order_raises_the_capacity_error():
@@ -424,6 +460,89 @@ def test_a_full_list_with_no_row_left_in_its_order_raises_the_capacity_error():
         store.state(1, col)
     with pytest.raises(ConceptRowCapacityError, match='capacity exhausted'):
         store.state(1, store.K)
+
+
+def test_a_full_list_at_the_top_order_is_refused_and_counted():
+    """At the top order no rung is above to tie a second concept: the ninth
+    statement is refused, counted as a drop, and nothing is made."""
+    store = _square((16, 16, 16, 4))
+    members = [_concept(store, 2, 100 + k) for k in range(9)]
+    A = _concept(store, 3, 500)
+    for member in members[:8]:
+        store.state(A, store.column_of_row(member))
+    keys = dict(store._tensor_rows)
+    assert store.state(A, store.column_of_row(members[8])) is None
+    assert store.statement_drops == 1 and dict(store._tensor_rows) == keys and store.tied(A) == []
+
+
+def test_a_tie_with_no_row_above_makes_nothing():
+    """A full list whose order above has no free row: the capacity error,
+    and no tied concept is made before it."""
+    from Spaces import ConceptRowCapacityError
+    store = _square((16, 16, 1, 4))
+    members = [_concept(store, 0, 100 + k) for k in range(9)]
+    A = _concept(store, 1, 500)
+    for member in members[:8]:
+        store.state(A, store.column_of_row(member))
+    _concept(store, 2, 600)
+    keys = dict(store._tensor_rows)
+    with pytest.raises(ConceptRowCapacityError):
+        store.state(A, store.column_of_row(members[8]))
+    assert dict(store._tensor_rows) == keys
+
+
+def _tied(store, members=4):
+    """A of order 1 reads ``members`` of order 0 and B of order 1 reads
+    another; each reads the other through its ladder."""
+    low = [_concept(store, 0, 100 + k) for k in range(members + 1)]
+    A, B = _concept(store, 1, 500), _concept(store, 1, 501)
+    for member in low[:members]:
+        store.state(A, store.column_of_row(member))
+    store.state(B, store.column_of_row(low[members]))
+    store.state(A, store.column_of_row(B))
+    store.state(B, store.column_of_row(A))
+    return low, A, B
+
+
+def test_the_tied_pairs_are_the_concepts_that_read_each_other():
+    """Two concepts of order 1 each read the other at order 2: one tied
+    pair, its two weights the entries' W, of the kind 'extension'; with one
+    named as a word, 'word-object'. A reading one way alone is no tie; a
+    full concept and the concept that extends it are a tie."""
+    store = _square()
+    low, A, B = _tied(store)
+    A2, B2 = store.ladder_rows_of(A)[2], store.ladder_rows_of(B)[2]
+    sigma, start = store.order_sigma(2), store.order_start(2)
+    write_place(sigma, A2 - start, store.column_of_row(B), .25)
+    write_place(sigma, B2 - start, store.column_of_row(A), -.5)
+    found = store.tied_pairs()
+    print(found)
+    assert len(found) == 1
+    a, b, order, ab, ba, kind = found[0]
+    assert (a, b, order, kind) == (A, B, 1, 'extension')
+    assert ab == pytest.approx(.25) and ba == pytest.approx(-.5)
+    assert store.tied_pairs(words=(500,))[0][5] == 'word-object'
+    one_way = _square()
+    x, y = _concept(one_way, 1, 10), _concept(one_way, 1, 11)
+    one_way.state(x, one_way.column_of_row(y))
+    assert one_way.tied_pairs() == []
+    full = _square()
+    F = _full_class(full, [_concept(full, 0, 100 + k) for k in range(9)])
+    extension, = full.tied(F)
+    assert [(a, b, kind) for a, b, *_, kind in full.tied_pairs()] == [(min(F, extension), max(F, extension), 'extension')]
+
+
+def test_the_space_names_a_word_and_its_object_by_the_word_store():
+    """:meth:`ConceptualSpace.tied_pairs` gives a pair whose one concept is
+    a word (``define``) the kind 'word-object'."""
+    from nomination_fixtures import recurrent_word
+    cs = _cs(nS=64, order=3)
+    word = recurrent_word(cs.interpret, [7], [1], form='felix')
+    obj = cs.new_concept(order=0)
+    cs._csw_concept_row(0, obj)
+    assert cs.interpret.define(word, obj)
+    rows = sorted((cs._concept_row_of(word), cs._concept_row_of(obj)))
+    assert [(a, b, kind) for a, b, *_, kind in cs.tied_pairs()] == [(rows[0], rows[1], 'word-object')]
 
 
 def _read_up(store, present, orders):
@@ -444,16 +563,16 @@ def _read_up(store, present, orders):
 def mutual_parthood_lesson(steps=256, rate=2. ** -4):
     """The proof of concept of mutual parthood (item 1.4, K of 8): a class
     of order 1 stated on nine members of order 0, its ninth in the second
-    concept that gives it room, taught by repeated reads with Adam: each
+    concept tied to it, taught by repeated reads with Adam: each
     member is presented alone, and the rows of order 2 of both columns (the
-    class's and its room's) are taught toward one. No number is written by
+    class's and its tied concept's) are taught toward one. No number is written by
     hand. Returns the joining entries' W and the class's rows' values with
     the ninth member alone, before and after, and the losses."""
     store = _square((16, 16, 8))
     members = [_concept(store, 0, 100 + k) for k in range(9)]
     A = _full_class(store, members)
-    B, = store.rooms(A)
-    A2, B2 = store.column_rows_of(A)[2], store.column_rows_of(B)[2]
+    B, = store.tied(A)
+    A2, B2 = store.ladder_rows_of(A)[2], store.ladder_rows_of(B)[2]
     sigma = store.order_sigma(2)
     start = store.order_start(2)
 
@@ -511,9 +630,9 @@ def test_a_statement_gives_neither_a_weight_nor_a_side():
 
 
 def test_a_brought_concept_holds_its_row_as_its_diagonal_and_nothing_else_moves():
-    """Bringing a concept records it and pairs its slot of the order-zero
-    Sigma with the row that brought it: that place begins at one plus a
-    start, and every other number keeps its start."""
+    """Bringing a concept records it and states the row that brought it
+    first in its order-zero list, its slot's diagonal: that place begins at
+    one plus a start, and no other concept's list moves."""
     cs = _cs(nS=64, order=2)
     x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
     basic = cs.basic_percepts
@@ -521,8 +640,9 @@ def test_a_brought_concept_holds_its_row_as_its_diagonal_and_nothing_else_moves(
     sigma = cs.install_order_zero()
     before = sigma.value.detach().clone()
     assert cs.bring_concept(p, x) and cs.concept_percepts(x) == [p]
-    changed = (sigma.value.detach() != before).nonzero().flatten().tolist()
-    assert changed == [x * sigma.K + p] and abs(float(sigma.value[changed[0]]) - 1.) < .5
+    changed = (sigma.value.detach() != before).nonzero().flatten()
+    assert set((changed // sigma.K).tolist()) == {x}
+    assert sigma.inputs_read(x)[0] == p and abs(float(sigma.value[x * sigma.K]) - 1.) < .5
     assert int(sigma.held[x]) == p
     # The row brought its concept already: another records nothing.
     after = sigma.value.detach().clone()
@@ -595,9 +715,7 @@ def test_an_order_zero_concept_reads_presences_by_weights_with_no_not(monkeypatc
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
     p, q = basic.promote(basic.reserve((7,), ())), basic.promote(basic.reserve((8,), ()))
-    sigma = cs.install_order_zero()
-    with torch.no_grad():
-        sigma.value.view(sigma.nOutput, sigma.K)[x] = 0.
+    sigma = wire_percepts(cs, x, p, q)
     write_place(sigma, x, p, .5)
     write_place(sigma, x, q, .25)
 
@@ -629,25 +747,26 @@ def test_an_order_zero_concept_reads_tanh_w_from_one_percept_alone_and_its_other
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
     p, q = basic.promote(basic.reserve((7,), ())), basic.promote(basic.reserve((8,), ()))
-    sigma = cs.install_order_zero()
+    sigma = wire_percepts(cs, x, p, q)
     write_place(sigma, x, p, 1.)
-    W = sigma.value.detach().view(sigma.nOutput, sigma.K)[x]
-    assert float(W[q]) != 0.
+    W = sigma.weights().detach()[x]
+    p_at, q_at = sigma.find(x, p) - x * sigma.K, sigma.find(x, q) - x * sigma.K
+    assert float(W[q_at]) != 0.
 
     def read(p_present, q_present):
         lanes = torch.zeros(2, 1, 1, 2)
         lanes[0, 0, 0, 0], lanes[1, 0, 0, 0] = p_present, q_present
         return cs.order_zero_field(lanes, [p, q], torch.tensor([x]))[0, 0, 0]
     centre = read(1., 0.).detach()
-    print(dict(centre=centre.tolist(), other=float(W[q])))
+    print(dict(centre=centre.tolist(), other=float(W[q_at])))
     assert float(centre[0]) == float(torch.tanh(torch.tensor(1.))) and float(centre[1]) == 0.
     # The error on the concept with both present reaches q's weight.
     sigma.value.grad = None
     total = read(1., .5)
     (total[0] - total[1]).backward()
     grad = sigma.value.grad.view(sigma.nOutput, sigma.K)[x]
-    derivative = 1. - float(torch.tanh(1. + .5 * W[q])) ** 2
-    assert float(grad[q]) == pytest.approx(derivative * .5) and float(grad[p]) == pytest.approx(derivative)
+    derivative = 1. - float(torch.tanh(1. + .5 * W[q_at])) ** 2
+    assert float(grad[q_at]) == pytest.approx(derivative * .5) and float(grad[p_at]) == pytest.approx(derivative)
 
 
 def test_the_way_back_to_order_zero_is_one_signed_number_for_each_presence(monkeypatch):
@@ -662,8 +781,9 @@ def test_the_way_back_to_order_zero_is_one_signed_number_for_each_presence(monke
         raise AssertionError('the way back to order zero takes no Not')
     monkeypatch.setattr(TernaryLayer, 'difference', refused)
     monkeypatch.setattr(TernaryLayer, 'exchange', refused)
-    sigma = SelectedSigma(3, 2, full=True)
-    assert sigma.pair(1, 0)
+    sigma = SelectedSigma(3, 2, 3)
+    sigma.select([1], torch.tensor([[0, 1, 2]]))
+    assert sigma.diagonal(1) == 3
     # Exact numbers: concept 1's weights written by hand, its middle at nothing.
     write_place(sigma, 1, 0, 1.)
     write_place(sigma, 1, 1, 0.)
@@ -817,9 +937,9 @@ def test_a_checkpoint_keeps_the_positions_the_tables_the_numbers_and_the_slots()
     assert torch.equal(store.values, again.values) and store.denials() == again.denials()
 
 
-def test_a_checkpoint_keeps_the_columns():
-    """The columns and the concept made for room are in the row map; with
-    it and the store's record a store reads as the one saved."""
+def test_a_checkpoint_keeps_the_ladders():
+    """The ladders and the tied concepts are in the row map; with it and
+    the store's record a store reads as the one saved."""
     store = _square()
     members = [_concept(store, 0, 100 + k) for k in range(9)]
     A = _full_class(store, members)
@@ -831,7 +951,8 @@ def test_a_checkpoint_keeps_the_columns():
         if key[0] == 'concept':
             again.symbol_table.principal(row, key[1])
     again.load_orders_state(saved)
-    assert again.columns() == store.columns() and again.rooms(A) == store.rooms(A)
+    assert again.ladders() == store.ladders() and again.tied(A) == store.tied(A)
+    assert again.tied_pairs() == store.tied_pairs()
     lanes = torch.zeros(store.nOutput, 1, 2)
     lanes[members, 0, 0] = 1.
     assert torch.equal(_read_up(store, members, (1, 2)), _read_up(again, members, (1, 2)))
@@ -844,7 +965,7 @@ def test_an_older_checkpoint_is_refused():
     store = ConceptStore(40, 6, blocks=(2, 2, 2))
     with pytest.raises(ValueError, match='teach the model again'):
         store.load_orders_state({1: dict(value=torch.zeros(4), entry_row=torch.zeros(4, dtype=torch.long))})
-    sigma = SelectedSigma(4, 2, full=True)
+    sigma = SelectedSigma(4, 2, 2)
     old = dict(value=torch.zeros(8), entry_row=torch.zeros(8, dtype=torch.long), count=torch.tensor(1))
     with pytest.raises(ValueError, match='teach the model again'):
         sigma.load_state_dict(old)
@@ -900,9 +1021,9 @@ def test_a_weight_below_zero_at_order_zero_lowers_a_concept_below_nothing():
     basic = cs.basic_percepts
     percepts = [basic.promote(basic.reserve((7 + k,), ())) for k in range(4)]
     p, q = percepts[:2]
-    sigma = cs.install_order_zero()
-    with torch.no_grad():
-        sigma.value.view(sigma.nOutput, sigma.K)[x] = 0.
+    sigma = wire_percepts(cs, x, p, q)
+    for row in rows[1:]:
+        wire_percepts(cs, row, *percepts)
     write_place(sigma, x, p, 1.)
     write_place(sigma, x, q, -.5)
 
@@ -941,7 +1062,7 @@ def test_a_weight_below_zero_at_order_one_on_a_present_concept_gives_a_value_bel
     store = cs._concept_allocator.layer(0)
     basic = cs.basic_percepts
     p = basic.promote(basic.reserve((7,), ()))
-    write_place(cs.install_order_zero(), x, p, 1.)
+    write_place(wire_percepts(cs, x, p), x, p, 1.)
     order, sigma, local = store.sigma_of(A)
     column = store.stated_columns(A)[0]
     assert store.column_row(column) == x
@@ -967,7 +1088,7 @@ def test_an_absent_input_gives_nothing_whatever_its_weights_sign():
     store = cs._concept_allocator.layer(0)
     basic = cs.basic_percepts
     p, q = basic.promote(basic.reserve((7,), ())), basic.promote(basic.reserve((8,), ()))
-    zero = cs.install_order_zero()
+    zero = wire_percepts(cs, x, p, q)
     write_place(zero, x, p, 1.)
     order, sigma, local = store.sigma_of(A)
     column = store.stated_columns(A)[0]
@@ -992,7 +1113,8 @@ def test_the_denials_are_exactly_the_entries_below_zero():
     store.state(1, 3)
     store.state(2, 4)
     store.state(3, 5)
-    zero = SelectedSigma(4, 2, full=True)
+    zero = SelectedSigma(4, 2, 4)
+    zero.select([0, 1], torch.arange(4).repeat(2, 1))
     with torch.no_grad():
         zero.value.copy_(torch.tensor([.5, -.25, 0., -1., .125, .5, -.5, .25]))
     write_place(store.order_sigma(1), 1, 4, -.75)

@@ -136,8 +136,8 @@ def forget_definition(cs, word, obj):
     store = cs._concept_allocator.layer(0)
     pairs = []
     for reader, read in ((word, obj), (obj, word)):
-        targets = set(store.column_rows_of(cs._concept_row_of(read)).values())
-        for row in store.column_rows_of(cs._concept_row_of(reader)).values():
+        targets = set(store.ladder_rows_of(cs._concept_row_of(read)).values())
+        for row in store.ladder_rows_of(cs._concept_row_of(reader)).values():
             pairs += [(row, col) for col in store.stated_columns(row) if store.pass_through_row(col) in targets]
     store.remove_edges(pairs)
 

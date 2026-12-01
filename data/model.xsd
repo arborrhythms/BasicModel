@@ -173,6 +173,9 @@
            selections, the random columns given to each pair read together,
            the selector's algorithm, and the centres each Pi unit keeps. -->
       <xs:element name="sigmaInputs" type="xs:positiveInteger" minOccurs="0"/>
+      <!-- The standard deviation of a learned weight's random start, before it
+           is divided by the square root of the inputs its unit reads. -->
+      <xs:element name="sigmaStartScale" type="xs:double" minOccurs="0"/>
       <!-- The floating symbols for each column of the concept store. -->
       <xs:element name="floatingSymbolsPerColumn" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="wiringDim" type="xs:positiveInteger" minOccurs="0"/>

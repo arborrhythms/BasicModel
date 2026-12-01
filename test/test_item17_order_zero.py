@@ -216,27 +216,29 @@ def test_how_many_concepts_are_told_apart(lesson):
                largest_other=float(other.max()) if len(rows) > 1 else None))
 
 
-def test_the_order_zero_sigma_is_full_and_not_penalized(lesson):
+def test_the_order_zero_sigma_is_wired_and_not_penalized(lesson):
     """After the first Pi and the Sigma of order zero: the Sigma is the rows
-    by the order-zero concepts, full (every concept reads every row, no
-    wiring), a parameter of the model, saved with it (its weights; its
-    table is the same at every construction), with no penalty. It has no
-    input but the rows' signed values: no code and no place (rule 62)."""
+    by the order-zero concepts, each concept reading at most ``sigmaInputs``
+    of them through the order-zero wiring, a parameter of the model, saved
+    with it (its weights, its lists and its slots), with no penalty. It has
+    no input but the rows' signed values: no code and no place (rule 62)."""
     owner, basic = lesson['owner'], lesson['basic']
     # Item 1.4: no Not stands between the first Pi and this Sigma.
     sigma = owner.order_zero
-    assert isinstance(sigma, SelectedSigma) and sigma.full and not hasattr(owner, 'order_zero_not')
+    assert isinstance(sigma, SelectedSigma) and not hasattr(sigma, 'full') and not hasattr(owner, 'order_zero_not')
     # With the unit delay (architecture.perceptDelay, on by default) each
     # row has a second input, its signed value one step back, at
     # ``capacity + row``.
     rows = basic.capacity * (2 if owner.percept_delay else 1)
     assert (sigma.nInput, sigma.nOutput) == (rows, owner._order_caps()[0])
-    assert sigma.nnz == sigma.capacity == rows * sigma.nOutput
+    assert sigma.K == owner._concept_allocator.layer(0).K and sigma.capacity == sigma.K * sigma.nOutput
+    assert sigma.nnz <= sigma.capacity
     assert any(p is sigma.value for p in owner.getParameters())
     keys = {key[key.index('order_zero.'):] for key in owner.state_dict() if 'order_zero.' in key}
-    # Its numbers, and the input each concept's slot holds (its diagonal).
-    assert keys == {'order_zero.value', 'order_zero.held'}
-    assert sigma.rows_reading(3) == list(range(sigma.nOutput))
+    # Its numbers, its lists, and the input each concept's slot holds (its diagonal).
+    assert keys == {'order_zero.value', 'order_zero.held', 'order_zero.table'}
+    for row in range(sigma.nOutput):
+        assert len(sigma.inputs_read(row)) <= sigma.K
     print(dict(capacity=sigma.capacity, concepts=sigma.nOutput, rows=sigma.nInput,
                below_zero=int((sigma.w() < 0).sum())))
 
@@ -322,14 +324,22 @@ def test_no_row_on_a_first_reading(lesson):
 
 def test_square_every_nominated_row_brings_a_concept(lesson):
     """Certificate 12: at order zero the concepts equal the nominated rows in
-    number; a new concept reads every row, each weight from the random
+    number; a new concept reads its own row first, its diagonal, and at
+    most ``sigmaInputs`` rows in all, chosen by its wiring among the
+    admitted rows and their rows one step back, each weight from the random
     start and then learned, none set by rule (rule 62)."""
     owner, basic = lesson['owner'], lesson['basic']
     if 'nominated' not in lesson:
         test_no_row_on_a_first_reading(lesson)
     word, row, c_row = lesson['nominated']
-    entries = owner.order_zero.entries(c_row)
-    assert len(entries) == owner.order_zero.nInput and not any(weight == 1. for _, weight in entries)
+    # A concept nominated in a sentence's read is wired at the sentence's end.
+    owner.admit_pending()
+    sigma = owner.order_zero
+    entries = sigma.entries(c_row)
+    print(entries)
+    assert entries[0][0] == row and 0 < len(entries) <= sigma.K
+    assert all(bool(owner._order_zero_admitted()[i]) for i, _ in entries)
+    assert not any(weight == 1. for _, weight in entries)
     nominated = [r for r in range(len(basic.index)) if bool(basic.promoted[r])]
     concepts = {r: owner.concept_of_basic_percept(r) for r in nominated}
     print(dict(nominated_rows=len(nominated),

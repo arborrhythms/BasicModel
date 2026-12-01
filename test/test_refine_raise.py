@@ -34,12 +34,12 @@ def field_case(raw, patience=2):
     basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(48, 49))
     basic_feature(cs, other, 'ws', 1, size=1.0, parts=(48, 49))
     # Each concept of order zero reads the rows that carry its property
-    # alone: the order-zero Sigma is full and begins each weight at random.
+    # alone: the order-zero Sigma begins each weight its wiring reads at random.
     from symbol_fixtures import write_place
     zero = cs.install_order_zero()
     for row, prop in ((0, 0), (other, 1)):
         own = set(cs.basic_percepts.carrying('ws', (prop,)))
-        for read in range(zero.nInput):
+        for read in zero.inputs_read(row):
             if read not in own:
                 write_place(zero, row, read, 0.)
     weigh(cs, cs.add_concept_edge(individual, 0), 1.)
@@ -167,12 +167,12 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
     weigh(cs, cs.add_concept_edge(individual, other), -1.)
     basic_feature(cs, 0, 'ps', (1, 2) if grouped else 1, size=1.0)
     basic_feature(cs, other, 'ps', (3, 4) if grouped else 2, size=1.0)
-    # Each reads its witness's rows alone (each weight begins at random).
+    # Each reads its witness's rows alone (each weight its wiring reads begins at random).
     from symbol_fixtures import write_place
     zero = cs.install_order_zero()
     for row, codes in ((0, (1, 2) if grouped else (1,)), (other, (3, 4) if grouped else (2,))):
         own = set(cs.basic_percepts.carrying('ps', codes))
-        for read in range(zero.nInput):
+        for read in zero.inputs_read(row):
             if read not in own:
                 write_place(zero, row, read, 0.)
     ids = torch.tensor([[1, 2, 99, 3, 4] if grouped else [1, 99, 2]])

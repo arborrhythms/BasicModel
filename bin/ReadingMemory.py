@@ -466,7 +466,7 @@ def _read(model, bank, concepts):
     from LookForecast import OccurrenceCredit
     from SentenceLooks import attend, perceive, request_occurrences, round_key
     from BasicPercepts import extent_members, what_of, when_of
-    from EpisodicMemory import select, unkept
+    from EpisodicMemory import select
     from SentenceField import inventory
     from RequestRead import at_rows, spread_once
     owner, reader = model._concept_owner(), model.request_read
@@ -506,7 +506,6 @@ def _read(model, bank, concepts):
     observation = model.conceptualSpace.stm.model_state
     observation.begin_looks(bank.span, left.any(-1))
     credit = OccurrenceCredit(owner, bank) if model.training and torch.is_grad_enabled() else None
-    excluded = unkept(owner)
     chooser = model._stm_reducer()
     closed = torch.zeros_like(left[:, 0])
     for taken in range(model.conceptualSpace.stm.capacity):
@@ -535,7 +534,7 @@ def _read(model, bank, concepts):
             credit.observe(anticipated, torch.where(found[:, None], observation.last_where, -1))
         batch = torch.arange(B, device=index.device)
         field = perceive(model, activity, bank, fixation=index)
-        episode = select(field, stores[0].episodic_capacity, found, unkept=excluded)
+        episode = select(field, stores[0].episodic_capacity, found)
         # The row writers still take native names. Gather the selected
         # metadata once per look before writing each stream's own store.
         seats = index.clamp_min(0)

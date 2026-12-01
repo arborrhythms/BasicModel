@@ -212,7 +212,7 @@ def test_51d_the_gradient_carries_a_weight_through_zero():
 def test_a_checkpoint_of_the_dense_sigma_is_refused_with_the_reason():
     """A Sigma of order zero saved as a dense matrix over the percept code,
     or as a sparse LDU, is refused, with the reason."""
-    sigma = SelectedSigma(4, 2, full=True)
+    sigma = SelectedSigma(4, 2, 2)
     saved = {'weight': torch.rand(6, 2), 'against': torch.rand(6, 2)}
     with pytest.raises(ValueError, match='teach the model again'):
         sigma.load_state_dict(saved, strict=False)
@@ -701,37 +701,6 @@ def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step
     assert on_symbols
 
 
-def test_cert_b_words_reads_a_word_through_a_symbol_over_its_concept(lesson_at_start):
-    """(b) The kind `words` reads a word through the word's own symbol, that
-    of its order-zero concept's row: where the concept is present it reads
-    it, where it is not it does not. No column is a basic percept."""
-    owner, _ = lesson_at_start
-    alloc = owner._concept_allocator
-    table = alloc.symbol_table()
-    words_row = owner._concept_row_of(alloc.declared_classes['words'])
-    reads = [thing for row, thing, n in _store_things(owner) if row == words_row and n > 0]
-    assert reads and all(thing[0] == 'sym' for thing in reads), reads
-    member, = table.members(reads[0][1])
-    word_row = owner._concept_row_of(member)
-    assert word_row == reads[0][1]
-    assert owner._row_order(word_row) == 0
-    # A statement gives no value: the entry is written at one by hand, and
-    # every other place of the class's rows at nothing, to read exact numbers.
-    store = alloc.layer(0)
-    only_stated(store, words_row, *store.rooms(words_row))
-    write_entry(store, words_row, store.column_of_thing(reads[0]), 1.)
-    rows = torch.tensor([word_row, words_row])
-    def read(value):
-        seats = torch.tensor([[[[value, 0.]]], [[[0., 0.]]]])
-        return owner._concept_rung_presence(seats, 1, 2, inventory_rows=rows)[0, 0, 0]
-    lit, unlit = read(.76), read(0.)
-    print(f'\nwords through symbol {reads[0][1]} over word concept {member}: '
-          f'present {lit.tolist()}, absent {unlit.tolist()}')
-    # The Sigma's read: tanh of the weight (one, written) times the symbol's value.
-    assert float(lit[0]) == pytest.approx(math.tanh(.76)) and float(lit[1]) == 0.
-    assert bool((unlit == 0).all())
-
-
 def test_cert_c_an_operator_class_reads_its_arguments_through_symbols(lesson_at_start):
     """(c) An operator class reads its arguments through their own symbols,
     and the table holds a symbol for each row and no other."""
@@ -778,7 +747,7 @@ def test_cert_d_green_things_collect_from_the_order_below():
     weigh(cs, cs.add_concept_edge(green, felix), 1.)
     weigh(cs, cs.add_concept_edge(green, cats), 1.)
     table = store.symbol_table
-    raised = store.column_rows_of(felix)[1]
+    raised = store.ladder_rows_of(felix)[1]
     assert store.concept_of_row(raised) == ids[0] and cs.concept_id_at_row(raised) == ids[0]
     _, sigma, local = store.sigma_of(raised)
     assert sigma.inputs_read(local) == [felix] and sigma.diagonal(local) is not None
@@ -1007,8 +976,7 @@ def test_cert_6_the_symbols_leg_carries_each_symbols_two_lanes_and_no_code():
 def _word_space():
     from test_cs_sparse_weights import _cs
     from nomination_fixtures import recurrent_word
-    cs = _cs(nS=64, order=3, order_reservations=(0, 1, 1))
-    cs.declare_word_classes()
+    cs = _cs(nS=64, order=3)
     word = recurrent_word(cs.interpret, [7], [1], form='felix')
     return cs, word
 
@@ -1025,8 +993,10 @@ def test_cert_18_a_word_with_no_object_reads_none_and_reading_makes_nothing():
     assert (set(alloc.concepts), dict(alloc.layer()._tensor_rows), len(alloc.parts)) == (concepts, rows, relations)
     assert cs.interpret.no_object(word)
     # interpret reads words only.
+    other = cs.new_concept(order=0)
+    cs._csw_concept_row(0, other)
     with pytest.raises(ValueError, match='words only'):
-        cs.interpret.forward(alloc.declared_classes['words'])
+        cs.interpret.forward(other)
 
 
 def test_cert_18_a_word_and_its_object_read_each_other_through_their_columns():
@@ -1042,7 +1012,7 @@ def test_cert_18_a_word_and_its_object_read_each_other_through_their_columns():
     # Each column is raised one order, and its row there reads its own row
     # (its slot's diagonal) and the other's: from the word to the object and
     # back. No concept is made over the two, and each keeps order zero.
-    raised = [store.columns()[row][1] for row in rows]
+    raised = [store.ladders()[row][1] for row in rows]
     assert [store.row_order(row) for row in raised] == [1, 1]
     for row in raised:
         assert sorted(store.pass_through_row(col) for col in store.stated_columns(row)) == sorted(rows)
@@ -1059,38 +1029,6 @@ def test_cert_18_a_word_and_its_object_read_each_other_through_their_columns():
     entries, held = store.nnz, dict(store._tensor_rows)
     assert cs.interpret.define(word, obj)
     assert (store.nnz, dict(store._tensor_rows)) == (entries, held)
-
-
-def test_cert_18_every_object_stated_for_a_word_is_a_member_of_objects():
-    cs, word = _word_space()
-    alloc = cs._concept_allocator
-    objects = alloc.declared_classes['objects']
-    kind_row = cs._concept_row_of(objects)
-    assert cs._row_order(kind_row) == 2
-    obj = cs.new_concept(order=0)
-    cs._csw_concept_row(0, obj)
-    assert cs.interpret.define(word, obj)
-    row = cs._concept_row_of(obj)
-    # Through the object's own symbol, as any kind's member.
-    table = alloc.symbol_table()
-    symbol = table.of(obj)
-    assert symbol == row and table.members(symbol) == [obj]
-    # The kind, of order two, reads the object at its ladder's rung of order
-    # one, as it reads any member of order zero.
-    store = alloc.layer(0)
-    def read_by_kind(row):
-        return row in {store.column_origin(store.pass_through_row(col)) for col in store.stated_columns(kind_row)
-                       if store.pass_through_row(col) is not None}
-    assert read_by_kind(row)
-    # An object of order one stated for a word too.
-    from nomination_fixtures import recurrent_word
-    other = recurrent_word(cs.interpret, [9], [1], form='ciao')
-    found = cs.new_concept(order=1)
-    assert cs.interpret.define(other, found)
-    assert read_by_kind(cs._concept_row_of(found))
-    # No pending name is left in MTM.
-    assert not any(isinstance(key, tuple) and key[:1] == ('name',) for key in cs.mtm.entries)
-    assert not hasattr(cs.mtm, 'named') and not hasattr(cs.interpret, '_pending')
 
 
 # Step 12: how MTM makes a symbol and a concept from a statement (rule 10).

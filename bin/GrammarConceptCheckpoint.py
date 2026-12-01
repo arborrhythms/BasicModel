@@ -48,12 +48,12 @@ def row_plan(space, allocator, layer, additions):
         return int(key[1] if isinstance(key, tuple) else key)
     def ladder(key):
         """A ladder's raised rung or a tied concept: no concept of its own."""
-        return isinstance(key, tuple) and key[0] in (ConceptStore.COLUMN, ConceptStore.ROOM)
+        return isinstance(key, tuple) and key[0] in (ConceptStore.LADDER, ConceptStore.TIED)
     named = [key for key, _ in rows if not ladder(key)]
     if len({concept_id(key) for key in named}) != len(named):
         raise ValueError('checkpoint has several physical rows for one concept')
     def key_order(key, row):
-        if isinstance(key, tuple) and key[0] == ConceptStore.COLUMN:
+        if isinstance(key, tuple) and key[0] == ConceptStore.LADDER:
             return int(key[1][1])
         if ladder(key):
             # A tied concept is of the order of the concept it is tied to.
@@ -178,7 +178,7 @@ def prepare(model, state, structural, vocab, training=None):
         # the concept they belong to, which moves with it.
         moved = {int(layer['tensor_rows'][key]): row for key, row in seats.items()}
         def renamed(key):
-            if isinstance(key, tuple) and key[0] in (ConceptStore.COLUMN, ConceptStore.ROOM):
+            if isinstance(key, tuple) and key[0] in (ConceptStore.LADDER, ConceptStore.TIED):
                 return key[0], (moved[int(key[1][0])], int(key[1][1]))
             return 'concept', int(key[1] if isinstance(key, tuple) else key)
         layer['tensor_rows'] = {renamed(key): row for key, row in seats.items()}
@@ -201,7 +201,7 @@ def prepare(model, state, structural, vocab, training=None):
             row = added_rows[offset]
             layer['tensor_rows']['concept', concept] = row
             layer['constituents'][concept] = []
-        if layer.get('columns') != ConceptStore.COLUMNS:
+        if layer.get('columns') != ConceptStore.LADDERS:
             raise ValueError(ConceptStore.REFUSED)
         if any(int(held['count']) for held in (layer.get('orders') or {}).values()):
             # New seats move the order blocks, and each block is its Sigma's.

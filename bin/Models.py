@@ -2261,7 +2261,6 @@ class BaseModel(Mereology, nn.Module):
             object.__setattr__(_cs, '_basic_percepts', self.perceptualSpace.basic_percepts)
             _cs.basic_percepts.bind(self.wholeSpace.subspace.what)
             _cs.install_order_zero()
-            _cs.declare_word_classes()
             # The definition store is a module of the space from its
             # construction, so a captured forward never sees it added.
             _cs._sparse_families(0)
@@ -3978,7 +3977,7 @@ class BaseModel(Mereology, nn.Module):
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "formal_arguments", "operator_concepts",
-            "declared_classes", "brought", "reserved_word_symbols",
+            "brought", "reserved_word_symbols",
         )
         cs_fields = (
             "_autobound_percept_ids", "_recognized_words",
@@ -4139,7 +4138,7 @@ class BaseModel(Mereology, nn.Module):
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
             "symbol_types", "word_descriptions", "formal_arguments", "operator_concepts",
-            "declared_classes", "brought", "reserved_word_symbols",
+            "brought", "reserved_word_symbols",
         )
         for name in fields:
             if name not in saved:
@@ -8667,8 +8666,10 @@ class BasicModel(BaseModel):
             _pos.prepare_values()
         for _space in getattr(self, 'conceptualSpaces', ()):
             _oz = getattr(_space, 'order_zero', None)
-            if _oz is not None and hasattr(_oz, '_products_at_entries'):
-                _oz._products_at_entries(device)
+            if _oz is not None:
+                # The products of L and U at a place's pair, found on the
+                # host before a forward compiled whole reads them.
+                _oz._products_at(device)
             _alloc = getattr(_space, '_concept_allocator', None)
             if _alloc is not None and hasattr(_space, 'nVectors'):
                 from FieldProjection import seated_names
@@ -10473,13 +10474,21 @@ class BasicModel(BaseModel):
                            space="PartSpace", category="reg", objective=owner)
 
     def _wiring_loss(self, errors):
-        """The wiring space's loss of each concept store
-        (:meth:`Layers.ConceptStore.wiring_loss`): skip-gram with negative
+        """The wiring space's loss of order zero
+        (:meth:`Layers.OrderZeroWiring.wiring_loss`) and of each concept
+        store (:meth:`Layers.ConceptStore.wiring_loss`): skip-gram with negative
         sampling over the symbols and concepts read together since the last
         loss and the stated pairs. It moves only the wiring's positions,
         which the reconstruction's objective owns."""
         seen = set()
         for k, cs in enumerate(getattr(self, 'conceptualSpaces', ())):
+            wiring = cs.__dict__.get('_modules', {}).get('order_zero_wiring')
+            if wiring is not None and id(wiring) not in seen:
+                seen.add(id(wiring))
+                loss = wiring.wiring_loss()
+                if loss is not None:
+                    errors.add(f"wiring_order_zero.{k}", loss, weight=1., space="ConceptualSpace",
+                               category="reg", objective="reconstruction")
             alloc = getattr(cs, '_concept_allocator', None)
             store = None if alloc is None else alloc._layers.get(0)
             if store is None or id(store) in seen:
