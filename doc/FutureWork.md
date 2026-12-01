@@ -2441,8 +2441,17 @@ they are built.
 | --- | --- | --- | --- |
 | **Basis** | every order, with the Not | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
 | **Animus** | order zero only; no symbols | what is present | bound to the present: approaches and avoids, says nothing abstract, supposes nothing, and cannot deceive |
-| **Erasmus** | every order, the Not at nothing | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither |
-| **Basho** | every order, with the Not | scenes only | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
+| **Erasmus** | every order, every Not fixed at one (no exchange) and not learned | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
+| **Basho** | every order, with the Not | a grammar whose terminals are concepts of the lowest order, events at a place and time | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
+
+Basho's difference is in its grammar and nowhere else (Alec, 2026-11-30:
+"If he cannot speak in relations over abstract entities, then the terminals
+of the grammar must be first order, and possibly only events"). A terminal
+of its grammar is a concept of the lowest order, one defined on percepts,
+and so an event with its place and time; no rule of the grammar takes a
+concept of a higher order as a terminal, so no sentence it can produce
+names a kind, a property as a class, or a relation between two concepts.
+Its Sigmas, its Not and its memory are those of Basis.
 
 The comparisons in which they are set against one another are below, and
 their ethical reading is in

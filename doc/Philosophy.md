@@ -1152,7 +1152,8 @@ therefore a set of presences at places and times, which is a scene, a
 piece of the world-line. What Basho does not speak is a relation between
 concepts. "Is a" and "has the property" are Sigmas above order zero, where
 one concept is defined by way of others; its grammar has no sentence for
-them. It can say that a thing is there and cannot say what kind of thing
+them, because every terminal of that grammar is a concept of the lowest
+order, an event at a place and time. It can say that a thing is there and cannot say what kind of thing
 it is.
 
 The conventions of the form answer to this one by one.

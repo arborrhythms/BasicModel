@@ -4152,6 +4152,21 @@ percept stays (he has said both "back out any explicit weight assignment in the 
 and that the centre's stronger response is the Pi's); what unit holds the Not's value (an entry, a
 row or the layer); and what a stated "not" does to it.
 
+**Alec, 2026-11-30: no bringing concept; the Not is one value for each pair.** "Lets get rid of the
+notion of a bringing concept except for the case of a pass-through symbols, which exists for every
+symbol and has only the one edge, ever." "every Not is a single learned parameter per pair, over the
+entire NotLayer, ranging from -1 .. 1". "it can be set explicitly by the architecture, in which case
+it does not learn (needed for the personalities)". In code names (mine): `bring_concept` gives no
+weight, and nothing records which percept brought a concept; every weight of every `SelectedSigma`
+begins at `Layer.random_start`. A pass-through symbol has the one edge to its concept and no other.
+`NotLayer3` holds one parameter for each symbol pair it reads (the pass-through and the floating
+ones alike), in -1 to 1, begun at one: the value it gives is that parameter times (for less
+against), so one passes the pair as it is and minus one exchanges it. A concept that reads a thing
+and another that reads its denial read two floating symbols of the same owner. A setting fixes
+every Not at a given value and takes it out of learning (Erasmus: one). Not confirmed: that the sign
+of a Sigma's weight no longer chooses the option; and that a stated "not" sets nothing and only
+states the pair.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
