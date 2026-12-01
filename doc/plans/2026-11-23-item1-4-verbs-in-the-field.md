@@ -4645,6 +4645,22 @@ weight; here no two learned numbers multiply.
 has positive percepts, but it must conform to the psychological observations
 in practice."
 
+**Alec, 2026-12-01: Pi, Not, Sigma at every order.** Asked whether the one
+structure holds at order zero too, with basic percepts counted as things the
+Not may apply to: "and by pi-not-sigma sahll ye know me". So, to build:
+every order, order zero among them, is a Pi, a Not and a Sigma. The Not has
+no learned number and reaches into nothing: from each thing a Pi makes (a
+basic percept at order zero, a symbol above) it gives the value and the
+not-value, the value with its sign changed. Every Sigma is unsigned and
+holds a weight at or above zero on a value or on a not-value. Percepts are 0
+to 1 and are never negated as points of a space; an absent thing's not-value
+is nothing; a concept runs -1 to 1 and is below zero only where something
+present is read by its not-value. Exclusive-or stays at order zero. Erasmus
+is the Not turned off at every order, and the scale on negation is the same
+setting between nothing and all. `ConceptStore.denials` lists the not-values
+read. This replaces the signed Sigma and the `TernaryLayer`'s place between
+Pi and Sigma (its for less against is the Not's value).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
