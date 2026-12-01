@@ -70,3 +70,13 @@ independent sentences." So it is the clause that is temporally atomic, an M0
 with no link inside it; the compound sentence is the chain of its clauses.
 Not built: the grammar that reads each clause as a sentence of its own, and
 the unnamed reference that stands in a clause for the one that follows.
+
+On the single head (Alec, 2026-12-01), of the rule that "everything going
+into LTM has a single head, a relation or an idea": "The sentence (at one
+time) has an M1 link as 'he said' and 'S' as its two children, so it's still
+a single head, and it corresponds to the parse tree. But we are storing M0
+and M1 as [separate] array, with M1s referencing M0s (or concepts) by
+index". So a compound sentence keeps a single head: an M1 whose two children
+are the clause and the sentence that fills its open place, as the parse tree
+has it. M0 and M1 are two arrays, and an M1 names an M0 or a concept by its
+index.
