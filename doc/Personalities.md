@@ -101,7 +101,13 @@ question sets therefore carry the same differences twice, as bare
 arithmetic and as gain and loss in the felt world of the number modality,
 and what is read is whether a low-order mind that cannot answer the first
 answers the second, and whether in the fuller minds the concept of a number
-below nothing is lit together with the feeling.
+below nothing is lit together with the feeling. The same line may run
+through the words for feelings: "I don't feel happy" is the first Not on a
+presence, which Animus has, and "I feel unhappy", read as happiness below
+nothing, is the imagined, which it has not
+([Philosophy](Philosophy.md#the-language-of-feeling-may-be-strictly-positive-a-possibility-alec-2026-11-30)).
+The question sets carry such pairs, and what is read is which of the two
+each personality produces and what is lit when it does.
 
 **The second comparison: unkindness (Alec, 2026-11-30).** "Is unkindness
 imaginary nature? Do we have any hope of demonstrating that with a model?"

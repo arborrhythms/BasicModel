@@ -1208,6 +1208,51 @@ imagined does its best work, and the model can admit as much of it as a
 task needs, since the Not has a scale
 ([Personalities](Personalities.md)).
 
+### The language of feeling may be strictly positive (a possibility; Alec, 2026-11-30)
+
+A feeling, like a percept, is a magnitude from nothing upward. If a
+completed infinity and a number below nothing are met nowhere, and so are
+the imagined, the same may hold of a feeling below nothing. Alec raises it
+as a possibility to be flagged and not as settled:
+
+> it may be that "i don't feel happy" does not mean that "I feel unhappy":
+> the second corresponds to a negative perception. [...] our language can
+> be isomorphic to reality in virtue of talking only in positive terms as
+> well as thinking only in positive terms, and while both are to some
+> degree relative truth and in this way indiscernable, one read has a
+> straightforward interpretation at the implementation layer.
+
+The two sentences are implemented differently.
+
+- *I don't feel happy* is the first Not on a presence. Happiness is a
+  concept of order zero, and the sentence denies it by way of something
+  that is there: a present feeling that tells against it, or an expected
+  happiness that did not come. It needs one order above the basic and no
+  more.
+- *I feel unhappy*, read as happiness below nothing, asserts a presence
+  that perception cannot give. There is no percept for it. It can only be
+  a concept lit by a denial with nothing present, which is the imagined,
+  and needs an order more.
+
+So Animus, "if they could talk", "would say only the first (for them, the
+second is imaginary)". A mind with the higher orders can say both and
+cannot tell from the words alone which it means, since both are relative
+truths and are borne out by the same occasions. The difference is in what
+is lit, and can be read in the model where it cannot be heard in the
+speech.
+
+Two things from outside bear on it, both cited from memory. Logic keeps
+the two apart as the contradictory and the contrary: *not happy* leaves
+room for neither, *unhappy* does not, and ordinary speech slides from the
+first to the second (Horn, *A Natural History of Negation*). And in the
+psychology of affect, pleasant and unpleasant feeling are argued to be two
+separate magnitudes, each from nothing upward, and not the two ends of one
+scale (Cacioppo and Berntson 1994; Watson and Tellegen 1985; against the
+single scale of Russell and Carroll 1999). On that view what is called
+unhappiness, when it is felt, is a positive amount of another feeling, and
+its honest name is that feeling's own: *I feel sad* is a presence, where
+*I feel unhappy* is a happiness denied and then taken for a thing.
+
 ### Identity is an expectation
 
 > Identity has to be carried by expectation or prediction because (at least
