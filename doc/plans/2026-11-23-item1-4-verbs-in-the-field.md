@@ -4500,6 +4500,20 @@ NOT on all orders where it is supposed to be: 1+". His question, open:
 "Is it possible the only change we need at this point is the sign-extension
 on percepts, to put them in a good range for the signed sigma?"
 
+**Alec, 2026-12-01: no sign extension; the clamp removed.** On an absent
+thing: "'Cat' reads as denied in every sentence without a cat. That sounds
+reasonable, we expect to see a cat if it is there. but we do not see the
+not-cat: we simply not-(see the cat)." The ruling: "no sign extension.
+Percepts enter the Sigma at 0..1, weights are signed, the clamp is removed,
+concepts run −1..1. That continues to mean no Not at other levels, replaced
+by the signed sigma, but we do have an unsigned split of signed concepts and
+a signed combination (ternary conversion) of two unsigned symbols." So an
+absent percept contributes nothing and a concept it would have lit reads
+zero; a concept is below zero only where something present tells against
+it; and a basic concept is read by a symbol as any concept is, split into
+its two unsigned lanes. This withdraws the hold of order zero's output at
+0..1 ruled on 2026-11-30.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
