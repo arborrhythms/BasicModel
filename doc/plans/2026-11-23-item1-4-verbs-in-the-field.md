@@ -4363,6 +4363,22 @@ directions in that space and deny nothing. The concept as its vector defines it 
 its symbol, and denial is only what the Not does to that pair. So a vector opposite to a concept's
 is another concept, also a positive pole, and not the concept's denial.)
 
+**Alec, 2026-11-30: one unsigned Sigma at every order.** He first proposed "a scaling in place of
+the Not at the basic level, to take it into the range of -1 .. 1 from its 0..1"; I answered that an
+absent percept would then read -1, against the three values he approved, and he did not take it up.
+Then: "We cant do a signed sigma in one location and unsigned in another, since that would rule out
+physiological recursion as the mechanism. So I think we have to make it an unsigned sigma. As far
+as reinterpreting a signed output as two lanes, that would be redundant. so unsigned output from
+basic concepts also, with the first-order negation that does not need to do a
+subtraction/combination over two lanes (although it will produce signed quantities for the
+first-order sigma)." In code names (mine, put to him): order zero's Sigma has weights at or above
+zero like every other; a concept of order zero has a value from 0 to 1 and one lane; the `NotLayer`
+read by order one takes that one value (nothing against, so nothing is subtracted) and gives it
+plain or negative by its number's sign; from order one up a concept's value is signed. This
+withdraws "order zero's Sigma is signed". What moves with it: a present thing telling against a
+concept is first possible at order one, not zero; a concept lit by a denial with nothing present,
+at order two; the exclusive-or of two percepts needs order one.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
