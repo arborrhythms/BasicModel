@@ -231,7 +231,8 @@ def test_the_order_zero_sigma_is_full_and_not_penalized(lesson):
     assert sigma.nnz == sigma.capacity == rows * sigma.nOutput
     assert any(p is sigma.value for p in owner.getParameters())
     keys = {key[key.index('order_zero.'):] for key in owner.state_dict() if 'order_zero.' in key}
-    assert keys == {'order_zero.value'}
+    # Its numbers, and the input each concept's slot holds (its diagonal).
+    assert keys == {'order_zero.value', 'order_zero.held'}
     assert sigma.rows_reading(3) == list(range(sigma.nOutput))
     print(dict(capacity=sigma.capacity, concepts=sigma.nOutput, rows=sigma.nInput,
                below_zero=int((sigma.w() < 0).sum())))

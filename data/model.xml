@@ -301,8 +301,8 @@
     <!-- Each concept above order zero reads at most sigmaInputs floating
          symbols, floatingSymbolsPerColumn of them for each column of the
          concept store, each taking the value of the column it points at
-         (its owner), of an order below the concept's: its stated symbols
-         first, then the nearest in the wiring space, a space of wiringDim
+         (its owner), of the order just below the concept's: its stated
+         symbols first, then the nearest in the wiring space, a space of wiringDim
          numbers with a position for each floating symbol and for each
          concept row. The positions are learned by skip-gram with negative
          sampling (wiringNegatives random symbols for each pair read
@@ -311,7 +311,7 @@
          active with its readers, and the lists are selected again (also
          when a pair is stated), by the algorithm sigmaSelector names. Each
          unit of the Pi of nearest centres keeps piNeighbours centres. -->
-    <sigmaInputs>32</sigmaInputs>
+    <sigmaInputs>8</sigmaInputs>
     <floatingSymbolsPerColumn>4</floatingSymbolsPerColumn>
     <wiringDim>4</wiringDim>
     <wiringPeriod>1024</wiringPeriod>

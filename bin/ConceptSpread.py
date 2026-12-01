@@ -13,7 +13,7 @@ The structure read, as edges from a row to what it reads (its inputs):
   its weight;
 * a symbol reads the concepts it holds (the symbols' Pi), each at one;
 * a kind reads symbols (the store's Sigma), each entry by its weight,
-  through its symbol's Not number (:meth:`Layers.NotLayer3.exchange`).
+  through its symbol's Not number (:meth:`Layers.NotLayer.exchange`).
 
 Up: a node's value is split among the rows that read it, each by its
 weight's share of all the weights it is read with (its fan). Down: a row's
@@ -77,10 +77,7 @@ def definition_depth(store, size, topology):
     if cached is not None and cached[0] is topology[0]:
         return cached[1]
     parents, remaining = {}, {}
-    # The entries of a row that continues a concept are the concept's.
-    heads = store.chain_heads('cpu').tolist() if store.continued else None
     for target, column in zip(store._rows, store._cols, strict=True):
-        target = target if heads is None else heads[target]
         if 0 <= target < size and column != store.bias_column():
             for source in store.column_rows(column):
                 parents.setdefault(source, set()).add(target)
@@ -213,10 +210,10 @@ def union(*values):
 
 def _carry(values, source, target, share, swap, size):
     """Each edge carries its source's two lanes, by its share, to its
-    target, through its number ``swap`` (:meth:`Layers.NotLayer3.exchange`);
+    target, through its number ``swap`` (:meth:`Layers.NotLayer.exchange`);
     joined at each target as the product on complements."""
-    from Layers import NotLayer3
-    lanes = NotLayer3.exchange(values.index_select(0, source), swap)
+    from Layers import NotLayer
+    lanes = NotLayer.exchange(values.index_select(0, source), swap)
     lanes = lanes * share[:, None, None]
     index = target.reshape(-1, *([1] * (lanes.ndim - 1))).expand_as(lanes)
     rest = values.new_ones(size, *values.shape[1:]).scatter_reduce(0, index, 1. - lanes, 'prod')

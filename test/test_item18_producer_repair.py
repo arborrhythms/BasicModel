@@ -54,10 +54,12 @@ def test_02_admitted_word_and_basic_percept_are_positive_before_teaching(eager_r
         sigma=cs.order_zero
         # Every entry, on the percept's row one step back with the unit
         # delay (item 1.4) among them, is at the random start until it is
-        # learned.
+        # learned; the row that brought the concept is its slot's diagonal,
+        # begun at one plus the random start.
         bp=concept['features'][0]['bp']
         entries=dict(sigma.entries(concept['row']))
-        assert all(abs(w)<1. for w in entries.values())
+        own=int(sigma.held[concept['row']])
+        assert all(abs(w-1.)<.5 if i==own else abs(w)<1. for i,w in entries.items())
         if cs.percept_delay:
             assert cs.delayed_input(bp) in entries
         # Since item 1.5 (`53825210c5`) a form's parts code is graded, read
@@ -75,9 +77,10 @@ def signed_layer(value,*,anchor=False):
     # Row 2 reads, by one entry, a symbol that holds row 0's concept: its
     # weight the size of ``value`` and, where ``value`` is below zero, its
     # symbol's Not at -1 (the pair exchanged), both written by hand; the
-    # anchor reads one that holds row 1's.
+    # anchor reads one that holds row 1's. Rows 0 and 1 are of order zero,
+    # row 2 of order one: each order reads the order just below.
     from symbol_fixtures import store_columns,write_entry,write_not
-    layer=ConceptStore.square(3)
+    layer=ConceptStore.square(3,blocks=(2,1))
     at=write_entry(layer,2,store_columns(layer,0)[0],abs(value))
     if value<0:write_not(layer,at,-1.)
     if anchor:write_entry(layer,2,store_columns(layer,1)[0],1.)
@@ -97,8 +100,8 @@ def by_column(layer,rows):
 
 
 def read(layer,rows,**kw):
-    from Layers import NotLayer3,sigma_read
-    return sigma_read(layer,NotLayer3.difference(by_column(layer,rows)),**kw)
+    from Layers import NotLayer,sigma_read
+    return sigma_read(layer,NotLayer.difference(by_column(layer,rows)),**kw)
 
 
 @pytest.mark.parametrize('value,expected',[(1.,[math.tanh(1.),0.]),(-.5,[0.,math.tanh(.5)]),(0.,[0.,0.])])
@@ -164,7 +167,10 @@ def test_06_cancelled_definition_does_not_create_a_dependency_cycle():
     from types import SimpleNamespace
     from FieldProjection import close
     from symbol_fixtures import store_columns,write_entry
-    layer=ConceptStore.square(3)
+    # Rows 0 to 2 of order one, with room above: each reading the other
+    # raises the reader to order two (nothing reads within its order).
+    layer=ConceptStore.square(6,blocks=(0,3,3))
+    store_columns(layer,0,2)
     for target,source in ((0,2),(2,0)):
         write_entry(layer,target,store_columns(layer,source)[0],0.)
     owner=SimpleNamespace(_concept_allocator=SimpleNamespace(layer=lambda order:layer))
@@ -190,14 +196,14 @@ def test_05_percept_attribution_reads_the_same_signed_feature(weights,expected):
 
 
 def test_pairing_survives_binding_and_range_cache_growth():
-    from Layers import NotLayer3,sigma_read
+    from Layers import NotLayer,sigma_read
     layer=signed_layer(.9)
     from symbol_fixtures import store_columns,write_entry
     view=layer.bind([2,0])
     # The view's input: the one thing read (row 0's symbol) and the bias.
     u=torch.tensor([[[1.,0.]],[[1.,0.]]])
-    assert sigma_read(view,NotLayer3.difference(u),start=0,end=1).item()==pytest.approx(math.tanh(.9))
+    assert sigma_read(view,NotLayer.difference(u),start=0,end=1).item()==pytest.approx(math.tanh(.9))
     write_entry(layer,2,store_columns(layer,1)[0],.2)
     # Two things whose concepts are not seated are both missing.
     view=layer.bind([2])
-    assert sigma_read(view,NotLayer3.difference(torch.zeros(view.nInput,1,2))).item()==0.
+    assert sigma_read(view,NotLayer.difference(torch.zeros(view.nInput,1,2))).item()==0.

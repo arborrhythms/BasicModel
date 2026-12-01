@@ -43,8 +43,9 @@ def test_union_holds_one_present_part_across_orders():
 
 
 def test_unwritten_alternative_receives_credit_from_present_witness():
-    """A stated entry is given no weight by its statement: it begins at a
-    small random value, as every new entry does, and the gradient reaches
+    """A stated entry is given no weight by its statement: the first a
+    concept states is its slot's diagonal and begins at one plus a small
+    random value, as every new diagonal does, and the gradient reaches
     it."""
     cs = _cs()
     r = _mint_row(cs, 1, 101)
@@ -52,7 +53,7 @@ def test_unwritten_alternative_receives_credit_from_present_witness():
     cs.add_concept_edge(r, 0)
     ly = Spaces._concept_alloc_of(cs).layer()
     link = ly._index[(r, ly.column_of_thing(cs.things_reading(r, 0)[0]))]
-    assert 0. < abs(ly.values[link].item()) < .5
+    assert abs(ly.values[link].item() - 1.) < .5
     a0 = _evidence(torch.full((32, 1), .25), torch.full((32, 1), .75))
     a = cs.cs_forward_content(a0)
     # Both lanes: the entry's start is not zero, so the value stands on one
@@ -69,14 +70,16 @@ def test_unwritten_alternative_receives_credit_from_present_witness():
 def test_weak_members_are_summed():
     cs = _cs(nS=128, order=2)
     r = _mint_row(cs, 1, 101)
-    readable(cs, *range(32))
-    for part in range(32):
+    # A full list: ``sigmaInputs`` members.
+    members = Spaces._concept_alloc_of(cs).layer().K
+    readable(cs, *range(members))
+    for part in range(members):
         weigh(cs, cs.add_concept_edge(r, part), 1.)
     a0 = _evidence(torch.full((cs._order_caps()[0], 1), .001))
     a = cs.cs_forward_content(a0)
     presence = float(a[r, 0, 0, 0])
     # A kind is a list: its members' values are summed by its Sigma.
-    assert presence == pytest.approx(math.tanh(32 * .001), abs=2e-7)
+    assert presence == pytest.approx(math.tanh(members * .001), abs=2e-7)
 
 
 

@@ -225,7 +225,7 @@ def omission_readings(fields, own, declared):
     brought it); ``declared``: the declared members ``(concept, row)``.
     Returns ``(S, T, M, start, protected, rows, concepts)`` on compact
     indices."""
-    from Layers import NotLayer3
+    from Layers import NotLayer
     row_of_concept = dict(own)
     rows = sorted(set(row_of_concept.values()) | {r for _, r in declared})
     concepts = sorted(row_of_concept)
@@ -235,7 +235,7 @@ def omission_readings(fields, own, declared):
     for field in fields:
         if not len(field.keys):
             continue
-        signed = NotLayer3.difference(field.values.detach().to(torch.float64))  # [P, B, E]
+        signed = NotLayer.difference(field.values.detach().to(torch.float64))  # [P, B, E]
         # A field's places (E) each hold one word; the reading of the
         # sentence is each row at its strongest place, for each stream (B).
         strongest = signed.abs().argmax(-1, keepdim=True)

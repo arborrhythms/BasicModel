@@ -58,7 +58,7 @@ from Layers import VectorQuantize  # moved from Spaces.py (April 2026 perf pass)
 # NB: ``Meronomy`` is imported lazily inside _embed_radix (it pulls Mereology ->
 # Layers lazy attrs -> Language -> Spaces, a cycle at module-load time).
 from Layers import GrammarLayer
-# NotLayer / NonLayer / IntersectionLayer / UnionLayer moved to Language.py
+# The grammar's NotLayer / NonLayer / IntersectionLayer / UnionLayer live in Language.py
 # (2026-05-29 grammar-file-refactor §5). They are imported lazily at point
 # of use below to avoid the Layers <-> Language circular dependency during
 # Language.py's own module load.
@@ -382,7 +382,7 @@ class ActiveEncoding(Encoding):
     Degree-of-Truth (see ``../doc/Logic.md``).
 
     The bivector *operations* themselves are retained for future use
-    (``Layers.NotLayer`` / ``NonLayer`` / ``TrueLayer`` / ``FalseLayer``,
+    (``Language.NotLayer`` / ``NonLayer`` / ``TrueLayer`` / ``FalseLayer``,
     the ``Ops`` monotonic kernels, the ``TruthLayer`` accumulator) --
     only the substrate carrier is scalarized here.
 
@@ -15133,18 +15133,23 @@ class ConceptualSpace(Space):
         """Record that the nomination of basic percept ``percept`` brought the
         order-zero concept ``row``; a row brings one concept, the first
         recorded. The record names the concept a percept started (a
-        place's concept, a form's case); it gives no weight: the concept's
-        weights on every row keep their random start and are only learned.
-        Returns whether this recorded it."""
+        place's concept, a form's case), and the concept's slot of the
+        order-zero Sigma holds that row (:meth:`Layers.SelectedSigma.pair`):
+        its place there is the slot's diagonal, begun at one plus the random
+        start, so that the way back returns the row from its concept. Every
+        other number keeps its random start. Returns whether this recorded
+        it."""
         row, percept = int(row), int(percept)
         if not self._order0_inventory_row(row) or not 0 <= percept < len(self.basic_percepts.index):
             raise ValueError('a concept is brought by an admitted basic percept to an order-zero row')
         brought = _concept_alloc_of(self).brought
         if percept in brought:
             return brought[percept] == row
-        if row >= self.install_order_zero().nOutput:
+        sigma = self.install_order_zero()
+        if row >= sigma.nOutput:
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
         brought[percept] = row
+        sigma.pair(row, percept)
         return True
 
     def concept_fit(self, members, order):
@@ -15309,11 +15314,7 @@ class ConceptualSpace(Space):
         targets, sources, standing = [], [], []
         back_targets, back_sources = [], []
         behind = self._behind_of(parent)
-        # The entries of a row that continues a concept are the concept's.
-        heads = parent.chain_heads('cpu').tolist() if parent.continued else None
         for row, column in zip(parent._rows, parent._cols):
-            if heads is not None:
-                row = heads[row]
             if column == bias:
                 standing.append(row)
                 continue
@@ -15413,11 +15414,7 @@ class ConceptualSpace(Space):
             parent = visible_store(store)
             bias = parent.bias_column()
             behind = self._behind_of(parent)
-            # The entries of a row that continues a concept are the concept's.
-            heads = parent.chain_heads('cpu').tolist() if parent.continued else None
             for row, column in zip(parent._rows, parent._cols):
-                if heads is not None:
-                    row = heads[row]
                 if column == bias:
                     standing.append(row)
                     continue
@@ -15665,7 +15662,7 @@ class ConceptualSpace(Space):
         concepts it reads, ``[S, B, E]``, from the field's lanes ``lanes``
         ``[S, B, E, 2]``: the least of what its entries give for and what
         they give against, each joined by the union. An entry gives the
-        concept it reads through its Not number (:meth:`Layers.NotLayer3.exchange`);
+        concept it reads through its Not number (:meth:`Layers.NotLayer.exchange`);
         an entry at zero gives nothing. Nothing
         for a concept of order zero, whose both is across basic percepts."""
         from CandidateGrowth import visible_store
@@ -15683,10 +15680,7 @@ class ConceptualSpace(Space):
         cached = self.__dict__.get('_both_above_entries')
         if cached is None or cached[0] != stamp:
             targets, sources, positions = [], [], []
-            # The entries of a row that continues a concept are the concept's.
-            heads = store.chain_heads('cpu').tolist() if store.continued else None
             for (row, column), position in store._index.items():
-                row = row if heads is None else heads[row]
                 for source in store.thing_rows(store.thing_of_column(column)):
                     targets.append(int(row)), sources.append(int(source)), positions.append(int(position))
             cached = (stamp, torch.tensor(targets, dtype=torch.long, device=device),
@@ -15904,7 +15898,7 @@ class ConceptualSpace(Space):
         from CandidateGrowth import visible_store
         store = visible_store(_concept_alloc_of(self).layer(0))
         if getattr(store, '_thing_columns', False):
-            from Layers import NotLayer3
+            import Layers
             width = end - start
             if width <= 0 or not len(store.orders) or (not torch.compiler.is_compiling() and not store.nnz):
                 return field.new_zeros(max(width, 0), *field.shape[1:])
@@ -15918,7 +15912,7 @@ class ConceptualSpace(Space):
                 # A concept one step back reads the kept activations, not
                 # the field (item 1.4).
                 delayed = self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device)
-            values = NotLayer3.difference(store.column_lanes(lanes, delayed))
+            values = Layers.NotLayer.difference(store.column_lanes(lanes, delayed))
             columns = torch.arange(store.nInput, device=field.device)
             seats = addresses[start:end]
             # Each seat is of one order, read through that order's Sigma.
@@ -16197,10 +16191,12 @@ class ConceptualSpace(Space):
         out = {}
         for ly in alloc._layers.values():
             for k, r in ly._tensor_rows.items():
-                if isinstance(k, tuple) and k[0] == ly.CONTINUES:
-                    continue
-                cid = k[1] if isinstance(k, tuple) and len(k) == 2 else k
-                out[(self._row_order(r), cid)] = r
+                # A column's raised rows hold its concept at their orders; a
+                # concept made for room holds none of a name.
+                cid = ly.concept_of_row(r) if isinstance(k, tuple) and k[0] in (ly.COLUMN, ly.ROOM) else (
+                    k[1] if isinstance(k, tuple) and len(k) == 2 else k)
+                if cid is not None:
+                    out[(self._row_order(r), cid)] = r
         return out
 
     def concept_id_at_row(self, row):
@@ -16209,9 +16205,10 @@ class ConceptualSpace(Space):
         if alloc is not None:
             for layer in reversed(tuple(alloc._layers.values())):
                 key = layer._tensor_row_keys.get(int(row))
-                if isinstance(key, tuple) and key[0] == layer.CONTINUES:
-                    # A row that continues a concept is no concept's seat.
-                    return None
+                if isinstance(key, tuple) and key[0] in (layer.COLUMN, layer.ROOM):
+                    # A column's raised row holds its concept; a concept made
+                    # for room holds none of a name.
+                    return layer.concept_of_row(row)
                 if key is not None:
                     return key[1] if isinstance(key, tuple) else key
         return None

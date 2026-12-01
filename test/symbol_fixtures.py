@@ -57,27 +57,30 @@ def write_entry(store, row, col, weight):
     ``row`` and column ``col`` in the Sigma of ``row``'s order, the pair
     stated first where the row does not read the column, for tests of the
     readers; the model itself begins every weight at random and learns it.
-    Returns the entry's place among the store's entries."""
+    Where the statement is raised (:meth:`Layers.ConceptStore.state`), the
+    entry written is the one the raised row or column holds. Returns the
+    entry's place among the store's entries."""
     row, col, weight = int(row), int(col), float(weight)
     _, sigma, local = store.sigma_of(row)
     if sigma.find(local, col) is None:
-        store.state(row, col)
+        position = store.state(row, col)
+        row, col = store._rows[position], store._cols[position]
+        _, sigma, local = store.sigma_of(row)
     write_place(sigma, local, col, weight)
     return store._index[(row, col)]
 
 
 def write_place(sigma, row, input, weight):
     """W of ``sigma`` written by hand at ``weight`` where output ``row``
-    reads ``input``, which it must read already; a weight below zero only
-    where the Sigma is signed (order zero's)."""
+    reads ``input``, which it must read already (:meth:`Layers.SelectedSigma.set_w`:
+    its number is solved for that W); a weight below zero only where the
+    Sigma is signed (order zero's)."""
     entry = sigma.find(row, input)
     if entry is None:
         raise ValueError(f'output {row} does not read input {input}')
     if float(weight) < 0 and not sigma.presences:
         raise ValueError('a Sigma above order zero has weights at or above zero; write its Not instead')
-    with torch.no_grad():
-        sigma.value[entry] = float(weight)
-    return entry
+    return sigma.set_w(entry, float(weight))
 
 
 def only_stated(store, *rows):

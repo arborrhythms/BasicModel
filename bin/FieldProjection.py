@@ -37,9 +37,10 @@ def seated_names(allocator, size, like):
         # Later layers have precedence, as in concept_id_at_row.
         seats = {}
         for layer in allocator._layers.values():
-            seats.update((row, key[1] if isinstance(key, tuple) else key)
-                         for row, key in layer._tensor_row_keys.items() if 0 <= row < size
-                         and not (isinstance(key, tuple) and key[0] == layer.CONTINUES))
+            # A column's raised rows hold its concept; a concept made for
+            # room holds none of a name.
+            named = ((row, layer.concept_of_row(row)) for row in layer._tensor_row_keys if 0 <= row < size)
+            seats.update((row, name) for row, name in named if name is not None)
         names = like.new_full((size + 1,), -1, dtype=torch.long)
         live = torch.ones(size, dtype=torch.bool, device=like.device)
         if seats:
@@ -105,7 +106,7 @@ def _close(owner, rows, evidence, percepts=None):
     (``store.percept_entries``) reads that row's presence (its for lane; a
     basic percept has nothing against) by the entry's signed weight, with
     no Not, added to the same sum."""
-    from Layers import NotLayer3, sigma_sums, signed_lanes
+    from Layers import NotLayer, sigma_sums, signed_lanes
     from CandidateGrowth import visible_store
     store = visible_store(owner._concept_allocator.layer(0))
     positions = {int(row): i for i, row in enumerate(rows)}
@@ -118,9 +119,7 @@ def _close(owner, rows, evidence, percepts=None):
     # another concept; otherwise every weight is one.
     table = store.symbol_table
     pi_weights = table.weights() if table.covered else None
-    # The entries of a row that continues a concept are the concept's.
-    heads = store.chain_heads('cpu').tolist() if store.continued else None
-    entries = [(row if heads is None else heads[row], column, index) for (row, column), index in store._index.items()]
+    entries = [(row, column, index) for (row, column), index in store._index.items()]
     entries = [entry for entry in entries if entry[0] in positions]
     if values is not None and entries:
         indices = torch.tensor([entry[2] for entry in entries], device=values.device)
@@ -174,7 +173,7 @@ def _close(owner, rows, evidence, percepts=None):
                     edges = edges + [(None, index) for _, index in delayed[row]]
                 total = value.new_zeros(value.shape[:-1])
                 if operands:
-                    read = NotLayer3.difference(torch.stack(operands))
+                    read = NotLayer.difference(torch.stack(operands))
                     at = torch.tensor([index for _, index in edges], dtype=torch.long, device=values.device)
                     entry, degree = values.index_select(0, at).to(read), nots.index_select(0, at).to(read)
                     total = sigma_sums(entry, degree, torch.zeros(len(entry), dtype=torch.long, device=read.device),

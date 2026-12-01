@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from Layers import NotLayer3, SelectedSigma
+from Layers import NotLayer, SelectedSigma
 from OrderZero import read_word
 from symbol_fixtures import only_stated, store_parameters, weigh, write_entry, write_place
 
@@ -202,7 +202,7 @@ def test_a_checkpoint_of_the_dense_sigma_is_refused_with_the_reason():
 # Certificate 54: the Sigma of order zero reads rows (rule 62).
 
 ORDER_ZERO_READERS = {
-    'Layers.py': ('NotLayer3', 'SparseLDULayer', 'SelectedSigma'),
+    'Layers.py': ('NotLayer', 'SparseLDULayer', 'SelectedSigma'),
     'OrderZero.py': ('read_word',),
     'NumericPercepts.py': ('read',),
     'Spaces.py': ('order_zero_reading', 'install_order_zero', 'order_zero_field',
@@ -373,24 +373,30 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
 
 
 # The Sigma's read costs the entries it reads (rule 19): the same values
-# and gradients as the read over a dense matrix of its weights.
+# and gradients as the read over dense matrices of its factors.
 
 def _present_forward(sigma, signed, inputs, rows):
-    """The read over a dense matrix of the Sigma's weights, ``[nInput,
-    nOutput]``, each concept's weights at the inputs its list holds,
-    differentiable in the weights: ``tanh`` of each concept's column (each
-    weight times the Not number of the input it reads) times the inputs'
-    signed values."""
+    """The read over dense matrices of the Sigma's factors over its slots
+    (``[nSlots, nSlots]`` each), differentiable in the numbers: each
+    symbol's value (its input's, times its Not number) at its slot, then
+    ``x @ (I + L) @ D @ (I + U)``, ``tanh`` of each concept's slot."""
     inputs = torch.as_tensor(inputs, dtype=torch.long).reshape(-1)
     rows = torch.as_tensor(rows, dtype=torch.long).reshape(-1)
-    held = sigma.table >= 0
-    concepts = torch.arange(sigma.nOutput)[:, None].expand_as(sigma.table)
-    nots = sigma.place_nots().view(sigma.nOutput, sigma.K)
-    w = signed.new_zeros(sigma.nInput, sigma.nOutput).index_put(
-        (sigma.table[held], concepts[held]), (sigma.weights() * nots)[held].to(signed), accumulate=True)
+    S, nS = sigma.nSlots, sigma.nSymbols
+    v = sigma.value.to(signed)
+    kind, source, target = sigma.place_kind, sigma.place_source, sigma.place_target
+    eye = torch.eye(S, dtype=signed.dtype)
+    lower = eye.index_put((source, target), torch.where(kind == sigma.LOWER, v, 0.), accumulate=True)
+    upper = eye.index_put((source, target), torch.where(kind == sigma.UPPER, v, 0.), accumulate=True)
+    diagonal = torch.ones(S, dtype=signed.dtype)
+    at = sigma.slot_diagonal
+    diagonal = diagonal.index_put((nS + torch.arange(sigma.nOutput)[at >= 0],), v[at[at >= 0]])
     known = (inputs >= 0) & (inputs < sigma.nInput)
     x = signed.new_zeros(sigma.nInput, *signed.shape[1:]).index_add(0, inputs[known], signed[known])
-    y = torch.tanh(torch.einsum('i...,ic->c...', x, w))
+    x = x * sigma.nots.degrees().to(x).reshape(-1, *([1] * (x.ndim - 1)))
+    slots = x.new_zeros(S, *x.shape[1:]).index_add(0, sigma.symbol_slot, x)
+    W = (lower * diagonal[None]) @ upper
+    y = torch.tanh(torch.einsum('s...,sc->c...', slots, W))[nS:]
     valid = (rows >= 0) & (rows < sigma.nOutput)
     y = y.index_select(0, rows.clamp(0, sigma.nOutput - 1))
     return y * valid.reshape(-1, *([1] * (y.ndim - 1))).to(y)
@@ -399,9 +405,10 @@ def _present_forward(sigma, signed, inputs, rows):
 @pytest.mark.parametrize('nots', (0, .4))
 def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(nots):
     """Random lists (with a share ``nots`` of inputs read through the Not at
-    -1), random rows read and asked: the read by the lists gives the values
-    and the gradients, in the weights and in the rows' values, of the read
-    over a dense matrix of the weights; weights at zero included."""
+    -1), random rows read and asked: the read by the lists (scatters over
+    the slots) gives the values and the gradients, in the numbers and in
+    the rows' values, of the read over dense matrices of the LDU's
+    factors; numbers at zero included."""
     torch.manual_seed(int.from_bytes(__import__('os').urandom(4), 'little'))
     P, C, K = 40, 30, 8
     sigma = SelectedSigma(P, C, K)
@@ -416,10 +423,10 @@ def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(nots):
         inputs = torch.randperm(P)[:int(torch.randint(1, P, ()))]
         rows = torch.cat((torch.randint(-1, C, (12,)), torch.randperm(C)[:5]))
         lanes = torch.rand(len(inputs), 3, 2, dtype=torch.float64, requires_grad=True)
-        y = sigma(NotLayer3.difference(lanes), inputs, rows)
+        y = sigma(NotLayer.difference(lanes), inputs, rows)
         g = torch.randn_like(y)
         got = torch.autograd.grad(y, (sigma.value, lanes), g)
-        y0 = _present_forward(sigma, NotLayer3.difference(lanes), inputs, rows)
+        y0 = _present_forward(sigma, NotLayer.difference(lanes), inputs, rows)
         want = torch.autograd.grad(y0, (sigma.value, lanes), g)
         torch.testing.assert_close(y, y0, atol=1e-6, rtol=0)
         for a, b in zip(got, want):
@@ -695,7 +702,7 @@ def test_cert_b_words_reads_a_word_through_a_symbol_over_its_concept(lesson_at_s
     # A statement gives no value: the entry is written at one by hand, and
     # every other place of the class's rows at nothing, to read exact numbers.
     store = alloc.layer(0)
-    only_stated(store, *store.chain_rows(words_row))
+    only_stated(store, words_row, *store.rooms(words_row))
     write_entry(store, words_row, store.column_of_thing(reads[0]), 1.)
     rows = torch.tensor([word_row, words_row])
     def read(value):
@@ -743,20 +750,26 @@ def _small_space():
     return cs, store, ids, rows
 
 
-def test_cert_d_green_things_collect_from_every_lower_epistemic_level():
-    """(d) One kind of order two reads the symbol of an order-zero concept
+def test_cert_d_green_things_collect_from_the_order_below():
+    """(d) One kind of order two states the symbol of an order-zero concept
     (Felix) and that of an order-one concept (cats); either evidenced is
-    enough. A symbol whose Pi covers concepts of two orders is refused; a
-    concept of the kind's own order is read one step back."""
+    enough. Each order reads the order just below: Felix's column is raised
+    to order one, a row whose slot's diagonal is Felix's symbol, and the
+    kind reads that row. A symbol whose Pi covers concepts of two orders is
+    refused; a concept of the kind's own order is read one step back."""
     cs, store, ids, rows = _small_space()
     felix, cats, _, green, other = rows
     weigh(cs, cs.add_concept_edge(green, felix), 1.)
     weigh(cs, cs.add_concept_edge(green, cats), 1.)
     table = store.symbol_table
+    raised = store.column_rows_of(felix)[1]
+    assert store.concept_of_row(raised) == ids[0] and cs.concept_id_at_row(raised) == ids[0]
+    _, sigma, local = store.sigma_of(raised)
+    assert sigma.inputs_read(local) == [felix] and sigma.diagonal(local) is not None
     things = {thing for row, thing, _ in _store_things(cs) if row == green}
-    assert things == {('sym', felix), ('sym', cats)}
+    assert things == {('sym', raised), ('sym', cats)}
     assert (table.of(ids[0]), table.of(ids[1])) == (felix, cats)
-    inventory = torch.tensor([felix, cats, green])
+    inventory = torch.tensor([raised, cats, green])
 
     def read(f, c):
         seats = torch.tensor([[[[f, 0.]]], [[[c, 0.]]], [[[0., 0.]]]])
@@ -1125,13 +1138,13 @@ def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_ano
     table = store.symbol_table
     table.weigh(cats, ids[2], 1.)
     weigh(cs, cs.add_concept_edge(green, cats), 1.)
-    plain = NotLayer3.difference(torch.tensor([.8 * .5, .1 * .2]))
+    plain = NotLayer.difference(torch.tensor([.8 * .5, .1 * .2]))
     at_one, _, entry = _covered_read(cs, store, rows, 1.)
     torch.testing.assert_close(at_one[0], torch.tanh(plain), rtol=0, atol=1e-6)
     at_zero, _, _ = _covered_read(cs, store, rows, 0.)
-    torch.testing.assert_close(at_zero[0], torch.tanh(NotLayer3.difference(torch.tensor([.8, .1]))), rtol=0, atol=1e-6)
+    torch.testing.assert_close(at_zero[0], torch.tanh(NotLayer.difference(torch.tensor([.8, .1]))), rtol=0, atol=1e-6)
     at_half, field, _ = _covered_read(cs, store, rows, .5)
-    half = NotLayer3.difference(torch.tensor([.8 * .5 ** .5, .1 * .2 ** .5]))
+    half = NotLayer.difference(torch.tensor([.8 * .5 ** .5, .1 * .2 ** .5]))
     torch.testing.assert_close(at_half[0], torch.tanh(half), rtol=0, atol=1e-6)
     assert float(at_half[0]) != pytest.approx(float(at_one[0]))
     table.pi.value.grad = None
@@ -1218,7 +1231,7 @@ def test_a_concept_of_order_zero_holds_a_words_percept_and_an_intensitys(tmp_pat
     of order zero, and either percept alone gives it evidence."""
     from test_item16_naming import naming_model, word_of, value_of
     from test_item16_scene_field import known
-    from Layers import NotLayer3
+    from Layers import NotLayer
     model = naming_model(tmp_path, monkeypatch)
     try:
         known(model, [dict(text='two', scene=None)])

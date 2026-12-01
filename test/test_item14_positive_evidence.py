@@ -124,7 +124,8 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     level's neighbours are the levels beside it. With basicFullMatrices
     (``MM_xor.xml``) no link is written: each level's concept holds its
     entry on every level's row, the row that brought it among them, in the
-    full matrix, each at the random start (nothing gives one), so a level
+    full matrix, the row that brought it its slot's diagonal (begun at one
+    plus the random start) and every other at the random start, so a level
     found at a place can come to tell against its neighbours there by the
     gradient alone."""
     from test_item16_values import _xor
@@ -146,7 +147,7 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     held = {(i, j): float(W[concept[i], row[j]]) for i in row for j in row}
     print(held)
     assert sigma.full
-    assert all(abs(value) < 1. for value in held.values())
+    assert all(abs(value - 1.) < .5 if i == j else abs(value) < 1. for (i, j), value in held.items())
     model.End()
 
 

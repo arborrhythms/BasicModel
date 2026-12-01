@@ -3686,10 +3686,12 @@ class MTM1(LTM1):
             return
         kinds = torch.full(self.kinds.shape, -1, dtype=torch.long)
         orders = torch.full(self.orders.shape, -1, dtype=torch.long)
-        for row, key in store._tensor_row_keys.items():
-            if isinstance(key, tuple) and key[0] == store.CONTINUES:
+        for row in store._tensor_row_keys:
+            # A column's raised rows hold its concept; a concept made for
+            # room holds none of a name.
+            concept = store.concept_of_row(row)
+            if concept is None:
                 continue
-            concept = key[1] if isinstance(key, tuple) else key
             orders[row] = owner._row_order(row)
             if alloc.order_of(concept) >= 1:
                 kinds[row] = concept

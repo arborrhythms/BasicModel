@@ -13,11 +13,14 @@ from symbol_fixtures import entry_grads, weigh, write_place
 
 def _order_zero(cs, *entries):
     """The order-zero Sigma with every weight written by hand at nothing
-    but ``entries`` ``(concept, percept, weight)``."""
+    but ``entries`` ``(concept, percept, weight)``, each concept's slot
+    holding its percept (its diagonal), as a concept brought by it holds
+    it."""
     sigma = cs.install_order_zero()
     with torch.no_grad():
         sigma.value.zero_()
     for row, percept, weight in entries:
+        assert sigma.pair(row, percept)
         write_place(sigma, row, percept, weight)
     return sigma
 
@@ -116,8 +119,8 @@ def test_with_nothing_primed_beyond_the_reading_every_row_keeps_its_own_value():
 def test_a_concept_primed_by_spreading_changes_the_reconstruction_of_the_rows_it_reads():
     """One priming round (:func:`ConceptSpread.prime`) from the read moves
     ``A`` from what it reads of ``x``'s and ``y``'s symbols; the difference
-    goes down its row's pseudoinverse to ``x`` and ``y``, whose
-    reconstruction moves with it."""
+    goes down its Sigma's way back to ``x``, whose reconstruction moves
+    with it."""
     import ConceptSpread
     cs, (x, y, A), concepts = _read_kind()
     primed = ConceptSpread.prime(cs, concepts)
@@ -129,17 +132,18 @@ def test_a_concept_primed_by_spreading_changes_the_reconstruction_of_the_rows_it
 
 
 def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
-    """A request for ``A`` goes down the pseudoinverse of its row (each of
-    its two weights of .5 over the sum of their squares: 1 to each symbol),
-    the symbols' Pi to ``x`` and ``y`` and the order-zero Sigma to their
-    basic percepts, by the inverse of each weight there (1 / .5, 1 / .25)."""
+    """A request for ``A`` goes down its Sigma's way back: through its
+    slot's diagonal, its first symbol, ``x``'s, at .5 (1 / .5 = 2); ``y``'s
+    symbol, which no slot holds, takes nothing. The symbols' Pi takes it to
+    ``x`` and the order-zero Sigma to its basic percept, by the inverse of
+    its diagonal there (2 / .5)."""
     cs, (x, y, A), _ = _read_kind()
     request = torch.zeros(int(cs.nVectors), 1, 1, 2)
     request[A, 0, 0, 0] = 1.
     rows = Salience.reverse(cs, request, [0, 1])
     print(dict(rows=rows[:, 0, 0].tolist()))
-    torch.testing.assert_close(rows[0, 0, 0], torch.tensor(2.))
-    torch.testing.assert_close(rows[1, 0, 0], torch.tensor(4.))
+    torch.testing.assert_close(rows[0, 0, 0], torch.tensor(4.))
+    torch.testing.assert_close(rows[1, 0, 0], torch.tensor(0.))
 
 
 def test_a_read_above_order_zero_teaches_the_wiring():
