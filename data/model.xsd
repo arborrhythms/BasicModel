@@ -180,16 +180,6 @@
       <xs:element name="wiringNegatives" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="sigmaSelector" type="sigmaSelectorEnum" minOccurs="0"/>
       <xs:element name="piNeighbours" type="xs:positiveInteger" minOccurs="0"/>
-      <!-- The Not's numbers above order zero: empty, each learned from one;
-           a number in -1 to 1, every one fixed at it. -->
-      <xs:element name="notValue" minOccurs="0">
-        <xs:simpleType><xs:union>
-          <xs:simpleType><xs:restriction base="xs:string"><xs:length value="0"/></xs:restriction></xs:simpleType>
-          <xs:simpleType><xs:restriction base="xs:double">
-            <xs:minInclusive value="-1"/><xs:maxInclusive value="1"/>
-          </xs:restriction></xs:simpleType>
-        </xs:union></xs:simpleType>
-      </xs:element>
       <!-- How a bounded weight is kept: clamped where read, or projected after each step. -->
       <xs:element name="clampWeights" type="clampWeightsEnum" minOccurs="0"/>
       <!-- How a clamped activation passes its gradient at a bound. -->

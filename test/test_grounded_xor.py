@@ -1,6 +1,6 @@
 """Learn XOR through native, independently coded perceptual towers: the
 numeric certificate (``numeric_xor``) on the fixture's configuration, its
-exclusive-or learned one order up through the Not. No random seed is set,
+exclusive-or learned at order zero by signed weights. No random seed is set,
 and every declared run is an assertion.
 """
 from pathlib import Path

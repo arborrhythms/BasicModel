@@ -261,7 +261,6 @@ def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
     the entry is positive, the not-value where it is negative. The entry on
     the basic percept's row makes no symbol."""
     from FieldProjection import close
-    from Layers import NotLayer
     from reading_fixtures import use_eager_reading
     from test_item16_scene_field import known
     from test_item16_naming import naming_model, word_of, value_of, symbols_of, WORD, PIXEL

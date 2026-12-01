@@ -185,7 +185,7 @@ def prime(model, owner, observed, before=None, rows=None, asked=None):
     by expect() on the way up, and modified by attend() on the way down
     (unless attention is fully open, since attention is a mask). Then
     delayed". One traversal of the structure (:func:`ConceptSpread._flow`,
-    a fan up and a share down over the Pi, the Not and the Sigma of every
+    a fan up and a share down over the Pi and the Sigma of every
     order):
 
     1. the delayed set, decayed: ``before`` ``[B, V, 2]``, what was kept at

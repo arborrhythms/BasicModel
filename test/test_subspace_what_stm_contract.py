@@ -274,7 +274,7 @@ def _make_syntactic_layer_with(host_layers, space_role='SS'):
 def test_execute_arity1_dispatches_to_layer_forward():
     """execute(rule_id, left) calls the arity-1 layer's compose -> forward."""
     from Language import TheGrammar, Grammar
-    from Layers import NotLayer
+    from Language import NotLayer
 
     # Configure TheGrammar with the rule we care about so method_name() works.
     # NotLayer's method_name is 'not'.

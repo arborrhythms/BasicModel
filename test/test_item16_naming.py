@@ -66,12 +66,14 @@ def scene_key(name):
     return _flat(os.path.join(_DATA, _SCENE))[f"/architecture/{name}"]
 
 
-def naming_model(tmp_path, monkeypatch, *, key=None, concept_rows=None, word_buckets=None):
+def naming_model(tmp_path, monkeypatch, *, key=None, concept_rows=None, word_buckets=None,
+                 ltm_capacity=None, form_capacity=None):
     """The echo test's text model with the scene's box, the key (by default
     :data:`KEY`), MTM's promotion from the opened field, and
     ``concept_rows`` concept rows and ``word_buckets`` (the serial word
     buckets, whose greatest is the room for the concepts a sentence's
-    opening reads) where given."""
+    opening reads), ``ltm_capacity`` rows of long-term memory and
+    ``form_capacity`` rows of the table of forms where given."""
     import test_compiled_word_chunk as built
     from test_item17_echo import echo_model
     from test_item16_scene import _declared_shape
@@ -84,6 +86,10 @@ def naming_model(tmp_path, monkeypatch, *, key=None, concept_rows=None, word_buc
             kwargs['concept_rows'] = concept_rows
         if word_buckets is not None:
             kwargs['word_buckets'] = word_buckets
+        if ltm_capacity is not None:
+            kwargs['ltm_capacity'] = ltm_capacity
+        if form_capacity is not None:
+            kwargs['form_capacity'] = form_capacity
         return tiny(*args, **kwargs)
     monkeypatch.setattr(built, '_tiny_canonical_model', configured)
     try:

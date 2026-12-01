@@ -42,7 +42,7 @@ def test_mps_retains_range_pullbacks_and_large_single_rung_addresses(name):
 
 
 def test_sparse_range_cache_follows_edits_and_keeps_all_pullbacks():
-    from Layers import SparseLayer, NotLayer, sigma_read
+    from Layers import SparseLayer, TernaryLayer, sigma_read
     layer = SparseLayer(6, 4)
     for row, col, weight in ((0, 0, .5), (1, 1, 1.), (1, 2, 0.), (3, 5, -2.)):
         layer.add_edge(row, col, weight)
@@ -50,7 +50,7 @@ def test_sparse_range_cache_follows_edits_and_keeps_all_pullbacks():
     layer.double()
 
     def check():
-        source = NotLayer.difference(lanes)
+        source = TernaryLayer.difference(lanes)
         whole = sigma_read(layer, source)[1:3]
         part = sigma_read(layer, source, start=1, end=3)
         torch.testing.assert_close(part, whole, rtol=0, atol=0)

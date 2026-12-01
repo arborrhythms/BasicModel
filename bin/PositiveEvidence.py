@@ -3,9 +3,8 @@
 Before item 1.4 a basic percept's row had two lanes, for and against, the
 Not of order zero made them one signed value, for less against, and a
 concept of order zero was a Sigma over those values. Item 1.4 gives a row
-its for lane alone; a concept of order zero reads the rows by weights at or
-above zero, and what tells against a concept is read at order one, through
-the Not. The two are the same where every row's
+its for lane alone and lets a concept be lowered by a weight below zero on
+another percept's row. The two are the same where every row's
 against lane is a fixed weighting of the rows' for lanes: with ``a = H f``
 at every reading, a concept ``v (f - a)`` is ``v (I - H) f``, signed weights
 on positive rows. That was measured before the removal (the plan's §11);

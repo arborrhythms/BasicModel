@@ -15,18 +15,25 @@ from symbol_fixtures import weigh
 @pytest.mark.parametrize('conceptual_pi', [False, True])
 def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     from basic_fixtures import with_own_codes
+    from test_cs_sparse_weights import _mint_row
     cs = with_own_codes(_cs(), (65,))
+    # Two rows that hold concepts of order zero.
+    concepts = [_mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)]
     primitive = PrimitiveProperties(4)
     with torch.no_grad():
         primitive.members[:, 65] = torch.tensor([.25, .36, .81, .49])
-    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(65,))
-    basic_feature(cs, 0, 'ws', 1, size=1.0, parts=(65,))
-    basic_feature(cs, 1, 'ws', 2, size=1.0, parts=(65,))
-    basic_feature(cs, 1, 'ws', 3, size=1.0, parts=(65,))
+    basic_feature(cs, concepts[0], 'ws', 0, size=1.0, parts=(65,))
+    basic_feature(cs, concepts[0], 'ws', 1, size=1.0, parts=(65,))
+    basic_feature(cs, concepts[1], 'ws', 2, size=1.0, parts=(65,))
+    basic_feature(cs, concepts[1], 'ws', 3, size=1.0, parts=(65,))
+    basic_feature(cs, concepts[0], 'ws', 2, size=1.0, negated=True, parts=(65,))
+    basic_feature(cs, concepts[0], 'ws', 3, size=1.0, negated=True, parts=(65,))
+    basic_feature(cs, concepts[1], 'ws', 0, size=1.0, negated=True, parts=(65,))
+    basic_feature(cs, concepts[1], 'ws', 1, size=1.0, negated=True, parts=(65,))
     # Order zero's alternatives are entries of the order-zero Sigma; the
     # concept store holds kinds above order zero only.
     with pytest.raises(ValueError, match='order-zero Sigma'):
-        weigh(cs, cs.add_concept_edge(0, 1), 1.)
+        weigh(cs, cs.add_concept_edge(concepts[0], concepts[1]), 1.)
     raw = torch.tensor([[65]])
     spans = torch.tensor([[[0, 1]]])
     result = cs.cs_read_memberships((raw, spans, primitive, raw, spans), spans)
@@ -38,19 +45,21 @@ def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     # read against.
     slots = [field.keys.index(('bp', r)) for r in rows]
     torch.testing.assert_close(field.values[slots, 0, 0], torch.stack((members, torch.zeros_like(members)), -1))
-    # Each concept has an entry on each of its members' rows, written at
-    # one; every other entry is at the random start, at or above zero
-    # (nothing tells against a concept of order zero).
+    # Each concept has an entry on each member's row, written at one; a
+    # negated literal is written below zero (order zero's weights are
+    # signed, rule 62).
+    def entries(signs):
+        return sorted((r, float(sign)) for r, sign in zip(rows, signs))
     sigma = cs.order_zero
-    assert {r: w for r, w in sigma.entries(0) if r in rows[:2]} == {rows[0]: 1., rows[1]: 1.}
-    assert {r: w for r, w in sigma.entries(1) if r in rows[2:]} == {rows[2]: 1., rows[3]: 1.}
-    assert all(w >= 0. for concept in (0, 1) for _, w in sigma.entries(concept))
+    assert sorted(e for e in sigma.entries(concepts[0]) if e[0] in rows) == entries((1, 1, -1, -1))
+    assert sorted(e for e in sigma.entries(concepts[1]) if e[0] in rows) == entries((-1, -1, 1, 1))
     # Each concept, the alternative an ordinary one on the same inventory,
-    # is one number on one lane, read by its own column.
+    # is one number on one lane, held at 0 to 1, read by its own column.
     presence = published_presence(cs)
-    for concept in (0, 1):
+    seats = cs._field_inventory_rows().tolist()
+    for concept in concepts:
         _, lanes = order_zero_expected(cs, concept, presence)
-        torch.testing.assert_close(result[concept, 0, 0], lanes.to(result), atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(result[seats.index(concept), 0, 0], lanes.to(result), atol=1e-5, rtol=1e-5)
 
 
 def test_witnesses_write_alternatives_without_conjoining_their_literals():

@@ -136,10 +136,6 @@ class GrowthTrial:
         additions = torch.zeros(len(added), device=store._device(),
                                dtype=weight.dtype if weight is not None else torch.get_default_dtype())
         object.__setattr__(view, 'values', additions if weight is None else torch.cat((weight, additions)))
-        # Its symbol's Not reads at its start's sign until the entry is made.
-        nots = store.nots
-        starts = torch.full_like(additions, store.not_layer.start_sign)
-        object.__setattr__(view, 'nots', starts if nots is None else torch.cat((nots, starts.to(nots))))
         return view
 
     def promote(self, kind, member):

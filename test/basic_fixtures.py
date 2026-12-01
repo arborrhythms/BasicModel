@@ -34,9 +34,9 @@ def order_zero_expected(owner, row, presence):
     """The order-zero concept ``row`` read from ``presence``, computed here
     from the concept's entries: each basic percept's presence ``s``, its for
     lane (a basic percept has nothing against, and order zero has no Not),
-    read by the weights, at or above zero, ``tanh(sum w s)``. A percept it
-    has no entry on is not read. Returns the value, from 0 to 1, and its
-    lanes: the one lane, and nothing against."""
+    read by the signed weights, ``tanh(sum w s)`` held at 0 to 1. A percept
+    it has no entry on is not read. Returns the value and its lanes: the
+    one lane, and nothing against."""
     total = 0.
     sigma = owner.order_zero
     entries = sigma.entries(int(row))
@@ -45,6 +45,7 @@ def order_zero_expected(owner, row, presence):
         if values is not None:
             total += weight * float(values[0])
     y = float(torch.tanh(torch.tensor(total, dtype=torch.float64)))
+    y = min(max(y, 0.), 1.)
     return y, torch.tensor([y, 0.])
 
 

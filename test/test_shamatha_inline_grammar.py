@@ -62,7 +62,7 @@ class TestShamathaInlineGrammar(unittest.TestCase):
         not/union/intersection rules from the inline grammar block."""
         m = _fresh_model()
         self.assertIsInstance(
-            m.symbolSpace.host_layer('SS', 'not'), Layers.NotLayer)
+            m.symbolSpace.host_layer('SS', 'not'), Language.NotLayer)
 
 
 if __name__ == "__main__":

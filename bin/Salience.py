@@ -3,9 +3,9 @@ occurrence of a sentence's percept bank by the ways back of the layers of
 the way up (rule 79, §19.121).
 
 The way up is the first Pi (a basic percept's row read from the ``.what`` of
-an occurrence, or, a place's row, from its ``.where`` and ``.when``), the
-Not and the Sigma of order zero, and above it, at each higher order, the
-symbols' Pi, the Not and the kinds' Sigma (:func:`ConceptSpread.structure`).
+an occurrence, or, a place's row, from its ``.where`` and ``.when``) and
+the Sigma of order zero, and above it, at each higher order, the symbols'
+Pi, the TernaryLayer and the kinds' Sigma (:func:`ConceptSpread.structure`).
 The way down is the model's way back (:func:`reverse`), the one the
 reconstruction takes too (:func:`FieldReverse._reverse_core`):
 
@@ -15,13 +15,13 @@ reconstruction takes too (:func:`FieldReverse._reverse_core`):
   (:func:`above`): each row below keeps its own value, plus what the
   order's inverse returns of the difference between each active concept's
   value and what it reads of the rows as they stand: the kinds' Sigma by
-  its way back, the Not by its exchange, the symbols' Pi by its way back in
+  its way back, each column's change given to its lanes, the symbols' Pi by its way back in
   the log domain. A model with no symbols has no symbols' Pi, and the same
   code runs;
 * the order-zero Sigma is passed by its way back
   (:meth:`Layers.SelectedSigma.back_rows`) from what each concept of order
-  zero is asked, one number (its one lane; asked below zero only by a Not
-  of order one that denies it): what each row of the first Pi is asked,
+  zero is asked, one number (its one lane; asked below zero only by a
+  weight below zero at order one): what each row of the first Pi is asked,
   one signed number for its presence, with no Not (a basic percept has
   nothing against);
 * the first Pi's way back: a row's salience at an occurrence is what it is
@@ -82,14 +82,14 @@ def _above(owner, concepts, charted):
     inverse returns of the difference between each active concept's value
     and what it reads of those rows as they stand: the Sigma's way back
     (:meth:`Layers.SelectedSigma.back_rows`, the chart undone first where
-    ``charted``, each symbol's share through its Not number), the change
+    ``charted``, each symbol's share the mean of its held symbols'), the change
     of each column's value given to its lanes (for above zero, against
     below), and the symbols' Pi's way back in the log domain
     (:meth:`Layers.SparsePiLDU.back_logs`).
     Where no concept's value differs from its read, every row keeps its
     own value. Every weight it passes keeps its gradient."""
     from CandidateGrowth import visible_store
-    from Layers import NotLayer, bounded_atanh, signed_lanes, EPS_LOG
+    from Layers import TernaryLayer, bounded_atanh, signed_lanes, EPS_LOG
     store = visible_store(owner._concept_allocator.layer(0))
     values = torch.where(concepts >= 0, concepts, 0.)
     if not getattr(store, '_thing_columns', False) or not len(store.orders):
@@ -114,7 +114,7 @@ def _above(owner, concepts, charted):
         n = sigma.nOutput
         target = values[lo:lo + n]
         lanes = store.column_lanes(values, delayed)
-        stand = sigma.sums(NotLayer.difference(lanes), columns, torch.arange(n, device=device))
+        stand = sigma.sums(TernaryLayer.difference(lanes), columns, torch.arange(n, device=device))
         wanted = target[..., 0] - target[..., 1]
         if charted and sigma.nonlinear:
             difference = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand), EPS_LOG)
@@ -143,7 +143,8 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
     signed number for its presence, by the order-zero Sigma's way back of
     what each concept of order zero is asked, one number (each for less
     against of ``concepts`` ``[V, ..., 2]``: a concept of order zero has one
-    lane, and what is asked against it comes from a Not of order one). A
+    lane, and what is asked against it comes from a weight below zero at
+    order one). A
     basic percept has presence and nothing against, so there is no Not on
     the way down: a result below zero is a presence asked away from. A row no concept reads is given nothing. The way back is the
     Sigma's own (:meth:`Layers.SelectedSigma.back_rows`); ``charted``, the

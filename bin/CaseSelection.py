@@ -189,12 +189,12 @@ def case_edges(store, device):
     return cached[2:]
 
 
-def case_membership(addresses, topology, weights, nots, *, size, order_zero):
+def case_membership(addresses, topology, weights, *, size, order_zero):
     """Direct cases and all cases reached by reversing higher definitions.
-    Each entry reaches its child through its Not number ``nots``
-    (:meth:`Layers.NotLayer.exchange`); a direct case is on the lane its
-    number leans to (against below zero)."""
-    from Layers import NotLayer
+    Each entry reaches its child through its signed weight's sign
+    (:meth:`Layers.TernaryLayer.exchange`); a direct case is on the lane its
+    sign leans to (against below zero)."""
+    from Layers import TernaryLayer, weight_signs
     (edges, parents, children), complete, depth = topology
     count = len(addresses)
     seat = addresses.new_full((size,), count)
@@ -206,21 +206,21 @@ def case_membership(addresses, topology, weights, nots, *, size, order_zero):
     live = (parent < count) & (child < count) & (missing[edges] == 0) & (value != 0)
     active = torch.arange(len(edges), device=addresses.device)[live]
     parent, child = parent.index_select(0, active), child.index_select(0, active)
-    degree = nots.detach()[edges].index_select(0, active)
+    degree = weight_signs(value.index_select(0, active))
     negative = degree < 0
     destinations = (parent * count + child) * 2 + negative
     flat = weights.new_zeros(2 * count * count)
     cases = flat.index_fill(0, destinations, 1.).reshape(count, count, 2)
     identity = torch.eye(count, dtype=weights.dtype, device=addresses.device)
     observed = torch.stack((identity, torch.zeros_like(identity)), -1)
-    # Each entry passes the two lanes through its Not number. Each reached
+    # Each entry passes the two lanes through its weight's sign. Each reached
     # child takes their maximum across incoming entries. The standing bias
     # has no child.
     target = child[:, None, None].expand(-1, count, 2)
     higher = (addresses >= order_zero)[None, :, None]
     for _ in range(min(count, 2 * depth + 1) if len(edges) else 0):
         request = (observed * higher).index_select(1, parent).transpose(0, 1)
-        incoming = NotLayer.exchange(request, degree)
+        incoming = TernaryLayer.exchange(request, degree)
         observed = observed.transpose(0, 1).scatter_reduce(0, target, incoming, 'amax').transpose(0, 1)
     return cases, observed
 
@@ -263,8 +263,7 @@ def stage_case_bank(space, required_ids, *, limit):
     if projected is not store:
         topology = case_edges(projected, basis.device)
     weights = basis.new_empty(0) if projected.values is None else projected.values.to(basis)
-    nots = basis.new_empty(0) if projected.nots is None else projected.nots.to(basis)
-    cases, observed = case_membership(addresses, topology, weights, nots, size=store.nOutput,
+    cases, observed = case_membership(addresses, topology, weights, size=store.nOutput,
                                       order_zero=space._order_caps()[0])
     required = required_ids.reshape(1, -1) if required_ids.ndim < 2 else required_ids.reshape(required_ids.shape[0], -1)
     eligible = ((identities[None, :, None] == required[:, None].to(identities.device))

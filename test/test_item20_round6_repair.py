@@ -2,7 +2,7 @@
 import pytest
 import torch
 from nomination_fixtures import recurrent_word
-from order_fixtures import set_order_zero_weight
+from order_fixtures import order_zero_reads, set_order_zero_weight
 
 
 @pytest.mark.parametrize('repetitions', [1, 2])
@@ -50,6 +50,27 @@ def test_kept_event_link_precedes_its_words_new_trust_views(repetitions):
     assert bank.trust.views[row] == 1 + repetitions
     assert bank.trust.lengths[row, 0] > radius
     assert bank.trust._deferred_word_views is None
+
+
+def test_unequal_attribution_shares_preserve_the_signed_demand():
+    from basic_fixtures import feature
+    from test_cs_sparse_weights import _cs, _mint_row
+    owner = _cs()
+    row = _mint_row(owner, 0, 9001)
+    feature(owner, row, 'ps', 65, size=1.0)
+    feature(owner, row, 'ws', 3, size=1.0, negated=True, parts=(65,))
+    # The unequal shares are written on the Sigma, each keeping its side of zero.
+    for (row, percept), weight in order_zero_reads(owner).items():
+        set_order_zero_weight(owner, row, percept, -.75 if weight < 0 else .25)
+    query = torch.zeros(sum(owner._order_caps()), 1, 1, 2)
+    query[row, 0, 0] = torch.tensor([.8, .6])
+    columns, attributed, spans = owner.cs_percept_attribution(query)
+    assert columns.tolist() == [0, 1, 2, 3]
+    values = attributed[:, 0, 0, 0]
+    torch.testing.assert_close(values, torch.tensor([.2, .15, .45, .6]))
+    torch.testing.assert_close(values[[0, 1]] / .25, values[[3, 2]] / .75)
+    torch.testing.assert_close(values[[0, 1]] + values[[3, 2]], query[row, 0, 0])
+    assert spans is None
 
 
 @pytest.mark.parametrize('gate', [1., 1e-6])

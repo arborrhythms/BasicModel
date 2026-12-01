@@ -4,7 +4,7 @@ With ``architecture.basicFullMatrices`` the first Pi holds an entry on
 every what column of a what's row, begun where it changes nothing and moved
 by the gradient alone; MTM reserves a conjunction's row. The order-zero
 Sigma is full: each concept's entry on the row that brought it begins at
-one, every other at the random start, at or above zero, and all are
+one, every other at the random start, signed, and all are
 learned. No percept is
 read against. A symbol's both (the lesser of its two lanes over the field)
 is a term of the request over symbols."""
@@ -109,21 +109,41 @@ def test_4_no_reading_returns_an_against_value_for_a_percept(tmp_path):
     assert float(word) == 0
 
 
+def _xor_concept(model, values):
+    """After the presentations, a concept of order one stated on the
+    concepts of order zero of the two places and of their conjunction (each
+    statement gives neither a weight nor a side); the presentations go on
+    until MTM has nominated the conjunction, at most four times the mint
+    count. Returns its row and the rows it states."""
+    from order_fixtures import force_order
+    owner = model._concept_owner()
+    presented = 0
+    while not owner.basic_percepts.conjunctions and presented < 4 * owner.concept_mint_count:
+        model.forward(values)
+        presented += 1
+    basic = owner.basic_percepts
+    rows = [owner.concept_of_basic_percept(r) for r in sorted(basic.place_rows) + list(basic.conjunctions)]
+    force_order(owner, 70001, 1)
+    row = owner._csw_concept_row(1, 70001)
+    for member in rows:
+        owner.add_concept_edge(row, member)
+    return row, rows
+
+
 def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_field(tmp_path):
     """On both inputs present: a concept of order one read for at one place
     and against at the other is both under the whole field, and not both
     under a map that passes one of the places. The concept of order one
-    (:func:`numeric_xor.xor_concept`) is given by hand an entry on each
-    place's concept, the second through a Not at -1, and nothing on the
+    (:func:`_xor_concept`) is given by hand an entry on each
+    place's concept, the second at -1, and nothing on the
     conjunction's; each place's concept reads its own row alone, also by
-    hand. A concept of order zero is never both: nothing tells against it."""
-    from numeric_xor import xor_concept
+    hand. A concept of order zero is never both: it has one lane."""
     from Salience import both_of
-    from symbol_fixtures import centre_only, only_stated, write_entry, write_not
+    from symbol_fixtures import centre_only, only_stated, write_entry
     model = xor_model(tmp_path, True)
     owner = model._concept_owner()
     with torch.no_grad():
-        row, members = xor_concept(model, VALUES)
+        row, members = _xor_concept(model, VALUES)
     model.eval()
     places = sorted(owner.basic_percepts.place_rows)
     concepts = [owner.concept_of_basic_percept(place) for place in places]
@@ -131,9 +151,8 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
     store = owner._concept_allocator.layer(0)
     only_stated(store, row)
     for member in members:
-        position = write_entry(store, row, store.column_of_row(member), 1. if member in concepts else 0.)
-        if member == concepts[1]:
-            write_not(store, position, -1.)
+        write_entry(store, row, store.column_of_row(member),
+                    (-1. if member == concepts[1] else 1.) if member in concepts else 0.)
     x = torch.tensor([[1., 1.]]).unsqueeze(-1)
     with torch.no_grad():
         whole = model.numeric_percepts.read(x)

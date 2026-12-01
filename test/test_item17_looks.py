@@ -163,7 +163,7 @@ def test_56d_a_pair_read_exchanged_gives_its_share_to_the_rows_against_lane():
         cs = _cs(nS=64, order=2)
         x, A = _mint_row(cs, 0, 9001), _mint_row(cs, 1, 9101)
         readable(cs, x)
-        weigh(cs, cs.add_concept_edge(A, x), .7, not_value=-1. if negated else None)
+        weigh(cs, cs.add_concept_edge(A, x), -.7 if negated else .7)
         only_stated(cs._concept_allocator.layer(0), A)
         request = torch.zeros(int(cs.nVectors), 1, 1, 2)
         request[A, 0, 0, 0] = 1.

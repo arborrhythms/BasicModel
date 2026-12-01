@@ -1,19 +1,19 @@
 """Expectation: the vertical spread on the structure's own matrices.
 
-What is expected is a fan up and a share down over the Pi, the Not and the
+What is expected is a fan up and a share down over the Pi and the
 Sigma of every order, read by the size of their weights. It adds no
 parameter, writes only the expected field, and is never evidence.
 
 The structure read, as edges from a row to what it reads (its inputs):
 
-* a concept of order zero reads basic percepts (``order_zero``, a Sigma
-  with no Not), each entry by its weight, at or above zero, its lanes
-  passed as they are;
+* a concept of order zero reads basic percepts (``order_zero``, a signed
+  Sigma), each entry by the size of its weight, one below zero passing to
+  the other lane (the sign on two lanes);
 * a basic percept reads its parts (the first Pi's for entries), each at
   its weight;
 * a symbol reads the concepts it holds (the symbols' Pi), each at one;
-* a kind reads symbols (the store's Sigma), each entry by its weight,
-  through its symbol's Not number (:meth:`Layers.NotLayer.exchange`).
+* a kind reads symbols (the store's Sigma), each entry by the size of its
+  weight, through its sign (:meth:`Layers.TernaryLayer.exchange`).
 
 Up: a node's value is split among the rows that read it, each by its
 weight's share of all the weights it is read with (its fan). Down: a row's
@@ -115,8 +115,10 @@ def _store_edges(owner, V, device):
         if T:
             edges.append((symbol, member, torch.ones(len(member), device=device),
                           torch.ones(len(member), device=device)))
+            from Layers import weight_signs
             value = store.values.to(device).index_select(0, positions)
-            degree = store.nots.to(device).index_select(0, positions)
+            degree = weight_signs(value)
+            value = value.abs()
             # The structural seats are fixed; a zero weight carries no share.
             # Compacting them by live weight creates a device-sized output
             # and synchronizes every forecast after an optimizer update.
@@ -173,7 +175,7 @@ def structure(owner, device=None):
             value = torch.where(live, value, 0.)
             rows = rows.clamp(0, max(0, V - 1))
             inputs = inputs.clamp(0, max(0, R - 1))
-        edges.append((rows, V + T + inputs, value, torch.ones_like(value)))
+        edges.append((rows, V + T + inputs, value.abs(), torch.where(value < 0, -1., 1.).to(value)))
         pi = getattr(basic, 'pi', None)
         if pi is not None and pi.n_rows:
             keys = tuple(pi.keys)
@@ -210,10 +212,10 @@ def union(*values):
 
 def _carry(values, source, target, share, swap, size):
     """Each edge carries its source's two lanes, by its share, to its
-    target, through its number ``swap`` (:meth:`Layers.NotLayer.exchange`);
+    target, through its sign ``swap`` (:meth:`Layers.TernaryLayer.exchange`);
     joined at each target as the product on complements."""
-    from Layers import NotLayer
-    lanes = NotLayer.exchange(values.index_select(0, source), swap)
+    from Layers import TernaryLayer
+    lanes = TernaryLayer.exchange(values.index_select(0, source), swap)
     lanes = lanes * share[:, None, None]
     index = target.reshape(-1, *([1] * (lanes.ndim - 1))).expand_as(lanes)
     rest = values.new_ones(size, *values.shape[1:]).scatter_reduce(0, index, 1. - lanes, 'prod')
@@ -320,7 +322,7 @@ def _prime(owner, concepts):
 
 def _delayed_edges(owner, device):
     """The store's entries on concepts one step back, ``(rows, sources,
-    weights, Not numbers)``, or ``None`` where there are none."""
+    sizes of the weights, their signs)``, or ``None`` where there are none."""
     from Spaces import _concept_alloc_of
     from CandidateGrowth import visible_store
     if getattr(owner, '_concept_allocator', None) is None:
@@ -331,8 +333,9 @@ def _delayed_edges(owner, device):
     rows, sources, positions = store.delayed_entries(device)
     if not torch.compiler.is_compiling() and not len(rows):
         return None
-    return (rows, sources, store.values.to(device).index_select(0, positions),
-            store.nots.to(device).index_select(0, positions))
+    from Layers import weight_signs
+    value = store.values.to(device).index_select(0, positions)
+    return rows, sources, value.abs(), weight_signs(value)
 
 
 def _staged(owner, observed, percepts, stage):

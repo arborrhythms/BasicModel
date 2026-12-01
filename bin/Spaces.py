@@ -12995,15 +12995,12 @@ class ConceptualSpace(Space):
         self._priming_bridge_counts = (0, 0)
         self._priming_bridge_revision = None
         self._priming_bridge_rebuilds = 0
-        # A sentence cannot exceed the declared serial word capacity; legacy
-        # nonserial fixtures use their input slot count as the same bound.
-        # W sentence words plus at most mtmPrepend promoted leading entries.
         from WordSurfaces import capacity as surface_capacity
         self.word_surface_capacity = surface_capacity(
             TheXMLConfig.get('architecture.wordSurfaceCapacity', default=64))
-        seen_cap = int(TheXMLConfig.get('architecture.serialWordCapacity', default=None) or self.inputShape[0])
-        seen_cap += int(TheXMLConfig.space('ConceptualSpace','mtmPrepend',default=64))
-        seen_cap += int(self.outputShape[0]) * (max(2, int(getattr(self, '_symbolic_order', 0)))+1)
+        # What a sentence has seen is distinct concept rows (its words' and
+        # those its opening lit), so there are at most as many as rows.
+        seen_cap = int(self.nVectors)
         self.register_buffer('_sentence_seen_rows', torch.full((self.nStreams, seen_cap), -1, dtype=torch.long), persistent=False)
         self.layers.append(_sim_cb)
         self.params = self.params + list(_sim_cb.parameters())
@@ -14687,8 +14684,8 @@ class ConceptualSpace(Space):
         """The pair of the kind on store row ``row`` and ``thing`` (a symbol
         ``('sym', s)``, or ``None``, the bias) stated in the store
         (:meth:`Layers.ConceptStore.state`): the kind reads the thing at
-        once; its weight begins at the random start's size and the Not of
-        its symbol at its start, and both are only learned.
+        once; its weight begins at the random start, signed, and is only
+        learned.
         A kind (the Sigma of order ``k``) reads, at the present step, the
         symbols of every epistemic level below its own: a symbol over
         concepts of order below ``k``. An entry on a symbol at or above it, one that holds a concept
@@ -14767,8 +14764,8 @@ class ConceptualSpace(Space):
 
     def order_zero_reading(self, rows, percepts):
         """Each word's entry of the order-zero Sigma on its basic percept's
-        row, ``[..., 1]``: the weight at it, at or above zero; zero where
-        either is absent."""
+        row, ``[..., 1]``: the signed weight at it; zero where either is
+        absent."""
         sigma = self.order_zero
         rows = torch.as_tensor(rows, dtype=torch.long, device=sigma.value.device)
         percepts = torch.as_tensor(percepts, dtype=torch.long, device=sigma.value.device)
@@ -14783,11 +14780,11 @@ class ConceptualSpace(Space):
         """Order zero after its Pi: the Sigma (``order_zero``), full, over
         the basic percepts' presences by the order-zero concepts: every
         concept reads every row of the first Pi, each weight begun at a small
-        random value, at or above zero as at every order
+        random value, signed as at every order
         (:class:`Layers.SelectedSigma` with ``full``); no wiring. There is
         no Not between them (``presences``): a concept of order zero is a
-        value from 0 to 1, and nothing tells against it. It reads no code
-        and no place."""
+        value from 0 to 1; a present row read by a weight below zero lowers
+        it to nothing and no further. It reads no code and no place."""
         if getattr(self, 'order_zero', None) is not None:
             return self.order_zero
         from Layers import SelectedSigma
@@ -15043,10 +15040,10 @@ class ConceptualSpace(Space):
         activation in it. One step is one tick of the model's clock at
         which percepts are read; with no model the step is ended by
         :meth:`step_percept_delay`. Nothing
-        is subtracted at order zero: "there now and not before" is read at
-        order one, by a concept reading the concept of the row and, through
-        a Not below zero, the concept of its delayed input. Returns the
-        joined values and inputs.
+        is subtracted: "there now and not before" is an entry above zero
+        on the row and one below zero on its delayed input, the concept held
+        at nothing where the second is the greater. Returns the joined
+        values and inputs.
 
         The kept activations and the tick are registered buffers, read and
         written in place: whether the clock has moved is a tensor, so a
@@ -15085,15 +15082,17 @@ class ConceptualSpace(Space):
         sigma.frozen_rows = frozenset(frozen)
         if not frozen:
             return grad
-        held = torch.isin(sigma.entry_row, torch.tensor(frozen, device=sigma.entry_row.device))
-        return torch.where(held.to(grad.device), torch.zeros_like(grad), grad)
+        # Place k of concept c is at c * K + k: a frozen concept's row of places.
+        held = torch.zeros(sigma.nOutput, dtype=torch.bool, device=grad.device)
+        held[torch.tensor(frozen, device=grad.device)] = True
+        return grad.view(sigma.nOutput, sigma.K).masked_fill(held[:, None], 0.).reshape(-1)
 
     def order_zero_field(self, lanes, inputs, rows):
         """The order-zero concepts of ``rows`` (``-1`` reads nothing) from
         the values ``lanes`` ``[P, B, E, 2]`` of the basic percepts
         ``inputs`` (``[P]``): the Sigma over each row's presence, its for
-        lane, by weights at or above zero, with no Not. A concept of order
-        zero has one lane, a value from 0 to 1, and nothing against:
+        lane, by signed weights, with no Not. A concept of order zero has
+        one lane, a value from 0 to 1, and nothing against:
         ``[len(rows), B, E, 2]`` with the against lane at nothing, the
         field's shape at every order."""
         sigma = self.install_order_zero()
@@ -15216,8 +15215,8 @@ class ConceptualSpace(Space):
     def order_zero_reads(self):
         """What the order-zero concepts read: each entry of the order-zero
         Sigma of a row that holds a concept on an admitted basic percept's
-        row, ``(row, percept, weight)``, the weight at or above zero (a row
-        one step back, :meth:`delayed_percepts`, is not one). Kept until a
+        row, ``(row, percept, weight)``, the weight signed (a row one step
+        back, :meth:`delayed_percepts`, is not one). Kept until a
         weight, a slot, the rows holding concepts or the admitted percepts
         change."""
         sigma = getattr(self, 'order_zero', None)
@@ -15238,7 +15237,7 @@ class ConceptualSpace(Space):
             return kept[1]
         held = torch.tensor(rows, dtype=torch.long, device=sigma.value.device)
         with torch.no_grad():
-            weights = sigma.weights().index_select(0, held)[:, :width].tolist()
+            weights = sigma.row_weights(held)[:, :width].tolist()
         reads = tuple((row, percept, weight) for row, line in zip(rows, weights)
                       for percept, weight in enumerate(line))
         object.__setattr__(self, '_order_zero_reads', (stamp, reads))
@@ -15565,9 +15564,10 @@ class ConceptualSpace(Space):
         """The order-zero concepts of the current open-attention percept field.
 
         In each reading the Sigma of order zero reads each basic percept's
-        presence by its weights, at or above zero, with no Not.
+        presence by its signed weights, with no Not. A concept bound to its
+        members reads a member of weight below zero on its other lane.
         """
-        members = tuple((row, percept) for row, percept, _ in self.order_zero_reads())
+        members = tuple((row, percept, weight < 0) for row, percept, weight in self.order_zero_reads())
         if publish:
             object.__setattr__(self, '_percept_field', perception)
             object.__setattr__(self, '_cs_field_where', perception.where)
@@ -15575,13 +15575,15 @@ class ConceptualSpace(Space):
             object.__setattr__(self, '_cs_field_wires', None)
             # A recorded member that this read does not hold is absent.
             read = set(perception.keys)
-            held = [i for i, (_, percept) in enumerate(members) if ('bp', percept) in read]
+            held = [i for i, (_, percept, _) in enumerate(members) if ('bp', percept) in read]
             membership = perception.values.new_zeros(len(members), *perception.values.shape[1:])
             if held:
                 keys = [('bp', members[i][1]) for i in held]
                 membership[held] = perception.values.index_select(0, perception.selected(keys))
-            self._bind_attended_concepts(membership, torch.tensor(
-                [row for row, _ in members], dtype=torch.long), opening=keep)
+            negated = torch.tensor([n for _, _, n in members], device=membership.device, dtype=torch.bool)
+            required = torch.where(negated[:, None, None, None], membership.flip(-1), membership)
+            self._bind_attended_concepts(required, torch.tensor(
+                [row for row, _, _ in members], dtype=torch.long), opening=keep)
         values = perception.values
         inputs = [key[1] for key in perception.keys]
         if self.percept_delay:
@@ -15639,8 +15641,8 @@ class ConceptualSpace(Space):
         concepts it reads, ``[S, B, E]``, from the field's lanes ``lanes``
         ``[S, B, E, 2]``: the least of what its entries give for and what
         they give against, each joined by the union. An entry gives the
-        concept it reads through its Not number (:meth:`Layers.NotLayer.exchange`);
-        an entry at zero gives nothing. Nothing
+        concept it reads through its weight's sign
+        (:meth:`Layers.TernaryLayer.exchange`); an entry at zero gives nothing. Nothing
         for a concept of order zero, whose both is across basic percepts."""
         from CandidateGrowth import visible_store
         from ConceptEvidence import both_on_rows
@@ -15668,7 +15670,8 @@ class ConceptualSpace(Space):
         if not len(targets):
             return result
         weights = store.values.detach()[positions].to(device)
-        degrees = store.nots.detach()[positions].to(device)
+        from Layers import weight_signs
+        degrees = weight_signs(weights)
         addresses = self._field_inventory_rows(device)
         slots = torch.arange(S, device=device)
         paged = addresses.ndim == 2
@@ -15761,8 +15764,7 @@ class ConceptualSpace(Space):
                 base.append(parameter)
                 seen.add(id(parameter))
         for ly in (getattr(self, "_sparse_fam", None) or {}).values():
-            held = () if ly is None else (*(sigma.value for sigma in ly.orders), *ly.wiring.parameters(),
-                                          *ly.not_layer.parameters())
+            held = () if ly is None else (*(sigma.value for sigma in ly.orders), *ly.wiring.parameters())
             for value in held:
                 if id(value) not in seen:
                     seen.add(id(value))
@@ -15796,7 +15798,7 @@ class ConceptualSpace(Space):
             # The symbols' Pi, a module of the store, learns its weights too.
             pi = matrix._modules.get('symbol_pi')
             for value in (*(sigma.value for sigma in matrix.orders), *matrix.wiring.parameters(),
-                          *matrix.not_layer.parameters(), None if pi is None else pi.value):
+                          None if pi is None else pi.value):
                 if value is not None and id(value) not in owned:
                     # getOptimizer places CS feature parameters in its first
                     # dense group. Late admission must keep that same layout,
@@ -15868,14 +15870,14 @@ class ConceptualSpace(Space):
     def _concept_rung_presence(self, field, start, end, *, inventory_rows=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
-        holds in ``field``), each column's for less against, and the Sigma
-        (each kind's entries, each through its symbol's Not number)."""
+        holds in ``field``), each column's for less against (the store's
+        :class:`Layers.TernaryLayer`), and the Sigma (each kind's entries,
+        each by its signed weight)."""
         from Layers import thing_values, sigma_read, signed_lanes
         addresses = self._field_inventory_rows() if inventory_rows is None else inventory_rows
         from CandidateGrowth import visible_store
         store = visible_store(_concept_alloc_of(self).layer(0))
         if getattr(store, '_thing_columns', False):
-            import Layers
             width = end - start
             if width <= 0 or not len(store.orders) or (not torch.compiler.is_compiling() and not store.nnz):
                 return field.new_zeros(max(width, 0), *field.shape[1:])
@@ -15889,7 +15891,7 @@ class ConceptualSpace(Space):
                 # A concept one step back reads the kept activations, not
                 # the field (item 1.4).
                 delayed = self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device)
-            values = Layers.NotLayer.difference(store.column_lanes(lanes, delayed))
+            values = store.ternary(store.column_lanes(lanes, delayed))
             columns = torch.arange(store.nInput, device=field.device)
             seats = addresses[start:end]
             # Each seat is of one order, read through that order's Sigma.
@@ -16078,14 +16080,17 @@ class ConceptualSpace(Space):
         reads = self.order_zero_reads()
         count = len(reads)
         rows = torch.tensor([row for row, _, _ in reads], dtype=torch.long, device=field.device)
-        # Each entry reads its percept for: its native for column.
-        columns = torch.tensor([2 * percept for _, percept, _ in reads], dtype=torch.long, device=field.device)
+        # Each entry reads its percept's for column, or by a weight below
+        # zero its against column.
+        columns = torch.tensor([2 * percept + int(weight < 0) for _, percept, weight in reads],
+                               dtype=torch.long, device=field.device)
         output = field.new_zeros(2 * count, field.shape[1], field.shape[2], 1)
         # Basic percepts are alternative witnesses of a concept. Attribute
         # its demand over the recorded alternatives, rather than asserting
         # every alternative at full strength. A precise basic-level concept
         # then retains its own identity beside a broader property concept.
-        weights = field.new_tensor([weight for *_, weight in reads]).reshape(count)
+        # A member's weight is its entry's size, read for or against.
+        weights = field.new_tensor([abs(weight) for *_, weight in reads]).reshape(count)
         totals = weights.new_zeros(int(self.nVectors)).scatter_add(0, rows, weights)
         shares = weights / totals[rows].clamp_min(torch.finfo(weights.dtype).tiny)
         native_columns = (columns - columns % 2)[:, None] + torch.arange(2, device=field.device)

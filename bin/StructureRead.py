@@ -3,8 +3,7 @@ the Sigma and the Pi themselves (the edges of :func:`ConceptSpread.structure`).
 
 ``parts(c)``: what c reads, each entry with its weight and the number by
 which its two lanes pass (``swap``: one as they are, minus one exchanged;
-an entry above order zero has its symbol's Not number, one of order zero
-the sign of its weight). An entry on a symbol is given as the concepts the symbol holds
+the sign of the entry's weight, at every order). An entry on a symbol is given as the concepts the symbol holds
 (the symbols' Pi); an entry on a basic percept is given as itself.
 ``wholes(c)``: the concepts that read a symbol holding c, each with the
 weight of that entry. A read moves nothing: no activation, weight or row.
@@ -115,9 +114,9 @@ def readers(owner, percept, *, work=None):
     for concept in sigma.rows_reading(int(percept)):
         cid = owner.concept_id_at_row(concept)
         value = float(sigma.entry([concept], [int(percept)])[0])
-        if value < threshold() or cid is None or not _charge(work):
+        if abs(value) < threshold() or cid is None or not _charge(work):
             continue
         reference = ('sym', int(cid))
-        # A concept of order zero reads its percept as it is: no Not.
-        result.append(Entry(reference, value, 1., _words(owner, reference)))
+        # The weight's size, and its sign: below zero the percept lowers the concept.
+        result.append(Entry(reference, abs(value), -1. if value < 0 else 1., _words(owner, reference)))
     return result

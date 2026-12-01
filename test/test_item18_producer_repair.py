@@ -68,21 +68,19 @@ def test_02_admitted_word_and_basic_percept_are_positive_before_teaching(eager_r
         value,against=concept['features'][0]['pair']
         assert .5<value<=1. and against==0.
         expected=float(torch.tanh(torch.tensor(entries[bp]*value)))
+        # A concept of order zero is held at 0 to 1, nothing against.
         assert word['native_field']['concepts'][0]['evidence']==pytest.approx(
-            [max(expected,0.),max(-expected,0.)],abs=1e-6)
+            [max(expected,0.),0.],abs=1e-6)
     finally:model.End();model.symbolSpace.soft_reset()
 
 
 def signed_layer(value,*,anchor=False):
     # Row 2 reads, by one entry, a symbol that holds row 0's concept: its
-    # weight the size of ``value`` and, where ``value`` is below zero, its
-    # symbol's Not at -1 (the pair exchanged), both written by hand; the
-    # anchor reads one that holds row 1's. Rows 0 and 1 are of order zero,
+    # weight ``value``, signed, written by hand; the anchor reads one that holds row 1's. Rows 0 and 1 are of order zero,
     # row 2 of order one: each order reads the order just below.
-    from symbol_fixtures import store_columns,write_entry,write_not
+    from symbol_fixtures import store_columns,write_entry
     layer=ConceptStore.square(3,blocks=(2,1))
-    at=write_entry(layer,2,store_columns(layer,0)[0],abs(value))
-    if value<0:write_not(layer,at,-1.)
+    write_entry(layer,2,store_columns(layer,0)[0],value)
     if anchor:write_entry(layer,2,store_columns(layer,1)[0],1.)
     return layer
 
@@ -100,14 +98,14 @@ def by_column(layer,rows):
 
 
 def read(layer,rows,**kw):
-    from Layers import NotLayer,sigma_read
-    return sigma_read(layer,NotLayer.difference(by_column(layer,rows)),**kw)
+    from Layers import TernaryLayer,sigma_read
+    return sigma_read(layer,TernaryLayer.difference(by_column(layer,rows)),**kw)
 
 
 @pytest.mark.parametrize('value,expected',[(1.,[math.tanh(1.),0.]),(-.5,[0.,math.tanh(.5)]),(0.,[0.,0.])])
 def test_06_higher_order_pair_values(value,expected):
-    # One entry: its weight and its symbol's Not; the concept is one signed
-    # value on two lanes.
+    # One entry, its signed weight; the concept is one signed value on two
+    # lanes.
     from Layers import signed_lanes
     layer=signed_layer(value)
     pair=signed_lanes(read(layer,{0:(1.,0.)}))[2,0]
@@ -116,20 +114,16 @@ def test_06_higher_order_pair_values(value,expected):
 
 @pytest.mark.parametrize('value',[.6,-.6,0.])
 def test_06_higher_order_pair_gradients(value):
-    # The weight's gradient is the symbol's value through its Not and the
-    # squash, at every weight, zero included; the Not's is the weight times
-    # the value through the squash.
+    # The weight's gradient is the symbol's value (for less against)
+    # through the squash, at every weight, zero included.
     from symbol_fixtures import store_columns
     layer=signed_layer(value,anchor=True)
     y=read(layer,{0:(.25,.8),1:(0.,1.)},start=2,end=3)
     sigma,place=layer.entry_place(layer._index[(2,store_columns(layer,0)[0])])
-    symbol=int(sigma.table.reshape(-1)[place])
-    gradient,nots=torch.autograd.grad(y.sum(),(sigma.value,layer.not_layer.value))
+    gradient,=torch.autograd.grad(y.sum(),(sigma.value,))
     s=.25-.8
-    n=-1. if value<0 else 1.
     squash=1-float(y)**2
-    torch.testing.assert_close(gradient[place],torch.tensor(n*s*squash))
-    torch.testing.assert_close(nots[symbol],torch.tensor(abs(value)*s*squash))
+    torch.testing.assert_close(gradient[place],torch.tensor(s*squash))
     assert gradient[place]!=0
 
 
@@ -178,15 +172,33 @@ def test_06_cancelled_definition_does_not_create_a_dependency_cycle():
     torch.testing.assert_close(close(owner,[0,2],evidence),evidence,rtol=0,atol=0)
 
 
+@pytest.mark.parametrize('negated,expected',[(False,[.8,.3]),(True,[.3,.8])])
+def test_05_percept_attribution_reads_the_same_signed_feature(negated,expected):
+    # Row 0's one entry on its basic percept, written by hand at one or at
+    # minus one: a request on the concept is attributed to the percept's
+    # for column by a weight above zero and to its against column by one
+    # below zero, the poles exchanged.
+    from test_cs_sparse_weights import _cs,_mint_row
+    from basic_fixtures import feature
+    cs=_cs()
+    row=_mint_row(cs,0,9001)
+    feature(cs,row,'ps',7,size=1.0,negated=negated)
+    query=torch.zeros(sum(cs._order_caps()),1,1,2)
+    query[row,0,0]=torch.tensor([.8,.3])
+    columns,values,_=cs.cs_percept_attribution(query)
+    result=values.new_zeros(2).scatter_add(0,columns%2,values[:,0,0,0])
+    torch.testing.assert_close(result,torch.tensor(expected),rtol=0,atol=0)
+
+
 def test_pairing_survives_binding_and_range_cache_growth():
-    from Layers import NotLayer,sigma_read
+    from Layers import TernaryLayer,sigma_read
     layer=signed_layer(.9)
     from symbol_fixtures import store_columns,write_entry
     view=layer.bind([2,0])
     # The view's input: the one thing read (row 0's symbol) and the bias.
     u=torch.tensor([[[1.,0.]],[[1.,0.]]])
-    assert sigma_read(view,NotLayer.difference(u),start=0,end=1).item()==pytest.approx(math.tanh(.9))
+    assert sigma_read(view,TernaryLayer.difference(u),start=0,end=1).item()==pytest.approx(math.tanh(.9))
     write_entry(layer,2,store_columns(layer,1)[0],.2)
     # Two things whose concepts are not seated are both missing.
     view=layer.bind([2])
-    assert sigma_read(view,NotLayer.difference(torch.zeros(view.nInput,1,2))).item()==0.
+    assert sigma_read(view,TernaryLayer.difference(torch.zeros(view.nInput,1,2))).item()==0.

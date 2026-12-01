@@ -9,15 +9,15 @@ percepts' codes.
 
 The concepts of order zero are a full ``SelectedSigma`` over the rows'
 values: every concept reads every row, each weight begun at a small random
-value and learned, at or above zero as at every order. There is no Not
-between the first Pi and this Sigma, so a concept of order zero is a value
-from 0 to 1 and nothing tells against it; a present thing first tells
-against a concept at order one, through the Not.
+value and learned, signed as at every order. There is no Not between the
+first Pi and this Sigma. A concept of order zero is a value from 0 to 1: a
+present row read by a weight below zero lowers it to nothing and no
+further.
 """
 import torch
 from torch import nn
 
-from Layers import EPS_LOG, membership_log
+from Layers import EPS_LOG, clamp_activation, membership_log
 
 
 class SparsePiLayer3(nn.Module):
@@ -213,9 +213,9 @@ def read_word(evidence, mask, value):
     percept's presence is the product of its members' memberships, each
     read at zero or above, zero where one is at or below the floor. A basic
     percept has nothing against, and there is no Not at order zero. The
-    Sigma: ``value`` ``[B, 1, 1]`` is the weight, at or above zero, of one
-    concept's entry on the row, the concept the row brought (the word's own concept),
-    times the row's presence. Other concepts that read the row are read by
+    Sigma: ``value`` ``[B, 1, 1]`` is the signed weight of one concept's
+    entry on the row, the concept the row brought (the word's own concept),
+    times the row's presence, held at 0 to 1. Other concepts that read the row are read by
     the order-zero field, not here.
     """
     lanes = evidence.clamp(0, 1)
@@ -223,4 +223,5 @@ def read_word(evidence, mask, value):
     logs = torch.where(held, membership_log(lanes), 0.).sum(-1)
     absent = (held & (lanes <= EPS_LOG)).any(-1) | ~held.any(-1)
     presence = torch.where(absent, 0., torch.exp(logs))
-    return torch.tanh(value[..., 0].to(presence) * presence)
+    # A concept of order zero is held at 0 to 1, as the Sigma holds it.
+    return clamp_activation(torch.tanh(value[..., 0].to(presence) * presence), 0., 1.)

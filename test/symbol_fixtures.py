@@ -53,7 +53,7 @@ def store_columns(store, *rows):
 
 
 def write_entry(store, row, col, weight):
-    """A hand-written W at ``weight`` (zero or above) on the pair of
+    """A hand-written W at ``weight`` (signed) on the pair of
     ``row`` and column ``col`` in the Sigma of ``row``'s order, the pair
     stated first where the row does not read the column, for tests of the
     readers; the model itself begins every weight at random and learns it.
@@ -73,13 +73,11 @@ def write_entry(store, row, col, weight):
 def write_place(sigma, row, input, weight):
     """W of ``sigma`` written by hand at ``weight`` where output ``row``
     reads ``input``, which it must read already (:meth:`Layers.SelectedSigma.set_w`:
-    its number is solved for that W). Every Sigma's weights are at or
-    above zero; a denial is a Not, one order up."""
+    its number is solved for that W), signed: a weight below zero is a
+    denial."""
     entry = sigma.find(row, input)
     if entry is None:
         raise ValueError(f'output {row} does not read input {input}')
-    if float(weight) < 0:
-        raise ValueError('a Sigma has weights at or above zero; write a Not one order up instead')
     return sigma.set_w(entry, float(weight))
 
 
@@ -122,32 +120,14 @@ def brought_at_one(owner):
             sigma.value[int(row) * sigma.K + int(percept)] = 1.
 
 
-def weigh(cs, position, weight, *, not_value=None):
+def weigh(cs, position, weight):
     """The entry at ``position`` (as the space's writers return it) written
-    by hand at ``weight``, and with ``not_value`` its symbol's Not number
-    (:func:`write_not`: -1 reads the pair exchanged); ``None`` (a frozen
+    by hand at ``weight``, signed (below zero, a denial); ``None`` (a frozen
     row: nothing stated) is passed on."""
     if position is None:
         return None
     store = cs._concept_allocator.layer(0)
-    position = write_entry(store, store._rows[position], store._cols[position], float(weight))
-    if not_value is not None:
-        write_not(store, position, not_value)
-    return position
-
-
-def write_not(store, position, value):
-    """The Not number of the floating symbol of the store's entry at
-    ``position`` written by hand at ``value`` (in -1 to 1: one reads the
-    pair as it is, -1 exchanged), for tests of the readers; the model
-    begins each at one and learns it. Returns the symbol."""
-    if not -1. <= float(value) <= 1.:
-        raise ValueError('a Not number is in -1 to 1')
-    sigma, place = store.entry_place(position)
-    symbol = int(sigma.table.reshape(-1)[place])
-    with torch.no_grad():
-        store.not_layer.value[symbol] = float(value)
-    return symbol
+    return write_entry(store, store._rows[position], store._cols[position], float(weight))
 
 
 def entry_factor(store, position):
@@ -185,5 +165,5 @@ def joined_grad(store):
 
 
 def store_parameters(store):
-    """The learned numbers of every order's Sigma and of the Not."""
-    return [sigma.value for sigma in store.orders] + list(store.not_layer.parameters())
+    """The learned numbers of every order's Sigma."""
+    return [sigma.value for sigma in store.orders]
