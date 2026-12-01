@@ -4566,6 +4566,13 @@ LTM: then an entry exists only where the wiring admitted it, its weight is
 learned, and a test teaches and then observes (`ConceptStore.tied_pairs`,
 `denials`, `interpret`).
 
+**Alec, 2026-12-01: three decisions.** "the XOR certificates must hold from
+every random start". "a concept may not gain an input between a read and its
+backward pass, that is intersentence work in conjunction with LTM
+consolidation (learning)". Of how the where match is normalized
+(`SentenceLooks.where_match`; `test_item17_looks.py` test_32): "I dont know
+the options for where-match normalization"; open.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
