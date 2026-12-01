@@ -16,10 +16,11 @@ from ConceptSpread import Structure, spread
 
 def graph(concepts, symbols, edges):
     """A structure of ``concepts`` concept nodes and ``symbols`` symbol nodes
-    from edges ``(parent, child, weight, negated)``."""
-    parent, child, weight, negated = zip(*edges)
+    from edges ``(parent, child, weight, exchanged)``: an exchanged edge
+    passes its two lanes through the Not at -1."""
+    parent, child, weight, exchanged = zip(*edges)
     return Structure(torch.tensor(parent), torch.tensor(child), torch.tensor(weight, dtype=torch.float),
-                     torch.tensor(negated), concepts, symbols, 0, 0, ())
+                     torch.where(torch.tensor(exchanged), -1., 1.), concepts, symbols, 0, 0, ())
 
 
 OWNER = SimpleNamespace(_order_caps=lambda: (4, 4, 4))
@@ -39,7 +40,7 @@ def test_definition_depth_bounds_both_directions_and_rechecks_a_changed_topology
     edges = [(1, 3), (3, 0), (2, 4), (4, 0), (4, 1), (5, 2), (5, 0), (0, 6), (6, 7)]
     parent, child = torch.tensor(edges).T
     weights = torch.linspace(.1, .9, len(edges), requires_grad=True)
-    full = Structure(parent, child, weights, child == 1, 3, 3, 1, 1, ('p',))
+    full = Structure(parent, child, weights, torch.where(child == 1, -1., 1.), 3, 3, 1, 1, ('p',))
     bounded = replace(full, upper_depth=depth + 1)
     sources = torch.linspace(0., .9, 12).reshape(3, 2, 2)
     for percepts in (None, sources[:1].flip(-1)):
@@ -219,10 +220,10 @@ def test_57d_a_stage_cost_reaches_its_own_entries_alone_and_is_written_anew():
     held = [p for p in owner.parameters() if p.requires_grad]
     grads = torch.autograd.grad(cost.sum(), held, allow_unused=True)
     reached = [p for p, g in zip(held, grads) if g is not None and bool(g.abs().sum() > 0)]
-    # Only the concepts' own entries: the store's Sigma (and the Sigma of
-    # order zero, where it has entries). Nothing of intuit's map, of the
-    # codebook, or of any other parameter.
-    allowed = {id(sigma.value) for sigma in store.orders} | ({id(owner.order_zero.value)} if getattr(owner, 'order_zero', None) is not None else set())
+    # Only the concepts' own entries: the store's Sigma and its Not (and
+    # the Sigma of order zero, where it has entries). Nothing of intuit's
+    # map, of the codebook, or of any other parameter.
+    allowed = {id(sigma.value) for sigma in store.orders} | {id(store.not_layer.value)} | ({id(owner.order_zero.value)} if getattr(owner, 'order_zero', None) is not None else set())
     assert reached and all(id(p) in allowed for p in reached)
     # Written anew at each look: nothing earlier is kept.
     owner._expected_knowing.fill_(.3)

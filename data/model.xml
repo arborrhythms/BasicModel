@@ -318,6 +318,12 @@
     <wiringNegatives>4</wiringNegatives>
     <sigmaSelector>nearest</sigmaSelector>
     <piNeighbours>32</piNeighbours>
+    <!-- The Not above order zero holds one number in -1 to 1 for each
+         floating symbol, by which the symbol reads its owner's two lanes:
+         one passes them as they are, -1 exchanges them. Empty: each number
+         begins at one and is learned. A number in -1 to 1: every number is
+         fixed at it and is not learned. -->
+    <notValue></notValue>
     <!-- How a bounded weight is kept in its range: forward clamps it where
          it is read; project reads it as stored and puts it back inside its
          range after each optimizer step, so a weight at its bound takes its

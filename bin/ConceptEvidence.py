@@ -31,8 +31,12 @@ def corners(pair):
                         torch.minimum(1 - positive, 1 - negative)), -1)
 
 
-def both_on_rows(lanes, inputs, entry_rows, entry_inputs, weights, rows, *, n_inputs, n_rows):
-    """Join each occupied Sigma entry's evidence, then read both poles of each requested row."""
+def both_on_rows(lanes, inputs, entry_rows, entry_inputs, weights, degrees, rows, *, n_inputs, n_rows):
+    """Join each occupied Sigma entry's evidence, then read both poles of
+    each requested row. Each entry gives its input's lanes through its
+    number in ``degrees`` (:meth:`Layers.NotLayer3.exchange`: one as they
+    are, minus one exchanged)."""
+    from Layers import NotLayer3
     positions = torch.arange(len(inputs), device=inputs.device)
     # An absent percept contributes the neutral factor to the product.
     source = inputs.new_full((n_inputs + 1,), -1)
@@ -41,7 +45,7 @@ def both_on_rows(lanes, inputs, entry_rows, entry_inputs, weights, rows, *, n_in
     at = source[entry_inputs]
     padded = torch.cat((lanes, lanes.new_zeros(1, *lanes.shape[1:])))
     evidence = padded.index_select(0, torch.where(at >= 0, at, len(inputs)))
-    evidence = torch.where((weights < 0)[:, None, None, None], evidence.flip(-1), evidence)
+    evidence = NotLayer3.exchange(evidence, degrees)
     factors = torch.where((weights.abs() > 0)[:, None, None, None], (1. - evidence).clamp_min(0.), 1.)
     index = entry_rows[:, None, None, None].expand_as(factors)
     product = lanes.new_ones(n_rows + 1, *lanes.shape[1:]).scatter_reduce(0, index, factors, reduce='prod')

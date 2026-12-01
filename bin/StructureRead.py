@@ -1,8 +1,10 @@
 """Thought reads the structure: the parts and the wholes of a concept, from
 the Sigma and the Pi themselves (the edges of :func:`ConceptSpread.structure`).
 
-``parts(c)``: what c reads, each entry with its weight and whether it is a
-Not entry. An entry on a symbol is given as the concepts the symbol holds
+``parts(c)``: what c reads, each entry with its weight and the number by
+which its two lanes pass (``swap``: one as they are, minus one exchanged;
+an entry above order zero has its symbol's Not number, one of order zero
+the sign of its weight). An entry on a symbol is given as the concepts the symbol holds
 (the symbols' Pi); an entry on a basic percept is given as itself.
 ``wholes(c)``: the concepts that read a symbol holding c, each with the
 weight of that entry. A read moves nothing: no activation, weight or row.
@@ -18,7 +20,7 @@ from util import TheXMLConfig
 class Entry:
     reference: tuple
     weight: float
-    negated: bool
+    swap: float
     words: tuple
 
 
@@ -63,7 +65,7 @@ def parts(owner, cid, *, work=None):
     least, found = threshold(), {}
     reads = (graph.parent == int(row)).nonzero().flatten().tolist()
     for e in reads:
-        weight, negated = float(graph.weight[e]), bool(graph.negated[e])
+        weight, swap = float(graph.weight[e]), float(graph.swap[e])
         if weight == 0 or weight < least:
             continue
         child = int(graph.child[e])
@@ -77,7 +79,7 @@ def parts(owner, cid, *, work=None):
                 continue
             if not _charge(work):
                 return list(found.values())
-            found[reference] = Entry(reference, weight, negated, _words(owner, reference))
+            found[reference] = Entry(reference, weight, swap, _words(owner, reference))
     return list(found.values())
 
 
@@ -99,7 +101,7 @@ def wholes(owner, cid, *, work=None):
                 continue
             if not _charge(work):
                 return list(found.values())
-            found[reference] = Entry(reference, weight, bool(graph.negated[e]), _words(owner, reference))
+            found[reference] = Entry(reference, weight, float(graph.swap[e]), _words(owner, reference))
     return list(found.values())
 
 
@@ -116,5 +118,5 @@ def readers(owner, percept, *, work=None):
         if abs(value) < threshold() or cid is None or not _charge(work):
             continue
         reference = ('sym', int(cid))
-        result.append(Entry(reference, abs(value), value < 0, _words(owner, reference)))
+        result.append(Entry(reference, abs(value), -1. if value < 0 else 1., _words(owner, reference)))
     return result

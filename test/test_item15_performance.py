@@ -423,17 +423,17 @@ def test_menu_percepts_are_live_shared_and_expire_even_on_error():
 def test_sparse_topology_tracks_swap_removal_and_checkpoint():
     from Layers import SelectedSigma
     from symbol_fixtures import write_place
-    sigma = SelectedSigma(5, 4, 2)
+    sigma = SelectedSigma(5, 4, 2, presences=True)
     sigma.select([0, 1, 2], torch.tensor([[0, -1], [2, 1], [3, -1]]))
     for row, source, weight in [(1, 2, .3), (2, 3, .5), (1, 1, .6), (0, 0, .2)]:
         write_place(sigma, row, source, -weight if source == 1 else weight)
     sigma.remove(2, 3)
-    saved = SelectedSigma(5, 4, 2)
+    saved = SelectedSigma(5, 4, 2, presences=True)
     saved.load_state_dict(sigma.state_dict())
     for layer in (saved, sigma):
         weights = layer.w(occupied_only=True).tolist()
         edges = [(row, c, w) for (row, c), w in zip(layer.entry_pairs(), weights, strict=True)]
-        expected = {r: [(c, abs(w), w < 0) for row, c, w in edges if row == r] for r in range(4)}
+        expected = {r: [(c, w) for row, c, w in edges if row == r] for r in range(4)}
         assert layer.entries_by_row([1, 1, 2, 0, 3]) == expected
         assert [layer.inputs_read(r) for r in range(4)] == [[e[0] for e in expected[r]] for r in range(4)]
         assert layer.rows_reading(3) == []
@@ -797,7 +797,7 @@ def test_compiled_spread_preserves_local_stage_gradient(symbol_cycle):
     parent = torch.tensor([0, percept] + ([0, 1] if symbol_cycle else []))
     child = torch.tensor([percept, part] + ([1, 0] if symbol_cycle else []))
     weight = torch.linspace(.3, .85, len(parent), requires_grad=True)
-    graph = spread.Structure(parent, child, weight, child == 1, 1, symbols, 1, 1, ('a',))
+    graph = spread.Structure(parent, child, weight, torch.where(child == 1, -1., 1.), 1, symbols, 1, 1, ('a',))
     observed = torch.tensor([[[.3, .8], [.6, .1]]])
     parts = observed.flip(-1)
 
@@ -813,13 +813,13 @@ def test_compiled_spread_preserves_local_stage_gradient(symbol_cycle):
     expected_down = torch.zeros_like(source)
     for _ in range(12):
         expected_up = spread._carry(spread.union(source, expected_up), child, parent,
-                                    weight.detach() / fan[child], graph.negated, graph.size)
+                                    weight.detach() / fan[child], graph.swap, graph.size)
     for _ in range(12):
         expected_down = spread._carry(spread.union(source, expected_up, expected_down), parent, child,
-                                      weight.detach() / mass[parent], graph.negated, graph.size)
+                                      weight.detach() / mass[parent], graph.swap, graph.size)
     own = parent == 0
     local = spread._carry(spread.union(source, expected_up), child[own], parent[own],
-                          weight[own] / fan[child[own]], graph.negated[own], graph.size)
+                          weight[own] / fan[child[own]], graph.swap[own], graph.size)
     expected = spread.union(local[:1], expected_down[:1])
     for left, right in ((up, expected_up), (down, expected_down), (actual, expected)):
         torch.testing.assert_close(left, right)
@@ -866,7 +866,7 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
         graph = spread.Structure(torch.cat((rows[live], 3 + pi_rows[keep])),
             torch.cat((3 + inputs[live], 5 + col[keep])),
             torch.cat((sigma_value[live].abs(), pi_value[keep])),
-            torch.cat((sigma_value[live] < 0, torch.zeros_like(col[keep], dtype=torch.bool))),
+            torch.cat((torch.where(sigma_value[live] < 0, -1., 1.), torch.ones_like(pi_value[keep]))),
             3, 0, 2, 2, ('a', 'b'), 0)
         flow = spread._flow(graph, observed, percepts, 8, native=True)
         reference = torch.cat((spread._read_stage(graph, flow, 'concepts'),

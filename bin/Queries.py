@@ -1610,8 +1610,8 @@ def _structure_owner(context):
 
 def _neighbors(context, arguments):
     """``parts`` and ``wholes`` read the Sigma and the Pi themselves
-    (:mod:`StructureRead`): each reference with its weight, whether its
-    entry is a Not entry, and its words. LTM1's part table stays the
+    (:mod:`StructureRead`): each reference with its weight, the number by
+    which its entry's lanes pass (``swap``), and its words. LTM1's part table stays the
     evidence of ``isPart``'s proofs."""
     from StructureRead import parts, wholes
     role = next(iter(arguments))
@@ -1626,7 +1626,7 @@ def _neighbors(context, arguments):
             incomplete.append('traversal_limit')
             break
         values.append({'reference': entry.reference, 'weight': entry.weight,
-                       'negated': entry.negated, 'words': entry.words,
+                       'swap': entry.swap, 'words': entry.words,
                        'source': entry, 'trust': entry.weight})
     if context.work is not None and getattr(context.work, 'exhausted', False):
         incomplete.append('work_budget')

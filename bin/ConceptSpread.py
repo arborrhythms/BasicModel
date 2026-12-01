@@ -6,14 +6,14 @@ parameter, writes only the expected field, and is never evidence.
 
 The structure read, as edges from a row to what it reads (its inputs):
 
-* a concept of order zero reads basic percepts (``order_zero``, the Sigma
-  over the Not's options), each entry by its weight, a Not entry passing
-  to the other lane;
+* a concept of order zero reads basic percepts (``order_zero``, a signed
+  Sigma with no Not), each entry by the size of its weight, one below zero
+  passing to the other lane (the sign on two lanes);
 * a basic percept reads its parts (the first Pi's for entries), each at
   its weight;
 * a symbol reads the concepts it holds (the symbols' Pi), each at one;
-* a kind reads symbols (the store's Sigma over the Not's options), each
-  entry by its weight, a Not entry passing to the other lane.
+* a kind reads symbols (the store's Sigma), each entry by its weight,
+  through its symbol's Not number (:meth:`Layers.NotLayer3.exchange`).
 
 Up: a node's value is split among the rows that read it, each by its
 weight's share of all the weights it is read with (its fan). Down: a row's
@@ -39,11 +39,13 @@ class Structure:
     """The structure as edges ``parent reads child`` over one node space:
     the concepts at their inventory rows ``[0, V)``, the symbols
     ``[V, V + T)``, the basic percepts ``[V + T, V + T + R)`` and the
-    parts of the first Pi ``[V + T + R, N)``."""
+    parts of the first Pi ``[V + T + R, N)``. ``swap`` is each edge's
+    number in -1 to 1 by which its two lanes pass (one as they are, minus
+    one exchanged)."""
     parent: torch.Tensor
     child: torch.Tensor
     weight: torch.Tensor
-    negated: torch.Tensor
+    swap: torch.Tensor
     concepts: int
     symbols: int
     percepts: int
@@ -115,12 +117,13 @@ def _store_edges(owner, V, device):
         T, symbol, member, positions, targets, sources = store.spread_indices(V, device)
         if T:
             edges.append((symbol, member, torch.ones(len(member), device=device),
-                          torch.zeros(len(member), dtype=torch.bool, device=device)))
+                          torch.ones(len(member), device=device)))
             value = store.values.to(device).index_select(0, positions)
+            degree = store.nots.to(device).index_select(0, positions)
             # The structural seats are fixed; a zero weight carries no share.
             # Compacting them by live weight creates a device-sized output
             # and synchronizes every forecast after an optimizer update.
-            edges.append((targets, sources, value.abs(), value < 0))
+            edges.append((targets, sources, value, degree))
             height = definition_depth(store, V, store.inventory_indices(V, device))
     pairs = _pair_edges(owner, V + T, edges, device)
     return T + pairs, edges, None if height is None else height + int(bool(pairs))
@@ -137,7 +140,7 @@ def _pair_edges(owner, start, edges, device):
     member = owner._concept_allocator.layer(0).concept_rows(pairs.reshape(-1)).to(device)
     parent = start + torch.arange(len(pairs), device=device).repeat_interleave(2)
     edges.append((parent, member, torch.ones(len(member), device=device),
-                  torch.zeros(len(member), dtype=torch.bool, device=device)))
+                  torch.ones(len(member), device=device)))
     return len(pairs)
 
 
@@ -173,7 +176,7 @@ def structure(owner, device=None):
             value = torch.where(live, value, 0.)
             rows = rows.clamp(0, max(0, V - 1))
             inputs = inputs.clamp(0, max(0, R - 1))
-        edges.append((rows, V + T + inputs, value.abs(), value < 0))
+        edges.append((rows, V + T + inputs, value.abs(), torch.where(value < 0, -1., 1.).to(value)))
         pi = getattr(basic, 'pi', None)
         if pi is not None and pi.n_rows:
             keys = tuple(pi.keys)
@@ -189,14 +192,15 @@ def structure(owner, device=None):
             # their value and their pullback are both exactly zero.
             source = torch.where(keep, V + T + R + col, 0)
             edges.append((V + T + row_of, source, torch.where(keep, weight, 0.),
-                          torch.zeros_like(source, dtype=torch.bool)))
+                          torch.ones_like(weight)))
     if edges:
-        parent, child, weight, negated = (torch.cat(part) for part in zip(*edges))
+        parent, child, weight, swap = (torch.cat(part) for part in zip(*edges))
+        swap = swap.to(weight)
     else:
         parent = child = torch.zeros(0, dtype=torch.long, device=device)
         weight = torch.zeros(0, device=device)
-        negated = torch.zeros(0, dtype=torch.bool, device=device)
-    return Structure(parent, child, weight, negated, V, T, R, P, keys, height)
+        swap = torch.zeros(0, device=device)
+    return Structure(parent, child, weight, swap, V, T, R, P, keys, height)
 
 
 def union(*values):
@@ -207,12 +211,12 @@ def union(*values):
     return 1. - rest
 
 
-def _carry(values, source, target, share, negated, size):
+def _carry(values, source, target, share, swap, size):
     """Each edge carries its source's two lanes, by its share, to its
-    target, exchanged through a Not entry; joined at each target as the
-    product on complements."""
-    lanes = values.index_select(0, source)
-    lanes = torch.where(negated[:, None, None], lanes.flip(-1), lanes)
+    target, through its number ``swap`` (:meth:`Layers.NotLayer3.exchange`);
+    joined at each target as the product on complements."""
+    from Layers import NotLayer3
+    lanes = NotLayer3.exchange(values.index_select(0, source), swap)
     lanes = lanes * share[:, None, None]
     index = target.reshape(-1, *([1] * (lanes.ndim - 1))).expand_as(lanes)
     rest = values.new_ones(size, *values.shape[1:]).scatter_reduce(0, index, 1. - lanes, 'prod')
@@ -237,6 +241,7 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
     if not len(graph.parent):
         return source, up, down, None, None
     weight = graph.weight.detach().to(observed)
+    swap = graph.swap.detach().to(observed)
     tiny = torch.finfo(weight.dtype).tiny
     fan = weight.new_zeros(N).index_add(0, graph.child, weight).clamp_min(tiny)
     row = weight.new_zeros(N).index_add(0, graph.parent, weight).clamp_min(tiny)
@@ -252,10 +257,10 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
         up_rounds = down_rounds if percepts is not None else min(depth, upper)
     for _ in range(up_rounds):
         risen = union(source, up) if rise is None else rise(source, up)
-        up = _carry(risen, graph.child, graph.parent, up_share, graph.negated, N)
+        up = _carry(risen, graph.child, graph.parent, up_share, swap, N)
     for _ in range(down_rounds):
         held = union(source, up, down) if rise is None else union(rise(source, up), down)
-        down = _carry(held, graph.parent, graph.child, down_share, graph.negated, N)
+        down = _carry(held, graph.parent, graph.child, down_share, swap, N)
         if mask is not None:
             down = down * mask
     return source, up, down, fan, row
@@ -298,13 +303,13 @@ def _prime(owner, concepts):
     delayed = _delayed_edges(owner, concepts.device)
     if delayed is not None:
         graph = structure(owner, concepts.device)
-        rows, sources, value = delayed
+        rows, sources, value, degree = delayed
         start = graph.size
         graph = replace(graph,
                         parent=torch.cat((graph.parent, rows)),
                         child=torch.cat((graph.child, start + sources)),
-                        weight=torch.cat((graph.weight, value.abs().to(graph.weight))),
-                        negated=torch.cat((graph.negated, value < 0)),
+                        weight=torch.cat((graph.weight, value.to(graph.weight))),
+                        swap=torch.cat((graph.swap, degree.to(graph.swap))),
                         parts=graph.parts + V,
                         upper_depth=None if graph.upper_depth is None else graph.upper_depth + 1)
         before = owner.delayed_concepts(torch.arange(V, device=concepts.device), B, concepts.device)
@@ -318,7 +323,7 @@ def _prime(owner, concepts):
 
 def _delayed_edges(owner, device):
     """The store's entries on concepts one step back, ``(rows, sources,
-    weights)``, or ``None`` where there are none."""
+    weights, Not numbers)``, or ``None`` where there are none."""
     from Spaces import _concept_alloc_of
     from CandidateGrowth import visible_store
     if getattr(owner, '_concept_allocator', None) is None:
@@ -329,7 +334,8 @@ def _delayed_edges(owner, device):
     rows, sources, positions = store.delayed_entries(device)
     if not torch.compiler.is_compiling() and not len(rows):
         return None
-    return rows, sources, store.values.to(device).index_select(0, positions)
+    return (rows, sources, store.values.to(device).index_select(0, positions),
+            store.nots.to(device).index_select(0, positions))
 
 
 def _staged(owner, observed, percepts, stage):
@@ -347,7 +353,7 @@ def _read_stage(graph, flow, stage):
     # Each parent reduces its incoming edges independently. Slicing the
     # destination stage keeps exactly its local pullback with fixed-size edges.
     share = graph.weight.to(source) / fan.index_select(0, graph.child)
-    reading = _carry(union(source, up), graph.child, graph.parent, share, graph.negated, graph.size)
+    reading = _carry(union(source, up), graph.child, graph.parent, share, graph.swap, graph.size)
     return union(reading[lo:hi], down[lo:hi])
 
 

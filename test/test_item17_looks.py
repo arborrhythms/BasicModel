@@ -150,19 +150,20 @@ def test_56b_a_concept_of_a_property_alone_lights_the_events_that_carry_it():
     assert events.tolist() == [1., 0., 1.]
 
 
-def test_56d_a_not_entry_gives_its_share_to_the_rows_against_lane():
-    """(d) A requested concept with a Not entry on a row gives its share to
-    that row's against lane; with a for entry, to its for lane."""
+def test_56d_a_pair_read_exchanged_gives_its_share_to_the_rows_against_lane():
+    """(d) A requested concept that reads a row's pair through its Not at
+    -1 gives its share to that row's against lane; at one, to its for
+    lane."""
     # Above order zero: a kind's way down, the pseudoinverse of its row (its
-    # one weight, .7: 1 / .7), on the lane of the symbol it reads (the
-    # Not's exchange), and the symbols' Pi to the member.
+    # one weight, .7: 1 / .7), through the Not number of the symbol it reads
+    # (written by hand), and the symbols' Pi to the member.
     from symbol_fixtures import only_stated, readable, weigh, write_place
     from test_cs_sparse_weights import _cs, _mint_row
     for negated, lane in ((True, 1), (False, 0)):
         cs = _cs(nS=64, order=2)
         x, A = _mint_row(cs, 0, 9001), _mint_row(cs, 1, 9101)
         readable(cs, x)
-        weigh(cs, cs.add_concept_edge(A, x), .7, negated=negated)
+        weigh(cs, cs.add_concept_edge(A, x), .7, not_value=-1. if negated else None)
         only_stated(cs._concept_allocator.layer(0), A)
         request = torch.zeros(int(cs.nVectors), 1, 1, 2)
         request[A, 0, 0, 0] = 1.
@@ -174,7 +175,7 @@ def test_56d_a_not_entry_gives_its_share_to_the_rows_against_lane():
     # presence: a basic percept has nothing against, so there is no lane.
     from Layers import SelectedSigma
     for negated in (True, False):
-        sigma = SelectedSigma(2, 1, 1)
+        sigma = SelectedSigma(2, 1, 1, presences=True)
         sigma.select([0], torch.tensor([[1]]))
         write_place(sigma, 0, 1, -.7 if negated else .7)
         asked = Salience.rows_asked(sigma, (1, 0), torch.tensor([[[1., 0.]]])).detach()
@@ -309,9 +310,10 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         model._sentence_bank = bank   # the look reads the bank it is given
         perception = owner.basic_percepts.read_bank(bank)
         alpha, gamma = word_rows(model, 'alpha', 'gamma')
-        # Each word's concept reads its own row alone: its weights off its
-        # centre (begun at random) written at nothing by hand, so that the
-        # way down of a request for one word reaches no row of the other.
+        # Each word's concept reads its own row alone: its weights (begun
+        # at random) written by hand, one on the row that brought it and
+        # nothing elsewhere, so that the way down of a request for one word
+        # reaches no row of the other.
         from symbol_fixtures import centre_only
         centre_only(owner, alpha, gamma)
         # The sentence's two words: its units that are no delimiter.
@@ -350,6 +352,10 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     from test_item18_expect import read
     from taught_cut import taught_cut
     model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
+    # Each word's concept reads its own row: its weight there written at one
+    # by hand (the model begins it at random), so that every word is found.
+    from symbol_fixtures import brought_at_one
+    brought_at_one(model._concept_owner())
     run, seen = Looks.run, []
     def observed(self, arrive, **kwargs):
         result = run(self, arrive, **kwargs)
@@ -819,8 +825,9 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
             concept = brought[held]
             entry = sigma.find(concept, holder)
             assert entry is not None and abs(float(sigma.w()[entry].detach())) < 1.
-            # Exact numbers: the concept's weights off its centre, the link
-            # among them, written at nothing by hand (they begin at random).
+            # Exact numbers: the concept's weights written by hand (they
+            # begin at random), one on the row that brought it and nothing
+            # elsewhere, the link among them.
             from symbol_fixtures import centre_only
             centre_only(owner, concept)
 

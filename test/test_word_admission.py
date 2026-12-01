@@ -73,6 +73,10 @@ def test_29_shared_whole_does_not_evidence_an_absent_word():
     spans = torch.tensor([[[0, 1], [1, 2]]])
     field = cs.cs_read_memberships((ids, spans, primitive, raw, spans), spans)
     obj = cs.interpret.forward(word)
+    # The word's concept reads its own row: its weight there written at one
+    # by hand (the model begins it at random).
+    from symbol_fixtures import brought_at_one
+    brought_at_one(cs)
     # Re-read with the object now occupying the word's inventory seat.
     field = cs.cs_read_memberships((ids, spans, primitive, raw, spans), spans)
     row = cs._concept_row_of(obj)
@@ -159,14 +163,12 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
                             assert not evidence[indices, b, e].any(), (configuration, text, word, lo, hi)
                             checked += 1
                     continue
-                # An untaught concept reads the row that brought it at one;
-                # every other entry, its row one step back with the unit delay
-                # (item 1.4) among them, is at the random start.
+                # An untaught concept reads every row at the random start,
+                # the row that brought it and its row one step back with the
+                # unit delay (item 1.4) among them: nothing gives it one.
                 own = [p for p, r in cs._concept_allocator.brought.items() if r == address]
-                entries = {i: (w, n) for i, w, n in sigma.entries(address)}
-                assert own and all(entries[p] == (1., False) for p in own), \
-                    'an untaught concept reads its own row'
-                assert all(w < 1. for i, (w, n) in entries.items() if i not in own)
+                entries = dict(sigma.entries(address))
+                assert own and all(abs(w) < 1. for w in entries.values())
                 for e, (lo, hi) in enumerate(where[b].tolist()):
                     if word.encode() not in reading[lo:hi]:
                         presence = perception.values[:, b:b + 1, e:e + 1].to(evidence)

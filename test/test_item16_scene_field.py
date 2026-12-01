@@ -97,16 +97,18 @@ def scene_range(model):
 
 
 def value_and_place_concepts(model):
-    """The concept ids of order zero that read a value's row, and those
-    that read a place's row of the box."""
+    """The concept ids of order zero that a value's row brought, and those
+    that a place's row of the box brought (every order-zero concept reads
+    every row, each weight from the random start, so the record of what
+    brought it names it)."""
     import ImagePercepts
     owner = model._concept_owner()
     basic = owner.basic_percepts
     image = set(ImagePercepts.image_rows(model))
     values, places = set(), set()
-    for concept, percept, negated, _ in owner.order_zero_reads():
+    for percept, concept in owner._concept_allocator.brought.items():
         cid = owner.concept_id_at_row(concept)
-        if negated or cid is None or percept not in image:
+        if cid is None or percept not in image:
             continue
         (values if basic.is_value(percept) else places if percept in basic.place_rows else set()).add(int(cid))
     return values, places
@@ -347,6 +349,12 @@ def test_c5_charged(model, monkeypatch):
     present(model, [row])
     first = observed.last
     known(model, [row])
+    # Each concept reads its own row: its weight on the row that brought it
+    # written at one by hand (the model begins it at random), then the row
+    # read again, so that once known the image is put back.
+    from symbol_fixtures import brought_at_one
+    brought_at_one(owner)
+    present(model, [row])
     after = observed.last
     present(model, [dict(text=rows[0]['text'], scene=None)], train=False)
     none = observed.last

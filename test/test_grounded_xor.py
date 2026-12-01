@@ -132,7 +132,7 @@ def learn_grounded_xor(tmp_path, pool, *, separate_chooser=None, reconstruction_
     # both byte positions. Concepts themselves retain only the bracket pool.
     # Each byte is read on the rows the concept's Sigma reads, a Not
     # entry's row reversed: a row tells only where its part is.
-    rows = [(percept, negated) for percept, weight, negated in cs.order_zero.entries(0) if weight > 0]
+    rows = [(percept, weight < 0) for percept, weight in cs.order_zero.entries(0) if weight != 0]
     assert sorted(rows) == [(0, True), (1, False)]
     spans = cs._percept_field.spans
     located = []

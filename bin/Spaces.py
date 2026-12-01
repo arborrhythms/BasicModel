@@ -14658,12 +14658,12 @@ class ConceptualSpace(Space):
             fams[o] = got
         return got
 
-    def add_concept_edge(self, row, col, *, negated=False):
+    def add_concept_edge(self, row, col):
         """A stated relation: the kind's pair with the symbol of concept
         ``col`` (a row; ``nVectors`` is the standing EVERYTHING), stated in
         the store (:meth:`Layers.ConceptStore.state`): :meth:`things_reading`
         gives it (a concept of the kind's order or above is read one step
-        back). It gives the side, against with ``negated``, and no value.
+        back). It states the pair and gives neither a weight nor a side.
         Returns the position of the entry.
         """
         r = int(row)
@@ -14680,16 +14680,15 @@ class ConceptualSpace(Space):
                 f'row {int(col)} is of order {self._row_order(int(col))}')
         out = None
         for thing in things:
-            out = self.add_thing_edge(r, thing, negated=negated)
+            out = self.add_thing_edge(r, thing)
         return out
 
-    def add_thing_edge(self, row, thing, *, negated=False):
+    def add_thing_edge(self, row, thing):
         """The pair of the kind on store row ``row`` and ``thing`` (a symbol
         ``('sym', s)``, or ``None``, the bias) stated in the store
         (:meth:`Layers.ConceptStore.state`): the kind reads the thing at
-        once; its weight begins at the random start's size, below zero with
-        ``negated`` (a stated "not") and at or above zero otherwise, and is
-        only learned.
+        once; its weight begins at the random start's size and the Not of
+        its symbol at its start, and both are only learned.
         A kind (the Sigma of order ``k``) reads, at the present step, the
         symbols of every epistemic level below its own: a symbol over
         concepts of order below ``k``. An entry on a symbol at or above it, one that holds a concept
@@ -14706,7 +14705,7 @@ class ConceptualSpace(Space):
         # _sparse_families(0) registers the store in _sparse_fam (params/nnz)
         ly = self._sparse_families(0)
         self._maybe_rebuild_optimizer_for_csw()
-        out = ly.state(r, ly.column_of_thing(thing), negated=negated)
+        out = ly.state(r, ly.column_of_thing(thing))
         # Values may have regrown: re-arm the frozen-weights grad hook.
         if getattr(self, "_frozen_concepts", None):
             self._refresh_frozen_values_hook()
@@ -14768,8 +14767,8 @@ class ConceptualSpace(Space):
 
     def order_zero_reading(self, rows, percepts):
         """Each word's entry of the order-zero Sigma on its basic percept's
-        row, ``[..., 1]``: W at it, whose size is the Sigma's
-        weight and whose sign is the Not's; zero where either is absent."""
+        row, ``[..., 1]``: the signed weight at it; zero where either is
+        absent."""
         sigma = self.order_zero
         rows = torch.as_tensor(rows, dtype=torch.long, device=sigma.value.device)
         percepts = torch.as_tensor(percepts, dtype=torch.long, device=sigma.value.device)
@@ -14784,9 +14783,8 @@ class ConceptualSpace(Space):
         """Order zero after its Pi: the Sigma (``order_zero``), full, over
         the basic percepts' presences by the order-zero concepts: every
         concept reads every row of the first Pi, each weight begun at a small
-        random value (:class:`Layers.SelectedSigma` with ``full``), save the
-        row that brought a concept (:meth:`bring_concept`); no wiring. There
-        is no Not between them (``presences``): a row is read for by its
+        random value (:class:`Layers.SelectedSigma` with ``full``); no
+        wiring. There is no Not between them (``presences``): a row is read for by its
         signed weight, and what tells against a concept is a weight below
         zero on another row. It reads no code and no place."""
         if getattr(self, 'order_zero', None) is not None:
@@ -15026,15 +15024,14 @@ class ConceptualSpace(Space):
             return torch.zeros(len(sources), B, 2, device=device)
         return state[1].to(device).index_select(0, sources.to(device))
 
-    def link_delayed_concept(self, row, source, *, negated=False):
+    def link_delayed_concept(self, row, source):
         """The pair of the kind on store row ``row`` and the concept of row
-        ``source`` one step back, stated (:meth:`add_thing_edge`); with
-        ``negated`` it begins below zero, "not before". The source may be of
-        any order, the kind's own included: an entry one step back gives no
-        order. Returns the entry's position."""
+        ``source`` one step back, stated (:meth:`add_thing_edge`). The
+        source may be of any order, the kind's own included: an entry one
+        step back gives no order. Returns the entry's position."""
         if not self.percept_delay:
             raise ValueError('concepts one step back are read only with architecture.perceptDelay')
-        return self.add_thing_edge(int(row), ('delayed', int(source)), negated=negated)
+        return self.add_thing_edge(int(row), ('delayed', int(source)))
 
     def delayed_percepts(self, values, inputs, *, publish=True, keep=True):
         """The unit delay on basic percepts (Alec, 2026-11-27): ``values``
@@ -15135,22 +15132,19 @@ class ConceptualSpace(Space):
     def bring_concept(self, percept, row):
         """Record that the nomination of basic percept ``percept`` brought the
         order-zero concept ``row``; a row brings one concept, the first
-        recorded. The bringing row is the centre of the concept's field: at
-        the record its weight on that row begins at one; every other weight
-        keeps its random start and all are only learned. Returns whether
-        this recorded it."""
+        recorded. The record names the concept a percept started (a
+        place's concept, a form's case); it gives no weight: the concept's
+        weights on every row keep their random start and are only learned.
+        Returns whether this recorded it."""
         row, percept = int(row), int(percept)
         if not self._order0_inventory_row(row) or not 0 <= percept < len(self.basic_percepts.index):
             raise ValueError('a concept is brought by an admitted basic percept to an order-zero row')
         brought = _concept_alloc_of(self).brought
         if percept in brought:
             return brought[percept] == row
-        brought[percept] = row
-        sigma = self.install_order_zero()
-        if row >= sigma.nOutput:
+        if row >= self.install_order_zero().nOutput:
             raise ValueError('an order-zero concept lies outside the order-zero Sigma')
-        with torch.no_grad():
-            sigma.value[row * sigma.K + percept] = 1.
+        brought[percept] = row
         return True
 
     def concept_fit(self, members, order):
@@ -15556,8 +15550,8 @@ class ConceptualSpace(Space):
     def cs_read_percept_field(self, perception, *, publish=True, keep=True):
         """The order-zero concepts of the current open-attention percept field.
 
-        In each reading the Not makes each basic percept's row one signed
-        value, for less against, and the Sigma of order zero reads those.
+        In each reading the Sigma of order zero reads each basic percept's
+        presence by its signed weights, with no Not.
         """
         members = tuple((row, percept, negated) for row, percept, negated, _ in self.order_zero_reads())
         if publish:
@@ -15604,9 +15598,10 @@ class ConceptualSpace(Space):
         A concept's single signed value is never both; it is read both
         across the rows its order-zero Sigma reads (its entries there): the
         least of what they give for and what they give against, each joined
-        by the union. An entry above nothing gives its row's for lane as for
-        and its against lane as against; an entry below nothing (a Not
-        entry) the reverse; an entry at nothing gives nothing.
+        by the union. A signed weight above nothing gives its row's for
+        lane as for and its against lane as against; one below nothing the
+        reverse (the sign of the weight on two lanes); one at nothing gives
+        nothing.
         """
         from ConceptEvidence import both_on_rows
         lanes = perception.values.detach()
@@ -15619,8 +15614,10 @@ class ConceptualSpace(Space):
         inputs = rows.new_tensor([key[1] if key[0] == 'bp' else -1 for key in perception.keys])
         # The entries the way up reads.
         entry_row, entry_input, weight = sigma.entries_read()
+        weight = weight.detach().to(lanes)
+        sign = torch.where(weight < 0, -1., 1.).to(lanes)
         return both_on_rows(lanes, inputs, entry_row.to(lanes.device), entry_input.to(lanes.device),
-                            weight.detach().to(lanes), rows, n_inputs=sigma.nInput, n_rows=sigma.nOutput)
+                            weight, sign, rows, n_inputs=sigma.nInput, n_rows=sigma.nOutput)
 
     @torch.no_grad()
     def order_zero_both_field(self, perception):
@@ -15667,9 +15664,9 @@ class ConceptualSpace(Space):
         """How far each concept above order zero is read both across the
         concepts it reads, ``[S, B, E]``, from the field's lanes ``lanes``
         ``[S, B, E, 2]``: the least of what its entries give for and what
-        they give against, each joined by the union. An entry above zero
-        gives the concept it reads as it stands; an entry below zero (a Not
-        entry) the two lanes exchanged; an entry at zero nothing. Nothing
+        they give against, each joined by the union. An entry gives the
+        concept it reads through its Not number (:meth:`Layers.NotLayer3.exchange`);
+        an entry at zero gives nothing. Nothing
         for a concept of order zero, whose both is across basic percepts."""
         from CandidateGrowth import visible_store
         from ConceptEvidence import both_on_rows
@@ -15700,6 +15697,7 @@ class ConceptualSpace(Space):
         if not len(targets):
             return result
         weights = store.values.detach()[positions].to(device)
+        degrees = store.nots.detach()[positions].to(device)
         addresses = self._field_inventory_rows(device)
         slots = torch.arange(S, device=device)
         paged = addresses.ndim == 2
@@ -15716,22 +15714,21 @@ class ConceptualSpace(Space):
         kept = held.any(1).nonzero().flatten()
         if not len(kept):
             return result
-        at, of, held, weights = at[kept], of[kept], held[kept], weights[kept]
+        at, of, held, weights, degrees = at[kept], of[kept], held[kept], weights[kept], degrees[kept]
         for page in range(bound.shape[1]):
             pages = slice(page, page + 1) if paged else slice(None)
             # An entry not bound on this page reads nothing there: its
             # weight is nothing and it joins the spare row.
             here = held[:, page]
             result[:, pages] = both_on_rows(lanes[:, pages].detach(), slots, torch.where(here, at[:, page], S),
-                                            of[:, page].clamp_min(0), weights * here, slots, n_inputs=S, n_rows=S)
+                                            of[:, page].clamp_min(0), weights * here, degrees, slots,
+                                            n_inputs=S, n_rows=S)
         return result
 
-    def concept_weights(self, row, *, negated=False):
-        """What concept ``row`` reads by the option ``negated`` (its Not
-        entries where true), as ``(source, weight)`` sorted by source: a
-        symbol gives the rows of the concepts it holds (one pair for each);
-        the bias gives ``nVectors``. An entry at zero reads the value.
-        Empty when none."""
+    def concept_weights(self, row):
+        """What concept ``row`` reads, as ``(source, weight)`` sorted by
+        source: a symbol gives the rows of the concepts it holds (one pair
+        for each); the bias gives ``nVectors``. Empty when none."""
         alloc = getattr(self, "_concept_allocator", None)
         from CandidateGrowth import visible_store
         ly = visible_store(None if alloc is None else alloc._layers.get(0))
@@ -15740,14 +15737,14 @@ class ConceptualSpace(Space):
         r = int(row)
         result = []
         for (rr, c), i in ly._index.items():
-            value = float(ly.values[i].detach())
-            if rr != r or (value < 0) != bool(negated):
+            if rr != r:
                 continue
+            value = float(ly.values[i].detach())
             thing = ly.thing_of_column(c)
             if thing is None:
-                result.append((int(self.nVectors), abs(value)))
+                result.append((int(self.nVectors), value))
             else:
-                result.extend((source, abs(value)) for source in ly.thing_rows(thing))
+                result.extend((source, value) for source in ly.thing_rows(thing))
         return sorted(result)
 
     def concept_entries(self, row, source):
@@ -15793,7 +15790,8 @@ class ConceptualSpace(Space):
                 base.append(parameter)
                 seen.add(id(parameter))
         for ly in (getattr(self, "_sparse_fam", None) or {}).values():
-            held = () if ly is None else (*(sigma.value for sigma in ly.orders), *ly.wiring.parameters())
+            held = () if ly is None else (*(sigma.value for sigma in ly.orders), *ly.wiring.parameters(),
+                                          *ly.not_layer.parameters())
             for value in held:
                 if id(value) not in seen:
                     seen.add(id(value))
@@ -15827,7 +15825,7 @@ class ConceptualSpace(Space):
             # The symbols' Pi, a module of the store, learns its weights too.
             pi = matrix._modules.get('symbol_pi')
             for value in (*(sigma.value for sigma in matrix.orders), *matrix.wiring.parameters(),
-                          None if pi is None else pi.value):
+                          *matrix.not_layer.parameters(), None if pi is None else pi.value):
                 if value is not None and id(value) not in owned:
                     # getOptimizer places CS feature parameters in its first
                     # dense group. Late admission must keep that same layout,
@@ -15899,9 +15897,9 @@ class ConceptualSpace(Space):
     def _concept_rung_presence(self, field, start, end, *, inventory_rows=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
-        holds in ``field``), the Not (each symbol's value and not-value), and
-        the Sigma (each kind's entries, each reading one option)."""
-        from Layers import thing_options, sigma_read, signed_lanes
+        holds in ``field``), each column's for less against, and the Sigma
+        (each kind's entries, each through its symbol's Not number)."""
+        from Layers import thing_values, sigma_read, signed_lanes
         addresses = self._field_inventory_rows() if inventory_rows is None else inventory_rows
         from CandidateGrowth import visible_store
         store = visible_store(_concept_alloc_of(self).layer(0))
@@ -15920,7 +15918,7 @@ class ConceptualSpace(Space):
                 # A concept one step back reads the kept activations, not
                 # the field (item 1.4).
                 delayed = self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device)
-            options = NotLayer3.options(store.column_lanes(lanes, delayed))
+            values = NotLayer3.difference(store.column_lanes(lanes, delayed))
             columns = torch.arange(store.nInput, device=field.device)
             seats = addresses[start:end]
             # Each seat is of one order, read through that order's Sigma.
@@ -15928,15 +15926,15 @@ class ConceptualSpace(Space):
             for order, sigma in zip(store._order_of_sigma, store.orders):
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
-                total = total + sigma.forward(options, columns, local, stream_rows=True)
+                total = total + sigma.forward(values, columns, local, stream_rows=True)
             return signed_lanes(total)
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
                 inventory_rows=addresses[:, b]) for b in range(field.shape[1])], 1)
         S, B, L, _ = field.shape
         ly = self._concept_field_store(addresses)
-        options = thing_options(ly, field.reshape(S, B * L, 2))
-        result = signed_lanes(sigma_read(ly, options, start, end))
+        values = thing_values(ly, field.reshape(S, B * L, 2))
+        result = signed_lanes(sigma_read(ly, values, start, end))
         return result.reshape(end - start, B, L, 2)
 
     def cs_forward_content(self, a_0, *, publish=False):

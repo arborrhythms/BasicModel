@@ -16,7 +16,7 @@ def test_definition_bracket_and_cue_share_weighted_arithmetic(operation):
     expected = torch.tensor([0.,.6] if conjunction else [.8,.1])
     # A definition is the store's Sigma, a sum over the Not's options, and
     # not the bracket's reduce: the three values -.4, .5 and -.1 sum to 0.
-    actual = sigma_read(matrix, NotLayer3.options(evidence[:, None]))[0, 0]
+    actual = sigma_read(matrix, NotLayer3.difference(evidence[:, None]))[0, 0]
     torch.testing.assert_close(actual, torch.tanh(evidence[:, 0] - evidence[:, 1]).new_tensor(
         float(torch.tanh((evidence[:, 0] - evidence[:, 1]).sum()))))
     torch.testing.assert_close(reduce(evidence,operation=operation),expected)

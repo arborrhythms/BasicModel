@@ -130,11 +130,15 @@ def test_contained_ordered_group_reconstructs_at_its_extent():
         force_order(cs, 30000 + index, 0)
         row = cs._csw_concept_row(0, 30000 + index)
         group = tuple(radix.get_id(bytes([value])) for value in text.encode())
-        # The concept is brought by its group's row (its entry there at
-        # one, the slot's diagonal the way back reads); a declared member
-        # would be an edge only.
+        # The concept is brought by its group's row, its entry there
+        # written at one by hand (the slot's diagonal the way back reads;
+        # the model begins it at random); a declared member would be an
+        # edge only.
         basic = cs.basic_percepts
-        cs.bring_concept(basic.promote(basic.reserve(group, ())), row)
+        percept = basic.promote(basic.reserve(group, ()))
+        cs.bring_concept(percept, row)
+        from symbol_fixtures import write_place
+        write_place(cs.install_order_zero(), row, percept, 1.)
         assert radix.get_id(text.encode()) is None
     understanding = model.understand(_bytes(texts))
     # Isolate PartSpace attribution. Its group spans the word extent even

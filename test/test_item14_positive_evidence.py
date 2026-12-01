@@ -122,11 +122,11 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     """The alphabet of intensities is a linear map over 0 to 1 (Alec,
     2026-11-26: "Value levels need to be linked as linear SOM, 0..1"): a
     level's neighbours are the levels beside it. With basicFullMatrices
-    (``MM_xor.xml``) no link is written: each level's concept holds its own
-    entry once, in the full matrix, at one (the row that brought it), and
-    its entry on every other level's row is the full matrix's, at the
-    random start, so a level found at a place can come to tell against its
-    neighbours there by the gradient alone."""
+    (``MM_xor.xml``) no link is written: each level's concept holds its
+    entry on every level's row, the row that brought it among them, in the
+    full matrix, each at the random start (nothing gives one), so a level
+    found at a place can come to tell against its neighbours there by the
+    gradient alone."""
     from test_item16_values import _xor
     model = _xor()
     owner = model._concept_owner()
@@ -146,7 +146,7 @@ def test_the_levels_of_intensity_are_linked_as_a_line():
     held = {(i, j): float(W[concept[i], row[j]]) for i in row for j in row}
     print(held)
     assert sigma.full
-    assert all(value == 1. if i == j else abs(value) < 1. for (i, j), value in held.items())
+    assert all(abs(value) < 1. for value in held.values())
     model.End()
 
 
@@ -235,7 +235,7 @@ def test_both_is_read_one_order_up_across_the_concepts_a_concept_reads():
     thing, so you can move the test up an order". A concept above order
     zero is both where one concept it reads is read for and another
     against; not where both are for, nor where one is unread; and an entry
-    below zero exchanges the lanes of what it reads."""
+    whose symbol's Not is at -1 exchanges the lanes of what it reads."""
     from test_cs_sparse_weights import _cs, _mint_row
     cs = _cs(nS=64, order=3)
     spoon, fork, knife = (_mint_row(cs, 0, 500 + i) for i in range(3))
@@ -243,7 +243,7 @@ def test_both_is_read_one_order_up_across_the_concepts_a_concept_reads():
     weigh(cs, cs.add_concept_edge(tableware, spoon), 1.)
     weigh(cs, cs.add_concept_edge(tableware, fork), 1.)
     weigh(cs, cs.add_concept_edge(cutlery, knife), 1.)
-    weigh(cs, cs.add_concept_edge(cutlery, fork), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(cutlery, fork), 1., not_value=-1.)
     lanes = torch.zeros(sum(cs._order_caps()), 1, 4, 2)
     # Reading 0: a spoon, and the fork told against. 1: a spoon and a fork.
     # 2: a spoon alone. 3: a knife and a fork.
@@ -255,7 +255,7 @@ def test_both_is_read_one_order_up_across_the_concepts_a_concept_reads():
     both = cs.both_above(lanes)
     print(dict(tableware=both[tableware, 0].tolist(), cutlery=both[cutlery, 0].tolist()))
     assert both[tableware, 0].tolist() == [1., 0., 0., 0.]
-    # Cutlery reads the fork by an entry below zero: a fork found for is
+    # Cutlery reads the fork through the Not at -1: a fork found for is
     # against it, beside a knife found for.
     assert both[cutlery, 0].tolist() == [0., 0., 0., 1.]
     assert not both[[spoon, fork, knife]].any()
@@ -343,7 +343,7 @@ def test_both_above_reads_each_page_by_its_own_bindings(monkeypatch):
     weigh(cs, cs.add_concept_edge(tableware, spoon), 1.)
     weigh(cs, cs.add_concept_edge(tableware, fork), 1.)
     weigh(cs, cs.add_concept_edge(cutlery, knife), 1.)
-    weigh(cs, cs.add_concept_edge(cutlery, fork), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(cutlery, fork), 1., not_value=-1.)
     lanes = torch.zeros(sum(cs._order_caps()), 1, 4, 2)
     lanes[spoon, 0, :3, 0] = 1.
     lanes[fork, 0, 0, 1] = 1.

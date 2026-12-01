@@ -192,11 +192,11 @@ def test_sigma_reads_each_streams_own_output_rows(full):
         sigma.select([0, 2, 4], torch.tensor([[0, -1], [2, 0], [3, 1]]))
     inputs = torch.tensor([0, 2, 0])
     rows = torch.tensor([[2, 0, -1], [4, 2, 8]])
-    options = torch.linspace(-.5, .5, 36).reshape(3, 3, 2, 2).requires_grad_()
-    expected = torch.stack([sigma(options[:, b], inputs, rows[:, b]) for b in range(3)], 1)
+    values = torch.linspace(-.5, .5, 18).reshape(3, 3, 2).requires_grad_()
+    expected = torch.stack([sigma(values[:, b], inputs, rows[:, b]) for b in range(3)], 1)
     read = torch.compile(sigma, backend='eager', fullgraph=True)
-    actual = read(options, inputs, rows, stream_rows=True)
+    actual = read(values, inputs, rows, stream_rows=True)
     torch.testing.assert_close(actual, expected)
-    for got, want in zip(torch.autograd.grad(actual.sum(), (options, sigma.value)),
-                         torch.autograd.grad(expected.sum(), (options, sigma.value)), strict=True):
+    for got, want in zip(torch.autograd.grad(actual.sum(), (values, sigma.value)),
+                         torch.autograd.grad(expected.sum(), (values, sigma.value)), strict=True):
         torch.testing.assert_close(got, want)

@@ -39,11 +39,10 @@ def order_zero_expected(owner, row, presence):
     total = 0.
     sigma = owner.order_zero
     entries = sigma.entries(int(row))
-    for percept, weight, negated in entries:
-        sign = -1. if negated else 1.
+    for percept, weight in entries:
         values = presence.get(percept)
         if values is not None:
-            total += weight * sign * float(values[0])
+            total += weight * float(values[0])
     y = float(torch.tanh(torch.tensor(total, dtype=torch.float64)))
     return y, torch.tensor([max(y, 0.), max(-y, 0.)])
 

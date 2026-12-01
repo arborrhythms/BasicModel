@@ -208,7 +208,7 @@ def test_getparameters_includes_csw_after_population():
     assert not csw
     after_ids = set(id(p) for p in after)
     assert id(cs.order_zero.value) in after_ids
-    assert sum(w for _, w, _ in cs.order_zero.entries(cs._concept_row_of(A))) > 0
+    assert sum(abs(w) for _, w in cs.order_zero.entries(cs._concept_row_of(A))) > 0
     assert len(after) >= len(base)
 
 

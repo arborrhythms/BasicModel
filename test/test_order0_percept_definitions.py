@@ -42,13 +42,14 @@ def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     # read against.
     slots = [field.keys.index(('bp', r)) for r in rows]
     torch.testing.assert_close(field.values[slots, 0, 0], torch.stack((members, torch.zeros_like(members)), -1))
-    # Each concept has an entry on each member's row at one; a negated
-    # literal is a Not entry (rule 62).
+    # Each concept has an entry on each member's row, written at one; a
+    # negated literal is written below zero (order zero's weights are
+    # signed, rule 62).
     def entries(signs):
-        return sorted((r, 1., sign < 0) for r, sign in zip(rows, signs))
+        return sorted((r, float(sign)) for r, sign in zip(rows, signs))
     sigma = cs.order_zero
-    assert sorted(sigma.entries(0)) == entries((1, 1, -1, -1))
-    assert sorted(sigma.entries(1)) == entries((-1, -1, 1, 1))
+    assert sorted(e for e in sigma.entries(0) if e[0] in rows) == entries((1, 1, -1, -1))
+    assert sorted(e for e in sigma.entries(1) if e[0] in rows) == entries((-1, -1, 1, 1))
     # Each concept, the alternative an ordinary one on the same inventory,
     # is one signed number read by its own column, for less against.
     presence = published_presence(cs)
@@ -65,22 +66,23 @@ def test_witnesses_write_alternatives_without_conjoining_their_literals():
     recurrent_interpretation(cs, [8], [2], key='word')
     basic = cs.basic_percepts
     first, second = basic.index[((7,), (1,))], basic.index[((8,), (2,))]
-    # The second witness joins the concept as an alternative, its row a
-    # centre of the concept's field (its entry there at one): no concept is
-    # made for it, no edge, and no conjunction of the two.
+    # The second witness joins the concept as an alternative, recorded as
+    # brought by its row and given no weight: no concept is made for it, no
+    # edge, and no conjunction of the two.
     assert cs.concept_weights(row) == []
-    centres = {(p, n) for (r, p, n), w in order_zero_reads(cs).items() if r == row and w == 1.}
-    assert centres == {(first, False), (second, False)}
+    assert cs.concept_percepts(row) == sorted((first, second))
+    assert not any(w == 1. for (r, _, _), w in order_zero_reads(cs).items() if r == row)
     assert not basic.conjunctions
     sigma = cs.order_zero
     # With the unit delay (item 1.4) each alternative's row one step back is
-    # also read (the Sigma is full), its entry at the random start.
+    # also read (the Sigma is full), its entry at the random start, as is
+    # every entry on its rows now.
     back = {cs.delayed_input(p) for p in (first, second)} if cs.percept_delay else set()
     entries = sigma.entries(row)
-    assert {e for e in entries if e[0] in (first, second)} == {(first, 1., False), (second, 1., False)}
+    assert {p for p, _ in entries if p in (first, second)} == {first, second}
     delayed = [e for e in entries if e[0] in back]
-    assert {p for p, _, _ in delayed} == back
-    assert all(w < 1. for _, w, n in delayed)
+    assert {p for p, _ in delayed} == back
+    assert all(abs(w) < 1. for _, w in entries)
     before = (store.nnz, len(cs.order_zero_reads()), Spaces._concept_alloc_of(cs).next_id)
     weights = sigma.value.detach().clone()
     recurrent_interpretation(cs, [8], [2], key='word')
@@ -116,6 +118,10 @@ def test_word_group_becomes_a_recurrent_row_without_changing_its_read(tmp_path):
     raw = torch.tensor([[108, 111, 118, 101]])
     parts = torch.tensor([[[0, 1], [1, 2], [2, 3], [3, 4]]])
     extent = torch.tensor([[[0, 4]]])
+    # The word's weight on the row that brought it written at one by hand
+    # (the model begins it at random), nothing elsewhere.
+    from symbol_fixtures import centre_only
+    centre_only(cs, row)
     result = cs.cs_read_memberships((torch.tensor([letters]), parts,
         ws.subspace.what.primitive_properties, raw, extent), extent)
     # The word's concept reads its own row, at tanh(1) and as its column gives it.

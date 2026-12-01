@@ -71,9 +71,8 @@ def certificate(config='data/MM_xor.xml'):
 
 def full_certificate(model, prediction, error):
     """With basicFullMatrices MTM reserves the conjunction's row over the two
-    places; every concept reads every row of the order-zero Sigma, its
-    bringing row begun at one and every other entry at the random start,
-    and all are learned. Each place's concept has come to hold a learned
+    places; every concept reads every row of the order-zero Sigma, every
+    entry begun at the random start, and all are learned. Each place's concept has come to hold a learned
     entry on a row other than its own; the readout reads those concepts."""
     owner = model._concept_owner()
     basic = owner.basic_percepts
@@ -82,8 +81,8 @@ def full_certificate(model, prediction, error):
     assert len(places) == 2
     assert list(basic.conjunctions.values()) == [tuple(places)]
     concepts = [owner.concept_of_basic_percept(place) for place in places]
-    learned = {concept: {source: round(weight * (-1 if negated else 1), 4)
-                         for source, weight, negated in sigma.entries(concept) if source != place}
+    learned = {concept: {source: round(weight, 4)
+                         for source, weight in sigma.entries(concept) if source != place}
                for concept, place in zip(concepts, places)}
     assert all(any(abs(w) > 1e-3 for w in held.values()) for held in learned.values())
     print(dict(answers=prediction.detach().tolist(), learned=learned, mse=error,

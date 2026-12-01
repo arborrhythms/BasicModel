@@ -126,6 +126,10 @@ def test_v2_input_in_0_to_1():
     print(dict(first_presentation_greatest=float(first.abs().max())))
     assert not bool(first.any())
     _recur(image, given)
+    # The way back reads each concept's own row: its weight on the row that
+    # brought it written at one by hand (the model begins it at random).
+    from symbol_fixtures import brought_at_one
+    brought_at_one(image._concept_owner())
     field = image.numeric_percepts.read(given)
     back = image.numeric_percepts.reverse(field)
     basic = image._concept_owner().basic_percepts
@@ -240,7 +244,8 @@ def test_v4_a_place_by_its_wires():
     assert sorted(places) == [0, 1]
     assert set(field.percepts[0].tolist()) == {value}
     # With basicFullMatrices (MM_xor) the place's concept holds its own
-    # entry once, in the full matrix, at one; its entry on the value's row is
+    # entry once, in the full matrix, at the random start (nothing gives it
+    # one); its entry on the value's row is
     # the full matrix's, at zero until the gradient moves it, and no sparse
     # entry is written for either: the Sigma is full, every place in its
     # fixed table.
@@ -248,7 +253,7 @@ def test_v4_a_place_by_its_wires():
     assert sigma.full and sigma.nnz == sigma.capacity
     for address, row in places.items():
         concept = owner.concept_of_basic_percept(row)
-        assert concept is not None and float(sigma.weights()[concept, row]) == 1.
+        assert concept is not None and float(sigma.weights()[concept, row]) != 1.
         assert float(sigma.weights()[concept, value]) == 0., "the place's concept reads the value's row by the gradient"
     # Each place's row holds its own place and not the other.
     bank, _ = _bank(model, torch.tensor([[1., 1.]]))
@@ -333,6 +338,10 @@ def test_v7_the_image_read_and_put_back():
     sample = images[:1]
     model, *_ = _build_model('data/MM_image.xml')
     _recur(model, sample)
+    # The way back reads each concept's own row: its weight on the row that
+    # brought it written at one by hand (the model begins it at random).
+    from symbol_fixtures import brought_at_one
+    brought_at_one(model._concept_owner())
     started = time.perf_counter()
     model.forward(sample)
     forward_seconds = time.perf_counter() - started
@@ -400,6 +409,10 @@ def test_v10_atomic_over_digits():
     assert basic.part_sigma == 1
     values = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]])
     _recur(model, values.unsqueeze(-1))
+    # The way back reads each concept's own row: its weight on the row that
+    # brought it written at one by hand (the model begins it at random).
+    from symbol_fixtures import brought_at_one
+    brought_at_one(model._concept_owner())
     # One presentation more nominates the conjunction (as in V6).
     model.forward(values.unsqueeze(-1))
     model.eval()
@@ -468,6 +481,10 @@ def test_v11_reconstituted_to_the_centroids():
     assert len({regions[v] for v in alone + shared}) == 3 and regions[shared[0]] == regions[shared[1]]
     given = torch.tensor(([0.] + [alone[0], shared[0], shared[1], alone[1]]) * 157)[:784].reshape(1, 28, 28)
     _recur(image, given)
+    # The way back reads each concept's own row: its weight on the row that
+    # brought it written at one by hand (the model begins it at random).
+    from symbol_fixtures import brought_at_one
+    brought_at_one(image._concept_owner())
     field = image.numeric_percepts.read(given)
     back = image.numeric_percepts.reverse(replace(field, percepts=None)).to(given)
     mean = given[(given == shared[0]) | (given == shared[1])].double().mean()

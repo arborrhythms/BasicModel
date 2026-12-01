@@ -87,7 +87,7 @@ def test_sparse_sigma_reads_the_weighted_sum_of_options():
         for source in range(3):
             layer.add_edge(target, source, .5 if source == 0 else 1.)
     lanes = torch.tensor([[[.25, 0.]], [[.6, 0.]], [[.6, 0.]]], requires_grad=True)
-    value = sigma_read(layer, NotLayer3.options(lanes))
+    value = sigma_read(layer, NotLayer3.difference(lanes))
     torch.testing.assert_close(value, torch.full((2, 1), math.tanh(.5 * .25 + .6 + .6)))
     value.sum().backward()
     assert torch.isfinite(lanes.grad).all()

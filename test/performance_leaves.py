@@ -59,7 +59,7 @@ def cases(device='cpu', dtype=torch.float32):
     # The read of a sparse Sigma over the Not's options (sigma_read): each
     # entry one signed number, its size the weight and its sign the option.
     def options(b):
-        return NotLayer3.options(fixed((16, b, 2), True))
+        return NotLayer3.difference(fixed((16, b, 2), True))
     layer = SparseLayer(16, 8, device=torch.device(device))
     for row, col, weight in ((0, 0, 1.), (1, 0, .5), (1, 2, -1.),
                              (2, 3, 0.), (3, 5, 2.), (4, 15, -1.), (7, 7, .75)):

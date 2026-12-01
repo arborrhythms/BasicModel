@@ -38,23 +38,23 @@ def xor_model(tmp_path, full):
 
 def test_1_an_untaught_model_answers_alike_with_the_setting_on_and_off(tmp_path):
     """The answers of the two untaught models are the same. With the setting
-    on or off each concept's entry on the row that brought it is at one,
-    and every other entry of the order-zero Sigma begins at the random
-    start; with those starts written alike (at zero) in both, the answers
-    are the same."""
+    on or off every entry of the order-zero Sigma begins at the random
+    start, the one on the row that brought a concept too; with the starts
+    written alike in both by hand (one on that row, zero elsewhere), the
+    answers are the same."""
     on, off = xor_model(tmp_path, True), xor_model(tmp_path, False)
     held = []
     for model in (on, off):
         owner = model._concept_owner()
         sigma, own = owner.order_zero, set(owner._concept_allocator.brought.items())
         W = sigma.value.view(sigma.nOutput, sigma.K)
-        # Untaught, the bringing row of each concept is at one.
-        assert own and all(float(W[row, percept]) == 1. for percept, row in own)
+        # Untaught, nothing gives the bringing row a weight of one.
+        assert own and not any(float(W[row, percept]) == 1. for percept, row in own)
         with torch.no_grad():
             keep = torch.zeros_like(W, dtype=torch.bool)
             for percept, row in own:
                 keep[row, percept] = True
-            W.copy_(torch.where(keep, W, torch.zeros_like(W)))
+            W.copy_(torch.where(keep, torch.ones_like(W), torch.zeros_like(W)))
         held.append({(r, i): float(W[r, i]) for r, i in keep.nonzero().tolist()})
     with torch.no_grad():
         answers = [model.forward(VALUES)[2].reshape(-1) for model in (on, off)]

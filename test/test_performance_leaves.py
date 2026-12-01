@@ -50,7 +50,7 @@ def test_sparse_range_cache_follows_edits_and_keeps_all_pullbacks():
     layer.double()
 
     def check():
-        source = NotLayer3.options(lanes)
+        source = NotLayer3.difference(lanes)
         whole = sigma_read(layer, source)[1:3]
         part = sigma_read(layer, source, start=1, end=3)
         torch.testing.assert_close(part, whole, rtol=0, atol=0)

@@ -80,9 +80,10 @@ def _above(owner, concepts, charted):
     inverse returns of the difference between each active concept's value
     and what it reads of those rows as they stand: the Sigma's way back
     (:meth:`Layers.SelectedSigma.back_rows`, the chart undone first where
-    ``charted``), the Not's exchange (a change of a symbol's value to its
-    for lane above zero, its against lane below), and the symbols' Pi's
-    way back in the log domain (:meth:`Layers.SparsePiLDU.back_logs`).
+    ``charted``, each symbol's share through its Not number), the change
+    of each column's value given to its lanes (for above zero, against
+    below), and the symbols' Pi's way back in the log domain
+    (:meth:`Layers.SparsePiLDU.back_logs`).
     Where no concept's value differs from its read, every row keeps its
     own value. Every weight it passes keeps its gradient."""
     from CandidateGrowth import visible_store
@@ -111,7 +112,7 @@ def _above(owner, concepts, charted):
         n = sigma.nOutput
         target = values[lo:lo + n]
         lanes = store.column_lanes(values, delayed)
-        stand = sigma.sums(NotLayer3.options(lanes), columns, torch.arange(n, device=device))
+        stand = sigma.sums(NotLayer3.difference(lanes), columns, torch.arange(n, device=device))
         wanted = target[..., 0] - target[..., 1]
         if charted and sigma.nonlinear:
             difference = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand), EPS_LOG)
@@ -122,7 +123,7 @@ def _above(owner, concepts, charted):
         active = target.detach().amax(-1) > 0
         difference = torch.where(active, difference, 0.)
         change = sigma.back_rows(difference, columns)[:room]
-        # The Not undone: the change of each symbol's value to its lanes.
+        # The change of each column's value given to its lanes.
         held = lanes[:room]
         given = held + signed_lanes(change)
         # The symbols' Pi undone in the log domain, from each symbol's lanes

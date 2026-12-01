@@ -32,7 +32,7 @@ def test_membership_fold_uses_the_input_dtype_and_growth_keeps_parameter_precisi
     from Layers import NotLayer3, sigma_read
     layer = SparseLayer(2, 1)
     layer.add_edge(0, 0, weight=.5)
-    field = NotLayer3.options(torch.tensor([[[.25, 0.]], [[.75, 0.]]], dtype=torch.float64))
+    field = NotLayer3.difference(torch.tensor([[[.25, 0.]], [[.75, 0.]]], dtype=torch.float64))
     value = sigma_read(layer, field)
     assert value.dtype == field.dtype
     gradient, = torch.autograd.grad(value.sum(), layer.values)
@@ -143,10 +143,9 @@ def test_conceptual_attention_layer_is_square_and_forbids_self_edges():
     from symbol_fixtures import store_columns
     ly = ConceptStore.square(8)   # 8 rows read 8 symbols and the bias, one column each
     assert (ly.nInput, ly.nOutput) == (9, 8)
-    # A row may not read a thing that holds its own concept, for or against.
-    for negated in (False, True):
-        with pytest.raises(ValueError, match="self-edge"):
-            ly.state(3, store_columns(ly, 3)[0], negated=negated)
+    # A row may not read a thing that holds its own concept.
+    with pytest.raises(ValueError, match="self-edge"):
+        ly.state(3, store_columns(ly, 3)[0])
 
 
 def test_conceptual_attention_union_uses_presence_chart():
@@ -159,7 +158,7 @@ def test_conceptual_attention_union_uses_presence_chart():
     u = torch.zeros(5, 1, 2)
     u[column, 0, 0] = .75
     from Layers import NotLayer3
-    out = ly(NotLayer3.options(u))
+    out = ly(NotLayer3.difference(u))
     torch.testing.assert_close(out[2], torch.tanh(torch.tensor([.5 * .75])))
     assert not out[:2].any()
 
@@ -167,7 +166,7 @@ def test_conceptual_attention_union_uses_presence_chart():
 def test_conceptual_attention_empty_union_is_absent():
     from Layers import NotLayer3
     ly = ConceptStore.square(3)
-    assert not ly(NotLayer3.options(torch.rand(4, 2, 2))).any()
+    assert not ly(NotLayer3.difference(torch.rand(4, 2, 2))).any()
 
 
 # -- concept relation store (on ConceptStore, not SparseLayer)

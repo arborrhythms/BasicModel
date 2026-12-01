@@ -234,19 +234,19 @@ class _Clock:
 
 
 def test_a_kind_reads_a_concept_one_step_back_and_the_step_is_the_percepts(monkeypatch):
-    """``gained`` reads ``x`` now and ``x`` one step back below zero (a Not
-    entry); ``before`` reads ``x`` one step back. Four steps: ``x``, ``x``,
+    """``gained`` reads ``x`` now and ``x`` one step back through the Not at
+    -1 (written by hand); ``before`` reads ``x`` one step back. Four steps: ``x``, ``x``,
     nothing, ``x``. Each step is a tick of the clock at which percepts are
     read, and each read of the concepts is an opening, so the concepts'
     store steps where the percepts' does: openings are compared with
     openings (plan §9.5). Nothing is
-    subtracted: "now and not before" is a sum of a row's option and its
-    delayed input's not-value in the ordinary Sigma."""
+    subtracted: "now and not before" is a sum of a row's value and its
+    delayed input's pair exchanged in the ordinary Sigma."""
     from FieldProjection import close
     cs, store, rows = _two_orders(monkeypatch)
     x, gained, before = rows['x'], rows['gained'], rows['before']
     weigh(cs, cs.add_concept_edge(gained, x), 1.)
-    weigh(cs, cs.link_delayed_concept(gained, x), 1., negated=True)
+    weigh(cs, cs.link_delayed_concept(gained, x), 1., not_value=-1.)
     weigh(cs, cs.link_delayed_concept(before, x), 1.)
     clock = _Clock()
     object.__setattr__(cs, '_model', clock)
@@ -276,8 +276,8 @@ def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch
     """A kind given an entry on ``x`` and one on ``x`` one step back, both at
     zero as MTM writes a link, is taught "x now and not before": the
     gradient reaches the delayed entry through the ordinary Sigma, and it
-    learns an entry above zero on the row and one below zero on its delayed
-    input."""
+    learns to read the row and to read its delayed input exchanged: weight
+    times Not above zero on the row and below zero on the delayed input."""
     cs, store, rows = _two_orders(monkeypatch)
     x, gained = rows['x'], rows['gained']
     own = cs.add_concept_edge(gained, x)
@@ -302,7 +302,7 @@ def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch
         if first is None:
             first = float(joined_grad(store)[delayed])
         optimizer.step()
-    weights = store.values.detach()
+    weights = (store.values * store.nots).detach()
     learned = dict(own=float(weights[own]), delayed=float(weights[delayed]), first_delayed_grad=first,
                    reads={name: round(float(field(now, earlier)), 3) for name, (now, earlier, _) in cases.items()})
     print(learned)
@@ -313,7 +313,7 @@ def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch
 def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(monkeypatch):
     """Alec, 2026-11-27: "What is active now includes the delayed symbolic
     activation if it is based on symbols." ``lost`` has an entry on ``x``
-    one step back and a Not entry on ``x`` now. Two openings, each read the
+    one step back and one on ``x`` now read through the Not at -1. Two openings, each read the
     way a sentence's opening is (the order-zero concepts of the percepts
     found, the closure that seats the field, then the forward that
     publishes): ``x`` then ``y``, and ``y`` then ``y``. With ``x`` now,
@@ -335,7 +335,7 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
         if code is not None:
             feature(cs, rows[name], 'ps', code, size=1.0)
     weigh(cs, cs.link_delayed_concept(rows['lost'], rows['x']), 1.)
-    weigh(cs, cs.add_concept_edge(rows['lost'], rows['x']), 1., negated=True)
+    weigh(cs, cs.add_concept_edge(rows['lost'], rows['x']), 1., not_value=-1.)
     extent = torch.tensor([[[0, 1]]])
 
     def opening(code):

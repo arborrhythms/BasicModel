@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from Layers import EPS_LOG, PiLayer3, NotLayer3, SelectedSigma
+from Layers import EPS_LOG, PiLayer3, SelectedSigma
 from symbol_fixtures import write_place
 from OrderZero import SparsePiLayer3, read_word
 
@@ -89,17 +89,18 @@ def test_a_row_with_no_member_present_or_none_at_all_reads_nothing():
 # Certificate 5: order zero, on rows (rule 62).
 
 class Order0:
-    """The Not and a Sigma over ``rows`` rows and ``concepts`` concepts, each
-    concept's list the rows of ``entries`` ``[(concept, row, sign)]``, each
-    weight written by hand at its sign: 1 a for entry, -1 a Not entry."""
+    """Order zero's Sigma over ``rows`` rows and ``concepts`` concepts,
+    signed and with no Not (``presences``), each concept's list the rows of
+    ``entries`` ``[(concept, row, sign)]``, each weight written by hand at
+    its sign. Each row is given as its two lanes and read as one signed
+    value, for less against."""
 
     def __init__(self, rows, concepts, entries=()):
-        self.not_ = NotLayer3(rows)
         lists = {}
         for concept, row, _ in entries:
             lists.setdefault(concept, []).append(row)
         K = max([1] + [len(held) for held in lists.values()])
-        self.sigma = SelectedSigma(rows, concepts, K)
+        self.sigma = SelectedSigma(rows, concepts, K, presences=True)
         if lists:
             table = torch.full((len(lists), K), -1)
             for k, held in enumerate(lists.values()):
@@ -109,16 +110,14 @@ class Order0:
             write_place(self.sigma, concept, row, float(sign))
 
     def __call__(self, lanes, inputs, rows):
-        return self.sigma(self.not_(lanes), inputs, rows)
+        return self.sigma(lanes[..., 0] - lanes[..., 1], inputs, rows)
 
 
 def test_the_sigma_reads_each_rows_signed_value_and_an_absent_row_changes_nothing():
-    """The Not offers each row's value (for less against) and not-value; a
-    concept reads each row it has an entry on by its weight, through a Not
-    entry the not-value,
-    ``tanh(sum w s - sum w_not s)``; a row at zero, a row not among the
-    inputs and a row it has no entry on change nothing; a concept with no
-    entry reads zero."""
+    """A concept reads each row it has an entry on, its value (for less
+    against), by its signed weight, ``tanh(sum w s)``; a row at zero, a row
+    not among the inputs and a row it has no entry on change nothing; a
+    concept with no entry reads zero."""
     order = Order0(6, 4, [(0, 0, 1), (0, 2, 1), (1, 1, 1), (1, 2, -1), (2, 5, 1)])
     sigma = order.sigma
     with torch.no_grad():
@@ -127,13 +126,13 @@ def test_the_sigma_reads_each_rows_signed_value_and_an_absent_row_changes_nothin
     inputs = [2, 0, 1, 4]
     y = order(lanes, inputs, [0, 1, 2, 3, -1])
     dense = torch.zeros(6, 4)
-    for concept, row, weight, negated in sigma.pairs():
-        dense[row, concept] = -weight if negated else weight
+    for concept, row, weight in sigma.pairs():
+        dense[row, concept] = weight
     signed = torch.zeros(6, 3)
     signed[inputs] = lanes[..., 0] - lanes[..., 1]
     expected = torch.tanh(signed.t() @ dense).t()
-    # Each weight is the entry's size, at zero or above; the sign is the Not's.
-    assert bool((sigma.weight >= 0).all()) and NotLayer3.entries(sigma).tolist() == [False, False, False, True, False]
+    # Order zero's weights are signed: the one written below zero stays so.
+    assert (sigma.w(occupied_only=True) < 0).tolist() == [False, False, False, True, False]
     torch.testing.assert_close(y[:4], expected, atol=1e-6, rtol=0)
     assert torch.equal(y[3], torch.zeros(3)) and torch.equal(y[4], torch.zeros(3))
     # An input row at zero, or one left out, changes nothing.
@@ -235,7 +234,7 @@ def test_the_order_zero_sigma_is_full_and_not_penalized(lesson):
     assert keys == {'order_zero.value'}
     assert sigma.rows_reading(3) == list(range(sigma.nOutput))
     print(dict(capacity=sigma.capacity, concepts=sigma.nOutput, rows=sigma.nInput,
-               not_entries=int(NotLayer3.entries(sigma).sum())))
+               below_zero=int((sigma.w() < 0).sum())))
 
 
 def test_the_sigma_is_held_in_tensors_allocated_beforehand():
@@ -243,9 +242,9 @@ def test_the_sigma_is_held_in_tensors_allocated_beforehand():
     sigma = SelectedSigma(4, 3, 2)
     before = (sigma.value.data_ptr(), sigma.table.data_ptr())
     sigma.select([0, 2], torch.tensor([[2, -1], [1, 3]]))
-    write_place(sigma, 2, 1, -.5)
+    write_place(sigma, 2, 1, .5)
     assert (sigma.value.data_ptr(), sigma.table.data_ptr()) == before
-    assert [i for i, _, _ in sigma.entries(0)] == [2] and sigma.entries(2)[0] == (1, .5, True)
+    assert [i for i, _ in sigma.entries(0)] == [2] and sigma.entries(2)[0] == (1, .5)
     assert [len(sigma.entries(c)) for c in range(3)] == [1, 0, 2] and sigma.rows_reading(2) == [0]
     restored = SelectedSigma(4, 3, 2)
     restored.load_state_dict(sigma.state_dict())
@@ -253,9 +252,9 @@ def test_the_sigma_is_held_in_tensors_allocated_beforehand():
 
 
 def test_a_word_reads_its_rows_entry():
-    """The word step reads its basic percept by the Pi of its two members,
-    the Not, and its concept by its entry on the row: the same value the
-    field read gives, for an entry and for a Not entry."""
+    """The word step reads its basic percept by the Pi of its two members
+    and its concept by its signed entry on the row: the same value the
+    field read gives, for a weight above zero and one below."""
     evidence = torch.tensor([[[.9, .8], [.5, -1.]]])
     mask = torch.ones(1, 2, 2, dtype=torch.bool)
     # The percept's value is the product of its members read at zero or
@@ -326,7 +325,7 @@ def test_square_every_nominated_row_brings_a_concept(lesson):
         test_no_row_on_a_first_reading(lesson)
     word, row, c_row = lesson['nominated']
     entries = owner.order_zero.entries(c_row)
-    assert len(entries) == owner.order_zero.nInput and any(weight != 1. for _, weight, _ in entries)
+    assert len(entries) == owner.order_zero.nInput and not any(weight == 1. for _, weight in entries)
     nominated = [r for r in range(len(basic.index)) if bool(basic.promoted[r])]
     concepts = {r: owner.concept_of_basic_percept(r) for r in nominated}
     print(dict(nominated_rows=len(nominated),
@@ -340,11 +339,10 @@ def _taught(cases, *, rows, steps=2000, project=False, seed):
     """One concept taught on readings of nominated rows. ``cases`` maps the
     present base percepts to the target; a conjunction row is present when
     all its members are. The concept has an entry on every row, each at
-    zero, so what is learned does not depend on a draw. Every weight is at
-    zero or above; the gradient may carry an entry through zero, which makes
-    it a Not entry (it reads the row's not-value): that is the only teaching
-    of the Not here. With ``project`` every entry is held on the value (its
-    learned number at zero or above), so there is no Not entry."""
+    zero, so what is learned does not depend on a draw. Order zero's
+    weights are signed: the gradient may carry one below zero, so that its
+    row tells against the concept. With ``project`` every weight is held at
+    zero or above, so no row tells against."""
     torch.manual_seed(seed)
     pi = SparsePiLayer3(len(rows), 4 * len(rows))
     keys = [('bp', r) for r in range(len(rows))]
@@ -363,7 +361,7 @@ def _taught(cases, *, rows, steps=2000, project=False, seed):
         return torch.stack(values)
 
     order = Order0(len(rows), 1, [(0, r, 1) for r in range(len(rows))])
-    sigma, not_ = order.sigma, order.not_
+    sigma = order.sigma
     with torch.no_grad():
         sigma.value.zero_()
     inputs = torch.stack([presence(present) for present in cases], 1)  # [rows, case, 2]
@@ -384,10 +382,10 @@ def _taught(cases, *, rows, steps=2000, project=False, seed):
     return order, read, base
 
 
-def _not_entries(order, floor=0.):
-    """Entries that are Not entries, of weight above ``floor``."""
-    sigma = order.sigma
-    return int((NotLayer3.entries(sigma) & (sigma.weight.detach()[:sigma.nnz] > floor)).sum())
+def _against(order, floor=0.):
+    """Entries whose signed weight is below ``-floor``: rows that tell
+    against the concept."""
+    return int((order.sigma.w(occupied_only=True).detach() < -floor).sum())
 
 
 def _with_rows(supports, conjunctions):
@@ -395,14 +393,15 @@ def _with_rows(supports, conjunctions):
     return [()] * len(supports) + [tuple(c) for c in conjunctions]
 
 
-def test_with_no_omission_there_is_no_not_entry_and_nothing_is_against():
-    """Certificate 23 (a): nothing expected fails to come, so nothing teaches
-    a Not entry, and the gradient makes none."""
+def test_with_no_omission_no_weight_goes_below_zero_and_nothing_is_against():
+    """Certificate 23 (a): nothing expected fails to come, so nothing
+    teaches a row to tell against, and the gradient carries no weight below
+    zero."""
     rows = _with_rows(((0, 1, 2), (3, 4, 5), (6, 7, 8)), ((0, 1),))
     seed = _drawn(1)[0]
     # What came is one; nothing expected failed to come.
     order, read, _ = _taught({(0,): 1., (1,): 1., (0, 1, 3): 1.}, rows=rows, seed=seed)
-    assert _not_entries(order) == 0 and bool((order.sigma.weight >= 0).all())
+    assert _against(order) == 0
     readings = {present: read(present) for present in [(), (0,), (1,), (2,), (0, 1, 3), (0, 2), (1, 2)]}
     print(dict(seed=seed, readings=readings))
     assert all(value >= 0 for value in readings.values())
@@ -424,17 +423,18 @@ def test_the_basic_level_learns_negative_patterning_and_conditioned_inhibition()
         one = dict(A=read((A,)), B=read((B,)), AB=read((A, B, AB)), nothing=read(()))
         patterning += one['A'] > .5 and one['B'] > .5 and one['AB'] < .5
         order, read, _ = _taught({(A,): 1., (A, X, AX): 0., (B,): 1.}, rows=rows, seed=seed)
-        two = dict(A=read((A,)), AX=read((A, X, AX)), X=read((X,)), not_entries=_not_entries(order, .01))
+        two = dict(A=read((A,)), AX=read((A, X, AX)), X=read((X,)), against=_against(order, .01))
         inhibition += two['A'] > .5 and two['AX'] < .5 and two['X'] < 0
         report.append(dict(seed=seed, patterning=one, inhibition=two))
     print(report)
     assert patterning == len(seeds) and inhibition == len(seeds)
 
 
-def test_the_basic_level_learns_xor_of_two_perceived_words_with_no_not_entry():
+def test_the_basic_level_learns_xor_of_two_perceived_words_with_no_weight_below_zero():
     """Certificate 23 (c): true and false each perceived at two places, a
-    row for each pair; every entry held on the value, so no Not entry. The Sigma starts at
-    zero, so what is learned does not depend on a draw: one run."""
+    row for each pair; every weight held at zero or above, so no row tells
+    against. The Sigma starts at zero, so what is learned does not depend
+    on a draw: one run."""
     seeds = _drawn(1)
     words = ((0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11))  # true1, false1, true2, false2
     pairs = ((0, 2), (0, 3), (1, 2), (1, 3))
@@ -448,9 +448,9 @@ def test_the_basic_level_learns_xor_of_two_perceived_words_with_no_not_entry():
                  zip(readings.values(), cases.values()))
         solved += ok
         report.append(dict(seed=seed, readings=list(readings.values()),
-                           not_entries=_not_entries(order)))
+                           against=_against(order)))
     print(report)
-    assert solved == len(seeds) and all(r['not_entries'] == 0 for r in report)
+    assert solved == len(seeds) and all(r['against'] == 0 for r in report)
 
 
 # The lesson's sixteen sentences, read once for the tests that read a model.
