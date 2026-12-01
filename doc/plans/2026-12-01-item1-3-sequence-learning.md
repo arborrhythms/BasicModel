@@ -99,6 +99,12 @@ wrote them.
 
 On what it is for (Alec, 2026-12-01): "part of the point of sequence
 learning: if we train word-object and object-word often enough, we will
-build up a khorlo of isness." (*Khorlo*, Tibetan *'khor lo*: a wheel.) The
-word leads to the object and the object back to the word, each by a learned
-transition, and the two close a wheel.
+build up a khorlo of isness." (*Khorlo*, Tibetan *'khor lo*; Alec: "better translated as a small vortex or
+whirlpool".) The word leads to the object and the object back to the word,
+each by a learned transition, and the two close a small whirlpool.
+
+A test that waits on this (agreed 2026-12-01):
+`test/test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other`
+expects a word and an intensity to come to read each other through
+alternation. The alternation lesson is this item's, so the test belongs to
+item 1.3 and fails until it is built.
