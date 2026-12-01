@@ -4617,6 +4617,30 @@ place: "two-rung ladder should be multiphasic, no mention of a ladder in
 that context." The embedding: "the docs should talk about the topology of
 conceptual space; that is the embedding of concepts in conceptual space."
 
+**Alec, 2026-12-01: Pi, Not, Sigma; the Not self-contained and the Sigma
+unsigned.** "Strict DNF is necessary; we are looking for formality in this
+layer in particular, and non-redundancy in weights, so capturing the
+redundancy in sign is a huge win." "NOT() can apply only to symbols, since
+they are zero-D, which is why it does not exist on the basic level." Of a
+Not ahead of the Pi: "That does not preserve the rationale ... So we need
+pi-not-sigma (OR(NOT(AND))) as our logic, which is DNF with DeMorgans? that
+is still formally correct, just not quite DNF, and it allows less negation
+than what we currently have, which is better computationally. I still object
+to NOT having to reach into SIGMA; we ought to be able to do this with an
+unsigned sigma and self-contained NOT. But we were not able to do so, so
+this remains future work unless you can get it to work that way, cleanly and
+simply."
+
+A toy of it (editor, the same day): the Not has no learned number. From each
+symbol's value it gives the value and the not-value (its sign changed), as
+two inputs; the Sigma is unsigned and holds an ordinary weight at or above
+zero on either. Order zero has no Not and an unsigned Sigma. Exclusive-or
+through order one, from 32 unseeded-style starts: 32 of 32 learned, worst
+error 6.3e-6, against 32 of 32 and 6.7e-6 with one signed weight a symbol;
+in no run did a symbol end with weight on both its value and its not-value.
+What failed before was one learned Not number multiplying one learned
+weight; here no two learned numbers multiply.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
