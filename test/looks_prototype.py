@@ -17,7 +17,7 @@ The parts, as the record names them:
   token being a letter, and a place row has weight on the two unsigned
   lanes of the token's place code. The binding is by token (§19.45).
 - *The Sigma* (rule 3). Each concept is ``tanh`` of a signed weight times
-  its row; the meta concept "word" is one row over the word concepts.
+  its row; the class "word" is one row over the word concepts.
 - *The pullback* (rule 36, §19.43). A request, a mask over concepts, is
   carried down to each percept as its share, ``activity * dR/dactivity``.
   It is computed twice: by the transposes of the same matrices with the
@@ -170,19 +170,19 @@ class FirstLayer:
         zwh = lw.exp()                                          # [K]
         cw = act(GAIN * zw)
         cwh = act(GAIN * zwh)
-        meta = act(GAIN * cw.sum(-1))
+        every = act(GAIN * cw.sum(-1))
         if self.places:
             logs = [self.place_log(bank.start_code, i) for i in range(len(self.places))]
             # The Sigma's weight on a place row is its gain over its magnitude.
             cp = torch.stack([act(GAIN * (log - peak).exp()) for log, peak in logs], -1)
         else:
             cp = torch.zeros(K, 0, dtype=a.dtype)
-        result = dict(word=cw, whole=cwh, meta=meta, place=cp, zw=zw)
+        result = dict(word=cw, whole=cwh, every=every, place=cp, zw=zw)
         if keep:
             slope = (lambda c: 1 - c ** 2) if sigma == 'slope' else torch.ones_like
             result['kept'] = dict(inside=inside, flat=flat, m=m, clamped=clamped, zw=zw, x=x,
                                   zwh=zwh, a=a, tok=tok, d_cw=slope(cw), d_cwh=slope(cwh),
-                                  d_meta=slope(meta))
+                                  d_every=slope(every))
         return result
 
 
@@ -191,21 +191,21 @@ class Request:
     """A mask over concepts on the for lane."""
     word: torch.Tensor = None       # [Nw]
     whole: float = 0.
-    meta: float = 0.
+    every: float = 0.
     place: torch.Tensor = None      # [Np]
 
     def value(self, out):
         total = out['word'].new_zeros(())
         if self.word is not None:
             total = total + (out['word'] * self.word).sum()
-        total = total + self.whole * out['whole'].sum() + self.meta * out['meta'].sum()
+        total = total + self.whole * out['whole'].sum() + self.every * out['every'].sum()
         if self.place is not None and out['place'].numel():
             total = total + (out['place'] * self.place).sum()
         return total
 
     @property
     def asks_what(self):
-        return (self.word is not None and bool(self.word.any())) or self.whole or self.meta
+        return (self.word is not None and bool(self.word.any())) or self.whole or self.every
 
     @property
     def asks_where(self):
@@ -219,8 +219,8 @@ def pullback_by_transposes(layer, bank, activity, request, *, sigma='slope'):
     K, V = len(bank.spans), len(layer.codebook)
     word = (torch.zeros_like(kept['zw']) if request.word is None else
             request.word.expand_as(kept['zw']).clone())
-    # meta = act(G sum_w cw): its row carries down to every word concept.
-    word = word + request.meta * kept['d_meta'][:, None] * GAIN
+    # every = act(G sum_w cw): its row carries down to every word concept.
+    word = word + request.every * kept['d_every'][:, None] * GAIN
     d_zw = word * kept['d_cw'] * GAIN                          # [K, Nw]
     d_L = (d_zw * kept['zw']) @ layer.W                        # W transposed
     # The floor passes no gradient below it.
@@ -251,7 +251,7 @@ def projection(layer, bank, request):
     rows = torch.zeros(len(layer.vocabulary), dtype=torch.float64)
     if request.word is not None:
         rows = rows + request.word
-    rows = rows + request.meta
+    rows = rows + request.every
     letters = rows @ (layer.W > 0).to(rows.dtype)              # [V]
     value = letters[bank.what] * (bank.token >= 0)
     if request.whole:
@@ -303,7 +303,7 @@ def look(layer, bank, request, *, dim='inside', at='percept', sigma='weights'):
         starts = torch.tensor([lo for lo, _ in bank.spans])
         factor = where[starts]
         out = dict(out, word=out['word'] * factor[:, None], whole=out['whole'] * factor,
-                   meta=out['meta'] * factor)
+                   every=out['every'] * factor)
     out['what'], out['where'], out['activity'] = what, where, what * where
     return out
 
@@ -401,7 +401,7 @@ def order_trial(layer, codebook, *, start=-3., steps=150, rate=.05, capacity=409
                 concentration=200., sharpness=10.):
     """Teach where the next look's place goes, with the gradient on the request alone.
 
-    Each look asks for the meta concept and for a place at the end of the
+    Each look asks for the class of words and for a place at the end of the
     word read last plus a taught offset (the first look is at the start).
     The loss asks the next word of the sentence to be the most active. The
     offset starts inside the word just read. Returns the offset before and
@@ -409,7 +409,7 @@ def order_trial(layer, codebook, *, start=-3., steps=150, rate=.05, capacity=409
     """
     offset = torch.tensor(float(start), dtype=torch.float64, requires_grad=True)
     banks = [Bank.read(text, codebook, capacity=capacity) for text in LESSON]
-    request = Request(meta=1.)
+    request = Request(every=1.)
 
     def run(train):
         total, in_order = offset.new_zeros(()), 0

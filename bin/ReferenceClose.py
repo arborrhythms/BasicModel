@@ -167,8 +167,6 @@ class ReferenceClose(nn.Module):
 
     def _event_symbol(self, reference):
         """A captured lexical verb reads its declared object, never a word alias."""
-        if self.components.owner._concept_row_of(reference) is not None:
-            return reference
         objects = self.components.owner.definitions.objects(reference)
         return objects[0] if len(objects) == 1 else reference
 
@@ -224,8 +222,7 @@ class ReferenceClose(nn.Module):
         else:
             referents = tuple(value for value in (entry.native, entry.symbol)
                               if value is not None)
-        own = {name, *owner.definitions.objects(name),
-               *owner.interpret.remembered_objects(name)}
+        own = {name, *owner.definitions.objects(name)}
         return bool(referents) and all(value in own for value in referents)
 
     def history_value(self, reference):

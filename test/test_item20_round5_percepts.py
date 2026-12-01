@@ -282,15 +282,13 @@ def test_native_typed_slots_and_composed_whole_keep_the_basic_member_pullback(tm
         model.End()
 
 
-def test_admitted_form_with_weak_definition_remains_known_without_a_denotation():
+def test_admitted_form_remains_known_without_a_denotation():
+    """A word is known before anything reads it: until an object is stated
+    for it, interpret gives none and invents none."""
     from test_cs_sparse_weights import _cs
-    from order_fixtures import force_order
     owner = _cs()
     word = recurrent_word(owner.interpret, (97,), (), form='weak-definition')
-    concept = owner.new_concept(); force_order(owner, concept, 0)
-    owner._csw_concept_row(0, concept)
-    owner.interpret.define(word, concept, evidence=(0., 0.))
-    assert word in owner.definitions.word_ids and not owner.definitions.objects(word)
+    assert owner.interpret.no_object(word) and not owner.definitions.objects(word)
     assert recurrent_word(owner.interpret, (97,), (), form='weak-definition') == word
     before = dict(owner._concept_allocator.concepts)
     assert owner.interpret.forward(word) is None

@@ -142,12 +142,12 @@ def test_form_sets_survive_checkpoint_and_missing_order_stays_unknown():
     cs, ids, row = vocabulary()
     source = _model_with(cs, SimpleNamespace())
     source.symbolSpace = torch.nn.Module()
-    source.symbolSpace.ltm_store = cs.definitions._store()
+    source.symbolSpace.ltm_store = cs._concept_allocator.parts
     saved = source._collect_structural_extras()
     restored = _cs(nS=256, order=3)
     target = _model_with(restored, SimpleNamespace())
     target.symbolSpace = torch.nn.Module()
-    target.symbolSpace.ltm_store = restored.definitions._store()
+    target.symbolSpace.ltm_store = restored._concept_allocator.parts
     target.symbolSpace.ltm_store.load_state_dict(source.symbolSpace.ltm_store.state_dict())
     target._restore_structural_extras(saved)
     assert restored.word_concepts('cat') == tuple(sorted([restored.definitions.word(form='cat'), *ids]))

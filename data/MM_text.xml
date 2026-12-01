@@ -69,7 +69,7 @@
     <nInput>8</nInput>
     <nInputDim>22</nInputDim>
     <!-- Eight rows are reserved by the core symbolic taxonomy before the
-         first learned word/whole/META is allocated.  Keep enough declared
+         first learned word or whole is allocated.  Keep enough declared
          fixed capacity for the complete XOR epoch; runtime codebook growth
          would replace the optimizer-owned Parameter. -->
     <nVectors>64</nVectors>

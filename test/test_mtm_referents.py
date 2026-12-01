@@ -34,10 +34,13 @@ def place(bank, row, pair):
         bank.mereology.placement_dirty[row] = True
 
 
-def test_referent_is_frozen_and_ambiguity_is_shared_with_reading():
+def test_referent_is_frozen_and_the_choice_is_shared_with_reading():
+    """A word's object is the concept it reads and that reads it; the read
+    learns nothing, and where the word names two objects the referent, the
+    reading and the sentence read choose the same one."""
     owner, _, _, _, concepts, _ = world()
     name, obj = concepts
-    owner._concept_allocator.named_identities[name] = {obj}
+    assert owner.interpret.define(name, obj)
     before = owner.mtm.state()
     for mandatory in (False, True):
         owner.interpret.mandatory = mandatory
@@ -52,17 +55,17 @@ def test_referent_is_frozen_and_ambiguity_is_shared_with_reading():
                 # a held word reference resolves independently of that choice.
                 assert owner.interpret.reading(name)[0] == name
                 assert owner.mtm.state()['names'] == before['names']
+    owner._online_learning_frozen = False
     other = owner.new_concept()
     from order_fixtures import force_order
     force_order(owner, other, 0)
     owner._csw_concept_row(0, other)
-    owner._concept_allocator.named_identities[name].add(other)
+    assert owner.interpret.define(name, other)
     assert owner.interpret.sentence_referents(torch.tensor([[-1]])).item() == -1
-    with pytest.raises(ValueError, match='ambiguous identity reading'):
-        owner.interpret.sentence_referents(torch.tensor([[-1], [name]]))
-    for read in (owner.interpret.referent, owner.interpret.reading):
-        with pytest.raises(ValueError, match='ambiguous identity reading'):
-            read(name)
+    chosen = owner.interpret.referent(name)
+    assert chosen in (obj, other)
+    assert owner.interpret.reading(name)[0] == chosen
+    assert owner.interpret.sentence_referents(torch.tensor([[name]])).item() == chosen
 
 
 def test_description_reads_its_own_distinguishing_coordinate():

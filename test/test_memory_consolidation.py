@@ -197,18 +197,19 @@ def test_standalone_order_one_composite_gets_a_site_through_its_head():
 def test_definition_cache_rebuilds_after_forgetting_and_restore():
     from test_definition_rows import model, admit
     from Definitions import DefinitionIndex
+    from definition_fixtures import forget_definition
+    import copy
     m = model()
     owner = m._concept_owner()
     word, obj = admit(m, 'sample')
-    parts, index = owner._concept_allocator.parts, owner.definitions
-    saved = {key: value.clone() for key, value in parts.state_dict().items()}
-    edge = index.row(word, obj)
-    parts.retain([row for row in parts.indices().tolist() if row != edge])
+    store, index = owner._concept_allocator.layer(0), owner.definitions
+    saved = copy.deepcopy(store.orders_state())
+    forget_definition(owner, word, obj)
     assert index.objects(word) == () and index.words(obj) == ()
-    parts.load_state_dict(saved)
+    store.load_orders_state(saved)
     assert index.objects(word) == (obj,) and index.words(obj) == (word,)
-    rebuilt = DefinitionIndex(parts, owner._concept_allocator)
-    assert rebuilt.row(word, obj) == edge and rebuilt.description(word) == index.description(word)
+    rebuilt = DefinitionIndex(owner._concept_allocator)
+    assert rebuilt.objects(word) == (obj,) and rebuilt.description(word) == index.description(word)
 
 
 def test_event_without_factored_refs_uses_the_captured_verb_reading(monkeypatch):
@@ -224,13 +225,15 @@ def test_event_without_factored_refs_uses_the_captured_verb_reading(monkeypatch)
     word = alloc.new_concept()
     alloc.symbol_types[word] = {'word'}
     alloc.symbol_types[verb] = {'concept', 'object'}
+    # A word reads its object, and is read by it, through its row.
+    from order_fixtures import force_order
+    force_order(f.cs, word, 0)
+    f.cs._csw_concept_row(0, word)
     # §52 item 109: only the definition writer names this lexical pair.
-    f.cs.interpret.define(word, verb,
+    assert f.cs.interpret.define(word, verb,
         description=dict(forms=('event-form',), parts=((901,),), wholes=()))
     # A captured record can carry the lexical handle when the factored view
-    # is absent; the word has no conceptual seat in this fixture.
-    from Spaces import _concept_alloc_of
-    assert f.cs._concept_row_of(word) is None
+    # is absent.
     identity = dict(clause.identity)
     identity['event'] = tuple(word if index == 3 else value for index, value in enumerate(identity['event']))
     clause = replace(clause, factored_refs=None, identity=identity)

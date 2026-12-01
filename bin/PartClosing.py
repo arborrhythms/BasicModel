@@ -350,8 +350,7 @@ class PartClosing:
             names = ((side[1],) if 'word' in self.alloc.symbol_types.get(side[1], ())
                      else self.owner.definitions.words(side[1]))
         for name in names:
-            row = self.parts.find(*evidence_refs)
-            self.owner.interpret.define(name, parent, evidence=(float(self.parts.truth_plus[row]), float(self.parts.truth_minus[row])))
+            self.owner.interpret.define(name, parent)
 
     def _observe_equality(self, left, right, record, pair):
         words = tuple(child['value'].word_id for child in record['children'])

@@ -66,7 +66,7 @@ def test_two_event_witnesses_raise_the_named_object_without_work(tmp_path, monke
     monkeypatch.setattr(QueryWorkBudget, 'consume', lambda *a, **k: pytest.fail('equality raise charged work'))
     pointer = alloc.singleton_values.data_ptr()
     equal_close(cs, store, first, word)
-    assert cs.interpret.forward(word) == word and alloc.order_of(word) == 0
+    assert cs.interpret.forward(word) is None and alloc.order_of(word) == 0
     equal_close(cs, store, second, word)
     assert not alloc.raised and not cs.definitions.objects(word)
     assert [alloc.parts.find((OCCURRENCE, member), (SYMBOL, word)) is not None
@@ -74,7 +74,7 @@ def test_two_event_witnesses_raise_the_named_object_without_work(tmp_path, monke
     third = event(cs, store, 3)
     equal_close(cs, store, third, word)
     parent = cs.interpret.forward(word)
-    assert parent != word and cs._row_order(cs._concept_row_of(parent)) == alloc.order_of(parent) == 1
+    assert parent is not None and cs._row_order(cs._concept_row_of(parent)) == alloc.order_of(parent) == 1
     assert set(alloc.parts.parts((SYMBOL, parent))) == {(OCCURRENCE, m) for m in (first, second, third)}
     assert alloc.singleton_values.data_ptr() == pointer
     fourth = event(cs, store, 4)
@@ -106,7 +106,7 @@ def test_only_distinct_published_identities_raise(same_token, same_value, raises
     third = event(cs, store, 3, order=1, value=.9, token=True)
     equal_close(cs, store, third, word)
     result = cs.interpret.forward(word)
-    assert (result != word) == raises
+    assert (result is not None) == raises
     if raises:
         assert cs._row_order(cs._concept_row_of(result)) == 2
         assert set(alloc.parts.parts((SYMBOL, result))) == {(OCCURRENCE, m) for m in (first, second, third)}

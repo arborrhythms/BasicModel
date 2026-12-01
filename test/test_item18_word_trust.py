@@ -8,38 +8,42 @@ from nomination_fixtures import recurrent_word
 pytestmark = pytest.mark.assessment_rung(1)
 
 
-def test_88_read_word_fixes_its_objects_radius_without_freezing_its_content():
+def test_88_a_named_objects_radius_is_its_views_and_its_content_is_not_frozen():
     from test_trust_round1 import learned
     from definition_fixtures import agreeing_views
     from ConceptTrust import observe, positive_length
     owner, store, obj, atoms = learned(1)
     word = recurrent_word(owner.interpret, [4], [], form='wug')
     agreeing_views(owner, word)
-    row = owner.interpret.define(word, obj)
-    assert positive_length(owner, obj) == 1.
-    assert float(store.parts.truth_plus[row]) == 1.
+    # Naming the object sets no radius by hand: it stays its views'.
+    before = positive_length(owner, obj)
+    assert owner.interpret.define(word, obj)
+    assert positive_length(owner, obj) == before
+    assert owner.definitions.objects(word) == (obj,)
     assert not owner.is_frozen(obj)
     observe(owner, obj, atoms[1])
-    assert positive_length(owner, obj) == 1.
+    radius = positive_length(owner, obj)
     bank = owner.similarity_codebook
     state = {key: value.clone() for key, value in bank.state_dict().items()}
     bank.load_state_dict(state)
     bank.trust.refresh(obj)
-    assert positive_length(owner, obj) == 1.
+    assert positive_length(owner, obj) == radius
 
 
-@pytest.mark.parametrize('trust', (0., .75))
-def test_88_stated_definition_keeps_the_callers_trust(trust):
+def test_88_a_stated_definition_ties_the_two_and_moves_no_trust():
+    """Stating that a word names an object makes the two read each other,
+    and no row's trust moves: no trust is held between the word and the
+    object, which are tied."""
     from test_trust_round1 import learned
     owner, store, obj, atoms = learned(1)
     word = recurrent_word(owner.interpret, [4], [], form='wug')
     from test_thought_model_fixture import trusted_premises
     trusted_premises(owner, ('sym', word), ('sym', obj))
     before = owner.similarity_codebook.trust.lengths.clone()
-    row = owner.interpret.define(word, obj, trust=trust)
-    assert float(store.parts.truth_plus[row]) == pytest.approx(trust)
-    assert owner.interpret.forward(word) == (obj if trust >= .5 else None)
-    assert float(store.parts.truth_plus[row]) == pytest.approx(trust)
+    relations = len(store.parts)
+    assert owner.interpret.define(word, obj)
+    assert owner.interpret.forward(word) == obj
+    assert len(store.parts) == relations
     torch.testing.assert_close(owner.similarity_codebook.trust.lengths, before, rtol=0, atol=0)
 
 
@@ -83,11 +87,10 @@ def test_88_scalar_definition_reads_one_after_the_same_six_views(named_scalar_mo
     store = owner._closed_clause_store()
     for name, obj in objects.items():
         word = owner.interpret.word_for_form(name)
-        row = owner.definitions.row(word, obj)
         from WordTies import ties
         tie = ties(owner).get(word, obj)
         assert tie.views == 6 and tie.certainty == 1.
-        assert float(store.parts.truth_plus[row]) == 1.
+        assert obj in owner.definitions.objects(word)
 
 
 def test_88_derived_code_reads_do_not_rebuild_definition_index(named_scalar_model, monkeypatch):
@@ -98,7 +101,6 @@ def test_88_derived_code_reads_do_not_rebuild_definition_index(named_scalar_mode
     form, obj = next(iter(objects.items()))
     word = owner.interpret.word_for_form(form)
     expected = index.objects(word)
-    row = index.row(word, obj)
     before = {name: getattr(parts, name).clone() for name in ('truth_plus', 'truth_minus', 'activity')}
     calls, rebuild = [], index.rebuild
     def record_rebuild():
@@ -111,13 +113,14 @@ def test_88_derived_code_reads_do_not_rebuild_definition_index(named_scalar_mode
     assert calls == []
     for name, value in before.items():
         torch.testing.assert_close(getattr(parts, name), value, rtol=0, atol=0)
-    # A genuine evidence write still invalidates the same derived index.
-    parts.add(obj, word, truth_minus=.2)
-    assert index.objects(word) == expected
+    # A new statement in the graph invalidates the same derived index.
+    other = owner.new_concept(order=0)
+    owner._csw_concept_row(0, other)
+    assert owner.interpret.define(word, other)
+    assert index.objects(word) == tuple(sorted((*expected, other)))
     assert calls == [1]
-    assert float(parts.evidence(row)[1]) == pytest.approx(.2)
     bank.lookup_rows([owner._concept_row_of(obj)])
-    assert index.objects(word) == expected
+    assert calls == [1]
     assert calls == [1]
 
 

@@ -31,10 +31,10 @@ EXTRA = ('Fe li x is here.', 'xileF is here.', 'The cat is there.')
 
 def test_a_the_304_requests():
     """(a) The scratch check of §19.52 (rule 2's rows: a word's row reads its
-    own form and its letters; the word Sigma ``tanh(G z)``; the meta concept
+    own form and its letters; the word Sigma ``tanh(G z)``; the class of words
     ``tanh(G sum c)``): the request carried down by the transposes as built
     (each Sigma by its weights, the Pi by its derivative) and by the ways
-    back (the Sigmas' inverses, the meta concept's by the pseudoinverse,
+    back (the Sigmas' inverses, the class of words' by the pseudoinverse,
     then each row's read of each occurrence, its own entries), each with the
     mask as asked and bounded (a mask of ones and nothings is its own
     bound). Asked words present and returned exactly; a word present and
@@ -63,19 +63,19 @@ def test_a_the_304_requests():
         z = (a.clamp_min(EPS).log() @ W.T).exp()
         return torch.tanh(G * z)
 
-    def transposes(m, mask, meta):
+    def transposes(m, mask, every):
         a = m.clone().requires_grad_()
         z = (a.clamp_min(EPS).log() @ W.T).exp()
         c = G * z                                       # the Sigma by its weights
-        asked = (c * mask).sum() + meta * (G * c.sum(-1)).sum()
+        asked = (c * mask).sum() + every * (G * c.sum(-1)).sum()
         g, = torch.autograd.grad(asked, a)
         return (m * g).clamp(0, 1)
 
-    def ways_back(m, mask, meta):
+    def ways_back(m, mask, every):
         # The word Sigma is diagonal (weight G): its inverse asks each row
-        # mask / G; the meta concept's Sigma (one row of G) asks every word
+        # mask / G; the class of words' Sigma (one row of G) asks every word
         # concept alike, by its pseudoinverse, 1 / (V G), and so every row.
-        asked = mask / G + meta / (len(vocab) * G * G)
+        asked = mask / G + every / (len(vocab) * G * G)
         salience = m * ((asked[None] @ (W > 0).double()) > 0)          # each row's read of its entries
         return m * (salience > 0)                                       # the most salient are returned
 
@@ -86,14 +86,14 @@ def test_a_the_304_requests():
     counts = {}
     for s in LESSON + EXTRA:
         words, m = entries(s)
-        for name, mask, meta in [(w, torch.eye(len(vocab), dtype=torch.float64)[vocab.index(w)], 0.) for w in vocab] + \
-                [('meta', torch.zeros(len(vocab), dtype=torch.float64), 1.)]:
-            want = {(k, w) for k, w in enumerate(words) if w in vocab and (name == 'meta' or w == name)}
+        for name, mask, every in [(w, torch.eye(len(vocab), dtype=torch.float64)[vocab.index(w)], 0.) for w in vocab] + \
+                [('every', torch.zeros(len(vocab), dtype=torch.float64), 1.)]:
+            want = {(k, w) for k, w in enumerate(words) if w in vocab and (name == 'every' or w == name)}
             for how, way in (('transposes', transposes), ('ways back', ways_back)):
                 for bound in ('as asked', 'bounded'):
                     # A mask of ones and nothings: bounded by shared size, each
                     # asked concept's code is wholly held; the request is unchanged.
-                    got = returned(way(m, mask, meta), words)
+                    got = returned(way(m, mask, every), words)
                     key = (how, bound)
                     exact, missed = counts.get(key, (0, 0))
                     counts[key] = (exact + (got == want), missed + bool(want - got))

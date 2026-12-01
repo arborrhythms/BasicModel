@@ -52,9 +52,9 @@ def agreement(layer, codebook):
             live = (bank.token >= 0).to(torch.float64)
             draws = [live] + [torch.rand(len(text), generator=generator, dtype=torch.float64) * live
                               for _ in range(3)]
-            requests = [Request(meta=1.), Request(whole=1.), Request(word=one_hot(layer, bank.words[-2])),
+            requests = [Request(every=1.), Request(whole=1.), Request(word=one_hot(layer, bank.words[-2])),
                         Request(word=torch.rand(len(layer.vocabulary), generator=generator,
-                                                dtype=torch.float64), whole=.5, meta=.3)]
+                                                dtype=torch.float64), whole=.5, every=.3)]
             for activity in draws:
                 for request in requests:
                     a = pullback_by_transposes(layer, bank, activity, request, sigma=sigma)
@@ -66,15 +66,15 @@ def agreement(layer, codebook):
 
 
 VARIANTS = (
-    ('meta', 'slope', 'percept'), ('meta', 'weights', 'percept'),
+    ('every', 'slope', 'percept'), ('every', 'weights', 'percept'),
     ('word', 'weights', 'percept'), ('whole', 'weights', 'percept'),
     ('absent', 'weights', 'percept'),
     ('place', 'weights', 'percept'), ('place', 'weights', 'token'),
-    ('meta+place', 'weights', 'percept'), ('meta+place', 'weights', 'token'))
+    ('every+place', 'weights', 'percept'), ('every+place', 'weights', 'token'))
 
 
 def requests_table(layer, codebook):
-    print('### Five requests on the sixteen sentences, and the meta concept with a place\n')
+    print('### Five requests on the sixteen sentences, and the class of words with a place\n')
     print(f'Place rows: capacity {CAPACITY}, concentration {CONCENTRATION:g}, applied inside the products.\n')
     print('| Request | Sigma passed by | Place read at | Word meant | Taken as meant, first of equals | Taken as meant, largest of equals | Taken with a tie | Returned on "This is Felix."; taken | Projection on "This is Felix." |')
     print('| --- | --- | --- | --- | ---: | ---: | ---: | --- | --- |')
@@ -83,8 +83,8 @@ def requests_table(layer, codebook):
         for text in LESSON:
             bank = Bank.read(text, codebook, capacity=CAPACITY)
             layer.places = []
-            if kind == 'meta':
-                request, meant = Request(meta=1.), None
+            if kind == 'every':
+                request, meant = Request(every=1.), None
             elif kind == 'word':
                 meant = bank.words[-2]
                 request = Request(word=one_hot(layer, meant))
@@ -95,7 +95,7 @@ def requests_table(layer, codebook):
             elif kind == 'place':
                 request, meant = Request(place=place_request(layer, bank, 1)), bank.words[1]
             else:
-                request = Request(meta=1., place=place_request(layer, bank, 2))
+                request = Request(every=1., place=place_request(layer, bank, 2))
                 meant = bank.words[2]
             out = look(layer, bank, request, sigma=sigma, at=at)
             word, token, value, ties = interpret(layer, bank, out)
@@ -111,11 +111,11 @@ def requests_table(layer, codebook):
                 proj = projection(layer, bank, request) if request.asks_what else out['where']
                 example = (returned(layer, bank, out), projected(bank, proj),
                            f'{word}@{token}' if word else '(none)', ties)
-        meant_text = {'meta': 'any word', 'word': 'the last word', 'whole': 'any word',
+        meant_text = {'every': 'any word', 'word': 'the last word', 'whole': 'any word',
                       'absent': '`dog`: nothing', 'place': 'the word at token 1',
-                      'meta+place': 'the word at token 2'}[kind]
-        ok = f'{meant_ok} of 16' if kind not in ('meta', 'whole') else '—'
-        large = f'{largest_ok} of 16' if kind not in ('meta', 'whole') else '—'
+                      'every+place': 'the word at token 2'}[kind]
+        ok = f'{meant_ok} of 16' if kind not in ('every', 'whole') else '—'
+        large = f'{largest_ok} of 16' if kind not in ('every', 'whole') else '—'
         print(f'| {kind} | its {sigma} | {at} | {meant_text} | {ok} | {large} | {tied} of 16 | {example[0]}; {example[2]} | {example[1]} |')
     print()
 
@@ -150,14 +150,14 @@ def cost_table(layer, codebook):
 
 def dimming_table(layer, codebook):
     text = 'This is Felix.'
-    print(f'### Dimming by the asking row: the meta concept with a place at token 2, on "{text}"\n')
+    print(f'### Dimming by the asking row: the class of words with a place at token 2, on "{text}"\n')
     print('| Concentration | Read at | Applied | This@0 | is@1 | Felix@2 | Taken |')
     print('| ---: | --- | --- | ---: | ---: | ---: | --- |')
     bank = Bank.read(text, codebook, capacity=CAPACITY)
     for concentration in (12.5, 50., 200., 800., 3200.):
         for at in ('percept', 'token'):
             for dim in ('inside', 'once'):
-                request = Request(meta=1., place=place_request(layer, bank, 2, concentration))
+                request = Request(every=1., place=place_request(layer, bank, 2, concentration))
                 out = look(layer, bank, request, dim=dim, at=at)
                 best = out['word'].max(-1).values.tolist()
                 w, k, value, ties = interpret(layer, bank, out)

@@ -403,7 +403,7 @@ def test_49_collections_of_values_are_told_apart():
     from symbol_fixtures import write_place
     names = list(collections)
     K = max(len(collections[name]) for name in names)
-    sigma = SelectedSigma(basic.capacity, len(names), K, presences=True)
+    sigma = SelectedSigma(basic.capacity, len(names), K)
     sigma.select(range(len(names)), torch.tensor([list(collections[name]) + [-1] * (K - len(collections[name]))
                                                   for name in names]))
     for c, name in enumerate(names):

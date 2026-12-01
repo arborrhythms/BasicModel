@@ -252,8 +252,8 @@ class MereologicalCodes(nn.Module):
         rows = (sentence > 0).nonzero().flatten()
         key = self.reading_key(reading)
         self.place_rows(rows.tolist(), sentence, key)
-        from ConceptPlacement import meta_groups
-        self.place_groups(meta_groups(self.owner, context), key)
+        from ConceptPlacement import class_groups
+        self.place_groups(class_groups(self.owner, context), key)
         return (context, key) if with_key else context
 
     def placement_extras(self):

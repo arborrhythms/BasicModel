@@ -246,6 +246,9 @@ class Evaluation:
         if (lexical > 0 and program.interpret_forced and
                 (staged_rows is None or staged_rows[word] >= 0)):
             identity = owner.interpret.referent(lexical, batch=self.stream)
+            if identity is None:
+                # A word with no object stands for itself.
+                identity = lexical
             row = owner._concept_row_of(identity)
             if identity == lexical and staged_ids is not None:
                 pending = staged_ids[word]

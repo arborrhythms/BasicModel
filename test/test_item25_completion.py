@@ -255,6 +255,9 @@ def _sign_equation(f, form, label, position):
             with torch.no_grad():
                 owner.similarity_codebook.W[owner._concept_row_of(word)].copy_(torch.eye(store.nDim)[len(words)])
         identity, row, order = owner.interpret.reading(word)
+        if identity is None:
+            # A word with no object stands for itself.
+            identity, row, order = owner.interpret.literal(word)
         ids.append(identity); words.append(word); rows.append(row); orders.append(order)
         values.append(owner.similarity_codebook.lookup_rows(row).detach())
     sign = next(i for i,r in enumerate(f.unary) if r.method_name == 'sign')
@@ -343,7 +346,7 @@ def test_sign_question_reads_the_latest_named_token_and_no_concept_for_an_unname
             before=pool.value_of(reference))
         assert resolver.coordinates(pool.value_of(reference)).sum() > 0
     observe(occurrence, 1)
-    target, = f.cs.interpret.remembered_objects(label)
+    target, = f.cs.interpret.denotations(label)
     with torch.no_grad():
         f.cs.similarity_codebook.W[f.cs._concept_row_of(target)].copy_(observed)
     assert f.cs.definitions.objects(label) == (target,)

@@ -71,16 +71,12 @@ def test_actual_serial_leaf_pairs_forms_and_meanings_and_perception_owns_forms(e
     # grammar's declarations (sigma-pi §21, rule 20).
     declared = {owner._concept_row_of(cid) for cid in owner._concept_allocator.declared_classes.values()}
     assert bool((rows[:, :1] >= 0).all())
-    # Each word read has its blank object one order above it (rule 20): the
-    # grammar's object rows are the blanks, each read through its word's
-    # form, and the words' own rows are seated beside them.
+    # Each word read has no object (rule 20) and stands for itself: the
+    # grammar's object rows are the words' own rows.
     words = rows.clone()
-    for index, row in enumerate(rows.reshape(-1).tolist()):
-        if row >= 0:
-            obj = owner.concept_id_at_row(row)
-            assert 'blank' in owner._concept_allocator.symbol_types[obj]
-            word, = (w for w, objs in owner._concept_allocator.named_identities.items() if obj in objs)
-            words.view(-1)[index] = owner._concept_row_of(word)
+    for row in rows[rows >= 0].tolist():
+        word = owner.concept_id_at_row(row)
+        assert word in owner._concept_allocator.word_descriptions and owner.interpret.referent(word) is None
     assert set(owner._concept_allocator.layer()._tensor_row_keys) == set(rows[rows>=0].tolist()) | set(words[words>=0].tolist()) | {owner._concept_row_of(cid) for cid in owner._concept_allocator.formal_arguments.values()} | seats | declared
     width = cb.mereology.percept_width
     torch.testing.assert_close(atoms[rows>=0][..., :width], cb.lookup_rows(words[rows>=0])[..., :width])

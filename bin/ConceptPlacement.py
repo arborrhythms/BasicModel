@@ -56,7 +56,7 @@ def identity_start(owner, identity, words):
         scores = normalize(table[rows], dim=-1) @ normalize(table[own], dim=-1)
         selected = scores.argsort(descending=True, stable=True)[:count].tolist()
         objects.update(cid for index in selected
-            for cid in alloc.named_identities.get(candidates[index], ())
+            for cid in owner.definitions.objects(candidates[index])
             if alloc.order_of(cid) == order and owner._concept_row_of(cid) is not None)
     if objects:
         value = table[[owner._concept_row_of(cid) for cid in sorted(objects)]].mean(0)
@@ -88,8 +88,8 @@ def promotion_seat(owner, order, *, context):
     return True
 
 
-def meta_groups(owner, context):
-    """Active classes and definition rows select same-order member groups."""
+def class_groups(owner, context):
+    """Active classes, and words with their objects, select same-order member groups."""
     from ConceptHierarchy import members
     alloc = owner._concept_allocator
     active = {owner.concept_id_at_row(row) for row in (context > 0).nonzero().flatten().tolist()}
@@ -113,10 +113,10 @@ def meta_groups(owner, context):
                 groups.append((movers, tuple(row for _, row in entries), (*key, order)))
 
     for parent in sorted(active):
-        collect(members(owner, parent), ('meta', parent), objects_only=True)
+        collect(members(owner, parent), ('class', parent), objects_only=True)
     index = owner.definitions
     pairs = {(word, obj) for word in active for obj in index.objects(word)}
     pairs.update((word, obj) for obj in active for word in index.words(obj))
     for word, obj in sorted(pairs):
-        collect((word, obj), ('definition', index.row(word, obj)))
+        collect((word, obj), ('definition', word, obj))
     return groups

@@ -1,6 +1,6 @@
 """Certificate 52 (sigma-pi §21, rule 60): the query on LTM matches the top of
 STM's stack and pushes its top row there; and rule 65 as far as the key's
-entry: an uncertain object fills no slot."""
+entry: each object fills its own slot."""
 from dataclasses import replace
 
 import pytest
@@ -134,16 +134,13 @@ def test_52d_nothing_on_the_stack_or_a_top_with_no_entry_pushes_nothing():
     assert w.depth() == depth and w.top() == 'thought'
 
 
-def test_65_an_uncertain_object_in_the_key_fills_no_slot_its_word_does():
+def test_65_each_object_in_the_key_fills_its_own_slot():
+    """No object is kept as a word's: with no blank objects, an object a
+    word names fills its own slot, as every object does."""
     from EpisodicMemory import stm_key
-    from Spaces import _concept_alloc_of
     w = world()
     a, b, c, d = w.objects
-    alloc = _concept_alloc_of(w.owner)
-    # ``b`` is a blank object, named by the one word ``d``.
-    alloc.symbol_types.setdefault(b, set()).add('blank')
-    w.owner.definitions.words = lambda cid: [d] if cid == b else []
     w.idea([a, b])
     key, = stm_key(w.store, w.stm, 0)
     ids = set(key.field.ids.tolist())
-    assert b not in ids and {a, d} <= ids
+    assert {a, b} <= ids and d not in ids

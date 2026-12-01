@@ -2,7 +2,7 @@
 
 The first Pi reads for alone. What lowers a concept of order zero is
 another row found at the place, by a weight below zero that the concept's
-Sigma learns (the concept held at nothing, never below); one order up a
+Sigma learns (the concept from -1 to 1, as every concept); one order up a
 weight below zero denies a concept. These certificates hold
 the measure of it (``PositiveEvidence``), both stopping gates, the link and
 its learning, and the reading lesson; the plan's §11 has what was measured
@@ -101,7 +101,7 @@ def test_a_link_is_learned_below_zero_at_order_zero():
     presences by the signed Sigma, with no Not; every number begins at its
     start."""
     from Layers import SelectedSigma
-    sigma = SelectedSigma(3, 2, 2, presences=True)
+    sigma = SelectedSigma(3, 2, 2)
     sigma.select([0], torch.tensor([[0, 2]]))
     own, link = sigma.find(0, 0), sigma.find(0, 2)
     presence = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [rows, cases]
@@ -126,7 +126,7 @@ def test_a_link_is_learned_by_a_weight_below_zero_one_order_up():
     conjunction's, each by a signed weight; taught that it is there with
     the place alone and absent where the conjunction is found too, the
     conjunction's weight goes below zero and the place's stays above. The
-    order-zero values are presences with nothing against. Every number
+    order-zero values are signed, each on its two lanes. Every number
     begins at its start (drawn, not chosen) and is learned."""
     from Layers import SelectedSigma
     sigma = SelectedSigma(3, 1, 2)

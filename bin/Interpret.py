@@ -202,12 +202,6 @@ class InterpretLayer(GrammarLayer):
         super().__init__(nInput=nInput, nOutput=nOutput)
         object.__setattr__(self, '_conceptual_space', conceptualSpace)
         self._description_revision = 0
-        from util import TheXMLConfig
-        # True: a word's meta concept is made here, with a blank object where
-        # the word names none. False: neither is made, and a word's object
-        # is the other member of a unit across modality that holds the
-        # word's symbol (:meth:`named`).
-        self.create_meta_concepts = bool(TheXMLConfig.get('architecture.createMetaConcepts'))
 
     @property
     def owner(self):
@@ -216,20 +210,31 @@ class InterpretLayer(GrammarLayer):
         return self._conceptual_space
 
     def objectless(self):
-        """Each admitted word that names no object yet, with its description
-        (its forms, parts and wholes): a word not yet read, since a reading
-        gives a word with no object its blank object (:meth:`blank`)."""
+        """Each admitted word that names no object, with its description
+        (its forms, parts and wholes): no concept reads it and is read by
+        it (:meth:`Layers.ConceptStore.mutual`)."""
         from Spaces import _concept_alloc_of
         alloc, index = _concept_alloc_of(self.owner), self.owner.definitions
         named = index.word_ids
         return {word: value for word, value in alloc.word_descriptions.items()
-                if word not in named and not alloc.named_identities.get(word)
-                and word in alloc.concepts and word not in alloc.retired}
+                if word not in named and word in alloc.concepts and word not in alloc.retired}
 
     def no_object(self, word):
-        """An admitted form can request a referent without inventing an object."""
-        word = int(word)
-        return word in self.objectless() and not self.owner.definitions.objects(word)
+        """An admitted word with no object: read, it stands for itself."""
+        return int(word) in self.objectless()
+
+    def _word(self, word):
+        """``word`` as an int, refused where it is no admitted word:
+        interpret reads words only."""
+        word, alloc = int(word), self.owner._concept_allocator
+        if word not in alloc.word_descriptions and 'word' not in alloc.symbol_types.get(word, ()):
+            raise ValueError(f'interpret reads words only: {word} is no admitted word')
+        return word
+
+    def _described(self):
+        """A word's description changed: the index reads it again."""
+        self._description_revision += 1
+        self.owner.definitions.touch()
 
     def word_for_form(self, form):
         """Read an admitted form, including one with no object yet."""
@@ -247,14 +252,6 @@ class InterpretLayer(GrammarLayer):
     def denotations(self, word):
         """All admitted objects of the word, without discarding lower orders."""
         return self.owner.definitions.objects(int(word))
-
-    def named(self, word, *, batch=0):
-        """Of a word, the other member of a unit across modality that holds
-        the word's symbol (the one expected, where there are several:
-        :meth:`preferred_objects`); the word itself where there is none."""
-        from FamiliarTier import across
-        found = self.preferred_objects(across(self.owner, word), batch=batch)
-        return found[0] if found else int(word)
 
     def preferred(self, word, *, batch=0, order=None):
         return self.preferred_objects(self.denotations(word), batch=batch, order=order)
@@ -306,12 +303,6 @@ class InterpretLayer(GrammarLayer):
             objects = objects.index_copy(0, seats, chosen.to(objects))
         at = torch.searchsorted(words, ids.contiguous()).clamp_max(len(words) - 1)
         return torch.where(words[at] == ids, objects[at], ids)
-
-    def remembered_objects(self, word):
-        """Names retained in the concepts, independent of live definition rows."""
-        alloc = self.owner._concept_allocator
-        return tuple(sorted(cid for cid in alloc.named_identities.get(int(word), ())
-                            if cid not in alloc.retired))
 
     def lexical_form(self, identity):
         if self.no_object(identity):
@@ -435,11 +426,11 @@ class InterpretLayer(GrammarLayer):
         form = torch.where((mapped >= 0)[..., None], forms[..., :width], atoms[..., :width])
         return torch.cat((form, atoms[..., width:]), -1)
 
-    def _preflight(self, *, inventory=True, word=None):
+    def _preflight(self, *, inventory=True):
         from Spaces import _concept_alloc_of
-        store = self.owner.definitions._store()
         alloc = _concept_alloc_of(self.owner)
-        needed = 3 if inventory else 1  # word, object and its Part edge
+        store = alloc.parts
+        needed = 3 if inventory else 1  # handles, which relations share
         if (len(store) >= store.capacity
                 or alloc.next_id + needed > store.capacity):
             raise RuntimeError('definition store capacity exhausted; no word was admitted')
@@ -520,16 +511,8 @@ class InterpretLayer(GrammarLayer):
                 cs.add_whole(word, whole)
             value = dict(definition, parts=tuple(previous) + (parts,),
                          wholes=tuple(dict.fromkeys((*definition['wholes'], *wholes))))
-            if word in objectless:
-                alloc.word_descriptions[word] = value
-                self._description_revision += 1
-            for candidate in index.objects(word):
-                row = index.row(word, candidate)
-                store = index._store()
-                from Spaces import _concept_alloc_of
-                _concept_alloc_of(cs).word_descriptions[word] = value
-                self._description_revision += 1
-                index.add(row)
+            alloc.word_descriptions[word] = value
+            self._described()
             return word
         if not cs.nominates(('form', form) if form is not None else ('parts', parts), reading):
             return None
@@ -549,8 +532,8 @@ class InterpretLayer(GrammarLayer):
         cs = self.owner
         alloc, index = _concept_alloc_of(cs), cs.definitions
         ps = getattr(getattr(cs, '_model', None), 'perceptualSpace', None)
-        # In the discovering field, interpretation names the case it admits.
-        # It never allocates a competing concept row for the same unit.
+        # In the discovering field a word takes no row beyond its own: it
+        # never allocates a competing concept row for the same unit.
         discovering = word_reading and cs._promotion_enabled and cs._sparse_active()
         if discovering and getattr(ps, '_forward_input', None):
             # An empty field has no object knowledge from which to discover
@@ -563,27 +546,20 @@ class InterpretLayer(GrammarLayer):
             discovering = any(cs.concept_id_at_row(row) not in lexical
                               for row in cs._witnessed_rows())
         if discovering:
-            store = alloc.layer()
-            # The case a one-part form's percept brought.
-            brought = (alloc.brought.get(percept) for percept in
-                       (cs.basic_percepts.carrying('ps', parts[0]) if len(parts) == 1 else ()))
-            case = next((row for row in brought if row is not None and bool(store.assigned[row])), None)
-            obj = None if case is None else cs.concept_id_at_row(case)
             try:
                 self._preflight(inventory=False)
                 cs._preflight_concept_row(0, context='word admission')
             except RuntimeError:
                 return None
         else:
-            obj = None
             try:
                 self._preflight()
             except RuntimeError:
                 if word_reading:
                     return None
                 raise
-        # The form owns a row before it has an object. A later witnessed
-        # definition may supply one; interpretation cannot invent it.
+        # The form owns a row and no object: nothing reads it, and it reads
+        # nothing, until something is said of its object (:meth:`define`).
         word = alloc.new_concept() if pool_word is None else alloc.claim_word_symbol(pool_word)
         alloc.symbol_types.setdefault(word, set()).add('word')
         for part in parts:
@@ -597,18 +573,14 @@ class InterpretLayer(GrammarLayer):
         cs._csw_concept_row(0, word)
         alloc.word_descriptions[word] = dict(forms=() if form is None else (form,), parts=(parts,), wholes=wholes)
         cs.similarity_codebook.trust.remember(word, cs.similarity_codebook.lookup_rows(cs._concept_row_of(word)))
-        self._description_revision += 1
+        self._described()
         if form is not None:
             cs.bind_word_concept(form, word)
-        if obj is not None and self.create_meta_concepts:
-            # The field's case is the word's object. Without one, the
-            # word's reading gives it its blank object.
-            self.define(word, obj)
         # The word is found again by its identity (``Definitions.word`` reads
         # the identity alone where one is given), discovered or not.
         if identity_key is not None:
             alloc.word_descriptions[word]['identity_key'] = identity_key
-            self._description_revision += 1
+            self._described()
         return word
 
     def _sync_identity(self, identity):
@@ -628,7 +600,7 @@ class InterpretLayer(GrammarLayer):
                 continue
             parts = identity.parts(raw)
             alloc.word_descriptions[word] = dict(old, parts=(parts,), identity_key=identity.definition_key(raw))
-            self._description_revision += 1
+            self._described()
             for part in parts:
                 cs.add_part(word, part)
             cs._populate_concept_weights(word, witness=(parts, old['wholes']), word_reading=True, coactive=True)
@@ -646,58 +618,49 @@ class InterpretLayer(GrammarLayer):
                 cs.add_part(word, part)
             for obj in index.objects(word):
                 cs._populate_concept_weights(obj, witness=(parts, old['wholes']), word_reading=True, coactive=True)
-                row = index.row(word, obj)
-                store = index._store()
-                _concept_alloc_of(cs).word_descriptions[word] = value
-                self._description_revision += 1
+            alloc.word_descriptions[word] = value
+            self._described()
         index.rebuild()
         self._identity_revision = identity.revision
 
     @torch.no_grad()
-    def define(self, word, obj, *, description=None, trust=None, evidence=None):
-        """The sole writer of word DEF object. Operands name, never copy, codes."""
-        from Spaces import _concept_alloc_of
+    def define(self, word, obj, *, description=None):
+        """The sole writer of "word names object": the two read each other,
+        each stating an entry on the other's column
+        (:meth:`Layers.ConceptStore.state`, which raises the reader above
+        what it reads, so that the reading goes through a column). The
+        entries are given no value: each begins as any new entry does and is
+        learned. Returns whether the two now read each other: not where an
+        order has no row left for the raising, or the model is frozen."""
+        from Spaces import _concept_alloc_of, ConceptRowCapacityError
         cs, word, obj = self.owner, int(word), int(obj)
         if NULL_CONCEPT in (word, obj):
             raise ValueError('the null-concept cannot define or be defined by a word')
         alloc, index = _concept_alloc_of(cs), cs.definitions
-        store = alloc.parts
-        if 'word' in alloc.symbol_types.get(obj, ()) or obj in index.word_ids:
+        if 'word' in alloc.symbol_types.get(obj, ()) or obj in alloc.word_descriptions:
             raise ValueError('a definition cannot name a word as its object')
-        if getattr(cs, '_online_learning_frozen', False):
-            return index.row(word, obj)
         if word == obj or any(cid not in alloc.concepts or cid in alloc.retired for cid in (word, obj)):
             raise ValueError('definition requires distinct, live native identities')
-        pair = ((1. if trust is None else float(trust), 0.) if evidence is None
-                else tuple(float(pole) for pole in evidence))
-        import math
-        if len(pair) != 2 or any(not math.isfinite(pole) or not 0 <= pole <= 1 for pole in pair):
-            raise ValueError('definition evidence must be two poles in [0, 1]')
-        if trust is None and evidence is None:
-            cs.similarity_codebook.trust.read_object(obj)
-        row = store.find(obj, word)
-        if row is not None and obj in alloc.named_identities.get(word, ()):
-            alloc.named_identities.setdefault(word, set()).add(obj)
-            store.add(obj, word, truth_plus=pair[0], truth_minus=pair[1])
-            index.add(row)
-            return row
-        self._preflight(inventory=False, word=word)
+        if None in (cs._concept_row_of(word), cs._concept_row_of(obj)):
+            raise ValueError('definition requires two seated concepts')
+        if getattr(cs, '_online_learning_frozen', False):
+            return obj in index.objects(word)
         description = description or alloc.word_descriptions.get(word) or index.description(word)
         if description is None:
             description = dict(forms=(), parts=(tuple(cs.concept_parts(word)),),
                                wholes=tuple(cs.concept_wholes(word)))
         alloc.word_descriptions[word] = description
-        self._description_revision += 1
         alloc.symbol_types.setdefault(word, set()).add('word')
         alloc.symbol_types.setdefault(obj, set()).add('object')
-        # A definition is an inner semantic relation. Its containing sentence,
-        # when present, owns the percept clock stamp.
-        alloc.named_identities.setdefault(word, set()).add(obj)
-        row = store.add(obj, word, truth_plus=pair[0], truth_minus=pair[1])
-        index.add(row)
-        self._description_revision += 1
+        self._described()
+        try:
+            cs.read_each_other(word, obj)
+        except ConceptRowCapacityError:
+            drops = cs.__dict__.setdefault('_concept_admission_drops', {})
+            drops['definition'] = drops.get('definition', 0) + 1
+            return False
         self.member_of_objects(obj)
-        return row
+        return True
 
     def member_of_objects(self, obj):
         """An object that interpret finds or makes for a word is a member of
@@ -765,6 +728,12 @@ class InterpretLayer(GrammarLayer):
 
     def forward(self, word, *, order=None, occurrence=None, selected=None, batch=0,
                 object_atoms=None, presence=None, evidence=None, binding=None):
+        """A word's object: the one concept that the word reads and that
+        reads the word, each through its column (the expected one where
+        there are several, :meth:`preferred_objects`); ``None`` where the
+        graph has none. The tensor face activates the atoms of the site's
+        concept that its caller resolved (a word with no object stands for
+        itself: its own atoms)."""
         if binding is not None:
             return self.bind(word, **binding)
         if torch.is_tensor(word):
@@ -774,41 +743,18 @@ class InterpretLayer(GrammarLayer):
             return torch.cat((self.activate(object_atoms, presence,
                                            evidence=evidence), word[..., width:]), -1)
         from Spaces import _concept_alloc_of
-        cs, word = self.owner, int(word)
-        alloc, index = _concept_alloc_of(cs), cs.definitions
-        candidates = self.preferred(word, batch=batch, order=order)
-        frozen = getattr(cs, '_online_learning_frozen', False)
-        if self.no_object(word):
-            return word if self.create_meta_concepts else self.named(word, batch=batch)
-        if frozen and not candidates:
-            return None
+        cs, word = self.owner, self._word(word)
         if selected is not None:
-            obj = index.deref(word, selected=selected)
-        elif candidates:
-            choices = tuple(cid for cid in candidates if order is None or cs._concept_source_order(cid) == int(order))
-            if not choices:
-                choices = candidates
-            if len(choices) != 1:
-                return None  # Enumerate associations; the grammar chooses.
-            obj = choices[0]
-        elif word in index.word_ids:
-            # The lexical identity survives while its definition is below
-            # the authority threshold. Its blank object is read meanwhile,
-            # as its reading reads it (``referent``); another object has no
-            # usable denotation yet.
-            blank = self.blank_of(word)
-            return blank if blank is not None and not frozen else None
+            obj = cs.definitions.deref(word, selected=selected)
         else:
-            raise ValueError('interpret requires an admitted word')
-        # Selecting the association is a relation read, not new testimony.
-        # Index/cache inspection alone remains free of activity effects.
-        row = index.row(word, obj)
-        if row is not None:
-            from MemoryActivity import accessed
-            accessed(cs._closed_clause_store().parts, row)
-        if frozen:
+            candidates = self.preferred(word, batch=batch, order=order)
+            if len(candidates) != 1:
+                return None
+            obj = candidates[0]
+        if getattr(cs, '_online_learning_frozen', False):
             return obj
         if occurrence is not None:
+            alloc = _concept_alloc_of(cs)
             seen = alloc.testimony_seen.setdefault(obj, set())
             token = tuple(occurrence)
             current = alloc.testimony_current.setdefault(obj, set())
@@ -818,52 +764,15 @@ class InterpretLayer(GrammarLayer):
                     seen.add(token)
         return obj
 
-    def _remembered_referents(self, word):
-        remembered = self.remembered_objects(word)
-        alloc = self.owner._concept_allocator
-        return tuple(cid for cid in remembered if alloc.relate_idx.get(
-            ('part-kind', (alloc.parts.SYMBOL, cid), alloc.order_of(cid) + 1)) not in remembered)
-
-    def _ambiguous_referents(self, word, remembered):
-        form = self.owner._concept_allocator.word_descriptions.get(word, {}).get('forms', ())
-        return f'ambiguous identity reading for word {word} {form}: denotations {list(remembered)}'
-
     def referent(self, word, *, batch=0):
-        """Resolve a word without learning, opening a token, or reading MTM."""
-        word = int(word)
-        objects = self.preferred(word, batch=batch)
-        if objects:
-            return objects[0]
-        remembered = self._remembered_referents(word)
-        if len(remembered) > 1:
-            raise ValueError(self._ambiguous_referents(word, remembered))
-        return remembered[0] if remembered else word
+        """A word's object without learning or opening a token; ``None``
+        where the graph gives it none."""
+        objects = self.preferred(self._word(word), batch=batch)
+        return objects[0] if objects else None
 
     def sentence_referents(self, words):
-        """Resolve all positive names on each page using its own expected objects."""
-        from Meaning import require_sentence_tensor
-        alloc = self.owner._concept_allocator
-        # With one remembered object, a live definition and an expired
-        # definition resolve to the same identity. No strength or forecast
-        # can change that choice. A raised kind can suppress a remembered
-        # object, so defer those schemas to the full denotation read.
-        named = alloc.named_identities
-        if not named:
-            return words
-        if (all(len(objects) <= 1 for objects in named.values())
-                and not any(key[0] == 'part-kind' for key in alloc.relate_idx)):
-            pairs = tuple(sorted((word, obj) for word, objects in named.items() for obj in objects))
-            if all(word > 0 and obj > 0 and obj not in alloc.retired for word, obj in pairs):
-                if not pairs:
-                    return words
-                cached = getattr(self, '_sole_referents', None)
-                if cached is None or cached[0] != pairs or cached[1].device != words.device:
-                    cached = pairs, words.new_tensor(pairs).T.contiguous()
-                    self._sole_referents = cached
-                from WordConceptPool import basic_word_rows
-                names, values = cached[1].unbind()
-                objects = basic_word_rows(words, names, values)
-                return torch.where(objects >= 0, objects, words)
+        """Each word's object on each page by its own expected objects; an
+        id that is no word with an object is kept as it is."""
         defined = self.owner.definitions
         keys, objects, seats, alternatives = defined.object_table(words.device)
         if alternatives:
@@ -882,79 +791,21 @@ class InterpretLayer(GrammarLayer):
             chosen = preferred_ids(ids, orders, rows, scores)
             table = objects.expand(len(words), -1).index_copy(1, seats, chosen)
             at = torch.searchsorted(keys, words.contiguous()).clamp_max(len(keys) - 1)
-            resolved = torch.where(keys[at] == words, table.gather(1, at), words)
-        elif len(keys):
+            return torch.where(keys[at] == words, table.gather(1, at), words)
+        if len(keys):
             at = torch.searchsorted(keys, words.contiguous()).clamp_max(len(keys) - 1)
-            resolved = torch.where(keys[at] == words, objects[at], words)
-        else:
-            resolved = words
-        # A word can retain its name after the live definition has expired.
-        # Only those words need the fallback. A dormant ambiguous name has
-        # no effect until this sentence actually reads it.
-        remembered = []
-        for word in sorted(self.owner._concept_allocator.named_identities.keys() - set(defined.bound_words())):
-            names = self._remembered_referents(word)
-            if len(names) == 1:
-                remembered.append((word, names[0]))
-            elif len(names) > 1:
-                require_sentence_tensor((words != word).all(), self._ambiguous_referents(word, names))
-        if remembered:
-            keys, values = words.new_tensor(remembered).T.contiguous()
-            at = torch.searchsorted(keys.contiguous(), words.contiguous()).clamp_max(len(keys) - 1)
-            resolved = torch.where(keys[at] == words, values[at], resolved)
-        return resolved
-
-    def _named_objects(self, words, objects):
-        """``objects`` ``[B, W]`` with each word that has no object of its own
-        given the one :meth:`named` gives it, by its stream. Only the words
-        held by a unit across modality are looked at, so a model with no
-        such unit reads nothing here."""
-        from FamiliarTier import units
-        from WordConceptPool import basic_word_rows
-        held = {}
-        for _, _, members in units(self.owner):
-            for member in members:
-                held.setdefault(int(member), []).extend(m for m in members if m != member)
-        names = sorted(word for word in held if word in self.owner._concept_allocator.word_descriptions)
-        if not names:
-            return objects
-        table = words.new_tensor([[(self.preferred_objects(tuple(dict.fromkeys(held[word])), batch=b) or (word,))[0]
-                                   for word in names] for b in range(words.shape[0])])
-        at = basic_word_rows(words.flatten(), words.new_tensor(names),
-                             torch.arange(len(names), device=words.device)).reshape(words.shape)
-        found = table.gather(1, at.clamp_min(0))
-        return torch.where((at >= 0) & (objects == words), found, objects)
+            return torch.where(keys[at] == words, objects[at], words)
+        return words
 
     def sentence_objects(self, words):
-        """Resolve this presentation, allocating needed blank objects in reading order."""
+        """Each word's object, its row and its order; ``-1`` in all three
+        where the word has none (a word is never its own object)."""
         from WordConceptPool import basic_word_rows
         cs = self.owner
         alloc = cs._concept_allocator
         if self.mandatory:
-            # With the key false no blank object is made (as in
-            # :meth:`sentence_object`): a word's object is then the other
-            # member of a unit across modality that holds it (:meth:`named`).
-            if self.create_meta_concepts and not getattr(cs, '_online_learning_frozen', False):
-                possible = sorted(name for name in alloc.word_descriptions
-                                  if not alloc.named_identities.get(name))
-                if possible:
-                    names = words.new_tensor(possible)
-                    places = torch.arange(words.numel(), device=words.device)
-                    at = basic_word_rows(words.flatten(), names, torch.arange(len(names), device=words.device))
-                    first = words.new_full((len(names) + 1,), words.numel())
-                    first.scatter_reduce_(0, torch.where(at >= 0, at, len(names)), places, 'amin')
-                    # Only first encounters can mint. Return those names in
-                    # page order, even when the lexicon is much larger than
-                    # the presentation. Repeated sites share the first blank.
-                    encountered = (at >= 0) & (places == first[torch.where(at >= 0, at, len(names))])
-                    new_names = words.flatten()[encountered]
-                    for name in new_names.tolist():
-                        if self.owner._concept_row_of(name) is None:
-                            raise RuntimeError('an identified word has no conceptual row')
-                        self.blank(name)
-            objects = self.sentence_referents(words)
-            if not self.create_meta_concepts:
-                objects = self._named_objects(words, objects)
+            referents = self.sentence_referents(words)
+            objects = torch.where(referents != words, referents, -1)
         else:
             objects = words
         matrix = alloc.layer(0)
@@ -995,67 +846,28 @@ class InterpretLayer(GrammarLayer):
         return objects, seats, orders
 
     def reading(self, word, *, batch=0):
-        """Identify a read site's object; a word with no object is given its
-        blank object (:meth:`blank`), and the word that names it is the meta
-        concept.
+        """A read site's object, its row and its order: the word's object
+        (:meth:`referent`), ``(None, None, None)`` where the graph gives it
+        none. Without the mandatory read the word is its own site.
 
         The grammar's forward operation remains a choice in thought. This
         eager word boundary supplies no grammatical order or operation.
         """
         word = int(word)
-        if not self.mandatory:
-            row = self.owner._concept_row_of(word)
-            if row is None:
-                raise RuntimeError('an identified word has no conceptual row')
-            return word, row, self.owner._concept_source_order(word)
-        obj = self.referent(word, batch=batch)
-        if (self.denotations(word) or obj != word
-                or getattr(self.owner, '_online_learning_frozen', False)):
-            return obj, self.owner._concept_row_of(obj), self.owner._concept_source_order(obj)
         if self.owner._concept_row_of(word) is None:
             raise RuntimeError('an identified word has no conceptual row')
-        if self.create_meta_concepts:
-            blank = self.blank(word)
-            obj = word if blank is None else blank
-        else:
-            obj = self.named(word, batch=batch)
+        if not self.mandatory:
+            return word, self.owner._concept_row_of(word), self.owner._concept_source_order(word)
+        obj = self.referent(word, batch=batch)
+        if obj is None:
+            return None, None, None
         return obj, self.owner._concept_row_of(obj), self.owner._concept_source_order(obj)
 
-    def blank_of(self, word):
-        """The word's blank object, where it has one, or ``None``."""
-        from Spaces import _concept_alloc_of
-        alloc = _concept_alloc_of(self.owner)
-        return next((cid for cid in sorted(alloc.named_identities.get(int(word), ()))
-                     if 'blank' in alloc.symbol_types.get(cid, ()) and cid not in alloc.retired), None)
-
-    @torch.no_grad()
-    def blank(self, word):
-        """The blank object of a word that names no object: a new concept one
-        order above the word, with no members, whose vector is zero, and the
-        word's definition of it, the meta concept (``define``). A word that
-        names an object is given none. Returns the blank, or ``None`` where
-        its order has no room left (the word then reads as itself)."""
-        from Spaces import _concept_alloc_of
-        from ConceptPlacement import promotion_seat, positions
-        cs, word = self.owner, int(word)
-        alloc = _concept_alloc_of(cs)
-        if self.denotations(word) or alloc.named_identities.get(word):
-            return None
-        order = cs._concept_source_order(word) + 1
-        if not promotion_seat(cs, order, context='blank object'):
-            return None
-        cs._preflight_concept_allocation(1, context='blank object')
-        cid = cs.new_concept(order=order)
-        alloc.symbol_types.setdefault(cid, set()).update(('concept', 'object', 'blank'))
-        alloc.individuals.add(cid)
-        row = cs._concept_row_of(cid)
-        # Magnitude is certainty in that space: the blank starts at nothing.
-        positions(cs)[row].zero_()
-        bank = cs.similarity_codebook
-        if getattr(bank, 'mereology', None) is not None:
-            bank.W[row].zero_()
-        self.define(word, cid)
-        return cid
+    def literal(self, word):
+        """A word read with no object stands for itself: its own id, row and
+        order, as :meth:`reading` gives a site."""
+        word = int(word)
+        return word, self.owner._concept_row_of(word), self.owner._concept_source_order(word)
 
     def reverse(self, obj, *, word_atoms=None, presence=None, evidence=None):
         if torch.is_tensor(obj):

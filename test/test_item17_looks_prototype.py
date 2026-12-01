@@ -34,8 +34,8 @@ def test_the_pullback_by_transposes_is_the_framework_backward(lesson, sigma):
         bank = Bank.read(text, codebook)
         live = (bank.token >= 0).to(torch.float64)
         for activity in (live, torch.rand(len(text), generator=generator, dtype=torch.float64) * live):
-            for request in (Request(meta=1.), Request(whole=1.),
-                            Request(word=one_hot(layer, bank.words[-2]), whole=.5, meta=.3)):
+            for request in (Request(every=1.), Request(whole=1.),
+                            Request(word=one_hot(layer, bank.words[-2]), whole=.5, every=.3)):
                 torch.testing.assert_close(
                     pullback_by_transposes(layer, bank, activity, request, sigma=sigma),
                     pullback_by_backward(layer, bank, activity, request, sigma=sigma),
@@ -64,12 +64,12 @@ def test_the_binding_by_token_stops_scattered_letters_and_not_an_anagram(lesson)
     assert interpret(layer, anagram, look(layer, anagram, request))[:2] == ('Felix', 0)
 
 
-def test_the_meta_concept_with_a_place_takes_the_word_at_the_place(lesson):
+def test_the_class_of_words_with_a_place_takes_the_word_at_the_place(lesson):
     layer, codebook = lesson
     for text in LESSON:
         bank = Bank.read(text, codebook)
         for token in range(len(bank.spans) - 1):
-            request = Request(meta=1., place=place_at(layer, bank, token))
+            request = Request(every=1., place=place_at(layer, bank, token))
             out = look(layer, bank, request, at='token')
             word, at, _, _ = interpret(layer, bank, out, ties='largest')
             assert (word, at) == (bank.words[token], token), (text, token)
@@ -79,12 +79,12 @@ def test_a_saturated_sigma_gives_its_strongest_token_almost_no_share(lesson):
     layer, codebook = lesson
     bank = Bank.read('This is Felix.', codebook)
     live = (bank.token >= 0).to(torch.float64)
-    share = pullback_by_transposes(layer, bank, live, Request(meta=1.), sigma='slope')
+    share = pullback_by_transposes(layer, bank, live, Request(every=1.), sigma='slope')
     by_token = [float(share[bank.token == k].sum()) for k in range(3)]
-    # Token 0 holds two whole words (This, and is inside it), so the meta
-    # concept is most saturated there and its slope gives it least.
+    # Token 0 holds two whole words (This, and is inside it), so the class of
+    # words is most saturated there and its slope gives it least.
     assert by_token[0] < 1e-2 * max(by_token)  # about 1 to 300
-    weights = pullback_by_transposes(layer, bank, live, Request(meta=1.), sigma='weights')
+    weights = pullback_by_transposes(layer, bank, live, Request(every=1.), sigma='weights')
     assert all(float(weights[bank.token == k].min()) >= 1 for k in range(3))
 
 

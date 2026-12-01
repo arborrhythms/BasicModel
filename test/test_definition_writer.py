@@ -1,4 +1,6 @@
-"""Thinking §52 item 109: only explicitly named pairs are definitions."""
+"""Thinking §52 item 109: only explicitly named pairs are definitions: a
+word and the object stated for it read each other, and no relation row
+names anything."""
 from copy import deepcopy
 from itertools import permutations
 from types import SimpleNamespace
@@ -35,10 +37,7 @@ def _chain(f, word, original, pair):
 
 
 def _view(index):
-    return {word: (index.objects(word),
-                   tuple(index.row(word, obj) for obj in index.objects(word)),
-                   index.description(word))
-            for word in tuple(index.word_ids)}
+    return {word: (index.objects(word), index.description(word)) for word in tuple(index.word_ids)}
 
 
 @pytest.mark.parametrize('order', tuple(permutations(('first', 'second', 'name'))))
@@ -54,7 +53,7 @@ def test_incremental_index_equals_rebuild_in_every_write_order(monkeypatch, orde
             # grammar close can now compress its already-defined operands.
             f.store.parts.add(first if operation == 'first' else second, word,
                               truth_plus=1.)
-        fresh = DefinitionIndex(f.store.parts, f.cs._concept_allocator)
+        fresh = DefinitionIndex(f.cs._concept_allocator)
         assert _view(f.cs.definitions) == _view(fresh)
         assert f.cs.definitions.objects(word) == ((genuine,) if named else ())
 
@@ -74,32 +73,32 @@ def test_late_descriptor_keeps_only_the_explicitly_named_object(monkeypatch, pai
         torch.testing.assert_close(f.store.parts.row(row)[name], value, rtol=0, atol=0)
 
 
-def test_define_names_the_pair_before_the_store_and_index_read_it(monkeypatch):
+def test_define_states_the_mutual_reading_and_writes_no_relation_row(monkeypatch):
     f, word, first, _, _ = _setup(monkeypatch)
     _chain(f, word, first, (0., 0.))
     original = f.store.parts.add
     calls = []
-    def add(obj, name, **kwargs):
-        if (obj, name) == (first, word):
-            assert obj in f.cs._concept_allocator.named_identities.get(name, ())
-            calls.append((obj, name))
-        return original(obj, name, **kwargs)
+    def add(*args, **kwargs):
+        calls.append(args[:2])
+        return original(*args, **kwargs)
     monkeypatch.setattr(f.store.parts, 'add', add)
-    f.cs.interpret.define(word, first)
-    assert calls == [(first, word)]
+    assert f.cs.interpret.define(word, first)
+    assert calls == []
     assert f.cs.definitions.objects(word) == (first,)
+    store = f.cs._concept_allocator.layer(0)
+    rows = f.cs._concept_row_of(word), f.cs._concept_row_of(first)
+    assert rows[1] in store.mutual(rows[0]) and rows[0] in store.mutual(rows[1])
 
 
-@pytest.mark.parametrize('pair', ((0., 0.), (0., 1.), (1., 0.)))
-def test_named_pair_also_requires_effective_positive_authority(monkeypatch, pair):
+def test_a_named_pair_needs_no_authority_and_forgetting_it_unnames_it(monkeypatch):
+    from definition_fixtures import forget_definition
     f, word, _, _, genuine = _setup(monkeypatch)
-    row = f.cs.interpret.define(word, genuine)
-    f.store.parts.truth_plus[row], f.store.parts.truth_minus[row] = pair
+    assert f.cs.interpret.define(word, genuine)
     f.cs.definitions.rebuild()
-    assert f.cs.definitions.objects(word) == ((genuine,) if pair[0] >= .5 else ())
-    f.store.parts.remove(genuine, word)
+    assert f.cs.definitions.objects(word) == (genuine,)
+    forget_definition(f.cs, word, genuine)
     assert f.cs.definitions.objects(word) == ()
-    assert f.cs.interpret.remembered_objects(word) == (genuine,)
+    assert f.cs.interpret.forward(word) is None
 
 
 def _checkpoint_model(cs):
@@ -115,13 +114,14 @@ def test_old_definition_checkpoint_raises_before_any_allocator_mutation(monkeypa
     model = _checkpoint_model(f.cs)
     before = model._collect_structural_extras()
     saved = deepcopy(before['conceptual_spaces'][0]['allocator'])
-    saved.pop('named_identities')
+    assert 'named_identities' not in saved
+    saved['named_identities'] = {}
     saved['placement'] = {}
     saved['word_forms'] = {}
     alloc = f.cs._concept_allocator
     placement, forms = dict(alloc.concepts), deepcopy(alloc.word_forms)
     rows = {name: value.clone() for name, value in alloc.parts.state_dict().items()}
-    with pytest.raises(ValueError, match='named_identities'):
+    with pytest.raises(ValueError, match='definition rows'):
         model._restore_allocator_extras(f.cs, saved)
     assert alloc.concepts == placement and alloc.word_forms == forms
     for name, value in rows.items():
@@ -132,8 +132,9 @@ def test_old_definition_checkpoint_raises_before_materializing_an_allocator():
     from Models import BaseModel
     calls = []
     cs = SimpleNamespace(_concept_tables=lambda: calls.append('materialized'))
-    with pytest.raises(ValueError, match='named_identities'):
-        BaseModel()._restore_allocator_extras(cs, {'word_descriptions': {7: {'forms': ('later',)}}})
+    with pytest.raises(ValueError, match='definition rows'):
+        BaseModel()._restore_allocator_extras(cs, {'word_descriptions': {7: {'forms': ('later',)}},
+                                                   'named_identities': {7: {8}}})
     assert calls == []
 
 
@@ -143,8 +144,7 @@ def test_checkpoint_load_does_not_backfill_names_from_generic_rows(monkeypatch):
     f.cs.interpret.define(word, genuine)
     model = _checkpoint_model(f.cs)
     saved = model._collect_structural_extras()
-    names = deepcopy(f.cs._concept_allocator.named_identities)
     model._restore_structural_extras(saved)
-    assert f.cs._concept_allocator.named_identities == names
     assert f.cs.definitions.objects(word) == (genuine,)
+    assert f.cs.definitions.words(first) == (f.words['first'][0],)
     assert f.store.parts.find(first, word) is not None

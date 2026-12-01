@@ -317,7 +317,6 @@ def read_sentence(model, text, *, scalar=None, context=(), answer=False, trace=F
     """
     from contextlib import nullcontext
     from util import parse
-    from ConceptTrust import definition_threshold
     with preserved(model):
         context_meanings, context_subjects = [], []
         for prior in context:
@@ -369,7 +368,6 @@ def read_sentence(model, text, *, scalar=None, context=(), answer=False, trace=F
                 forms = (texts or [[]])[0]
             reading = getattr(model, '_attention_words', None)
             words = []
-            store = owner._closed_clause_store()
             for position, raw in enumerate(forms):
                 form = raw.strip()
                 if not form:
@@ -379,13 +377,11 @@ def read_sentence(model, text, *, scalar=None, context=(), answer=False, trace=F
                 speech = model.languageSpace.parts_of_speech
                 fits = () if word is None else speech.similarities(word).detach().tolist()
                 arguments = sorted(zip(speech.arguments, fits), key=lambda item: (-item[1], item[0]))
-                evidence = [store.parts.evidence(owner.definitions.row(word, obj)) for obj in objects]
                 attention = (None if reading is None else 'interpreted' if bool(reading.accepted[0, position])
                              else 'entered' if bool(reading.descended[0, position]) else 'left')
                 words.append(dict(position=position, form=form, known=before.get(form) is not None,
                     word=word, word_row=None if word is None else owner._concept_row_of(word),
-                    objects=list(objects), definition_evidence=[[float(v) for v in pair] for pair in evidence],
-                    trusted=bool(evidence) and all(float(pair[0]) >= definition_threshold() for pair in evidence),
+                    objects=list(objects),
                     attention=attention,
                     nearest_arguments=[dict(argument=name, fit=float(fit)) for name, fit in arguments[:3]],
                     native_field=native_fields[-1][0][position] if native_fields else None))

@@ -423,12 +423,12 @@ def test_menu_percepts_are_live_shared_and_expire_even_on_error():
 def test_sparse_topology_tracks_swap_removal_and_checkpoint():
     from Layers import SelectedSigma
     from symbol_fixtures import write_place
-    sigma = SelectedSigma(5, 4, 2, presences=True)
+    sigma = SelectedSigma(5, 4, 2)
     sigma.select([0, 1, 2], torch.tensor([[0, -1], [2, 1], [3, -1]]))
     for row, source, weight in [(1, 2, .3), (2, 3, .5), (1, 1, .6), (0, 0, .2)]:
         write_place(sigma, row, source, -weight if source == 1 else weight)
     sigma.remove(2, 3)
-    saved = SelectedSigma(5, 4, 2, presences=True)
+    saved = SelectedSigma(5, 4, 2)
     saved.load_state_dict(sigma.state_dict())
     for layer in (saved, sigma):
         weights = layer.w(occupied_only=True).tolist()
@@ -891,7 +891,7 @@ def test_salience_way_down_fullgraph_preserves_request_gradient(device):
     from Layers import SelectedSigma
     if device == 'mps' and not torch.backends.mps.is_available():
         pytest.skip('requires Metal')
-    sigma = SelectedSigma(4, 3, full=True, presences=True).to(device)
+    sigma = SelectedSigma(4, 3, full=True).to(device)
     with torch.no_grad():
         sigma.value.copy_(torch.tensor([1., .5, 0., -.6, 0., .3, .7, 0., 0., 0., 0., 0.], device=device))
     rows = torch.arange(4, device=device)

@@ -357,17 +357,6 @@
     <inputIntensity>1</inputIntensity>
     <outputText>1</outputText>
     <outputIntensity>1</outputIntensity>
-    <!-- Whether interpret makes a word's meta concept directly, with a
-         blank object where the word names none. False: it makes neither,
-         and a word's object is what a unit across modality learned over
-         the word's symbol holds beside it. -->
-    <createMetaConcepts>true</createMetaConcepts>
-    <!-- How the identity of two concepts that imply each other is held.
-         True: a parent above the greater of their orders (the meta
-         concept). False: a link each way and no parent, which leaves the
-         order between them without ground; for the experiment of
-         doc/Philosophy.md, "Identity without a parent". -->
-    <useMetaConcepts>true</useMetaConcepts>
 
     <data>
       <dataType>numeric</dataType>

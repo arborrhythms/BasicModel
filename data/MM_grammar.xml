@@ -64,8 +64,8 @@
     <!-- The output-width override remains separate from the processing
          width above, which now has fourteen content coordinates. -->
     <nOutputDim>22</nOutputDim>
-    <!-- WholeSpace is the upstream eight-class property inventory. Word,
-         object, and META concepts are relation-only state owned downstream by
+    <!-- WholeSpace is the upstream eight-class property inventory. Words
+         and their objects are relation-only state owned downstream by
          ConceptualSpace; this fixture must not consume WS rows while parsing. -->
     <nVectors>9</nVectors>
   </WholeSpace>

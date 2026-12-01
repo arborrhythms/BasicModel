@@ -19,8 +19,10 @@ other through their columns (mutual parthood).
 
 A statement states its pair and gives neither a weight nor a side. Every
 number of every Sigma is signed. Order zero reads each basic percept's
-presence with no Not, and a concept of order zero is a value held at 0 to
-1 with one lane: a weight below zero lowers it to nothing and no further.
+presence with no Not, from 0 to 1, and a concept of order zero, as every
+concept, is a value from -1 to 1 on its two lanes, the unsigned split of
+its sign: a present percept read by a weight below zero can lower it below
+nothing; an absent one contributes nothing.
 Above it each column's two lanes are one signed value, for less against
 (:class:`Layers.TernaryLayer`, no learned number), and a weight below zero
 reads it denied."""
@@ -245,7 +247,7 @@ def test_a_full_sigma_is_the_ldu_of_its_paired_slots():
     holds the input :meth:`SelectedSigma.pair` gives it, its place there
     begun at one plus a start. W is L D U on the paired inputs, a number on
     every other; its way back returns the paired inputs exactly."""
-    sigma = SelectedSigma(5, 3, full=True, presences=True, nonlinear=False)
+    sigma = SelectedSigma(5, 3, full=True, nonlinear=False)
     assert sigma.nnz == 15 and int((sigma.held >= 0).sum()) == 0
     before = sigma.value.detach().clone()
     for row, input in ((0, 3), (1, 0), (2, 4)):
@@ -587,14 +589,13 @@ def test_evidence_against_carries_the_weight_below_zero():
 def test_an_order_zero_concept_reads_presences_by_weights_with_no_not(monkeypatch):
     """Weights .5 on percept p and .25 on q, nothing elsewhere: the value is
     nothing with nothing present and above zero with either present, on
-    one lane, the against lane at nothing; an absent percept moves nothing.
-    The read does not call the TernaryLayer."""
+    the for lane, the against lane at nothing; an absent percept moves
+    nothing. The read does not call the TernaryLayer."""
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
     p, q = basic.promote(basic.reserve((7,), ())), basic.promote(basic.reserve((8,), ()))
     sigma = cs.install_order_zero()
-    assert sigma.presences
     with torch.no_grad():
         sigma.value.view(sigma.nOutput, sigma.K)[x] = 0.
     write_place(sigma, x, p, .5)
@@ -661,7 +662,7 @@ def test_the_way_back_to_order_zero_is_one_signed_number_for_each_presence(monke
         raise AssertionError('the way back to order zero takes no Not')
     monkeypatch.setattr(TernaryLayer, 'difference', refused)
     monkeypatch.setattr(TernaryLayer, 'exchange', refused)
-    sigma = SelectedSigma(3, 2, full=True, presences=True)
+    sigma = SelectedSigma(3, 2, full=True)
     assert sigma.pair(1, 0)
     # Exact numbers: concept 1's weights written by hand, its middle at nothing.
     write_place(sigma, 1, 0, 1.)
@@ -886,12 +887,13 @@ def _order_one(store, lanes, row):
     return sigma(values, torch.arange(store.nInput), torch.tensor([local]))[0, 0]
 
 
-def test_a_weight_below_zero_at_order_zero_lowers_a_concept_and_never_below_nothing():
+def test_a_weight_below_zero_at_order_zero_lowers_a_concept_below_nothing():
     """(a) With p's weight at one and q's at -.5 (written by hand), the
-    concept reads tanh(1) with p alone, less with p and q, and nothing with
-    q alone: lowered to nothing and no further, the against lane at nothing.
-    Taught toward minus one from random presences, the Sigma's weights go
-    below zero and no concept's value does."""
+    concept reads tanh(1) with p alone, less with p and q, and tanh(-.5)
+    with q alone, on its against lane: a present inhibiting percept takes
+    it below nothing. Taught toward minus one from random presences, the
+    Sigma's weights go below zero and so do the concepts' values, each on
+    its against lane alone."""
     cs = _cs(nS=64, order=2)
     rows = [_mint_row(cs, 0, 9001 + k) for k in range(3)]
     x = rows[0]
@@ -912,7 +914,8 @@ def test_a_weight_below_zero_at_order_zero_lowers_a_concept_and_never_below_noth
     print(dict(p=p_alone.tolist(), both=both.tolist(), q=q_alone.tolist()))
     torch.testing.assert_close(p_alone[0], torch.tanh(torch.tensor(1.)))
     torch.testing.assert_close(both[0], torch.tanh(torch.tensor(.5)))
-    assert float(q_alone.abs().sum()) == 0. and float(both[1]) == 0.
+    torch.testing.assert_close(q_alone, torch.stack((torch.tensor(0.), torch.tanh(torch.tensor(.5)))))
+    assert float(both[1]) == 0.
     optimizer = torch.optim.Adam([sigma.value], lr=2. ** -3)
 
     def field(presence):
@@ -926,7 +929,8 @@ def test_a_weight_below_zero_at_order_zero_lowers_a_concept_and_never_below_noth
     read = field(torch.rand(len(percepts), 64)).detach()
     print(dict(least_weight=float(sigma.w().min()), least_value=float(read[..., 0].min())))
     assert float(sigma.w().min()) < 0.
-    assert float(read[..., 0].min()) >= 0. and float(read[..., 1].abs().max()) == 0.
+    assert float(read[..., 1].max()) > 0.
+    assert float((read[..., 0] * read[..., 1]).abs().max()) == 0.
 
 
 def test_a_weight_below_zero_at_order_one_on_a_present_concept_gives_a_value_below_zero():
@@ -988,7 +992,7 @@ def test_the_denials_are_exactly_the_entries_below_zero():
     store.state(1, 3)
     store.state(2, 4)
     store.state(3, 5)
-    zero = SelectedSigma(4, 2, full=True, presences=True)
+    zero = SelectedSigma(4, 2, full=True)
     with torch.no_grad():
         zero.value.copy_(torch.tensor([.5, -.25, 0., -1., .125, .5, -.5, .25]))
     write_place(store.order_sigma(1), 1, 4, -.75)

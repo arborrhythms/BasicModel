@@ -110,7 +110,9 @@ def _stream_code_banks(tmp_path,monkeypatch):
             # sentence may instead bind it to an accessible cover, whose
             # native identity cache deliberately does not vary by stream.
             word=recurrent_word(owner.interpret, (), (), form='cat')
-            cid=owner.interpret.forward(word)
+            # A word with no object stands for itself.
+            assert owner.interpret.forward(word) is None
+            cid=word
             row=owner._concept_row_of(cid)
             point=book.lookup_rows(torch.tensor(row))
             meaning=ConceptualMeaning(torch.stack((point,point*0,point*0)),
@@ -451,7 +453,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 result = observe(*a,**k)
                 pool = model._concept_owner().mtm
                 owner = model._concept_owner()
-                result['reading_blanks'] = {word: owner.interpret.blank_of(word)
+                result['reading_objects'] = {word: owner.interpret.referent(word)
                     for program in result['entries'] if program is not None
                     for word in program.word_ids.tolist() if word > 0}
                 # A test observation is taken before the kept close expires
@@ -492,15 +494,15 @@ def _native_step_comparison(tmp_path, monkeypatch):
                     recovered,unavailable,defined=reconstruct(language,record,programs,
                         lambda b:model._sentence_leaf_positions(record,b))
                     assert not unavailable.any()
-                    # Surface inverses recover the word tree. The words'
-                    # objects (their blanks) belong to the comprehension walk.
+                    # Surface inverses recover the word tree. Reading gives
+                    # no word an object: each, with none, stands for itself.
                     expected = record.word_values.clone()
                     for b, program in enumerate(programs):
                         positions = model._sentence_leaf_positions(record,b)
                         for position, word in zip(positions,program.word_ids.tolist()):
                             if word <= 0:
                                 continue
-                            assert observed[0]['reading_blanks'][word] is not None
+                            assert observed[0]['reading_objects'][word] is None
                     torch.testing.assert_close(recovered[record.word_valid],expected[record.word_valid])
                     continue
                 audit = model._last_sentence_credit

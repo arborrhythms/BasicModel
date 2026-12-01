@@ -1,4 +1,4 @@
-"""Task G regression: auto-META binding fires from ConceptualSpace, not
+"""Task G regression: the word autobind fires from ConceptualSpace, not
 PartSpace.
 
 After Task G the cross-space PS<->SS allocation that previously lived on
@@ -93,10 +93,10 @@ class TestAutobindMovedFromPSToCS(unittest.TestCase):
 
 
 class TestAutobindFiresFromCS(unittest.TestCase):
-    """Calling ``cs._maybe_autobind_words`` directly creates an SS row +
-    META taxonomy entry for the supplied percept ids."""
+    """Calling ``cs._maybe_autobind_words`` directly admits a word form for
+    the supplied percept ids."""
 
-    def test_autobind_creates_meta_taxonomy_entry(self):
+    def test_autobind_admits_a_word_form(self):
         m = _make_radix_model()
         ps = m.perceptualSpace
         ps_store = ps.percept_store

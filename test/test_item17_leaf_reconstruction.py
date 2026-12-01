@@ -90,7 +90,7 @@ def test_the_sentence_back_leaf_by_leaf(tmp_path, monkeypatch):
     start = int.from_bytes(os.urandom(6), 'little')
     torch.manual_seed(start)
     print('start', start)
-    # Room in order one for a blank object of each word of the lesson and
+    # Room in order one for the rows of the lesson and
     # a row continuing the class of words past its 32 stated members.
     model = model_for(tmp_path, monkeypatch, concept_rows=128)
     use_eager_reading(monkeypatch)

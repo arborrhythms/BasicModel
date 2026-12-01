@@ -405,7 +405,8 @@ def use_eager_reading(monkeypatch):
 
 
 def supply_object(owner, word):
-    """Supply a native object definition; merely reading a form cannot do so."""
+    """Supply a native object and state that the word names it (the two
+    read each other); merely reading a form cannot do so."""
     obj = owner.new_concept()
     parts, wholes = tuple(owner.concept_parts(word)), tuple(owner.concept_wholes(word))
     for part in parts:
@@ -416,8 +417,7 @@ def supply_object(owner, word):
     owner._csw_concept_row(0, obj)
     from definition_fixtures import agreeing_views
     agreeing_views(owner, word, obj)
-    row = owner.interpret.define(word, obj)
-    assert row is not None and owner.definitions.row(word, obj) == row
+    assert owner.interpret.define(word, obj) and obj in owner.definitions.objects(word)
     return obj
 
 

@@ -111,9 +111,9 @@ def test_sentence_places_words_in_addition_to_their_argument_pull():
     torch.testing.assert_close(bank.placement[rows[2:]], before[rows[2:]])
 
 
-def test_definition_meta_concepts_pull_only_present_members_of_one_order():
+def test_words_and_their_objects_pull_only_present_members_of_one_order():
     from argument_fixtures import argument_inventory
-    from ConceptPlacement import meta_groups
+    from ConceptPlacement import class_groups
     from placement_fixtures import place_at
     owner, speech, words = argument_inventory(('modifier_argin1',))
     same, higher, other = [owner.new_concept(order=k) for k in (0,1,0)]
@@ -126,7 +126,7 @@ def test_definition_meta_concepts_pull_only_present_members_of_one_order():
     context = bank.placement.new_zeros(owner.nVectors)
     context[[owner._concept_row_of(cid) for cid in (words[0],same,higher)]] = 1.
     before = bank.placement.clone()
-    groups = meta_groups(owner,context)
+    groups = class_groups(owner,context)
     assert all(len(members)==2 for _,members,_ in groups)
     bank.place_groups(groups,b'definition-test')
     assert not torch.equal(bank.placement[owner._concept_row_of(same)],before[owner._concept_row_of(same)])

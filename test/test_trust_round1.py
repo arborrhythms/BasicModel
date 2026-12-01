@@ -12,15 +12,18 @@ from ConceptTrust import observe, positive_length
 from nomination_fixtures import recurrent_word
 
 
-def test_named_word_identity_survives_below_binding_threshold_and_rebuild():
+def test_named_word_identity_is_found_at_once_and_survives_rebuild():
+    """A word and the object it names read each other: the word is found by
+    its form, parts and identity, and names the object, at once, with no
+    relation row and no threshold of trust between the two."""
     from definition_fixtures import agreeing_views
     owner, store, obj, atoms = learned(1)
     word = recurrent_word(owner.interpret, [4], [], form='wug')
     agreeing_views(owner, word)
     description = dict(owner.interpret.objectless()[word], identity_key='round1e-form')
-    row = owner.interpret.define(word, obj, description=description, trust=1.)
     index, alloc = owner.definitions, owner._concept_allocator
     count, next_id = len(store.parts), alloc.next_id
+    assert owner.interpret.define(word, obj, description=description)
     for rebuild in (False, True):
         if rebuild:
             index.rebuild()
@@ -29,47 +32,37 @@ def test_named_word_identity_survives_below_binding_threshold_and_rebuild():
         assert index.word(identity='round1e-form') == word
         assert owner.interpret.word_for_form('wug') == word
         assert word in index.word_ids and index.description(word) == description
-        assert index.objects(word) == index.words(obj) == ()
-        assert index.row(word, obj) is None and index.deref(word) is None
-        assert word not in index.bound_words() and obj not in index.bound_objects()
-        assert not owner.interpret.no_object(word)
-        assert owner.interpret.remembered_objects(word) == (obj,)
-        assert 'definition' in store.part_row(row)['readings']
-        assert float(store.parts.evidence(row)[0]) == pytest.approx(-math.expm1(-1/3))
-    observe(owner, obj, atoms[0]); observe(owner, obj, atoms[0])
-    assert index.objects(word) == (obj,) and index.words(obj) == (word,)
-    assert index.row(word, obj) == row and index.deref(word) == obj
-    assert word in index.bound_words() and obj in index.bound_objects()
-    index.rebuild()
-    assert index.objects(word) == (obj,)
+        assert index.objects(word) == (obj,) and index.words(obj) == (word,)
+        assert index.deref(word) == obj and not owner.interpret.no_object(word)
+        assert word in index.bound_words() and obj in index.bound_objects()
     assert len(store.parts) == count and alloc.next_id == next_id
 
 
-def test_second_naming_below_threshold_keeps_description_and_merges_pair():
+def test_second_naming_keeps_description_and_states_nothing_new():
     from definition_fixtures import agreeing_views
     owner, store, obj, _ = learned(1)
     word = recurrent_word(owner.interpret, [4], [], form='wug')
     agreeing_views(owner, word)
-    row = owner.interpret.define(word, obj, evidence=(.8,.1))
+    assert owner.interpret.define(word, obj)
     alloc = owner._concept_allocator
+    layer = alloc.layer(0)
     description = alloc.word_descriptions[word]
-    count = len(store.parts)
-    assert owner.definitions.objects(word) == ()
-    assert owner.interpret.define(word, obj, evidence=(.4,.7)) == row
+    count, entries = len(store.parts), layer.nnz
+    assert owner.interpret.define(word, obj)
     assert alloc.word_descriptions[word] is description
     assert alloc.word_descriptions[word]['forms'] == ('wug',)
-    assert len(store.parts) == count and alloc.named_identities[word] == {obj}
-    assert (float(store.parts.truth_plus[row]), float(store.parts.truth_minus[row])) == pytest.approx((.8,.7))
+    assert (len(store.parts), layer.nnz) == (count, entries)
+    assert owner.definitions.objects(word) == (obj,)
 
 
-def test_lookup_below_threshold_reuses_named_word_without_allocating():
+def test_lookup_reuses_named_word_without_allocating():
     from definition_fixtures import agreeing_views
     owner, store, obj, _ = learned(1)
     word = recurrent_word(owner.interpret, [4], [], form='wug')
     agreeing_views(owner, word)
-    owner.interpret.define(word, obj, trust=1.)
+    owner.interpret.define(word, obj)
     before = owner._concept_allocator.next_id, len(store.parts)
-    assert owner.definitions.objects(word) == ()
+    assert owner.definitions.objects(word) == (obj,)
     assert recurrent_word(owner.interpret, [4], [], form='wug') == word
     assert (owner._concept_allocator.next_id, len(store.parts)) == before
 
@@ -185,26 +178,24 @@ def test_three_operands_do_not_multiply_trust():
     assert float(store.parts.evidence(second)[0]) == pytest.approx(.8)
 
 
-def test_definition_threshold_follows_effective_positive_evidence():
+def test_a_definition_names_its_object_once_stated_whatever_the_views():
+    """No trust is held between a word and its object: a stated object is
+    named at once, before any view of the word, and a relation that holds
+    the word names nothing."""
     owner, store, _, atoms = learned(0)
     word = recurrent_word(owner.interpret, [4], [], form='x')
     content = owner.similarity_codebook.trust.content[owner._concept_row_of(word)].clone()
     original, genuine = built(owner, atoms[2]), built(owner, atoms[3])
     view(owner, store, word, content, 0)
-    chain = relation(owner, store, original, word)
-    named = owner.interpret.define(word, genuine)
-    assert named is not None and named != chain
+    relation(owner, store, original, word)
     assert not owner.definitions.objects(word)
+    assert owner.interpret.define(word, genuine)
+    assert owner.definitions.objects(word) == (genuine,)
     for i in range(1,3):
         view(owner, store, word, content, i)
-    assert owner.definitions.objects(word) == (genuine,)
     owner.definitions.rebuild()
     assert owner.definitions.objects(word) == (genuine,)
-    assert original not in owner.interpret.remembered_objects(word)
-    # A counter-supported named row does not pass the positive-pole threshold.
-    other = built(owner, atoms[1])
-    owner.interpret.define(word, other, evidence=(0., 1.))
-    assert owner.definitions.objects(word) == (genuine,)
+    assert original not in owner.interpret.denotations(word)
 
 
 def test_checkpoint_preserves_preallocated_lengths_and_view_counters():
@@ -408,12 +399,12 @@ def test_ordered_mereology_rises_without_reclosing_and_falls_with_stability():
     word = recurrent_word(owner.interpret, [4], [], form='wug')
     from definition_fixtures import agreeing_views
     agreeing_views(owner, word)
-    named = owner.interpret.define(word, wug, trust=1.)
+    assert owner.interpret.define(word, wug)
     before = parts.truth_plus.clone(), parts.truth_minus.clone()
     assert float(parts.evidence(first)[0]) == pytest.approx(-math.expm1(-1/3))
     assert float(parts.evidence(second)[0]) == pytest.approx(1.)
     assert float(parts.evidence(chain)[0]) == pytest.approx(-math.expm1(-1/3))
-    assert owner.definitions.objects(word) == ()
+    assert owner.definitions.objects(word) == (wug,)
     observe(owner,wug,atoms[0]); observe(owner,wug,atoms[0])
     assert float(parts.evidence(first)[0]) == pytest.approx(-math.expm1(-1))
     assert float(parts.evidence(chain)[0]) == pytest.approx(-math.expm1(-1))
@@ -423,7 +414,6 @@ def test_ordered_mereology_rises_without_reclosing_and_falls_with_stability():
     parts.refresh_effective()
     assert parts.effective_plus[first] < old[first]
     assert parts.effective_plus[chain] < old[chain]
-    assert parts.effective_plus[named] < old[named]
     assert parts.effective_plus[second] == old[second]
     for row in parts.indices().tolist():
         for kind, child in parts.references(row):
@@ -496,10 +486,7 @@ def test_item107_generic_sentence_never_names_its_chain(monkeypatch):
     sentence=Clause(ConceptualMeaning.from_description(value),point=value,composition=term)
     chain=f.store.write_clause(sentence,evidence=(1.,0.))
     assert isinstance(chain,int) and not owner.definitions.objects(word)
-    named=owner.interpret.define(word,genuine)
-    assert not owner.definitions.objects(word)
-    from definition_fixtures import agreeing_views
-    agreeing_views(owner,word)
+    assert owner.interpret.define(word,genuine)
     assert owner.definitions.objects(word)==(genuine,)
     reclosed=f.store.write_clause(sentence,evidence=(1.,0.))
     assert isinstance(reclosed,int) and reclosed != chain
@@ -507,7 +494,7 @@ def test_item107_generic_sentence_never_names_its_chain(monkeypatch):
     assert f.store.parts.find(original,word) is None
     owner.definitions.rebuild()
     assert owner.definitions.objects(word)==(genuine,)
-    assert original not in owner.interpret.remembered_objects(word)
+    assert original not in owner.interpret.denotations(word)
 
 
 def test_relation_endpoint_uses_its_larger_effective_pole():
@@ -585,7 +572,7 @@ def test_empty_content_counts_views_then_adopts_first_nonempty_reference():
 
 
 @pytest.mark.parametrize('signs',[1,3])
-def test_null_kind_named_from_held_signs_reaches_the_definition_threshold(signs):
+def test_null_kind_named_from_held_signs_is_the_words_object(signs):
     from FamiliarTier import promote_identity
     from definition_fixtures import agreeing_views
     owner,store,_=fixture()
@@ -604,37 +591,26 @@ def test_null_kind_named_from_held_signs_reaches_the_definition_threshold(signs)
         else:
             owner.mtm.bind(key,occurrence,kind=owner.null_concept_id,when=n,value=empty)
     assert owner.mtm.entries[key].kind == owner.null_concept_id
-    identity=promote_identity(owner,key,word=word,evidence=(1.,0.))
+    identity=promote_identity(owner,key,word=word)
     bank=owner.similarity_codebook
     seat=owner._concept_row_of(identity)
     assert bank.trust.views[seat] == bank.trust.agreement[seat] == signs
     assert positive_length(owner,identity) == pytest.approx(-math.expm1(-signs/3))
-    assert owner.interpret.remembered_objects(word) == (identity,)
-    assert owner.definitions.objects(word) == ((identity,) if signs == 3 else ())
+    assert owner.definitions.objects(word) == (identity,)
     assert not owner.null_concept_lanes.any()
 
 
-@pytest.mark.parametrize('views', [1, 3])
-def test_seatless_word_definition_uses_only_its_objects_radius(views):
-    owner, store, obj, _ = learned(views)
+def test_a_seatless_word_names_no_object():
+    """A word with no row has no column to read its object or be read by
+    it: stating that it names one is refused."""
+    owner, store, obj, _ = learned(1)
     alloc = owner._concept_allocator
     word = alloc.new_concept()
     alloc.symbol_types[word] = {'word'}
     assert owner._concept_row_of(word) is None
-    assert positive_length(owner, word) == 1.
-    row = owner.interpret.define(word, obj, evidence=(1., .2),
-        description=dict(forms=('named',), parts=((901,),), wholes=()))
-    assert row is not None
-    radius = -math.expm1(-views/3)
-    stored = torch.stack((store.parts.truth_plus[row], store.parts.truth_minus[row]))
-    torch.testing.assert_close(torch.stack(store.parts.evidence(row)), stored*radius)
-    assert owner.definitions.objects(word) == ((obj,) if radius >= .5 else ())
-    owner.definitions.rebuild()
-    assert owner.definitions.objects(word) == ((obj,) if radius >= .5 else ())
-    assert owner._concept_row_of(word) is None
-    seated = recurrent_word(owner.interpret, [4], [], form='unobserved')
-    assert owner._concept_row_of(seated) is not None
-    assert positive_length(owner, seated) == 0.
+    with pytest.raises(ValueError, match='seated'):
+        owner.interpret.define(word, obj, description=dict(forms=('named',), parts=((901,),), wholes=()))
+    assert owner.definitions.objects(word) == ()
 
 
 def close_named_sign(owner, store, label, number):
@@ -658,8 +634,10 @@ def close_named_sign(owner, store, label, number):
 
 
 @pytest.mark.parametrize('tracked', [True, False])
-def test_sign_closes_wait_for_one_remembered_kind_then_join(tracked):
-    import copy
+def test_sign_closes_name_one_object_and_later_signs_join_it_at_once(tracked):
+    """The first sign that names Felix makes its object, which the word
+    denotes at once (no trust is held between the two); each later sign
+    joins that object without waiting, and no other object is made."""
     from definition_fixtures import agreeing_views
     from Memory import OCCURRENCE, SYMBOL
     owner, _, _, alloc = paired_fixture(meaning_pairs=4 if tracked else 0)
@@ -668,69 +646,18 @@ def test_sign_closes_wait_for_one_remembered_kind_then_join(tracked):
     label = recurrent_word(owner.interpret, [4], (), form='Felix')
     agreeing_views(owner, label)
     first = close_named_sign(owner, store, label, 0)
-    target, = owner.interpret.remembered_objects(label)
+    target, = owner.interpret.denotations(label)
     seat = owner._concept_row_of(target)
-    named = alloc.parts.find((SYMBOL, target), (SYMBOL, label))
     objects = {i for i, kinds in alloc.symbol_types.items() if 'object' in kinds}
     assert objects == {target}
     assert owner.mtm.entries[owner.mtm.token_of(first)].symbol == target
-    assert owner.definitions.objects(label) == (() if tracked else (target,))
-    stored = torch.stack((alloc.parts.truth_plus[named], alloc.parts.truth_minus[named])).clone()
-    torch.testing.assert_close(torch.stack(alloc.parts.evidence(named)), stored * (-math.expm1(-1/3) if tracked else 1.))
-    second = close_named_sign(owner, store, label, 1)
-    key = owner.mtm.token_of(second)
-    if tracked:
-        entry = owner.mtm.entries[key]
-        assert entry.pending and entry.kind == owner.null_concept_id and entry.symbol is None
-        assert alloc.parts.find((OCCURRENCE, second[-1]), (SYMBOL, target)) is None
-        assert owner.similarity_codebook.trust.views[seat] == 2
-        assert owner.definitions.objects(label) == ()
-        # Pending null-kind state and the observed-address ledger survive a checkpoint.
-        owner.mtm.restore(copy.deepcopy(owner.mtm.state()))
-        from FamiliarTier import define_pending
-        left, right, _ = owner.mtm.entries[key].refinement['pending_sign_definition']
-        rows, next_id = len(alloc.parts), alloc.next_id
-        define_pending(owner, left, right, other_word=label, null_referent=True)
-        assert owner.similarity_codebook.trust.views[seat] == 2
-        assert len(alloc.parts) == rows and alloc.next_id == next_id
-        third = close_named_sign(owner, store, label, 2)
-        assert owner.similarity_codebook.trust.views[seat] == 3
-        assert positive_length(owner, target) == pytest.approx(-math.expm1(-1.))
-        for address in (second, third):
-            entry = owner.mtm.entries[owner.mtm.token_of(address)]
-            assert not entry.pending and entry.symbol == entry.kind == target
-            assert alloc.parts.find((OCCURRENCE, address[-1]), (SYMBOL, target)) is not None
-    else:
-        assert owner.mtm.entries[key].symbol == target
+    for number in (1, 2):
+        address = close_named_sign(owner, store, label, number)
+        entry = owner.mtm.entries[owner.mtm.token_of(address)]
+        assert not entry.pending and entry.symbol == target
     assert owner.definitions.objects(label) == (target,)
     assert {i for i, kinds in alloc.symbol_types.items() if 'object' in kinds} == objects
     assert owner._concept_row_of(target) == seat
-    torch.testing.assert_close(torch.stack((alloc.parts.truth_plus[named], alloc.parts.truth_minus[named])), stored)
-
-
-def test_pending_sign_expires_without_an_identity_or_member_row():
-    from definition_fixtures import agreeing_views
-    from Memory import OCCURRENCE, SYMBOL
-    owner, store, _ = fixture()
-    alloc = owner._concept_allocator
-    label = recurrent_word(owner.interpret, [4], (), form='Felix')
-    agreeing_views(owner, label)
-    close_named_sign(owner, store, label, 0)
-    target, = owner.interpret.remembered_objects(label)
-    second = close_named_sign(owner, store, label, 1)
-    key = owner.mtm.token_of(second)
-    entry = owner.mtm.entries[key]
-    assert entry.pending and entry.kind == owner.null_concept_id and entry.symbol is None
-    next_id, rows = alloc.next_id, len(alloc.parts)
-    for _ in range(owner.mtm.horizon + 1):
-        owner.mtm.close(store, stream=None)
-    assert key not in owner.mtm.entries and owner.mtm.token_of(second) is None
-    assert alloc.next_id == next_id and len(alloc.parts) == rows
-    assert alloc.parts.find((OCCURRENCE, second[-1]), (SYMBOL, target)) is None
-    third = close_named_sign(owner, store, label, 2)
-    assert owner.definitions.objects(label) == (target,)
-    assert owner.mtm.entries[owner.mtm.token_of(third)].symbol == target
-    assert alloc.parts.find((OCCURRENCE, second[-1]), (SYMBOL, target)) is None
 
 
 def test_sign_sentence_observes_a_remembered_endpoint_before_joining(monkeypatch):
@@ -747,21 +674,20 @@ def test_sign_sentence_observes_a_remembered_endpoint_before_joining(monkeypatch
     label = recurrent_word(owner.interpret, [4], (), form='Felix')
     agreeing_views(owner, label)
     _sign_equation(f, 'This', 'Felix', 0)
-    target, = owner.interpret.remembered_objects(label)
-    # The word read has its blank object, which it denotes at once: the
-    # second sign joins it without waiting (it was a pending sign while the
-    # word had no object).
-    assert owner.definitions.objects(label) == (target,) and 'blank' in alloc.symbol_types[target]
+    # The first sign names Felix's object, which the word denotes at once:
+    # the second sign joins it without waiting.
+    target, = owner.interpret.denotations(label)
+    assert 'object' in alloc.symbol_types[target]
     _, second = _sign_equation(f, 'That', 'Felix', 1)
     _, third = _sign_equation(f, 'There', 'Felix', 2)
     assert owner.definitions.objects(label) == (target,)
     for address in (second, third):
         assert owner.mtm.entries[owner.mtm.token_of(address)].symbol == target
-    # No other object was made for Felix; the others are the blanks of the
-    # pointing words, each the one object of its own word.
+    # No other object was made: reading the pointing words gives them none.
     others = {i for i, kinds in alloc.symbol_types.items() if 'object' in kinds} - {target}
-    named = {obj: word for word, objs in alloc.named_identities.items() for obj in objs}
-    assert all('blank' in alloc.symbol_types[i] and named.get(i) not in (None, label) for i in others)
+    assert not others
+    pointing = [owner.interpret.word_for_form(form) for form in ('This', 'That', 'There')]
+    assert all(word is None or owner.interpret.referent(word) is None for word in pointing)
 
 
 def test_trust_keeps_the_native_rounding_of_an_observed_agreement():

@@ -72,7 +72,9 @@ def test_29_shared_whole_does_not_evidence_an_absent_word():
     ids = torch.tensor([[7, 8]])
     spans = torch.tensor([[[0, 1], [1, 2]]])
     field = cs.cs_read_memberships((ids, spans, primitive, raw, spans), spans)
-    obj = cs.interpret.forward(word)
+    # The word has no object and stands for itself.
+    assert cs.interpret.forward(word) is None
+    obj = word
     # The word's concept reads its own row: its weight there written at one
     # by hand (the model begins it at random).
     from symbol_fixtures import brought_at_one

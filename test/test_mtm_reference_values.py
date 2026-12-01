@@ -25,8 +25,8 @@ def _references():
     values = bank.lookup_rows(rows).detach()
     occurrences = [store.occurrence_of(store.append_meaning(
         ConceptualMeaning.from_description(value))) for index, value in enumerate(values)]
-    # The word's first kept mention opens its token (a word read has its
-    # blank object; MTM keeps no pending name).
+    # The word's first kept mention opens its token (a word read with no
+    # object stands for itself; MTM keeps no pending name).
     key = owner.mtm.open(occurrences[0], kind=None, when=0,
                          value=values[0], reading=concepts[0])
     return owner, bank, store, rows, concepts, occurrences, key

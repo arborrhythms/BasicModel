@@ -527,7 +527,7 @@ def test_unnamed_reference_reenters_a_pending_words_later_definition():
         value=atoms[0], where=None, when=0, stream=0)
     assert pool.entries[key].refinement['member_order'] == 0
     concept = known_concept(owner, atoms[0], order=1)
-    owner.interpret.define(word, concept, trust=.1)
+    owner.interpret.define(word, concept)
     own = atoms[0] + atoms[1]
     alias = store.append_meaning(replace(ConceptualMeaning.from_description(own),
         bindings={'_identity': ('sym', owner.interpret.referent(word))}))

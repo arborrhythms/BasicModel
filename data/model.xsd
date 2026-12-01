@@ -199,10 +199,6 @@
       <xs:element name="inputIntensity" type="xs:boolean" minOccurs="0"/>
       <xs:element name="outputText" type="xs:boolean" minOccurs="0"/>
       <xs:element name="outputIntensity" type="xs:boolean" minOccurs="0"/>
-      <!-- Whether interpret makes meta concepts and blank objects directly. -->
-      <xs:element name="createMetaConcepts" type="xs:boolean" minOccurs="0"/>
-      <!-- Whether mutual implication makes a parent (true) or a link each way (false). -->
-      <xs:element name="useMetaConcepts" type="xs:boolean" minOccurs="0"/>
       <xs:element name="mereologyRefinePatience" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Radial STM idea folds (Alec 2026-07-13): the bounded reducer's
            conjunction/disjunction hosts use radmin/radmax and the radial

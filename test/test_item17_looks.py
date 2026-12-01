@@ -175,7 +175,7 @@ def test_56d_a_pair_read_exchanged_gives_its_share_to_the_rows_against_lane():
     # has nothing against, so there is no lane, and the entry is at or
     # above zero (a denial is read one order up, above).
     from Layers import SelectedSigma
-    sigma = SelectedSigma(2, 1, 1, presences=True)
+    sigma = SelectedSigma(2, 1, 1)
     sigma.select([0], torch.tensor([[1]]))
     write_place(sigma, 0, 1, .7)
     asked = Salience.rows_asked(sigma, (1, 0), torch.tensor([[[1., 0.]]])).detach()

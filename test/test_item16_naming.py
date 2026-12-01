@@ -3,10 +3,8 @@
 The certificates N1 to N7 of §34.1 of
 doc/plans/2026-11-18-item1-6-felt-math-world.md, as §38.2 (step 6) has
 them, each printing what it measured, on the text model of the echo test
-with the scene's box, ``attentionPromotion`` as the scene's configuration
-has it (``data/scene/BasicModel_scene.xml``: true), and the key
-``createMetaConcepts`` false, set by the test (:data:`KEY`; the scene's
-configuration keeps the default, true: a word's meta concept is minted).
+with the scene's box and ``attentionPromotion`` as the scene's
+configuration has it (``data/scene/BasicModel_scene.xml``: true).
 
 No rule of its own makes a name. A concept of a word and a concept of an
 image present together in an opened field are offered to MTM as any two
@@ -18,8 +16,9 @@ need of a member, or MTM's nomination above order zero). A unit across modality 
 concept of order one or above that promotion makes with members of the two
 ranges ``text`` and ``scene`` (``FamiliarTier.units``). Met alone, either
 member raises the unit, and by the way down the unit raises the other
-(``FamiliarTier.raised``). With the key false, ``interpret`` of a word gives
-the other member of its unit, or the word.
+(``FamiliarTier.raised``). ``interpret`` of a word gives the one concept
+that the word reads and that reads it, through their columns, or no
+object; it makes nothing.
 
 N3 to N6 are asserted of set (a) of §38.2, step 4: the words said back
 first, the values known alone, then ``three`` with its own value every time
@@ -54,11 +53,6 @@ PIXEL, OTHER_PIXELS = [3, 2, 0, 200], ([5, 5, 0, 240], [1, 6, 0, 90])
 ECHO_ROUNDS = 12
 
 
-#: ``createMetaConcepts`` in the model the test builds: false, so that a
-#: name is whatever the ordinary promotion makes and interpret makes none.
-KEY = 'false'
-
-
 def scene_key(name):
     """The key ``name`` of the architecture as the scene's configuration has
     it."""
@@ -66,10 +60,10 @@ def scene_key(name):
     return _flat(os.path.join(_DATA, _SCENE))[f"/architecture/{name}"]
 
 
-def naming_model(tmp_path, monkeypatch, *, key=None, concept_rows=None, word_buckets=None,
+def naming_model(tmp_path, monkeypatch, *, concept_rows=None, word_buckets=None,
                  ltm_capacity=None, form_capacity=None):
-    """The echo test's text model with the scene's box, the key (by default
-    :data:`KEY`), MTM's promotion from the opened field, and
+    """The echo test's text model with the scene's box, MTM's promotion from
+    the opened field, and
     ``concept_rows`` concept rows and ``word_buckets`` (the serial word
     buckets, whose greatest is the room for the concepts a sentence's
     opening reads), ``ltm_capacity`` rows of long-term memory and
@@ -94,7 +88,7 @@ def naming_model(tmp_path, monkeypatch, *, key=None, concept_rows=None, word_buc
     monkeypatch.setattr(built, '_tiny_canonical_model', configured)
     try:
         model = echo_model(tmp_path, monkeypatch, architecture_overrides={
-            "sceneShape": _declared_shape(), "createMetaConcepts": KEY if key is None else key})
+            "sceneShape": _declared_shape()})
     finally:
         monkeypatch.setattr(built, '_tiny_canonical_model', tiny)
     return model
@@ -154,12 +148,12 @@ def reading(field, concept, owner):
 
 
 def made_directly(model):
-    """What interpret makes directly: definitions of words and blank objects."""
-    from Spaces import _concept_alloc_of
+    """What reading makes of a word's object: the words that read an object
+    and are read by it, and the concepts of no row's own (each a row a
+    column raised)."""
     owner = model._concept_owner()
-    alloc = _concept_alloc_of(owner)
-    blanks = [cid for cid in alloc.concepts if 'blank' in alloc.symbol_types.get(cid, ())]
-    return dict(definitions=len(tuple(owner.definitions.word_ids)), blanks=len(blanks))
+    return dict(definitions=len(tuple(owner.definitions.word_ids)),
+                concepts=len(owner._concept_allocator.concepts))
 
 
 def unit_table(model):
@@ -206,7 +200,7 @@ def set_a(mint_count):
             + [dict(text=EVERY, scene=[image]) for image in (PIXEL, *OTHER_PIXELS)]]
 
 
-# -- the stages of naming on one model: N1 (key false), N2 to N6 -------------------
+# -- the stages of naming on one model: N1 to N6 ----------------------------------
 
 @pytest.fixture(scope="module")
 def stages(tmp_path_factory):
@@ -266,27 +260,16 @@ def stages(tmp_path_factory):
     return record
 
 
-def test_n1_the_key(tmp_path, monkeypatch, stages):
-    """With the key true a word read is given its blank object and its meta
-    concept, as before; with it false (the test's model, :data:`KEY`)
-    neither is made by interpret."""
-    from test_item16_scene_field import known
-    from reading_fixtures import use_eager_reading
-    model = naming_model(tmp_path, monkeypatch, key='true')
-    use_eager_reading(monkeypatch)
-    try:
-        known(model, [dict(text=WORD, scene=None)])
-        word = word_of(model, WORD)
-        made_true = made_directly(model)
-        blank = model._concept_owner().interpret.blank_of(word)
-    finally:
-        model.End()
-    made_false = stages['made']
-    print(f"N1 key true: {made_true}, the word's blank object {blank}; key false ({KEY!r} in the "
-          f"test's model), after every stage: {made_false}")
-    assert KEY == 'false'
-    assert made_true['definitions'] >= 1 and made_true['blanks'] >= 1 and blank is not None
-    assert made_false == dict(definitions=0, blanks=0)
+def test_n1_interpret_makes_nothing(stages):
+    """Reading a word gives it no object and makes no concept: a word has an
+    object only where it and the object read each other, and nothing in
+    the stages states that; interpret of a word with no object gives no
+    object."""
+    alone, made, got = stages['alone'], stages['made'], stages['interpret']
+    print(f"N1 after the words and images alone: {alone['made']}; after every stage: {made}; interpret of "
+          f"{OTHER_WORD!r} ({got['other']}): {got['other_word']}")
+    assert alone['made']['definitions'] == 0 and made['definitions'] == 0
+    assert got['other'] is not None and got['other_word'] is None
 
 
 def test_n2_each_known_alone(stages):
@@ -333,14 +316,14 @@ def test_n5_one_raises_the_other(stages):
 
 
 @pytest.mark.xfail(strict=False, reason=(
-    'No unit is made by the ordinary promotion, so interpret of the word gives the '
-    'word itself.'))
+    'No unit is made by the ordinary promotion, and nothing makes the word and its '
+    'value read each other, so interpret of the word gives no object.'))
 def test_n6_interpret(stages):
     got = stages['interpret']
     print(f"N6 interpret of {WORD!r} ({stages['alone']['word']}): {got['word']} (its reading {got['word_reading']}), "
           f"the object's concept {got['value']}; of {OTHER_WORD!r} ({got['other']}), with no unit: {got['other_word']}")
     assert got['word'] == got['value'] and got['word_reading'] == got['value']
-    assert got['other'] is not None and got['other_word'] == got['other']
+    assert got['other'] is not None and got['other_word'] is None
 
 
 # -- N4: the pair that recurs --------------------------------------------------------

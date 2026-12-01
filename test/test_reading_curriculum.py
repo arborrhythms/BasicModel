@@ -128,7 +128,7 @@ def test_partial_product_inverse_keeps_defined_coordinates_and_root_gradient():
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.parametrize('known', [False, True], ids=['blank-objects', 'admitted-objects'])
+@pytest.mark.parametrize('known', [False, True], ids=['objectless-words', 'admitted-objects'])
 def test_native_four_word_inverse_follows_composed_children_without_free_decoder(tmp_path,monkeypatch,known):
     from test_native_attention_field import _model
     from test_reverse_traversal import _select_completed_binary_path
@@ -145,7 +145,7 @@ def test_native_four_word_inverse_follows_composed_children_without_free_decoder
                 assert admit(model, form) is not None
         else:
             # MTM nominates a form on recurrence (sigma-pi §21, rule 20); a
-            # word with no object is given its blank object when read.
+            # word with no object stands for itself when read.
             from nomination_fixtures import nominated_forms
             nominated_forms(model, texts)
         from reading_fixtures import capture_readings
@@ -166,16 +166,14 @@ def test_native_four_word_inverse_follows_composed_children_without_free_decoder
         ops = model.languageSpace._tree_layer(2).ops
         kernel = next(getattr(op, 'gl', op) for op in ops
                       if getattr(getattr(op, 'gl', op), 'percept_band', None) is not None)
-        # Both admitted and blank objects are evaluated after the word
-        # tree. Its inverse retains the word's form presence in either case.
+        # Admitted objects are evaluated after the word tree, and a word
+        # with no object is read as itself. The inverse retains the word's
+        # form presence in either case.
         target = record.word_values[:, columns.to(record.word_values.device)]
         if not known:
-            ids = [[model._concept_owner().interpret.word_for_form(w) for w in text.split()] for text in texts]
             owner = model._concept_owner()
-            bank = owner.similarity_codebook
-            blanks = torch.stack([bank.lookup_rows([owner._concept_row_of(owner.interpret.blank_of(word))
-                                                    for word in row]) for row in ids])
-            assert not torch.equal(kernel.content_operand(target), kernel.content_operand(blanks))
+            ids = [[owner.interpret.word_for_form(w) for w in text.split()] for text in texts]
+            assert all(word is not None and owner.interpret.referent(word) is None for row in ids for word in row)
         torch.testing.assert_close(kernel.content_operand(recovered),
             kernel.content_operand(target), atol=1e-5, rtol=1e-5)
     finally:model.End()

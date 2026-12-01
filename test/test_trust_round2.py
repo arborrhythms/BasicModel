@@ -128,15 +128,16 @@ def test_curriculum_measurements_match_hand_counts_and_lexical_report(monkeypatc
     a, b = mint(owner, torch.eye(owner.nDim)[3]), mint(owner, torch.eye(owner.nDim)[4])
     for _ in range(2):
         observe(owner, a, torch.eye(owner.nDim)[3])
-    owner.interpret.define(words[0], a, trust=1.)
-    owner.interpret.define(words[1], b, trust=1.)
+    owner.interpret.define(words[0], a)
+    owner.interpret.define(words[1], b)
     speech = f.language.parts_of_speech
     learned_operation(speech, 'change', (words[0],), (words[1],), count=3)
     measured = owner.trust_measurements()
     assert measured['admitted_words'] == 3 and measured['stable_words'] == 2
     assert measured['stable_word_fraction'] == pytest.approx(2/3)
-    assert measured['named_words'] == 2 and measured['denoting_words'] == 1
-    assert measured['denoting_word_fraction'] == .5
+    # No trust is held between a word and its object: both named words denote.
+    assert measured['named_words'] == 2 and measured['denoting_words'] == 2
+    assert measured['denoting_word_fraction'] == 1.
     assert measured['operations']['change']['uses'] == 3
     assert measured['operations']['change']['definiteness'] == pytest.approx((-math.expm1(-1.),)*2)
     assert 'trust' not in measured['operations']['change']

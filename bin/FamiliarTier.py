@@ -667,7 +667,7 @@ def resolve_known_reference(owner, key, order, *, stream=None):
     word = pool.reading_of(key)
     if word is None:
         word = pool.reading_of(entry.occurrences[0])
-    if word not in owner._concept_allocator.named_identities:
+    if word is None or not owner.interpret.denotations(word):
         return
     if (order == entry.refinement.get('member_order', order) + 1
             and owner._concept_source_order(owner.interpret.referent(word, batch=stream)) == order):
@@ -675,7 +675,7 @@ def resolve_known_reference(owner, key, order, *, stream=None):
 
 
 @torch.no_grad()
-def promote_identity(owner, key, *, word=None, trust=None, evidence=None, stream=None):
+def promote_identity(owner, key, *, word=None, stream=None):
     """A kept definition or recurrent mention supplies an object's witness."""
     pool, alloc = owner.mtm, owner._concept_allocator
     entry = pool.entries[key]
@@ -694,7 +694,7 @@ def promote_identity(owner, key, *, word=None, trust=None, evidence=None, stream
     reading = pool.reading_of(origin)
     if 'word' in alloc.symbol_types.get(reading, ()):
         denotation = owner.interpret.referent(reading, batch=stream)
-        if owner._concept_source_order(denotation) == member_order:
+        if denotation is not None and owner._concept_source_order(denotation) == member_order:
             reading = denotation
     constituent = (('sym', reading) if reading is not None else
         ('rel' if isinstance(index, tuple) else 'occ', origin[-1]))
@@ -708,7 +708,7 @@ def promote_identity(owner, key, *, word=None, trust=None, evidence=None, stream
         introducing_word = None
     words = {name for name in (introducing_word, word) if name is not None}
     if entry.pending:
-        remembered = {cid for name in words for cid in owner.interpret.remembered_objects(name)
+        remembered = {cid for name in words for cid in owner.interpret.denotations(name)
                       if cid in alloc.individuals and alloc.order_of(cid) == member_order}
         if len(remembered) > 1:
             raise ValueError(f'ambiguous pending identity re-entry: {sorted(remembered)}')
@@ -719,16 +719,15 @@ def promote_identity(owner, key, *, word=None, trust=None, evidence=None, stream
             cid, = remembered
             pool.promote(key, cid)
             for name in words:
-                owner.interpret.define(name, cid, trust=trust, evidence=evidence)
+                owner.interpret.define(name, cid)
             return cid
     # A name of an existing member is not automatically the name of the
     # higher-order collection formed from repeated uses of that member.
     words = {name for name in words if not any(alloc.order_of(cid) == member_order
-        for cid in (*owner.interpret.denotations(name), *owner.interpret.remembered_objects(name)))}
+        for cid in owner.interpret.denotations(name))}
     known = set()
     for name in words:
-        active = owner.interpret.denotations(name)
-        candidates = (*active, *owner.interpret.remembered_objects(name))
+        candidates = owner.interpret.denotations(name)
         known.update(cid for cid in candidates if cid not in alloc.retired
                      and alloc.order_of(cid) == member_order + 1)
     if len(known) > 1:
@@ -740,7 +739,7 @@ def promote_identity(owner, key, *, word=None, trust=None, evidence=None, stream
             alloc.store_of(cid).add_constituent(cid, 'part', constituent)
         pool.promote(key, cid)
         for name in words:
-            owner.interpret.define(name, cid, trust=trust, evidence=evidence)
+            owner.interpret.define(name, cid)
         return cid
     # Check for an existing fit first: a concept of this order that reads
     # the constituent's symbol and nothing else.
@@ -749,7 +748,7 @@ def promote_identity(owner, key, *, word=None, trust=None, evidence=None, stream
     if fit is not None:
         pool.promote(key, fit)
         for name in words:
-            owner.interpret.define(name, fit, trust=trust, evidence=evidence)
+            owner.interpret.define(name, fit)
         return fit
     from ConceptPlacement import promotion_seat, identity_start
     if not promotion_seat(owner, member_order + 1, context='MTM identity promotion'):
@@ -788,7 +787,7 @@ def promote_identity(owner, key, *, word=None, trust=None, evidence=None, stream
         derived.remember_content(row, current)
     pool.promote(key, cid)
     for name in words:
-        owner.interpret.define(name, cid, trust=trust, evidence=evidence)
+        owner.interpret.define(name, cid)
     owner._priming_edge_revision = None
     return cid
 
@@ -827,7 +826,7 @@ def define_pending(owner, left, right, *, word=None, other_word=None, null_refer
     if not (unbound_label(owner, right) or member_order == shared_order
             or existing_class and member_order == shared_order-1):
         return False
-    cid = promote_identity(owner, key, word=word, evidence=(float(parts.truth_plus[relation]), float(parts.truth_minus[relation])))
+    cid = promote_identity(owner, key, word=word)
     if cid is None:
         return False
     if left != right:
@@ -858,31 +857,8 @@ def _resolve_null_token(owner, key, left, right, other_word):
             target = other.symbol or other.native
             if label in (None,-1,0):
                 label = pool.reading_of(envelope(store,right))
-    if label not in (None,-1,0) and not owner.interpret.denotations(label):
-        remembered = tuple(obj for obj in owner.interpret.remembered_objects(label)
-                           if alloc.order_of(obj) == order)
-        if len(remembered) == 1 and target in (None, remembered[0]):
-            # A sign can strengthen a remembered kind before that kind is a
-            # denotation. Keep the occurrence pending; do not mint or add rows.
-            target = remembered[0]
-            refinement = dict(entry.refinement)
-            views = dict(refinement.get('sign_views', {}))
-            seen = tuple(views.get(target, ()))
-            from ConceptTrust import observe
-            for address in entry.occurrences:
-                if address not in seen:
-                    observe(owner, target)
-                    seen += (address,)
-            views[target] = seen
-            refinement['sign_views'] = views
-            refinement['pending_sign_definition'] = (left, right, label)
-            entry = replace(entry, pending=True, refinement=refinement)
-            pool.entries[key] = entry
-            if owner.interpret.denotations(label) != (target,):
-                return True
     if target is None and label not in (None,-1,0) and unbound_label(owner,(SYMBOL,label)):
-        row = alloc.parts.find(left, right)
-        target = promote_identity(owner,key,word=label,evidence=(float(alloc.parts.truth_plus[row]), float(alloc.parts.truth_minus[row])))
+        target = promote_identity(owner,key,word=label)
     elif (target is not None and alloc.order_of(target) == order and
           (target in alloc.individuals or 'object' in alloc.symbol_types.get(target, ()))):
         pool.promote(key,target)
@@ -893,9 +869,7 @@ def _resolve_null_token(owner, key, left, right, other_word):
         return False
     if target is None:
         return False
-    refinement = dict(pool.entries[key].refinement)
-    refinement.pop('pending_sign_definition', None)
-    pool.entries[key] = replace(pool.entries[key],kind=target,refinement=refinement)
+    pool.entries[key] = replace(pool.entries[key],kind=target)
     row = alloc.parts.find(left,right)
     for address in entry.occurrences:
         member = (OCCURRENCE, address[-1])
@@ -909,27 +883,12 @@ def _resolve_null_token(owner, key, left, right, other_word):
     return True
 
 
-def _finish_pending_signs(owner):
-    joined = []
-    for key, entry in tuple(owner.mtm.entries.items()):
-        pending = entry.refinement.get('pending_sign_definition')
-        if entry.kind != NULL_CONCEPT or not entry.pending or pending is None:
-            continue
-        left, right, label = pending
-        denoted = owner.interpret.denotations(label)
-        if len(denoted) == 1:
-            _resolve_null_token(owner, key, left, right, label)
-            joined.append(denoted[0])
-    return joined
-
-
 def finish_definitions(owner):
     pending = owner.__dict__.pop('_kept_definition_witnesses', ())
     # Shared views can reach one kept relation through more than one site.
     # Resolve that witness once: its first use may already promote the token.
     for left, right, word, other_word, null_referent in dict.fromkeys(pending):
         define_pending(owner, left, right, word=word, other_word=other_word, null_referent=null_referent)
-    _finish_pending_signs(owner)
 
 
 @torch.no_grad()
@@ -937,7 +896,7 @@ def promote_candidates(owner):
     pool, alloc = owner.mtm, owner._concept_allocator
     if getattr(owner, '_online_learning_frozen', False):
         return []
-    result = _finish_pending_signs(owner)
+    result = []
     for key, entry in tuple(pool.entries.items()):
         literal = entry.refinement.get('literal')
         if 'defining_word' in entry.refinement:

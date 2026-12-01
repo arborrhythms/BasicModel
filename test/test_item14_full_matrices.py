@@ -137,7 +137,7 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
     (:func:`_xor_concept`) is given by hand an entry on each
     place's concept, the second at -1, and nothing on the
     conjunction's; each place's concept reads its own row alone, also by
-    hand. A concept of order zero is never both: it has one lane."""
+    hand. A concept of order zero is never both: it is one signed value."""
     from Salience import both_of
     from symbol_fixtures import centre_only, only_stated, write_entry
     model = xor_model(tmp_path, True)

@@ -30,7 +30,7 @@ def _sigma(inputs, outputs, entries):
     for output, input, _ in entries:
         lists.setdefault(output, []).append(input)
     K = max([1] + [len(held) for held in lists.values()])
-    sigma = SelectedSigma(inputs, outputs, K, presences=True)
+    sigma = SelectedSigma(inputs, outputs, K)
     if lists:
         table = torch.full((len(lists), K), -1)
         for k, held in enumerate(lists.values()):
@@ -1001,7 +1001,8 @@ def test_cert_6_the_symbols_leg_carries_each_symbols_two_lanes_and_no_code():
     assert Language.SymbolSpace.forward_concept_to_symbol(ss, carrier) is None
 
 
-# Certificate 18: the blank object and the meta concept (rule 20).
+# Certificate 18: a word and its object read each other (rule 20; Alec,
+# 2026-11-30 and 2026-12-01): no blank object and no meta concept.
 
 def _word_space():
     from test_cs_sparse_weights import _cs
@@ -1012,55 +1013,81 @@ def _word_space():
     return cs, word
 
 
-def test_cert_18_a_word_with_no_object_gets_one_blank_object_and_one_meta_concept():
-    from ConceptPlacement import positions
+def test_cert_18_a_word_with_no_object_reads_none_and_reading_makes_nothing():
     cs, word = _word_space()
     alloc = cs._concept_allocator
     assert cs.interpret.no_object(word) and not cs.definitions.objects(word)
-    before = set(alloc.concepts)
-    obj, row, order = cs.interpret.reading(word)
-    # New concepts with a row (the definition's relation takes a handle of
-    # its own, with no row): the blank object, one order above its word,
-    # with no members.
-    made = {cid for cid in set(alloc.concepts) - before if cs._concept_row_of(cid) is not None}
-    assert made == {obj} and 'blank' in alloc.symbol_types[obj]
-    assert order == cs._concept_source_order(word) + 1 == 1
-    assert row == cs._concept_row_of(obj) and cs._row_order(row) == 1
-    assert not alloc.refs(obj, 'part') and not cs.concept_parts(obj)
-    # The meta concept: the word's definition of the blank.
-    assert cs.definitions.objects(word) == (obj,) and cs.definitions.row(word, obj) is not None
-    assert not cs.interpret.no_object(word)
-    # Its vector is zero, and a read that normalizes it gives zero, not NaN.
-    vector = positions(cs)[row]
-    assert float(vector.abs().sum()) == 0.
-    assert float(cs.similarity_codebook.trust.content[row].abs().sum()) == 0.
-    normalized = torch.nn.functional.normalize(vector, dim=-1)
-    assert bool(torch.isfinite(normalized).all()) and float(normalized.abs().sum()) == 0.
-    # Interpreting it again makes nothing new.
-    concepts, definitions = set(alloc.concepts), len(alloc.parts)
-    assert cs.interpret.reading(word) == (obj, row, order)
-    assert cs.interpret.forward(word) == obj
-    assert set(alloc.concepts) == concepts and len(alloc.parts) == definitions
+    concepts, rows, relations = set(alloc.concepts), dict(alloc.layer()._tensor_rows), len(alloc.parts)
+    assert cs.interpret.reading(word) == (None, None, None)
+    assert cs.interpret.forward(word) is None and cs.interpret.referent(word) is None
+    objects, seats, orders = cs.interpret.sentence_objects(torch.tensor([[word, -1]]))
+    assert objects.tolist() == seats.tolist() == orders.tolist() == [[-1, -1]]
+    assert (set(alloc.concepts), dict(alloc.layer()._tensor_rows), len(alloc.parts)) == (concepts, rows, relations)
+    assert cs.interpret.no_object(word)
+    # interpret reads words only.
+    with pytest.raises(ValueError, match='words only'):
+        cs.interpret.forward(alloc.declared_classes['words'])
 
 
-def test_cert_18_every_object_found_or_made_for_a_word_is_a_member_of_objects():
+def test_cert_18_a_word_and_its_object_read_each_other_through_their_columns():
+    cs, word = _word_space()
+    alloc = cs._concept_allocator
+    store = alloc.layer(0)
+    obj = cs.new_concept(order=0)
+    cs._csw_concept_row(0, obj)
+    rows = cs._concept_row_of(word), cs._concept_row_of(obj)
+    assert store.mutual(rows[0]) == () and cs.interpret.forward(word) is None
+    concepts = set(alloc.concepts)
+    assert cs.interpret.define(word, obj)
+    # Each column is raised one order, and its row there reads its own row
+    # (its slot's diagonal) and the other's: from the word to the object and
+    # back. No concept is made over the two, and each keeps order zero.
+    raised = [store.columns()[row][1] for row in rows]
+    assert [store.row_order(row) for row in raised] == [1, 1]
+    for row in raised:
+        assert sorted(store.pass_through_row(col) for col in store.stated_columns(row)) == sorted(rows)
+    assert store.mutual(rows[0]) == (rows[1],) and store.mutual(rows[1]) == (rows[0],)
+    assert set(alloc.concepts) == concepts
+    assert [cs._concept_source_order(cid) for cid in (word, obj)] == [0, 0]
+    # interpret finds the one from the other.
+    assert cs.interpret.forward(word) == obj and cs.interpret.referent(word) == obj
+    assert cs.interpret.reading(word) == (obj, rows[1], 0)
+    assert cs.definitions.words(obj) == (word,) and cs.interpret.reverse(obj) == word
+    objects, seats, _ = cs.interpret.sentence_objects(torch.tensor([[word]]))
+    assert objects.tolist() == [[obj]] and seats.tolist() == [[rows[1]]]
+    # Stating it again makes nothing new.
+    entries, held = store.nnz, dict(store._tensor_rows)
+    assert cs.interpret.define(word, obj)
+    assert (store.nnz, dict(store._tensor_rows)) == (entries, held)
+
+
+def test_cert_18_every_object_stated_for_a_word_is_a_member_of_objects():
     cs, word = _word_space()
     alloc = cs._concept_allocator
     objects = alloc.declared_classes['objects']
     kind_row = cs._concept_row_of(objects)
     assert cs._row_order(kind_row) == 2
-    obj, row, _ = cs.interpret.reading(word)
+    obj = cs.new_concept(order=0)
+    cs._csw_concept_row(0, obj)
+    assert cs.interpret.define(word, obj)
+    row = cs._concept_row_of(obj)
     # Through the object's own symbol, as any kind's member.
     table = alloc.symbol_table()
     symbol = table.of(obj)
     assert symbol == row and table.members(symbol) == [obj]
-    assert cs.reads_concept(kind_row, row)
-    # An object found for a word (a definition to an existing object) too.
+    # The kind, of order two, reads the object at its ladder's rung of order
+    # one, as it reads any member of order zero.
+    store = alloc.layer(0)
+    def read_by_kind(row):
+        return row in {store.column_origin(store.pass_through_row(col)) for col in store.stated_columns(kind_row)
+                       if store.pass_through_row(col) is not None}
+    assert read_by_kind(row)
+    # An object of order one stated for a word too.
     from nomination_fixtures import recurrent_word
     other = recurrent_word(cs.interpret, [9], [1], form='ciao')
     found = cs.new_concept(order=1)
-    cs.interpret.define(other, found)
-    assert cs.reads_concept(kind_row, cs._concept_row_of(found))
+    assert cs.interpret.define(other, found)
+    assert read_by_kind(cs._concept_row_of(found))
     # No pending name is left in MTM.
     assert not any(isinstance(key, tuple) and key[:1] == ('name',) for key in cs.mtm.entries)
     assert not hasattr(cs.mtm, 'named') and not hasattr(cs.interpret, '_pending')

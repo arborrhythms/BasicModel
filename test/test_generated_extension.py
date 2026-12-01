@@ -46,7 +46,7 @@ def declared_object(tmp_path, monkeypatch):
     field = stimulate(owner, point[None,None], order=owner._concept_source_order(obj))
     assert field.concept_ids[field.evidence[:,0,0,0] == 1.].tolist() == [obj]
     chart.trust.lengths[owner._concept_row_of(word),0] = 1.
-    owner.interpret.define(word, obj, evidence=(1.,0.))
+    owner.interpret.define(word, obj)
     try:
         yield model, word, obj, point
     finally:
@@ -82,7 +82,7 @@ def test_forced_interpretation_reads_the_explicit_operators_extension(declared_o
     model, word, obj, point = declared_object
     owner = model._concept_owner()
     owner.similarity_codebook.trust.lengths[owner._concept_row_of(word),0] = 1.
-    owner.interpret.define(word, obj, evidence=(1.,0.))
+    owner.interpret.define(word, obj)
     assert owner.interpret.denotations(word) == (obj,)
     source = ConceptSet(torch.tensor([word]),torch.tensor([[.6,.2]]))
     field = ConceptualField(source.ids, source.values[:,None,None],
@@ -134,7 +134,7 @@ def test_batched_interpretation_preserves_leaf_ties_and_stream_choices(declared_
     force_order(cs, other, 1)
     row = cs._csw_concept_row(1, other)
     cs.similarity_codebook.trust.lengths[row, 0] = 1.
-    cs.interpret.define(word, other, evidence=(1., 0.))
+    cs.interpret.define(word, other)
     assert cs.interpret.denotations(word) == tuple(sorted((obj, other)))
     obj_row = cs._concept_row_of(obj)
     expected = torch.zeros(2, cs.nVectors, 2)

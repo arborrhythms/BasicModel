@@ -40,8 +40,10 @@ def read(owner, address, concept=None):
     if concept is not None:
         alloc = owner._concept_allocator
         if 'word' in alloc.symbol_types.get(concept, ()):
-            # An addressed historical member has no active presentation stream.
-            concept = owner.interpret.referent(concept, batch=None)
+            # An addressed historical member has no active presentation
+            # stream; a word with no object stands for itself.
+            obj = owner.interpret.referent(concept, batch=None)
+            concept = concept if obj is None else obj
         row = owner._concept_row_of(concept)
         if row is not None:
             return owner.similarity_codebook.lookup_rows([row])[0]

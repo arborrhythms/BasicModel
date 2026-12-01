@@ -84,7 +84,9 @@ def test_closing_uses_the_ordered_object_parent_and_deduplicates_it():
     with torch.no_grad():
         cs.similarity_codebook.W[cs._concept_row_of(second)].fill_(.7)
     interpret.define(recurrent_word(interpret, [8], [1], form='animal'), second)
-    predicate = interpret.forward(recurrent_word(interpret, [9], [1], form='part'))
+    # A word with no object stands for itself.
+    predicate = recurrent_word(interpret, [9], [1], form='part')
+    assert interpret.forward(predicate) is None
     store = LTM0(cs.nDim, capacity=16)
     model = SimpleNamespace()
     attach_clause_index(model, store, cs)

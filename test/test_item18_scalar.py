@@ -35,7 +35,7 @@ def test_scalar_boxes_are_counted_native_definitions(tmp_path,monkeypatch):
         assert owner._concept_allocator.order_of(identity) == 0
         assert reconstruct(owner,word=words[item['text']]) == pytest.approx(item['scalar'])
         assert reconstruct(owner,value=item['scalar'])==(item['text'],)
-        assert float(store.parts.truth_plus[owner.definitions.row(words[item['text']],identity)])>.5
+        assert identity in owner.definitions.objects(words[item['text']])
     assert len(set(objects))==3
     assert not known(owner, words['unfelt'])
     assert reconstruct(owner,value=0.)==()

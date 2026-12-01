@@ -1,4 +1,4 @@
-"""Native percept/property insertion; word-object META is owned by CS."""
+"""Native percept/property insertion; a word and its object are concepts of CS."""
 
 from __future__ import annotations
 from Memory import STM0

@@ -48,7 +48,7 @@ def objects(owner, word):
     from ConceptTrust import definition_threshold
     alloc, held = owner._concept_allocator, ties(owner)
     least = definition_threshold()
-    return tuple(cid for cid in owner.interpret.remembered_objects(word)
+    return tuple(cid for cid in owner.interpret.denotations(word)
                  if 'percept_collection' in alloc.symbol_types.get(cid, ()) and cid not in alloc.retired
                  and (held.get(word, cid) is None or held.certainty(word, cid) >= least))
 
@@ -149,5 +149,5 @@ def observe(owner, word, percept, occurrence, *, stream):
     if ties.origin.get(int(cid)) == int(word):
         collect(owner, row, (percept,))
     tie = ties.observe(word, cid, agreement)
-    owner.interpret.define(word, cid, trust=tie.certainty)
+    owner.interpret.define(word, cid)
     return cid

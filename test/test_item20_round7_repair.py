@@ -90,7 +90,7 @@ def test_nested_introduction_prepares_its_child_before_claiming_the_written_orde
     owner = resolver.components.owner
     word = recurrent_word(owner.interpret, [122], (), form='lexical-witness')
     concept = known_concept(owner, atoms[0], order=1)
-    owner.interpret.define(word, concept, trust=1.)
+    owner.interpret.define(word, concept)
     child = replace(mention(atoms[0], reference=concept),
         meaning=replace(ConceptualMeaning.from_description(atoms[0]),
                         bindings={'_identity': ('sym', word)}))
@@ -255,7 +255,7 @@ def test_lexical_introduction_and_checked_thought_keep_the_written_member_order(
     owner = resolver.components.owner
     word = recurrent_word(owner.interpret, [122], (), form='lexical-witness')
     concept = known_concept(owner, atoms[0], order=1)
-    owner.interpret.define(word, concept, trust=1.)
+    owner.interpret.define(word, concept)
     node = mention(atoms[0], reference=word)
     node = replace(node, subject_word_id=word,
         meaning=replace(node.meaning, bindings={'_identity': ('sym', word)}),

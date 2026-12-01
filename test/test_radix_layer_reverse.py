@@ -112,8 +112,9 @@ def test_native_concept_inverse_recovers_the_word_without_a_taxonomy_walk():
     from test_word_interpretation import _operator
     cs, interpret = _operator()
     word = recurrent_word(interpret, [1, 2], [], form='beta')
-    obj = interpret.forward(word)
-    row = cs._concept_row_of(obj)
+    # A word with no object stands for itself.
+    assert interpret.forward(word) is None
+    row = cs._concept_row_of(word)
     target = cs.similarity_codebook.getW()[row].detach().clone()
     reader = RadixLayer(dim=8, initial_cap=8)
     assert reader.reverse(target, symbolic_space=cs) == b'beta'

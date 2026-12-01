@@ -791,9 +791,8 @@ def test_surface_bytes_belong_to_words_and_objects_follow_their_association():
         reference = isp._ar_word_object_atoms
         target = m._byte_tables(*reference.shape[:2])
         before = _surface_byte_cost(m, reference, target)
-        store = owner.definitions._store()
-        old = owner.definitions.row(word, obj)
-        store.remove(obj, word)
+        from definition_fixtures import forget_definition, forget_definitions
+        forget_definition(owner, word, obj)
         owner.interpret.define(other_word, obj)
         m._stage_snapshot_bytes()
         bank = lookup_view(isp, 'lookup_rows')[0]
@@ -803,13 +802,11 @@ def test_surface_bytes_belong_to_words_and_objects_follow_their_association():
         # An identified row's bytes are exact. Reassociation changes the
         # inverse surface, not a learned byte likelihood.
         fresh_reference = reference.clone()
-        # The object is the word's blank (rule 20), whose vector is zero; its
-        # form is read through its word's row.
-        assert 'blank' in owner._concept_allocator.symbol_types[obj]
+        # The object's form is read through its word's row.
         fresh_reference[0, 0] = owner.similarity_codebook.lookup_rows(owner._concept_row_of(word))
         assert _surface_byte_cost(m, fresh_reference, target)[0] == 0
         assert before[0] == 0
-        store.retain([])
+        forget_definitions(owner)
         m._stage_snapshot_bytes()
         assert not bool(isp._ar_bank_valid[0, object_col].any())
     finally:
@@ -828,9 +825,8 @@ def test_word_surface_and_reassociated_object_survive_strict_checkpoint(tmp_path
         obj = int(word_view(isp, 'object_ids')[0, 0])
         other_word = int(word_view(isp, 'concept_ids')[0, 1])
         word = int(word_view(isp, 'concept_ids')[0, 0])
-        store = owner.definitions._store()
-        old = owner.definitions.row(word, obj)
-        store.remove(obj, word)
+        from definition_fixtures import forget_definition, forget_definitions
+        forget_definition(owner, word, obj)
         owner.interpret.define(other_word, obj)
         m._stage_snapshot_bytes()
         expected_bytes = isp._ar_bank_bytes.clone()
@@ -873,7 +869,8 @@ def test_missing_surface_snapshot_is_a_staging_error_without_input_fallback():
         B, W = reference.shape[:2]
         target_ready, target_bytes, target_valid = m._byte_tables(B, W)
         assert target_ready and bool(target_valid[:, 0].any())
-        owner.definitions._store().retain([])
+        from definition_fixtures import forget_definitions
+        forget_definitions(owner)
         m._stage_snapshot_bytes()
         ready, bank, values, valid = m._snapshot_tables(reference)
         assert ready and not bool(valid.any())

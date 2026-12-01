@@ -19,7 +19,7 @@ def _space():
     cs.intuit_map = cs.idea_stack = None
     cs.inputShape = cs.outputShape = [2, 4]
     # Four basic percepts, sixteen concepts of order zero.
-    cs.order_zero = SelectedSigma(4, 16, full=True, presences=True)
+    cs.order_zero = SelectedSigma(4, 16, full=True)
     # The construction's inventory and room of streams, which the unit
     # delay's saved state is shaped by (``ConceptualSpace._save_to_state_dict``).
     from util import TheXMLConfig

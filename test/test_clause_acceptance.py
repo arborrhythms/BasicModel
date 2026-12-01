@@ -86,8 +86,7 @@ class SentenceFixture:
                     self.cs.similarity_codebook.W[seat].copy_(torch.eye(self.cs.nDim)[len(self.words) % self.cs.nDim])
             from definition_fixtures import agreeing_views
             agreeing_views(self.cs, wid, obj)
-            row = self.cs.interpret.define(wid, obj)
-            assert row is not None and self.cs.definitions.row(wid, obj) == row
+            assert self.cs.interpret.define(wid, obj) and obj in self.cs.definitions.objects(wid)
             self.words[word] = wid, self.cs.interpret.forward(wid)
         return self.words[word][1]
 
@@ -135,7 +134,7 @@ def test_01_compound_vp_has_one_idea_and_readable_cat_chase_mouse(monkeypatch):
     row = f.store.write_clause(clause, trust=.7)
     assert len(f.store) == 1 and f.store.ideas().tolist() == [row]
     assert not hasattr(f.store, 'refs')
-    assert len(f.store.parts) == 4  # existing definitions; no composing rows
+    assert len(f.store.parts) == 0  # definitions take no relation row; no composing rows
     # The factored target belongs to the open reading; only the fused point
     # survives. Its numeric operands are the actual compound NP/VP fields.
     assert clause.subject_word_id == f.words['cat'][0]
@@ -150,7 +149,7 @@ def test_04_absolute_clauses_close_bottom_up_with_their_part_edges(monkeypatch):
     clause = f.clause(('change', 'he', ('verb', 'said', middle)))
     row = f.store.write_clause(clause, trust=.8)
     assert row == 0 and f.store.ideas().tolist() == [row]
-    assert len(f.store.parts) == len(f.words)  # existing definitions only
+    assert len(f.store.parts) == 0  # definitions take no relation row
     torch.testing.assert_close(f.store.meaning_of(0).roles[0], clause.point)
     assert not hasattr(f.store, 'clause_derivation')
 
@@ -161,7 +160,7 @@ def test_05_verb_over_completed_part_closes_an_idea_without_operator_edges(monke
     row = f.store.write_clause(clause,trust=.6)
     assert isinstance(row,int) and len(f.store) == 1
     assert f.store.parts.find(f.noun('cats'),f.noun('animals')) is None
-    assert len(f.store.parts) == len(f.words)
+    assert len(f.store.parts) == 0  # definitions take no relation row
     torch.testing.assert_close(f.store.meaning_of(row).roles[0],clause.point)
     assert stored_pair(f.store,row) == pytest.approx((.6,0.))
 
@@ -194,7 +193,7 @@ def test_03_particular_subject_ends_an_idea(monkeypatch, predicate):
     f = SentenceFixture(monkeypatch)
     row = f.store.write_clause(f.clause(('change', ('surface', 'the', 'cat'), predicate)))
     assert f.store.ideas().tolist() == [row]
-    assert len(f.store.parts) == len(f.words)
+    assert len(f.store.parts) == 0  # definitions take no relation row
 
 
 def test_06_implication_keeps_two_unasserted_relation_operands(monkeypatch):

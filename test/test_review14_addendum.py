@@ -42,11 +42,11 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
         rows = model.inputSpace._ar_grammar_object_rows
         word_rows = set(rows[rows >= 0].tolist())
         assert len(word_rows) == 4
-        # Each word's object is its blank, one order above it (rule 20);
-        # the words' own rows are seated beside them.
-        lexical = {owner._concept_row_of(w) for w, objs in owner._concept_allocator.named_identities.items()
-                   if any(owner._concept_row_of(o) in word_rows for o in objs)}
-        assert len(lexical) == 4
+        # Each word has no object and stands for itself (rule 20): the
+        # object rows are the words' own rows.
+        lexical = {owner._concept_row_of(w) for w in owner._concept_allocator.word_descriptions
+                   if owner._concept_row_of(w) in word_rows and owner.interpret.referent(w) is None}
+        assert lexical == word_rows
         # A place brings a concept of order zero as a word does; it is no word.
         places = {owner._concept_row_of(cid) for cid, kinds in owner._concept_allocator.symbol_types.items()
                   if 'place' in kinds}
@@ -81,7 +81,7 @@ def test_small_inventory_pairs_words_without_allocating_letter_rows(config, capa
         for row in set(owner._concept_allocator.layer()._tensor_row_keys) - word_rows:
             cid = owner.concept_id_at_row(row)
             if 'word' in owner._concept_allocator.symbol_types.get(cid, ()):
-                continue  # the words whose blanks are the object rows
+                continue  # the words, which stand for themselves
             if owner.is_frozen(cid):
                 # §27.2 seats the grammar's fixed thought identities during
                 # construction; none is a letter admitted by this reading.

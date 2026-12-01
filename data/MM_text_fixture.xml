@@ -1,7 +1,7 @@
 <?xml version="1.0" ?>
 <model xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
        xsi:noNamespaceSchemaLocation="model.xsd">
-  <!-- MM_xor_fixture: dedicated test fixture for the META taxonomy /
+  <!-- MM_xor_fixture: dedicated test fixture for the taxonomy /
        SymbolizeLayer / RadixLayer regression suite. Decoupled from
        MM_xor.xml so that runtime experiments on MM_xor (e.g. toggling
        SS <codebook>quantize</codebook> -> <codebook>none</codebook>)
@@ -66,7 +66,7 @@
   <WholeSpace>
     <lexer>word</lexer>
     <nInput>8</nInput>
-    <!-- Rows 0..7 are reserved; learned wholes and META nodes require
+    <!-- Rows 0..7 are reserved; learned wholes and words require
          additional fixed capacity without replacing the live codebook. -->
     <nVectors>64</nVectors>
     <nDim>24</nDim>

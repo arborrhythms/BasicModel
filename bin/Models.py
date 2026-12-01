@@ -3977,7 +3977,7 @@ class BaseModel(Mereology, nn.Module):
             "concepts", "raised", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
-            "symbol_types", "word_descriptions", "named_identities", "formal_arguments", "operator_concepts",
+            "symbol_types", "word_descriptions", "formal_arguments", "operator_concepts",
             "declared_classes", "brought", "reserved_word_symbols",
         )
         cs_fields = (
@@ -4113,9 +4113,9 @@ class BaseModel(Mereology, nn.Module):
         # allocator, its store among them, is read.
         if saved.get('word_obj_meta') or saved.get('interpretations'):
             raise ValueError('retired META definition artifacts are not LTM2 inputs')
-        if saved.get('word_descriptions') and 'named_identities' not in saved:
-            raise ValueError('checkpoint word descriptions require named_identities; '
-                             'their definition writer cannot be recovered from Part rows')
+        if 'named_identities' in saved:
+            raise ValueError('this checkpoint names a word\'s objects by definition rows, where a word '
+                             'and its object now read each other in the concept store: teach the model again')
         alloc = getattr(cs, "_concept_allocator", None)
         if alloc is None:
             ensure = getattr(cs, "_concept_tables", None)
@@ -4138,7 +4138,7 @@ class BaseModel(Mereology, nn.Module):
             "concepts", "raised", "singletons", "singleton_members", "singleton_rows", "retired", "identity",
             "relate_idx", "word_forms", "testimony_seen",
             "testimony_current", "reclaimed_seats", "individuals", "form_regions",
-            "symbol_types", "word_descriptions", "named_identities", "formal_arguments", "operator_concepts",
+            "symbol_types", "word_descriptions", "formal_arguments", "operator_concepts",
             "declared_classes", "brought", "reserved_word_symbols",
         )
         for name in fields:
@@ -11591,6 +11591,9 @@ class BasicModel(BaseModel):
                                                    reading=owner.reading(b))
             if word is not None and word >= 0:
                 object_id, object_row, object_order = owner.interpret.reading(word, batch=b)
+                if object_id is None:
+                    # A word with no object stands for itself.
+                    object_id, object_row, object_order = owner.interpret.literal(word)
                 grammar_words.append((b, lo, hi, surface.decode('latin1'), last, word,
                                       object_id, object_row, object_order))
         # Even an entirely unadmitted reading owns a fresh, empty bank.
@@ -11864,6 +11867,9 @@ class BasicModel(BaseModel):
                 if percept < 0:
                     continue
                 obj, object_row, order = owner.interpret.reading(word, batch=b)
+                if obj is None:
+                    # A word with no object stands for itself.
+                    obj, object_row, order = owner.interpret.literal(word)
                 stored = raw_part_ids(owner.concept_parts(word))
                 if not current.issubset(self.perceptualSpace.fuse_parts(stored)):
                     continue
@@ -11997,6 +12003,14 @@ class BasicModel(BaseModel):
             basic_rows = torch.where(admitted, basic_word_rows(words, names, percepts), -1)
             readable = torch.where(basic_rows >= 0, words, -1)
             object_ids, object_rows, object_orders = owner.interpret.sentence_objects(readable)
+            # A word with no object stands for itself.
+            literal = (readable >= 0) & (object_ids < 0)
+            word_rows = owner._concept_allocator.layer(0).concept_rows(readable)
+            word_orders = torch.where(word_rows >= 0, torch.bucketize(
+                word_rows, word_rows.new_tensor(owner._order_caps()).cumsum(0)[:-1], right=True), -1)
+            object_ids = torch.where(literal, readable, object_ids)
+            object_rows = torch.where(literal, word_rows, object_rows)
+            object_orders = torch.where(literal, word_orders, object_orders)
             known = (readable >= 0) & supported & (seats >= 0) & (object_rows >= 0)
             ids = torch.where(known, words, -1)
             rows = torch.where(known, seats, -1)

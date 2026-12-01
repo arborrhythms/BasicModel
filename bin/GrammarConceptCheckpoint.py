@@ -46,9 +46,22 @@ def row_plan(space, allocator, layer, additions):
     # Preserve already valid addresses before relocating any out-of-block row.
     def concept_id(key):
         return int(key[1] if isinstance(key, tuple) else key)
-    if len({concept_id(key) for key, _ in rows}) != len(rows):
+    def ladder(key):
+        """A ladder's raised rung or a tied concept: no concept of its own."""
+        return isinstance(key, tuple) and key[0] in (ConceptStore.COLUMN, ConceptStore.ROOM)
+    named = [key for key, _ in rows if not ladder(key)]
+    if len({concept_id(key) for key in named}) != len(named):
         raise ValueError('checkpoint has several physical rows for one concept')
-    orders = {key: order_of(concept_id(key), row) for key, row in rows}
+    def key_order(key, row):
+        if isinstance(key, tuple) and key[0] == ConceptStore.COLUMN:
+            return int(key[1][1])
+        if ladder(key):
+            # A tied concept is of the order of the concept it is tied to.
+            tied = int(key[1][0])
+            return order_of(None, tied) if caps is not None else key_order(
+                next(k for k, r in rows if r == tied), tied)
+        return order_of(concept_id(key), row)
+    orders = {key: key_order(key, row) for key, row in rows}
     for key, row in rows:
         low, high = space.order_slice(orders[key])
         if low <= row < high:
@@ -161,8 +174,14 @@ def prepare(model, state, structural, vocab, training=None):
         allocator.setdefault('construction', {})['order_caps'] = list(space._order_caps())
         if old_symbols is not None or old_orders is not None:
             warnings.warn('checkpoint: concept orders now read from their fixed row blocks')
-        layer['tensor_rows'] = {('concept', int(key[1] if isinstance(key, tuple) else key)): row
-                                for key, row in seats.items()}
+        # A ladder's raised rung and a tied concept are keyed by the row of
+        # the concept they belong to, which moves with it.
+        moved = {int(layer['tensor_rows'][key]): row for key, row in seats.items()}
+        def renamed(key):
+            if isinstance(key, tuple) and key[0] in (ConceptStore.COLUMN, ConceptStore.ROOM):
+                return key[0], (moved[int(key[1][0])], int(key[1][1]))
+            return 'concept', int(key[1] if isinstance(key, tuple) else key)
+        layer['tensor_rows'] = {renamed(key): row for key, row in seats.items()}
         if not additions and indices == list(range(old_size)):
             continue
         inverse = {old: new for new, old in enumerate(indices) if old >= 0}

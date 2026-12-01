@@ -10,10 +10,11 @@ from definition_fixtures import witness_object
 def test_copied_definition_index_is_owned_by_the_copied_store():
     m=model(); word,obj=admit(m,'hello'); original=m._concept_owner()._concept_allocator
     restored=copy.deepcopy(original)
-    restored.parts.retain([])
+    restored.retired.add(obj)
     assert original.definitions.deref(word)==obj
     assert restored.definitions.deref(word) is None
-    assert restored.definitions._store() is restored.parts
+    assert restored.definitions._allocator() is restored
+    assert restored.definitions._store() is restored.layer(0)
 
 
 def test_two_pending_words_cannot_overbook_the_last_definition_row():
@@ -58,15 +59,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from nomination_fixtures import recurrent_word, recurrent_interpretation
 
-def test_decoder_follows_the_definition_rows_after_reassociation_and_forgetting():
+def test_decoder_follows_the_words_that_read_an_object_after_reassociation_and_forgetting():
     m = model()
-    cs, store = m._concept_owner(), m.symbolSpace.ltm_store
+    cs = m._concept_owner()
     word, obj = admit(m, 'hello')
     other, _ = admit(m, 'there')
     row = cs._concept_row_of(obj)
     assert cs.word_surface_for_row(row) == b'hello'
-    definition = cs.definitions.row(word, obj)
-    store.parts.retain([r for r in store.parts.indices().tolist() if r != definition])
+    from definition_fixtures import forget_definition
+    forget_definition(cs, word, obj)
     assert cs.word_surface_for_row(row) is None
     cs.interpret.define(other, obj)
     assert cs.word_surface_for_row(row) == b'there'
@@ -92,8 +93,10 @@ def test_taxonomy_keeps_the_forms_derived_from_definition_rows():
     from test_cs_sparse_weights import _cs
     from ConceptIndex import index_part_row
     cs = _cs(nS=64, order=3)
-    word, whole = recurrent_interpretation(cs, [7], [1], key='animal')
-    _, part = recurrent_interpretation(cs, [8], [1], key='cat')
+    # Words with no object stand for themselves.
+    whole, none = recurrent_interpretation(cs, [7], [1], key='animal')
+    part, _ = recurrent_interpretation(cs, [8], [1], key='cat')
+    assert none is None
     parent = index_part_row(cs, part, whole)
     assert parent in cs.word_concepts('animal')
     assert cs._concept_source_order(parent) == cs._concept_source_order(part) + 1

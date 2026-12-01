@@ -53,7 +53,7 @@ def test_frozen_interpretation_reads_known_without_learning_or_reserving():
     pending = recurrent_word(interpret, [8], [], form='pending')
     before = deepcopy(cs.definitions.description(word))
     identities = dict(_concept_alloc_of(cs).concepts)
-    definitions = len(cs.definitions._store())
+    definitions = len(cs._concept_allocator.parts)
     reservations = deepcopy(interpret.objectless())
     model = SimpleNamespace(conceptualSpaces=[cs])
     with frozen_online_learning(model):
@@ -61,9 +61,10 @@ def test_frozen_interpretation_reads_known_without_learning_or_reserving():
         assert recurrent_word(interpret, [10], [2], form='known') == word
         assert interpret.forward(word, occurrence=(99, 0)) == obj
         assert recurrent_word(interpret, [11], [3], form='pending') == pending
-        assert interpret.forward(pending) == pending  # Its admitted form stays readable.
-        assert interpret.define(pending, obj) is None
-        assert len(cs.definitions._store()) == definitions
+        assert interpret.forward(pending) is None  # An admitted form with no object.
+        assert interpret.define(pending, obj) is False  # Frozen: nothing is stated.
+        assert interpret.no_object(pending)
+        assert len(cs._concept_allocator.parts) == definitions
         assert dict(_concept_alloc_of(cs).concepts) == identities
         assert interpret.objectless() == reservations
         assert cs.definitions.description(word) == before
@@ -110,9 +111,9 @@ def test_small_frozen_evaluator_keeps_definition_rows_and_reservations():
     manifest = gate.load_manifest(gate.DEFAULT_MANIFEST)
     def inventory():
         return [dict(words=tuple(cs.definitions.word_ids), objects=tuple(cs.definitions.object_ids),
-            rows=deepcopy(cs.definitions._rows),
+            named={word: cs.definitions.objects(word) for word in cs.definitions.word_ids},
             pending=deepcopy(cs.interpret.objectless()),
-            placement=dict(_concept_alloc_of(cs).concepts), capacity=cs.definitions._store().capacity)
+            placement=dict(_concept_alloc_of(cs).concepts), capacity=cs._concept_allocator.parts.capacity)
             for cs in model.conceptualSpaces]
     before = inventory()
     result = gate.score_manifest(model, data, manifest, limit=3)

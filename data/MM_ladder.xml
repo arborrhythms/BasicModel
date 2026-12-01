@@ -203,7 +203,7 @@
 
   <!-- WholeSpace is the independent upstream analysis/property peer. It
        begins with a small ASCII-oriented property basis and contains no
-       concept, META, or symbol rows. Its 1032-D input is recurrent conceptual
+       concept or symbol rows. Its 1032-D input is recurrent conceptual
        context; its native output remains 136-D and does not receive PS.
        Dynamic property discovery may grow this inventory later at an explicit
        optimizer/compiled-graph reset boundary. -->

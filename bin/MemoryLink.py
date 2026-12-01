@@ -31,7 +31,9 @@ def member_order(owner, site, *, stream=None):
         return -1
     if concept is not None:
         if 'word' in owner._concept_allocator.symbol_types.get(concept, ()):
-            concept = owner.interpret.referent(concept, batch=stream)
+            # A word with no object stands for itself.
+            obj = owner.interpret.referent(concept, batch=stream)
+            concept = concept if obj is None else obj
         return owner._concept_source_order(concept)
     return owner._concept_source_order(site.address)
 
@@ -189,7 +191,7 @@ def link(owner, occurrence, candidates, *, value, where, when, stream):
             # An expired pending path has no member to promote. A definition
             # learned since that path opened still supplies a native referent.
             word = pool.reading_of(target)
-            if word in owner._concept_allocator.named_identities:
+            if word is not None and owner.interpret.denotations(word):
                 native = owner.interpret.referent(word, batch=stream)
         if (native is not None and entry.refinement.get('member_order', order) != order
                 and owner._concept_source_order(native) == order):

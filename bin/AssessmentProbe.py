@@ -35,8 +35,6 @@ def _checks(record, rung):
         failures.append('words not read in order')
     if 'interpreted' in checks and not all(word['attention'] == 'interpreted' for word in words):
         failures.append('word not interpreted')
-    if 'trusted_definition' in checks and not all(word['trusted'] for word in words):
-        failures.append('definition not trusted')
     if ('one_object' in checks or 'same_object' in checks) and not all(len(word['objects']) == 1 for word in words):
         failures.append('word does not denote one object')
     if 'said_back' in checks and record['answer'] != record['text']:

@@ -11,7 +11,12 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     values = torch.tensor([[0.,0.],[0.,1.],[1.,0.],[1.,1.]]).unsqueeze(-1)
     target = torch.tensor([0.,1.,1.,0.])
     model.train()
+    # The gate is a test of one moment, with no past: nothing is one step
+    # back before each pass (the hard reset's own clearing; the hard reset
+    # itself also commits admissions and rebuilds the optimizer, which a
+    # fit must not do between its evaluations).
     for _ in range(owner.concept_mint_count):
+        owner.clear_delay()
         model.forward(values)
     # The readout, and the order-zero Sigma's entries.
     sigma = owner.install_order_zero()
@@ -24,6 +29,7 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     evaluations = [0]
     def loss():
         optimizer.zero_grad()
+        owner.clear_delay()
         prediction = model.forward(values)[2].reshape(-1)
         error = (prediction-target).square().mean()
         error.backward() if backward is None else backward(model,optimizer,error)
@@ -32,6 +38,7 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     for _ in range(steps):
         optimizer.step(loss)
     model.eval()
+    owner.clear_delay()
     understood = model.understand(values)
     prediction = understood.execution[2].reshape(-1)
     reconstructed, _ = model.reverseReconstruct(understood)

@@ -55,22 +55,22 @@ def _model_with(cs, ws):
 
 def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
     alloc = _allocator()
-    word, obj, meta = (alloc.new_concept() for _ in range(3))
+    word, obj, kind = (alloc.new_concept() for _ in range(3))
     alloc.add(word, "part", 7)
     alloc.add(word, "whole", 41)
     alloc.add(obj, "part", -1)
     alloc.add(obj, "whole", 0)
     alloc.layer().embed_pair(
-        meta, whole_ref=("sym", word), part_ref=("sym", obj))
-    alloc.settle(meta)
+        kind, whole_ref=("sym", word), part_ref=("sym", obj))
+    alloc.settle(kind)
     alloc.relate_idx[(7, 41)] = word
-    alloc.raised.add(meta)
+    alloc.raised.add(kind)
     alloc.singletons.add(obj)
     alloc.identity[word] = (7, 41)
 
     layer = alloc.layer()
     layer.assign_row(("concept", word), capacity=4, base=0)
-    layer.assign_row(("concept", meta), capacity=4, base=4)
+    layer.assign_row(("concept", kind), capacity=4, base=4)
     # Row 5 reads the word's own symbol, made with its row.
     column = layer.column_of_thing(('sym', layer.symbol_table.of(word)))
     from symbol_fixtures import write_entry
@@ -86,7 +86,7 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
         _priming_bridge={word: (frozenset({7}), 41)},
         _frozen_concepts={word},
         _frozen_named={"words": word},
-        _concept_admission_drops={"word/object/META": 2},
+        _concept_admission_drops={"word/object": 2},
     )
     ws = types.SimpleNamespace(
         _word_whole_ss={"cat": 41},
@@ -118,7 +118,7 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
     assert target.load_weights(path)
 
     assert not hasattr(restored_alloc, "joint")
-    assert restored_alloc.records(meta) == [
+    assert restored_alloc.records(kind) == [
         ("whole", ("sym", word)), ("part", ("sym", obj))]
     assert restored_alloc.layer()._tensor_rows == layer._tensor_rows
     assert restored_alloc.layer()._tensor_row_keys == layer._tensor_row_keys
@@ -131,7 +131,7 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
     assert not hasattr(restored_cs, "_joint_concepts")
     assert not hasattr(restored_cs, "_percept_word_concept")
     assert restored_cs._recognized_words == {"cat": 7}
-    assert restored_cs._concept_admission_drops == {"word/object/META": 2}
+    assert restored_cs._concept_admission_drops == {"word/object": 2}
 
     for retired in ('_word_whole_ss', '_mereology_raised', '_property_class_whole',
                     '_anchored_pids', '_lbg_disp_sum'):
@@ -140,7 +140,7 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
 
     # The monotonic allocator resumes above every restored id. A repeat lookup
     # therefore reuses the checkpoint's identity instead of colliding/reminting.
-    assert restored_alloc.new_concept() > meta
+    assert restored_alloc.new_concept() > kind
 
 
 def test_weights_path_environment_override_is_project_relative(monkeypatch):

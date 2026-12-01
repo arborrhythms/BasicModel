@@ -20,8 +20,7 @@ reconstruction takes too (:func:`FieldReverse._reverse_core`):
   code runs;
 * the order-zero Sigma is passed by its way back
   (:meth:`Layers.SelectedSigma.back_rows`) from what each concept of order
-  zero is asked, one number (its one lane; asked below zero only by a
-  weight below zero at order one): what each row of the first Pi is asked,
+  zero is asked, one signed number (its for less against): what each row of the first Pi is asked,
   one signed number for its presence, with no Not (a basic percept has
   nothing against);
 * the first Pi's way back: a row's salience at an occurrence is what it is
@@ -142,10 +141,8 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
     """What each of ``rows`` (basic percepts) is given, ``[R, ...]``, one
     signed number for its presence, by the order-zero Sigma's way back of
     what each concept of order zero is asked, one number (each for less
-    against of ``concepts`` ``[V, ..., 2]``: a concept of order zero has one
-    lane, and what is asked against it comes from a weight below zero at
-    order one). A
-    basic percept has presence and nothing against, so there is no Not on
+    against of ``concepts`` ``[V, ..., 2]``, signed at order zero as at
+    every order). A basic percept has presence and nothing against, so there is no Not on
     the way down: a result below zero is a presence asked away from. A row no concept reads is given nothing. The way back is the
     Sigma's own (:meth:`Layers.SelectedSigma.back_rows`); ``charted``, the
     concepts are values the Sigma's chart gave, the signed value's chart

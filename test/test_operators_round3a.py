@@ -166,10 +166,8 @@ def test_live_grammar_uses_sparse_index_dense_nonzero_roots_and_exact_rung0(monk
         for word in words:
             native = owner.interpret.word_for_form(word)
             assert native is not None
-            obj = owner.interpret.forward(native)
-            # The word's object is its blank (rule 20), whose form is read
-            # through its word: the form is the word's row's.
-            assert 'blank' in owner._concept_allocator.symbol_types[obj]
+            # The word has no object (rule 20) and stands for itself.
+            assert owner.interpret.forward(native) is None
             row = owner._concept_row_of(native)
             sparse = owner.similarity_codebook.lookup_rows(row)
             torch.testing.assert_close(sparse[:identity.width],identity.form(word),rtol=0,atol=0)

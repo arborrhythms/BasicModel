@@ -1,4 +1,6 @@
-"""Definition-row acceptance probes, declared before Stage B implementation."""
+"""A word and its object read each other: acceptance probes of the
+definitions (Alec, 2026-12-01: "If you have a word, then the object is the
+only mutually-referring concept")."""
 from pathlib import Path
 import pytest
 import torch
@@ -33,30 +35,36 @@ def admit(m, text, *, object_order=0):
         cs._populate_concept_weights(obj)
         cs.interpret.define(word, obj)
     assert cs._concept_source_order(obj) == object_order
-    assert cs.definitions.row(word, obj) is not None
+    assert obj in cs.definitions.objects(word)
     return word, obj
 
 
-def test_22_supplied_object_keeps_its_form_row_and_writes_one_definition():
+def reads_each_other(cs, word, obj):
+    """Whether the word's column and the object's read each other."""
+    store = cs._concept_allocator.layer(0)
+    rows = cs._concept_row_of(word), cs._concept_row_of(obj)
+    return rows[1] in store.mutual(rows[0]) and rows[0] in store.mutual(rows[1])
+
+
+def test_22_supplied_object_keeps_its_form_row_and_the_two_read_each_other():
     m = model()
     cs, store = m._concept_owner(), m.symbolSpace.ltm_store
     from Spaces import _concept_alloc_of
     alloc = _concept_alloc_of(cs)
-    before = alloc.next_id, len(alloc.layer()._tensor_rows), len(store.parts)
+    layer = alloc.layer()
+    before = alloc.next_id, len(layer._tensor_rows), len(store.parts), len(alloc.parts)
     word, obj = admit(m, 'hello')
     assert word != obj
-    assert (alloc.next_id, len(alloc.layer()._tensor_rows), len(store.parts)) == (
-        before[0] + 3, before[1] + 2, before[2] + 1)
+    # Two concepts and their rows, and a row one order up of each column
+    # (each reads the other there); no relation row and no third concept.
+    assert (alloc.next_id, len(layer._tensor_rows), len(store.parts), len(alloc.parts)) == (
+        before[0] + 2, before[1] + 4, before[2], before[3])
     assert cs._concept_row_of(word) is not None
     assert cs._concept_row_of(obj) is not None
-    row = cs.definitions.row(word, obj)
-    assert 'definition' in store.part_row(row)['readings']
-    assert store.parts.refs[row].tolist() == [obj, word]
-    # Definitions are inner semantic rows; only a sentence entry is stamped.
-    assert not store.entry_time(('sym', row)).any()
+    assert reads_each_other(cs, word, obj)
     assert ('sym', word) not in cs.concept_parts(obj)
     assert all(not hasattr(cs, name) for name in ('bind_meta', 'meta_members'))
-    assert all(not hasattr(alloc, name) for name in ('interpretations', 'word_obj_meta'))
+    assert all(not hasattr(alloc, name) for name in ('interpretations', 'word_obj_meta', 'named_identities'))
 
 
 @pytest.mark.large_memory
@@ -78,7 +86,7 @@ def test_24_index_is_bidirectional_and_rebuilds_from_saved_rows(monkeypatch):
     index.rebuild()
     def forbidden(*args, **kwargs):
         pytest.fail('a definition lookup scanned or rebuilt the store')
-    monkeypatch.setattr(store, 'relations', forbidden)
+    monkeypatch.setattr(cs._concept_allocator.layer(0), 'column_reads', forbidden)
     monkeypatch.setattr(index, 'rebuild', forbidden)
     assert index.word(form='hello') == word
     assert index.objects(word) == (obj,)
@@ -117,47 +125,44 @@ def test_26_full_store_refuses_the_whole_word_transaction():
     assert before == (alloc.next_id, dict(alloc.concepts), dict(alloc.layer()._tensor_rows), len(store))
 
 
-def test_27_definition_rewitness_keeps_its_when_and_store_position():
+def test_27_a_rewitnessed_word_reads_its_object_again_and_states_nothing_new():
     m = model()
-    cs, store = m._concept_owner(), m.symbolSpace.ltm_store
+    cs = m._concept_owner()
     first = admit(m, 'hello')
-    r0 = cs.definitions.row(*first)
-    when = store.entry_time(('sym', r0)).clone()
-    m._advance_when_time()
     admit(m, 'there')
-    count = len(store.parts)
-    activity = float(store.parts.activity[r0])
-    m._advance_when_time()
+    layer = cs._concept_allocator.layer(0)
+    entries, rows = layer.nnz, dict(layer._tensor_rows)
     # A known word is found on one reading; the re-witness is that reading.
     parts = m.perceptualSpace.percept_store.spell_out(b'hello')
     again = cs.interpret_word(parts, m.wholeSpace.property_rows_for_bytes('hello'), key='hello',
                               occurrence=(('rewitness', 0), 0, 0))
     assert tuple(again[:2]) == first
-    assert len(store.parts) == count
-    assert float(store.parts.activity[r0]) == pytest.approx(min(1., activity + store.parts.activity_config.step))
-    assert cs.definitions.row(*first) == r0
-    torch.testing.assert_close(store.entry_time(('sym', r0)), when, atol=0, rtol=0)
-    chain = m.symbolSpace.ensure_sentence_expectation().get_stm_chain(n=count)
-    assert len(chain) == len(store)
+    assert (layer.nnz, dict(layer._tensor_rows)) == (entries, rows)
+    assert reads_each_other(cs, *first)
 
 
 def test_28_forgotten_definition_does_not_survive_in_any_lookup():
+    from definition_fixtures import forget_definition
     m = model()
-    cs, store = m._concept_owner(), m.symbolSpace.ltm_store
+    cs = m._concept_owner()
     word, obj = admit(m, 'hello')
-    row = cs.definitions.row(word, obj)
-    store.parts.retain([i for i in store.parts.indices().tolist() if i != row])
+    forget_definition(cs, word, obj)
+    assert not reads_each_other(cs, word, obj)
     assert cs.definitions.word(form='hello') is None
     assert cs.definitions.objects(word) == ()
     assert cs.definitions.words(obj) == ()
+    assert cs.interpret.forward(word) is None and cs.interpret.no_object(word)
+    # The word is still known, and a new object is stated for it.
     next_word, next_obj = admit(m, 'hello')
-    assert next_word != word and next_obj != obj
+    assert next_word == word and next_obj != obj
 
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
 @pytest.mark.parametrize('configuration', ['MM_text.xml', 'MM_grammar.xml', 'XOR_grammar.xml'])
 def test_31_read_forms_wait_for_object_testimony_without_changing_the_configuration(configuration):
+    """A form read is a word with no object until one is stated: interpret
+    gives none, and reading makes none."""
     from test_mm_xor import _fresh_model, _PROJECT
     path = Path(_PROJECT) / 'data' / configuration
     before = path.read_bytes()
@@ -170,38 +175,33 @@ def test_31_read_forms_wait_for_object_testimony_without_changing_the_configurat
     cs, store = m._concept_owner(), m.symbolSpace.ltm_store
     for form in ('hi', 'no', 'we', 'go'):
         word = cs.definitions.word(form=form)
-        if word is not None and cs.definitions.objects(word):
+        if word is not None:
             obj, = cs.definitions.objects(word)
-            assert 'definition' in store.part_row(cs.definitions.row(word, obj))['readings']
+            assert reads_each_other(cs, word, obj)
             assert cs._concept_row_of(obj) is not None
-        elif word is not None:
-            from ConceptTrust import definition_threshold
-            obj, = cs.interpret.remembered_objects(word)
-            row = store.parts.find(obj, word)
-            assert 'definition' in store.part_row(row)['readings']
-            assert float(store.parts.evidence(row)[0]) < definition_threshold()
-            assert cs._concept_row_of(word) is not None
         else:
             word, = (word for word, value in cs.interpret.objectless().items()
                      if form in value['forms'])
             assert cs.interpret.no_object(word)
-            assert cs.interpret.forward(word) == word
+            assert cs.interpret.forward(word) is None
             assert cs._concept_row_of(word) is not None
     assert path.read_bytes() == before
 
 
 def test_34_learning_codes_cannot_change_definition_identity():
     m = model()
-    cs, store = m._concept_owner(), m.symbolSpace.ltm_store
+    cs = m._concept_owner()
     word, obj = admit(m, 'hello')
-    row = cs.definitions.row(word, obj)
-    stored = store.parts.refs[row].clone()
+    layer = cs._concept_allocator.layer(0)
+    reads = {row: set(read) for row, read in layer.column_reads().items()}
     with torch.no_grad():
         cs.similarity_codebook.getW().mul_(.5)
+        for sigma in layer.orders:
+            sigma.value.mul_(.5)
     assert cs.definitions.objects(word) == (obj,)
     assert cs.definitions.words(obj) == (word,)
     assert cs.interpret.forward(word) == obj
-    torch.testing.assert_close(store.parts.refs[row], stored, atol=0, rtol=0)
+    assert {row: set(read) for row, read in layer.column_reads().items()} == reads
 
 
 def test_32_retired_head_meta_checkpoint_is_rejected():

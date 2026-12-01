@@ -217,7 +217,8 @@ def test_probe_restores_an_enclosing_trial_activity_journal(tmp_path, monkeypatc
         word, obj = admit(model, 'alpha')
         owner = model._concept_owner()
         parts = owner._closed_clause_store().parts
-        row = owner.definitions.row(word, obj)
+        # A relation the reading reads: a part row over the word's object.
+        row = parts.add(obj, word, truth_plus=1.)
         original = model.understand
         def read(*args, **kwargs):
             # A real relation read belongs to the probe's nested transaction.

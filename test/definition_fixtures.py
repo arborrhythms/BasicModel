@@ -64,7 +64,8 @@ def projected_content(owner, identity, value):
 
 
 def witness_object(cs, word, *, point=None):
-    """Supply an object with the form's observed parts, then witness its DEF.
+    """Supply an object with the form's observed parts, then state that the
+    word names it: the two read each other.
 
     Reading an unfamiliar form does not itself testify that it has an object.
     Definition tests supply that testimony explicitly.
@@ -80,8 +81,7 @@ def witness_object(cs, word, *, point=None):
     for whole in value['wholes']:
         cs.add_whole(obj, whole)
     agreeing_views(cs, word, obj)
-    row = cs.interpret.define(word, obj)
-    assert row is not None and cs.definitions.row(word, obj) == row
+    assert cs.interpret.define(word, obj) and obj in cs.definitions.objects(word)
     if point is not None:
         import torch
         with torch.no_grad():
@@ -128,3 +128,23 @@ def class_over(cs, members):
     cs._concept_allocator.raised.add(identity)
     cs._populate_concept_weights(identity)
     return identity
+
+
+def forget_definition(cs, word, obj):
+    """Remove the two entries by which a word and its object read each
+    other (``ConceptStore.remove_edges``): the word then names it no more."""
+    store = cs._concept_allocator.layer(0)
+    pairs = []
+    for reader, read in ((word, obj), (obj, word)):
+        targets = set(store.column_rows_of(cs._concept_row_of(read)).values())
+        for row in store.column_rows_of(cs._concept_row_of(reader)).values():
+            pairs += [(row, col) for col in store.stated_columns(row) if store.pass_through_row(col) in targets]
+    store.remove_edges(pairs)
+
+
+def forget_definitions(cs):
+    """Every word forgets every object it names."""
+    index = cs.definitions
+    for word in tuple(index.word_ids):
+        for obj in index.objects(word):
+            forget_definition(cs, word, obj)

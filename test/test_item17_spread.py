@@ -61,29 +61,33 @@ def present(n, at, value=1.):
     return observed
 
 
-def word_object_meta(*, other=0.):
-    """Concepts: the word 0, its object 1, the meta concept 2 (and another
-    kind 3 reading the word's symbol at ``other``); symbols: the word's 4,
-    the object's 5. The meta concept reads both symbols at .8."""
-    edges = [(4, 0, 1., False), (5, 1, 1., False), (2, 4, .8, False), (2, 5, .8, False)]
+def word_and_object(*, other=0.):
+    """A word and its object reading each other through their columns.
+    Concepts: the word 0, its object 1, the word's row one order up 2 and
+    the object's 3 (and another kind 4 reading the word's symbol at
+    ``other``); symbols: the word's 5, the object's 6. Each raised row reads
+    its own row's symbol (its diagonal) and the other's, at .8."""
+    edges = [(5, 0, 1., False), (6, 1, 1., False), (2, 5, .8, False), (2, 6, .8, False),
+             (3, 6, .8, False), (3, 5, .8, False)]
     if other:
-        edges.append((3, 4, other, False))
-    return graph(4, 2, edges)
+        edges.append((4, 5, other, False))
+    return graph(5, 2, edges)
 
 
-def test_14_up_a_word_found_raises_its_meta_concept_by_its_share():
-    value, _ = spread(OWNER, present(4, 0), structure_=word_object_meta(other=.8))
-    # The word's symbol is read by two kinds at .8 each: each takes half.
-    assert float(value[2, 0, 0]) == pytest.approx(.5)
-    assert float(value[3, 0, 0]) == pytest.approx(.5)
+def test_14_up_a_word_found_raises_the_rows_that_read_it_by_their_shares():
+    value, _ = spread(OWNER, present(5, 0), structure_=word_and_object(other=.8))
+    # The word's symbol is read by three rows at .8 each: each takes a third.
+    for row in (2, 3, 4):
+        assert float(value[row, 0, 0]) == pytest.approx(1 / 3)
 
 
-def test_15_down_a_primed_meta_concept_raises_its_absent_object():
-    value, _ = spread(OWNER, present(4, 0), structure_=word_object_meta())
-    # Up: the meta concept takes the word's whole value; down: it gives half
-    # to each symbol it reads, and the object's symbol all of it to the object.
-    assert float(value[2, 0, 0]) == pytest.approx(1.)
-    assert float(value[1, 0, 0]) == pytest.approx(.5)
+def test_15_down_a_word_found_raises_its_absent_object_through_both_columns():
+    value, _ = spread(OWNER, present(5, 0), structure_=word_and_object())
+    # Up: the two raised rows take half the word's value each; down: each
+    # gives half of it to the object's symbol, and the two shares join as
+    # the product on complements: 1 - (1 - 1/4)^2.
+    assert float(value[2, 0, 0]) == pytest.approx(.5) and float(value[3, 0, 0]) == pytest.approx(.5)
+    assert float(value[1, 0, 0]) == pytest.approx(1 - .75 ** 2)
     # The exact way back returns the inputs as they were: the object, absent,
     # receives nothing from it.
     from Layers import SigmaLayer3
@@ -92,7 +96,7 @@ def test_15_down_a_primed_meta_concept_raises_its_absent_object():
         sigma.weight.copy_(torch.tensor([[.8, .1], [.8, -.3]]))
     lanes = sigma.reverse(sigma(torch.tensor([1., 0.])))
     assert lanes[..., 1].abs().sum() < 1e-5
-    print(dict(meta=float(value[2, 0, 0]), object=float(value[1, 0, 0])))
+    print(dict(raised=float(value[2, 0, 0]), object=float(value[1, 0, 0])))
 
 
 def test_15b_a_not_entry_passes_to_the_other_lane():
@@ -103,8 +107,8 @@ def test_15b_a_not_entry_passes_to_the_other_lane():
 
 
 def test_17_evidence_unchanged_and_no_parameter():
-    g = word_object_meta(other=.3)
-    observed = present(4, 0, .7)
+    g = word_and_object(other=.3)
+    observed = present(5, 0, .7)
     before = observed.clone()
     weights = g.weight.clone()
     value, _ = spread(OWNER, observed, structure_=g)
@@ -158,12 +162,12 @@ def test_19_siblings_below_the_cause():
 def test_20_a_class_reads_members_of_every_lower_order():
     from test_orders_learned import equality_fixture
     owner, _, alloc = equality_fixture()
-    word, obj, meta, peer = (owner.new_concept(order=order) for order in (0, 1, 2, 2))
-    assert alloc.class_member(word, meta) and alloc.class_member(obj, meta)
-    assert not alloc.class_member(peer, meta) and not alloc.class_member(meta, obj)
-    # A meta concept over a word of order zero and an object of order one
-    # primes the object in one pass, with no symbol between them.
-    value, _ = spread(OWNER, present(4, 0), structure_=word_object_meta())
+    word, obj, kind, peer = (owner.new_concept(order=order) for order in (0, 1, 2, 2))
+    assert alloc.class_member(word, kind) and alloc.class_member(obj, kind)
+    assert not alloc.class_member(peer, kind) and not alloc.class_member(kind, obj)
+    # A word and its object that read each other through their columns:
+    # the word found primes the object in one pass.
+    value, _ = spread(OWNER, present(5, 0), structure_=word_and_object())
     assert float(value[1, 0, 0]) > 0
 
 
@@ -197,8 +201,8 @@ def test_57a_no_module_of_expectation_beside_the_structure():
 
 
 def test_57c_what_is_expected_changes_no_evidence():
-    g = word_object_meta(other=.5)
-    observed = present(4, 0)
+    g = word_and_object(other=.5)
+    observed = present(5, 0)
     first, _ = spread(OWNER, observed, structure_=g)
     assert observed[1].abs().sum() == 0 and first[1].abs().sum() > 0
 
@@ -262,16 +266,18 @@ def test_68_intuits_map_starts_each_row_on_a_few_concepts_and_learns_exact_conce
     assert learned['few'] == 8
 
 
-def test_16_a_meta_concept_primed_by_another_word_prefers_its_object():
-    """Rule 3 of 1.8 §55.1: finding a word raises its meta concepts and their
-    objects; of the word's two objects, the one whose meta concept another
-    word of the sentence primed is preferred at comprehension."""
+def test_16_an_object_primed_by_another_word_is_preferred():
+    """Rule 3 of 1.8 §55.1: finding a word raises the raised rows of its
+    objects' columns, which read it, and their objects; of the word's two
+    objects, the one whose raised row another word of the sentence primed is
+    preferred at comprehension."""
     from Interpret import InterpretLayer
-    # Concepts: the word 0, another word 1, two objects 2 and 3, their meta
-    # concepts 4 and 5, a third word 6; symbols 7 to 11 of the word, the
-    # other word, the two objects and the third word. Meta concept 4 reads
-    # the word, its object and the other word; meta concept 5 the word, its
-    # object and the third word, so the two are alike when the word is alone.
+    # Concepts: the word 0, another word 1, two objects 2 and 3, the rows
+    # one order up of their columns 4 and 5, a third word 6; symbols 7 to 11
+    # of the word, the other word, the two objects and the third word. Row 4
+    # reads the word, its own object and the other word; row 5 the word, its
+    # own object and the third word, so the two are alike when the word is
+    # alone.
     edges = [(7, 0, 1., False), (8, 1, 1., False), (9, 2, 1., False), (10, 3, 1., False), (11, 6, 1., False),
              (4, 7, 1., False), (4, 9, 1., False), (4, 8, 1., False),
              (5, 7, 1., False), (5, 10, 1., False), (5, 11, 1., False)]
@@ -280,14 +286,14 @@ def test_16_a_meta_concept_primed_by_another_word_prefers_its_object():
     observed = present(7, 0)
     observed[1, 0, 0] = 1.
     both, _ = spread(OWNER, observed, structure_=g)
-    print(dict(alone=dict(meta=[float(alone[4, 0, 0]), float(alone[5, 0, 0])],
+    print(dict(alone=dict(raised=[float(alone[4, 0, 0]), float(alone[5, 0, 0])],
                           objects=[float(alone[2, 0, 0]), float(alone[3, 0, 0])]),
-               primed=dict(meta=[float(both[4, 0, 0]), float(both[5, 0, 0])],
+               primed=dict(raised=[float(both[4, 0, 0]), float(both[5, 0, 0])],
                            objects=[float(both[2, 0, 0]), float(both[3, 0, 0])])))
-    # The word alone raises both meta concepts and both objects, equally.
+    # The word alone raises both raised rows and both objects, equally.
     assert float(alone[4, 0, 0]) > 0 and float(alone[5, 0, 0]) > 0
     assert float(alone[2, 0, 0]) == pytest.approx(float(alone[3, 0, 0])) and float(alone[2, 0, 0]) > 0
-    # With the other word, the primed meta concept's object is the higher.
+    # With the other word, the object whose raised row it primed is the higher.
     assert float(both[2, 0, 0]) > float(both[3, 0, 0])
     owner = SimpleNamespace(_expected_knowing=both[:7].transpose(0, 1).clone(),
                             _concept_row_of=lambda cid: int(cid), _concept_source_order=lambda cid: 1)

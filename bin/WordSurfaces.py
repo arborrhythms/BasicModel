@@ -361,6 +361,11 @@ def mixing_reference_rows(owner, words, active, witnessed):
     basic = basic_word_rows(names, keys, rows)
     ends = names.new_tensor(owner._order_caps()).cumsum(0)[:-1]
     word_order = torch.bucketize(word_seats, ends, right=True)
+    # A word with no object stands for itself.
+    literal = (names >= 0) & (objects < 0)
+    objects = torch.where(literal, names, objects)
+    object_seats = torch.where(literal, word_seats, object_seats)
+    orders = torch.where(literal & (word_seats >= 0), word_order, orders)
     valid = (names >= 0) & (words.columns >= 0) & (words.columns < width)
     require_sentence_tensor((~valid | (basic >= 0)).all(), 'a witnessed word has no basic percept')
     # Multiple witnesses at a seat were written in source order.

@@ -5129,9 +5129,9 @@ class TernaryLayer(Layer):
         y_j = for_j - against_j,
 
     kept within -1 to 1 and graded (not rounded to three values). It has no
-    learned number. The Pi before it passes the pairs; a symbol read from a
-    concept of order zero has nothing against, so its presence passes
-    unchanged. One operation over every pair. The grammar's explicit Not is
+    learned number. The Pi before it passes the pairs, each the unsigned
+    split of a signed concept (:func:`signed_lanes`), at every order. One
+    operation over every pair. The grammar's explicit Not is
     another class, ``Language.NotLayer``.
     """
 
@@ -6188,12 +6188,12 @@ class SelectedSigma(Layer):
     stops being one) begins anew at its new role's start. The numbers of the
     entries a changed diagonal scales are kept.
 
-    Every number is signed, at every order. With ``presences`` the inputs
-    are presences, one value each from 0 to 1 (order zero's Sigma over the
-    basic percepts), and each concept's value is held at 0 to 1: a present
-    percept read by a weight below zero lowers a concept to nothing and no
-    further. Otherwise each input's value is its for less against
-    (:class:`TernaryLayer`) and a concept's value is signed. With
+    Every number is signed, at every order, and every concept's value is
+    signed, from -1 to 1. The inputs of order zero's Sigma are the basic
+    percepts' presences, each from 0 to 1, so that a present percept read
+    by a weight below zero lowers a concept below nothing; above order zero
+    each input's value is its column's for less against
+    (:class:`TernaryLayer`). With
     ``symbols`` (a count)
     the symbols are floating: each points at the owner :attr:`owners` gives
     (a callable set by the holder, ``-1``: none); otherwise each symbol is
@@ -6205,8 +6205,7 @@ class SelectedSigma(Layer):
     (:func:`unit_solve`, as many steps as U's longest chain), D divided out
     (nothing through a ``d`` at nothing), L undone, in one pass; each held
     symbol's value is then given to its owner, the owner's value the mean
-    of its held symbols'. With ``presences`` a concept held at nothing
-    returns what nothing gives. Exact where every slot that holds
+    of its held symbols'. Exact where every slot that holds
     a symbol read has its concept: a symbol held by no concept, or one
     reached from such a symbol's slot, comes back at nothing.
 
@@ -6235,11 +6234,9 @@ class SelectedSigma(Layer):
     REFUSED = ('the Sigma of this checkpoint is not an LDU over selected symbols with the symbol each slot '
                'holds: teach the model again')
 
-    def __init__(self, nInput, nOutput, inputs=None, *, nonlinear=True, full=False, symbols=None,
-                 presences=False):
+    def __init__(self, nInput, nOutput, inputs=None, *, nonlinear=True, full=False, symbols=None):
         super().__init__(int(nInput), int(nOutput))
         self.full = bool(full)
-        self.presences = bool(presences)
         K = self.nInput if self.full else int(inputs or 0)
         if self.nInput < 1 or self.nOutput < 1 or K < 1:
             raise ValueError('a Sigma needs room for inputs, outputs and the inputs each output reads')
@@ -7064,19 +7061,17 @@ class SelectedSigma(Layer):
     def forward(self, values, inputs, rows, *, stream_rows=False):
         """Each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
         values ``values`` ``[P, ...]`` of inputs ``inputs`` ``[P]`` (each
-        for less against :meth:`TernaryLayer.difference`, or with
-        ``presences`` each presence). An input not among ``inputs`` reads
-        zero, and each input is read once, at its first place. With
-        ``stream_rows``, ``rows`` ``[R, B]`` gives each stream's own output
-        seats. With ``presences`` each value is held at 0 to 1."""
+        for less against :meth:`TernaryLayer.difference`, or at order zero
+        each presence). An input not among ``inputs`` reads zero, and each
+        input is read once, at its first place. With ``stream_rows``,
+        ``rows`` ``[R, B]`` gives each stream's own output seats. Each value
+        is signed, -1 to 1."""
         found = self._sums(values, inputs, rows, stream_rows)
         if found is None:
             return values.new_zeros(self._read_shape(values, rows, stream_rows))
         total, x, s = found
         if self._observer is not None and total.requires_grad and not torch.compiler.is_compiling():
             self._observer(self, x, s, rows, total)
-        if self.presences:
-            return clamp_activation(torch.tanh(total) if self.nonlinear else total, 0., 1.)
         return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
 
     def sums(self, values, inputs, rows):
@@ -7991,6 +7986,9 @@ class ConceptStore(Layer):
                 raise ValueError(f'column {col} reads symbol {thing[1]}, whose row is not made')
             if row in self.column_rows(col):
                 raise ValueError(f'self-edge ({row}, {col}) forbidden')
+
+    def _reader(self, row):
+        """``(order, Sigma, local row)`` of a reader once raised."""
         found = self.sigma_of(row)
         if found is None:
             raise ValueError('a concept of order zero reads basic percepts in the order-zero Sigma')
@@ -8020,9 +8018,12 @@ class ConceptStore(Layer):
         (:meth:`room_for`). The statement states the pair and gives neither
         a weight nor a side: the entry begins as any new entry does
         (:meth:`SelectedSigma.select`). A column already stated on the concept is kept as it
-        stands. Returns the entry's place among the store's entries."""
+        stands. A concept of order zero that reads a concept's column is
+        raised as any reader is. Returns the entry's place among the store's
+        entries."""
         self._checked(row, col)
         row, col = self._raised(int(row), int(col))
+        self._reader(row)
         owners = self.owners.tolist()
         held = self.stated[row].tolist()
         if any(s >= 0 and owners[s] == col for s in held):
@@ -8123,6 +8124,43 @@ class ConceptStore(Layer):
         if key is None or (isinstance(key, tuple) and key[0] in (self.COLUMN, self.ROOM)):
             return None
         return key[1] if isinstance(key, tuple) else key
+
+    def pass_through_row(self, col):
+        """The store row whose pass-through ``col`` is, the principal of a
+        symbol that covers others too; ``None`` for the bias, a concept one
+        step back and a symbol with no row."""
+        thing = self.thing_of_column(col)
+        if thing is None or thing[0] != 'sym':
+            return None
+        rows = self.thing_rows(thing)
+        return int(thing[1]) if rows and int(rows[0]) == int(thing[1]) else None
+
+    def column_reads(self):
+        """Which columns read which, ``{first row: {first row, ...}}``: a
+        column reads another where a row of it has an entry on the
+        pass-through of a row of the other. Kept until an entry or a row
+        changes."""
+        key = (tuple((id(sigma), sigma._topology) for sigma in self.orders), self._column_key())
+        held = self.__dict__.get('_column_reads')
+        if held is not None and held[0] == key:
+            return held[1]
+        found = {}
+        if self._thing_columns:
+            for row, col in self._index:
+                source = self.pass_through_row(col)
+                if source is None:
+                    continue
+                reader, read = self.column_origin(row), self.column_origin(source)
+                if reader != read:
+                    found.setdefault(reader, set()).add(read)
+        self.__dict__['_column_reads'] = key, found
+        return found
+
+    def mutual(self, row):
+        """The first rows of the columns that store row ``row``'s column
+        reads and that read it: mutual parthood, each through its column."""
+        reads, origin = self.column_reads(), self.column_origin(row)
+        return tuple(sorted(other for other in reads.get(origin, ()) if origin in reads.get(other, ())))
 
     def _allocate(self, key, order):
         """A row of ``order`` not yet held, recorded under ``key``; the
@@ -9284,13 +9322,13 @@ class ConceptAllocator:
             raise ValueError("equality witness capacity must be positive")
         self.singleton_values = torch.zeros(capacity, int(member_width))
         self.symbol_types = {}           # types of bank arguments, never edge kinds
-        self.named_identities = {}        # learned object names, independent of the epoch's definition rows
         self.word_descriptions = {}      # native form definitions, keyed by word symbol
-        from Definitions import DefinitionIndex
-        self.definitions = DefinitionIndex(self.parts, self)
         self.individuals = set()         # native concept seats holding occurrence folds
         self.form_regions = {}          # native form -> native learned-region concept
         self._layers = {}                # {0: THE shared square layer}
+        # A word's objects: the concepts that read it and that it reads.
+        from Definitions import DefinitionIndex
+        self.definitions = DefinitionIndex(self)
         self._layer_sizer = layer_sizer  # order -> (nInput, nOutput, device)
         self._order_cap = order_cap      # () -> max ramsified order S
         self.reference_order = None     # native occurrence/relation lookup, owned by CS

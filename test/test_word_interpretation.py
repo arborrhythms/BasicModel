@@ -118,23 +118,25 @@ def _operator():
 def test_interpret_reuses_definition_and_reverses_by_identity():
     cs, interpret = _operator()
     word = recurrent_word(interpret, [7], [1], form='wug')
-    assert interpret.forward(word) == interpret.reverse(word) == word
+    # A word with no object: interpret gives none, and its reverse is itself.
+    assert interpret.forward(word) is None and interpret.reverse(word) == word
     assert interpret.no_object(word)
     supplied = cs.new_concept()
     force_order(cs, supplied, 0)
     cs._csw_concept_row(0, supplied)
-    interpret.define(word, supplied)
+    assert interpret.define(word, supplied)
     obj = interpret.forward(word, occurrence=(0, 1))
-    assert obj != word
+    assert obj == supplied
     assert ('sym', word) not in cs.concept_parts(obj)
     assert cs._concept_source_order(obj) == 0
     row = cs._concept_row_of(obj)
     assert not interpret.no_object(word)
-    before = len(cs.definitions._store())
+    store = cs._concept_allocator.layer(0)
+    before = store.nnz, len(cs._concept_allocator.parts)
     for sentence in range(1, 20):
         assert interpret.forward(word, occurrence=(sentence, 1)) == obj
         interpret.boundary()
-    assert len(cs.definitions._store()) == before
+    assert (store.nnz, len(cs._concept_allocator.parts)) == before
     assert interpret.reverse(obj) == word
     assert cs._concept_row_of(obj) == row
 
@@ -212,7 +214,7 @@ def test_every_serial_word_runs_interpret_before_composition(tmp_path, monkeypat
     monkeypatch.setattr(Evaluation, 'leaf', converted)
     for space in model.conceptualSpaces:
         # The lexical reading is one resolution of the whole sentence since
-        # 0cd9b82890; the per-word reading only gives a new word its blank object.
+        # 0cd9b82890; the per-word reading gives a new word no object.
         sentence = space.interpret.sentence_objects
         def identified(words, _sentence=sentence):
             result = _sentence(words)
@@ -244,9 +246,8 @@ def test_every_serial_word_runs_interpret_before_composition(tmp_path, monkeypat
     base = ids.shape[1] - active.shape[1]
     for word, obj in zip(ids[:,base:][active].tolist(), objects[:,base:][active].tolist()):
         if not owner.definitions.objects(word):
-            token = owner.mtm.token_of(obj)
-            assert token is not None and owner.mtm.entries[token].pending
-            assert any(name.reading == word and name.token == token for name in owner.mtm.names.values())
+            # A word with no object stands for itself.
+            assert obj == word
         else:
             assert obj in owner.definitions.objects(word)
             assert operator.reverse(obj) == word
@@ -265,7 +266,9 @@ def test_selected_relation_grammar_ends_the_interpreted_kinds(monkeypatch):
     from Memory import LTM0
     from Models import _append_observed_meaning
     from test_selected_relation_meaning import _program_owner
-    cs, _, registry, language, _, make_program, _, _ = _program_owner(monkeypatch, order_limit=2)
+    # A word of order zero reads a kind of order two at its ladder's rung
+    # of order three: the inventory has that order.
+    cs, _, registry, language, _, make_program, _, _ = _program_owner(monkeypatch, order_limit=3)
     words = [recurrent_word(cs.interpret, [part], [], form=form)
              for part, form in ((7, 'cats'), (8, 'animals'))]
     for word in words:
@@ -280,7 +283,7 @@ def test_selected_relation_grammar_ends_the_interpreted_kinds(monkeypatch):
         kind = cs.new_concept()
         force_order(cs, kind, 2)
         cs._csw_concept_row(2, kind)  # the supplied kind owns a payload row
-        cs.interpret.define(cs.definitions.word(form=form), kind)
+        assert cs.interpret.define(cs.definitions.word(form=form), kind)
         cs.bind_word_concept(form, kind)
     leaves = torch.stack([registry._payload(('sym', obj)) for obj in objects])
     entry = make_program(values=leaves, refs=tuple(('sym', obj) for obj in objects))

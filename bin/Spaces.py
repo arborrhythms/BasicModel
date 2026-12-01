@@ -14098,7 +14098,8 @@ class ConceptualSpace(Space):
                     word = self.interpret.lookup_word(parts, prop_rows, form=key, word_reading=True,
                         reading=self.reading(b))
                     obj = None if word is None else self.interpret.forward(word)
-                    formed = None if obj is None else (word, obj)
+                    # A word with no object stands for itself.
+                    formed = None if word is None else (word, word if obj is None else obj)
                 if formed is None:
                     # Capacity lookup-only mode: the unbound word remains a
                     # transient carrier in this forward.  It must not acquire
@@ -14792,7 +14793,7 @@ class ConceptualSpace(Space):
         # With the unit delay each basic percept has a second input, its
         # activation one step back (:meth:`delayed_percepts`).
         rows *= 2 if self.percept_delay else 1
-        sigma = SelectedSigma(rows, concepts, nonlinear=self.nonlinear, full=True, presences=True)
+        sigma = SelectedSigma(rows, concepts, nonlinear=self.nonlinear, full=True)
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         # A frozen concept is read as a reference and never by perception.
@@ -15091,14 +15092,14 @@ class ConceptualSpace(Space):
         """The order-zero concepts of ``rows`` (``-1`` reads nothing) from
         the values ``lanes`` ``[P, B, E, 2]`` of the basic percepts
         ``inputs`` (``[P]``): the Sigma over each row's presence, its for
-        lane, by signed weights, with no Not. A concept of order zero has
-        one lane, a value from 0 to 1, and nothing against:
-        ``[len(rows), B, E, 2]`` with the against lane at nothing, the
-        field's shape at every order."""
+        lane, from 0 to 1, by signed weights, with no Not. A concept of
+        order zero is signed, -1 to 1, as at every order, and is held as its
+        two unsigned lanes (:func:`Layers.signed_lanes`):
+        ``[len(rows), B, E, 2]``, the field's shape at every order."""
+        from Layers import signed_lanes
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
-        value = sigma(lanes[..., 0], inputs, rows, stream_rows=stream_rows)
-        return torch.stack((value, torch.zeros_like(value)), -1)
+        return signed_lanes(sigma(lanes[..., 0], inputs, rows, stream_rows=stream_rows))
 
     def add_concept_feature(self, row, tower, feature, *, negated=False):
         """A declared member of an order-zero concept: an edge, not a value.
@@ -15200,6 +15201,23 @@ class ConceptualSpace(Space):
             return None
         return tuple(self.add_thing_edge(reader, ('delayed', source))
                      for reader, source in (rows, rows[::-1]))
+
+    def read_each_other(self, left, right):
+        """Mutual parthood of two concepts: each states an entry on the
+        other's column (:meth:`Layers.ConceptStore.state`), the reader raised
+        above what it reads, so that each reads the other through its
+        column. Nothing gives the two entries a value. Raises the capacity
+        error where an order has no row for the raising."""
+        rows = self._concept_row_of(int(left)), self._concept_row_of(int(right))
+        if None in rows or rows[0] == rows[1]:
+            raise ValueError('mutual parthood requires two seated concepts')
+        store = _concept_alloc_of(self).layer(0)
+        self._sparse_families(0)
+        self._maybe_rebuild_optimizer_for_csw()
+        for reader, source in (rows, rows[::-1]):
+            store.state(reader, store.column_of_row(source))
+        if getattr(self, "_frozen_concepts", None):
+            self._refresh_frozen_values_hook()
 
     def kind_entry(self, kind, member):
         """MTM's making from a statement of kind ("Felix is a cat"): the
@@ -15612,7 +15630,7 @@ class ConceptualSpace(Space):
         Both is a concept's and never a percept's (item 1.4; Alec,
         2026-11-26: "that is a conceptual thing, it is not a perceptual
         thing, so you can move the test up an order"). A concept of order
-        zero has one lane and nothing against it, so it is never both. A
+        zero is one signed value on its two lanes, so it is never both. A
         concept above order zero is both across the concepts it reads,
         where one is read for and another against (:meth:`both_above`),
         read from the order-zero field as the orders compose it. A concept

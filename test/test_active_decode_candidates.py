@@ -51,7 +51,7 @@ def test_radix_ws_decode_searches_bound_active_intersection_with_remap():
     ws_cb = _PrefixCodebook(
         [
             [0.8, 0.1],  # active + bound: the only decodable candidate
-            [1.0, 0.0],  # active + bound but no META path: must not win
+            [1.0, 0.0],  # active + bound but no parent: must not win
             [0.2, 0.2],
             [1.0, 0.0],  # bound but inactive: must not win
         ],
@@ -66,7 +66,7 @@ def test_radix_ws_decode_searches_bound_active_intersection_with_remap():
 
         @staticmethod
         def taxonomy_children(pos):
-            # Position 20 is a plain bound WS atom: no children and no META
+            # Position 20 is a plain bound WS atom: no children and no
             # parent. Although its vector is an exact query match, selecting it
             # would emit b"" and truncate the word.
             return {10: [11], 20: [], 30: [31]}.get(int(pos), [])
@@ -74,10 +74,6 @@ def test_radix_ws_decode_searches_bound_active_intersection_with_remap():
         @staticmethod
         def taxonomy_parent(pos):
             return None
-
-        @staticmethod
-        def is_meta(pos):
-            return False
 
     assert radix.reverse(
         torch.tensor([1.0, 0.0]), symbolic_space=_WholeSpace()) == b"active"
