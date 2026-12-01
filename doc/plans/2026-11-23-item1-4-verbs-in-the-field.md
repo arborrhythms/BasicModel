@@ -4399,6 +4399,47 @@ on it; not confirmed in words. Written in [FutureWork](../FutureWork.md), the An
 
 **Order zero's Sigma stays full, and is slimmed (Alec, 2026-11-30, late).** Found: the default model's order-zero `SelectedSigma` has 269,287,424 entries (every concept reads every row) and one lesson test took 21 GB resident where it took 1.1 GB at 71441ceec9; the growth began at 5e0d04de2b. Asked whether order zero should hold `sigmaInputs` entries from the wiring space like every other order (my recommendation) or stay full with its index tables removed, his words: "Keep full, slim it". So my earlier unconfirmed reading "order zero is held the same way" is wrong: order zero reads every row. In code names (mine): a `full` Sigma stores no index table, no entry-row table and no other per-entry buffer, since entry k of a concept is row k; the wired Sigmas keep theirs.
 
+**Built, and what it leaves open (2026-12-01).** Built at commit
+0a9c8cca92: signed weights in every `SelectedSigma`; order zero's output
+held at 0..1; `TernaryLayer` (for less against, within -1..1, graded, no
+learned number) in place of `NotLayer`; `ConceptStore.denials`, which
+returns `(order, concept, input, weight)` for every entry below zero; and a
+full Sigma that stores no table and no per-entry buffer (the lesson test
+went from 17.9 GB resident to 5.5 GB). Exclusive-or is learned at order
+zero from the Sigma's own starts, to an error near 1e-20. The questions
+below are open, and each is Alec's.
+
+1. *The exclusive-or certificates and exact reconstruction.* A concept
+   whose order-zero sum is below zero is held at zero, so the sum is not
+   recovered on the way back; the certificates miss by 3e-4 to 6e-3 at the
+   absent place of a one-place case and ask for 1e-6. Either the
+   certificate asks for exactness only where the sum is at or above zero,
+   or it stays and fails. A residual step is excluded by the ruling that
+   the way back takes the held value.
+2. *A word's object without a meta-concept.* To trace the mutual reading
+   through the column: which rows count as the object, what becomes of the
+   trust index of `Definitions`, and what `interpret()` returns when no
+   object is found (its nine callers all pass word ids, and the grammar's
+   `interpret` operation would have to carry "no object").
+3. *A room concept's member lights the raised row.* It follows from
+   raising rule (2): A cannot read B of its own order, so A's reading of B
+   is at A's raised row. Accept it (the class is the column, read at its
+   top row), or have readers take a column at its highest lit row, or rule
+   differently for room concepts.
+4. *Raised rows that nothing reads.* In one lesson 17 of a store's raised
+   rows were read by no concept one order up. The field and the readout
+   read every seated row.
+5. *The concept-vector step.* Which value of `trainEmbedding` turns it on,
+   whether it is a step or a loss term and at what rate, whether it is
+   weighted by activation, and how it stands to the `conceptualSimilarityScale`
+   term already on the concepts' vectors.
+6. *The `percept_entries` of `FieldProjection`.* Written only by two tests;
+   nothing in `bin/` creates one. As an ordinary entry it would skip order
+   zero, against raising rule (1).
+7. *The seen-row buffer* is now sized by the number of concept rows, which
+   ends the capacity error; `Models.py` loops over that width in Python,
+   so large models pay for it.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
