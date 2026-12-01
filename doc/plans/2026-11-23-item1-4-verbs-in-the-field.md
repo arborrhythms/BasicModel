@@ -4490,6 +4490,16 @@ up, not the way back: order zero's weights are signed, so the weighted sum
 of presences is below zero wherever the inhibiting inputs outweigh the
 others, and the hold at zero that follows has no inverse there.
 
+**Alec, 2026-12-01: the ranges.** "the output of a basic concept should not
+be clamped." "percepts are 0 .. 1, always. concepts are -1 .. 1 , always."
+So the hold of order zero's output at 0..1 goes: a basic concept is
+`tanh` of its sum and may be below zero. His preference as he stated it:
+"to use 2x-1 to make the symbols negative from one channel before adding to
+an unsigned sigma on order 0, and x1-x2 everywhere else", which "would allow
+NOT on all orders where it is supposed to be: 1+". His question, open:
+"Is it possible the only change we need at this point is the sign-extension
+on percepts, to put them in a good range for the signed sigma?"
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
