@@ -6282,12 +6282,13 @@ class SelectedSigma(Layer):
     stops being one) begins anew at its new role's start. The numbers of the
     entries a changed diagonal scales are kept.
 
-    With ``presences`` the inputs are presences, one value each, read by
-    signed numbers with no Not between (order zero's Sigma over the basic
-    percepts). Otherwise each input's value is its for less against, a
-    symbol's value is its owner's times the Not's sign of its pair
-    (``nots``, a :class:`NotLayer` over the symbols), and every number is
-    at or above zero (:func:`bound_weights`). With ``symbols`` (a count)
+    Every number is at or above zero (:func:`bound_weights`), at every
+    order. With ``presences`` the inputs are presences, one value each from
+    0 to 1, with no Not between (order zero's Sigma over the basic
+    percepts), so each concept's value is from 0 to 1. Otherwise each
+    input's value is its for less against and a symbol's value is its
+    owner's times the Not's sign of its pair (``nots``, a :class:`NotLayer`
+    over the symbols). With ``symbols`` (a count)
     the symbols are floating: each points at the owner :attr:`owners` gives
     (a callable set by the holder, ``-1``: none); otherwise each symbol is
     its own input.
@@ -6364,8 +6365,7 @@ class SelectedSigma(Layer):
         else:
             # The holder's Not, shared by its Sigmas and saved by it.
             self.__dict__['nots'] = nots
-        if not self.presences:
-            bound_weights(self.value, 0.)
+        bound_weights(self.value, 0.)
         long = dict(dtype=torch.long)
         # The concept of each place of the table, flat.
         self.register_buffer('entry_row', torch.arange(self.nOutput).repeat_interleave(K), persistent=False)
@@ -6380,6 +6380,9 @@ class SelectedSigma(Layer):
         self.register_buffer('symbol_slot', torch.arange(self.nSymbols), persistent=False)
         self.register_buffer('slot_diagonal', torch.full((self.nOutput,), -1, **long), persistent=False)
         self.register_buffer('free_input', torch.ones(self.nSymbols, dtype=torch.bool), persistent=False)
+        # The concepts whose slot holds an input, in the order of their rows
+        # (a full Sigma's L and U are on their rows alone).
+        self.register_buffer('held_rows', torch.zeros(0, **long), persistent=False)
         if not self.full:
             for name in ('place_kind', 'place_source', 'place_target'):
                 self.register_buffer(name, torch.zeros(E, **long), persistent=False)
@@ -6400,17 +6403,16 @@ class SelectedSigma(Layer):
 
     def _start(self, shape, *, diagonal, device=None, dtype=None):
         """A number's start (:meth:`Layer.random_start`): one plus the start
-        for a diagonal; otherwise the start, signed with ``presences`` and
-        its size above order zero."""
+        for a diagonal; otherwise the start's size."""
         drawn = Layer.random_start(shape, inputs=self.K, device=device, dtype=dtype)
         if diagonal:
             return 1. + drawn
-        return drawn if self.presences else drawn.abs()
+        return drawn.abs()
 
     def _factors(self):
-        """The numbers as they are read, flat: signed with ``presences``,
-        otherwise kept at or above zero (:func:`weight_read`)."""
-        return self.value if self.presences else weight_read(self.value, 0.)
+        """The numbers as they are read, flat, kept at or above zero
+        (:func:`weight_read`)."""
+        return weight_read(self.value, 0.)
 
     @property
     def nSlots(self):
@@ -6438,6 +6440,7 @@ class SelectedSigma(Layer):
         self.symbol_slot = torch.where(holder >= 0, nS + holder, torch.arange(nS, device=device))
         if self.full:
             self.slot_diagonal = torch.where(mine, rows * K + held.clamp_min(0), -1)
+            self.held_rows = mine.nonzero().flatten()
             self._changed()
             return
         table = self.table
@@ -6483,21 +6486,32 @@ class SelectedSigma(Layer):
         return torch.cat((v.new_ones(self.nSymbols), d))
 
     def _dense(self, v):
-        """The factors of a full Sigma over the concepts' slots: ``(V
-        [nOutput, nInput], held, mine, d [nOutput], L [nOutput, nOutput], U
-        [nOutput, nOutput])``, L and U indexed ``[slot of the input, slot of
-        the concept]``."""
+        """The factors of a full Sigma, on the rows of the concepts whose
+        slot holds an input (:attr:`held_rows`, ``H``, ``h`` of them), since
+        L and U have entries on those rows alone: ``(V [nOutput, nInput], H
+        [h], the input each holds [h], d [nOutput], L [h, nOutput], U [h,
+        nOutput])``, L and U indexed ``[slot of the input, slot of the
+        concept]``; ``d`` is one at a concept whose slot holds none."""
         nO = self.nOutput
         V = v.view(nO, self.nInput)
-        held = self.held.to(v.device)
-        mine = held >= 0
-        G = V.index_select(1, held.clamp_min(0)) * mine[None].to(v)            # [c, a]
-        d = torch.where(mine, G.diagonal(), v.new_ones(()))
+        H = self.held_rows.to(v.device)
+        columns = self.held.to(v.device).index_select(0, H)
+        G = V.index_select(1, columns).T                                      # [h, c]
+        d = v.new_ones(nO).index_copy(0, H, G.gather(1, H[:, None]).reshape(-1))
         rows = torch.arange(nO, device=v.device)
-        GT = G.T
-        lower = torch.where((rows[:, None] > rows[None]) & mine[:, None], GT, v.new_zeros(()))
-        upper = torch.where((rows[:, None] < rows[None]) & mine[:, None], GT, v.new_zeros(()))
-        return V, held, mine, d, lower, upper
+        zero = v.new_zeros(())
+        lower = torch.where(H[:, None] > rows[None], G, zero)
+        upper = torch.where(H[:, None] < rows[None], G, zero)
+        return V, H, columns, d, lower, upper
+
+    def _held_product(self, v):
+        """The rows ``H`` of ``M = (I + L) D (I + U)`` (:meth:`_dense`),
+        ``[h, nOutput]``: ``A + A[:, H] U`` with ``A = (I + L)[H] D``, since U
+        has entries on the rows ``H`` alone."""
+        V, H, columns, d, lower, upper = self._dense(v)
+        at = torch.arange(len(H), device=v.device)
+        A = (lower * d[None]).index_put((at, H), d.index_select(0, H), accumulate=True)
+        return V, H, columns, A + A.index_select(1, H) @ upper
 
     def _products_at(self, device):
         """The products of an entry ``l`` of L into slot ``b`` and an entry
@@ -6539,17 +6553,12 @@ class SelectedSigma(Layer):
         diagonal and at a symbol held by no concept, the input's slot's at
         an entry of U, the concept's slot's at an entry of L."""
         if self.full:
-            V, held, mine, d, _, _ = self._dense(v)
-            nO = self.nOutput
-            rows = torch.arange(nO, device=v.device)
-            a, c = rows[None], rows[:, None]
-            by = torch.where(a < c, d[None].expand(nO, nO), torch.where(a > c, d[:, None].expand(nO, nO),
-                                                                          v.new_ones(())))
-            scale = v.new_ones(nO, self.nInput)
-            columns = held[mine]
-            if len(columns):
-                scale = scale.index_copy(1, columns, by[:, mine])
-            return scale.reshape(-1)
+            V, H, columns, d, _, _ = self._dense(v)
+            rows = torch.arange(self.nOutput, device=v.device)[:, None]
+            a = H[None]
+            by = torch.where(a < rows, d.index_select(0, H)[None].expand(self.nOutput, -1),
+                             torch.where(a > rows, d[:, None].expand(-1, len(H)), v.new_ones(())))
+            return v.new_ones(self.nOutput, self.nInput).index_copy(1, columns, by).reshape(-1)
         d = self._slot_d(v)
         kind = self.place_kind.to(v.device)
         return torch.where(kind == self.UPPER, d.index_select(0, self.place_source.to(v.device)),
@@ -6645,14 +6654,9 @@ class SelectedSigma(Layer):
         at the places that read an input (:meth:`live_entries`) alone."""
         v = self._factors()
         if self.full:
-            V, held, mine, d, lower, upper = self._dense(v)
-            eye = torch.eye(self.nOutput, dtype=v.dtype, device=v.device)
-            M = ((eye + lower) * d[None]) @ (eye + upper)                       # [a, c]
+            V, H, columns, M = self._held_product(v)
             W = V * self.free_input.to(v.device)[None].to(v)
-            columns = held[mine]
-            if len(columns):
-                W = W.index_add(1, columns, M.T[:, mine])
-            return W.reshape(-1)
+            return W.index_add(1, columns, M.T).reshape(-1)
         flat = v * self._scales(v)
         products = self._products_at(v.device)
         if products is not None:
@@ -6771,6 +6775,9 @@ class SelectedSigma(Layer):
             raise ValueError('W at that place is scaled by a diagonal at nothing and cannot be written')
         own = float(v[place]) * scale
         self.value[place] = (float(weight) - (float(self.w()[place]) - own)) / scale
+        # One step more on what is left, so that the rounding of the
+        # products falls below the float's last place.
+        self.value[place] += (float(weight) - float(self.w()[place])) / scale
         after = self._scales(self._factors())
         moved = (after != scales) & (after != 0)
         moved[place] = False
@@ -7013,11 +7020,11 @@ class SelectedSigma(Layer):
         symbol's value ``s`` ``[nSymbols, F]``."""
         v = self._factors().to(s)
         if self.full:
-            V, held, mine, d, lower, upper = self._dense(v)
-            free = self.free_input.to(s.device)[None].to(s)
-            x = s.index_select(0, held.clamp_min(0)) * mine[:, None].to(s)
-            z = (x + lower.T @ x) * d[:, None]
-            return z + upper.T @ z + (V * free) @ s
+            V, H, columns, d, lower, upper = self._dense(v)
+            x = s.index_select(0, columns)                                    # [h, F]
+            z = (s.new_zeros(self.nOutput, s.shape[1]).index_copy(0, H, x) + lower.T @ x) * d[:, None]
+            free = self.free_input.to(s.device)[:, None].to(s)
+            return z + upper.T @ z.index_select(0, H) + V @ (s * free)
         kind = self.place_kind.to(s.device)
         source, target = self.place_source.to(s.device), self.place_target.to(s.device)
         x = s.new_zeros(self.nSlots, s.shape[1]).index_add(0, self.symbol_slot.to(s.device), s)
@@ -7034,12 +7041,14 @@ class SelectedSigma(Layer):
         for a concept comes back at nothing."""
         v = self._factors().to(a)
         if self.full:
-            V, held, mine, d, lower, upper = self._dense(v)
-            z = torch.linalg.solve_triangular(upper.T, a, upper=False, unitriangular=True)
-            z = torch.where(d[:, None] != 0, z / torch.where(d != 0, d, 1.)[:, None], 0.)
-            x = torch.linalg.solve_triangular(lower.T, z, upper=True, unitriangular=True)
-            at = held.clamp_min(0)
-            return a.new_zeros(self.nSymbols, a.shape[1]).index_add(0, at, x * mine[:, None].to(a))
+            # On the rows H alone: what comes back to a symbol is its holder's.
+            V, H, columns, d, lower, upper = self._dense(v)
+            z = torch.linalg.solve_triangular(upper.index_select(1, H).T, a.index_select(0, H), upper=False,
+                                              unitriangular=True)
+            dH = d.index_select(0, H)[:, None]
+            z = torch.where(dH != 0, z / torch.where(dH != 0, dH, 1.), 0.)
+            x = torch.linalg.solve_triangular(lower.index_select(1, H).T, z, upper=True, unitriangular=True)
+            return a.new_zeros(self.nSymbols, a.shape[1]).index_add(0, columns, x)
         kind = self.place_kind.to(a.device)
         source, target = self.place_source.to(a.device), self.place_target.to(a.device)
         y = torch.cat((a.new_zeros(self.nSymbols, a.shape[1]), a))
@@ -7120,22 +7129,30 @@ class SelectedSigma(Layer):
         rows = torch.as_tensor(rows)
         return (len(rows) if stream_rows else rows.numel(), *values.shape[1:])
 
-    def reverse(self, y, inputs):
+    def reverse(self, y, inputs, known=None):
         """The signed values of ``inputs`` ``[P, ...]`` from every concept's
         value ``y`` ``[nOutput, ...]``: the chart undone, then
-        :meth:`back_rows`."""
+        :meth:`back_rows` (``known``: the inputs whose values are given)."""
         # A value at the bound still passes its derivative.
-        return self.back_rows(bounded_atanh(y, EPS_LOG) if self.nonlinear else y, inputs)
+        return self.back_rows(bounded_atanh(y, EPS_LOG) if self.nonlinear else y, inputs, known)
 
-    def back_rows(self, a, inputs):
+    def back_rows(self, a, inputs, known=None):
         """The way back of ``a`` ``[nOutput, ...]`` (each concept's sum,
         before the chart) to ``inputs`` ``[P]``, ``[P, ...]``: the LDU's
         (:meth:`back`), then each held symbol's value to its owner
         (:meth:`to_inputs`). An input outside the inputs, or one no held
-        symbol reads, takes nothing."""
+        symbol reads, takes nothing. ``known``, ``(values [Q, ...], inputs
+        [Q])``: inputs whose values are given (order zero's inputs one step
+        back): what they add on the way up is taken out of each sum before
+        the solves, and they are not reconstructed."""
         device = a.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         A = a.reshape(self.nOutput, -1)
+        if known is not None:
+            values, at = known
+            at = torch.as_tensor(at, dtype=torch.long, device=device).reshape(-1)
+            given = A.new_zeros(self.nInput, A.shape[1]).index_add(0, at, values.reshape(len(at), -1).to(A))
+            A = A - self.up(self.symbol_values(given))
         back = self.to_inputs(self.back(A))
         inside = (inputs >= 0) & (inputs < self.nInput)
         out = back.index_select(0, inputs.clamp(0, self.nInput - 1))

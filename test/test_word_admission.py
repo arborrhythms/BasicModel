@@ -140,11 +140,12 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
     where = carrier._concept_where
     words = ('hello', 'loving', 'world', 'there')
     # A concept of order zero reads every reading by its entries in the
-    # order-zero Sigma, on the rows' signed values (rule 62). Where its word
-    # is absent, what is published for it is what its entries read of the
-    # rows present there, and no more; untaught, it has one entry, on its
-    # own row, so it reads zero. A concept above order zero publishes
-    # nothing there.
+    # order-zero Sigma, on the rows' presences (rule 62). Where its word is
+    # absent, what is published for it is what its entries read of the rows
+    # present there, and no more; untaught, its entries are at the random
+    # start, at or above zero, so it reads a little of every row present
+    # and nothing below zero. A concept above order zero publishes nothing
+    # there.
     perception, sigma = cs._percept_field, cs.order_zero
     n0 = sigma.nOutput
     inputs = [key[1] for key in perception.keys]
@@ -173,7 +174,7 @@ def test_29_each_reading_publishes_only_its_words(configuration, monkeypatch):
                     if word.encode() not in reading[lo:hi]:
                         presence = perception.values[:, b:b + 1, e:e + 1].to(evidence)
                         expected = cs.order_zero_field(presence, inputs, [address])[0, 0, 0].detach()
-                        assert float(expected.abs().sum()) == 0.
+                        assert float(expected[0]) >= 0. and float(expected[1]) == 0.
                         torch.testing.assert_close(evidence[indices, b, e].reshape(-1, 2),
                             expected.expand(int(indices.sum()), 2), msg=str((configuration, text, word, lo, hi)))
                         checked += 1

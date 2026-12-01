@@ -171,17 +171,17 @@ def test_56d_a_pair_read_exchanged_gives_its_share_to_the_rows_against_lane():
         print(dict(negated=negated, row=down[x, 0, 0].tolist()))
         assert float(down[x, 0, 0, lane]) == pytest.approx(1 / .7) and float(down[x, 0, 0, 1 - lane]) == 0.
     # At order zero (rule 79): the Sigma's way down, the pseudoinverse of
-    # the entry, 1 / .7, signed by the entry, one number for the row's
-    # presence: a basic percept has nothing against, so there is no lane.
+    # the entry, 1 / .7, one number for the row's presence: a basic percept
+    # has nothing against, so there is no lane, and the entry is at or
+    # above zero (a denial is read one order up, above).
     from Layers import SelectedSigma
-    for negated in (True, False):
-        sigma = SelectedSigma(2, 1, 1, presences=True)
-        sigma.select([0], torch.tensor([[1]]))
-        write_place(sigma, 0, 1, -.7 if negated else .7)
-        asked = Salience.rows_asked(sigma, (1, 0), torch.tensor([[[1., 0.]]])).detach()
-        print(dict(negated=negated, rows=asked[:, 0].tolist()))
-        assert float(asked[0, 0]) == pytest.approx(-1 / .7 if negated else 1 / .7)
-        assert float(asked[1].abs().sum()) == 0.
+    sigma = SelectedSigma(2, 1, 1, presences=True)
+    sigma.select([0], torch.tensor([[1]]))
+    write_place(sigma, 0, 1, .7)
+    asked = Salience.rows_asked(sigma, (1, 0), torch.tensor([[[1., 0.]]])).detach()
+    print(dict(rows=asked[:, 0].tolist()))
+    assert float(asked[0, 0]) == pytest.approx(1 / .7)
+    assert float(asked[1].abs().sum()) == 0.
 
 
 def test_56e_the_pi_analyses_by_wholes_as_it_synthesizes_by_parts():
@@ -788,12 +788,11 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
     ``is`` at ``This``, ``here`` at ``There``, ``the`` at ``there``. Nothing
     is read against a row (item 1.4, §12.1), so with every occurrence
     present the word's concept reads its row inside the longer word as at
-    its own token, tanh(1), until the link is learned: the word's concept's
-    entry on the longer word's row (the order-zero Sigma is full, the entry
-    at the random start). With that entry at minus one the
-    longer word found tells against it, and the concept reads nothing at
-    the longer token and tanh(1) at its own. The look that asks for the
-    word returns it at its own token and not the longer word."""
+    its own token, tanh(1): the word's concept's entry on the longer word's
+    row is at or above zero (the order-zero Sigma is full, the entry at the
+    random start), so the longer word found cannot tell against it at order
+    zero; that is read one order up, through the Not. The look that asks
+    for the word returns it at its own token and not the longer word."""
     import SentenceLooks
     from Attention import occurrence_probabilities, select_occurrence
     from Spaces import _concept_alloc_of
@@ -856,14 +855,8 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
             assert before[longer] == pytest.approx(one, abs=1e-6) and before[at] == pytest.approx(one, abs=1e-6)
             inner, value, _, _ = looked()
             assert inner[longer] > 0 and inner[at] > 0 and torch.isfinite(value[0, at])
-            # Learned to minus one, the longer word found tells against it.
-            with torch.no_grad():
-                sigma.value[entry] = -1.
-            after = whole()
-            assert after[longer] == pytest.approx(0., abs=1e-6) and after[at] == pytest.approx(one, abs=1e-6)
             inner, value, probabilities, index = looked()
             found[(text, word)] = dict(concept_by_reading_link_at_zero=[round(v, 4) for v in before],
-                                       concept_by_reading_link_learned=[round(v, 4) for v in after],
                                        look_inner_concept_by_reading=[round(v, 4) for v in inner],
                                        returned=[round(float(v), 4) for v in value[0]],
                                        taken=int(index[0]), probabilities=probabilities[0].tolist())

@@ -226,9 +226,9 @@ def test_e6_the_limit():
 
 def _thing_concepts(owner):
     basic = owner.basic_percepts
-    return {int(owner.concept_id_at_row(concept)) for concept, percept, negated, _
+    return {int(owner.concept_id_at_row(concept)) for concept, percept, _
             in owner.order_zero_reads()
-            if not negated and percept in basic.things and owner.concept_id_at_row(concept) is not None}
+            if percept in basic.things and owner.concept_id_at_row(concept) is not None}
 
 
 def _only(field, concepts):

@@ -115,8 +115,9 @@ def readers(owner, percept, *, work=None):
     for concept in sigma.rows_reading(int(percept)):
         cid = owner.concept_id_at_row(concept)
         value = float(sigma.entry([concept], [int(percept)])[0])
-        if abs(value) < threshold() or cid is None or not _charge(work):
+        if value < threshold() or cid is None or not _charge(work):
             continue
         reference = ('sym', int(cid))
-        result.append(Entry(reference, abs(value), -1. if value < 0 else 1., _words(owner, reference)))
+        # A concept of order zero reads its percept as it is: no Not.
+        result.append(Entry(reference, value, 1., _words(owner, reference)))
     return result

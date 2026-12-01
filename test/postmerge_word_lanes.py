@@ -160,9 +160,8 @@ def native_provenance(sink):
                         order0 = indices[indices < direct.shape[0]]
                         before = direct[order0,b,p].amax(0) if len(order0) else evidence.new_zeros(2)
                         edges=[]
-                        for r,bp,negated,weight in record:
+                        for r,bp,weight in record:
                             if r != physical: continue
-                            neg = int(negated)
                             key=('bp',bp)
                             if key not in perception.keys: continue
                             i=perception.keys.index(key)
@@ -174,7 +173,7 @@ def native_provenance(sink):
                             for a in held.nonzero().flatten().tolist():
                                 components.append(dict(span=perception.spans[b,a].tolist(),
                                     pair=perception.events[i,b,a].detach().tolist()))
-                            edges.append(dict(bp=bp,negated=neg,weight=weight,
+                            edges.append(dict(bp=bp,weight=weight,
                                 parts=parts,wholes=wholes,pair=perception.values[i,b,p].detach().tolist(),
                                 native=components))
                         store=owner._concept_allocator.layer(0)

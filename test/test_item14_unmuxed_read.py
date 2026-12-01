@@ -284,49 +284,6 @@ def test_5_the_field_at_done_reads_no_table_of_the_bank(tmp_path, monkeypatch, e
         model.End()
 
 
-def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path, monkeypatch, eager_reading):
-    """Two slots, a concept read for in one and against in the other (a
-    Not entry on the row the other slot holds): at ``done`` its symbol's two
-    lanes, the greatest on each over the slots, are both above nothing."""
-    from ConceptEvidence import symbols
-    from SentenceLooks import slot_readings
-    from SentenceField import inventory
-    words = ('This', 'is', 'Felix')
-    model = model_with(tmp_path, monkeypatch, words)
-    try:
-        opened_bank(model, monkeypatch, ' '.join(words))
-        owner = model._concept_owner()
-        basic = owner.basic_percepts
-        # A concept and its centre, the row that brought it (its weight
-        # one); the other row is any other, read against below.
-        concept, own = next((c, p) for c, p, _, _ in owner.order_zero_reads()
-                            if p not in basic.place_rows and p in owner.concept_percepts(c))
-        other = next(p for _, p, _, _ in owner.order_zero_reads() if p != own and p not in basic.place_rows)
-        sigma = owner.install_order_zero()
-        # The order-zero Sigma is full: the concept reads the other row.
-        from symbol_fixtures import write_place
-        write_place(sigma, concept, other, -1.)
-        A = 4
-        percepts = torch.full((1, 8, A), -1)
-        percepts[0, 0, 0], percepts[0, 1, 0] = own, other
-        activity = torch.zeros(1, 8, A)
-        activity[0, 0, 0] = activity[0, 1, 0] = 1.
-        wires = torch.zeros(1, 8, model.where_registry.grid.shape[-1])
-        with torch.no_grad():
-            field = slot_readings(model, percepts, activity, wires)
-        rows = inventory(owner, field)
-        rows = rows if rows.ndim == 1 else rows[:, 0]
-        at = (rows == concept).nonzero().flatten()
-        assert len(at), "the concept has a place in the field"
-        evidence = field.evidence[int(at[0]), 0, :2]
-        lanes = symbols(field.evidence)[int(at[0]), 0]
-        print(dict(slot_for=evidence[0].tolist(), slot_against=evidence[1].tolist(), symbol=lanes.tolist()))
-        assert float(evidence[0, 0]) > 0 and float(evidence[1, 1]) > 0
-        assert float(lanes[0]) > 0 and float(lanes[1]) > 0, 'both lanes, nothing netted between slots'
-    finally:
-        model.End()
-
-
 def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatch, eager_reading):
     """On a training step with one look, on the last word, whose request is
     that word's symbol (taken as a leaf and made small, in the test only),

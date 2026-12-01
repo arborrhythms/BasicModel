@@ -73,13 +73,13 @@ def write_entry(store, row, col, weight):
 def write_place(sigma, row, input, weight):
     """W of ``sigma`` written by hand at ``weight`` where output ``row``
     reads ``input``, which it must read already (:meth:`Layers.SelectedSigma.set_w`:
-    its number is solved for that W); a weight below zero only where the
-    Sigma is signed (order zero's)."""
+    its number is solved for that W). Every Sigma's weights are at or
+    above zero; a denial is a Not, one order up."""
     entry = sigma.find(row, input)
     if entry is None:
         raise ValueError(f'output {row} does not read input {input}')
-    if float(weight) < 0 and not sigma.presences:
-        raise ValueError('a Sigma above order zero has weights at or above zero; write its Not instead')
+    if float(weight) < 0:
+        raise ValueError('a Sigma has weights at or above zero; write a Not one order up instead')
     return sigma.set_w(entry, float(weight))
 
 

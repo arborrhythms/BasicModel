@@ -49,7 +49,7 @@ def test_scalar_object_collects_value_bounded_basic_percepts(named_scalar_model)
     cid = objects['alpha']
     assert owner._concept_allocator.order_of(cid) == 0
     row = owner._concept_row_of(cid)
-    percepts = [percept for target, percept, _, _ in owner.order_zero_reads() if target == row]
+    percepts = [percept for target, percept, _ in owner.order_zero_reads() if target == row]
     assert percepts
     basic = owner.basic_percepts
     from NumericPercepts import feeling

@@ -237,8 +237,8 @@ def test_one_admitted_form_uses_one_basic_percept_and_only_two_pole_columns(monk
         expected = torch.cat(basic.subspace_bounds(bp))
         torch.testing.assert_close(basic.code(bp), expected)
         word_row = owner._concept_row_of(word)
-        assert {(percept, negated) for row, percept, negated, _ in owner.order_zero_reads()
-                if row == word_row} == {(bp, False)}
+        assert {percept for row, percept, _ in owner.order_zero_reads()
+                if row == word_row} == {bp}
         receipt('basic-admission-layout', dict(forms=1, repeated_admission_new_rows=0,
             basic_rows=before, word_column=2*bp, stride=2, capacity=basic.capacity,
             parts=len(parts), wholes=len(wholes), centroid=True))

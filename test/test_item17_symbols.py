@@ -23,9 +23,9 @@ from symbol_fixtures import only_stated, store_parameters, weigh, write_entry, w
 
 
 def _sigma(inputs, outputs, entries):
-    """Order zero's Sigma (signed, with no Not) whose lists are the inputs
-    of ``entries`` ``[(output, input, weight)]``, each weight written by
-    hand."""
+    """Order zero's Sigma (with no Not, its weights at or above zero) whose
+    lists are the inputs of ``entries`` ``[(output, input, weight)]``, each
+    weight written by hand."""
     lists = {}
     for output, input, _ in entries:
         lists.setdefault(output, []).append(input)
@@ -108,8 +108,8 @@ def lesson_at_start():
 def test_51a_no_weight_of_the_order_zero_sigma_is_below_zero(lesson_at_start):
     """(a) No weight of the order-zero Sigma is below zero: in the lesson's
     model at its start, and after training on the three learning cases of
-    certificate 23. The weights below zero each case ends with are printed."""
-    from test_item17_order_zero import _taught, _with_rows, _against
+    certificate 23. The least weight each case ends with is printed."""
+    from test_item17_order_zero import _taught, _with_rows
     owner, fields = lesson_at_start
     sigma = owner.order_zero
     n = sigma.nnz
@@ -117,14 +117,14 @@ def test_51a_no_weight_of_the_order_zero_sigma_is_below_zero(lesson_at_start):
     rows = _with_rows(((0, 1, 2), (3, 4, 5), (6, 7, 8)), ((0, 1), (0, 2)))
     words = _with_rows(((0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11)), ((0, 2), (0, 3), (1, 2), (1, 3)))
     report = {}
-    for name, cases, rs, project in (
-            ('patterning', {(0,): 1., (1,): 1., (0, 1, 3): 0.}, rows, False),
-            ('inhibition', {(0,): 1., (0, 2, 4): 0., (1,): 1.}, rows, False),
-            ('xor', {(0, 2, 4): 0., (0, 3, 5): 1., (1, 2, 6): 1., (1, 3, 7): 0.}, words, True)):
-        order, _, _ = _taught(cases, rows=rs, project=project, seed=0)
+    for name, cases, rs in (
+            ('patterning', {(0,): 1., (1,): 1., (0, 1, 3): 0.}, rows),
+            ('inhibition', {(0,): 1., (0, 2, 4): 0., (1,): 1.}, rows),
+            ('xor', {(0, 2, 4): 0., (0, 3, 5): 1., (1, 2, 6): 1., (1, 3, 7): 0.}, words)):
+        order, _ = _taught(cases, rows=rs, seed=0)
         weight = order.sigma.weight.detach()[:order.sigma.nnz]
         assert bool((weight >= 0).all())
-        report[name] = dict(least_weight=float(weight.min()), against=_against(order, .01))
+        report[name] = dict(least_weight=float(weight.min()))
     print(dict(lesson_entries=n, lesson_least=float(sigma.weight[:n].min()), taught=report))
 
 
@@ -151,42 +151,68 @@ def test_51b_with_no_weight_below_zero_raising_a_row_never_lowers_a_concept():
         assert bool((sigma(_signed(raised), range(rows), range(concepts)) >= y - 1e-7).all())
 
 
-def test_51c_a_concept_of_presence_and_one_of_absence_over_one_row():
-    """Two concepts over one row: one reads it by a weight above zero, one
-    by a weight below zero, and both stand; neither row nor concept is
-    limited to one of the other."""
-    sigma = _sigma(2, 3, [(0, 0, 1.), (1, 0, -1.), (2, 0, 1.), (2, 1, 1.)])
-    lanes = torch.tensor([[[1., 0.]], [[1., 0.]]])
-    y = sigma(_signed(lanes), [0, 1], [0, 1, 2])[:, 0]
+def _floating(owners, nOutput, lists):
+    """A Sigma above order zero over floating symbols pointing at
+    ``owners`` (one for each symbol), each through its own Not, each
+    output's list the symbols of ``lists`` ``[[symbol, ...]]``."""
+    from Layers import NotLayer
+    K = max(len(held) for held in lists)
+    owners = torch.tensor(owners)
+    sigma = SelectedSigma(int(owners.max()) + 1, nOutput, K, symbols=len(owners), nots=NotLayer(len(owners)))
+    sigma.owners = lambda: owners
+    table = torch.full((len(lists), K), -1)
+    for k, held in enumerate(lists):
+        table[k, :len(held)] = torch.tensor(held)
+    sigma.select(list(range(len(lists))), table)
+    return sigma
+
+
+def test_51c_a_concept_of_presence_and_one_of_absence_over_one_concept():
+    """Two concepts of order one over one concept of order zero: one reads
+    it plain, one through a Not at -1 (a second floating symbol of the same
+    owner, the Not written by hand), each weight at one, and both stand;
+    a third reads it and another, plain. A present thing tells against a
+    concept first at order one."""
+    sigma = _floating([0, 0, 1], 3, [[0], [1], [0, 2]])
+    with torch.no_grad():
+        sigma.nots.value[1] = -1.
+    for output, owner in ((0, 0), (1, 0), (2, 0), (2, 1)):
+        write_place(sigma, output, owner, 1.)
+    values = torch.tensor([[1.], [1.]])                                 # the two owners' values
+    y = sigma(values, [0, 1], [0, 1, 2])[:, 0]
     t = float(torch.tanh(torch.tensor(1.)))
     assert y[0].item() == pytest.approx(t) and y[1].item() == pytest.approx(-t)
     assert y[2].item() == pytest.approx(float(torch.tanh(torch.tensor(2.))))
-    assert sigma.rows_reading(0) == [0, 1, 2]
+    assert float(sigma.w().min()) >= 0. and sigma.rows_reading(0) == [0, 1, 2]
 
 
-def test_51d_the_gradient_carries_a_signed_weight_through_zero():
-    """(d) A concept started on its row (a weight at one, written by hand),
-    taught to be present where the row is read against and absent where it
-    is read for, comes by the gradient alone to a weight below zero: the
-    weight is carried through zero, and its size grows from there. A row
-    read for and read against are each other's opposite, so it cannot read
-    zero on one side and one on the other: it settles between, the two
+def test_51d_the_gradient_carries_a_not_through_zero_while_the_weight_stays_above_it():
+    """(d), one order up: a concept on its symbol (a weight at one, written
+    by hand), taught to be present where its owner is read against and
+    absent where it is read for, comes by the gradient alone to a Not below
+    zero; the weight stays at or above zero. A pair read for and read
+    against are each other's opposite, so it settles between, the two
     readings each other's opposite."""
-    sigma = _sigma(1, 1, [(0, 0, 1.)])
+    from Layers import CLAMPS, NotLayer, set_clamps
+    set_clamps('project', CLAMPS['activations'])
+    sigma = SelectedSigma(1, 1, 1, nots=NotLayer(1))
+    sigma.select([0], torch.tensor([[0]]))
+    write_place(sigma, 0, 0, 1.)
     lanes = torch.tensor([[[1., 0.], [0., 1.]]])  # read for, read against
     target = torch.tensor([0., 1.])
     read = lambda: sigma(_signed(lanes), [0], [0])[0]
-    entry = lambda: dict(entry=sigma.entries(0), reads=read().detach().tolist())
+    entry = lambda: dict(entry=sigma.entries(0), not_number=float(sigma.nots.value[0]),
+                         reads=read().detach().tolist())
     before = entry()
-    assert before['entry'] == [(0, 1.)]
-    optimizer = torch.optim.Adam(sigma.parameters(), lr=.05)
+    assert before['entry'] == [(0, 1.)] and before['not_number'] >= 0.
+    optimizer = torch.optim.Adam([sigma.value, sigma.nots.value], lr=.05)
     for _ in range(500):
         optimizer.zero_grad()
         ((read() - target) ** 2).mean().backward()
         optimizer.step()
     after = entry()
     print(dict(before=before, after=after))
-    assert after['entry'][0][1] < 0
+    assert after['not_number'] < 0 and after['entry'][0][1] >= 0
     assert after['reads'][1] > 0 > after['reads'][0]
 
 
@@ -275,13 +301,11 @@ def test_54c_where_a_forms_holder_stands_in_its_place_the_concept_reads_zero():
     # link is learned a word's concept reads its row inside its holder too.
     assert table['archer on archery'] == pytest.approx(one, abs=1e-6)
     assert table['is on this'] == pytest.approx(one, abs=1e-6)
-    # A concept's entry on its holder's row at nothing; learned to minus
-    # one (written here), the holder found tells against the held.
+    # A concept's entry on its holder's row at nothing: at order zero the
+    # holder found cannot tell against the held (nothing is below zero);
+    # that is read one order up, through the Not.
     for held, holder in holders.items():
         assert reads(held, holder) == pytest.approx(one, abs=1e-6)
-        entry = write_place(sigma, concept[held], rows[holder], -1.)
-        assert float(sigma.w()[entry]) == -1.
-        assert reads(held, holder) == pytest.approx(0., abs=1e-6)
         assert reads(held, held) == pytest.approx(one, abs=1e-6)
 
 

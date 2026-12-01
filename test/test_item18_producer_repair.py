@@ -178,23 +178,6 @@ def test_06_cancelled_definition_does_not_create_a_dependency_cycle():
     torch.testing.assert_close(close(owner,[0,2],evidence),evidence,rtol=0,atol=0)
 
 
-@pytest.mark.parametrize('weights,expected',[
-    ((.8,.2),[.8,.3]), ((.2,.8),[.3,.8]), ((.5,.5),[0.,0.])])
-def test_05_percept_attribution_reads_the_same_signed_feature(weights,expected):
-    from test_cs_sparse_weights import _cs
-    from basic_fixtures import feature
-    cs=_cs()
-    from order_fixtures import sized_feature
-    feature(cs,0,'ps',7,size=1.0)
-    bp=next(iter(cs.basic_percepts.index.values()))
-    sized_feature(cs,0,'bp',bp,1.,negated=True)
-    query=torch.zeros(sum(cs._order_caps()),1,1,2)
-    query[0,0,0]=torch.tensor([.8,.3])
-    columns,values,_=cs.cs_percept_attribution(query)
-    result=values.new_zeros(2).scatter_add(0,columns%2,values[:,0,0,0])
-    torch.testing.assert_close(result,torch.tensor(expected),rtol=0,atol=0)
-
-
 def test_pairing_survives_binding_and_range_cache_growth():
     from Layers import NotLayer,sigma_read
     layer=signed_layer(.9)

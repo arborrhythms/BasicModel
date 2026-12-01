@@ -121,7 +121,7 @@ class TestTanhFreePiSigmaXORTestpoint(unittest.TestCase):
 
     def test_mm_xor_solves_in_10_epochs_without_tanh(self):
         from numeric_xor import fit
-        model,pred,loss=fit(iterations=5,steps=10)
+        model,pred,loss=fit(steps=10)
         self.assertLess(loss,1e-4)
         self.assertTrue(torch.allclose(pred,torch.tensor([0.,1.,1.,0.]),atol=2e-2))
 

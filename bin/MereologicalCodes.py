@@ -426,14 +426,13 @@ class MereologicalCodes(nn.Module):
 
     @torch.no_grad()
     def _definitions(self, rows):
-        """Net evidence over basic percepts, the only order-zero literal kind."""
+        """Each row's weights over basic percepts, the only order-zero
+        literal kind, at or above zero."""
         definitions = {int(row): {} for row in rows}
-        for row, percept, negated, weight in self.owner.order_zero_reads():
+        for row, percept, weight in self.owner.order_zero_reads():
             if row in definitions:
-                poles = definitions[row].setdefault(percept, [0., 0.])
-                poles[int(negated)] += weight
-        return {row: [(percept, max(0., poles[0]-poles[1])) for percept, poles in sorted(edges.items())]
-                for row, edges in definitions.items()}
+                definitions[row][percept] = definitions[row].get(percept, 0.) + weight
+        return {row: sorted(edges.items()) for row, edges in definitions.items()}
 
     @torch.no_grad()
     def containment_audit(self, *, before=None, after=None):

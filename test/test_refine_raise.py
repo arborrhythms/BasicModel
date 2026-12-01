@@ -14,6 +14,11 @@ from symbol_fixtures import store_parameters, weigh
 
 
 def field_case(raw, patience=2):
+    """Concept 100 (order zero) reads where property 0 holds and concept 110
+    (order zero) where property 1 holds; the individual 101 (order one)
+    reads 100 plain and 110 through a Not at -1, so that it is both where
+    each is found: a concept of order zero is never both."""
+    from PerceptProperties import PrimitiveProperties
     cs = with_property_half(_cs(nS=128, order=2))
     cs._mereology_raise = True
     cs.mereology_refine_patience = patience
@@ -21,11 +26,21 @@ def field_case(raw, patience=2):
     object.__setattr__(cs, '_model', install(SimpleNamespace(
         _training_step_count=0, conceptualSpace=cs), tick=1))
     _mint_row(cs, 0, 100)
+    other = _mint_row(cs, 0, 110)
     individual = _mint_row(cs, 1, 101)
+    primitive = PrimitiveProperties(2)
+    primitive.teach(0, [48, 49], [0., 1.])
+    primitive.teach(1, [48, 49], [1., 0.])
+    basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(48, 49))
+    basic_feature(cs, other, 'ws', 1, size=1.0, parts=(48, 49))
     weigh(cs, cs.add_concept_edge(individual, 0), 1.)
-    native, extents = binary_features(cs, torch.tensor([raw]))
-    cs.cs_read_memberships(native, extents)
-    # A concept is one signed value; "both" is read at its basic percepts.
+    weigh(cs, cs.add_concept_edge(individual, other), 1., not_value=-1.)
+    raw = torch.tensor([raw])
+    b, length = raw.shape
+    ix = torch.arange(length)
+    spans = torch.stack((ix, ix + 1), -1)[None].expand(b, -1, -1)
+    extents = torch.tensor([[[0, length]]]).expand(b, -1, -1)
+    cs.cs_read_memberships((raw, spans, primitive, raw, spans), extents)
     field = cs.refinement_field(cs._percept_field)
     cs._refinement_field = field
     return cs, individual, field
@@ -138,7 +153,7 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
     individual = _mint_row(cs, 1, 101)
     weigh(cs, cs.add_concept_edge(individual, 0), 1.)
     basic_feature(cs, 0, 'ps', (1, 2) if grouped else 1, size=1.0)
-    basic_feature(cs, 0, 'ps', (3, 4) if grouped else 2, size=1.0, negated=True)
+    basic_feature(cs, 0, 'ps', (3, 4) if grouped else 2, size=1.0)
     ids = torch.tensor([[1, 2, 99, 3, 4] if grouped else [1, 99, 2]])
     starts = torch.arange(ids.shape[1])
     spans = torch.stack((starts, starts + 1), -1)[None]
@@ -147,11 +162,9 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
     # Extent pooling must leave the intervening native event unsupported.
     gap = 2 if grouped else 1
     assert not cs._percept_field.events[..., gap, :].any()
-    # Both native literals are contained. The concept is one signed value;
-    # across its members' rows it is both, its positive literal giving for
-    # and its present negated literal against.
-    assert float(read[0, 0, 0].detach().amin()) == 0
-    torch.testing.assert_close(cs.order_zero_both(cs._percept_field, [0]), torch.ones(1, 1, 1))
+    # Both native literals are contained. The concept is one value on one
+    # lane, nothing against it.
+    assert float(read[0, 0, 0, 1].detach()) == 0
     field = cs.refinement_field(cs._percept_field)
     for step in range(3):
         requests = observe(cs, field, step)

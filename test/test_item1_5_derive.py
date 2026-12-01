@@ -19,11 +19,10 @@ def reference(owner, rows):
                      or concept in store.form_regions.values()))
         if owner._row_order(row) == 0:
             edges = {}
-            for source, percept, negated, weight in owner.order_zero_reads():
+            for source, percept, weight in owner.order_zero_reads():
                 if source == row:
-                    pair = edges.setdefault(percept, [0., 0.])
-                    pair[int(negated)] += weight
-            weighted = [(p, f-a) for p, (f, a) in sorted(edges.items()) if f > a]
+                    edges[percept] = edges.get(percept, 0.) + weight
+            weighted = [(p, w) for p, w in sorted(edges.items()) if w > 0]
             if row in definitions(owner):
                 output[:charts.percept_width] = code(owner, row)[:charts.percept_width]
             elif retained:
@@ -55,7 +54,7 @@ def test_scattered_percepts_match_single_grouped_negative_and_retained_rows():
     check()
     with torch.no_grad():
         # Every entry's size scaled, its sign kept.
-        for row, percept, _, weight in owner.order_zero_reads():
+        for row, percept, weight in owner.order_zero_reads():
             set_order_zero_weight(owner, row, percept, .75 * weight)
         native.W[4, 1] += .25
     check()

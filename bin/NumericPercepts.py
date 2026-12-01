@@ -138,7 +138,10 @@ class NumericPercepts:
             felt = [p for p in read if basic.is_value(p)]
             things = [p for p in read if p in basic.things]
             if felt or things:
-                degree = clamp_activation(sigma.reverse(y.to(sigma.value), felt + things), 0., 1.)
+                # The inputs one step back are given, not reconstructed.
+                from Salience import past
+                degree = clamp_activation(sigma.reverse(y.to(sigma.value), felt + things,
+                                                        past(owner, y.to(sigma.value))), 0., 1.)
                 if felt:
                     codes = basic.felt(felt).to(degree)
                     values = (degree[:len(felt), :, :A] * codes[:, None, None]).amax(0).to(values)

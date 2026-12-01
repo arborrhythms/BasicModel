@@ -6,9 +6,9 @@ parameter, writes only the expected field, and is never evidence.
 
 The structure read, as edges from a row to what it reads (its inputs):
 
-* a concept of order zero reads basic percepts (``order_zero``, a signed
-  Sigma with no Not), each entry by the size of its weight, one below zero
-  passing to the other lane (the sign on two lanes);
+* a concept of order zero reads basic percepts (``order_zero``, a Sigma
+  with no Not), each entry by its weight, at or above zero, its lanes
+  passed as they are;
 * a basic percept reads its parts (the first Pi's for entries), each at
   its weight;
 * a symbol reads the concepts it holds (the symbols' Pi), each at one;
@@ -173,7 +173,7 @@ def structure(owner, device=None):
             value = torch.where(live, value, 0.)
             rows = rows.clamp(0, max(0, V - 1))
             inputs = inputs.clamp(0, max(0, R - 1))
-        edges.append((rows, V + T + inputs, value.abs(), torch.where(value < 0, -1., 1.).to(value)))
+        edges.append((rows, V + T + inputs, value, torch.ones_like(value)))
         pi = getattr(basic, 'pi', None)
         if pi is not None and pi.n_rows:
             keys = tuple(pi.keys)

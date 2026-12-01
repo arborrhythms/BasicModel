@@ -21,36 +21,39 @@ from symbol_fixtures import joined_grad, store_parameters, weigh
 PIXEL, OTHER = [3, 2, 0, 50], [5, 5, 0, 200]
 
 
-def test_gained_lost_and_kept_are_each_learned_on_a_row_and_its_delayed_input():
-    """One row now (input 0) and one step back (input 1), read as presences
-    by the signed order-zero Sigma. Three concepts are each given the two
-    entries, the row's own at one (the row that brought it) and the delayed
-    one at zero, and taught one of: gained (now and not before), lost
-    (before and not now), kept (both). Each learns its own sign pattern,
-    and reads its own case above the other three."""
-    from Layers import SelectedSigma
+def test_gained_lost_and_kept_are_each_learned_one_order_up_on_a_row_and_its_delayed_input():
+    """The concept of one row now and the concept of its input one step
+    back, values of order zero (presences, nothing against). Three concepts
+    of order one each read the two through their symbols' Nots, every
+    number at its start (the first entry its slot's diagonal, near one; the
+    Nots a little above zero), and are taught one of: gained (now and not
+    before), lost (before and not now), kept (both). Each learns its own
+    pattern of Nots, every weight at or above zero, and reads its own case
+    above the other three. Nothing is denied at order zero."""
+    from Layers import CLAMPS, NotLayer, SelectedSigma, set_clamps
+    set_clamps('project', CLAMPS['activations'])
     cases = torch.tensor([[1., 0., 1., 0.],      # now:    gained, lost, kept, neither
                           [0., 1., 1., 0.]])     # before
     targets = dict(gained=[1., -1., 0., 0.], lost=[-1., 1., 0., 0.], kept=[.5, .5, 1., 0.])
     learned = {}
     for name, target in targets.items():
-        sigma = SelectedSigma(2, 1, full=True, presences=True)
-        own, delayed = sigma.find(0, 0), sigma.find(0, 1)
-        with torch.no_grad():
-            sigma.value[own], sigma.value[delayed] = 1., 0.
-        optimizer = torch.optim.SGD([sigma.value], lr=.05)
+        sigma = SelectedSigma(2, 1, 2, nots=NotLayer(2))
+        sigma.select([0], torch.tensor([[0, 1]]))
+        optimizer = torch.optim.Adam([sigma.value, sigma.nots.value], lr=2. ** -4)
         for _ in range(600):
             optimizer.zero_grad()
             read = sigma(cases, [0, 1], [0])[0]
             (torch.atanh(read.clamp(-.999, .999)) - torch.tensor(target)).square().sum().backward()
             optimizer.step()
-        weights = sigma.w().detach()
+        weights = sigma.weights().detach()[0]
+        nots = sigma.nots.value.detach()
         read = sigma(cases, [0, 1], [0])[0].detach()
-        learned[name] = (float(weights[own]), float(weights[delayed]), read.tolist())
+        learned[name] = (nots.tolist(), weights.tolist(), read.tolist())
     print(learned)
-    assert learned['gained'][0] > .5 and learned['gained'][1] < -.5
-    assert learned['lost'][0] < -.5 and learned['lost'][1] > .5
-    assert learned['kept'][0] > .3 and learned['kept'][1] > .3
+    assert all(min(w) >= 0. for _, w, _ in learned.values())
+    assert learned['gained'][0][0] >= 0. > learned['gained'][0][1]
+    assert learned['lost'][0][0] < 0. <= learned['lost'][0][1]
+    assert min(learned['kept'][0]) >= 0.
     for index, name in enumerate(targets):
         read = learned[name][2]
         assert read[index] == max(read) and read[3] == 0.

@@ -143,7 +143,7 @@ def test_contained_ordered_group_reconstructs_at_its_extent():
     understanding = model.understand(_bytes(texts))
     # Isolate PartSpace attribution. Its group spans the word extent even
     # when WholeSpace divides it into single-position property runs.
-    for row, percept, _ in order_zero_reads(cs):
+    for row, percept in order_zero_reads(cs):
         if cs.basic_percepts.occurrences[percept][1]:
             set_order_zero_weight(cs, row, percept, 0.)
     reverse, _ = model.reverseReconstruct(understanding)

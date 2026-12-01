@@ -7,11 +7,15 @@ pytestmark = pytest.mark.assessment_rung(1)
 
 
 def lesson(tmp_path, monkeypatch):
+    """The small canonical model of the lessons. Its 128 concept rows give
+    order one the rows of its reserved concepts and the concepts that give
+    a full list room, and order two the columns raised for mutual
+    parthood."""
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'})
+        concept_rows=128, training_overrides={'reconstructionPlacement': 'eager'})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     return model

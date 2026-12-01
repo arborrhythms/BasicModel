@@ -19,9 +19,11 @@ reconstruction takes too (:func:`FieldReverse._reverse_core`):
   the log domain. A model with no symbols has no symbols' Pi, and the same
   code runs;
 * the order-zero Sigma is passed by its way back
-  (:meth:`Layers.SelectedSigma.back_rows`) from each concept's signed value:
-  what each row of the first Pi is asked, one signed number for its
-  presence, with no Not (a basic percept has nothing against);
+  (:meth:`Layers.SelectedSigma.back_rows`) from what each concept of order
+  zero is asked, one number (its one lane; asked below zero only by a Not
+  of order one that denies it): what each row of the first Pi is asked,
+  one signed number for its presence, with no Not (a basic percept has
+  nothing against);
 * the first Pi's way back: a row's salience at an occurrence is what it is
   asked for times its read of that occurrence, taken back through the
   reading (the greatest of its occurrences): a what's row reads the
@@ -136,16 +138,19 @@ def _above(owner, concepts, charted):
     return values
 
 
-def rows_asked(sigma, rows, concepts, *, charted=False):
+def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
     """What each of ``rows`` (basic percepts) is given, ``[R, ...]``, one
     signed number for its presence, by the order-zero Sigma's way back of
-    the concepts' signed values (each for less against) ``concepts`` ``[V,
-    ..., 2]``. A basic percept has presence and nothing against, so there
-    is no Not on the way down: a result below zero is a presence asked
-    away from. A row no concept reads is given nothing. The way back is the
+    what each concept of order zero is asked, one number (each for less
+    against of ``concepts`` ``[V, ..., 2]``: a concept of order zero has one
+    lane, and what is asked against it comes from a Not of order one). A
+    basic percept has presence and nothing against, so there is no Not on
+    the way down: a result below zero is a presence asked away from. A row no concept reads is given nothing. The way back is the
     Sigma's own (:meth:`Layers.SelectedSigma.back_rows`); ``charted``, the
     concepts are values the Sigma's chart gave, the signed value's chart
-    undone first, as :meth:`Layers.SelectedSigma.reverse` undoes it."""
+    undone first, as :meth:`Layers.SelectedSigma.reverse` undoes it.
+    ``known``: the inputs whose values are given, taken out before the way
+    back (:meth:`Layers.SelectedSigma.back_rows`)."""
     R = len(rows)
     if not R:
         return concepts.new_zeros(R, *concepts.shape[1:-1])
@@ -155,7 +160,7 @@ def rows_asked(sigma, rows, concepts, *, charted=False):
     if charted and sigma.nonlinear:
         from Layers import bounded_atanh, EPS_LOG
         every = bounded_atanh(every, EPS_LOG)
-    return sigma.back_rows(every, rows)
+    return sigma.back_rows(every, rows, known)
 
 
 def reverse(owner, concepts, rows, *, charted=False):
@@ -166,8 +171,30 @@ def reverse(owner, concepts, rows, *, charted=False):
     back to ``rows`` (:func:`rows_asked`), ``[R, B, readings]``, one signed
     number for each row's presence.
     ``charted``: the concepts are values their Sigmas' charts gave, each
-    chart undone. Every weight it passes keeps its gradient."""
-    return rows_asked(owner.order_zero, rows, above(owner, concepts, charted=charted), charted=charted)
+    chart undone; then what the order-zero inputs one step back added on
+    the way up (:func:`past`) is taken out before the way back, and they
+    are not reconstructed. Every weight it passes keeps its gradient."""
+    concepts = above(owner, concepts, charted=charted)
+    known = past(owner, concepts[..., 0]) if charted else None
+    return rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known)
+
+
+def past(owner, like):
+    """The order-zero inputs one step back as the way up read them, each
+    basic percept's presence one step back at ``capacity + row``, ``(values
+    [capacity, B, ...], inputs [capacity])`` shaped as ``like`` ``[V, B,
+    ...]``; ``None`` with no unit delay or nothing kept."""
+    state = owner._delay_state('percept') if getattr(owner, 'percept_delay', False) else None
+    if state is None:
+        return None
+    previous = state[1][..., 0]                                         # [capacity, streams]
+    B = like.shape[1]
+    if previous.shape[1] < B:
+        return None
+    capacity = previous.shape[0]
+    values = previous[:, :B].reshape(capacity, B, *([1] * (like.ndim - 2))).expand(capacity, *like.shape[1:])
+    inputs = capacity + torch.arange(capacity, device=values.device)
+    return values.to(like), inputs
 
 
 def rows_read(basic, bank):

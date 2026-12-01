@@ -44,16 +44,13 @@ def test_membership_read_keeps_both_until_symbol_readout():
                                torch.tensor([1., 0.]))
     # Item 1.4, §10.2: the row of 49 reads for where it lies; the row of 48
     # under this property, whose part is found outside it, reads nothing,
-    # and nothing is read against. The concept is both all the same, by
-    # what is present: 48 is found under the other property, a row read
-    # for, on which the concept has an entry below zero.
+    # and nothing is read against.
     basic = cs.basic_percepts
     for part, expected in ((49, [1., 0.]), (48, [0., 0.])):
         index = field.keys.index(('bp', basic.index[((part,), (0,))]))
         torch.testing.assert_close(field.values[index, 0, 0].detach().cpu(), torch.tensor(expected))
-    torch.testing.assert_close(cs.order_zero_both(field, [0]), torch.ones(1, 1, 1))
-    # The concept, and the symbol read from it, are one signed number:
-    # for less against, never both.
+    # The concept, and the symbol read from it, are one number on one lane,
+    # never both.
     _, lanes = order_zero_expected(cs, 0, published_presence(cs))
     torch.testing.assert_close(read[0, 0, 0], lanes.to(read), atol=1e-5, rtol=1e-5)
     assert float(corners(symbols(read.detach()))[0, 0, 2]) == 0.

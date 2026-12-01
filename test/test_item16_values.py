@@ -416,6 +416,11 @@ def test_v10_atomic_over_digits():
     # One presentation more nominates the conjunction (as in V6).
     model.forward(values.unsqueeze(-1))
     model.eval()
+    # The value's concept reads its own row alone, written by hand: its
+    # other weights begin at the random start, at or above zero, so every
+    # row present would light it a little.
+    from symbol_fixtures import centre_only
+    centre_only(owner, owner.concept_of_basic_percept(basic.perceive_intensity(torch.tensor(1.))))
     field = model.numeric_percepts.read(values.unsqueeze(-1))
     B, A = values.shape
     wide = (field.where[..., 1] - field.where[..., 0]) > 1                     # [B, K]

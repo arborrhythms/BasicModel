@@ -190,9 +190,9 @@ def test_a4_the_aperture(monkeypatch):
     pooled = pooled_over_readings(field, owner)
     A = model.numeric_percepts.dimensions
     kinds = {}
-    for concept, percept, negated, _ in owner.order_zero_reads():
+    for concept, percept, _ in owner.order_zero_reads():
         cid = owner.concept_id_at_row(concept)
-        if not negated and cid is not None:
+        if cid is not None:
             kind = ('value' if basic.is_value(percept) else 'place' if percept in basic.place_rows
                     else 'conjunction' if percept in basic.conjunctions else 'other')
             # A place's concept reads a value's row too: it is a place's.

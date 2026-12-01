@@ -23,10 +23,6 @@ def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     basic_feature(cs, 0, 'ws', 1, size=1.0, parts=(65,))
     basic_feature(cs, 1, 'ws', 2, size=1.0, parts=(65,))
     basic_feature(cs, 1, 'ws', 3, size=1.0, parts=(65,))
-    basic_feature(cs, 0, 'ws', 2, size=1.0, negated=True, parts=(65,))
-    basic_feature(cs, 0, 'ws', 3, size=1.0, negated=True, parts=(65,))
-    basic_feature(cs, 1, 'ws', 0, size=1.0, negated=True, parts=(65,))
-    basic_feature(cs, 1, 'ws', 1, size=1.0, negated=True, parts=(65,))
     # Order zero's alternatives are entries of the order-zero Sigma; the
     # concept store holds kinds above order zero only.
     with pytest.raises(ValueError, match='order-zero Sigma'):
@@ -42,16 +38,15 @@ def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
     # read against.
     slots = [field.keys.index(('bp', r)) for r in rows]
     torch.testing.assert_close(field.values[slots, 0, 0], torch.stack((members, torch.zeros_like(members)), -1))
-    # Each concept has an entry on each member's row, written at one; a
-    # negated literal is written below zero (order zero's weights are
-    # signed, rule 62).
-    def entries(signs):
-        return sorted((r, float(sign)) for r, sign in zip(rows, signs))
+    # Each concept has an entry on each of its members' rows, written at
+    # one; every other entry is at the random start, at or above zero
+    # (nothing tells against a concept of order zero).
     sigma = cs.order_zero
-    assert sorted(e for e in sigma.entries(0) if e[0] in rows) == entries((1, 1, -1, -1))
-    assert sorted(e for e in sigma.entries(1) if e[0] in rows) == entries((-1, -1, 1, 1))
+    assert {r: w for r, w in sigma.entries(0) if r in rows[:2]} == {rows[0]: 1., rows[1]: 1.}
+    assert {r: w for r, w in sigma.entries(1) if r in rows[2:]} == {rows[2]: 1., rows[3]: 1.}
+    assert all(w >= 0. for concept in (0, 1) for _, w in sigma.entries(concept))
     # Each concept, the alternative an ordinary one on the same inventory,
-    # is one signed number read by its own column, for less against.
+    # is one number on one lane, read by its own column.
     presence = published_presence(cs)
     for concept in (0, 1):
         _, lanes = order_zero_expected(cs, concept, presence)
@@ -71,7 +66,7 @@ def test_witnesses_write_alternatives_without_conjoining_their_literals():
     # edge, and no conjunction of the two.
     assert cs.concept_weights(row) == []
     assert cs.concept_percepts(row) == sorted((first, second))
-    assert not any(w == 1. for (r, _, _), w in order_zero_reads(cs).items() if r == row)
+    assert not any(w == 1. for (r, _), w in order_zero_reads(cs).items() if r == row)
     assert not basic.conjunctions
     sigma = cs.order_zero
     # With the unit delay (item 1.4) each alternative's row one step back is

@@ -4,7 +4,8 @@ With ``architecture.basicFullMatrices`` the first Pi holds an entry on
 every what column of a what's row, begun where it changes nothing and moved
 by the gradient alone; MTM reserves a conjunction's row. The order-zero
 Sigma is full: each concept's entry on the row that brought it begins at
-one, every other at the random start, and all are learned. No percept is
+one, every other at the random start, at or above zero, and all are
+learned. No percept is
 read against. A symbol's both (the lesser of its two lanes over the field)
 is a term of the request over symbols."""
 import os
@@ -108,21 +109,31 @@ def test_4_no_reading_returns_an_against_value_for_a_percept(tmp_path):
     assert float(word) == 0
 
 
-def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_field():
-    """Taught XOR, on both inputs present: a concept read for at one place
+def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_field(tmp_path):
+    """On both inputs present: a concept of order one read for at one place
     and against at the other is both under the whole field, and not both
-    under a map that passes one of the places. Which entries the fit uses
-    is its own; here each place's concept is given an entry against the
-    other place's row, as the full matrix learned it."""
-    from numeric_xor import fit
+    under a map that passes one of the places. The concept of order one
+    (:func:`numeric_xor.xor_concept`) is given by hand an entry on each
+    place's concept, the second through a Not at -1, and nothing on the
+    conjunction's; each place's concept reads its own row alone, also by
+    hand. A concept of order zero is never both: nothing tells against it."""
+    from numeric_xor import xor_concept
     from Salience import both_of
-    from symbol_fixtures import write_place
-    model, _, _ = fit()
-    model.eval()
+    from symbol_fixtures import centre_only, only_stated, write_entry, write_not
+    model = xor_model(tmp_path, True)
     owner = model._concept_owner()
-    sigma, places = owner.order_zero, sorted(owner.basic_percepts.place_rows)
-    for place, other in (places, places[::-1]):
-        write_place(sigma, owner.concept_of_basic_percept(place), other, -1.)
+    with torch.no_grad():
+        row, members = xor_concept(model, VALUES)
+    model.eval()
+    places = sorted(owner.basic_percepts.place_rows)
+    concepts = [owner.concept_of_basic_percept(place) for place in places]
+    centre_only(owner, *concepts)
+    store = owner._concept_allocator.layer(0)
+    only_stated(store, row)
+    for member in members:
+        position = write_entry(store, row, store.column_of_row(member), 1. if member in concepts else 0.)
+        if member == concepts[1]:
+            write_not(store, position, -1.)
     x = torch.tensor([[1., 1.]]).unsqueeze(-1)
     with torch.no_grad():
         whole = model.numeric_percepts.read(x)
@@ -138,6 +149,7 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
               for n, cid in enumerate(ids) if float(both[n]) > 0}
     print(dict(both=report))
     assert report, 'a concept is both under the whole field'
+    assert set(report) == {owner.concept_id_at_row(row)}
     assert all(min(entry['maps']) == 0 for entry in report.values())
 
 

@@ -188,8 +188,8 @@ def _given_back(model, field):
     found = field.evidence[..., 0]                                                       # [C, B, E]
     degree = (found > 0).to(found) + (found - found.detach())
     readers, things = {}, {}
-    for concept, percept, negated, weight in owner.order_zero_reads():
-        if not negated and weight > 0 and (basic.is_value(percept) or percept in basic.things):
+    for concept, percept, weight in owner.order_zero_reads():
+        if weight > 0 and (basic.is_value(percept) or percept in basic.things):
             cid = owner.concept_id_at_row(concept)
             if cid is not None:
                 (readers if basic.is_value(percept) else things).setdefault(percept, set()).add(int(cid))

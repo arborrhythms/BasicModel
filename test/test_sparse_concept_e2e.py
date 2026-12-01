@@ -84,7 +84,7 @@ def test_interpreted_object_keeps_the_native_features_in_one_row():
     # §3.10 collects basic percepts: the part run and its whole belong to
     # that percept, rather than separate columns on the concept.
     percept = cs.basic_percepts.words[A]
-    assert {(p, n) for row, p, n, _ in cs.order_zero_reads() if row == a_row} == {(percept, False)}
+    assert {p for row, p, _ in cs.order_zero_reads() if row == a_row} == {percept}
     assert cs.basic_percepts.occurrences[percept] == ((1, 2), (int(WORD),))
     b_row = cs._csw_concept_row(0, B)
     assert A == B and b_row == a_row == cs._concept_row_of(A)
@@ -331,7 +331,7 @@ def test_two_phase_forward_cutover_stamps_terminal_activations(monkeypatch):
     freeze_admission(m, x, monkeypatch)
     reads = cs0.order_zero_reads()
     assert len(reads) > 0
-    for row, percept, _, _ in reads:
+    for row, percept, _ in reads:
         set_order_zero_weight(cs0, row, percept, 0.)
     W = cs0.similarity_codebook.getW()
     start0, end0 = cs0._field_order_slice(0)

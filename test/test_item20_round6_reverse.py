@@ -168,7 +168,7 @@ def test_admitted_word_identity_survives_an_empty_feature_gate(monkeypatch):
         codebook = owner.similarity_codebook
         identity = model.perceptualSpace.percept_store.identity
         with torch.no_grad():
-            for target, percept, _, _ in owner.order_zero_reads():
+            for target, percept, _ in owner.order_zero_reads():
                 if target == row:
                     set_order_zero_weight(owner, target, percept, 0.)
             codebook.mereology._form_valid[row] = False

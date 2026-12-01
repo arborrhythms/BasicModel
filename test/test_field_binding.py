@@ -138,8 +138,7 @@ def test_observed_complement_is_pooled_inside_one_bracket(bracket, expected):
         index = percepts.keys.index(('bp', basic.index[((part,), (0,))]))
         presence = float((inside == part).any())
         torch.testing.assert_close(percepts.values[index, 0, 0].detach().cpu(), presence * at[part])
-    torch.testing.assert_close(cs.order_zero_both(percepts, [0])[0, 0, 0], torch.tensor(0.))
-    # The concept is one signed number, for less against.
+    # The concept is one number on one lane.
     _, lanes = order_zero_expected(cs, 0, published_presence(cs))
     torch.testing.assert_close(field[0, 0, 0], lanes.to(field), atol=1e-5, rtol=1e-5)
 

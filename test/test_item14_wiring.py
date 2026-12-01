@@ -17,12 +17,14 @@ nothing reads within its own order. A concept whose list is full is given
 room by a second concept of its order, the two joined by each reading the
 other through their columns (mutual parthood).
 
-A statement states its pair and gives neither a weight nor a side; order
-zero reads each basic percept's presence by a signed number, with no Not.
-Above order zero every number is at or above zero, and each floating symbol
-reads its owner's pair through the sign of its own Not number in -1 to 1,
-begun a little above zero and learned through the sign by the
-straight-through estimator (or fixed by ``notValue``)."""
+A statement states its pair and gives neither a weight nor a side. Every
+number of every Sigma is at or above zero. Order zero reads each basic
+percept's presence with no Not, so a concept of order zero is a value from
+0 to 1 with one lane. Above it each floating symbol reads its owner's pair
+through the sign of its own Not number in -1 to 1, begun a little above
+zero and learned through the sign by the straight-through estimator (or
+fixed by ``notValue``): a present thing first tells against a concept at
+order one."""
 import pytest
 import torch
 
@@ -621,7 +623,10 @@ def test_a_set_not_value_is_fixed_and_not_learned():
     assert float(store.not_layer.value[0]) == -.5
 
 
-def test_a_weight_above_order_zero_stays_at_or_above_zero_while_order_zero_may_go_below():
+def test_every_orders_weights_stay_at_or_above_zero():
+    """Order one's and order zero's weights are driven toward minus one by
+    the loss; each stays at or above zero, by the one bound every Sigma
+    has."""
     from Layers import CLAMPS, set_clamps
     set_clamps('project', CLAMPS['activations'])
     store = ConceptStore(8, 3, blocks=(1, 2))
@@ -639,7 +644,9 @@ def test_a_weight_above_order_zero_stays_at_or_above_zero_while_order_zero_may_g
         optimizer.zero_grad()
         (zero(torch.ones(3, 1), torch.arange(3), torch.arange(2)) + 1.).square().sum().backward()
         optimizer.step()
-    assert float(zero.value.max()) < 0.
+    print(zero.value.tolist())
+    assert float(zero.value.min()) >= 0. and float(zero.w().min()) >= 0.
+    assert float(zero(torch.ones(3, 1), torch.arange(3), torch.arange(2)).min()) >= 0.
 
 
 def test_a_floating_symbol_given_a_new_owner_has_its_not_at_its_start_again():
@@ -662,11 +669,12 @@ def test_a_floating_symbol_given_a_new_owner_has_its_not_at_its_start_again():
     assert bool((store.not_layer.value[~moved] == -.25).all())
 
 
-def test_an_order_zero_concept_reads_presences_by_signed_weights_with_no_not(monkeypatch):
-    """Weights .5 on percept p and -.5 on q, nothing elsewhere: the value is
-    nothing with nothing present, above zero with p present, below zero
-    with q alone present, and an absent percept moves nothing. The read
-    does not call the Not."""
+def test_an_order_zero_concept_reads_presences_by_weights_with_no_not(monkeypatch):
+    """Weights .5 on percept p and .25 on q, nothing elsewhere: the value is
+    nothing with nothing present and above zero with either present, on
+    one lane, the against lane at nothing; an absent percept moves nothing;
+    a weight below zero cannot be written. The read does not call the
+    Not."""
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
@@ -676,7 +684,9 @@ def test_an_order_zero_concept_reads_presences_by_signed_weights_with_no_not(mon
     with torch.no_grad():
         sigma.value.view(sigma.nOutput, sigma.K)[x] = 0.
     write_place(sigma, x, p, .5)
-    write_place(sigma, x, q, -.5)
+    write_place(sigma, x, q, .25)
+    with pytest.raises(ValueError):
+        write_place(sigma, x, q, -.5)
     assert sigma.nots is None
 
     def refused(*args, **kwargs):
@@ -688,14 +698,14 @@ def test_an_order_zero_concept_reads_presences_by_signed_weights_with_no_not(mon
         lanes = torch.zeros(2, 1, 1, 2)
         lanes[0, 0, 0, 0], lanes[1, 0, 0, 0] = p_present, q_present
         return cs.order_zero_field(lanes, [p, q], torch.tensor([x]))[0, 0, 0]
-    nothing, for_, against = read(0., 0.), read(1., 0.), read(0., 1.)
-    print(dict(nothing=nothing.tolist(), for_=for_.tolist(), against=against.tolist()))
+    nothing, p_alone, q_alone = read(0., 0.), read(1., 0.), read(0., 1.)
+    print(dict(nothing=nothing.tolist(), p=p_alone.tolist(), q=q_alone.tolist()))
     assert float(nothing.abs().sum()) == 0.
-    assert float(for_[0]) > 0. and float(for_[1]) == 0.
-    assert float(against[1]) > 0. and float(against[0]) == 0.
+    assert float(p_alone[0]) > float(q_alone[0]) > 0.
+    assert float(p_alone[1]) == 0. and float(q_alone[1]) == 0.
     # An absent percept gives nothing, whatever its weight.
     alone = cs.order_zero_field(torch.tensor([[[[1., 0.]]]]), [p], torch.tensor([x]))[0, 0, 0]
-    assert torch.equal(alone, for_)
+    assert torch.equal(alone, p_alone)
 
 
 def test_an_order_zero_concept_reads_tanh_w_from_one_percept_alone_and_its_other_weights_learn():
@@ -730,8 +740,10 @@ def test_an_order_zero_concept_reads_tanh_w_from_one_percept_alone_and_its_other
 
 def test_the_way_back_to_order_zero_is_one_signed_number_for_each_presence(monkeypatch):
     """Concept 1, whose slot holds p (its diagonal, written at one), reads
-    q at -1: the way back gives p the concept's sum and q, held by no slot,
-    nothing; one signed number each (no lane, no Not)."""
+    q at .5: the way back gives p what the concept is asked and q, held by
+    no slot, nothing; one signed number each (no lane, no Not). What is
+    asked against a concept of order zero (from a Not one order up) comes
+    back below zero."""
     import Salience
 
     def refused(*args, **kwargs):
@@ -743,7 +755,7 @@ def test_the_way_back_to_order_zero_is_one_signed_number_for_each_presence(monke
     # Exact numbers: concept 1's weights written by hand, its middle at nothing.
     write_place(sigma, 1, 0, 1.)
     write_place(sigma, 1, 1, 0.)
-    write_place(sigma, 1, 2, -1.)
+    write_place(sigma, 1, 2, .5)
     for v in (.6, -.6):
         concepts = torch.zeros(2, 1, 2)
         concepts[1, 0] = torch.tensor([v, 0.]) if v > 0 else torch.tensor([0., -v])
@@ -986,3 +998,108 @@ def test_a_symbol_read_only_at_weight_zero_takes_no_gradient_on_its_not():
     out.sum().backward()
     grad = store.not_layer.value.grad
     assert float(grad[zero]) == 0. and float(grad[read]) != 0.
+
+
+def _order_zero_lanes(cs, store, percepts, present, rows):
+    """Every store row's lanes ``[nOutput, 1, 2]``: the order-zero ``rows``
+    read by the order-zero field from ``percepts`` at ``present``, every
+    other row at nothing."""
+    lanes = torch.zeros(len(percepts), 1, 1, 2)
+    lanes[:, 0, 0, 0] = torch.tensor(present)
+    field = cs.order_zero_field(lanes, percepts, torch.tensor(rows))[:, :, 0]
+    every = torch.zeros(store.nOutput, 1, 2)
+    every[rows] = field
+    return every
+
+
+def _order_one(store, lanes, row):
+    """Store row ``row``'s value (order one), read from the columns of the
+    rows' ``lanes`` through the Not and its Sigma."""
+    order, sigma, local = store.sigma_of(row)
+    assert order == 1
+    values = NotLayer.difference(store.column_lanes(lanes))
+    return sigma(values, torch.arange(store.nInput), torch.tensor([local]))[0, 0]
+
+
+def test_at_order_zero_nothing_tells_against_anything():
+    """(a) Every weight of the order-zero Sigma taught toward minus one
+    stays at or above zero, and the order-zero concepts read from any
+    presences are at or above zero with nothing on the against lane; an
+    absent percept gives what a percept left out gives."""
+    cs = _cs(nS=64, order=2)
+    rows = [_mint_row(cs, 0, 9001 + k) for k in range(3)]
+    basic = cs.basic_percepts
+    percepts = [basic.promote(basic.reserve((7 + k,), ())) for k in range(4)]
+    sigma = cs.install_order_zero()
+    optimizer = torch.optim.Adam([sigma.value], lr=2. ** -3)
+
+    def field(presence):
+        lanes = torch.zeros(len(percepts), presence.shape[1], 1, 2)
+        lanes[..., 0, 0] = presence
+        return cs.order_zero_field(lanes, percepts, torch.tensor(rows))
+    for _ in range(32):
+        optimizer.zero_grad()
+        (field(torch.rand(len(percepts), 8))[..., 0] + 1.).square().sum().backward()
+        optimizer.step()
+    read = field(torch.rand(len(percepts), 64)).detach()
+    print(dict(least_weight=float(sigma.w().min()), least_value=float(read[..., 0].min())))
+    assert float(sigma.w().min()) >= 0.
+    assert float(read[..., 0].min()) >= 0. and float(read[..., 1].abs().max()) == 0.
+    presence = torch.rand(len(percepts), 4)
+    presence[-1] = 0.
+    lanes = torch.zeros(len(percepts) - 1, 4, 1, 2)
+    lanes[..., 0, 0] = presence[:-1]
+    torch.testing.assert_close(field(presence), cs.order_zero_field(lanes, percepts[:-1], torch.tensor(rows)))
+
+
+def test_a_present_thing_first_tells_against_a_concept_at_order_one():
+    """(b) A concept of order one, A, reads the floating symbol of the
+    order-zero concept x through a Not whose number is below zero: with x's
+    percept present, x is above zero and A is below zero; with the Not
+    plain, A is above zero. The weight A reads x by is at or above zero
+    either way."""
+    cs, (x, y, A) = _kind()
+    store = cs._concept_allocator.layer(0)
+    basic = cs.basic_percepts
+    p = basic.promote(basic.reserve((7,), ()))
+    write_place(cs.install_order_zero(), x, p, 1.)
+    order, sigma, local = store.sigma_of(A)
+    column = store.stated_columns(A)[0]
+    symbol = int(store.stated[A][0])
+    assert int(store.owners[symbol]) == column and store.column_row(column) == x
+    with torch.no_grad():
+        sigma.value.view(sigma.nOutput, sigma.K)[local] = 0.
+    write_place(sigma, local, column, 1.)
+    lanes = _order_zero_lanes(cs, store, [p], [1.], [x, y])
+    assert float(lanes[x, 0, 0]) > 0. and float(lanes[x, 0, 1]) == 0.
+    plain = _order_one(store, lanes, A)
+    with torch.no_grad():
+        store.not_layer.value[symbol] = -.5
+    denied = _order_one(store, lanes, A)
+    print(dict(x=lanes[x, 0].tolist(), plain=float(plain), denied=float(denied)))
+    assert float(plain) > 0. and float(denied) < 0.
+    torch.testing.assert_close(denied, -plain)
+    assert float(sigma.w().min()) >= 0.
+
+
+def test_a_not_on_an_order_zero_concept_not_lit_gives_nothing():
+    """(c) With x's percept absent, x is at nothing, and A, reading x alone
+    through a Not below zero, is at nothing too: a denial of what is not lit
+    gives nothing."""
+    cs, (x, y, A) = _kind()
+    store = cs._concept_allocator.layer(0)
+    basic = cs.basic_percepts
+    p = basic.promote(basic.reserve((7,), ()))
+    write_place(cs.install_order_zero(), x, p, 1.)
+    order, sigma, local = store.sigma_of(A)
+    column = store.stated_columns(A)[0]
+    symbol = int(store.stated[A][0])
+    with torch.no_grad():
+        sigma.value.view(sigma.nOutput, sigma.K)[local] = 0.
+        store.not_layer.value[symbol] = -.5
+    write_place(sigma, local, column, 1.)
+    lanes = _order_zero_lanes(cs, store, [p], [0.], [x, y])
+    assert float(lanes[x].abs().sum()) == 0.
+    value = _order_one(store, lanes, A)
+    print(dict(A=float(value)))
+    assert float(value) == 0.

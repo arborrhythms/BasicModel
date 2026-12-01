@@ -9,9 +9,10 @@ percepts' codes.
 
 The concepts of order zero are a full ``SelectedSigma`` over the rows'
 values: every concept reads every row, each weight begun at a small random
-value and learned. There is no Not between the first Pi and this Sigma. What
-tells against a concept is another row found at the same place, by a weight
-below zero that the Sigma learns.
+value and learned, at or above zero as at every order. There is no Not
+between the first Pi and this Sigma, so a concept of order zero is a value
+from 0 to 1 and nothing tells against it; a present thing first tells
+against a concept at order one, through the Not.
 """
 import torch
 from torch import nn
@@ -204,7 +205,7 @@ class SparsePiLayer3(nn.Module):
 
 def read_word(evidence, mask, value):
     """The order-zero concept of a word at each of its locations: the Pi of
-    its row, then the signed Sigma.
+    its row, then the Sigma.
 
     ``evidence`` ``[B, N, K]`` holds the signed match of each of the word's
     basic percept's members (its run of parts and its wholes) at each
@@ -212,8 +213,8 @@ def read_word(evidence, mask, value):
     percept's presence is the product of its members' memberships, each
     read at zero or above, zero where one is at or below the floor. A basic
     percept has nothing against, and there is no Not at order zero. The
-    Sigma: ``value`` ``[B, 1, 1]`` is the signed weight of one concept's
-    entry on the row, the concept the row brought (the word's own concept),
+    Sigma: ``value`` ``[B, 1, 1]`` is the weight, at or above zero, of one
+    concept's entry on the row, the concept the row brought (the word's own concept),
     times the row's presence. Other concepts that read the row are read by
     the order-zero field, not here.
     """

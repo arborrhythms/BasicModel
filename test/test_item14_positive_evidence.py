@@ -1,9 +1,9 @@
 """Item 1.4, §10 to §12: evidence at order zero is positive.
 
-The first Pi reads for alone. What tells against a concept is another row
-found at the place, by a weight the concept's Sigma learns: on a link MTM
-writes at zero when the row's holder is nominated, or, with
-basicFullMatrices, on the full matrix's entry there. These certificates hold
+The first Pi reads for alone, and the order-zero Sigma's weights are at or
+above zero, so a concept of order zero is never told against. What tells
+against a concept is another concept found at the place, read one order up
+through the Not of its symbol, which the concept of order one learns. These certificates hold
 the measure of it (``PositiveEvidence``), both stopping gates, the link and
 its learning, and the reading lesson; the plan's §11 has what was measured
 before the removal.
@@ -68,12 +68,13 @@ def _recorded(build):
         patch.undo()
 
 
-def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other():
+def test_on_the_xor_gate_nothing_is_read_against_at_order_zero_and_order_one_denies_the_conjunction():
     """The stopping gate's model (``MM_xor.xml``, with basicFullMatrices),
     §12.1 and §9.17.5.11. No row is read against. MTM reserves the
-    conjunction's row and writes no link: each place's concept holds its own entry once, in the
-    full matrix, and has learned an entry on the other place's row from the
-    answer, so finding the one can tell against the other."""
+    conjunction's row and writes no link. The exclusive-or is learned one
+    order up (:func:`numeric_xor.fit`): the concept of order one reads the
+    places' concepts plain and the conjunction's through a Not below zero,
+    each weight at or above zero."""
     import numeric_xor
     (model, _prediction, error), readings = _recorded(numeric_xor.fit)
     owner = model._concept_owner()
@@ -81,41 +82,45 @@ def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other
     rows, lanes, _count = readings.table()
     _rows, _H, report = transfer((rows, lanes, _count))
     places = sorted(basic.place_rows)
-    concepts = [owner.concept_of_basic_percept(place) for place in places]
-    W = sigma.weights().detach()
-    across = [float(W[concepts[0], places[1]]), float(W[concepts[1], places[0]])]
-    print(dict(error=error, calls=readings.calls, readings=len(readings.seen), learned_across=across))
+    order_one = numeric_xor.order_one_report(model)
+    print(dict(error=error, calls=readings.calls, readings=len(readings.seen), order_one=order_one))
     assert error < 1e-6
     assert report == [] and float(lanes[..., 1].abs().max()) == 0.
     assert basic.full and list(basic.conjunctions.values()) == [tuple(places)]
-    assert sigma.full and len(places) == 2
-    assert all(float(W[c, p]) != 0. for c, p in zip(concepts, places))
-    assert all(abs(value) > 1e-3 for value in across)
+    assert sigma.full and len(places) == 2 and float(sigma.w().min()) >= 0.
+    conjunction, = basic.conjunctions
+    denied = order_one[owner.concept_of_basic_percept(conjunction)]
+    assert denied['not_number'] < 0 and denied['weight'] > 0
 
 
-def test_a_link_at_zero_is_reached_by_the_gradient_and_learned_below_zero():
-    """What tells against a concept is learned on the link (§12.1): taught
-    that a place's concept is absent where the conjunction is found, the
-    entry on the conjunction's row goes below zero and no other is made.
-    The rows are read as presences by the signed Sigma, with no Not."""
-    from Layers import SelectedSigma
-    from symbol_fixtures import write_place
-    sigma = SelectedSigma(3, 2, 2, presences=True)
+def test_a_link_is_learned_through_a_not_one_order_up():
+    """What tells against a concept is learned one order up (§12.1): a
+    concept of order one reads a place's concept of order zero and the
+    conjunction's, each through its symbol's Not; taught that it is there
+    with the place alone and absent where the conjunction is found too, the
+    conjunction's Not goes below zero while its weight stays at or above
+    zero, and the place's stays plain. The order-zero values are presences
+    with nothing against. Every number begins at its start (drawn, not
+    chosen) and is learned."""
+    from Layers import CLAMPS, NotLayer, SelectedSigma, set_clamps
+    set_clamps('project', CLAMPS['activations'])
+    sigma = SelectedSigma(3, 1, 2, nots=NotLayer(3))
     sigma.select([0], torch.tensor([[0, 2]]))
-    own = write_place(sigma, 0, 0, 1.)    # the place's concept on its own row
-    link = write_place(sigma, 0, 2, 0.)   # the link to the conjunction's row
-    presence = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [rows, cases]
+    concepts = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [order-zero concepts, cases]
     target = torch.tensor([1., 0.])       # the place alone; the place with the conjunction
-    optimizer = torch.optim.SGD([sigma.value], lr=.05)
+    optimizer = torch.optim.Adam([sigma.value, sigma.nots.value], lr=2. ** -4)
     before = sigma.nnz
-    for _ in range(400):
+    for _ in range(1 << 9):
         optimizer.zero_grad()
-        read = sigma(presence, [0, 1, 2], [0])[0]
-        (torch.atanh(read.clamp(-.999, .999)) - target).square().sum().backward()
+        read = sigma(concepts, [0, 1, 2], [0])[0]
+        (read - target).square().sum().backward()
         optimizer.step()
-    weights = sigma.w().detach()
-    print(dict(own=float(weights[own]), link=float(weights[link])))
-    assert sigma.nnz == before and float(weights[link]) < -.9 and float(weights[own]) > .9
+    weights, nots = sigma.weights().detach()[0], sigma.nots.value.detach()
+    read = sigma(concepts, [0, 1, 2], [0])[0].detach()
+    print(dict(weights=weights.tolist(), nots=nots.tolist(), read=read.tolist()))
+    assert sigma.nnz == before and float(weights.min()) >= 0.
+    assert float(nots[2]) < 0. and float(nots[0]) >= 0.
+    assert float(read[0]) > .5 and abs(float(read[1])) < .5
 
 
 def test_the_levels_of_intensity_are_linked_as_a_line():
@@ -236,7 +241,11 @@ def test_both_is_read_one_order_up_across_the_concepts_a_concept_reads():
     thing, so you can move the test up an order". A concept above order
     zero is both where one concept it reads is read for and another
     against; not where both are for, nor where one is unread; and an entry
-    whose symbol's Not is at -1 exchanges the lanes of what it reads."""
+    whose symbol's Not is at -1 exchanges the lanes of what it reads. The
+    concepts of order zero have one lane and nothing against, so the
+    against is the Not's. Each kind reads its stated members alone (the
+    other places of its list, the nearest columns, written at nothing)."""
+    from symbol_fixtures import only_stated
     from test_cs_sparse_weights import _cs, _mint_row
     cs = _cs(nS=64, order=3)
     spoon, fork, knife = (_mint_row(cs, 0, 500 + i) for i in range(3))
@@ -245,17 +254,17 @@ def test_both_is_read_one_order_up_across_the_concepts_a_concept_reads():
     weigh(cs, cs.add_concept_edge(tableware, fork), 1.)
     weigh(cs, cs.add_concept_edge(cutlery, knife), 1.)
     weigh(cs, cs.add_concept_edge(cutlery, fork), 1., not_value=-1.)
+    only_stated(cs._concept_allocator.layer(0), tableware, cutlery)
     lanes = torch.zeros(sum(cs._order_caps()), 1, 4, 2)
-    # Reading 0: a spoon, and the fork told against. 1: a spoon and a fork.
-    # 2: a spoon alone. 3: a knife and a fork.
+    # Reading 0: a spoon alone. 1: a spoon and a fork. 2: a spoon alone.
+    # 3: a knife and a fork.
     lanes[spoon, 0, :3, 0] = 1.
-    lanes[fork, 0, 0, 1] = 1.
     lanes[fork, 0, 1, 0] = 1.
     lanes[knife, 0, 3, 0] = 1.
     lanes[fork, 0, 3, 0] = 1.
     both = cs.both_above(lanes)
     print(dict(tableware=both[tableware, 0].tolist(), cutlery=both[cutlery, 0].tolist()))
-    assert both[tableware, 0].tolist() == [1., 0., 0., 0.]
+    assert both[tableware, 0].tolist() == [0., 0., 0., 0.]
     # Cutlery reads the fork through the Not at -1: a fork found for is
     # against it, beside a knife found for.
     assert both[cutlery, 0].tolist() == [0., 0., 0., 1.]

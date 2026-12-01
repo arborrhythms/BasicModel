@@ -16,7 +16,7 @@ def binary_features(cs, raw):
     primitive.teach(0, [48, 49], [0., 1.])
     primitive.teach(1, [48, 49], [1., 0.])
     basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(48, 49))
-    basic_feature(cs, 0, 'ws', 1, size=1.0, negated=True, parts=(48, 49))
+    basic_feature(cs, 0, 'ws', 1, size=1.0, parts=(48, 49))
     b, length = raw.shape
     ix = torch.arange(length)
     spans = torch.stack((ix, ix + 1), -1)[None].expand(b, -1, -1)
@@ -47,12 +47,8 @@ def test_one_property_has_the_four_extent_corners():
             presence = (raw == part).any(-1).float()[:, None]
             torch.testing.assert_close(field.values[index, :, 0].detach().cpu(),
                                        presence * torch.tensor(at[prop, part]))
-    # The four corners, true, false, both and both, are read across the
-    # concept's members' rows: for where only for is given, against where
-    # only against, both where each is.
-    corners = torch.tensor([[1., 0.], [0., 1.], [1., 1.], [1., 1.]])
-    torch.testing.assert_close(cs.order_zero_both(field, [0])[0, :, 0], corners.amin(-1))
-    # The concept is one signed number, for less against.
+    # The concept is one value from 0 to 1, on one lane: nothing tells
+    # against a concept of order zero.
     for b in range(4):
         _, lanes = order_zero_expected(cs, 0, published_presence(cs, b))
         torch.testing.assert_close(actual[0, b, 0], lanes.to(actual), atol=1e-5, rtol=1e-5)
@@ -145,7 +141,7 @@ def test_fractional_feature_weights_use_per_pole_min_and_max_extent_union():
     with torch.no_grad():
         primitive.members[:, 65] = torch.tensor([.25, .36])
     basic_feature(cs, 0, 'ws', 0, size=1.0, parts=(65,))
-    basic_feature(cs, 0, 'ws', 1, size=1.0, negated=True, parts=(65,))
+    basic_feature(cs, 0, 'ws', 1, size=1.0, parts=(65,))
     raw = torch.tensor([[65, 65]])
     spans = torch.tensor([[[0, 1], [1, 2]]])
     extent = torch.tensor([[[0, 2]]])
@@ -155,24 +151,23 @@ def test_fractional_feature_weights_use_per_pole_min_and_max_extent_union():
     field = cs._percept_field
     rows = [field.keys.index(('bp', cs.basic_percepts.index[((65,), (prop,))])) for prop in (0, 1)]
     torch.testing.assert_close(field.values[rows, 0, 0].detach(), torch.tensor([[.25, 0.], [.36, 0.]]))  # item 1.4: for alone
-    # The concept is one signed number, for less against, read by its column.
+    # The concept is one number on one lane, read by its column.
     _, lanes = order_zero_expected(cs, 0, published_presence(cs))
     torch.testing.assert_close(read[0, 0, 0], lanes.to(read), atol=1e-5, rtol=1e-5)
 
 
 def test_the_order_zero_entries_have_no_penalty():
     cs = _cs()
-    for feature, weight in enumerate((.8, -.6, .4)):
-        basic_feature(cs, 0, 'ws', feature, size=1.0, negated=weight < 0, parts=(65,))
+    for feature in range(3):
+        basic_feature(cs, 0, 'ws', feature, size=1.0, parts=(65,))
     store = Spaces._concept_alloc_of(cs).layer()
     # What a concept reads is the order-zero Sigma's entries, and no feature
     # table beside them.
     assert store.definition_matrices() == (store,)
     assert not any('features' in key for key in cs.state_dict())
     percepts = [cs.basic_percepts.index[((65,), (feature,))] for feature in range(3)]
-    # Each member's entry begins at one, its sign the declared weight's.
-    assert order_zero_reads(cs) == {(0, percepts[0], False): 1., (0, percepts[1], True): 1.,
-                                    (0, percepts[2], False): 1.}
+    # Each member's entry is written at one.
+    assert order_zero_reads(cs) == {(0, percepts[0]): 1., (0, percepts[1]): 1., (0, percepts[2]): 1.}
     assert 'matrices' not in store.parts_extras()
 
 
@@ -180,10 +175,10 @@ def test_pruning_a_feature_preserves_the_other_tower_at_the_same_address():
     cs = _cs()
     row = _mint_row(cs, 0, 100)
     basic_feature(cs, row, 'ps', 7, size=1.0)
-    basic_feature(cs, row, 'ws', 7, size=1.0, negated=True, parts=(65,))
+    basic_feature(cs, row, 'ws', 7, size=1.0, parts=(65,))
     cs._drop_concept_edge(100, 7, side='part')
     bp = cs.basic_percepts.index[((65,), (7,))]
-    assert set(order_zero_reads(cs)) == {(row, bp, True)}
+    assert set(order_zero_reads(cs)) == {(row, bp)}
     cs._drop_concept_edge(100, 7, side='whole')
     assert not order_zero_reads(cs)
 
@@ -198,10 +193,10 @@ def test_member_record_keeps_frozen_rows_out_of_the_learned_columns(tmp_path):
     basic_feature(cs, live, 'ws', 1, size=1.0, parts=(65,))
     cs.freeze_concept(100)
     model.getOptimizer(lr=.001)
-    assert {row for row, _, _ in order_zero_reads(cs)} == {frozen, live}
+    assert {row for row, _ in order_zero_reads(cs)} == {frozen, live}
     # The members are the order-zero Sigma's entries, and a frozen
     # concept's entries receive no gradient.
-    assert {row for row, _, _ in order_zero_reads(cs)} == {frozen, live}
+    assert {row for row, _ in order_zero_reads(cs)} == {frozen, live}
     sigma = cs.order_zero
     sigma.weight.sum().backward()
     rows = sigma.entry_row[:sigma.nnz]

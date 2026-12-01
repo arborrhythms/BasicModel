@@ -37,16 +37,13 @@ class FeatureTable:
         revision = (reads, id(basic), basic.revision, device)
         if revision == self.revision:
             return
-        pairs = {}
-        for row, percept, negated, weight in owner.order_zero_reads():
-            pair = pairs.setdefault((row, percept), [0., 0.])
-            pair[int(negated)] = weight
+        pairs = {(row, percept): weight for row, percept, weight in owner.order_zero_reads()}
         keys = sorted(pairs)
         def indices(items):
             return torch.tensor(items, dtype=torch.long, device=device)
         self.rows = indices([row for row, _ in keys])
         self.percepts = indices([percept for _, percept in keys])
-        self.weights = torch.tensor([pairs[key] for key in keys], device=device).reshape(-1, 2)
+        self.weights = torch.tensor([pairs[key] for key in keys], device=device).reshape(-1)
         self.towers = []
         for side in (0, 1):
             percepts, members = [], []
@@ -107,10 +104,8 @@ class FeatureTable:
         lookup[rows] = torch.arange(len(rows), device=rows.device)
         target = lookup[self.rows]
         present = target >= 0
-        # A member's weight less its weight as a Not member, then the
-        # percept chart.
-        values = self.weights[present].to(torch.promote_types(torch.float32, basic.value_codes.dtype))
-        weights = values[:, 0] - values[:, 1]
+        # A member's weight, then the percept chart.
+        weights = self.weights[present].to(torch.promote_types(torch.float32, basic.value_codes.dtype))
         positive = weights > 0
         target, weights = target[present][positive], weights[positive].to(basic.value_codes)
         percepts = self.percepts[present][positive]
