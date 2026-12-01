@@ -4298,6 +4298,19 @@ to him: built so, with a Sigma's weight above order zero at or above zero and be
 gradient cannot carry a Not from one through zero (evidence against drives the weight to zero
 first), so a denial is not learned by the gradient alone.
 
+**Alec, 2026-11-30: the Not stays explicit, is learned, and is not an amplitude.** Asked whether the
+Sigma may be unsigned, the Not binary, and the denial read from a signed Sigma's weight instead: "I
+want to keep the Not as an explicit thing, so that we can see if negation is involved. And I
+disagree it cannot be learned, but I feel it should not be treated as an amplitude; so its value
+when the following concept is 0 is inconsequential (there is no conjunction there)." A proposal
+(mine, not ruled): `NotLayer` keeps its one number for each symbol pair in -1 to 1; the value it
+gives is the pair's for less against times the SIGN of that number, so the number is a direction
+and never a size; the gradient reaches the number as if the sign were the number itself (the
+straight-through estimator, Bengio et al. 2013; Courbariaux et al. 2015), scaled as it is by the
+weights of the entries that read the symbol, so a symbol read at nothing gets none; and the number
+begins a small amount above zero, so it is plain by default and is turned by little evidence. The
+Sigma's weights above order zero stay at or above zero and carry every size.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
