@@ -211,6 +211,11 @@ Standing rules:
      that should persist; reverse the roles of a transitive example and recover the operands; then
      two candidate verbs on one noun, composed apart against two selections from one shared
      activation, timed at the same batch width to the same held-out accuracy.
+   - Temporal learning over LTM (Alec, 2026-12-01; his words in
+     [FutureWork](doc/FutureWork.md#temporal-learning-over-ltm-a-neural-transition-matrix-alec-2026-12-01)):
+     the pairs of M0 that LTM holds in order train the transitions, and a sequence is then
+     executed by the network, on concepts and symbols and their one-step-back versions, at any
+     order, with more than one output from one input, "as when singing". To specify.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
