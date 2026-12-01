@@ -2846,3 +2846,24 @@ blocks, every block full: on the CPU the blocks are 1.4 to 2.5 times faster
 would become writes into a tensor, and the way back. He left it for future
 work on this evidence; the measurement that would reopen it is the share of a
 training step spent placing entries on the host with admission on.
+
+## Temporal learning over LTM: a neural transition matrix (Alec, 2026-12-01)
+
+"we need to be doing temporal learning over LTM, and we have only a loose
+spec for that; M1 links that point down (to an M0) and forward (to another
+M1). Their linkage effectively creates a markov transition table over the M0
+as states. It is similar to the part-whole links used in cognition (meaning
+the percepts, concepts, and symbols in general)."
+
+"MTM is already combining and promoting things explicitly, but a neural
+transition matrix would be an important augmentation. The best place for
+that is probably the basic order pi-sigma, but we may want to separate it
+from the knowledge graph somehow, like a band of order zero that does not
+get promoted. As with the other explicit to implicit implicit training, the
+pairs of M0 we collect in LTM can be used to train the transitions, so that
+behavior doesn't have to actually jump around in the long term store of
+LTM."
+
+Not specified, not built. What exists that it would join: the one-step-back
+inputs of the order-zero Sigma (`architecture.perceptDelay`), by which a
+basic concept already reads the basic percepts of the step before.
