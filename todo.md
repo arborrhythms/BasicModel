@@ -66,6 +66,8 @@ Standing rules:
      - The links between kept ideas (`ideaTransitions`, off): in the one `LTM1`, marked, read as
        neither a part nor a kind, saved with a checkpoint.
      - `make test` writes the log `make push` reads; `test/failures_ok.txt` holds the written oks.
+   - **What is left of this item is the complete `make test`, its repairs, the docs pass and
+     the push; the rest of 1.4a and 1.4b is item 1.35 (Alec, 2026-12-01).**
    - **Split in two, built independently (Alec, 2026-11-29).** "I'd like to split the remaining
      work into two tasks, 1.4a and 1.4b and do them independently, one here and one with another
      LLM." Each is on its own branch from `main`; Claude reviews 1.4b's code before the two are
@@ -169,6 +171,28 @@ Standing rules:
      items 2.8 and 2.7); the basic-percept feature layout at order 0, and the port of
      `test/test_sparse_concept_e2e.py::test_interpreted_object_keeps_the_native_features_in_one_row`
      (carried from item 2.0).
+- **1.35. The rest of 1.4a and 1.4b, combined** (Alec, 2026-12-01: "1.4a and 1.4b should be
+   combined as 1.35 and run in a separate LLM while you do final testing on 1.4"). Built by the
+   other LLM on its own branch from the commit item 1.4 is submitted at; Claude reviews its code
+   before it is combined. The design and Alec's words are in the
+   [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md), §9.9 to §9.17.5.18; the
+   terms are in the [Glossary](doc/Glossary.md).
+   - *The embedding* (plan §9.17.5.18, "embedding, tied concepts, ladders"): the topography of
+     conceptual space trained from the activation over concepts, "such that concepts that fire
+     together, collocate", in the open pass after the priming and before the expectation round;
+     concepts' vectors only. They are kept apart by pulling random vectors toward a concept's
+     antipode ([Lexicon](doc/Lexicon.md), podes and antipodes). `trainEmbedding` is the setting.
+   - *The image's way back graded*, and the fraction of symbols that pass (`symbolPassFraction`).
+   - *One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
+     look; among other words the model learns `done` first; the answer's place varies and is
+     scored by the what/where error already built; a look pays through the budget on thinking);
+     the assessment raising the later operators; `name` and several outputs in the generate
+     grammar; the compose loop as `torch.while_loop`; the sixteen `Delimiter` operators.
+   - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
+     settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
+     percepts; the links between neighbouring levels are its part structure.
+   - Not in this item: what states an entry by rule at the moment of a statement, and
+     `SentenceLooks.where_match`, stay as they are until item 1.3 removes them.
 - **1.3. A shared `extend()`** ([the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
    major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
    compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
