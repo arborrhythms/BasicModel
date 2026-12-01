@@ -19,18 +19,13 @@ inside the cone is the same thing. A Pi makes what needs all of its members: the
 percepts* at order zero, and the *symbols* above it. Nothing is one to one: a
 row may be read by any number of concepts, and a concept may read any number
 of rows. It builds upward, from
-*parts*. In the source: `PiLayer3`, and the first one `SparsePiLayer3`.
+*parts*. In the source: `PiLayer3`, and the first one `SparsePiLDU`.
 
-**Not.** The layer between a Pi and a Sigma. It "provides options, so that
-concepts can choose value or not-value". From the two
-values of each row of the Pi, evidence for and evidence against, it offers two
-signed values from -1 to 1: the *value*, for less against, and the
-*not-value*, the pair exchanged, against less for. A concept's entry chooses
-one of the two; an entry that reads the not-value is a *Not entry*. A concept
-of presence reads a row's value and a concept of absence its not-value. The
-Not is the only place where a sign is changed ("that would
-give it the ability to change sign, which should be restricted to not"). In
-the source: `NotLayer3`.
+**Ternary layer.** The layer between a Pi and a Sigma above order zero. From
+the two values of each row of the Pi, evidence for and evidence against, it
+gives one signed value from -1 to 1: for less against. It has no learned
+number and changes no sign; a sign is a Sigma's weight. In the source:
+`TernaryLayer`.
 
 **Conceptual column.** One concept present at more than one order. "Cat" is
 a proper noun, a noun and a count noun: the one cat, the kind, and the unit
@@ -40,15 +35,16 @@ entail each other ("let mutual entailment raise the order of the lower-order
 concept to the same order (though a column existing at multiple orders)"), so
 that the two may read each other at one order without a cycle between orders.
 
-**Sigma.** A matrix whose columns are weighted sums, squashed into the range
-from -1 to 1 (`tanh`). It reads the signed values that the Not gives, any
-number of them for one column. Its weights are zero or above and it has no
-bias, so it is monotone: raising an input never lowers a column. A value below
-zero comes to it from evidence against or from an entry of the Not, and it
-makes none itself. A Sigma makes *concepts*: what any one of its members can
-be enough for. A column divides the space beneath it by a hyperplane: the
-Sigma is "set creation / bifurcation on a hyperplane", and
-what lies on one side is the set. In the source: `SparseSigmaLayer3`.
+**Sigma.** A matrix whose columns are weighted sums, squashed (`tanh`). Its
+weights are signed and it has no bias. Above order zero it reads the signed
+values that the ternary layer gives, any number of them for one column, and
+a column's value lies from -1 to 1; a weight below zero is a *denial*. At
+order zero it reads presences and its column is held from 0 to 1, so a
+weight below zero there lowers a concept and never takes it below nothing
+(*inhibition*). A Sigma makes *concepts*: what any one of its members can be
+enough for. A column divides the space beneath it by a hyperplane: the Sigma
+is "set creation / bifurcation on a hyperplane", and what lies on one side
+is the set. In the source: `SelectedSigma`.
 
 **Thing, kind.** What the two epistemic levels of an order make. A Pi makes a
 *thing*, a basic percept or a symbol: which are the same, by a region. A Sigma
@@ -62,19 +58,21 @@ is *epistemic levels* as opposed to orders (which are half as many)"). Every
 many orders as epistemic levels. The source calls the matrix of a level a
 layer (`PiLayer3`, `SigmaLayer3`); a layer is never an order.
 
-**Pi, Not, Sigma.** The one structure that is repeated at every order, order zero among them: "Pi reads perceptual space, its two lanes
-get passed to Not, and those are combined into on signed lane for processing
-by sigma (which may process an arbitrary number of those signed values)"
-. The Pi and the Sigma are its two *epistemic levels*.
-What each takes and gives: the Pi has unsigned weights and
-cannot change a sign, so it reads each signed concept as two unsigned lanes
-and gives a thing on two unsigned lanes; the Not takes a thing's two unsigned
-lanes and gives one signed value, possibly negated; the Sigma has unsigned
-weights on those signed values, needs no doubling, and gives a concept's one
-signed value.
+**Pi, ternary layer, Sigma.** The one structure that is repeated at every
+order above zero: "Pi reads perceptual space, its two lanes get passed to
+Not, and those are combined into on signed lane for processing by sigma
+(which may process an arbitrary number of those signed values)"; the layer
+that combines them is the ternary layer. The Pi and the Sigma are its
+two *epistemic levels*. What each takes and gives: the Pi has unsigned
+weights and cannot change a sign, so it reads each signed concept as two
+unsigned lanes and gives a thing on two unsigned lanes; the ternary layer
+takes a thing's two unsigned lanes and gives one signed value; the Sigma has
+signed weights on those signed values and gives a concept's one signed
+value. At order zero there is one lane: the first Pi gives a presence, and
+the Sigma gives a presence.
 
-**Entry.** One place of a matrix: a member of a row of a Pi, a weight of a
-Sigma on one input, or an entry of the Not.
+**Entry.** One place of a matrix: a member of a row of a Pi, or a weight of a
+Sigma on one input.
 
 ## What the layers make
 
@@ -99,6 +97,7 @@ no symbols.
 **Concept.** What bears meaning. In a reading a concept is one signed value:
 positive for present, negative for absent, and its size is its certainty
 ("The concept remains a signed fuzzy keen on certainty").
+A concept of order zero is a presence, from 0 to 1.
 Its meaning is a point of *conceptual space*. A concept is a kind of objects:
 it "is created implicitly by Sigma or when nominated by MTM when recognizing
 that the objects form a kind". What its Sigma reads are
@@ -143,27 +142,29 @@ each order above has half the room of the one below.
 
 ## Evidence and logic
 
-**Lane.** A concept's evidence is stored as two numbers from 0 to 1:
-evidence for, and evidence against. Zero on both lanes is no evidence. The
-two lanes go no further than the Not, which joins them into one signed
-value; a Sigma reads no pair. A percept's code has no lanes: it is read for,
-to a degree within 0 to 1, and nothing is read against it. A place and a
-time are wires, each wire `c` held as the pair `c` and `1 - c`.
+**Lane.** A symbol's evidence is two numbers from 0 to 1: evidence for, and
+evidence against. Zero on both lanes is no evidence. The two lanes go no
+further than the ternary layer, which joins them into one signed value; a
+Sigma reads no pair. A percept's code has no lanes: it is read for, to a
+degree within 0 to 1, and nothing is read against it. A place and a time are
+wires, each wire `c` held as the pair `c` and `1 - c`.
 
 **Negation.** Three different things, which the model keeps apart.
 
-- *Evidence against* is a value on a concept's against lane. It comes from
-  another percept found at the same place, through an entry of the concept's
-  Sigma that has been learned below zero: `archery` found where `archer` is
-  found tells against the concept of `archer` (`link_holders`).
-- *A Not entry* is an entry that reads a row's not-value. It is made
-  implicitly, by the gradient, where teaching takes a concept's weight on a
-  row down to zero and further ("the gradient should be able
-  to make a not entry, that is the implicit definition"); and explicitly, by a
-  member declared as a Not member. An omission, a thing expected that did not
-  come, teaches through the gradient. The Pi has none, and no weight of a
-  Sigma is below zero: the size of an entry is the Sigma's and the choice of
-  option is the Not's.
+- *Evidence against* is a value on a symbol's against lane. It comes from a
+  concept whose value is below zero, read by the Pi as the second of its two
+  lanes.
+- *A denial* is an entry of a Sigma above order zero whose weight is below
+  zero: the concept is told against by what that entry reads. It is made
+  implicitly, by the gradient, where teaching takes a weight down through
+  zero ("the gradient should be able to make a not entry, that is the
+  implicit definition"). An omission, a thing expected that did not come,
+  teaches through the gradient. The Pi has none. The denials of a model are
+  listed by `ConceptStore.denials`, each as its order, concept, input and
+  weight.
+- *Inhibition* is a weight below zero at order zero. A present percept
+  lowers a basic concept, to nothing and no further, so nothing is held to
+  be not so.
 - *The operator `not`* of a sentence or of a thought exchanges the two lanes
   of what it is put on (`FieldLogic.reduce`).
 
