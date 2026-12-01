@@ -982,34 +982,39 @@ unlit, and only a concept above, by a weight learned on the spoon, says
 
 A concept of order zero sums its weights on the percepts present. A percept
 is a presence in `[0, 1]` and has nothing against it; a weight may be above
-or below zero. So the concept has three readings and no fourth:
+or below zero. So what is perceived bears on the concept in three ways and
+no fourth:
 
-| Value | What it says |
+| Sum of the weights on what is present | What it says |
 | --- | --- |
-| +1 | perceived: percepts are present that tell for it |
-| 0 | nothing bearing on it was perceived |
-| -1 | percepts are present that tell against it |
+| above zero | perceived: percepts are present that tell for it |
+| zero | nothing bearing on it was perceived |
+| below zero | percepts are present that tell against it |
 
 Alec, on the last row:
 
 > a -1 from a signed sigma at basic level [...] does not allow the presence
 > of an imaginary, as would a higher-level negation.
 
+The concept's own value is a presence and is held at or above zero, so what
+tells against it lowers it to nothing and no further. This is inhibition
+and not negation: the concept is quieted, and nothing is held to be not so.
 A weight below zero can only take away, and only where a percept stands.
-Nothing at order zero is lit by an absence. Above order zero a symbol has a
-lane against as well as a lane for, and the Not exchanges them, so a concept
-can be lit by the denial of another with no percept behind it. That is the
-first place something can be present to the mind that perception did not
-give.
+Nothing at order zero is lit by an absence. Above order zero a concept's
+value is signed, what is for it less what is against it, and a weight below
+zero on a concept that is denied lights its reader, so a concept can be lit
+by the denial of another with no percept behind it. That is the first place
+something can be present to the mind that perception did not give.
 
 **Augustine's privation of the good.** In the *Enchiridion* (chapters 11 to
 14) evil has no nature of its own: it is the loss of good in something that
 is good, and "there can be no evil where there is no good". The table says
 the same of the negative. The value 0 is the plain absence, which has no
-being and carries nothing. The value -1 is not an absence either: it exists
+being and carries nothing. What tells against is not an absence either: it exists
 only as a weight on something that is there, so there is no against without
 a presence, as there is no privation without a good to be deprived. Order
-zero cannot hold a thing made of lack.
+zero cannot hold a thing made of lack, and none of its concepts goes below
+nothing.
 
 The saying attributed to Erasmus puts the same thing as a practice: "Give
 light, and the darkness will disappear of itself." Darkness is not a thing
@@ -1224,15 +1229,15 @@ as a possibility to be flagged and not as settled:
 
 The two sentences are implemented differently.
 
-- *I don't feel happy* is the first Not on a presence. Happiness is a
-  concept of order zero, and the sentence denies it by way of something
-  that is there: a present feeling that tells against it, or an expected
-  happiness that did not come. It needs one order above the basic and no
-  more.
+- *I don't feel happy* is a happiness lowered to nothing. Happiness is a
+  concept of order zero, and what lowers it is something that is there: a
+  present feeling that tells against it. It needs no order above the basic
+  (that the sentence means the lowering and not a denial is the editor's
+  reading).
 - *I feel unhappy*, read as happiness below nothing, asserts a presence
   that perception cannot give. There is no percept for it. It can only be
   a concept lit by a denial with nothing present, which is the imagined,
-  and needs an order more.
+  and needs the orders above.
 
 So Animus, "if they could talk", "would say only the first (for them, the
 second is imaginary)". A mind with the higher orders can say both and
@@ -1260,13 +1265,13 @@ Two axes are easily taken for one, and the model keeps them apart.
 | Axis | Its two ends | Where it lives | Range |
 |---|---|---|---|
 | Valence | painful, pleasant | two feelings, each a percept | each from nothing upward |
-| Sign | for, against | the Not, from order one up | −1 to 1 |
+| Sign | for, against | a concept's value, from order one up | −1 to 1 |
 
 Pain is not pleasure below nothing. It is a feeling of its own with its own
 magnitude, and both can be present at once. For and against is a different
-matter: it is what the Not makes of a concept when another concept reads
-it, and nothing at the basic level has it. Alec, on what follows for a mind
-of the basic level and one order:
+matter: it is the sign of a concept's value above the basic level, and no
+concept of the basic level goes below nothing. Alec, on what follows for a
+mind of the basic level alone:
 
 > Animus could say "I feel sad", where sadness correspond to a positive
 > feeling of pain. But they could not say "I see bad thing", because a
@@ -1281,10 +1286,10 @@ gives *bad* two senses, which ordinary speech does not separate.
   presence, learned by experience at order zero, and Animus has it: the
   burnt hand and the stove.
 - *Bad* as the contrary of good. The thing is placed against a good one and
-  told against it. This is a relation between two concepts and needs the
-  Not above them, so it begins where telling against begins. A mind without
-  that order can suffer from a thing and avoid it and still not hold it to
-  be a bad thing.
+  told against it. This is a relation between two concepts and needs a
+  signed value, so it begins at order one. A mind without that order can
+  suffer from a thing and avoid it and still not hold it to be a bad
+  thing.
 
 The second sense is the one that can be mistaken, since it is a relative
 truth and answers to the comparison made. The first cannot be mistaken in

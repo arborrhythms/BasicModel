@@ -22,12 +22,15 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   logic they allow.
 - **Animus** is the model after the grammatical change that makes it
   "resemble animal cognition (cognition without negation or symbols)". It
-  has orders zero and one, and the first Not between them (Alec,
-  2026-11-30). Order zero is presence alone, from 0 to 1, with nothing
-  against. The first Not denies a presence, so at order one a present thing
-  can tell against a concept; that is where "animal cognition sees particular
-  events not happening". It has no order above, so no concept of its own can
-  be denied: "it does not negate ideas" (Alec, 2026-11-17). Whether animals
+  has order zero and nothing above (Alec, 2026-11-30: "order one is
+  symbols, so Animus does not have that"). Order zero's weights are signed
+  and its concepts are presences, from 0 to 1. So a present percept can
+  lower a basic concept, to nothing and no further: Animus has inhibition
+  and no negation. Inhibition is enough for what animals are known to
+  learn, a signal that the expected thing will not come (conditioned
+  inhibition) and one cue or the other but not both (negative patterning);
+  both are cited from memory (Pavlov; Rescorla). It holds nothing to be
+  not so: "it does not negate ideas" (Alec, 2026-11-17). Whether animals
   can negate ideas is an open question, and the number of orders Animus is
   given is the parameter that would follow the answer. The evidence so far:
   absence is learned poorly when it is the only cue (the feature-positive
@@ -45,17 +48,20 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   from Animus in having once had symbols: what it learned with them is still
   in its weights and its memory when the higher orders are turned off.
   The Not is removed in it at every order (Alec, 2026-11-24: "Add also the
-  removal of NOT at all orders to Augustine"): no concept's lanes are
-  exchanged anywhere, so every concept it has is a positive one, with a
+  removal of NOT at all orders to Augustine"). A denial is a weight below
+  zero in a Sigma above order zero, so in Erasmus those weights are held at
+  or above zero (this construction is the editor's reading): no concept
+  tells against another, so every concept it has is a positive one, with a
   positive meaning and no negation, and it speaks only of what is
   ([Logic](Logic.md): "the removal of the NOT is exactly what is necessary
   to speak only of the good in Augustine's sense"). It need not be all or
   nothing: "by modulating the amount of negation, we can control to what
   degree the model operates in terms of counterfactuals. This can apply to
-  speech analysis as well as synthesis" (Alec, 2026-11-24). With the Not
-  one weight that exchanges a concept's lanes, a single scale on those
-  weights, from nothing to all, sets how far the model thinks in what is
-  not the case, in what it understands of speech as in what it says.
+  speech analysis as well as synthesis" (Alec, 2026-11-24). A single
+  scale on the weights below zero above order zero, from nothing to all,
+  sets how far the model thinks in what is not the case, in what it
+  understands of speech as in what it says. Order zero's inhibition is not
+  negation and is left as it is.
 - **Basho** is "the basic model that only speaks using basic level
   grammar": it "writes without using any relations, only ideas". "I think
   that is still permitting higher-order and thus negation, but the grammar
@@ -74,7 +80,7 @@ just said. Let's see how they handle things they don't understand." The
 graded math corpus (`data/math`, [Training](Training.md)) divides by what a
 sentence needs. Counting, the successor, sums and "more than" need no
 denial. Zero, a difference below nothing, "is not equal to" and any step
-that argues from a contradiction need the Not above order zero
+that argues from a contradiction need a denial above order zero
 ([Philosophy](Philosophy.md#mathematics-without-negation-alec-2026-11-30)).
 The four models are taught the same grades and then asked both kinds. What
 is read of each: the answer it gives; its reconstruction error on the
@@ -102,9 +108,10 @@ arithmetic and as gain and loss in the felt world of the number modality,
 and what is read is whether a low-order mind that cannot answer the first
 answers the second, and whether in the fuller minds the concept of a number
 below nothing is lit together with the feeling. The same line may run
-through the words for feelings: "I don't feel happy" is the first Not on a
-presence, which Animus has, and "I feel unhappy", read as happiness below
-nothing, is the imagined, which it has not
+through the words for feelings: "I don't feel happy" is a happiness
+lowered to nothing by a present feeling, which Animus has, and "I feel
+unhappy", read as happiness below nothing, is the imagined, which it has
+not
 ([Philosophy](Philosophy.md#the-language-of-feeling-may-be-strictly-positive-a-possibility-alec-2026-11-30)).
 The question sets carry such pairs, and what is read is which of the two
 each personality produces and what is lit when it does.
@@ -113,21 +120,21 @@ each personality produces and what is lit when it does.
 imaginary nature? Do we have any hope of demonstrating that with a model?"
 Unkindness is of three kinds, and the layers place them apart. Neglect is
 the 0 of [the table](Philosophy.md#three-values-at-order-zero-privation-and-the-three-natures-alec-2026-11-30),
-a privation and no thing. Aversion is the -1 at order zero, a present thing
-telling against, which Animus has. Ill will (blame, contempt, revenge,
-"they are not like us") needs the Not above order zero: a state of affairs
-that is not the case, taken as a thing. An insult in a positive sentence
-needs no Not and is a false relative truth. So the claim to test is that
+a privation and no thing. Aversion is inhibition at order zero, a present
+thing lowering a concept, which Animus has. Ill will (blame, contempt,
+revenge, "they are not like us") needs a denial above order zero: a state
+of affairs that is not the case, taken as a thing. An insult in a positive
+sentence needs no denial and is a false relative truth. So the claim to test is that
 unkindness is false relative truth, the imagined its largest part. The
 test: teach Basis a corpus that holds kind and unkind speech; lower the
-scale on the Not toward nothing; and have a judge outside the model score
+scale on denial toward nothing; and have a judge outside the model score
 how much unkind speech remains while its descriptions of scenes hold. A
 fall with the scale shows that ill will in this architecture depends on
-negation above order zero; unkind speech at the same rate with the Not at
+negation above order zero; unkind speech at the same rate with the scale at
 nothing refutes it; and what remains at nothing is the measure of the
 positive insult. The model wants nothing, so this shows a condition of
 unkind speech and not that unkindness in people is imagined. It needs the
-scale on the Not, a corpus and a judge, and nothing else new.
+scale on denial, a corpus and a judge, and nothing else new.
 
 **The four personalities, side by side.** The first column is by
 construction. The last is what is expected of each as a speaker; it is a
@@ -136,10 +143,10 @@ they are built.
 
 | | Thinks with | Speaks | Expected as a personality |
 | --- | --- | --- | --- |
-| **Basis** | every order, with the Not | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
-| **Animus** | orders zero and one, with the first Not; nothing above | what is present, and that an expected thing is not | bound to the present: approaches and avoids, notices what is missing, says nothing abstract, denies no idea, and cannot deceive |
-| **Erasmus** | every order, every Not fixed at one (no exchange) and not learned | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
-| **Basho** | every order, with the Not | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
+| **Basis** | every order, with denial | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
+| **Animus** | order zero alone: presences, with inhibition and no denial | what is present | bound to the present: approaches and avoids, is held back by a warning sign, says nothing abstract, denies nothing, and cannot deceive |
+| **Erasmus** | every order, no weight below zero above order zero | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
+| **Basho** | every order, with denial | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
 
 Basho's difference is in its grammar and nowhere else (Alec, 2026-11-30:
 "If he cannot speak in relations over abstract entities, then the terminals
@@ -151,7 +158,7 @@ would not be reducible to order 0" (Alec, the same day). So every sentence
 its grammar produces reduces to concepts of order zero, and none names a
 kind, a property as a class, or a relation between two concepts above that
 order.
-Its Sigmas, its Not and its memory are those of Basis.
+Its Sigmas and its memory are those of Basis.
 
 The comparisons in which they are set against one another are below, and
 their ethical reading is in
@@ -162,9 +169,8 @@ to select will help demonstration of the architecture."
 
 To specify: the grammatical change that defines Animus, as a setting of the
 model and not a second code path; the switch that turns the higher orders off
-in a trained model, the removal of the Not at every order in Erasmus once
-the Not is one weight that exchanges a concept's lanes (the item 1.4 plan,
-§10), the scale on negation and where it is applied in understanding and in
+in a trained model, the hold on weights below zero above order zero that
+makes Erasmus, the scale on negation and where it is applied in understanding and in
 speaking, and whether Erasmus goes on learning after it; how
 a user selects a personality; and the measurements on which the four are
 compared.
