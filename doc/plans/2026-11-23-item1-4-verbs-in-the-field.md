@@ -4755,6 +4755,11 @@ makes no assertions about strengthening the siblings, which entails an
 assumption that the posterior is known (and embodied in those siblings)."
 Not built.
 
+**Alec, 2026-12-01: a complement concept; for item 1.35.** "dnot algorithm
+is mistake, we cannot assume that parent holds complement. So perhaps every
+concept has a complement concept, or such a field can be computed, and that
+is where the value is added." Not built.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
