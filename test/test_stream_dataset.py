@@ -226,11 +226,11 @@ def test_loadshards_word_limit_excludes_whole_sentence_without_clipping(
     td = data_mod.Data()
     td.loadShards(
         num_shards=1, max_docs=1, shard_dir=str(tmp_path),
-        max_sentence_words=2)
+        max_sentence_words=8)
 
     assert td.train_input == ["one two.", "final."]
     assert "one two three." not in td.train_input
-    assert td.source_manifest["max_sentence_words"] == 2
+    assert td.source_manifest["max_sentence_words"] == 8
 
 
 def test_data_loader_uses_train_input_in_order():

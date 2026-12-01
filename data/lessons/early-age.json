@@ -1,0 +1,6 @@
+{
+  "train": ["Ash", "Bay", "Birch", "Brook", "Dale", "Dawn", "Fern", "Flint", "Glen", "Heath", "Iris", "Jade", "Lark", "Moss", "Reed", "Wren"],
+  "heldout": ["Aster", "Beryl", "Linden", "Sorrel"],
+  "recall_questions": ["What was there?", "What did you see?"],
+  "near_match_suffix": "x"
+}

@@ -120,9 +120,10 @@ class _State:
 
 
 @contextmanager
-def preserved(model):
+def preserved(model, state=None):
     """Ordinary reads, with all their model-owned effects rolled back."""
-    state = _State(model)
+    if state is None:
+        state = _State(model)
     try:
         model.eval()
         with torch.no_grad():
@@ -441,20 +442,30 @@ def format_record(record):
 
 
 
-def _answer(model, case, index, answers):
+def present_context(model, texts):
+    """Read a document prefix through sentence boundaries, keeping discourse open."""
+    with torch.no_grad():
+        for text in texts:
+            model.understand(model.inputSpace.prepInput([text]))
+            model.End()
+            model.flush_word_buffers()
+            model.dispatch_soft_reset()
+            model.post_tick_compact()
+
+
+def _answer(model, case, index, answers, inputs, state):
     """Present a supervised pair. The target belongs to Data.what alone."""
     from What import What
-    with preserved(model):
+    with preserved(model, state):
         data = model.inputSpace.data
-        for prior in case.context:
-            model.understand(model.inputSpace.prepInput([prior]))
-            model.End()
+        present_context(model, case.context)
         data.has_supervised_outputs = True
+        data.train_input = inputs
         data.text_answers = {'train': answers}
         question = What.supervised(index, split='train', prompt=case.prompt)
         source = model.inputSpace.prepInput([case.text])
         batch, _ = model.runBatch(train=False, optimizer=None, batchSize=1, split='train',
-            questions=(question,), batch_override=(source, torch.empty(1, 0)))
+            questions=(question,), batch_override=(source, torch.empty(1, 0, device=source.device)))
         returned = None if batch is None else batch.outputPred
         if returned is None or returned.is_floating_point():
             return None
@@ -482,11 +493,15 @@ def _xor_result(model):
 def _text_row(model, cases):
     from Spaces import SentenceTooLong
     records = []
+    inputs = [case.text for case in cases]
     answers = [case.answer for case in cases]
+    # Every case starts from the same snapshot, including the random states.
+    # Each case restores it in finally, so later cases cannot observe it.
+    state = _State(model) if cases else None
     for index, case in enumerate(cases):
         record = dict(input=case.text, prompt=case.prompt, context=case.context, expected=case.answer)
         try:
-            record['returned'] = _answer(model, case, index, answers)
+            record['returned'] = _answer(model, case, index, answers, inputs, state)
         except SentenceTooLong as error:
             record['unavailable'] = str(error)
         records.append(record)

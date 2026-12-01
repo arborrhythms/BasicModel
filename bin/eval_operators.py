@@ -119,7 +119,7 @@ def observe_kept_programs(model):
     local = model.__dict__.get('_commit_sentence', absent)
     original = model._commit_sentence
     reading = dict(counts=Counter(), sentences=0)
-    def observed(state, sid, active, observations, predictions, wins):
+    def observed(state, sid, active, observations, wins):
         # Native sentence references expire during commit. Read the selected
         # journal while pinned, then publish counts only if commit succeeds.
         counts, sentences = Counter(), 0
@@ -128,7 +128,7 @@ def observe_kept_programs(model):
                 program = observations[int(wins[batch])]['entries'][batch]
                 counts.update(count_program(program, model.languageSpace))
                 sentences += 1
-        result = original(state, sid, active, observations, predictions, wins)
+        result = original(state, sid, active, observations, wins)
         reading['counts'].update(counts)
         reading['sentences'] += sentences
         return result

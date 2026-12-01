@@ -255,6 +255,24 @@ def graded(seed):
     return out
 
 
+def frozen_documents(directory):
+    """Read the exact graded records covered by the manifest."""
+    import hashlib
+    import json
+    from pathlib import Path
+    directory = Path(directory)
+    manifest = json.loads((directory / 'manifest.json').read_bytes())
+    result = {part: [] for part in ('train', 'validation', 'test', 'beyond')}
+    for grade in manifest['grades']:
+        payload = (directory / grade['file']).read_bytes()
+        if hashlib.sha256(payload).hexdigest() != grade['sha256']:
+            raise ValueError(f"math grade hash mismatch: {grade['file']}")
+        for line in payload.splitlines():
+            row = json.loads(line)
+            result[row['split']].append(ChainDocument(**row['document']))
+    return result
+
+
 def freeze(seed, out_dir):
     """Write grade-<nn>.jsonl and manifest.json; a test never calls this."""
     import hashlib, json

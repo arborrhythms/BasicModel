@@ -19,7 +19,7 @@ _SLOT = re.compile(r'\{(\w+)\.(\w+)\}')
 
 def content_split(text):
     """sha256 of the normalized text modulo ten: 0-7 train, 8 validation, 9 test."""
-    normalized = ' '.join(text.lower().split())
+    normalized = text.lower()
     h = int(hashlib.sha256(normalized.encode()).hexdigest(), 16) % 10
     return 'train' if h < 8 else 'validation' if h == 8 else 'test'
 

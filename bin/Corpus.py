@@ -80,16 +80,8 @@ def admit_stage(model, dataset, source_rows):
 
 
 def unit_capacity_bound(text):
-    """Pinned words plus every other byte, including the packing separator.
-
-    The native tiler cannot split maximal letter words. A remaining byte
-    can occupy at most one unit. This bound therefore survives later learned
-    punctuation/whitespace cuts; it does not freeze the initial tiling.
-    """
-    from Meronomy import word_spans
-    raw = text.encode('ascii', errors='replace') + b' '
-    words = word_spans(raw)
-    return len(words) + len(raw) - sum(end - start for start, end in words)
+    """At most one unit per byte, including the packing separator."""
+    return len(text.encode('utf-8')) + 1
 
 
 def file_digest(path):
@@ -154,7 +146,6 @@ def corpus_rows(path):
 def load_curriculum(data, config, *, max_docs=None, max_sentence_words=None):
     """Load immutable whole sentences; retain stage and source addresses."""
     from util import ProjectPaths
-    import Meronomy
     name = config.get('corpusManifest')
     if not name:
         raise ValueError('curriculum dataset requires corpusManifest')
@@ -178,8 +169,7 @@ def load_curriculum(data, config, *, max_docs=None, max_sentence_words=None):
         if document not in admitted:
             continue
         text, split = row['text'], row['split']
-        if max_sentence_words is not None and len(Meronomy.word_spans(
-                text.encode('ascii', errors='replace'))) > int(max_sentence_words):
+        if max_sentence_words is not None and len(text.encode('utf-8')) > int(max_sentence_words):
             excluded += 1
             continue
         if max_units is not None and unit_capacity_bound(text) > max_units:

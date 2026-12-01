@@ -1,0 +1,1372 @@
+{
+ "prompts": {
+  "banana": "Name the long yellow fruit you peel.",
+  "broom": "What tool has bristles for sweeping a floor?",
+  "clock": "What on the wall tells you the time?",
+  "fork": "What utensil has prongs for picking up food?",
+  "hammer": "Which tool drives a nail into wood?",
+  "nose": "Which part of your face lets you smell?",
+  "scissors": "What tool has two blades for cutting paper?",
+  "spoon": "What utensil do you use to scoop soup?",
+  "toothbrush": "What brush do you use to clean your teeth?",
+  "towel": "What do you use to dry yourself after a bath?"
+ },
+ "instruments": [
+  {
+   "source": "https://raw.githubusercontent.com/langcog/wordbank-datapage/e9401fc8f54579f5283bde391cc70cd5569f0d8f/slices/responses/english_american_wg.parquet",
+   "sha256": "8fa08d7b716a06e1ddad3ccb4a72ef98235dddf146f605df07c0f2fd7e50a8f5",
+   "months": {
+    "8": {
+     "banana": {
+      "produced": 4,
+      "observed": 255
+     },
+     "broom": {
+      "produced": 2,
+      "observed": 255
+     },
+     "clock": {
+      "produced": 3,
+      "observed": 255
+     },
+     "fork": {
+      "produced": 1,
+      "observed": 255
+     },
+     "hammer": {
+      "produced": 2,
+      "observed": 255
+     },
+     "nose": {
+      "produced": 1,
+      "observed": 255
+     },
+     "scissors": {
+      "produced": 3,
+      "observed": 255
+     },
+     "spoon": {
+      "produced": 1,
+      "observed": 255
+     },
+     "toothbrush": {
+      "produced": 1,
+      "observed": 255
+     },
+     "towel": {
+      "produced": 1,
+      "observed": 255
+     }
+    },
+    "9": {
+     "banana": {
+      "produced": 11,
+      "observed": 300
+     },
+     "broom": {
+      "produced": 1,
+      "observed": 300
+     },
+     "clock": {
+      "produced": 1,
+      "observed": 300
+     },
+     "fork": {
+      "produced": 1,
+      "observed": 300
+     },
+     "hammer": {
+      "produced": 1,
+      "observed": 300
+     },
+     "nose": {
+      "produced": 3,
+      "observed": 300
+     },
+     "scissors": {
+      "produced": 1,
+      "observed": 300
+     },
+     "spoon": {
+      "produced": 2,
+      "observed": 300
+     },
+     "toothbrush": {
+      "produced": 2,
+      "observed": 300
+     },
+     "towel": {
+      "produced": 1,
+      "observed": 300
+     }
+    },
+    "10": {
+     "banana": {
+      "produced": 9,
+      "observed": 279
+     },
+     "broom": {
+      "produced": 1,
+      "observed": 279
+     },
+     "clock": {
+      "produced": 4,
+      "observed": 279
+     },
+     "fork": {
+      "produced": 1,
+      "observed": 279
+     },
+     "hammer": {
+      "produced": 0,
+      "observed": 279
+     },
+     "nose": {
+      "produced": 5,
+      "observed": 279
+     },
+     "scissors": {
+      "produced": 0,
+      "observed": 279
+     },
+     "spoon": {
+      "produced": 4,
+      "observed": 279
+     },
+     "toothbrush": {
+      "produced": 3,
+      "observed": 279
+     },
+     "towel": {
+      "produced": 2,
+      "observed": 279
+     }
+    },
+    "11": {
+     "banana": {
+      "produced": 32,
+      "observed": 360
+     },
+     "broom": {
+      "produced": 8,
+      "observed": 360
+     },
+     "clock": {
+      "produced": 8,
+      "observed": 360
+     },
+     "fork": {
+      "produced": 5,
+      "observed": 360
+     },
+     "hammer": {
+      "produced": 8,
+      "observed": 360
+     },
+     "nose": {
+      "produced": 9,
+      "observed": 360
+     },
+     "scissors": {
+      "produced": 7,
+      "observed": 360
+     },
+     "spoon": {
+      "produced": 7,
+      "observed": 360
+     },
+     "toothbrush": {
+      "produced": 7,
+      "observed": 360
+     },
+     "towel": {
+      "produced": 4,
+      "observed": 360
+     }
+    },
+    "12": {
+     "banana": {
+      "produced": 81,
+      "observed": 615
+     },
+     "broom": {
+      "produced": 6,
+      "observed": 615
+     },
+     "clock": {
+      "produced": 7,
+      "observed": 615
+     },
+     "fork": {
+      "produced": 8,
+      "observed": 615
+     },
+     "hammer": {
+      "produced": 5,
+      "observed": 615
+     },
+     "nose": {
+      "produced": 26,
+      "observed": 615
+     },
+     "scissors": {
+      "produced": 4,
+      "observed": 615
+     },
+     "spoon": {
+      "produced": 13,
+      "observed": 615
+     },
+     "toothbrush": {
+      "produced": 8,
+      "observed": 615
+     },
+     "towel": {
+      "produced": 6,
+      "observed": 615
+     }
+    },
+    "13": {
+     "banana": {
+      "produced": 218,
+      "observed": 1040
+     },
+     "broom": {
+      "produced": 21,
+      "observed": 1040
+     },
+     "clock": {
+      "produced": 33,
+      "observed": 1040
+     },
+     "fork": {
+      "produced": 11,
+      "observed": 1040
+     },
+     "hammer": {
+      "produced": 5,
+      "observed": 1040
+     },
+     "nose": {
+      "produced": 76,
+      "observed": 1040
+     },
+     "scissors": {
+      "produced": 3,
+      "observed": 1040
+     },
+     "spoon": {
+      "produced": 36,
+      "observed": 1040
+     },
+     "toothbrush": {
+      "produced": 18,
+      "observed": 1040
+     },
+     "towel": {
+      "produced": 12,
+      "observed": 1040
+     }
+    },
+    "14": {
+     "banana": {
+      "produced": 105,
+      "observed": 460
+     },
+     "broom": {
+      "produced": 11,
+      "observed": 460
+     },
+     "clock": {
+      "produced": 11,
+      "observed": 460
+     },
+     "fork": {
+      "produced": 12,
+      "observed": 460
+     },
+     "hammer": {
+      "produced": 6,
+      "observed": 460
+     },
+     "nose": {
+      "produced": 55,
+      "observed": 460
+     },
+     "scissors": {
+      "produced": 5,
+      "observed": 460
+     },
+     "spoon": {
+      "produced": 21,
+      "observed": 460
+     },
+     "toothbrush": {
+      "produced": 10,
+      "observed": 460
+     },
+     "towel": {
+      "produced": 6,
+      "observed": 460
+     }
+    },
+    "15": {
+     "banana": {
+      "produced": 86,
+      "observed": 284
+     },
+     "broom": {
+      "produced": 21,
+      "observed": 284
+     },
+     "clock": {
+      "produced": 18,
+      "observed": 284
+     },
+     "fork": {
+      "produced": 17,
+      "observed": 284
+     },
+     "hammer": {
+      "produced": 11,
+      "observed": 284
+     },
+     "nose": {
+      "produced": 59,
+      "observed": 284
+     },
+     "scissors": {
+      "produced": 7,
+      "observed": 284
+     },
+     "spoon": {
+      "produced": 30,
+      "observed": 284
+     },
+     "toothbrush": {
+      "produced": 25,
+      "observed": 284
+     },
+     "towel": {
+      "produced": 9,
+      "observed": 284
+     }
+    },
+    "16": {
+     "banana": {
+      "produced": 447,
+      "observed": 880
+     },
+     "broom": {
+      "produced": 73,
+      "observed": 880
+     },
+     "clock": {
+      "produced": 110,
+      "observed": 880
+     },
+     "fork": {
+      "produced": 55,
+      "observed": 880
+     },
+     "hammer": {
+      "produced": 32,
+      "observed": 880
+     },
+     "nose": {
+      "produced": 330,
+      "observed": 880
+     },
+     "scissors": {
+      "produced": 14,
+      "observed": 880
+     },
+     "spoon": {
+      "produced": 159,
+      "observed": 880
+     },
+     "toothbrush": {
+      "produced": 100,
+      "observed": 880
+     },
+     "towel": {
+      "produced": 49,
+      "observed": 880
+     }
+    },
+    "17": {
+     "banana": {
+      "produced": 213,
+      "observed": 404
+     },
+     "broom": {
+      "produced": 29,
+      "observed": 404
+     },
+     "clock": {
+      "produced": 50,
+      "observed": 404
+     },
+     "fork": {
+      "produced": 48,
+      "observed": 404
+     },
+     "hammer": {
+      "produced": 19,
+      "observed": 404
+     },
+     "nose": {
+      "produced": 142,
+      "observed": 404
+     },
+     "scissors": {
+      "produced": 11,
+      "observed": 404
+     },
+     "spoon": {
+      "produced": 83,
+      "observed": 404
+     },
+     "toothbrush": {
+      "produced": 66,
+      "observed": 404
+     },
+     "towel": {
+      "produced": 33,
+      "observed": 404
+     }
+    },
+    "18": {
+     "banana": {
+      "produced": 261,
+      "observed": 423
+     },
+     "broom": {
+      "produced": 39,
+      "observed": 423
+     },
+     "clock": {
+      "produced": 56,
+      "observed": 423
+     },
+     "fork": {
+      "produced": 71,
+      "observed": 423
+     },
+     "hammer": {
+      "produced": 27,
+      "observed": 423
+     },
+     "nose": {
+      "produced": 184,
+      "observed": 423
+     },
+     "scissors": {
+      "produced": 12,
+      "observed": 423
+     },
+     "spoon": {
+      "produced": 108,
+      "observed": 423
+     },
+     "toothbrush": {
+      "produced": 83,
+      "observed": 423
+     },
+     "towel": {
+      "produced": 41,
+      "observed": 423
+     }
+    }
+   }
+  },
+  {
+   "source": "https://raw.githubusercontent.com/langcog/wordbank-datapage/e9401fc8f54579f5283bde391cc70cd5569f0d8f/slices/responses/english_american_ws.parquet",
+   "sha256": "297bccb73145eef86e84902eaf5b6d22188471f1a324004e7985400cacece396",
+   "months": {
+    "16": {
+     "banana": {
+      "produced": 478,
+      "observed": 930
+     },
+     "broom": {
+      "produced": 79,
+      "observed": 930
+     },
+     "clock": {
+      "produced": 114,
+      "observed": 930
+     },
+     "fork": {
+      "produced": 63,
+      "observed": 930
+     },
+     "hammer": {
+      "produced": 24,
+      "observed": 930
+     },
+     "nose": {
+      "produced": 360,
+      "observed": 930
+     },
+     "scissors": {
+      "produced": 7,
+      "observed": 930
+     },
+     "spoon": {
+      "produced": 177,
+      "observed": 930
+     },
+     "toothbrush": {
+      "produced": 113,
+      "observed": 930
+     },
+     "towel": {
+      "produced": 59,
+      "observed": 930
+     }
+    },
+    "17": {
+     "banana": {
+      "produced": 235,
+      "observed": 458
+     },
+     "broom": {
+      "produced": 45,
+      "observed": 458
+     },
+     "clock": {
+      "produced": 51,
+      "observed": 458
+     },
+     "fork": {
+      "produced": 59,
+      "observed": 458
+     },
+     "hammer": {
+      "produced": 21,
+      "observed": 458
+     },
+     "nose": {
+      "produced": 197,
+      "observed": 458
+     },
+     "scissors": {
+      "produced": 13,
+      "observed": 458
+     },
+     "spoon": {
+      "produced": 97,
+      "observed": 458
+     },
+     "toothbrush": {
+      "produced": 61,
+      "observed": 458
+     },
+     "towel": {
+      "produced": 40,
+      "observed": 458
+     }
+    },
+    "18": {
+     "banana": {
+      "produced": 395,
+      "observed": 642
+     },
+     "broom": {
+      "produced": 76,
+      "observed": 642
+     },
+     "clock": {
+      "produced": 115,
+      "observed": 642
+     },
+     "fork": {
+      "produced": 118,
+      "observed": 642
+     },
+     "hammer": {
+      "produced": 39,
+      "observed": 642
+     },
+     "nose": {
+      "produced": 332,
+      "observed": 642
+     },
+     "scissors": {
+      "produced": 21,
+      "observed": 642
+     },
+     "spoon": {
+      "produced": 207,
+      "observed": 642
+     },
+     "toothbrush": {
+      "produced": 144,
+      "observed": 642
+     },
+     "towel": {
+      "produced": 81,
+      "observed": 642
+     }
+    },
+    "19": {
+     "banana": {
+      "produced": 391,
+      "observed": 573
+     },
+     "broom": {
+      "produced": 117,
+      "observed": 573
+     },
+     "clock": {
+      "produced": 157,
+      "observed": 573
+     },
+     "fork": {
+      "produced": 182,
+      "observed": 573
+     },
+     "hammer": {
+      "produced": 64,
+      "observed": 573
+     },
+     "nose": {
+      "produced": 375,
+      "observed": 573
+     },
+     "scissors": {
+      "produced": 55,
+      "observed": 573
+     },
+     "spoon": {
+      "produced": 258,
+      "observed": 573
+     },
+     "toothbrush": {
+      "produced": 199,
+      "observed": 573
+     },
+     "towel": {
+      "produced": 128,
+      "observed": 573
+     }
+    },
+    "20": {
+     "banana": {
+      "produced": 395,
+      "observed": 544
+     },
+     "broom": {
+      "produced": 118,
+      "observed": 544
+     },
+     "clock": {
+      "produced": 139,
+      "observed": 544
+     },
+     "fork": {
+      "produced": 180,
+      "observed": 544
+     },
+     "hammer": {
+      "produced": 64,
+      "observed": 544
+     },
+     "nose": {
+      "produced": 356,
+      "observed": 544
+     },
+     "scissors": {
+      "produced": 51,
+      "observed": 544
+     },
+     "spoon": {
+      "produced": 244,
+      "observed": 544
+     },
+     "toothbrush": {
+      "produced": 172,
+      "observed": 544
+     },
+     "towel": {
+      "produced": 120,
+      "observed": 544
+     }
+    },
+    "21": {
+     "banana": {
+      "produced": 366,
+      "observed": 492
+     },
+     "broom": {
+      "produced": 126,
+      "observed": 492
+     },
+     "clock": {
+      "produced": 159,
+      "observed": 492
+     },
+     "fork": {
+      "produced": 202,
+      "observed": 492
+     },
+     "hammer": {
+      "produced": 88,
+      "observed": 492
+     },
+     "nose": {
+      "produced": 344,
+      "observed": 492
+     },
+     "scissors": {
+      "produced": 76,
+      "observed": 492
+     },
+     "spoon": {
+      "produced": 260,
+      "observed": 492
+     },
+     "toothbrush": {
+      "produced": 197,
+      "observed": 492
+     },
+     "towel": {
+      "produced": 149,
+      "observed": 492
+     }
+    },
+    "22": {
+     "banana": {
+      "produced": 385,
+      "observed": 481
+     },
+     "broom": {
+      "produced": 152,
+      "observed": 481
+     },
+     "clock": {
+      "produced": 164,
+      "observed": 481
+     },
+     "fork": {
+      "produced": 223,
+      "observed": 481
+     },
+     "hammer": {
+      "produced": 87,
+      "observed": 481
+     },
+     "nose": {
+      "produced": 364,
+      "observed": 481
+     },
+     "scissors": {
+      "produced": 91,
+      "observed": 481
+     },
+     "spoon": {
+      "produced": 277,
+      "observed": 481
+     },
+     "toothbrush": {
+      "produced": 219,
+      "observed": 481
+     },
+     "towel": {
+      "produced": 169,
+      "observed": 481
+     }
+    },
+    "23": {
+     "banana": {
+      "produced": 418,
+      "observed": 496
+     },
+     "broom": {
+      "produced": 205,
+      "observed": 496
+     },
+     "clock": {
+      "produced": 223,
+      "observed": 496
+     },
+     "fork": {
+      "produced": 306,
+      "observed": 496
+     },
+     "hammer": {
+      "produced": 142,
+      "observed": 496
+     },
+     "nose": {
+      "produced": 398,
+      "observed": 496
+     },
+     "scissors": {
+      "produced": 137,
+      "observed": 496
+     },
+     "spoon": {
+      "produced": 345,
+      "observed": 496
+     },
+     "toothbrush": {
+      "produced": 307,
+      "observed": 496
+     },
+     "towel": {
+      "produced": 236,
+      "observed": 496
+     }
+    },
+    "24": {
+     "banana": {
+      "produced": 944,
+      "observed": 1115
+     },
+     "broom": {
+      "produced": 503,
+      "observed": 1115
+     },
+     "clock": {
+      "produced": 524,
+      "observed": 1115
+     },
+     "fork": {
+      "produced": 718,
+      "observed": 1115
+     },
+     "hammer": {
+      "produced": 362,
+      "observed": 1115
+     },
+     "nose": {
+      "produced": 914,
+      "observed": 1115
+     },
+     "scissors": {
+      "produced": 365,
+      "observed": 1115
+     },
+     "spoon": {
+      "produced": 785,
+      "observed": 1115
+     },
+     "toothbrush": {
+      "produced": 694,
+      "observed": 1115
+     },
+     "towel": {
+      "produced": 581,
+      "observed": 1115
+     }
+    },
+    "25": {
+     "banana": {
+      "produced": 692,
+      "observed": 775
+     },
+     "broom": {
+      "produced": 417,
+      "observed": 775
+     },
+     "clock": {
+      "produced": 437,
+      "observed": 775
+     },
+     "fork": {
+      "produced": 548,
+      "observed": 775
+     },
+     "hammer": {
+      "produced": 296,
+      "observed": 775
+     },
+     "nose": {
+      "produced": 673,
+      "observed": 775
+     },
+     "scissors": {
+      "produced": 332,
+      "observed": 775
+     },
+     "spoon": {
+      "produced": 595,
+      "observed": 775
+     },
+     "toothbrush": {
+      "produced": 547,
+      "observed": 775
+     },
+     "towel": {
+      "produced": 471,
+      "observed": 775
+     }
+    },
+    "26": {
+     "banana": {
+      "produced": 397,
+      "observed": 437
+     },
+     "broom": {
+      "produced": 253,
+      "observed": 437
+     },
+     "clock": {
+      "produced": 257,
+      "observed": 437
+     },
+     "fork": {
+      "produced": 328,
+      "observed": 437
+     },
+     "hammer": {
+      "produced": 189,
+      "observed": 437
+     },
+     "nose": {
+      "produced": 385,
+      "observed": 437
+     },
+     "scissors": {
+      "produced": 210,
+      "observed": 437
+     },
+     "spoon": {
+      "produced": 347,
+      "observed": 437
+     },
+     "toothbrush": {
+      "produced": 327,
+      "observed": 437
+     },
+     "towel": {
+      "produced": 288,
+      "observed": 437
+     }
+    },
+    "27": {
+     "banana": {
+      "produced": 330,
+      "observed": 362
+     },
+     "broom": {
+      "produced": 227,
+      "observed": 362
+     },
+     "clock": {
+      "produced": 213,
+      "observed": 362
+     },
+     "fork": {
+      "produced": 283,
+      "observed": 362
+     },
+     "hammer": {
+      "produced": 175,
+      "observed": 362
+     },
+     "nose": {
+      "produced": 325,
+      "observed": 362
+     },
+     "scissors": {
+      "produced": 182,
+      "observed": 362
+     },
+     "spoon": {
+      "produced": 293,
+      "observed": 362
+     },
+     "toothbrush": {
+      "produced": 272,
+      "observed": 362
+     },
+     "towel": {
+      "produced": 249,
+      "observed": 362
+     }
+    },
+    "28": {
+     "banana": {
+      "produced": 917,
+      "observed": 954
+     },
+     "broom": {
+      "produced": 756,
+      "observed": 954
+     },
+     "clock": {
+      "produced": 766,
+      "observed": 954
+     },
+     "fork": {
+      "produced": 861,
+      "observed": 954
+     },
+     "hammer": {
+      "produced": 658,
+      "observed": 954
+     },
+     "nose": {
+      "produced": 913,
+      "observed": 954
+     },
+     "scissors": {
+      "produced": 690,
+      "observed": 954
+     },
+     "spoon": {
+      "produced": 884,
+      "observed": 954
+     },
+     "toothbrush": {
+      "produced": 868,
+      "observed": 954
+     },
+     "towel": {
+      "produced": 842,
+      "observed": 954
+     }
+    },
+    "29": {
+     "banana": {
+      "produced": 370,
+      "observed": 393
+     },
+     "broom": {
+      "produced": 253,
+      "observed": 393
+     },
+     "clock": {
+      "produced": 259,
+      "observed": 393
+     },
+     "fork": {
+      "produced": 309,
+      "observed": 393
+     },
+     "hammer": {
+      "produced": 215,
+      "observed": 393
+     },
+     "nose": {
+      "produced": 360,
+      "observed": 393
+     },
+     "scissors": {
+      "produced": 258,
+      "observed": 393
+     },
+     "spoon": {
+      "produced": 329,
+      "observed": 393
+     },
+     "toothbrush": {
+      "produced": 315,
+      "observed": 393
+     },
+     "towel": {
+      "produced": 299,
+      "observed": 393
+     }
+    },
+    "30": {
+     "banana": {
+      "produced": 839,
+      "observed": 885
+     },
+     "broom": {
+      "produced": 587,
+      "observed": 885
+     },
+     "clock": {
+      "produced": 620,
+      "observed": 885
+     },
+     "fork": {
+      "produced": 702,
+      "observed": 885
+     },
+     "hammer": {
+      "produced": 504,
+      "observed": 885
+     },
+     "nose": {
+      "produced": 805,
+      "observed": 885
+     },
+     "scissors": {
+      "produced": 602,
+      "observed": 885
+     },
+     "spoon": {
+      "produced": 737,
+      "observed": 885
+     },
+     "toothbrush": {
+      "produced": 722,
+      "observed": 885
+     },
+     "towel": {
+      "produced": 670,
+      "observed": 885
+     }
+    },
+    "31": {
+     "banana": {
+      "produced": 277,
+      "observed": 284
+     },
+     "broom": {
+      "produced": 219,
+      "observed": 284
+     },
+     "clock": {
+      "produced": 231,
+      "observed": 284
+     },
+     "fork": {
+      "produced": 248,
+      "observed": 284
+     },
+     "hammer": {
+      "produced": 187,
+      "observed": 284
+     },
+     "nose": {
+      "produced": 271,
+      "observed": 284
+     },
+     "scissors": {
+      "produced": 209,
+      "observed": 284
+     },
+     "spoon": {
+      "produced": 253,
+      "observed": 284
+     },
+     "toothbrush": {
+      "produced": 253,
+      "observed": 284
+     },
+     "towel": {
+      "produced": 245,
+      "observed": 284
+     }
+    },
+    "32": {
+     "banana": {
+      "produced": 143,
+      "observed": 148
+     },
+     "broom": {
+      "produced": 106,
+      "observed": 148
+     },
+     "clock": {
+      "produced": 111,
+      "observed": 148
+     },
+     "fork": {
+      "produced": 124,
+      "observed": 148
+     },
+     "hammer": {
+      "produced": 95,
+      "observed": 148
+     },
+     "nose": {
+      "produced": 138,
+      "observed": 148
+     },
+     "scissors": {
+      "produced": 110,
+      "observed": 148
+     },
+     "spoon": {
+      "produced": 130,
+      "observed": 148
+     },
+     "toothbrush": {
+      "produced": 124,
+      "observed": 148
+     },
+     "towel": {
+      "produced": 120,
+      "observed": 148
+     }
+    },
+    "33": {
+     "banana": {
+      "produced": 51,
+      "observed": 54
+     },
+     "broom": {
+      "produced": 42,
+      "observed": 54
+     },
+     "clock": {
+      "produced": 39,
+      "observed": 54
+     },
+     "fork": {
+      "produced": 46,
+      "observed": 54
+     },
+     "hammer": {
+      "produced": 36,
+      "observed": 54
+     },
+     "nose": {
+      "produced": 48,
+      "observed": 54
+     },
+     "scissors": {
+      "produced": 41,
+      "observed": 54
+     },
+     "spoon": {
+      "produced": 46,
+      "observed": 54
+     },
+     "toothbrush": {
+      "produced": 45,
+      "observed": 54
+     },
+     "towel": {
+      "produced": 43,
+      "observed": 54
+     }
+    },
+    "34": {
+     "banana": {
+      "produced": 26,
+      "observed": 26
+     },
+     "broom": {
+      "produced": 21,
+      "observed": 26
+     },
+     "clock": {
+      "produced": 21,
+      "observed": 26
+     },
+     "fork": {
+      "produced": 24,
+      "observed": 26
+     },
+     "hammer": {
+      "produced": 21,
+      "observed": 26
+     },
+     "nose": {
+      "produced": 25,
+      "observed": 26
+     },
+     "scissors": {
+      "produced": 21,
+      "observed": 26
+     },
+     "spoon": {
+      "produced": 25,
+      "observed": 26
+     },
+     "toothbrush": {
+      "produced": 24,
+      "observed": 26
+     },
+     "towel": {
+      "produced": 25,
+      "observed": 26
+     }
+    },
+    "35": {
+     "banana": {
+      "produced": 31,
+      "observed": 34
+     },
+     "broom": {
+      "produced": 18,
+      "observed": 34
+     },
+     "clock": {
+      "produced": 24,
+      "observed": 34
+     },
+     "fork": {
+      "produced": 23,
+      "observed": 34
+     },
+     "hammer": {
+      "produced": 18,
+      "observed": 34
+     },
+     "nose": {
+      "produced": 29,
+      "observed": 34
+     },
+     "scissors": {
+      "produced": 21,
+      "observed": 34
+     },
+     "spoon": {
+      "produced": 27,
+      "observed": 34
+     },
+     "toothbrush": {
+      "produced": 22,
+      "observed": 34
+     },
+     "towel": {
+      "produced": 23,
+      "observed": 34
+     }
+    },
+    "36": {
+     "banana": {
+      "produced": 89,
+      "observed": 90
+     },
+     "broom": {
+      "produced": 53,
+      "observed": 90
+     },
+     "clock": {
+      "produced": 64,
+      "observed": 90
+     },
+     "fork": {
+      "produced": 67,
+      "observed": 90
+     },
+     "hammer": {
+      "produced": 55,
+      "observed": 90
+     },
+     "nose": {
+      "produced": 80,
+      "observed": 90
+     },
+     "scissors": {
+      "produced": 66,
+      "observed": 90
+     },
+     "spoon": {
+      "produced": 71,
+      "observed": 90
+     },
+     "toothbrush": {
+      "produced": 66,
+      "observed": 90
+     },
+     "towel": {
+      "produced": 64,
+      "observed": 90
+     }
+    }
+   }
+  }
+ ]
+}

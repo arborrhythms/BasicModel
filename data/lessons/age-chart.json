@@ -1,6 +1,6 @@
 [
-  {"age": 0.7, "measure": "one word", "cases": [{"text": "What was there?", "answer": "Felix", "context": ["Felix"]}, {"text": "What was there?", "answer": "Ciao", "context": ["Ciao"]}]},
-  {"age": 0.75, "measure": "recognise a form", "cases": ["Felix", {"text": "Felixx", "answer": ""}, "cat", {"text": "catx", "answer": ""}]},
+  {"age": 0.7, "measure": "one word", "early_lesson": "one word"},
+  {"age": 0.75, "measure": "recognise a form", "early_lesson": "recognise a form"},
   {"age": 1.0, "measure": "test_echo_a_word_with_its_own_look", "corpus": "words"},
   {"age": 1.5, "measure": "Felix", "corpus": "first_ten", "cases": [{"text": "This is Felix.", "answer": "Felix", "prompt": "What is this?"}]},
   {"age": 1.7, "measure": "twenty words", "corpus": "words", "cases": ["cat"]},

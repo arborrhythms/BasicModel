@@ -154,6 +154,161 @@ Nothing in it is built before he has answered.
 
 ### 4.1 The audit's tables and the proposal (the builder writes here)
 
+#### From the age chart to the frozen teaching material
+
+Baseline `17c627d4aa`. Rows follow the display order of ModelAge. The assessment itself visits the measured rows by increasing age. The teaching column names the nearest staged lesson in `data/lessons/parts-of-speech.json`. Counts there are available records for that lesson, an upper bound on relevant practice. In particular, a declarative sentence supplies reading practice but does not supply a semantic answer. “Nothing” means no dedicated staged lesson identified. The reverse inventory below includes related operator exercises and unstaged scenes.
+
+For each measure the two numbers are executable cases and cases whose input text occurs verbatim among A1–A3 training units (including supplied targets). An input match warrants checking the context, prompt and answer. A missing input match does not establish a recipe-level holdout. The age cases have no registered independent split. Text cases use `Assessment._text_row` and exact returned answers. XOR uses `_xor_result` on four numeric pairs also used to teach the truth table.
+
+Every “NR” means not run from a fresh stage-trained checkpoint in this audit. The checked-in rehearsal has a two-document limit, one epoch and incomplete A2 games. It cannot establish a full-stage result. Historical age 1.00 on another revision and the known probe’s internal diagnostics are separate evidence.
+
+| Age | Task | Assessment measure | Teaching (available records) | Cases / matching input | Measure modality | Reached |
+|---:|---|---|---|---:|---|---|
+| 0.70 | A thing is kept when it is out of the look (object permanence). Peekaboo: a thing that goes away and comes back is one identity, made when it was first there and reactivated when it returns | one word | nothing | 2 / 0 | text | NR |
+| 0.75 | A heard form is said back as a form, with no meaning asked | nothing | nothing | 0 / 0 | — | NR |
+| 1.75 | A thing that is moved while out of the look is expected where it was taken (invisible displacement). Two stories with the same last question: Felix goes into a box and the box is moved; Felix leaves the box and then the box is moved | nothing | nothing | 0 / 0 | — | NR |
+| 1.00 | A word is said back (the echo test) | test_echo_a_word_with_its_own_look | words (12); echo-among-words (57, outside A) | 19 / 2 | text | NR |
+| 1.50 | Ten words are said back; a thing is named by one word | Felix | words (12), interpret (8) | 11 / 3 | text | NR |
+| 1.70 | Twenty words are said back | twenty words | words (12) | 20 / 3 | text | NR |
+| 2.00 | Fifty words are said back | nothing | words (12) | 0 / 0 | — | NR |
+| 1.50 | Two words are said back in order as a sequence, with no understanding asked | nothing | nothing | 0 / 0 | — | NR |
+| 1.75 | Two words are taken in order and said back as a sentence | test_echo_a_sentence_of_two_words | clause (28) | 6 / 0 | text | NR |
+| 2.00 | A noun and a verb (who did what) | Felix ran | clause (28) | 2 / 0 | text | NR |
+| 2.00 | A property and a thing ("fast cat") | nothing | modifiers (48) | 0 / 0 | — | NR |
+| 2.25 | "What" is answered | what is cat ? | interpret (8) | 2 / 0 | text | NR |
+| 2.50 | A sentence of three words is taken in order and stopped | three-word lesson sentences | clause (28) | 16 / 8 | text | NR |
+| 2.50 | "in" and "on" | nothing | prepositions (60) | 0 / 0 | — | NR |
+| 2.50 | Two unrelated words are said back in order | reading_two | nothing | 4 / 0 | text | NR |
+| 2.50 | "Where" is answered | nothing | prepositions (60) | 0 / 0 | — | NR |
+| 2.50 | More than one ("cats") | nothing | nothing | 0 / 0 | — | NR |
+| 2.75 | A thing is named in a sentence with "is" | This is Felix. | interpret (8) | 2 / 1 | text | NR |
+| 2.75 | A relation of place in a sentence | cat is on mat | prepositions (60) | 2 / 0 | text | NR |
+| 3.00 | A determiner | the cat ran | determiners (32) | 2 / 0 | text | NR |
+| 3.00 | A sentence of four words is taken in order and stopped | four-word lesson sentences | modifiers (48) | 4 / 4 | text | NR |
+| 3.00 | "Who" is answered | what sleeps ? | ask (16) | 2 / 0 | text | NR |
+| 3.25 | A pronoun for a third person ("he") | he ran | nothing | 2 / 0 | text | NR |
+| 3.25 | A determiner, an adjective, a noun and a verb | the fast cat ran | modifiers (48) | 2 / 0 | text | NR |
+| 3.50 | Three unrelated words are said back in order | nothing | nothing | 0 / 0 | — | NR |
+| 3.50 | "Why" and "how" are answered | nothing | nothing | 0 / 0 | — | NR |
+| 4.00 | A sentence of five or six words is taken in order and stopped | longest sentences and held out | prepositions (60) | 8 / 1 | text | NR |
+| 4.25 | An adverb | adverb | adverb (48) | 2 / 0 | text | NR |
+| 4.50 | One thing is compared with another ("bigger than") | bigger than | nothing | 2 / 0 | text | NR |
+| 5.00 | Four unrelated words are said back in order | reading_four | nothing | 4 / 0 | text | NR |
+| 2.75 | "One" is told from more than one | nothing | nothing | 0 / 0 | — | NR |
+| 3.00 | The counting words are said in order, to "4" | count to four | nothing | 16 / 8 | text | NR |
+| 3.25 | "Two" and "three", each learned in turn | nothing | nothing | 0 / 0 | — | NR |
+| 3.50 | Singing: a counted sequence with a number left out is said whole | nothing | nothing | 0 / 0 | — | NR |
+| 3.75 | Each thing is counted once, and the last word said is how many | count every word once | nothing | 6 / 4 | text | NR |
+| 4.50 | The counting words are said in order, to "10" | count to nine | nothing | 1 / 0 | text | NR |
+| 5.00 | Counting on request with nothing to count: "Please count from one to 15" | nothing | nothing | 0 / 0 | — | NR |
+| 5.00 | What comes after a counting word, asked anywhere in the list | nothing | nothing | 0 / 0 | — | NR |
+| 0.75 | A known word is recognised by its form, and is not seen inside a longer word that only shares its letters | recognise a form | nothing | 4 / 2 | text | NR |
+| 2.25 | "Not": what is absent is told from what is present | not | nothing | 2 / 0 | text | NR |
+| 3.00 | "And" and "or" over two properties | and and or | nothing | 8 / 0 | text | NR |
+| 6.00 | One or the other but not both (exclusive or) | exclusive or | standalone XOR (4), outside A | 4 / 4 | numeric pair | NR |
+
+#### From the frozen files to the chart
+
+One record per lesson, one JSONL row elsewhere. Nontraining includes every split other than train, including transfer and beyond. A chart link denotes practice for that task, not a passing measure. Games are grouped across tiers by game name. Felt files are outside A1–A3.
+
+| Source | Train | Nontraining | Nearest chart task |
+|---|---:|---:|---|
+| A1 lesson words | 12 | 3 | word echo |
+| A1 lesson interpret | 8 | 2 | one-word naming |
+| A2 lesson clause | 28 | 7 | noun and verb |
+| A2 lesson ask | 16 | 4 | who |
+| A2 lesson verb | 96 | 24 | noun and verb |
+| A2 lesson modifiers | 48 | 12 | property and thing |
+| A2 lesson determiners | 32 | 8 | determiner |
+| A2 lesson adverb | 48 | 12 | adverb |
+| A2 lesson prepositions | 60 | 15 | in/on |
+| A2 lesson relations | 48 | 12 | what (identity and kind) |
+| games/adverb | 177 | 143 | adverb |
+| games/ask | 96 | 80 | what / who |
+| games/bind | 127 | 193 | none |
+| games/compound | 270 | 50 | none |
+| games/compound_unary | 19 | 2 | none |
+| games/conjunction | 266 | 642 | and |
+| games/definite | 19 | 2 | determiner |
+| games/definite_unary | 19 | 2 | determiner |
+| games/disjunction | 152 | 168 | or |
+| games/equal | 250 | 70 | none |
+| games/generic | 91 | 77 | none |
+| games/implies | 127 | 193 | none |
+| games/intersection | 40 | 23 | none |
+| games/lift | 114 | 62 | none |
+| games/lower | 19 | 2 | none |
+| games/lower_unary | 19 | 2 | none |
+| games/non | 19 | 2 | not |
+| games/not | 53 | 63 | not |
+| games/part | 265 | 55 | none |
+| games/preposition | 160 | 50 | relation of place |
+| games/preposition_unary | 8 | 2 | relation of place |
+| games/product | 190 | 20 | none |
+| games/sum | 270 | 50 | none |
+| games/surface | 16 | 5 | none |
+| games/surface_unary | 16 | 5 | none |
+| games/transpose | 250 | 70 | none |
+| games/unary_chain | 78 | 78 | none |
+| games/union | 270 | 50 | none |
+| games/universal | 19 | 2 | none |
+| games/verb | 228 | 92 | noun and verb |
+| games/whole | 262 | 58 | none |
+| math/grade-00.jsonl | 40 | 0 | successor |
+| math/grade-01.jsonl | 12 | 9 | what |
+| math/grade-02.jsonl | 17 | 4 | what (alias) |
+| math/grade-03.jsonl | 18 | 3 | none |
+| math/grade-04.jsonl | 11 | 9 | successor |
+| math/grade-05.jsonl | 95 | 12 | none |
+| math/grade-06.jsonl | 95 | 12 | none |
+| math/grade-07.jsonl | 200 | 75 | none |
+| math/grade-08.jsonl | 0 | 48 | none |
+| felt/category-01-word-alone.jsonl | 100 | 60 | word echo |
+| felt/category-02-naming.jsonl | 100 | 80 | one-word naming |
+| felt/category-03-presence.jsonl | 100 | 100 | presence / absence |
+| felt/category-04-kinds.jsonl | 100 | 100 | what |
+| felt/category-05-and-or.jsonl | 100 | 100 | and / or |
+| felt/category-06-order-of-levels.jsonl | 100 | 120 | none |
+| felt/category-07-one-thing-clause.jsonl | 100 | 100 | noun and verb |
+| felt/category-08-two-thing-clause.jsonl | 100 | 100 | noun and verb |
+| felt/category-09-passive.jsonl | 100 | 100 | none |
+| felt/category-10-adjective.jsonl | 100 | 100 | property and thing |
+| felt/category-11-comparative-size.jsonl | 100 | 120 | bigger than |
+| felt/category-12-determiners.jsonl | 100 | 80 | determiner |
+| felt/category-13-adverb.jsonl | 100 | 100 | adverb |
+| felt/category-14-place-of-two.jsonl | 100 | 360 | relation of place |
+| felt/category-15-place-among-three.jsonl | 100 | 100 | relation of place |
+| felt/category-16-motion-direction.jsonl | 100 | 100 | none |
+| felt/category-17-tense.jsonl | 100 | 100 | none |
+| felt/category-18-aspect.jsonl | 100 | 100 | none |
+| felt/category-19-order-of-events.jsonl | 100 | 120 | none |
+| felt/category-20-events-compared.jsonl | 100 | 100 | none |
+| felt/category-21-later-mention.jsonl | 100 | 100 | pronoun / earlier referent |
+| felt/category-22-relative-clause.jsonl | 100 | 100 | none |
+| felt/category-23-two-clauses.jsonl | 100 | 100 | none |
+| felt/category-24-if.jsonl | 100 | 120 | none |
+| felt/category-25-kind-follows.jsonl | 100 | 120 | what |
+| felt/category-26-said-mathematics.jsonl | 100 | 60 | successor (partial) |
+| felt/category-27-counting.jsonl | 200 | 120 | cardinality |
+
+36 assessment case occurrences use input text seen in A1–A3 training. For example, `Felix` is present in the training inventory. The manifest checks corpus splits, but AgeChart cases are outside that check.
+
+#### Where the ladder breaks
+
+The earliest executable row asks “What was there?” after Felix or Ciao. There is no staged delayed-recall lesson. A pass on word echo alone therefore cannot award age 1.00. At 0.75, the executable form test asks for silence on longer near-matches. The heard-form row has no separate measure. Later, the executable count-to-ten proxy stops at nine. Numeric XOR requires a different input/output shape from the embedding reader, so a single current reader cannot earn 6.00 through this assessment. No fresh run establishes an attained age for any of A1–A3.
+
+The rehearsal saves M0 and MA1–MA3 and checks lesson-specific criteria. It continues after a lesson exhausts its budget. Registration independently checks the checkpoint, criteria and operator table. Reading pretraining assesses before saving, but selects on reading order. Qualification and at_age consume the assessed value. Neither runner implements an uninterrupted train-to-age progression. Item 0 specifies words, sentences, then math, with saved models and review before B. My reading is that A1 may start fresh. There is no specified numeric age for starting A or B. Do not infer one from the XOR gate.
+
+#### Proposed order for decision
+
+1. **Assessment and splits (small).** Inventory complete presentations as context, input, prompt and answer. Reserve generator casts or operand pairs before generation. Check exact overlap as well. Keep familiar echo words across splits deliberately and hold out presentations in new contexts. Start with 32 training and 8 held-out delayed-recall episodes and the same budget for form recognition, balanced across the two answer types. Measure the existing 0.70 and 0.75 answers. No reader edit required for the text version. A scene-based hide-and-return trial depends on cross-sentence scene memory.
+2. **Pretrain to a requested age (medium).** Keep A1–A3 for the operator table and nest age lessons inside them. Assess the fresh model, teach the first unmet measured group, reassess all prior groups, save and reload on pass. Report regression or exhaustion by row. Start with the existing echo lesson and exact byte echo of words and two-word sentences, including delimiters. Leave a suggested new developmental age for cutting undecided until held-out model output distinguishes learned cutting from whole-row echo.
+3. **Cut, reading and operators (medium).** Use the A vocabulary and actual delimiter inventory. Try 32 contrastive pairs per delimiter per block and 8 reserved pairs, extend by blocks until the held-out cut passes or a declared budget expires. Report presentations per delimiter on the separate 1.4 checkout. Follow with 32 teaching and 8 measure cases per missing two-word, span or sentence subgoal. Keep diagnostic subgoals outside the earned age until they have a returned-answer measure. Use begin_echo_lesson for the first operator transition. Defer later operator flags until 1.4 defines each operator’s prerequisite and inverse.
+4. **Scene and number (medium).** Enable intensity and scene shape from the first felt lesson through A3 on the continuing model. Feed existing categories before A3, then start with 32 training and 8 reserved scenes per cardinality one through three. Ask for the count in words. Pair the number word with its scalar and test sums on held-out pairs of scenes. Start with 32/8 pairs per new math grade. Keep visual cardinality as a diagnostic before spoken counting pending an agreed age. Scene or scalar answers and cross-sentence scene composition depend on 1.4.
+5. **Reproducible full stages (medium).** Train on the hashed math files, remove character-based clipping and vocabulary inference, and freeze/check all sources through the two requested make targets. Keep test-only grade 08 for depth transfer. Address games training and unset rehearsal thresholds before claiming a full A2/A3 exit. For the longer counting, singing, displacement and question rows, agree on the output task before budgeting runs. Start with 32/8 examples per newly approved task. Preserve the A3 review before B.
+
+The row counts proposed here are initial budgets. Exit depends on the measure. Suggestions 1, 3, 4, 6 and 7 are included above. Suggestions 2 and 5 begin as diagnostics. Suggestion 8 extends only as far as a defined operator transition.
+
 ### 4.2 Suggestions to weigh in the audit (Claude, 2026-11-28; Alec: "your suggestions are also welcome")
 
 None of these is decided. Each is to be confirmed or set aside in the proposal, with the
@@ -293,4 +448,94 @@ so that the manifest of the full run is made and checked by two commands.
 
 ## 9. Needed from item 1.4, and choices made (the builder writes here)
 
+The staged source is `data/lessons/parts-of-speech.json`. AgeChart separately derives cases from `data/corpus-lessons.json`. The implemented checks are `test/test_math_corpus.py` and `test/test_training_corpus.py`. Data.load dispatches mnist, images, xor, phrases, grammar, substitution, queries, sequences, text, curriculum, inline, math and math_chain. The shared model.xml dataset comment belongs to 1.4. The felt manifest declares 89 vocabulary entries. Use this frozen inventory for this revision.
+
+Early recall uses two questions about the immediately preceding presentation. Each question has every name as a possible answer. For form recognition the model first sees the base form. It then receives either the base (say it back) or a longer near-match (silence). The assessment reserves the cast across both tasks. This tests recognition after exposure within an episode. Retention across a longer gap is a later task.
+
+The separate 1.4 branch is still under development. Alec approved measuring the current reader in its place. The baseline and each later cut probe record the actual spans. A pass already present at the start receives zero contrast presentations to first pass. The course configuration keeps whitespace available, enables the native boundary learner, and uses serial buckets from 16 through 128 so complete academic sentences fit. The standalone corpus-lesson and rehearsal configurations retain their original buckets.
+
+On the native answer path in `Models.runBatch`, the textual realization scorer receives a target for `What.supervised`. The explicit `What.past` request can retrieve the preceding presentation through `Data.what`, but its text target is excluded from that scorer. A real training checkpoint returned silence with zero answer-construction cost for the temporal requests for Ash and Bay. The corresponding supervised questions had positive costs, 0.906 and 0.976. The course supplies paired choices under supervised text scoring, then withdraws the choices. An item 1.4 change would be needed to train temporal spoken answers directly with this scorer.
+
 ## 10. What exists (the builder writes here)
+
+Section 4.1 inventories the frozen data and executable chart at `17c627d4aa` using `AgeChart.chart()`, `training_corpus.units(Path("."))`, the lesson records and the three generator manifests. This audit changes no expected failures.
+
+Baseline check: `PYTHONPATH=bin python -m pytest -q test/test_felt_corpus.py test/test_math_corpus.py test/test_lesson_stages.py test/test_game_corpus.py test/test_training_corpus.py` — 40 passed. The existing local part B assembly check skipped because that assembly is absent in the worktree.
+
+### Early text lessons and training to an assessed age
+
+`data/lessons/early-age.json` supplies 16 training names and four reserved names. Each task expands to 32 distinct teaching episodes and eight assessment episodes. `AgeChart.chart()` uses the held-out episodes for the 0.70 and 0.75 rows. The 1.00 teaching stage uses the existing echo-among-words file. The historical baseline table in section 4.1 describes the earlier chart.
+
+From the repository root, with the project Python environment active:
+
+```sh
+MODEL_COMPILE=none python bin/pretrain_to_age.py --config data/MM_corpus_lessons.xml --target 0.75 --epochs 1 --output runs/early-age
+```
+
+Use a new output directory for each trial. The command assesses a fresh model, trains the first unmet task, and repeats the assessment from the beginning after each block. It writes the per-case answers to `report.json`. An advance produces an age-labelled checkpoint after reload and reassessment. The process exits unsuccessfully on exhaustion, regression, a missing lesson, or a reload mismatch. The epoch limit applies to each task. The 1.00 lesson opens the existing echo operators. A target above the available lessons can be requested to identify the first unmet row.
+
+The November 22 age of 0.70 was assigned by hand from fixture results at `1f48e6c2a3`, before the model stored an age (see `git show 3888ccf382:doc/ModelAge.md`). Three of four text fixtures passed the first known-probe rung. It presents a known word three times and checks for a trusted definition and a stable object identity. The later returned-answer chart at `38c199c4de` instead asks “What was there?” after Felix or Ciao. The current recall measure retains that question and adds a second phrasing with four reserved names.
+
+The initial item 1.1 trial used `XOR_grammar.xml`, which inherits disabled answer synthesis. A controlled fresh-model comparison gave a floating-point zero for each original and reserved case (0/2 and 0/8). Assessment decodes only returned text. The train-to-age command now reports an incompatible configuration before scoring this model. On a fresh `MM_corpus_lessons.xml` model, the same comparison returned an empty byte string on every case (0/2 and 0/8). These measurements use the same weights for the two case sets within each configuration. They do not measure the November 22 identity proxy.
+
+```sh
+PYTHONPATH=bin python -m pytest -q test/test_pretrain_to_age.py test/test_mental_age.py
+```
+
+The staged model completed one epoch of 32 recall episodes with compilation disabled. It scored 0/8 before training and 0/8 afterward, and ended at age 0.00. A separate fresh staged instance failed the three-read identity probe on both Felix and Aster: unknown word, untrusted definition and no unique object. This establishes a difference in initial vocabulary relative to the historically passing fixtures. It does not isolate which prerequisite limits recall after training.
+
+### Training sequence and available developmental text
+
+Train on dedicated teaching episodes. Use the assessment to identify the first unmet task, measure progress on reserved episodes and verify the saved model before advancing. Record the model configuration, task, number of teaching presentations, held-out answers and any regression. Keep the historical three-read identity probe as a diagnostic when delayed recall fails. It can distinguish failure to recognize the name from failure to recall and say it.
+
+A failed verbal recall case leaves several possible causes. As a teaching progression, establish immediate echo of a familiar training name, then recall that same name across one presentation boundary with one fixed question, then alternate names and question wordings. Measure immediate echo separately from delayed recall at each step. Use the reserved names only for assessment. A pass on an easier teaching exercise earns no age by itself. Introducing this finer teaching sequence is distinct from changing the assessment.
+
+After the early lessons, use the tracked A1 word lessons, A2 sentences and games, and A3 graded mathematics. Retest earlier tasks after each stage. The A2 games component, the missing age lessons and the age-driven handoff to these larger stages still require implementation. Review the A3 operator table before starting B.
+
+The main checkout already contains the B1 developmental assembly in `data/corpus/assembly-01`. Its manifest hash matches `data/training-corpus.json`. The assembly contains 658 Wordbank vocabulary presentations ordered by age of production, 895,626 AO-CHILDES utterances grouped by the child's age, and 2,524,921 written FineWeb sentences. The split within each stage is recorded in the assembly manifest. Child age orders the source material and does not certify a model's ability. B2 is the broader NanoChat base text. Local availability means no new corpus download is required to begin the graded sequence.
+
+### Education notebook and frozen curricula
+
+The normal entry point is `make train`. It executes `train.ipynb`, which selects the kernel's device and invokes `bin/educate.py`. `make colab_bundle` packages the trainer and AO-CHILDES shards for a VS Code notebook running in a hosted Colab kernel. The notebook smoke option runs one scene-based training presentation and one separate assessment. Reports identify the device and give the actual answer.
+
+`make corpus` freezes lessons, games, felt scenes, studies, math, the cut curriculum and the aggregate manifest. `make corpus_audit` verifies the frozen files. The felt dataset key returns native scene dictionaries, document addresses and separately held targets. The math_chain key reads and verifies the nine frozen grade files. The stage manifest includes the early and cut lessons at A1, felt scenes at A2, and the synthetic extensions at A3. The validation-cost union keeps complete multimodal inputs.
+
+The cut curriculum teaches single forms for the configured promotion threshold, paired forms, punctuation contrasts, digits and numbers beside words. The trainer records the observed spans of an A2 and an A3 held-out sentence after each phase. The 1.4 comparison remains outstanding: GitHub advertised no branch named item1-4-learned-cut, the local repository has no such ref, and the documented short object fc2a403ebd is absent. The results on this checkout cannot supply presentation counts on that branch.
+
+The trainer supplements early recall with form practice, names and a fixed question before varying the question. Each executable text measure has separate practice presentations. AO-CHILDES supplies up to 32 unique short utterances per split per yearly band, with train and assessment documents assigned by the original assembly. The course uses the ten lesson phases, game records, 27 felt categories and the nine frozen math grades. Cardinality and sums take actual scene inputs; number-word practice includes an intensity. The academic lessons cover fractions, conditional probability, equations, derivatives, definite integrals and determinants. A final passage set asks for answers about short unseen literary and expository texts. Outcomes for these tasks are recorded separately from the numeric age in the checkpoint. There is no human-normed college age on the current chart.
+
+Corpus capacity bounds in Corpus.py and data.py count bytes. prepare_corpus.py admits source-declared Wordbank forms, lesson_stages.py takes an explicit vocabulary, felt_world_corpus.py uses the cast inventory and measures maximum bytes, game_corpus.py hashes the rendered surface, and study_corpus.py transforms declared control forms. The transfer measures do not establish that this model can read arbitrary literature. None of the existing math-chain or naming expected-failure markers changed.
+
+The six AO-CHILDES bands are interleaved with words, interpret, clause, modifiers, prepositions and relations, respectively. The reading-age check before linear equations trains the first unmet text measure up to 5.0. The assessments above echo have dedicated separate practice presentations. The executable academic gates have no assigned human age. The cut report probes each delimiter after blocks of 32 contrast pairs (64 presentations) and records the first observed pass or null.
+
+`make corpus_audit` passed 54 tests. The top-level `make test` entry point passed 563 WikiOracle tests with five skips and completed 50 selected BasicModel cases. The full BasicModel suite collected successfully. The Apple MPS notebook completed the cut and also ran a scene-training smoke check under the default process limit. A separately extracted Colab bundle loaded all 119 curriculum groups, passed all 136 delimiter cases, and executed a multimodal CPU training step. The hosted NVIDIA runtime has not been exercised.
+
+### Item 1.1 acceptance on the available reader
+
+| Check | Command or artifact | Result |
+| --- | --- | --- |
+| Freeze and audit A1–A3 | `make corpus`, `make corpus_audit` | The staged manifest covers the early and cut curricula, the four reading subgoals, felt scenes, frozen math, and the external vocabulary reference. The audit checks hashes, reserved layouts, worked questions, and split coverage. |
+| Teach the cut on a fresh model | `BASICMODEL_DEVICE=cpu MODEL_COMPILE=none PYTHONPATH=bin .venv/bin/python bin/educate.py --cut-only` | 1,494 single-form presentations, 498 pairs with spaces, 1,088 delimiter contrasts, 100 numbers, and 100 numbers beside words. All 136 reserved delimiter cases and all three held-out A2/A3 surfaces passed after the last phase. |
+| Estimate where each delimiter was acquired | `cut.json` | All 17 marks already passed on eight reserved pairs before their contrast blocks. Each then received a block of 64 rows. The numeric fraction sentence lost its exact cut after the space phase and recovered after digits. This reader still has letter-run priors. Its measurements cannot determine acquisition counts on the unfinished 1.4 reader. |
+| Check education independently of chart age | `stages.json`, `milestones.json`, `final-transfer.json`, `operator-table.json` | The course records split-specific answers. A3 completion requires the final saved reader to pass the transfer checks and produce the operator table. The notebook ends at A3 for review. |
+| Relate language performance to developmental text | `early/report.json`, `data/assessment/vocabulary-reference.json` | AO-CHILDES supplies six target-child age bands, with each sampled utterance confined to one band and split. Elicited naming has ten independent prompts and month-specific Wordbank production counts, separated by instrument. The assembled AO-CHILDES text contains speech directed to children. The two measures provide no validated conversion to human mental age. |
+
+The two-form echo, three-form span, property naming and spatial question each have 32 training, eight validation and eight test episodes. Each scene cardinality from one through eight has 48 training layouts, eight validation layouts and eight test layouts. Perceptual counts, scalars and scene sums precede the nine frozen grades. The grades supply 2,385 intermediate questions in worked solutions. The trainer presents those targets at their original addresses with only the preceding context. It scores the original transfer, generalization, contrast, witness, inference, haystack and beyond splits wherever supplied. Scene-only observations without an answer carry no accuracy credit.
+
+Each of seven academic topics has method-guided and unaided practice, reserved numeric problems and eight transfer problems in another phrasing or application. The final reading set contains original narrative and expository material plus reserved extracts from Carroll and Shelley. A reported course pass requires exact answers from the saved model. The human vocabulary reference reports observed production counts from 8–18 months and 16–36 months. A month outside either sample receives an explicit unavailable result. The chart alone writes model age.
+
+The controlled two-name diagnostic used the ordinary staged configuration and a fresh comparison with only the echo lesson's operators active. The full grammar returned neither name in the immediate or delayed task. The restricted grammar returned both familiar names immediately after repeated exposure and after one training round. On the delayed question it returned an empty answer for both names initially and “there” for both after one round. After the second round it returned neither name immediately. No diagnostic grants an age.
+
+The one-epoch CPU course passed the cut, practised real speech and counted scenes, and scored 0/8 on delayed recall. The historical trusted-identity check passed for the training name Ash. Asked to echo Ash, the reader returned eight copies of “Ash”. Asked what was there, it returned eight copies of “What” for both Ash and the held-out Aster. Reloading the working checkpoint for one more epoch also produced 0/8. The raw AO-CHILDES assembly contained no utterances whose speaker ID matched the designated target child, so its age bands describe the listener. The month-specific Wordbank vocabulary figures come from a separate parent-report measure.
+
+The A1 manifest names the five cut documents in presentation order. The held-out audit covers their reserved delimiter pairs, the early name tasks, and the passage questions. After regeneration the assembly scan found 448 of 3,886 held-out-only sentences in later developmental material. A bounded review restored a real M0 checkpoint, observed committed readings of both text and a counted scene, and completed the words-stage operator evaluation. Full checkpoint reviews run at the end of A3.
+
+In the eight-pass notebook trial, the second pass exhausted the original 1,024 slots for already promoted concept pairs during scene reinforcement. The 1.1 worktree now grows this journal while keeping the candidate and tally capacities fixed. A replay from the same saved first-pass weights completed that pass. `test/test_candidate_trial_growth.py` verifies promotion order, independent speculative copies, and reset after overflow. The historical item 1.6 expected-failure markers are unchanged.
+
+The education configuration reserves 4,096 things at one look, matching its conceptual vector count. The former reservation of 64 was exceeded on the fifth recall pass. The first four passes’ weights restored byte for byte under the larger reservation. For eager execution, the candidate pool removes padding before comparing nominated pairs with its seats. A controlled two-episode CPU replay from that checkpoint took 11.25 seconds after this change and 50.29 seconds before it. The candidate tests compare every mutable column against the fixed-shape path through insertion, eviction and an empty set of nominations.
+
+### Eight-pass course result on the available reader
+
+The CPU notebook completed eight recall training passes starting from a fresh M0 and continuing from working checkpoints. It scored 0/8 on the four reserved names with two question wordings after every pass. On the eighth assessment all eight answers were empty, the chart reported 0.00, and the trainer exited with `exhausted`. The final reinforcement block scored 0/8 on the youngest AO-CHILDES validation utterances and 0/8 on named counting scenes. The final supervised choices and uncued familiar-name questions each scored 0/4. The direct native read of both Ash and Aster produced no completed sentence field and left zero fields available for recall. MA1, MA2, MA3, and the final literature transfer were unreached.
+
+A separate CPU process verified the final checkpoint tensors byte for byte and reproduced the complete recorded age assessment, including every returned answer. The final record is `output/education/education-bw32ocql/course/early/report.json` in this worktree. The preceding runs are `education-3xolisu7` (pass 1), `education-2hbak43a` (passes 2–4) and `education-6fi20nrb` (pass 5). Passes 6–8 used `make train TRAIN_ARGS="--resume-course output/education/education-6fi20nrb/course --epochs 3"` with CPU selected. Future trials can start from the committed course configuration with `make train`. The outcome supplies no evidence for college reading attainment or a human-equivalent age.

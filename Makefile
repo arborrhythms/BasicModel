@@ -28,6 +28,7 @@ MODEL ?= data/BasicModel.xml
 PYTHON := PYTHONPATH=bin $(VENV_PYTHON)
 TRAIN_ARGS ?=
 TRAIN_MEMORY_PERCENT ?= 60
+TRAIN_SCHEDULING_FLAGS ?= -b
 TEST_ARGS ?=
 PYTORCH_MPS_HIGH_WATERMARK_RATIO ?= 0.60
 PYTORCH_MPS_LOW_WATERMARK_RATIO ?= 0.50
@@ -35,11 +36,10 @@ PYTORCH_MPS_LOW_WATERMARK_RATIO ?= 0.50
 .PHONY : all install xor mnist ergodic run compare test testp test_all preflight preflight_full bench doc clean \
          train train_micro bench_local bench_sync bench_remote bench_pull
 
-all : xor
+all : install
 
 $(VENV_STAMP): requirements.txt
-	rm -rf .venv
-	$(PYTHON_BOOTSTRAP) -m venv $(VENV_ARGS) .venv
+	test -x "$(VENV_PYTHON)" || $(PYTHON_BOOTSTRAP) -m venv $(VENV_ARGS) .venv
 	"$(VENV_PYTHON)" -m pip install --upgrade pip setuptools wheel
 	"$(VENV_PYTHON)" -m pip install -r requirements.txt
 	@touch "$@"
@@ -50,6 +50,8 @@ install : $(VENV_STAMP)
 run : $(VENV_STAMP)
 	cd bin && PYTHONPATH=. $(VENV_PYTHON_FROM_BIN) Models.py $(XML1)
 
+TRAIN_CMD = bin/train_notebook.py --model "$(MODEL)" --local-root "$(CORPUS_LOCAL_ROOT)"
+train : MODEL = data/MM_education.xml
 train : $(VENV_STAMP)
 	@set -eu; \
 	case "$(TRAIN_MEMORY_PERCENT)" in \
@@ -70,19 +72,19 @@ train : $(VENV_STAMP)
 		echo "[BasicModel] MPS watermarks: $(PYTORCH_MPS_HIGH_WATERMARK_RATIO)/$(PYTORCH_MPS_LOW_WATERMARK_RATIO); process memory limit: $${limit_mib} MiB ($(TRAIN_MEMORY_PERCENT)%)"; \
 		env PYTORCH_MPS_HIGH_WATERMARK_RATIO="$(PYTORCH_MPS_HIGH_WATERMARK_RATIO)" \
 			PYTORCH_MPS_LOW_WATERMARK_RATIO="$(PYTORCH_MPS_LOW_WATERMARK_RATIO)" \
-			PYTHONPATH=bin \
-			"$$taskpolicy_bin" -b -m "$$limit_mib" -P kill \
-			"$(VENV_PYTHON)" bin/train.py --model "$(MODEL)" --data text --log $(TRAIN_ARGS); \
+			MODEL_COMPILE="$${MODEL_COMPILE:-none}" PYTHONPATH=bin \
+			"$$taskpolicy_bin" $(TRAIN_SCHEDULING_FLAGS) -m "$$limit_mib" -P kill \
+			"$(VENV_PYTHON)" $(TRAIN_CMD) $(TRAIN_ARGS); \
 	else \
 		echo "[BasicModel] macOS process limit unavailable; applying allocator environment bounds only"; \
 		env PYTORCH_MPS_HIGH_WATERMARK_RATIO="$(PYTORCH_MPS_HIGH_WATERMARK_RATIO)" \
 			PYTORCH_MPS_LOW_WATERMARK_RATIO="$(PYTORCH_MPS_LOW_WATERMARK_RATIO)" \
-			PYTHONPATH=bin \
-			"$(VENV_PYTHON)" bin/train.py --model "$(MODEL)" --data text --log $(TRAIN_ARGS); \
+			MODEL_COMPILE="$${MODEL_COMPILE:-none}" PYTHONPATH=bin \
+			"$(VENV_PYTHON)" $(TRAIN_CMD) $(TRAIN_ARGS); \
 	fi
 
 train_micro : $(VENV_STAMP)
-	@$(MAKE) train MODEL="$(MODEL)" TRAIN_ARGS="--max-docs 1000 --num-shards 1 --num-epochs 1 --batches 10 --random-shards $(TRAIN_ARGS)"
+	@$(MAKE) train TRAIN_CMD='bin/train.py --model "$(MODEL)" --data text --log' MODEL="$(MODEL)" TRAIN_ARGS="--max-docs 1000 --num-shards 1 --num-epochs 1 --batches 10 --random-shards $(TRAIN_ARGS)"
 
 xor : data/MM_xor.xml
 	PYTORCH_ENABLE_MPS_FALLBACK=1 $(MAKE) run XML1=$<
@@ -218,3 +220,22 @@ TITLE := Basic Model
 # Markdown to Typst to PDF, in Python: no pandoc and no TeX installation.
 BasicModel.pdf : $(PDF_CHAPTERS) bin/make_pdf.py
 	$(PYTHON) bin/make_pdf.py --title "$(TITLE)" -o $@ $(PDF_CHAPTERS)
+
+CORPUS_LOCAL_ROOT ?= .
+.PHONY: corpus corpus_audit
+corpus:
+	$(VENV_PYTHON) bin/lesson_stages.py freeze --seed 20261112 --recipes data/lessons/recipes --out data/lessons
+	$(VENV_PYTHON) bin/game_corpus.py freeze --seed 20261112 --recipes data/games/recipes --out data/games --written data/games/written
+	$(VENV_PYTHON) bin/felt_world_corpus.py freeze --seed 20261118 --recipes data/felt/recipes --out data/felt
+	$(VENV_PYTHON) bin/math_chain_corpus.py freeze --seed 20261112 --out data/math
+	$(VENV_PYTHON) bin/study_corpus.py --recipe data/eval/studies/recipe.json --output data/eval/studies --seed 20261113
+	$(VENV_PYTHON) bin/graded_lessons.py freeze
+	$(VENV_PYTHON) bin/vocabulary_reference.py freeze --local-root "$(CORPUS_LOCAL_ROOT)"
+	$(VENV_PYTHON) bin/training_corpus.py freeze --root . --local-root "$(CORPUS_LOCAL_ROOT)"
+
+corpus_audit:
+	PYTHONPATH=bin $(VENV_PYTHON) -m pytest -q test/test_felt_corpus.py test/test_math_corpus.py test/test_lesson_stages.py test/test_game_corpus.py test/test_training_corpus.py test/test_graded_lessons.py
+
+.PHONY: colab_bundle
+colab_bundle:
+	$(VENV_PYTHON) bin/colab_bundle.py --local-root "$(CORPUS_LOCAL_ROOT)"

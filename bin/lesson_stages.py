@@ -52,18 +52,6 @@ def expand(recipe, *, seed):
                 heldout=documents(heldout))
 
 
-def vocabulary(stages):
-    import re
-    words = set()
-    for stage in stages:
-        for part in ('documents', 'heldout'):
-            for document in stage[part]:
-                for record in document['records']:
-                    for sentence in record['sentences']:
-                        words.update(re.findall(r"[A-Za-z]+", sentence))
-    return sorted(words)
-
-
 def freeze(recipes_dir, out_dir, *, seed):
     """Write parts-of-speech.json and manifest.json; tests never call this."""
     recipes_dir, out_dir = Path(recipes_dir), Path(out_dir)
@@ -72,7 +60,8 @@ def freeze(recipes_dir, out_dir, *, seed):
     if [recipe['phase'] for recipe in recipes] != list(PHASES):
         raise ValueError('the recipes must be the ten phases in lesson order')
     stages = [expand(recipe, seed=seed) for recipe in recipes]
-    data = dict(version=2, source='item 0.5, plan section 9', vocabulary=vocabulary(stages),
+    declared = json.loads((recipes_dir.parent / 'vocabulary.json').read_text())
+    data = dict(version=2, source='item 0.5, plan section 9', vocabulary=declared,
                 stages=stages)
     text = json.dumps(data, indent=1, sort_keys=True) + '\n'
     path = out_dir / 'parts-of-speech.json'

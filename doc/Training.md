@@ -699,10 +699,24 @@ for the detach and ownership boundaries.
 
 ---
 
-## Phase 1: Embedding Pretraining (`make train` / `embed.py train`)
+## Education notebook
+
+Run `make` to prepare the environment, `make test` to run the tests, and `make train` to execute `train.ipynb`. The notebook records the selected device and writes its executed copy, log, assessments and checkpoints under `output/education/`. To exercise the wiring with one scene-based training step and one held-out answer, use `make train TRAIN_ARGS=--smoke`. After an early lesson exhausts its budget, pass its `working.ckpt` with `TRAIN_ARGS="--resume-early /path/to/working.ckpt"` to continue training in a fresh run directory.
+
+For a hosted GPU, run `make colab_bundle`. Open `train.ipynb` in VS Code, select the official Google Colab kernel and a GPU runtime, right-click `output/colab/trainer.tar.gz` in VS Code Explorer, choose **Upload to Colab**, and run all cells. The archive contains this checkout and the recorded AO-CHILDES shards. The notebook uses the GPU runtime's PyTorch installation. Select persistent storage for outputs if you need to keep a run after the runtime disconnects. A terminal invocation of Make uses the machine running Make.
+
+The notebook uses `data/MM_education.xml`. It starts with the native cut lesson and then uses held-out answers to gate recall, form recognition and word echo. Early teaching also uses the youngest AO-CHILDES band and named scenes. Later lessons interleave six bands of real speech with synthetic sentences, games, perceptual arithmetic, the nine frozen math grades, and academic and literary transfer. Wordbank production counts provide a separate month-specific comparison for elicited vocabulary. The chart records attained model age.
+
+During delayed recall, the trainer checks immediate echo, form recognition and recall on familiar names. It exercises the explicit previous-input request, then teaches a supervised choice between the same two names after each was heard. It removes the choices and asks the ordinary recall question. The age assessment reserves four other names. On exhaustion, `early/report.json` records the returned words and whether the model retained the preceding name in a completed sentence field. A checkpoint can pass the older identity test on a familiar name and still score zero on spoken recall.
+
+Run `make train TRAIN_ARGS=--cut-only` to reproduce the native cut measurements without the rest of the course. For an interrupted Colab run, retain the output directory on mounted persistent storage. Set the notebook's arguments to `["--resume-course", "/path/to/prior/course"]` before running the last cell. In a terminal use `make train TRAIN_ARGS="--resume-course /path/to/prior/course"`. Continuation checks the configuration and corpus hashes, restores the last completed cohort and replays an interrupted cohort. Early training saves working weights after preparation and each reinforcement block. A restart before the first working checkpoint requires a fresh run. Keep the earlier run directories with their checkpoints when continuing.
+
+At A3 the trainer records a restored-model transfer assessment and the M0/A1/A2/A3 operator table for review. The final transfer questions cover specific math and reading skills. Human-equivalent age and unrestricted literary comprehension remain separate empirical questions.
+
+## Phase 1: Embedding pretraining with `bin/train.py`
 
 Produces a static embedding artifact (e.g. `BasicModel.kv`). Output path from
-`<embeddingPath>`. Under `make train` (`bin/train.py`), Phase 1 runs **only**
+`<embeddingPath>`. When invoking `bin/train.py`, Phase 1 runs **only**
 when the artifact is absent or `--force-embeddings` is passed (byte-lexer
 configs skip it entirely); Phase 2 always runs.
 

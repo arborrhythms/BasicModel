@@ -48,8 +48,9 @@ def freeze(recipe_path,output,*,seed):
             if len(candidates)<count:
                 raise ValueError(f'{family}/{split}: {len(candidates)} candidates, {count} required')
             destination.extend(sorted(rng.sample(candidates,count),key=lambda row:row['key']))
-    words=sorted({word for row in train+heldout for text in row['sentences']+[row['answer'] or '']
-                  for word in re.findall(r'\w+',text)})
+    words=recipe['control_forms']
+    # These are authored substitutions in a control stimulus.
+    forms = re.compile('|'.join(re.escape(word) for word in sorted(words,key=len,reverse=True)))
     alphabet=recipe['rename_alphabet']
     def opaque(index):
         value=''
@@ -59,16 +60,16 @@ def freeze(recipe_path,output,*,seed):
             if index<0:return recipe['rename_prefix']+value
     renaming={word:opaque(i) for i,word in enumerate(words)}
     def replace(text,mapping):
-        return re.sub(r'\w+',lambda m:mapping.get(m.group(0),m.group(0)),text)
+        return forms.sub(lambda m:mapping.get(m.group(0),m.group(0)),text)
     for row in train+heldout:
         shuffled=[]
         determiners=[]
         for text in row['sentences']:
-            tokens=re.findall(r'\w+',text);rng.shuffle(tokens);iterator=iter(tokens)
-            shuffled.append(re.sub(r'\w+',lambda _:next(iterator),text))
-            markers=[word for word in re.findall(r'\w+',text) if word in recipe['determiners']]
+            tokens=forms.findall(text);rng.shuffle(tokens);iterator=iter(tokens)
+            shuffled.append(forms.sub(lambda _:next(iterator),text))
+            markers=[word for word in forms.findall(text) if word in recipe['determiners']]
             rng.shuffle(markers);iterator=iter(markers)
-            determiners.append(re.sub(r'\w+',lambda m:next(iterator) if m.group(0) in recipe['determiners'] else m.group(0),text))
+            determiners.append(forms.sub(lambda m:next(iterator) if m.group(0) in recipe['determiners'] else m.group(0),text))
         row['controls']=dict(shuffled_order=shuffled,
             renamed_vocabulary=[replace(text,renaming) for text in row['sentences']],
             renamed_answer=None if row['answer'] is None else replace(row['answer'],renaming),

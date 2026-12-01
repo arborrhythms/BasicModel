@@ -65,13 +65,12 @@ def class_readings(model):
 def lesson_readings(model, answers):
     """Call on the isolated evaluation model; never advance a gate to measure it."""
     owner = model._concept_owner()
-    speech = model.languageSpace.parts_of_speech
-    gates = owner._concept_allocator.parts.gates
-    measurements = gates.measurements(owner, speech)
-    return dict(trust=owner.trust_measurements(), answers=answers,
+    language = model.languageSpace
+    trust = owner.trust_measurements()
+    return dict(trust=trust, answers=answers,
         classes=class_readings(model),
-        gates={name: dict(open=gates.open[name], measurement=measurements[name])
-               for name in gates.names})
+        gates={name: dict(open=bool(language.runs(name)), measurement=trust['operations'].get(name))
+               for name in language.rule_names})
 
 
 def require_criteria(results):

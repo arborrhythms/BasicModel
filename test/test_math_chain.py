@@ -112,7 +112,7 @@ def test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention(tmp_path
         '<attentionBudget>32</attentionBudget>', '<attentionBudget>0</attentionBudget>'))
     model = build_model(config)
     data = model.inputSpace.data
-    texts, labels, addresses = flatten(data.math_chain_corpus.counting()[:2], supplied=False)
+    texts, labels, addresses = flatten(MathChainCorpus().counting()[:2], supplied=False)
     data.train_input, data.train_output = texts, [torch.zeros(1) for _ in texts]
     data.text_answers['train'] = labels
     data.source_addresses['train'] = [dict(value, split='train') for value in addresses]
@@ -176,8 +176,8 @@ def test_native_worked_document_trains_unforced_without_numeric_oracles(monkeypa
     from MathChainTraining import present
     model = build_model()
     data = model.inputSpace.data
-    docs = (*data.math_chain_corpus.counting()[:2],
-            data.math_chain_corpus.problem((3, 2), split='train', training=True))
+    docs = (*MathChainCorpus().counting()[:2],
+            MathChainCorpus().problem((3, 2), split='train', training=True))
     texts, targets, addresses = flatten(docs, supplied=True)
     data.train_input, data.train_output = texts, [torch.zeros(1) for _ in texts]
     data.text_answers['train'] = targets
