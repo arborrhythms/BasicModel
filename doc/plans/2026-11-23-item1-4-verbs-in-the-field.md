@@ -4690,6 +4690,19 @@ round's omission (the expected thing that did not come), and take for less
 against once, where behaviour is chosen. For negative patterning the for
 lane holds A or B and the against lane holds A and B together.
 
+**Alec, 2026-12-01: contradictions carried upward.** Of two unsigned lanes
+kept through every order: "That is basically allowing quaternary logic
+(priest would call it paraconsistent logic, but it really belongs to
+Nagarjuna). I'm not sure what the network gains by not doing ternary
+conversion at every order, other than a proliferation of symbols." And of
+the editor's listing, as a cost, "contradictions carried upward instead of
+being settled where they arise": that "is necessary for higher-order
+heterogenous understanding." Open: whether what is built carries them far
+enough. As built, a symbol holds both on its two lanes, the Not's value
+brings both and neither to the same nothing, and the refinement
+(`refine_over_collected`) reads how far a concept is both and raises a kind
+from it.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
