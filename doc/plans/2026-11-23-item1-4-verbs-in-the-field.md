@@ -4641,6 +4641,10 @@ in no run did a symbol end with weight on both its value and its not-value.
 What failed before was one learned Not number multiplying one learned
 weight; here no two learned numbers multiply.
 
+**Alec, 2026-12-01: Animus and the Not.** "Animus continues to need not: it
+has positive percepts, but it must conform to the psychological observations
+in practice."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
