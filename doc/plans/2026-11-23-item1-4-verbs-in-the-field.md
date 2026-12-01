@@ -4267,6 +4267,15 @@ an order: b at order n reads a at n-1, and a at n+1 reads b at n, the column of 
 rows by their diagonals. The ramification is then whole, and the L entry for a same-order cycle is
 not needed. The cost is rows: a member far below its reader takes a row at every order between.
 
+**Alec, 2026-11-30: both raising rules, at once.** To "Do you accept the companion rule (the reader
+is raised above what it would read), so that nothing reads within its own order?": "yes". To when:
+"raise as soon as the entry exists." So ruled: (1) a concept's member of a lower order is raised, a
+row at a time, to one order below the concept; (2) a concept that would read something of its own
+order or above is raised to one order above it; (3) each as soon as the entry exists; (4) nothing
+reads within its own order, the ramification is whole, and mutual parthood is the spiral through a
+column. The reading of a full list's second concept in the paragraph on K of 8 is by this spiral,
+not by an entry in L.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
