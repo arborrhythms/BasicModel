@@ -75,12 +75,18 @@ Standing rules:
        (the rule that gives each percept a concept of its own goes; what starts a free concept
        row; the image's way back graded), step 4 (the meta-concept, `useMetaConcepts`), the
        fraction of symbols that pass (`symbolPassFraction`) and the open look
-       ([plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18). Its
-       `test_item14_meta_concept` stage B waits on 1.4b's step 2.
+       ([plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18). As of
+       2026-12-01: the meta-concept is removed (a word's object is the concept it reads and
+       that reads it), the open look is built, and order zero is wired like the orders above;
+       left are the image's way back graded, `symbolPassFraction`, the embedding (the
+       concepts' vectors trained from the activation over concepts, after the priming and
+       before the expectation round) and exclusive-or learned from every random start.
+       `test_item14_meta_concept` stage B waits on 1.4b's step 2 and on item 1.3's alternation.
      - **1.4b, the loop, the two kinds of input and output, and memory** (the other LLM): the
        remainder of step 1 (the lesson, the assessment raising the later operators, `name` and
        several outputs in the generate grammar, the compose loop as `torch.while_loop`, the
-       sixteen `Delimiter` operators of plan §9.17.5.18), step 2 and step 5.
+       sixteen `Delimiter` operators of plan §9.17.5.18) and step 2. Step 5 is item 1.3's
+       (Alec, 2026-12-01).
    - **To do, in this order** (all required before 1.4 is submitted; Alec, 2026-11-27).
      1. *One loop* (plan §9.9). "attend() is one of thoughts operations, as is output, and it can
         decide to read as many words as it likes. We should not have a reading loop independent
@@ -119,7 +125,8 @@ Standing rules:
         the meta-concept `createMetaConcepts` makes on a word's first reading. Testpoint:
         `test/test_item14_meta_concept.py` (A passes; B and C fail until this is built; B also
         waits on 2, the intensity as an answer).
-     5. *Behaviour from LTM by way of the basic level* (plan §9.3). "LTM can be used to train the
+     5. *Behaviour from LTM by way of the basic level* (plan §9.3). Moved to item 1.3 (Alec,
+        2026-12-01), where it is the sequence learning over LTM. "LTM can be used to train the
         basic level network, and ... recursive application (with some measure of previous state
         from output or thought) will yield the behavioral chains that we are hoping for." To
         build: episodic memory as percepts (plan §6; `episodicConcepts`, 4, percepts to an
@@ -218,7 +225,10 @@ Standing rules:
      executed by the network, on concepts and symbols and their one-step-back versions, at any
      order, with more than one output from one input, "as when singing". A clause is one M0 and
      a compound sentence is a chain of them, so the grammar reads each clause as a sentence of
-     its own. To specify.
+     its own. It takes step 5 of item 1.4 (behaviour from LTM by way of the basic level), and
+     with the training built it removes what states an entry by rule at the moment of a
+     statement (`define`'s mutual reading, a stated kind, the tied concept for a full list) and
+     `SentenceLooks.where_match`. To specify.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
