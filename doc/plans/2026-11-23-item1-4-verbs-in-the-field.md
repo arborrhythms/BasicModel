@@ -4311,6 +4311,21 @@ weights of the entries that read the symbol, so a symbol read at nothing gets no
 begins a small amount above zero, so it is plain by default and is turned by little evidence. The
 Sigma's weights above order zero stay at or above zero and carry every size.
 
+**Checked at Alec's request, 2026-11-30: the network is not exactly in conjunctive normal form.**
+"Please also verify that this is exactly CNF, I dont want to make a mistake in that." This corrects
+my sentence above ("Read upward from a Sigma into the Pi above it the network is in conjunctive
+normal form"). Three things stand between the layers and the form. (1) A Sigma is a weighted sum of
+signed values, not an "or": where a literal with evidence against it gives a value below zero, two
+such outvote one for, and an "or" would be true; it is an "or" only over what is present (values at
+or above zero), which is all there is at order zero. (2) Above order zero every symbol has one
+owner (a pass-through symbol has its one edge; a floating symbol points at one owner), so the Pi
+there conjoins nothing: a concept is one clause, and an "and" of clauses is reached only across two
+orders, as the denial of an "or" of denials. (3) The Not stands after the Pi, so where a symbol has
+several members what is denied is the conjunction, not its members. What is exact, taking a Pi as
+"and" and a Sigma as "or": with the symbols one order down as the atoms, a Not and the Sigma above
+it are one clause; and a Pi, its Not and the Sigma above are a disjunctive normal form over the
+concepts one order down (a denied conjunction is a clause of denials, which a disjunction absorbs).
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
