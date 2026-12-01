@@ -4541,6 +4541,14 @@ happens in the wiring space, since the full matrix is not changing size. If
 an input 'neuron' is dropped and not replaced, the input value should be set
 to zero."
 
+**Alec, 2026-12-01: reading what was learned from the tied concepts.** "the
+test harness may want to introspect what words are learned, and we can look
+for tied concepts, which are evidence of large concepts (that needed a large
+extension, more that one concept could provide) or word-object pairings." To
+build with the wiring of order zero: a query, beside `ConceptStore.denials`,
+that lists the tied concepts and says of each whether it ties a word to its
+object or extends a concept whose list was full.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
