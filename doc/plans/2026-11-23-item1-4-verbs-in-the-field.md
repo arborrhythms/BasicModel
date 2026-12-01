@@ -4337,6 +4337,22 @@ estimator, the number begins a small amount above zero, and its forward and way 
 tensor operations over all the pairs. The Sigma stays a signed sum (he did not take up a clause in
 two lanes).
 
+**Alec, 2026-11-30: a NotLayer at the basic level too.** "What the animal (basic) cognition holds
+can still be pi-not-sigma if the sigma is not signed. the real difference is that percepts are an
+unsigned domain for the basic order, and concepts are a signed domain for higher orders. Is that
+correct? If so, we should add a NotLayer to the basic level for better consistency." Checked
+(mine): it is correct. A basic percept is a presence from 0 to 1 with nothing against it, so its
+for less against is never below zero, and a Not on it gives the presence or its negative: it can
+take away from a concept and can light nothing, and an absent percept gives nothing either way. The
+three values of an order-zero concept are unchanged. Above order zero the Not's input is a pair
+with a lane against, so a denial can be above zero. The difference between the basic order and the
+higher ones is then the domain the Not reads and not whether there is one. This withdraws "order
+zero has a signed Sigma and no Not". What follows in code: order zero's Sigma is unsigned as the
+others are and reads through `NotLayer`; since a Not is one for each symbol, two concepts that read
+one basic percept in opposite directions (the spoon's presence telling for the spoon and against
+the fork) read two floating symbols of that row, so order zero reads floating symbols as the other
+orders do. Open: whether `notValue` (Erasmus) fixes the Nots of the basic level as well.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
