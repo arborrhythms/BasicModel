@@ -182,6 +182,21 @@ Standing rules:
      back. Not built in item 1.4; the shared `extend()` and the operators' forward and inverse
      actions on points may settle how a verb's operation is performed, so the two are designed
      together.
+   - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
+     personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
+     to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of
+     the grammar, which this item's operators work on. To build: the setting that fixes every Not
+     (`notValue`, landed in item 1.4) as Erasmus; Animus as orders zero and one with the first Not;
+     Basho as a grammar whose sentences reduce to order zero; one way to select a personality, in
+     place of the Shamatha Speech switch.
+   - **A math corpus for each hypothesis.** The graded math corpus (`data/math`, item 1.1's
+     subject) is given sets of questions written for what each comparison must show: questions
+     that need no denial (counting, the successor, sums, "more than") against questions that need
+     the Not above the first order (zero, a difference below nothing, "is not equal to", a step
+     from a contradiction), for the four personalities; and, for the second comparison, kind and
+     unkind speech scored by a judge outside the model as the scale on the Not is lowered. What is
+     read of each model: its answer, its reconstruction error, and whether the concepts asked
+     about stand at neither, for or against. Item 1.1 takes these sets into the corpus proper.
    - Step 3 of the proposal is the open engineering question: the descent from a freshly composed
      point must keep its bindings where the point excites several related concepts (a nearest-row
      lookup would not).
@@ -228,6 +243,8 @@ Standing rules:
    plan](doc/plans/2026-11-18-item1-6-felt-math-world.md)) and on the staged corpus of item 0.5. From item 1.4: the cut of text into units is learned from nothing given, so the
    corpus must carry what the cut is to learn, single words first, then rows of two words, then
    sentences, with the delimiters it is to find (Alec: "lets just have a good training corpus").
+   From item 1.3: the question sets written for the personalities' comparisons
+   ([Personalities](doc/Personalities.md)) are taken into the corpus.
 - **1. Compiler work.** Built by Claude, side by side with item 0.5 on Codex (Alec, 2026-11-09).
    Detail of each line: [the block as it
    stood](doc/DevelopmentHistory.md#live-items-15-to-0-as-they-stood-in-todomd).

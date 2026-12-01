@@ -1064,7 +1064,7 @@ thing standing over the world-line from percepts. It is that world-line,
 read in more than one step. The perfected as "the dependent without the
 imagined" and the absolute as "what the percepts give" are then the same,
 and the model's Erasmus variant, the Not removed at every order
-([Future Work](FutureWork.md)), is the configuration in which it holds.
+([Personalities](Personalities.md)), is the configuration in which it holds.
 
 Where it still strains: for Vasubandhu the imagined is first the split of
 grasper and grasped, which is wider than a concept lit by a denial.
@@ -1098,7 +1098,7 @@ them.
 Two disciplines refrain from the imagined in different ways. One refrains
 from symbolic thought and speech altogether: the mind stays with what is
 met. The other speaks freely and refrains only from negation. In the
-model's variants ([Future Work](FutureWork.md)) the first is nearest
+model's variants ([Personalities](Personalities.md)) the first is nearest
 Animus, which has order zero and no symbols, and the second is Erasmus,
 which keeps its higher orders and its speech with the Not removed at every
 order. (Basho is a third thing: it thinks with the higher orders and
@@ -1206,7 +1206,7 @@ payment that ends it, so a number below nothing is an imagined thing that
 the percepts keep bearing out at one remove. Mathematics is where the
 imagined does its best work, and the model can admit as much of it as a
 task needs, since the Not has a scale
-([Future Work](FutureWork.md)).
+([Personalities](Personalities.md)).
 
 ### Identity is an expectation
 

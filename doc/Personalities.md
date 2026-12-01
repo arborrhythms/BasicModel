@@ -1,0 +1,148 @@
+# Personalities
+
+*Four settings of one architecture, selected by name: Basis, Animus, Erasmus and Basho. They are to
+be built and compared in item 1.3 of [todo](../todo.md); nothing here is built yet except where a
+sentence says so. The ethical reading is in
+[Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30), and
+the philosophy in [Philosophy](Philosophy.md#silence-and-speech-without-negation-alec-2026-11-30).*
+
+## The four, and how each is made
+
+Three models are to be trained on the same corpus and compared, "Basis,
+Animus, and Augustine", and a fourth, Basho, differs only in its speech.
+The third is named Erasmus here (Alec, 2026-11-30: "Check out if Augustine
+said/did some bad things, if so make it Erasmus"): Augustine argued for the
+coercion of the Donatists by the state (Letter 93, of 408; *On the Correction
+of the Donatists*), reading "compel them to come in" (Luke 14:23) as a
+warrant for it. The doctrine the variant is built on, evil as the privation
+of good, is still his, and is cited as his. Erasmus's own record is disputed
+in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
+
+- **Basis** is the basic model as it is, with symbols and the higher-order
+  logic they allow.
+- **Animus** is the model after the grammatical change that makes it
+  "resemble animal cognition (cognition without negation or symbols)". It
+  has orders zero and one, and the first Not between them (Alec,
+  2026-11-30). Order zero is presence alone, from 0 to 1, with nothing
+  against. The first Not denies a presence, so at order one a present thing
+  can tell against a concept; that is where "animal cognition sees particular
+  events not happening". It has no order above, so no concept of its own can
+  be denied: "it does not negate ideas" (Alec, 2026-11-17). Whether animals
+  can negate ideas is an open question, and the number of orders Animus is
+  given is the parameter that would follow the answer. The evidence so far:
+  absence is learned poorly when it is the only cue (the feature-positive
+  effect, Jenkins and Sainsbury 1970) and does not stand out in search
+  (Treisman and Souther 1985), and in monkeys it is signalled at the decision
+  in prefrontal cortex and not in the sensory areas (Merten and Nieder 2012);
+  yet bees, crows and monkeys treat an empty set as a quantity (Howard et al.
+  2018; Kirschhock et al. 2021; Ramirez-Cardenas et al. 2016), and an
+  expected thing that fails to come is registered (Schultz 1997). Each
+  positive finding is of a judgment or an expectation, none of a percept
+  (Nieder 2016). It is trained "on the same corpus as the basic
+  model to see how it differs".
+- **Erasmus** (in Alec's first naming, Augustine) is "the basic model which learns as usual and then stops
+  using its higher-order logic (and possibly continues learning)". It differs
+  from Animus in having once had symbols: what it learned with them is still
+  in its weights and its memory when the higher orders are turned off.
+  The Not is removed in it at every order (Alec, 2026-11-24: "Add also the
+  removal of NOT at all orders to Augustine"): no concept's lanes are
+  exchanged anywhere, so every concept it has is a positive one, with a
+  positive meaning and no negation, and it speaks only of what is
+  ([Logic](Logic.md): "the removal of the NOT is exactly what is necessary
+  to speak only of the good in Augustine's sense"). It need not be all or
+  nothing: "by modulating the amount of negation, we can control to what
+  degree the model operates in terms of counterfactuals. This can apply to
+  speech analysis as well as synthesis" (Alec, 2026-11-24). With the Not
+  one weight that exchanges a concept's lanes, a single scale on those
+  weights, from nothing to all, sets how far the model thinks in what is
+  not the case, in what it understands of speech as in what it says.
+- **Basho** is "the basic model that only speaks using basic level
+  grammar": it "writes without using any relations, only ideas". "I think
+  that is still permitting higher-order and thus negation, but the grammar
+  disallows relative truth." It is the basic model speaking
+  [Shamatha Speech](Philosophy.md#shamatha-speech-and-single-pointedness).
+  Its restriction is on what it says, and Animus and Erasmus are
+  restricted in what they think with. "Basho speaks in concrete sentences,
+  so symbolic but always grounded at order 0 in intension", where Erasmus
+  "also speaks in abstract relative truths" (Alec, 2026-11-30;
+  [Philosophy](Philosophy.md#why-haiku-is-scene-description-alec-2026-11-30)). **Buson** is the name kept for the
+  same model with more than one modality, "if we ever make one".
+
+**The first comparison: the math corpus (Alec, 2026-11-30).** "creat and
+test the models in conjunction with the math corpus, on the basis of what you
+just said. Let's see how they handle things they don't understand." The
+graded math corpus (`data/math`, [Training](Training.md)) divides by what a
+sentence needs. Counting, the successor, sums and "more than" need no
+denial. Zero, a difference below nothing, "is not equal to" and any step
+that argues from a contradiction need the Not above order zero
+([Philosophy](Philosophy.md#mathematics-without-negation-alec-2026-11-30)).
+The four models are taught the same grades and then asked both kinds. What
+is read of each: the answer it gives; its reconstruction error on the
+sentence, which is its surprise; whether the concepts asked about stand at
+neither, for or against; and, for Basho, what it says when the answer is a
+relation it may think and may not speak. The prediction to test: Animus
+and Erasmus answer the first kind as Basis does and meet the second with
+neither, not with a wrong answer; Basis answers both; Basho knows both and
+can say only the instances. Not built: the settings that make Animus,
+Erasmus and Basho from one trained model, listed below.
+
+**The second comparison: unkindness (Alec, 2026-11-30).** "Is unkindness
+imaginary nature? Do we have any hope of demonstrating that with a model?"
+Unkindness is of three kinds, and the layers place them apart. Neglect is
+the 0 of [the table](Philosophy.md#three-values-at-order-zero-privation-and-the-three-natures-alec-2026-11-30),
+a privation and no thing. Aversion is the -1 at order zero, a present thing
+telling against, which Animus has. Ill will (blame, contempt, revenge,
+"they are not like us") needs the Not above order zero: a state of affairs
+that is not the case, taken as a thing. An insult in a positive sentence
+needs no Not and is a false relative truth. So the claim to test is that
+unkindness is false relative truth, the imagined its largest part. The
+test: teach Basis a corpus that holds kind and unkind speech; lower the
+scale on the Not toward nothing; and have a judge outside the model score
+how much unkind speech remains while its descriptions of scenes hold. A
+fall with the scale shows that ill will in this architecture depends on
+negation above order zero; unkind speech at the same rate with the Not at
+nothing refutes it; and what remains at nothing is the measure of the
+positive insult. The model wants nothing, so this shows a condition of
+unkind speech and not that unkindness in people is imagined. It needs the
+scale on the Not, a corpus and a judge, and nothing else new.
+
+**The four personalities, side by side.** The first column is by
+construction. The last is what is expected of each as a speaker; it is a
+prediction (mine, 2026-11-30, from the constructions), to be checked when
+they are built.
+
+| | Thinks with | Speaks | Expected as a personality |
+| --- | --- | --- | --- |
+| **Basis** | every order, with the Not | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
+| **Animus** | orders zero and one, with the first Not; nothing above | what is present, and that an expected thing is not | bound to the present: approaches and avoids, notices what is missing, says nothing abstract, denies no idea, and cannot deceive |
+| **Erasmus** | every order, every Not fixed at one (no exchange) and not learned | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
+| **Basho** | every order, with the Not | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
+
+Basho's difference is in its grammar and nowhere else (Alec, 2026-11-30:
+"If he cannot speak in relations over abstract entities, then the terminals
+of the grammar must be first order, and possibly only events"). It
+has nouns and verbs, "since they unite for form an order-0 sentence": a
+noun and its verb together are an event at a place and time. What it
+"cannot state [is] relations over abstract (order 0+) entities, since they
+would not be reducible to order 0" (Alec, the same day). So every sentence
+its grammar produces reduces to concepts of order zero, and none names a
+kind, a property as a class, or a relation between two concepts above that
+order.
+Its Sigmas, its Not and its memory are those of Basis.
+
+The comparisons in which they are set against one another are below, and
+their ethical reading is in
+[Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30).
+
+The names are also personalities a user selects: "Personalities for the user
+to select will help demonstration of the architecture."
+
+To specify: the grammatical change that defines Animus, as a setting of the
+model and not a second code path; the switch that turns the higher orders off
+in a trained model, the removal of the Not at every order in Erasmus once
+the Not is one weight that exchanges a concept's lanes (the item 1.4 plan,
+§10), the scale on negation and where it is applied in understanding and in
+speaking, and whether Erasmus goes on learning after it; how
+a user selects a personality; and the measurements on which the four are
+compared.
+
