@@ -4240,6 +4240,21 @@ experience that memory supplies, and nothing writes a link. This is the compleme
 systems account, McClelland, McNaughton and O'Reilly 1995. Not built with the present work; it goes
 with the alternation test above.)
 
+**Alec, 2026-11-30: raising a concept in its column; partial ramification.** "mutual parthood with
+'each reading the other' should raise a concept in its column, I dont know how to do that. such a
+mechanism might be able to raise a cat. (smile). Note that this mutual entailment at the same level
+does break the ramsification in a total sense: it is only a partial ramsification, becuase a concept
+can read the (pass-through) symbol of another concept at the same order in order for the mutual
+parthood to work." A proposal (mine, not ruled): to raise a concept is to give its column a row at
+the higher order whose slot's diagonal is the column's own pass-through symbol from the order below,
+begun near one as every diagonal is; the raised row and the concept it met there may then read each
+other's pass-through symbols, one entry in U and one in L. The occasion: at a wiring period the
+`WiringSelector` finds, among the symbols nearest a concept, one whose owner is of the concept's own
+order or above, which it skips today; that is the co-activity that only one of the two could act on,
+and the lower column is raised to the other's order where a row is free. A same-order cycle is read
+in one pass, since W = L D U is a product and not an iteration. To watch and measure, not to forbid:
+a cycle that passes through a Not below zero is the liar's form.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
