@@ -4712,6 +4712,22 @@ can continue with Not as a swap, but not a negation (no subtraction). and no
 negative weights anywhere. Im not sure how to merge the two: If we go this
 way of erasamus, then how do we encode the subtraction of negative people?"
 
+**Alec, 2026-12-01: quaternary, in the positive orthant.** "I think
+quaternary works in conjunction with non-affirming negation. It never does a
+sign flip or multiply. So even concepts become positive orthant. Which is
+the mathematics that Erasamus could understand, anyway." So, to build: a
+concept is two unsigned lanes, for and against, each from 0 to 1, at every
+order, and is never brought to one signed value between orders; both and
+neither stay apart all the way up. The Not exchanges a thing's two lanes and
+does nothing else. Every Sigma is unsigned and sums each lane apart: an
+input wired through the Not adds its for lane to the concept's against lane.
+No weight and no activation is below zero. This replaces "concepts are -1 ..
+1, always" and the not-value as a sign changed. Editor's choice, not
+confirmed: where one number or one answer must be given (an intensity
+output and its loss), for less against is read once, in one function at
+that edge, so that it can be moved or removed; the top-order negation and
+its place are not for this round.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
