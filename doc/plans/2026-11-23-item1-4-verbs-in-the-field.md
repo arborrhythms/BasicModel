@@ -4255,6 +4255,18 @@ and the lower column is raised to the other's order where a row is free. A same-
 in one pass, since W = L D U is a product and not an iteration. To watch and measure, not to forbid:
 a cycle that passes through a Not below zero is the liar's form.
 
+**Alec, 2026-11-30: a member is raised to one order below its reader.** "Maybe what we want is even
+simpler: a concept which has as a member a symbol at a lower order should try to raise it to its own
+order less one, which would trigger the raising one by one for even a single part relation. That
+might mean that the higher order member would need a column." What follows from it (mine, not
+ruled): every entry of an order's Sigma then reads the order just below, so an order's inputs are
+the symbols of one order and not of all lower ones, and a slot's diagonal (a row's own symbol one
+order down) is the column. With one further rule, that a concept which would read something of its
+own order or above is itself raised to one order above it, mutual parthood needs no reading within
+an order: b at order n reads a at n-1, and a at n+1 reads b at n, the column of a joining its three
+rows by their diagonals. The ramification is then whole, and the L entry for a same-order cycle is
+not needed. The cost is rows: a member far below its reader takes a row at every order between.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
