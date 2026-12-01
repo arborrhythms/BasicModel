@@ -4766,6 +4766,20 @@ and negative pole on every concept, and its a nice way to keep the pair
 together under one roof. But the negation of one is not the other (or at
 least, the logic is richer if we allow that)." Not built.
 
+**Alec, 2026-12-01: two contraries, and Not() as a limitation on them; for
+item 1.35.** "no, we dont want a complement concept, becuase an exact
+complement would binarize the domain into evidence for and evidence against.
+So this is the most flexible model, and it enables the mind of Erasamus
+while also giving a meaning to negation; it is the understanding that is
+different. The Not() operator is a limitation which can be applied to the
+contraries: (1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the other would
+give us a less expressive logic that refuses to see things in different
+ways." Editor's check: the two outputs sum to one, so each is the other's
+complement; applying it twice gives the same pair, so it is a projection;
+both poles lit and neither lit both become a half on each channel; with
+exactly one pole fully lit it gives one and nothing, the two-valued case.
+Not built.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
