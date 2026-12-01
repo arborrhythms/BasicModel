@@ -27,13 +27,25 @@ gives one signed value from -1 to 1: for less against. It has no learned
 number and changes no sign; a sign is a Sigma's weight. In the source:
 `TernaryLayer`.
 
-**Conceptual column.** One concept present at more than one order. "Cat" is
+**Conceptual ladder.** One concept present at more than one order. "Cat" is
 a proper noun, a noun and a count noun: the one cat, the kind, and the unit
-that is counted, each at its own order, and the three are one column. A
+that is counted, each at its own order, and the three are one ladder, each a rung. A
 concept is raised to a further order when it and a concept of that order
 entail each other ("let mutual entailment raise the order of the lower-order
 concept to the same order (though a column existing at multiple orders)"), so
 that the two may read each other at one order without a cycle between orders.
+
+**Tied concepts.** Two concepts of one order that read each other. A concept
+reads at most `sigmaInputs` inputs; when its list is full, a second concept
+of its order is made and tied to it, so that the pair holds what one could
+not ("mutual parthood can create sufficient room"). A word and its object
+are tied in the same way. Two concepts of one order cannot read each other
+directly, so each reads the other at a raised rung of its ladder.
+
+**Embedding.** The training of the topography of conceptual space: where
+each concept's vector lies. It is trained from the activation over concepts
+and not from the surface context, so that concepts that are active together
+come to lie together.
 
 **Sigma.** A matrix whose columns are weighted sums, squashed (`tanh`). Its
 weights are signed and it has no bias. Above order zero it reads the signed

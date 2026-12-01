@@ -4455,6 +4455,41 @@ still makes meta concepts and blank objects under `createMetaConcepts`; the
 rewrite he describes is the one to build. On failures reported without a
 cause: "I regard you as the implementer at this point."
 
+**Alec, 2026-12-01: embedding, tied concepts, ladders, and the sum below
+zero.** "the common wording for 'concept-vector step' is embedding, it is
+just a method like BOW to train the topography (?) of conceptual space. co
+the conceptual space topography should be trained from the activation over
+concepts, instead of the surface context. Proximity is learned from
+activation distances, such that concepts that fire together, collocate."
+"We already talked about its situation in the open-attention pass, after
+priming that follows PI and SIGMA edges. It should happen before the
+expectation round because that would set up an AR prediction loop that
+could be unstable, in case the expectation is expressed directly on the
+activation of the incoming concepts (which seems like a biological way of
+implementing habituation)." So the embedding runs in the open pass, after
+the priming and before the expectation round.
+
+"Room just means 'mutual parthood can create sufficient room [to hold the
+child indices beyond 8,16, etc]'. those concepts are better known as tied
+concepts. I still have some concern that tying word and objects will cause
+confusion based on their relative priming of one another, but this is a
+psychological feature; one triggers the other almost automatically, and
+interpret() is just a way to understand and mange that situation which
+would otherwise cause confusion. we may want to decrease the mutual
+reinforcement of those two, presumably we could do that in expectation
+phase as a means of habituation." Not built: lowering the mutual
+reinforcement of a tied word and object in the expectation phase.
+
+"Lets use the term ladder to replace column." A concept present at more
+than one order is a conceptual ladder.
+
+On the exclusive-or certificates: "'A basic concept whose sum is below
+zero' is problematic; we should not have a negative there if we have done
+the inversion correctly. where is that coming from?" It comes from the way
+up, not the way back: order zero's weights are signed, so the weighted sum
+of presences is below zero wherever the inhibiting inputs outweigh the
+others, and the hold at zero that follows has no inverse there.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
