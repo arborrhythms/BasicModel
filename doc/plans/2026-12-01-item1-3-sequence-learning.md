@@ -96,3 +96,9 @@ M0 or into M1.
 On the name (Alec, 2026-12-01): "M1 should be called relations, not links."
 The editor's sentences above say relation; his earlier words are left as he
 wrote them.
+
+On what it is for (Alec, 2026-12-01): "part of the point of sequence
+learning: if we train word-object and object-word often enough, we will
+build up a khorlo of isness." (*Khorlo*, Tibetan *'khor lo*: a wheel.) The
+word leads to the object and the object back to the word, each by a learned
+transition, and the two close a wheel.
