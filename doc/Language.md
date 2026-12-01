@@ -173,9 +173,8 @@ What cannot be reduced to one idea, such as chained phrases that refer to
 each other (he said (she said (hello))), is left as ideas with the
 references between them.
 
-**A word with no object.** A word that had no object reaches comprehension
-as a leaf whose object is the blank object `interpret` made for it with its
-meta concept: its value is zero and its order is one above its word's
+**A word with no object.** A word that has no object reaches comprehension
+as a leaf that stands for itself, its own concept
 ([below](#interpret-word-concept-to-object-concept)).
 
 The two stages have ties with Frege: the read writes
@@ -209,7 +208,7 @@ and `False` once any non-default operator rule (`part`, `equal`,
 ## Folds and orders in the grammar
 
 **What the grammar's `sigma` and `pi` bind to.** Nothing. The
-layers Pi, Not and Sigma are the model's one structure at every order, the
+layers Pi, ternary layer and Sigma are the model's one structure at every order, the
 first of them over the percepts
 ([Architecture](Architecture.md#sigma-and-pi-layers)); they are not
 operations a grammar chooses. So a unary
@@ -314,18 +313,15 @@ is this.
   active is absent on both lanes and is never evidence against.
 - **The request** is the output of `attend`: a mask over all concepts, on
   two lanes, and learned. It names a place in the tree of concepts, and the
-  more particular the concept asked for, the fewer words it selects. The
-  first request is the concept "words", which every word's concept is a
-  member of; it has a Not entry on the space character, so asking for words
-  lowers a part that holds a space. A concept "objects", which every
-  object's concept is a member of, is declared beside it ("Since we create the meta by hand, we might as well add the "objects"
-  concept also").
+  more particular the concept asked for, the fewer words it selects. It
+  starts small on every concept and is taught from what it reads; no
+  concept is declared for it to ask for.
 - **The salience map** is the request carried down to the percepts as a
   gradient of the asked concepts by the percepts of the sentence, taken from
   the open run. Each Sigma is passed by its weights, before its squash, so
   that a concept already lit still returns its percepts ("You said weights were better, lets do that"). It is conceptual attention,
   the analysis from above: carried by the transposes of the matrices of the
-  way up, through the Sigma, the Not and the first Pi's own entries, it
+  way up, through the Sigma, the ternary layer and the first Pi's own entries, it
   reaches a row's parts and its properties, and it has no weights of its
   own. It lands on what each event is and on its band of where wires, and
   the look is the intersection of the two.
@@ -410,7 +406,7 @@ default, and no form, row or symbol is made for the words read together.
 
 - A look whose extent holds two or more words returns their percepts
   together, and the basic level reads them at one time: the first Pi's rows
-  and the Not for all of them, and the concepts of order zero.
+  for all of them, and the concepts of order zero.
 - The read from a field to a point (`IdeaRead`, `ConceptualSpace.idea_stack`)
   gives one idea for the look, as it gives one for a whole sentence.
 - System 2 teaches it: when the grammar composes the same words one by one
@@ -584,8 +580,7 @@ as, the concept of the basic percept that MTM nominated for its form;
 at whatever order that object has. For example, *cat* returns a known cat
 kind if that is its association. Among several existing associations
 `interpret` reads the one expected, and where none is expected the one of
-highest order (below). A word with no object is given the blank object
-(below). A default call never adds a particular beside a known kind.
+highest order (below). A word with no object stands for itself. A default call never adds a particular beside a known kind.
 Reference orders follow
 [Lexicon](Lexicon.md#word-forms-and-concept-orders); the operator never
 reads the surface form, and no word is anchored to it.
@@ -601,33 +596,22 @@ A new word is perceived at once, but `interpret` cannot find it until MTM
 nominates its basic percept, which MTM does when the form recurs
 (`concept_mint_count` readings; a reading is one sentence of one stream, so
 a form that stands twice in a sentence is read once). Its concept of order
-zero comes with that row. When `interpret` interprets a
-word whose meta concept does not yet exist, it makes the meta concept with
-its structure. Where the word has no object, it makes with it the *blank
-object*: a new concept with no members, one order above its word, whose
-vector starts at zero ("Pure zero is even better, since
-magnitude is certainty in that space"). Neither is nominated by MTM. The
-word continues to exist by identity in `word DEF object`: an LTM1 row whose
-two references are the object and the word, both symbols named by identity and
-never by their codes, so what training does to either code never redirects a
-definition; the row reads as a definition from its referents' types
-(`DefinitionIndex`). `interpret` alone writes these rows (`Interpret.define`),
-and the closing alone writes assertions. Where
-the field discovers objects, the DEF row is completed when that field
-admits its case. Word admission never takes the case's place. Refusal
-leaves no partial word or definition.
+zero comes with that row. A word's object is the concept that the word
+reads and that reads the word: the two are tied concepts, each reading the
+other at a raised rung of its ladder. `interpret` returns that concept, or
+no object, and then the word stands for itself. `Interpret.define` alone
+states such a reading (`ConceptualSpace.read_each_other`), and the closing
+alone writes assertions. Word admission never takes the case's place.
+Refusal leaves no partial word or definition.
 
-One derived index provides form/unit → word, word → objects, and
-object → words. It owns generation's lexical inverse as well as forward
-resolution; learned-code changes do not change its answers. Old META
-checkpoints migrate to DEF rows.
+One derived index (`DefinitionIndex`) provides form/unit → word, word →
+objects, and object → words, read from the store's graph
+(`ConceptStore.mutual`). It owns generation's lexical inverse as well as
+forward resolution; learned-code changes do not change its answers.
 
 The eager word transaction runs before a graph; the serial tensor face
 publishes the resolved object's activation and atom. Sentence boundaries
-retain recognized-word and category-codebook work. A DEF row has its own
-fixed `.when`; re-reading refreshes its recency timestamp. It can be
-forgotten, after which the word is interpreted afresh. It has ordinary
-row provenance and does not inherit the sentence's source trust.
+retain recognized-word and category-codebook work.
 
 **`interpret` is optional and initially forced.**
 "Interpretation can be initially forced since words are so often meaningful
@@ -655,7 +639,7 @@ reverse is the form itself. The tokens and the null-concept are in
 [Orders §11](Orders.md#11-pointers-identity-and-relations-across-known-concepts),
 "The three readings forced".
 
-**Grounding is textual.** The model perceives word forms (letter parts and wholes) and forms word-concepts from them. A word-concept references an object-concept of any order: "Bill" an individual, "water" a mass, "chair" a count kind. Since the model experiences only text, a word gets an object-concept of its own, the blank object `interpret` makes for it, and the model learns about that object from what the text states: a definition ("a table has a top and four legs") adds parts to the conceptual mereology, and a kind statement ("tables are furniture") adds to the conceptual hierarchy. There is no perceptual grounding stage. A newly minted object-concept is nearly empty, resemblance between words arrives through what the text says of them rather than through percepts, and lessons demand behaviors, never non-empty meanings.
+**Grounding is textual.** The model perceives word forms (letter parts and wholes) and forms word-concepts from them. A word-concept references an object-concept of any order: "Bill" an individual, "water" a mass, "chair" a count kind. Since the model experiences only text, a word's object is a concept tied to it, and the model learns about that object from what the text states: a definition ("a table has a top and four legs") adds parts to the conceptual mereology, and a kind statement ("tables are furniture") adds to the conceptual hierarchy. There is no perceptual grounding stage. An object-concept is nearly empty at first, resemblance between words arrives through what the text says of them rather than through percepts, and lessons demand behaviors, never non-empty meanings.
 
 **What `interpret` creates.** "the interpret() operator in
 our grammar should create a symbol, and we do not symbolize all concepts to
@@ -665,21 +649,20 @@ participate in feeling or the mereological hierarchy. relative to each other,
 they may be sorted freely. So interpretation is the act of mapping such a
 representation to an object, for which there is no initial basis."
 
-- **The structure.** When a word is created, so is
-  "meta-concept(symbol(word-concept), symbol(object-concept))". A meta-concept
-  is a concept that combines the symbol for the word-concept and the symbol
-  for the object-concept; meta-concepts are introduced on page 112 of *The
-  Whole Part*, one of the books attached to the author's ORCID record
-  ([0000-0002-6570-7571](https://orcid.org/0000-0002-6570-7571)). In the
-  code the meta-concept is the DEF row `Interpret.define` writes, the
-  dictionary below is `DefinitionIndex`, and the sibling search is
-  `InterpretLayer.denotations`.
+- **The structure.** In *The Whole Part* a word and its object are joined by
+  "meta-concept(symbol(word-concept), symbol(object-concept))", a concept
+  that combines the symbol for the word-concept and the symbol for the
+  object-concept (page 112; one of the books attached to the author's ORCID
+  record, [0000-0002-6570-7571](https://orcid.org/0000-0002-6570-7571)). In
+  the model the two are tied concepts, each reading the other, with no
+  concept above them: `Interpret.define` states the reading, the dictionary
+  below is `DefinitionIndex`, read from the store's graph, and the sibling
+  search is `InterpretLayer.denotations`.
 - **A symbol of one concept.** "The symbol of a single concept is admissible,
   and perhaps necessary for a zero-D thing."
 - **Who makes a symbol.** Symbols are held apart from concepts and have no
   dimensions ([Orders](Orders.md)). A symbol is made when MTM nominates it
-  on recurrence, or by `interpret` for a meta concept, and never when a
-  concept is allocated.
+  on recurrence, and never when a concept is allocated.
 - **Its two names.** "let's use name() and interpret()." `interpret` takes
   a word to its object and `name`, its generate face, takes an object to
   its word. Saying what a present thing is, with no word given, is `name`:
@@ -688,20 +671,21 @@ representation to an object, for which there is no initial basis."
   from the field, with no words, and says that class's word
   (`InterpretLayer.reverse`, `lexical_form`), accepted under the evidence
   kind `perception`.
-- **The trust of the mapping** is one for now: "the trust of a words mapping
-  is really something the architecture should be setting based on success.
-  lets just use one, and flag it" ([FutureWork](FutureWork.md)). An object
-  reached through a read word is at trust one as well ("which we should set at 1 for now, along with the object-concept's trust"). A stated definition keeps its speaker's trust.
+- **The trust of the mapping.** The mapping has no trust of its own: "The
+  trust index is presumably not necessary, if you mean the one between word
+  and object, because they become the same thing in the graph" (Alec,
+  2026-12-01). An object reached through a read word is at trust one ("which we should set at 1 for now, along with the object-concept's trust"). A stated definition keeps its speaker's trust.
 - **How the mapping is learned.** "so we learn word
   generalizations, and we learn object generalizations, and THEN we learn
   word-object meta-concepts, because those are concsistently associated.
   there isnt a statistic that will magically produce identity across
-  independent tokens." Helen Keller could feel the letters w-a-t-e-r spelled
+  independent tokens." (The meta-concept is, in the model, the tie of word
+  and object.) Helen Keller could feel the letters w-a-t-e-r spelled
   into her hand, and she could feel water; for weeks the two were unrelated.
   At the well-house the word was spelled into one hand while water ran over
   the other, and the two became one thing (Keller 1903; Percy 1975). The word
   had been learned from its own recurrences, and the object from its own, in
-  another modality; the meta-concept that joins them was learned third, from
+  another modality; the tie that joins them was learned third, from
   their consistent association. In the model a word generalization and an
   object generalization are each a row that MTM nominates, with its
   concept, from their own occurrences; an occurrence keeps its place and
@@ -717,13 +701,15 @@ representation to an object, for which there is no initial basis."
   Farrar, Straus and Giroux.
 - **The dictionary.** "We can collect all meta-concepts under a symbol for
   fast access, which will basically act like a dictionary, and act as a cue to
-  the architecture that an object should be interpreted."
+  the architecture that an object should be interpreted." In the model the
+  dictionary is `DefinitionIndex`, over the tied words and objects.
 - **The substitution.** `interpret`, "on seeing something interpretable, will
   replace word-concept with (one of) the object-concepts found under that
   meta-symbol (this will also handle polysemy)". It finds the object by its
   fellow member: "calling interpret(word-symbol) will do a sibling search
   under the meta-concept for the word; it already knows that it cant replace
-  itself with itself." Where a word has several objects, `interpret` reads
+  itself with itself." In the model the sibling is the concept that the word
+  reads and that reads the word. Where a word has several objects, `interpret` reads
   the one expected ("How one object is chosen when a word
   has several: expectation"), and where none is expected the one of
   highest order.

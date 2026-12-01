@@ -109,7 +109,7 @@ separate over the weights"). Either way each sentence makes one optimizer step.
 | Owner | Parameters | Trained by |
 |---|---|---|
 | reconstruction | perception codebooks, conceptual definitions, the compose and generate operators, the compose chooser, and every parameter no other owner claims | the input and order-zero reconstruction losses and compose lessons; the chooser rewards (owner `chooser`) use the same parameter set |
-| expectation | the conceptual components (`IndependentComponents`, including the bind resolver `reference_close`), the shared `ActivationPredictor` (`_inter_predictor`) and word predictor, `expect`'s spread on the structure's own Pi, Not and Sigma (`ConceptSpread`; it has no map of its own), the read from a field to one point (`idea_stack`) and the percept predictor (`PerceptExpectation`: context and moments update at each arrival, and its parameters receive the accumulated arrival error once, in the sentence's update) | expectation terms whose targets and sources are detached, so a predictor never trains what it predicts; `expect` by omission (`expectation.concepts`); the read to a point by the kept sentence's idea (`expectation.idea`); also `expectation.bind_score_function` |
+| expectation | the conceptual components (`IndependentComponents`, including the bind resolver `reference_close`), the shared `ActivationPredictor` (`_inter_predictor`) and word predictor, `expect`'s spread on the structure's own Pi, ternary layer and Sigma (`ConceptSpread`; it has no map of its own), the read from a field to one point (`idea_stack`) and the percept predictor (`PerceptExpectation`: context and moments update at each arrival, and its parameters receive the accumulated arrival error once, in the sentence's update) | expectation terms whose targets and sources are detached, so a predictor never trains what it predicts; `expect` by omission (`expectation.concepts`); the read to a point by the kept sentence's idea (`expectation.idea`); also `expectation.bind_score_function` |
 | output | output space, answer attention and record reader, the conceptual space's `IntuitionLayer` and the generate policy; named output concepts also own their sparse coefficients | supplied-answer costs; the generate policy also takes the generate lessons (owner `generate_lesson`) |
 | attention | `attend`'s map, from the understood prefix to the request over all concepts | The reading lesson teaches the request. With separate ownership its `reading_policy` term reaches the shared chooser. |
 
@@ -148,12 +148,12 @@ else. Where an expectation gain is configured, the gain multiplies the signal
 detached (`Expectation.gain_field`), so a predictor cannot learn to mispredict
 in order to brighten a signal or to over-predict in order to silence it. At
 the conceptual layer the expectation is made at each look on the
-structure's own Pi, Not and Sigma ([Expectation](ExpectationRetention.md)),
+structure's own Pi, ternary layer and Sigma ([Expectation](ExpectationRetention.md)),
 whose output is also the spread that primes attention, the chooser and
 retrieval, read detached; it is taught stage by stage, each order's expected
 values against what the look brings there (`expectation.percepts`,
 `expectation.concepts`), and no cost of it crosses a stage or passes through
-the way back. `intuit` has a Pi, Not and Sigma of its own
+the way back. `intuit` has a Pi and Sigma of its own
 outside the architecture: it writes the intuited field into the open basic
 field, marked as intuition, and closes it along the definitions
 (`FieldProjection.close`); its map is taught by the field that thought
@@ -364,8 +364,8 @@ pullback from its recorded forward input; earlier sentence graphs stay cut.
   `attend`'s mask over all concepts on two lanes, is carried down through the
   matrices of the way up as a gradient of the asked concepts by the
   sentence's percepts, taken from the open run. Each Sigma is passed by its
-  weights, before its squash; the Not gives each of a row's two lanes its
-  share; and each Pi is passed by the derivative of its product at the values
+  weights, before its squash; the ternary layer gives each of a row's two
+  lanes its share; and each Pi is passed by the derivative of its product at the values
   of the open run, the first Pi onto every member of a row, its parts and its
   properties. It is computed by the transposes of the same sparse matrices
   with the Pi's local derivatives kept from the open run, so it has no
@@ -406,13 +406,12 @@ pullback from its recorded forward input; earlier sentence graphs stay cut.
   concept has a weight on a where wire; what is put back at a place is built
   through the what and the where together
   ([Training](Training.md#within-sentence-reconstruction-objective)).
-- **Membership is learned under a penalty, above order zero.** The Pi's
+- **Entries are learned under a penalty, above order zero.** The Pi's
   entries and the Sigma's entries above order zero are both penalized, so
   that what is learned can be read from the rows; the penalty thins the
-  values of entries that exist and does not make a matrix sparse. The
-  structure of a meta concept is never thinned. The Sigma of order zero,
-  sparse over the signed values of the basic percepts' rows, is not
-  penalized. The order-zero Pi holds
+  values of entries that exist and does not make a matrix sparse. The Sigma
+  of order zero, each concept reading `sigmaInputs` basic percepts' rows
+  through the wiring space, is not penalized. The order-zero Pi holds
   only the mereology's entries, a percept over its parts and wholes, and no
   concept writes into it ([Architecture](Architecture.md#sigma-and-pi-layers)).
 
@@ -437,8 +436,8 @@ seen rows; the relevance weight it returns is one plus the signed desire
 channel and, where the parallel path supplies it, the detached expected
 concept activation that `expect` gives (`_expected_knowing`), so the
 expectation is the spread.
-No diffusion over definition edges or occurrence rows remains, and no stream
-primes another. Symbols with surfaces are byte candidates; all valid rows
+There is no diffusion over definition edges or occurrence rows, and no
+stream primes another. Symbols with surfaces are byte candidates; all valid rows
 enter answer context with their priming weights. Signed inhibition below
 neutral is preserved.
 
@@ -548,7 +547,7 @@ the gradient leaves a weight whose objective is at its floor where it is.
 
 ## One map used both ways: what its gradient can teach
 
-System 1's basic level (Pi, Not, Sigma, with the percept codes) is one set of
+System 1's basic level (the first Pi and the Sigma of order zero, with the percept codes) is one set of
 parameters used in two directions: up, from percepts to the basic field, and
 back, from the basic field to percepts. The way back has two users, the
 reconstruction and the output. This section is an analysis of what a cost can

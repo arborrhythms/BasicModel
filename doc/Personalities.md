@@ -24,13 +24,18 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   "resemble animal cognition (cognition without negation or symbols)". It
   has order zero and nothing above (Alec, 2026-11-30: "order one is
   symbols, so Animus does not have that"). Order zero's weights are signed
-  and its concepts are presences, from 0 to 1. So a present percept can
-  lower a basic concept, to nothing and no further: Animus has inhibition
-  and no negation. Inhibition is enough for what animals are known to
-  learn, a signal that the expected thing will not come (conditioned
-  inhibition) and one cue or the other but not both (negative patterning);
-  both are cited from memory (Pavlov; Rescorla). It holds nothing to be
-  not so: "it does not negate ideas" (Alec, 2026-11-17). Whether animals
+  and its basic concepts run from -1 to 1. An absent percept contributes
+  nothing, so a basic concept goes below zero only where something present
+  tells against it (Alec, 2026-12-01: "We infer the absence of a thing by a
+  negative weight on another things presence, the thing itself has at most
+  a non-presence, not an asserted absence. This ties in a bit with
+  non-affirming negation."). Animus has these inferred absences and no
+  symbol, so it has no idea to deny: "it does not negate ideas" (Alec,
+  2026-11-17). Such a denial, one present percept telling against one basic
+  concept, is enough for what animals are known to learn, a signal that the
+  expected thing will not come (conditioned inhibition) and one cue or the
+  other but not both (negative patterning) (editor's reading); both are
+  cited from memory (Pavlov; Rescorla). Whether animals
   can negate ideas is an open question, and the number of orders Animus is
   given is the parameter that would follow the answer. The evidence so far:
   absence is learned poorly when it is the only cue (the feature-positive
@@ -47,9 +52,10 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   using its higher-order logic (and possibly continues learning)". It differs
   from Animus in having once had symbols: what it learned with them is still
   in its weights and its memory when the higher orders are turned off.
-  The Not is removed in it at every order (Alec, 2026-11-24: "Add also the
-  removal of NOT at all orders to Augustine"). A denial is a weight below
-  zero in a Sigma above order zero, so in Erasmus those weights are held at
+  It has no denial above order zero (Alec, 2026-11-24: "Add also the
+  removal of NOT at all orders to Augustine"; the NOT he names is, in
+  current terms, a Sigma's weight below zero). A denial is a weight below
+  zero in a Sigma, so in Erasmus those weights above order zero are held at
   or above zero (this construction is the editor's reading): no concept
   tells against another, so every concept it has is a positive one, with a
   positive meaning and no negation, and it speaks only of what is
@@ -60,8 +66,10 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   speech analysis as well as synthesis" (Alec, 2026-11-24). A single
   scale on the weights below zero above order zero, from nothing to all,
   sets how far the model thinks in what is not the case, in what it
-  understands of speech as in what it says. Order zero's inhibition is not
-  negation and is left as it is.
+  understands of speech as in what it says. Order zero's denials, each one
+  present percept telling against one basic concept, deny no idea and are
+  left as they are (editor's reading; "at all orders" may ask for them to be
+  held too).
 - **Basho** is "the basic model that only speaks using basic level
   grammar": it "writes without using any relations, only ideas". "I think
   that is still permitting higher-order and thus negation, but the grammar
@@ -108,10 +116,11 @@ arithmetic and as gain and loss in the felt world of the number modality,
 and what is read is whether a low-order mind that cannot answer the first
 answers the second, and whether in the fuller minds the concept of a number
 below nothing is lit together with the feeling. The same line may run
-through the words for feelings: "I don't feel happy" is a happiness
-lowered to nothing by a present feeling, which Animus has, and "I feel
-unhappy", read as happiness below nothing, is the imagined, which it has
-not
+through the words for feelings: "I don't feel happy" is a happiness told
+against by a present feeling, below zero at order zero, which Animus has,
+and "I feel unhappy", read as a happiness asserted below nothing with
+nothing present to tell against it, is the imagined, which it has not
+(editor's reading)
 ([Philosophy](Philosophy.md#the-language-of-feeling-may-be-strictly-positive-a-possibility-alec-2026-11-30)).
 The question sets carry such pairs, and what is read is which of the two
 each personality produces and what is lit when it does.
@@ -120,8 +129,8 @@ each personality produces and what is lit when it does.
 imaginary nature? Do we have any hope of demonstrating that with a model?"
 Unkindness is of three kinds, and the layers place them apart. Neglect is
 the 0 of [the table](Philosophy.md#three-values-at-order-zero-privation-and-the-three-natures-alec-2026-11-30),
-a privation and no thing. Aversion is inhibition at order zero, a present
-thing lowering a concept, which Animus has. Ill will (blame, contempt,
+a privation and no thing. Aversion is a denial at order zero, a present
+thing telling against a basic concept, which Animus has. Ill will (blame, contempt,
 revenge, "they are not like us") needs a denial above order zero: a state
 of affairs that is not the case, taken as a thing. An insult in a positive
 sentence needs no denial and is a false relative truth. So the claim to test is that
@@ -144,7 +153,7 @@ they are built.
 | | Thinks with | Speaks | Expected as a personality |
 | --- | --- | --- | --- |
 | **Basis** | every order, with denial | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
-| **Animus** | order zero alone: presences, with inhibition and no denial | what is present | bound to the present: approaches and avoids, is held back by a warning sign, says nothing abstract, denies nothing, and cannot deceive |
+| **Animus** | order zero alone: basic concepts from -1 to 1, below zero only where something present tells against them; no symbol | what is present | bound to the present: approaches and avoids, is held back by a warning sign, says nothing abstract, denies no idea, and cannot deceive |
 | **Erasmus** | every order, no weight below zero above order zero | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
 | **Basho** | every order, with denial | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
 

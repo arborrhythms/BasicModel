@@ -258,7 +258,7 @@ The two towers stay **in-kind**: `PartSpace` *composes parts $\to$ parts*
 and `WholeSpace` *analyses wholes $\to$ wholes*, and the **concept is the
 cross-tower link**: the first Pi alone reads the codes, and an order-0
 concept reads the basic percepts' rows, each a row of the first Pi over its
-parts and its wholes, through the Not (see
+parts and its wholes, each a presence from 0 to 1 (see
 "Basic-percept premises" below). At init PartSpace
 has primitive parts and WholeSpace has supplied property rows defined over
 primitive input. The attended field binds their location and level.
@@ -351,19 +351,18 @@ the other.
   occurrence to the next and is never an identity or a key: it keeps only
   its role as a place.
 - **Implicit (the layers).** The same content is held in the matrices of
-  one structure, a Pi, a Not and a Sigma, at every order
+  one structure, a Pi, the ternary layer and a Sigma, at every order above zero
   ([Architecture](Architecture.md#sigma-and-pi-layers)). A row of a Pi is a
   basic percept at order zero, or a symbol above it, a thing: it is made
   implicitly by the Pi or nominated by MTM when its constituents always
   occur together, and each row brings one concept of the Sigma above it to
   start with. A basic percept's constituents are coordinates of perceptual
   space and a symbol's are coordinates of conceptual space; each row is a
-  cone over the coordinates its members share. The Not
-  offers each row's value and not-value, and a concept is one signed value,
-  $y_c = \tanh(\sum_i w_{ci} s_i)$, a kind, whose size is its certainty.
-  Its weights are at zero or above; the Not is the only place a sign is
-  changed, and a Not entry is a concept's entry that reads a row's
-  not-value. The many-to-one abstraction lives on the Sigma's entries; the
+  cone over the coordinates its members share. Above order zero the ternary
+  layer gives each row's one signed value, for less against, and a concept
+  is one signed value, $y_c = \tanh(\sum_i w_{ci} s_i)$, a kind, whose size
+  is its certainty. Its weights are signed, and a denial is a weight below
+  zero. The many-to-one abstraction lives on the Sigma's entries; the
   Pi's entries at order zero are the mereology, a percept over its parts and
   wholes.
 
@@ -384,16 +383,16 @@ never by the number of constituents.
   $[0, 1]$ and exact dominance at 1, with no set-valued operand mixed into
   a distance.
 
-- **Parthood is preserved by Pi and Sigma while no Not entry is read.** A
+- **Parthood is preserved by Pi and Sigma while no denial is read.** A
   map whose weights are all zero or above keeps the order of its inputs:
   where one vector is at or below another in every coordinate, so are
   their outputs. Checked on 4,000 such pairs, this holds for a Pi with any
   entries of zero or above, for a Sigma $\tanh(\sum_i w_{ci} s_i)$ with
   every $w_{ci}$ at zero or above, and for the union $1 - \prod(1 - x)$, and fails as soon as the Sigma has
-  one Not entry. A Pi's output lies at or below every input it reads and
+  one denial. A Pi's output lies at or below every input it reads and
   the union's at or above, so the Pi makes the order below and the union
   the order above. Monotone weights cannot make evidence against; that
-  takes the against lane or a Not entry. The two lanes keep "both" `[1, 1]`
+  takes the against lane or a denial. The two lanes keep "both" `[1, 1]`
   apart from "neither" `[0, 0]`. See
   [Spaces.md "Monotonicity of the lift / lower chain"](Spaces.md#monotonicity-of-the-lift--lower-chain).
 
@@ -541,9 +540,9 @@ the property tower ) are evidence against"). A holder is a stored form that
 holds it as a run: `archery` for `archer`. The holders that count are the
 nearest, those that add the fewest characters
 (`WordIdentity.nearest_holders`), since a short form is held by hundreds of
-words. The form's code holds nothing of them. The form's concept is given an
-entry of its Sigma on each holder's row, written at zero (`link_holders`);
-where the gradient takes it below zero, finding the holder tells against
+words. The form's code holds nothing of them. The form's concept may read
+each holder's row (`BasicPercepts.holder_rows`) among the inputs its wiring
+gives it, begun at the random start; where the gradient takes it below zero, finding the holder tells against
 the concept.
 
 **A whole is a row of the table of wholes** ("we should
@@ -592,8 +591,8 @@ lies inside the other.
 need something driving that analysis top-down just like synthesis drives
 bottom-up part construction"). No Sigma writes into the wholes half of a
 code. A request over concepts is carried down by the transposes of the
-matrices of the way up, through the Sigma's weights, the Not and the first
-Pi's own entries, onto every member of a row, its parts on the part tower
+matrices of the way up, through the Sigma's weights, the ternary layer and
+the first Pi's own entries, onto every member of a row, its parts on the part tower
 and its properties on the property tower, and onto its where
 ([Architecture](Architecture.md#one-attention)). Two forms such as `archer` and `archery` are told apart by their parts
 (`archery` has parts `archer` lacks), by their wholes, or by a class of
@@ -754,8 +753,8 @@ and analysis cuts (`byte`, `word`, `raw`, `sentence`, `grammatical`) are
 legacy front ends dispatched by `bin/Legacy.py`. The two towers mirror each
 other in the code: the parts half grows from all zeros by the OR of its
 parts, and the wholes half shrinks from all ones by the AND of its wholes.
-Evidence against is perceived, on each half's against lane, and no percept
-is negated: a sign is changed only by the Not, through a Not entry.
+No percept is negated and nothing is read against a percept: a sign is a
+Sigma's weight, and a weight below zero is a denial.
 Rank is mereological level in both towers, and all ranks use the same
 `[0,1]^D` membership cube. Conceptual order counts symbolizations.
 
@@ -822,24 +821,20 @@ symbolic layer, so no symbolic order needs a mereological read.
 Mereological bounds belong to perception. `BasicPercepts.subspace_bounds`
 takes the greatest of a percept's parts' codes for its parts half and the
 least of its wholes' codes, its own tightest whole among them, for its
-wholes half; `BasicPercepts.against` gives its against lane.
+wholes half.
 `FormContainment.audit` checks those rows and their boundaries.
 
 **A basic percept is a row of the first Pi** over its parts and wholes
-(`PerceptPi`, `bin/OrderZero.py`). The row selects for and against ("Pi should select both strong for and strong against"). Its for
-entries are its parts and wholes, joined by the product, so each must be
-present. Its against entries are the parts that its nearest holders add,
-joined by the union, so any one present tells against it: the row of
-`archer` reads for 1 and against 0 on `archer`, and for 1 and against 1 on
-`archery` (`PerceptPi.opposed`). In a row the run of parts is the percept's
-presence, read wherever it lies in the extent and the same on both lanes,
-since a run of parts has no against of its own. The wholes are read where
-the run lies, on their own lanes: the for lane is the product of the wholes'
-for lanes, and the against lane the union of their against lanes, since one
-whole witnessed not to hold denies the row. So the character `7` under the
-property "capital" reads for 0 and against 1. A single row is for or
-against; "both" stands across the rows of one reading, one row carrying a
-property for and another against.
+(`SparsePiLayer3`, `bin/OrderZero.py`). It reads for alone. Its entries are
+its parts and wholes, joined by the product, so each must be present. In a
+row the run of parts is the percept's presence, read wherever it lies in the
+extent; the wholes are read where the run lies. So the row of `archer` reads
+1 on `archer` and 1 on `archery`, and the character `7` under the property
+"capital" reads nothing. What tells `archer` from `archery` is the row of
+`archery`, present at the same place, which the concept of `archer` may come
+to read with a weight below zero. "Both" is a concept's and never a row's:
+it stands across one reading, one entry above zero and one below zero found
+together.
 
 A row exists only when MTM nominates it on recurrence, and each nominated
 row brings one concept of order zero to start with. A basic percept is an
@@ -854,6 +849,6 @@ unite at the basic percept, and above it only symbols are collected. So a
 concept above order zero carries no perceptual form: neither a centroid of
 the percepts it collects nor a copy of its word's code. "symbols should not take the centroid of the percepts that they collect;
 they are epistemic points." A reader that needs such a concept's form takes
-its word's, through the definition that maps the word to it. The way back
+its word's, through the tie of the word and it. The way back
 inverts the first Pi exactly and gives each percept its parts
 ([Spaces](Spaces.md#common-order-zero-reverse)).

@@ -33,7 +33,7 @@ only, and on the serial path expectation selects no concept.
 
 The conceptual spread that primes attention, the chooser and retrieval is
 `expect`, and it has no map of its own. It is the reconstruction made in
-stages on the structure's own Pi, Not and Sigma (Alec, 2026-11-19: "a
+stages on the structure's own Pi, ternary layer and Sigma (Alec, 2026-11-19: "a
 reconstruction that happens in stages: we are predicting the state of
 percepts, concepts, and output. using the existing architecture will allow us
 to to sparse in interconnection, which should help amplify the salience").
@@ -155,14 +155,14 @@ Intuition is not expectation (Alec, 2026-11-19: "if expectation comes from
 the arch, please let intuit have the pi-not-sigma that exists outside of the
 architecture. We should not call it "the expected field", since it is called
 from an operator, whereas expect is built in to a model parameter").
-`intuit` is an operator of thought, and it has a Pi, Not and Sigma of its own
+`intuit` is an operator of thought, and it has a Pi and Sigma of its own
 that stands outside the architecture: a stacked sigma-pi map (`SigmaPiStack`)
 from the observed concepts of order zero, both lanes, to the same concepts. A
 stacked sigma-pi map is a row of fused pairs (`SigmaPiLayer`), each the
 structure of every order: a Pi of unsigned rows, each row the product of its
 inputs' memberships on one lane raised to weights at zero or above, then a
-Sigma, $\tanh(x\,U)$ with no bias, whose entries are for or Not and which
-gives one signed number in $[-1, 1]$ for each output
+Sigma, $\tanh(x\,U)$ with no bias and signed weights, over each row pair's
+for less against, which gives one signed number in $[-1, 1]$ for each output
 ([Architecture](Architecture.md#sigma-and-pi-layers)). It starts by adding
 nothing, since its last Sigma's weights start at zero. When thought calls
 `intuit`, the map gives the *intuited field*; the operator joins it into its

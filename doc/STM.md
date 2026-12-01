@@ -765,21 +765,16 @@ when it was seen leaves nothing, where a word stood is not kept, and `reverse`
 returns the percepts that the concepts' definitions give at the recall. See
 [Architecture](Architecture.md#episodic-and-semantic-memory-in-the-two-systems).
 
-**Definitions.** `interpret` writes a new word's definition as one `LTM1` row
-of two `SYMBOL` references, `(object, word)`
-(`Interpret.define`): a new word costs one inventory row, which becomes the
-object's, and this one row. The definition has no time, like every relation,
-and is dropped by forgetting like any row. A word read as its object is
-mapped at trust one, and so is the object it reaches ("At
-one for now"); a definition that a sentence states takes that sentence's
-trust, which is zero in a conversation. Its two references name identities, never
-content, so what a concept's code becomes in training cannot redirect a
-definition, and they imply no order between word and object. A word with
-several objects, or an object with several words, has one row per pair, and
-reading a defined word again appends nothing. One derived index over these
-rows (`Definitions.DefinitionIndex`) finds the word for a form or unit, a
-word's objects and an object's words without scanning; appends update it, and
-load and compaction rebuild it.
+**Definitions.** `Interpret.define` makes a word and its object tied
+concepts: each reads the other in the concept store, at a raised rung of its
+ladder, by entries that are learned as any entries are; no `LTM1` row is
+written for it. A word read as its object is mapped at trust one, and so is
+the object it reaches ("At one for now"). A word with several objects, or an
+object with several words, has one tie per pair, and reading a defined word
+again states nothing new. One derived index over the store's graph
+(`Definitions.DefinitionIndex`) finds the word for a form or unit, a word's
+objects and an object's words without scanning; it is rebuilt when the
+store's entries change.
 
 **Checkpoints.** Each store saves its declared columns and auxiliary state
 through `state_dict`; caches are rebuilt and never saved, and nothing rides a

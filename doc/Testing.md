@@ -834,8 +834,8 @@ these tests, run on its own source.
   checks the construction-time free-generation limit and preserves complete
   recorded-derivation replay independently of it.
 - **Trust.** `test_trust_round1.py` certifies concept radii, ordered
-  effective relation evidence, the definition-index threshold and lexical
-  admission; its `close_named_sign` closes a kept sign through
+  effective relation evidence, a word's object read with no threshold of
+  trust between the two, and lexical admission; its `close_named_sign` closes a kept sign through
   `define_pending(null_referent=True)`, with no explicit promotion.
   `test_trust_round2.py` certifies kept uses, argument agreement and shared
   membership, the curriculum measurements against hand counts (readiness needs

@@ -770,8 +770,8 @@ is the object.
   scene. What attention excludes is *not taken up*: not conceived, no trace,
   no absence. Where there is a prediction it only biases where attention
   opens: what primes attention, the chooser and retrieval is the field
-  expectation gives, made at each look on the structure's own Pi, Not and
-  Sigma, read detached, and it selects without adding anything.
+  expectation gives, made at each look on the structure's own Pi, ternary
+  layer and Sigma, read detached, and it selects without adding anything.
 - **Where there is also a prediction, it is applied to everything but the
   object.** The context is dimmed to the extent that it was expected, and
   the object of observation is conceived in full, expected or not. This is
@@ -796,7 +796,7 @@ is the object.
   remembered frame, the bound roles are what was expected, and what stands
   out is the answer.
 
-Intuition, `intuit`, has a Pi, Not and Sigma of its own outside the
+Intuition, `intuit`, has a Pi and Sigma of its own outside the
 architecture: when thought calls it, its map gives the intuited field, which
 the operator writes into knowing, marked as intuition, and carries up the
 orders. It is not the expected field. Applying a stored implication is a
@@ -863,16 +863,15 @@ and, of how it can then be formed at all:
 Three things follow, each a property of the layers and none a rule added to
 them.
 
-- *Nothing cannot be negated.* The Not exchanges a concept's two lanes. A
-  concept with no evidence has nothing on either, and the exchange of
-  nothing is nothing. So no order of the hierarchy turns an unlit concept
+- *Nothing cannot be negated.* An absent input contributes nothing, and a
+  weight below zero on nothing is nothing. So no order of the hierarchy turns an unlit concept
   into its denial: silence about a letter never becomes "not a letter".
   This is the privation of Augustine in the model's terms: an absence has
   no being of its own to be read.
 - *What is present can tell against.* Where a digit's percept is found, a
   concept of the letter may hold a weight below zero on that percept. The
-  letter's concept is then lit against, and a Not above it lights "not a
-  letter". The denial is carried, entirely, by something that is there.
+  letter's concept is then below zero there: "not a letter" at that place.
+  The denial is carried, entirely, by something that is there.
 - *So a denial is always somewhere.* The percept that tells against has a
   place, and the concept it tells against is read at that place. "Not a
   letter" is true of a place where something else stands. An empty place
@@ -898,15 +897,16 @@ some day).**
 
 This settles what was first left open here. A percept of nothing is ruled
 out: a presence caused by no thing would be something from nothing. And
-"nothing" is no order-zero concept, since order zero has no negation
-(above, and the spoon and the fork below). It first exists where the first
-Not stands, one order up, as the denial of every concept of order zero,
+"nothing" is no order-zero concept, since at order zero a concept is told
+against only by something present (above, and the spoon and the fork
+below). It first exists one order up, where a concept reads the concepts of
+order zero, as the denial of every one of them,
 which is why it is "defined only via relative truth, not absolute" (Alec,
 the same day): it is said wholly by way of the things it denies and has no
 content of its own, like a hole, which is defined only by what is around
 it. What a test of it has to show, when one is built: as the layers stand,
-the Not of a concept with no evidence reads nothing, so a concept made only
-of such denials is unlit where no thing is found; the test is whether
+a weight below zero on a concept with no evidence gives nothing, so a
+concept made only of such denials is unlit where no thing is found; the test is whether
 "nothing" is read there all the same, and by what.
 
 What it rules out is the complement taken as a percept: reading "outside
@@ -932,10 +932,11 @@ percept, so at that place the fork's concept is read against. There is one
 event, the spoon's presence, and it is read twice: as the spoon, by its own
 content, and as telling against the fork, by a weight in another concept's
 Sigma. No row at order zero is "not-fork", nothing is perceived as missing,
-and no percept stands for what did not come. A concept of not-fork needs the
-Not, which first stands above order zero. This settles what a weight below
-zero may be at order zero: one percept, present at a place, telling against
-a concept at that place, and never the denial of a concept.
+and no percept stands for what did not come. The fork's concept below zero
+there is an inferred absence; a concept of not-fork, the fork's concept
+denied as a thing, first stands above order zero. A weight below zero at
+order zero is one percept, present at a place, telling against a concept at
+that place.
 
 Shantideva opens the ninth chapter of the *Bodhicaryavatara* with the two
 truths (9.2): there are the relative and the ultimate; the ultimate is not
@@ -974,9 +975,9 @@ disputed, read by some as the incompleteness of any one view and by others
 as all things merged in the one that is met). Either way it is the spoon
 and the fork. Perception is not a reflection that holds both a thing and
 its other; what is met is lit, and what is not met is not lit against, it
-is dark. The fork at the spoon's place is not seen to be absent. It is
-unlit, and only a concept above, by a weight learned on the spoon, says
-"not a fork".
+is dark. The fork at the spoon's place is not seen to be absent. No percept
+of it is lit, and only its concept, by a weight learned on the spoon, is
+read against there: "not a fork" is inferred, never seen.
 
 ### Three values at order zero: privation and the three natures (Alec, 2026-11-30)
 
@@ -996,14 +997,13 @@ Alec, on the last row:
 > a -1 from a signed sigma at basic level [...] does not allow the presence
 > of an imaginary, as would a higher-level negation.
 
-The concept's own value is a presence and is held at or above zero, so what
-tells against it lowers it to nothing and no further. This is inhibition
-and not negation: the concept is quieted, and nothing is held to be not so.
-A weight below zero can only take away, and only where a percept stands.
-Nothing at order zero is lit by an absence. Above order zero a concept's
-value is signed, what is for it less what is against it, and a weight below
-zero on a concept that is denied lights its reader, so a concept can be lit
-by the denial of another with no percept behind it. That is the first place
+The concept's own value runs from -1 to 1, and it goes below zero only
+where what is present tells against it: an inferred absence, which holds no
+idea to be not so. A weight below zero can only take away, and only where a
+percept stands. Nothing at order zero is lit by an absence. Above order zero
+a concept reads other concepts, and a weight below zero on a concept that
+is itself below zero lights its reader, so a concept can be lit by the
+denial of another with no percept behind it. That is the first place
 something can be present to the mind that perception did not give.
 
 **Augustine's privation of the good.** In the *Enchiridion* (chapters 11 to
@@ -1051,9 +1051,10 @@ without the imagined (*Triṃśikā* 21). Alec reads it exactly:
 This looks at first to contradict the bullet above, and Dharmakīrti with
 it. If the absolute is what percepts give, the particular met without a
 concept, it cannot also be a kind of relative structure, which is
-conceptual. The answer is in what the higher orders are once the Not is
-taken out of them. A concept above order zero then reads only the values
-of the concepts below it, never a denial, so its value is a function of the
+conceptual. The answer is in what the higher orders are once the denials
+are taken out of them, every weight above order zero at or above zero. A
+concept above order zero then reads only the values of the concepts below
+it, never a denial, so its value is a function of the
 presences alone and rises and falls with them: nothing is lit that the
 percepts do not carry. Alec:
 
@@ -1071,7 +1072,7 @@ percepts could not hold. So the relative less the imaginary is not a second
 thing standing over the world-line from percepts. It is that world-line,
 read in more than one step. The perfected as "the dependent without the
 imagined" and the absolute as "what the percepts give" are then the same,
-and the model's Erasmus variant, the Not removed at every order
+and the model's Erasmus variant, with no weight below zero above order zero
 ([Personalities](Personalities.md)), is the configuration in which it holds.
 
 Where it still strains: for Vasubandhu the imagined is first the split of
@@ -1108,8 +1109,8 @@ from symbolic thought and speech altogether: the mind stays with what is
 met. The other speaks freely and refrains only from negation. In the
 model's variants ([Personalities](Personalities.md)) the first is nearest
 Animus, which has order zero and no symbols, and the second is Erasmus,
-which keeps its higher orders and its speech with the Not removed at every
-order. (Basho is a third thing: it thinks with the higher orders and
+which keeps its higher orders and its speech with no weight below zero
+above order zero. (Basho is a third thing: it thinks with the higher orders and
 restricts only the grammar of what it says.)
 
 By the argument above the two are equal in what they can hold: higher
@@ -1137,11 +1138,12 @@ The silent way has the opposite strength. Alec:
 > works, because there is no negation there (even though it might result in
 > less wisdom).
 
-The Not first stands above order zero, so a mind that stays at order zero
-has no place where a denial could be formed. Its freedom from the imagined
+The denial of a concept first stands above order zero, where a concept
+reads other concepts, so a mind that stays at order zero has no place where
+an idea could be denied. Its freedom from the imagined
 is a fact of its structure and needs no restraint to keep. The speaking
-mind's freedom is a restraint: its higher orders are there, and the Not is
-held at nothing by a setting that could be raised. So the trade is between
+mind's freedom is a restraint: its higher orders are there, and their
+weights below zero are held at nothing by a setting that could be raised. So the trade is between
 a guarantee and a surface. Silence cannot go wrong in this one way and has
 fewer occasions to be corrected in the others; speech without negation has
 those occasions and has to keep refraining.
@@ -1182,7 +1184,8 @@ every relation it speaks is borne out by percepts and none is a denial.
 ### Mathematics without negation (Alec, 2026-11-30)
 
 Asked whether the speaker without negation "allow[s] maths, or is that
-necessarily the imaginary", the answer divides mathematics along the Not.
+necessarily the imaginary", the answer divides mathematics along denial
+above order zero.
 
 What needs no denial is a true relative truth. Counting, the numbers from
 one, sums, products, "more than" and equations are all of this kind:
@@ -1190,7 +1193,7 @@ one, sums, products, "more than" and equations are all of this kind:
 percepts go on bearing it out. Logic knows the fragment as positive logic,
 which has "and", "or" and "there is" and no "not".
 
-What needs the Not above order zero is the imagined in the sense of
+What needs a denial above order zero is the imagined in the sense of
 [the three natures](#three-values-at-order-zero-privation-and-the-three-natures-alec-2026-11-30):
 a concept lit with nothing present for it.
 
@@ -1213,7 +1216,7 @@ This imagined is not the false relative. A debt is borne out by the
 payment that ends it, so a number below nothing is an imagined thing that
 the percepts keep bearing out at one remove. Mathematics is where the
 imagined does its best work, and the model can admit as much of it as a
-task needs, since the Not has a scale
+task needs, since denial above order zero has a scale
 ([Personalities](Personalities.md)).
 
 ### The language of feeling may be strictly positive (a possibility; Alec, 2026-11-30)
@@ -1232,12 +1235,13 @@ as a possibility to be flagged and not as settled:
 
 The two sentences are implemented differently.
 
-- *I don't feel happy* is a happiness lowered to nothing. Happiness is a
-  concept of order zero, and what lowers it is something that is there: a
-  present feeling that tells against it. It needs no order above the basic
-  (that the sentence means the lowering and not a denial is the editor's
-  reading).
-- *I feel unhappy*, read as happiness below nothing, asserts a presence
+- *I don't feel happy* is a happiness told against. Happiness is a
+  concept of order zero, and what takes it below zero is something that is
+  there: a present feeling that tells against it. It needs no order above
+  the basic: an inferred absence, not an asserted one (that the sentence
+  means this and not a denial of the idea is the editor's reading).
+- *I feel unhappy*, read as happiness asserted below nothing with nothing
+  present that tells against it, asserts a presence
   that perception cannot give. There is no percept for it. It can only be
   a concept lit by a denial with nothing present, which is the imagined,
   and needs the orders above.
@@ -1268,29 +1272,30 @@ Two axes are easily taken for one, and the model keeps them apart.
 | Axis | Its two ends | Where it lives | Range |
 |---|---|---|---|
 | Valence | painful, pleasant | two feelings, each a percept | each from nothing upward |
-| Sign | for, against | a concept's value, from order one up | −1 to 1 |
+| Sign | for, against | a concept's value, at every order | −1 to 1 |
 
 Pain is not pleasure below nothing. It is a feeling of its own with its own
 magnitude, and both can be present at once. For and against is a different
-matter: it is the sign of a concept's value above the basic level, and no
-concept of the basic level goes below nothing. Alec, on what follows for a
-mind of the basic level alone:
+matter: it is the sign of a concept's value, and a concept of the basic
+level goes below zero only where something present tells against it. Alec,
+on what follows for a mind of the basic level alone:
 
 > Animus could say "I feel sad", where sadness correspond to a positive
 > feeling of pain. But they could not say "I see bad thing", because a
 > thing is bad only in relation to a good thing? So percepts can be
 > painful, but concepts cannot be negative?
 
-So a percept can be painful and a basic concept cannot be negative. That
-gives *bad* two senses, which ordinary speech does not separate.
+So a percept can be painful, and a basic concept is negative only as an
+inferred absence, never as a thing bad in itself (editor's reading of his
+question in current terms). That gives *bad* two senses, which ordinary speech does not separate.
 
 - *Bad* as painful. The thing is met together with a feeling of pain, and
   the concept of it comes to hold that feeling among its entries. This is a
   presence, learned by experience at order zero, and Animus has it: the
   burnt hand and the stove.
 - *Bad* as the contrary of good. The thing is placed against a good one and
-  told against it. This is a relation between two concepts and needs a
-  signed value, so it begins at order one. A mind without that order can
+  told against it. This is a relation between two concepts, one read
+  against the other, so it begins at order one. A mind without that order can
   suffer from a thing and avoid it and still not hold it to be a bad
   thing.
 
@@ -1675,8 +1680,8 @@ and the value is the idea. It takes each object when the whole sentence has
 had its effect, which is the context principle again; and since it computes
 from the objects alone, two words that name one object give that leaf one
 value, as reference is compositional for Frege (1892). By analogy only, a
-word's meta concept, which joins the word to its object, plays the part of a
-sense; an operator of the tree is a function whose places objects fill (Frege
+word's tie to its object, the two concepts reading each other, plays the
+part of a sense; an operator of the tree is a function whose places objects fill (Frege
 1891); and the idea's two lanes of evidence stand where Frege put a
 sentence's truth value. The model's idea is not Frege's *Vorstellung*, the
 subjective idea he kept out of logic.
@@ -1907,7 +1912,7 @@ covers memory, the two truths, expectation, testimony and feeling.
   and its spreading-activation account (Collins & Loftus 1975) describe
   activation flowing along associative edges and decaying with distance. In
   the model the bias on a read is the field expectation gives: the spread
-  on the structure's own Pi, Not and Sigma from the observed field, taught by
+  on the structure's own Pi, ternary layer and Sigma from the observed field, taught by
   the reconstruction, so that it restores what a sentence left out. It
   follows no stored edge: the correspondence is with the priming effect,
   not with its spreading-activation mechanism. The route with the best
@@ -1971,13 +1976,12 @@ covers memory, the two truths, expectation, testimony and feeling.
   (a quantised version of the referent) and *symbol* (an arbitrary stand-in
   related only through the binding table) are Peirce's icon and symbol.
   Symbolic reference proper is not the word-to-object link but a
-  **generalisation over many such links** (Deacon 1997). A definition row,
-  `word DEF object`, names two concept identities by their symbols and
-  implies no order relation; several rows express polysemy and synonymy,
-  with the object selected at interpretation time: the one expected, else the
-  one of highest order.
+  **generalisation over many such links** (Deacon 1997). A word and its
+  object are tied concepts, each reading the other; several ties express
+  polysemy and synonymy, with the object selected at interpretation time:
+  the one expected, else the one of highest order.
   Grounding the symbol side in the perceptual towers addresses the symbol
-  grounding problem (Harnad 1990); the DEF link itself is not a claim to
+  grounding problem (Harnad 1990); the tie itself is not a claim to
   implement Deacon's generalisation.
 
 - **Mindfulness is metacognitive monitoring.** Pointing attention at one's
@@ -2784,8 +2788,8 @@ The object file remains MTM's origin at every level, including basic percepts: r
 In this design, Dharmakīrti's perception, *pratyakṣa*, free of conceptual construction (*kalpanāpoḍha*), corresponds to System 1. Identity across moments, the *santāna*, is attributed by conceptual determination, *adhyavasāya*, corresponding to System 2. Continuity opens the file; determination supplies the identity it becomes. Yogācāra's seventh consciousness, *manas*, imputes persistence: its imputation belongs to System 2, and the tracking on which it works to System 1. The loop without a thinking step is the animal mind in this architectural reading; Kahneman's fast/slow distinction and Evans and Stanovich's autonomous Type 1 versus working-memory Type 2 distinction provide its modern dual-process comparison.
 
 System 1 holds no explicit rule. What it expects and what it intuits are two
-things: expectation, made at each look on the structure's own Pi, Not and
-Sigma and taught stage by stage by what each look brings; and intuition's map, a Pi, Not and Sigma of its own from
+things: expectation, made at each look on the structure's own Pi, ternary layer and
+Sigma and taught stage by stage by what each look brings; and intuition's map, a Pi and Sigma of its own from
 concepts to concepts, called by the operator `intuit` and taught by the field
 thought leaves and by the output cost.
 System 2 holds the explicit structure: the grammar, and the relations of
@@ -3098,18 +3102,19 @@ only described.
 ### Identity without a parent: a model of thought disorder
 
 **How identity is held.** A word and what it names are the same in one respect.
-The model states that by a meta-concept: when each implies the other, the two
-are given a parent above the greater of their orders
-([Orders](Orders.md), and
+The model states that by tying them: each reads the other, and since a
+concept reads nothing of its own order directly, each reads the other at a
+raised rung of its ladder ([Orders](Orders.md), and
 [above](#explicit-and-implicit-definitions-judged-together-alec-2026-10-21)).
-Both links point upward, and the two things keep their own orders.
+Both readings point upward, and the two things keep their own orders.
 
 **The other way to hold it.** The same identity can be written as mutual
 parthood: the word a part of its referent and the referent a part of the word.
 Alec: "I have some concern about mutual parthood in the order relation, because
 it really is parthood. Especially if the word is concrete and its referent is
 abstract, we have an identity which holds between entities at different orders.
-That might damage the graph in a way that the META concept would not." Order
+That might damage the graph in a way that the META concept would not." (In
+current terms, the tie read through raised rungs.) Order
 comes from parthood, a whole standing above its parts. Two things that are
 parts of each other must each stand above the other, so the order between them
 is a cycle and has no ground. A concrete word at order zero joined in this way
@@ -3133,7 +3138,7 @@ would follow from the one fault.
   members of a class with one another.
 - Von Domarus (1944) and Arieti (1955) describe paleologic, identity inferred
   from a shared predicate: two things that fall under one class are taken to be
-  one thing. In the model's terms the meta-concept's relation is read downward.
+  one thing. In the model's terms the tie's raised reading is read downward.
 - Freud (1915) observed that in schizophrenia words are treated as things,
   which is the pair discussed here losing its distinction.
 - Goldstein (1944) on the loss of the abstract attitude, and Cameron (1939) on
@@ -3149,9 +3154,9 @@ cannot weigh evidence admits links too readily, but they locate the cause
 elsewhere. The condition is heterogeneous, and a fault of the graph would not
 by itself account for hallucination or for the negative symptoms.
 
-**The experiment.** The setting `useMetaConcepts` (`data/model.xml`, true)
-chooses between the two. True: identity is a parent over the pair. False:
-identity is a link each way and no parent. Two models are taught the same
+**The experiment.** A setting, not built, chooses between the two. On:
+each of the pair reads the other at a raised rung. Off: each reads the other
+at its own order, a link each way and no raising. Two models are taught the same
 lessons, one under each, and compared on:
 
 1. how far activation spreads from one named concept, counted as the concepts
@@ -3163,7 +3168,7 @@ lessons, one under each, and compared on:
 4. whether a concept's order can still be computed, and what the walk down to
    the basic level returns.
 
-The prediction is that under false the spread does not die out, order is not
+The prediction is that with the setting off the spread does not die out, order is not
 recoverable for the named concepts and everything between them, and properties
 of words are read from their referents. A null result is recorded as null.
 

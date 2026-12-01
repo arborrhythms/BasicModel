@@ -17,8 +17,8 @@ second kind is enough. The first Pi, over percepts, reads for alone. A row is a 
 "identity/generalization on a hypercone", and what falls
 inside the cone is the same thing. A Pi makes what needs all of its members: the *basic
 percepts* at order zero, and the *symbols* above it. Nothing is one to one: a
-row may be read by any number of concepts, and a concept may read any number
-of rows. It builds upward, from
+row may be read by any number of concepts, and a concept reads up to
+`sigmaInputs` rows, chosen by the wiring. It builds upward, from
 *parts*. In the source: `PiLayer3`, and the first one `SparsePiLayer3`.
 
 **Ternary layer.** The layer between a Pi and a Sigma above order zero. From
@@ -48,12 +48,13 @@ and not from the surface context, so that concepts that are active together
 come to lie together.
 
 **Sigma.** A matrix whose columns are weighted sums, squashed (`tanh`). Its
-weights are signed and it has no bias. Above order zero it reads the signed
-values that the ternary layer gives, any number of them for one column, and
-a column's value lies from -1 to 1; a weight below zero is a *denial*. At
-order zero it reads presences and its column is held from 0 to 1, so a
-weight below zero there lowers a concept and never takes it below nothing
-(*inhibition*). A Sigma makes *concepts*: what any one of its members can be
+weights are signed and it has no bias. A column reads up to `sigmaInputs`
+inputs, chosen by the wiring, and its value lies from -1 to 1 at every
+order; a weight below zero is a *denial*. Above order zero it reads the
+signed values that the ternary layer gives; at order zero it reads the
+presences of basic percepts, from 0 to 1, so an absent percept contributes
+nothing and a basic concept is below zero only where something present
+tells against it. A Sigma makes *concepts*: what any one of its members can be
 enough for. A column divides the space beneath it by a hyperplane: the Sigma
 is "set creation / bifurcation on a hyperplane", and what lies on one side
 is the set. In the source: `SelectedSigma`.
@@ -166,17 +167,17 @@ wires, each wire `c` held as the pair `c` and `1 - c`.
 - *Evidence against* is a value on a symbol's against lane. It comes from a
   concept whose value is below zero, read by the Pi as the second of its two
   lanes.
-- *A denial* is an entry of a Sigma above order zero whose weight is below
-  zero: the concept is told against by what that entry reads. It is made
+- *A denial* is an entry of a Sigma whose weight is below zero: the concept is told against by what that entry reads. It is made
   implicitly, by the gradient, where teaching takes a weight down through
   zero ("the gradient should be able to make a not entry, that is the
   implicit definition"). An omission, a thing expected that did not come,
   teaches through the gradient. The Pi has none. The denials of a model are
   listed by `ConceptStore.denials`, each as its order, concept, input and
   weight.
-- *Inhibition* is a weight below zero at order zero. A present percept
-  lowers a basic concept, to nothing and no further, so nothing is held to
-  be not so.
+- *Non-presence* is a percept at 0. It asserts nothing and contributes
+  nothing: "We infer the absence of a thing by a negative weight on another
+  things presence, the thing itself has at most a non-presence, not an
+  asserted absence" (Alec, 2026-12-01).
 - *The operator `not`* of a sentence or of a thought exchanges the two lanes
   of what it is put on (`FieldLogic.reduce`).
 

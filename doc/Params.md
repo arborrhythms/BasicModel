@@ -378,9 +378,10 @@ PartSpace has no `<codebook>` element: the percept prototypes live on the
 
 ### `<ConceptualSpace>`
 
-Order-zero concepts are a sparse Sigma over the signed values the Not gives
-for a reading's basic percept rows, one concept for each basic percept; above
-order zero a Pi makes symbols over concepts, the Not joins their lanes, and a
+Order-zero concepts are a Sigma over a reading's basic percept rows, each a
+presence from 0 to 1, one concept for each basic percept, each reading at most
+`architecture.sigmaInputs` rows through the wiring space; above order zero a
+Pi makes symbols over concepts, the ternary layer joins their lanes, and a
 Sigma makes the concepts, each order with
 half the units of the one below ([Architecture](Architecture.md#sigma-and-pi-layers)).
 `conceptUseFloor` is the separate discovery gate over measured use.
@@ -413,7 +414,7 @@ Grammatical lift/lower own their chart maps.
 | `raiseEvidence` | unitInterval | `0.0` | A retained row qualifies as a witness when its positive evidence exceeds this value. |
 | `raiseCount` | int $\ge 2$ | `3` | Number of pairwise distinct witnesses of the same order required to create the shared side's class. |
 | `readerBlockNormalization` | bool | `true` | Scale the form block and the meaning block of a value read from the sentence's primed symbol bank, each by that block's largest norm over the frozen bank, so the read stays affine. |
-| `intuitHidden` | int | `64` | Width of the one hidden layer of `intuit`'s own map, a Pi, Not and Sigma stack from the concepts of order zero to themselves that stands outside the architecture (`ConceptualSpace.intuit_map`). It is sized once, at construction. Each row of its first Pi starts on two concepts: a row started on every concept does not learn on exact concepts. |
+| `intuitHidden` | int | `64` | Width of the one hidden layer of `intuit`'s own map, a stacked Pi and Sigma from the concepts of order zero to themselves that stands outside the architecture (`ConceptualSpace.intuit_map`). It is sized once, at construction. Each row of its first Pi starts on two concepts: a row started on every concept does not learn on exact concepts. |
 | `intuitLayers` | int | `1` | Pi and Sigma pairs of `intuit`'s map. |
 | `fragmentBias` | float in $[0, 1]$ | `0` | The multi-word read, an option off by default. Probability that, at a look whose word begins a run of two or three unread known words that the kept reading made one constituent, the grammar takes that run as one leaf read at one time through the idea stack (`FragmentRead`), with no composition over its words. At `0` nothing of the read runs: no read, no teaching and no take. Above `0` the read is also taught, by the composed value of the constituent (`expectation.fragment`) and by the class it filled (`expectation.fragment_class`). No form, row or symbol is made for a run. |
 | `wordTieCapacity` | positive int | `256` | Room for the ties of words to objects kept in MTM (`WordTies`). A tie holds its own certainty; the weakest tie is forgotten when room is needed. Read by the source and not yet declared in the schema. |
@@ -434,7 +435,7 @@ them is unchanged. The three maps are one class, a stacked sigma-pi
 (`SigmaPiStack`), a row of fused pairs (`SigmaPiLayer`), each the structure
 of every order: a Pi of unsigned rows on the two lanes (`PiLayer3`, a product
 of the inputs' memberships with weights at zero or above), then a Sigma
-(`SigmaLayer3`) whose entries are for or Not and which gives one signed
+(`SigmaLayer3`) with signed weights, which gives one signed
 number in $[-1, 1]$ for each output. The next pair reads that number as its
 two lanes, its positive part for and its negative part against. The layer
 counts count pairs. The last
@@ -459,7 +460,7 @@ a separate phase.
 | Parameter | Reader | Default | Meaning |
 |---|---|---|---|
 | `trustViews` | `ConceptTrust`, `PartsOfSpeech.operation` | `3` | Finite positive view scale in $\ell = s(1 - e^{-n/\mathrm{trustViews}})$: $n$ counts kept views and $s$ is the accumulated request coverage divided by that count. Views allocate no memory rows. Empty stored content agrees with a view by one, and its first nonempty view becomes the reference. The radius applies only to the for lane. An operand's trust comes from a seated, tracked concept row; an untracked operand contributes one, and the whole norm of an untracked chart remains its extent. A relation's effective pair is its stored pair times the least confidence of its endpoints; an operator contributes no factor. An object reached through a read word is at radius one, and the rise by views does not apply to it. The same rule gives a formal argument its class-view radius, and each formal argument of an operation has a definiteness, its separability times $1 - e^{-\mathit{views}/\mathrm{trustViews}}$, which the lessons read as a measurement; it opens nothing and scales no row's trust. |
-| `definitionTrust` | `DefinitionIndex.add` | `0.5` | Finite threshold in $[0,1]$ for a named row's effective positive pole to admit its word-to-object binding; equality is admitted. The threshold gates the binding, never the word's identity: below it a named word resolves by its form. Naming writes the source evidence even below the threshold, so learning can change admission without another write. |
+| `definitionTrust` | `ConceptTrust.measurements` | `0.5` | Finite level in $[0,1]$ at which `ConceptualSpace.trust_measurements` counts a word's measured for radius as ready. It gates no binding: a word's object is the concept tied to it. |
 
 No setting gates an operator. Every operator a grammar file declares is open
 from the first sentence, and no row's trust is scaled by an operator's
@@ -995,12 +996,7 @@ same alphabet; false lets them learn as a linear self-organizing map, very
 slowly, with its ends fixed at 0 and 1. `architecture.intensityPartSigma` is the width in places
 of the Gaussian aperture of a part of intensity (0, the default, no limit);
 the XOR configurations set it to 1, so that a part is one place and no
-concept is pooled across places at the output.
-`architecture.createMetaConcepts` (true) has `interpret` make a word's meta
-concept, and a blank object where the word has none; false, `interpret`
-makes neither and gives a word's object from a unit that MTM has made. No
-configuration sets it false: MTM's promotion does not yet make such a unit
-(`test/test_item16_naming.py` holds the certificates, expected to fail). The output
+concept is pooled across places at the output. The output
 reads the field (`OutputSpace.read_field`). The existing `raiseCount` and
 `attentionPromotion` govern recurrent intersections, and `trustViews` governs
 scalar definition evidence. No scalar scale, box-learning rate or per-value

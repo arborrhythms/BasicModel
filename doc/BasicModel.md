@@ -101,10 +101,10 @@ space ([below](#symbolic-space)).
 **Naming.** The book's metaconcept is a higher-order concept that holds the
 symbol of a word and the symbol of its object. The two are equated by being
 members of one whole and not by an association, and the example is Helen
-Keller learning the word for water (chapter 8; page 112). `interpret` builds
-the same structure, meta-concept(symbol(word-concept),
-symbol(object-concept)), and equality is the third of the model's major
-operations.
+Keller learning the word for water (chapter 8; page 112). In the model the
+word and its object are tied concepts, each reading the other, and
+`interpret` returns the object, or no object, and then the word stands for
+itself; equality is the third of the model's major operations.
 
 **Sentences.** In the book a sentence about an event is a formula for
 building a concrete concept, and each word narrows what is visualized. A noun
@@ -353,11 +353,12 @@ dense-perceptual / sparse-symbolic split is in
 The seam between perceptual and relational definition is operational in the
 forward, which has one terminal cutover
 ([Architecture](Architecture.md#a-symbolic-weights-the-two-phase-forward)).
-At it the first Pi reads the basic percepts present, the Not joins each
-row's two values into one signed value, and each order-0 concept reads those
-values through the sparse Sigma of order zero; above it the one structure
-repeats: a Pi makes symbols over the concepts of every lower order, the Not
-joins their lanes, and a Sigma makes the concepts of the next order from
+At it the first Pi reads the basic percepts present, each a presence from 0
+to 1, and each order-0 concept reads `sigmaInputs` of those values, chosen
+through the wiring space, with signed weights, and runs from -1 to 1; above it
+the one structure repeats: a Pi makes symbols over the concepts of every
+lower order, the ternary layer joins each symbol's two lanes into one signed
+value, and a Sigma makes the concepts of the next order from
 those symbols
 ([Architecture](Architecture.md#sigma-and-pi-layers)).
 An order-0 concept is thus
@@ -487,14 +488,14 @@ where $r$ is a random vector and $t$ is temperature.
 
 ## Transfer Functions
 
-Current invertible transfer functions use factorized linear maps rather than
-the earlier SVD-rotation sketch. `InvertibleLinearLayer` parameterizes the map
+Invertible transfer functions use factorized linear maps.
+`InvertibleLinearLayer` parameterizes the map
 with triangular factors and a diagonal scale so forward and reverse share the
 same learned transform without forming a dense inverse on every call. Each lane
 of a square `PiLayer3` is such a map in the log domain, so the Pi inverts
-exactly; the Sigma (`SparseSigmaLayer3`) is $y_c = \tanh(\sum_i w_{ci} s_i)$
-over the signed values the Not gives, with weights at zero or above and no
-bias, and returns its input by least squares where there are enough
+exactly; the Sigma (`SelectedSigma`) is $y_c = \tanh(\sum_i w_{ci} s_i)$
+over the basic percepts' presences at order zero and the signed values the
+ternary layer gives above it, with signed weights and no bias, and returns its input by least squares where there are enough
 concepts. See
 [Architecture.md](Architecture.md#sigma-and-pi-layers) for the contract.
 

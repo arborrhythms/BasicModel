@@ -36,14 +36,15 @@ catuṣkoṭi's for/against lanes).
 perception: a basic percept is a row of the first Pi over its parts and
 wholes, made when MTM nominates it on recurrence and never on a first
 reading. Each nominated row brings one concept of order zero to start with,
-which reads, through a sparse Sigma, the signed values the Not gives for the
-rows present ([Architecture](Architecture.md#sigma-and-pi-layers)). A basic
+which reads, through the Sigma of order zero, at most `sigmaInputs` of the
+rows' values, each from 0 to 1, chosen through the wiring space, and runs
+from -1 to 1 ([Architecture](Architecture.md#sigma-and-pi-layers)). A basic
 percept is an occurrence, an event: "all of their constituent percepts occur
 at the same time, so there is no basis for abstraction into a noun". The word over its occurrences is its concept of order zero; the
 word as a thing is a symbol over that concept; and a kind of words, such as
 noun, collects those symbols. Above order zero the structure repeats: a
 symbol is a row of a Pi over the conceptual space beneath it, and a concept
-is a Sigma over symbols. Pi, Not and Sigma at every order are the common
+is a Sigma over symbols. Pi, ternary layer and Sigma at every order are the common
 basis of the order alternation.
 
 **Where a noun begins**. A row of the first Pi is read at an occurrence,
@@ -71,15 +72,15 @@ Pi makes things, which are the same by a region; the Sigma makes kinds,
 lists of arbitrary things: "For it to collect just one symbol would make pi
 be the only fold, which is not correct: we must have lists of arbitrary
 things." Nothing is one to one: a row may be read by any number of concepts
-and a concept may read any number of rows, and there is no symbol of a
-concept.
+and a concept reads up to `sigmaInputs` rows, its list extended past that
+by a tied concept, and there is no symbol of a concept.
 
 **Symbols are held apart from concepts**. Symbols and
 concepts are in separate tensors, and a symbol has no dimensions: no vector,
 place, form or trust content is read at it as a direction. A symbol is two
 unsigned rows, one for each lane. It is made implicitly by the Pi, or when
 MTM nominates it on recognizing that its constituents always occur together,
-or by `interpret` for a meta concept, and never when a concept is allocated
+and never when a concept is allocated
 or for a concept as a rule. It is a region of sameness: "my dog" and
 "Voyager" are two concepts and one symbol, "a region in semantic space", and the concepts that are the same thing fall in its
 cone. Symbols may be made liberally, since a symbol of one concept "still
@@ -99,8 +100,9 @@ connect to three halves of order zero's count. What a concept above order
 zero reads is symbols, from every epistemic level below its own; a basic percept is an occurrence and is read by its concept of
 order zero. This is storage allocated beforehand, not a
 number of entries expected. Within that room each order's Sigma is square:
-as many concepts as nominated rows, each concept starting from its own row
-alone.
+as many concepts as nominated rows, each concept reading at most
+`sigmaInputs` inputs, chosen through the wiring space, its own row at one and
+the others at a small random start.
 
 ## 2. Intension lives at order 0; orders above 0 are extensional
 
@@ -133,7 +135,7 @@ behaviour of each order follows from its evidence, not from set-hood.
 | Order | Collects | Evidence | What follows |
 | --- | --- | --- | --- |
 | 1 | occurrences → an **individual** | continuity (`.where`/`.when` trajectory); witnesses are the degrees | identity and counting begin; persistence and change — verbs, tense, reference (names, pronouns, definites) apply here |
-| 1 | tokens → a **word** | form sameness (exact; typos and variants are the fuzzy fringe) | the word index's DEF rows |
+| 1 | tokens → a **word** | form sameness (exact; typos and variants are the fuzzy fringe) | the word index (`DefinitionIndex`) |
 | 2 | individuals → a **kind** | explanation by the kind's pi | inclusion (cats $\subset$ animals), quantification, generic truth; kinds do not change, their members do |
 | 2 | individuals → a **collection** | adjacency / plurality | location (the sum of members) without an identity criterion beyond membership |
 | 2 | words → a **part of speech** | participation in operand positions | the learned grammar's classes |
@@ -343,12 +345,12 @@ mereological space:
 
 **Forms.** A concept has no form of its
 own. A concept of order zero reads no code: it reads its basic percept's
-row, through the Not, as one signed value, for less against, and starts
-reading only that row, at one
+row, a presence from 0 to 1, at a weight starting at one, and the other rows
+its wiring gives it at a small random start
 ([Architecture](Architecture.md#sigma-and-pi-layers)). A higher-order
 concept has no parts and wholes, and it carries no perceptual form: a symbol
 above order 0 does not take the centroid of what it collects (above). A reader that needs its form takes the form of its
-word, through the definition that maps the word to it. A class row's cover
+word, through the tie of the word and it. A class row's cover
 (`cover_members`) weights each member by its net positive evidence
 $\max(0, p - m)$ and drops non-positive members, and a class's place in
 conceptual space is set by its context like any concept's (Placement, §10).
@@ -700,16 +702,18 @@ concepts in virtue of muxing the .where of a percept will include a .where
 in a range that can uniquely identify the modality and order of a percept". Each modality's input has its own range of places
 ([Spaces](Spaces.md#percept-modalities)).
 
-**A meta concept and the blank object**.
-A meta concept, which joins a word to its object, is one order above the
-higher of its word and its object, and it reaches both in one step, with no
-symbol between. `interpret` makes it, with its structure, when it interprets
-a word whose meta concept does not yet exist; it is not nominated by MTM.
-For a word with no object, `interpret` makes with it a blank object: a new
-concept with no members, one order above its word, whose vector starts at
-zero ("Pure zero is even better, since magnitude is certainty in that
-space"). A read that normalizes a concept vector does not divide by its
-zero length.
+**Ladders and tied concepts**.
+A concept present at more than one order is a conceptual ladder, each order
+a rung. Two concepts of one order that read each other are tied concepts:
+since a concept reads nothing of its own order directly, each reads the
+other at a raised rung of its ladder. A concept reads at most `sigmaInputs`
+inputs; when its list is full a second concept of its order is made and
+tied to it ("mutual parthood can create sufficient room"). A word and its
+object are tied in the same way: the object is the concept that the word
+reads and that reads the word, and `interpret` returns it, or no object, and
+then the word stands for itself. `ConceptStore.tied_pairs` lists the tied
+concepts, each as a word and its object or as an extension of a full list.
+A read that normalizes a concept vector does not divide by a zero length.
 
 An idea composed of several words has no row. Its order follows from its
 operands and its operators: `lower` drops one, `lift` raises one, and a
@@ -759,8 +763,7 @@ from that.
   ([Philosophy](Philosophy.md)), and what tells against it is another
   percept found there. A symbol has no place to be absent from. To deny it
   is to deny it everywhere at once, by an entry below zero on its row,
-  which is why the Not belongs to concepts and is gone from perception
-  (item 1.4).
+  which is why denial belongs to concepts and not to perception.
 - *Replacing behaviour.* A sequence of acts can be run only by doing them.
   A sequence of symbols can be run without doing anything, since a symbol
   is a handle and costs nothing to produce. That is the sense in which

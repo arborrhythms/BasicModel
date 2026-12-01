@@ -425,15 +425,15 @@ The architecture groups words and their classes through `ConceptHierarchy`, each
 
 What the curriculum orders is the operations the model learns; the parts of speech follow from the operations, as the occupant classes of their formal arguments. An operation's arguments presuppose what earlier operations produce: an object before a predicate over objects, a clause before a question about it, a predicate before its modifiers. Once word concepts are stable, object concepts are learned through `interpret`; every word then occupies `interpret`'s one input, so all words share one class, and the clause and verb operations' arguments divide them into noun and verb classes. Questions come early, because testing comprehension teaches syntactic category: the answer to "who ran?" is a subject noun. Intransitive comes before transitive, and simple before complex as far as possible. Nouns and verbs are therefore learned first by the curriculum, not by a grammatical-class prerequisite in the learning algorithm. The architecture enforces no order: every operator a grammar file declares is open from the first sentence, and no operator is gated inside the model ("Operators are "a priori" concepts that we are using for the control of the architecture itself. Lets not do that; the gating of those operators might be able to be done *in the tests*, which would act like piagetian stages signalling that the test suite can move on to the next stage."). The order is the corpus presentation's, which models child development and the Piagetian stages: each lesson is such a stage, and a later lesson waits for the artifact of the one before it. A kept application records members whatever its operator's definiteness, and incidental learning from an example met before its lesson is never suppressed. The mechanism is described in [Architecture](Architecture.md#hierarchical-conceptual-context); demonstrating transfer and stable category distinctions belongs to the lesson evidence.
 
-**Words, objects, then their meta concepts.** A word
+**Words, objects, then their ties.** A word
 generalization and an object generalization are each learned from their own
 occurrences, each a row that MTM nominates on recurrence with its concept;
 the object may be of another modality than the word. An occurrence keeps its
 place and time, and so does its concept of order zero; the noun, a symbol of
-the Pi of order one, holds neither ([Orders](Orders.md)). Then the meta concept of
-the two, one order above the higher of them, is learned from their consistent
-association, when the word's concept and the object's have been present
-together on enough occasions; after it a word that is found raises its
+the Pi of order one, holds neither ([Orders](Orders.md)). Then the tie of
+the two, each reading the other at a raised rung of its ladder, is learned
+from their consistent association, when the word's concept and the object's
+have been present together on enough occasions; after it a word that is found raises its
 object, and an object that is met raises its word. "There isnt a statistic
 that will magically produce identity across independent tokens": likeness of
 codes joins nothing, and two words ("Alec" and "he") are joined through what
@@ -441,9 +441,8 @@ both are joined to, a perceptual basis or a concept, which may be of another
 modality. The example is Helen Keller's at the well-house, as Walker Percy
 cites it: she learns the identity between the word water, spelled into one
 hand, and the object only when she feels the water running over the other at
-the same time. Where `interpret` has made a word's meta concept before its
-object is learned, it holds a blank object in its place
-([Orders](Orders.md)). Teaching begins with minimal sentences and grows a step
+the same time. Until a word is tied to an object, `interpret` finds no
+object for it and the word stands for itself ([Orders](Orders.md)). Teaching begins with minimal sentences and grows a step
 at a time, so that a parse that fails differs from a shorter one that
 succeeds by one step.
 
@@ -1097,19 +1096,19 @@ greedy path.
 
 ### Training Loop
 
-The concepts of order zero are the sparse Sigma of the first layer
-(`SparseSigmaLayer3`): for a concept $c$, $y_c = \tanh(\sum_i w_{ci} s_i)$,
-the sum over its entries, $w_{ci}$ at zero or above and $s_i$ the signed
-value the Not gives for basic percept row $i$, exchanged through a Not entry;
-there is no bias, and one concept for each basic percept
-([Architecture](Architecture.md#sigma-and-pi-layers)). A concept starts
-reading only its own row, at one, and the network then learns its entries; a
-member that joins later writes an entry at one on its row. The gradient makes
-a Not entry where it carries an entry through zero. The Sigma of order zero
-takes no sparsity penalty. Membership above it is learned under a penalty
+The concepts of order zero are the Sigma of the first layer
+(`SelectedSigma`): for a concept $c$, $y_c = \tanh(\sum_i w_{ci} s_i)$ in
+-1..1, the sum over its entries, $w_{ci}$ signed and $s_i$ the presence of
+basic percept row $i$, from 0 to 1; there is no bias, and one concept for
+each basic percept ([Architecture](Architecture.md#sigma-and-pi-layers)). A
+concept reads at most `sigmaInputs` rows, chosen through the wiring space:
+its own row at a weight starting at one, and the others at a small random
+start, as at every order; the network then learns its weights. The gradient
+makes a denial where it carries a weight through zero. A concept gains or
+loses inputs only between sentences, with consolidation. The Sigma of order
+zero takes no sparsity penalty. Entries above it are learned under a penalty
 on the entries of the Pi and of the Sigma alike, which thins the values of
-entries that exist and does not make a matrix sparse; the structure of a meta
-concept is never thinned. A promotion above order zero writes an entry at one
+entries that exist and does not make a matrix sparse. A promotion above order zero writes an entry at one
 into capacity allocated beforehand. There is no second optimization step.
 
 Data flows through `SentenceStreamDataset` wrapped in `DataLoader`. The

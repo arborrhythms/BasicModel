@@ -37,11 +37,10 @@ that bifurcation needs to be complete; we don't want leakage."
   concept the fold over the concepts it collects — the conceptual
   mereology (a cat's parts; the taxonomy's kinds), a second tree, not the
   perceptual one.
-- **The meta concept is the only link.** A word's form is in the one space
+- **The tie is the only link.** A word's form is in the one space
   and its object's meaning in the other. Symbols are split from concepts
   and have no dimensions (Alec), so no geometry rides on a symbol; a word
-  is tied to its object by its meta concept and the stored relation of the
-  two (word DEF object). Nothing else crosses: no metric, no gradient, no fold reads
+  is tied to its object: the two concepts read each other. Nothing else crosses: no metric, no gradient, no fold reads
   across the boundary. Any computation that compared a form code with a
   meaning code, or let letter overlap move a meaning, or let meaning move
   a form code, is leakage and a defect.
@@ -65,7 +64,7 @@ that bifurcation needs to be complete; we don't want leakage."
   (the expected field expectation gives), placement by the field, and the
   two identity models (intersection, union) are all **in conceptual
   space**. A row above the basic percept carries no perceptual form of its
-  own; a reader that needs one takes its word's, through the meta concept. The perceptual fold enters identity
+  own; a reader that needs one takes its word's, through the tie. The perceptual fold enters identity
   only as form identification (the word symbol).
 
 ## Hierarchical context preserves the firewall (Alec, 2026-11-08)
@@ -120,7 +119,7 @@ structure, plus a small set of identified gaps.
 |---|---|---|---|
 | 1 | No anonymous persistent state | **satisfied** | `Codebook` rows are addressed by integer position; `part_parents` meronomy (Spaces.py, `Codebook.part_parents`, `Codebook.set_part_parent`) |
 | 2 | No unrestricted global residual stream | **satisfied** | Five-Space pipeline; cross-module signal goes through STM + the grammar router, not a shared hidden vector ([Architecture.md](Architecture.md), [Spaces.md](Spaces.md)) |
-| 3 | All latent vectors owned by symbols | **satisfied** | Every concept is an allocator id with a `similarity_codebook` row; a word's latent is bound by the DEF row `interpret` writes (Interpret.py) and parthood by LTM1 Part rows |
+| 3 | All latent vectors owned by symbols | **satisfied** | Every concept is an allocator id with a `similarity_codebook` row; a word is bound to its object by the tie `Interpret.define` states (the two read each other) and parthood by LTM1 Part rows |
 | 4 | Operations declare read/write masks | **partial** | Every grammar operation declares its subsystem reads and writes (`AccessibleMind.OperatorEffects`) and its footprint over form, meaning and poles (`OperatorFootprint`), checked at grammar load; a face may only remove a write, and a subsystem is written once per round (`EffectRound`). Mode-partitioned `reference_update_mask`, `update_mask_fn` (installed by `install_reference_update_law`), `intent_priming_weights` (Spaces.py), inert under the default `<architecture><meronomy>` setting: the law returns no mask unless it is on. The per-feature mask is the verb's support below. |
 | 5 | Semantic mutation emits a delta | **partial** | Truth-domain only: luminosity + `extrapolate` deltas ([Logic.md](Logic.md), [Reasoning.md](Reasoning.md)). Not yet generalized to all mutations. |
 | 6 | Temporary latent is compressed or discarded | **satisfied (by design)** | Bounded STM depth + reset cascade ([STM.md](STM.md), [Spaces.md](Spaces.md)); no indefinite latent workspace |
@@ -139,8 +138,6 @@ write is a field over named concepts, or one operand's own form and meaning.
 ## A delivered instance: verb application as a masked, sparse semantic edit (invariants #4, #5)
 
 This is not new doctrine: it is the firewall principle applied at one seam.
-(An earlier instance, the MetaSymbol participation categories, is retired;
-see [DevelopmentHistory](DevelopmentHistory.md#a-metasymbol-participation-categories--a-typed-symbol-owns-a-latent).)
 
 A verb does not transform a noun phrase as an undifferentiated vector. On a
 configuration with a meaning block, `change` applies the verb phrase to its

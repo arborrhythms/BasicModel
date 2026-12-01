@@ -31,10 +31,11 @@ ball.
 ## Word forms and concept orders
 
 A form or fused unit resolves to its word concept through the index derived
-from the definition rows (`DefinitionIndex`): LTM1 rows whose two references
-are an object and a word, read as definitions from their referents' types. The same index resolves word → objects and object → words;
-no lookup scans or compares learned vectors. It rebuilds from the common
-store on load and after compaction. There is no fixed order per spelling
+from the concept store's graph (`DefinitionIndex`): a word's objects are the
+concepts that the word reads and that read the word, its tied concepts
+(`ConceptStore.mutual`). The same index resolves word → objects and object → words;
+no lookup scans or compares learned vectors. It rebuilds from the store when
+its entries change. There is no fixed order per spelling
 and no permanent attended row identity.
 
 Order counts symbolizations: order 0 is an event in the attentive field;
@@ -58,7 +59,7 @@ interpretation reads the one whose expected knowing is greatest, and where
 none is expected the one of highest order; `lower` can take that reading
 down one order. If none exists, the word is admitted pending, and a kept
 defining clause or the recurrence of its mentions later gives it its object. A new
-word costs two identities, one inventory row and one DEF row. The word retains its parts and wholes; the object's row carries the
+word costs one identity and one inventory row. The word retains its parts and wholes; the object's row carries the
 learned content. Neither is a part of the other merely because they are
 linked. A missing particular is not a reason to add one beside a known kind.
 The generate face of `interpret`, `name`, goes the other way, from an object
@@ -66,17 +67,14 @@ to its word (`InterpretLayer.reverse`, `lexical_form`); a felt value asked
 "what is this?" is answered this way, from the concept that collects it.
 
 `InterpretLayer` reserves capacity before the transaction and is the only
-writer of definitions (`Interpret.define`). A definition names its word and its
-object as symbols, never by their codes, so what training does to either code
-never redirects it. Reading identical canonical parts is a lookup,
+writer of definitions (`Interpret.define`): it makes the word and its object
+read each other, by entries that are learned as any entries are. Reading
+identical canonical parts is a lookup,
 even when their property evidence has changed. Where the field discovers
 objects by recurrence, interpretation uses the case the field admits.
-The definition row holds no time; access to it, including a second writing
-of the same pair, raises its activity, by which forgetting chooses the rows
-it drops. A read word's definition is at trust one, and so is the object
-reached through it (Alec, 2026-11-14: "which we should set at 1 for now, along with the object-concept's trust"); a stated
+The object reached through a read word is at trust one (Alec, 2026-11-14: "which we should set at 1 for now, along with the object-concept's trust"); a stated
 definition keeps its speaker's trust, and a conversation's is zero.
-If forgetting deletes the DEF row, both lookup directions lose that pair;
+Where the tie's entries are dropped, both lookup directions lose that pair;
 reading the word again interprets it afresh. No spelling heuristic or
 surface-to-operator anchor decides reference order.
 
