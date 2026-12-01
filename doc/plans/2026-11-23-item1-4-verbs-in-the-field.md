@@ -4216,6 +4216,20 @@ through a diagonal of zero), held as `sigmaInputs` entries for each concept, the
 `SparsePiLayer3` and `SymbolTable` are not changed. Mine, not confirmed: `sigmaInputs` stays 32;
 order zero is held the same way.
 
+**Alec, 2026-11-30: the diagonal near one; K of 8; mutual parthood for room; alternation.** "random
+diagonal was actually 1 +- small , I think?" "K=8 with proof of concept for tying kind percepts
+together when more space is necessary by mutual parthood seems like a good thing to test." "word-
+object equivalence might be ably to be taught by alternation; I have some suspicion that the delayed
+versions of conceptual activation might play a role there, and in sequence learning in general." In
+code names (mine): a slot's diagonal begins at one plus `Layer.random_start`, every other entry at
+`Layer.random_start`; `sigmaInputs` is 8. A concept whose list is full is given room by a second
+concept of the same order, each reading the other (one entry in U and the one that closes the cycle
+in L), in place of the continuing row whose sum is joined; nothing gives the two entries a value,
+and the test is whether priming drives them toward one and the second concept's members then light
+the first. To test afterwards, not built with this: a lesson that alternates a word and its object,
+so that each concept one step back (the store's delayed column) is active with the other, and
+whether the two come to read each other.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
