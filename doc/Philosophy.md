@@ -1253,6 +1253,49 @@ unhappiness, when it is felt, is a positive amount of another feeling, and
 its honest name is that feeling's own: *I feel sad* is a presence, where
 *I feel unhappy* is a happiness denied and then taken for a thing.
 
+#### Valence is not sign
+
+Two axes are easily taken for one, and the model keeps them apart.
+
+| Axis | Its two ends | Where it lives | Range |
+|---|---|---|---|
+| Valence | painful, pleasant | two feelings, each a percept | each from nothing upward |
+| Sign | for, against | the Not, from order one up | −1 to 1 |
+
+Pain is not pleasure below nothing. It is a feeling of its own with its own
+magnitude, and both can be present at once. For and against is a different
+matter: it is what the Not makes of a concept when another concept reads
+it, and nothing at the basic level has it. Alec, on what follows for a mind
+of the basic level and one order:
+
+> Animus could say "I feel sad", where sadness correspond to a positive
+> feeling of pain. But they could not say "I see bad thing", because a
+> thing is bad only in relation to a good thing? So percepts can be
+> painful, but concepts cannot be negative?
+
+So a percept can be painful and a basic concept cannot be negative. That
+gives *bad* two senses, which ordinary speech does not separate.
+
+- *Bad* as painful. The thing is met together with a feeling of pain, and
+  the concept of it comes to hold that feeling among its entries. This is a
+  presence, learned by experience at order zero, and Animus has it: the
+  burnt hand and the stove.
+- *Bad* as the contrary of good. The thing is placed against a good one and
+  told against it. This is a relation between two concepts and needs the
+  Not above them, so it begins where telling against begins. A mind without
+  that order can suffer from a thing and avoid it and still not hold it to
+  be a bad thing.
+
+The second sense is the one that can be mistaken, since it is a relative
+truth and answers to the comparison made. The first cannot be mistaken in
+the same way: the pain was felt or it was not.
+
+The trust value of a record in long-term memory, read as welcome or
+unwelcome ([Trust-sign as hedonic tone](#trust-sign-as-hedonic-tone-----luminosity-as-joy)),
+is of the second kind (this placing is the editor's reading, not Alec's). It
+is a signed judgement on something said, held explicitly, and is not a
+felt magnitude.
+
 ### Identity is an expectation
 
 > Identity has to be carried by expectation or prediction because (at least

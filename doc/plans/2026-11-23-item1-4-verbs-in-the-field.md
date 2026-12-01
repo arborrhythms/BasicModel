@@ -4387,6 +4387,14 @@ to give us one more layer of flexibility and parameterization, so lets do it." H
 shift of this morning's three values up one order I take as assent, since Animus so defined depends
 on it; not confirmed in words. Written in [FutureWork](../FutureWork.md), the Animus entry.
 
+**The one-step-back inputs are left out of the reconstruction (Alec, 2026-11-30).** His words: "the one-step-back inputs should be left out of the reconstruction, but they will be useful in producing temporal behavior like singing songs." They stay in the read on the way up. Mine, as the reading built: their contribution is known (it is the past), so it is taken out of the value before the LDU's solves on the way back; they are given no slot and are not reconstructed; one pass.
+
+**Small models that run out of rows (Alec, 2026-11-30).** His words: "we can resize". The fixtures and the lesson file's blocks are enlarged; the mechanism is unchanged.
+
+**The test of learning a denial (Alec, 2026-11-30).** His words: "The test of learning a denial should be fixed." The test is `test_item14_unit_delay::test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma`, where the straight-through Not turns the concept's own entry negative early and does not return. Mine: the cause is found first, and the repair is in the mechanism or in the lesson's manufactured experience, with no pinned seed, skip, loosened tolerance or hand-written value; a repair that needs a design choice goes to him.
+
+**Valence and sign; two senses of "bad" (Alec, 2026-11-30).** His words: "Animus could say 'I feel sad', where sadness correspond to a positive feeling of pain.. But they could not say 'I see bad thing', because a thing is bad only in relation to a good thing? So percepts can be painful, but concepts cannot be negative?" and, of adding it to the docs, "Please do add the valence and sign distinction, and the two senses of 'bad', to the section on the language of feeling". Written in doc/Philosophy.md under "Valence is not sign". Mine: the table of the two axes, and the placing of the long-term-memory trust sign on the side of the comparison.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
