@@ -4661,6 +4661,35 @@ setting between nothing and all. `ConceptStore.denials` lists the not-values
 read. This replaces the signed Sigma and the `TernaryLayer`'s place between
 Pi and Sigma (its for less against is the Not's value).
 
+**Alec, 2026-12-01: a negation at the top order; another place for order
+zero's Not (not for this round).** "in order for Erasamus to do the same
+things an animal can, we need 'top-order negation'. Would you agree? that is
+not to be implemented in this round, but the rationale is that positivity
+throughout all network levels is able to be unobserved, which needs a
+negation at the final round. In terms of zeroth-order consciousness, we
+reconstruct the event, and then we get to negate it (meaning, for that
+level, that it did not occur). We may find a better location for that
+negation, such as on behavior, at which point we remove the negation from
+Animus and Erasamus, and put it somewhere else so that the animal can still
+exhibit negative patterning." "Do you see an alternate place for the
+zero-order Not that will yield negative patterning?"
+
+Editor's answer, reasoned and not tested. (1) Order zero as built is not the
+Boolean OR(NOT(AND)): in that form, over inputs that are not negated, a
+negated term is true when everything is absent, so a function false there
+has none and is monotone, and exclusive-or is neither; order zero learns
+exclusive-or because its Sigma sums, so a not-value takes away from a value,
+and because the not-value of an absent thing is nothing and not true.
+Neither form contains the other. (2) A network with no negation is
+monotone, and negative patterning is not, so one negation is needed; but a
+negation that is the last operation gives only a falling function, so it
+must be followed by one combination with something positive. (3) A place
+that does this: carry evidence for and evidence against on two unsigned
+lanes through every order, the against lane taught by the expectation
+round's omission (the expected thing that did not come), and take for less
+against once, where behaviour is chosen. For negative patterning the for
+lane holds A or B and the against lane holds A and B together.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
