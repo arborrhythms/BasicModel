@@ -1007,14 +1007,20 @@ by the denial of another with no percept behind it. That is the first place
 something can be present to the mind that perception did not give.
 
 **Augustine's privation of the good.** In the *Enchiridion* (chapters 11 to
-14) evil has no nature of its own: it is the loss of good in something that
-is good, and "there can be no evil where there is no good". The table says
-the same of the negative. The value 0 is the plain absence, which has no
-being and carries nothing. What tells against is not an absence either: it exists
-only as a weight on something that is there, so there is no against without
-a presence, as there is no privation without a good to be deprived. Order
-zero cannot hold a thing made of lack, and none of its concepts goes below
-nothing.
+14, in J. F. Shaw's translation) evil has no nature of its own: "what is
+that which we call evil but the absence of good?" (chapter 11). Chapter 13
+draws the consequence: "there can be no evil where there is no good", and
+"Nothing, then, can be evil except something which is good." Chapter 14
+adds the asymmetry: "Good, however, can exist without evil." The table says
+the same of the negative. The value 0 is the plain absence, a non-presence,
+which has no being and carries nothing. What tells against is not an absence
+either: it exists only as a weight below zero on something that is there, so
+there is no against without a presence, as there is no privation without a
+good to be deprived. Nothing is ever told against by its own not being
+there. "We infer the absence of a thing by a negative weight on another
+things presence, the thing itself has at most a non-presence, not an
+asserted absence. This ties in a bit with non-affirming negation" (Alec,
+2026-12-01).
 
 The saying attributed to Erasmus puts the same thing as a practice: "Give
 light, and the darkness will disappear of itself." Darkness is not a thing
