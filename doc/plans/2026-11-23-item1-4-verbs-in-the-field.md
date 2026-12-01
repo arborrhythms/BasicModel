@@ -4285,6 +4285,19 @@ reads the object's and the object's raised row reads the word's) and no meta-con
 `interpret()` runs only for a word whose concept and some object's are so joined, and so makes no
 blank.
 
+**Alec, 2026-11-30: the Not, as a class.** "the Not's number lives literally in a nn.param on a class
+called NotLayer(Layer) in Layer.py. It is a fuzzy negation in a clipped range from -1..1. The
+previous PI passes in nSymbols pairs, and this class emits nSymbols in the signed unit interval."
+Earlier the same hour, on an entry as weight times Not: "if the input is .6, the Not contributes .1
+or -.1 , the output is .06 or -0.06. I think you have one more entry than you need: the weight is
+the not, acting on the sum of both lanes, before it gets passed to Sigma. You can write that as a
+swap, multipled by Not, and then summed if that has any advantage." In code names: `NotLayer3` in
+`bin/Layers.py` is renamed `NotLayer` (the grammar's explicit one is `Language.NotLayer`); it holds
+one number for each symbol pair and gives each pair's for less against times that number. Open, put
+to him: built so, with a Sigma's weight above order zero at or above zero and begun near zero, the
+gradient cannot carry a Not from one through zero (evidence against drives the weight to zero
+first), so a denial is not learned by the gradient alone.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
