@@ -4197,6 +4197,25 @@ reading of his "yes" to "Is losing the exact inverse acceptable"; `SparseLDULaye
 remain, and `SparseSigmaLDU` is in the history at 13a21049b3. How it returns under lists chosen by
 the wiring space is not yet ruled.
 
+**Alec, 2026-11-30: the Sigma is the LDU, full on the indices the wiring space gives; the Pi is
+unchanged.** This withdraws (S3)'s `SelectedSigma` as a store of plain weights with each row's own
+pseudoinverse, and withdraws (P1). "we are still using the matrix wiring space to select some small
+number of entries (32?) for the sigma to operate on. But that makes it a 16 x nConcepts full LDU
+matrix for Sigma, written exactly as it was previously". "Your reading of how to treat the sigma
+differently is related to when we were making the LDU sparse. The point of the wiring space is to
+keep the LDU as an full matrix with a peudoinverse on a sparse number of indices managed by that
+wiring matrix. So initialize the diagonal as before (small random init, I think)." "And PI remains
+full, so should have no changes there either. Although the multiplication of the input vectors by
+the activation may have to be undone since they are in the positive unit hypercube." In code names
+(mine): each order's Sigma is W = L D U as `SparseSigmaLDU` had it at 13a21049b3 (a slot pairs an
+input with an output; a concept's first entry is its slot's diagonal, every later one an entry of U,
+of L where U would close a cycle; the way back is the triangular solves, with nothing returned
+through a diagonal of zero), held as `sigmaInputs` entries for each concept, the entries the
+`WiringSelector` gives. No entry is special but by being first; every entry begins at
+`Layer.random_start`. RigL, the tap, the periods and the L1 term do not return. `SparsePiLDU`,
+`SparsePiLayer3` and `SymbolTable` are not changed. Mine, not confirmed: `sigmaInputs` stays 32;
+order zero is held the same way.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
