@@ -119,3 +119,12 @@ help with writing LTM, and conceptual training on LTM should create order
 relations over indexed concepts. (e.g. relation(concept#5, MTM0#7) will end
 up creating concept#11 eventually at its higher order, in virtue of
 training."
+
+Also removed in this item (Alec, 2026-12-01: "remove in 1.3"):
+`SentenceLooks.where_match`, which gives each reading of a run of letters a
+score by rule. "'When attention asks for a word, each reading gets a score'
+is not neural. Words are known by their entropy; a long run length is
+preferred because it explains more letters as a unit. but ultimately, words
+are known as units because they are taught that way, in tests where units
+that are multi-word or subword will incurr a hgiher loss." The preference
+among readings then comes from learned weights and the loss.
