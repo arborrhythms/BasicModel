@@ -4440,6 +4440,21 @@ below are open, and each is Alec's.
    ends the capacity error; `Models.py` loops over that width in Python,
    so large models pay for it.
 
+**Alec, 2026-12-01, on the open questions above.** On the exclusive-or
+certificates: "We should know why it fails. If it is the delayed
+concepts/symbols, we need a reset mothd for those, and we need to expose
+that in that model (perhaps resetting it for every round as a setting, if
+that what it would take to make both synchronic and diachronic tests
+work)". On a word's object (question 2): "If you have a word, then the
+object is the only mutually-referring concept. Interpret() has been
+rewritten to look for an interpretation when the graph allows, per out
+previous conversation. The trust index is presumably not necessary, if you
+mean the one between word and object, because they become the same thing in
+the graph." As the source stands, `InterpretLayer` (`bin/Interpret.py`)
+still makes meta concepts and blank objects under `createMetaConcepts`; the
+rewrite he describes is the one to build. On failures reported without a
+cause: "I regard you as the implementer at this point."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
