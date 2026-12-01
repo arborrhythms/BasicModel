@@ -4230,6 +4230,16 @@ the first. To test afterwards, not built with this: a lesson that alternates a w
 so that each concept one step back (the store's delayed column) is active with the other, and
 whether the two come to read each other.
 
+**Alec, 2026-11-30: sequences are kept in LTM and rehearsed into the concepts.** "Sequence learning
+needs to be supported by storing the sequences over time in LTM, but the rehersal loop in Concepts
+should build in the links one by one." (My reading: a sequence is first an explicit record in LTM,
+its steps in order. Rehearsal replays it through conceptual space a step at a time, and at each
+step the concept one step back, the store's delayed column, is active with the present one, so the
+gradient grows that one link. The implicit network comes to hold the sequence link by link, from
+experience that memory supplies, and nothing writes a link. This is the complementary-learning-
+systems account, McClelland, McNaughton and O'Reilly 1995. Not built with the present work; it goes
+with the alternation test above.)
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
