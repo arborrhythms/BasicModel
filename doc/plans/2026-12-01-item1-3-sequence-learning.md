@@ -128,3 +128,8 @@ preferred because it explains more letters as a unit. but ultimately, words
 are known as units because they are taught that way, in tests where units
 that are multi-word or subword will incurr a hgiher loss." The preference
 among readings then comes from learned weights and the loss.
+
+Consolidation and forgetting (Alec, 2026-12-01): "If consolidation is
+training cognition with LTM, it is 1.3 (Which we will probably split a/b so
+two LLMs can run it). Simple forgetting can go with LTM architecture in
+1.3". Both were unscheduled in [FutureWork](../FutureWork.md#2-forgetting-and-consolidation).

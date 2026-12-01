@@ -4582,6 +4582,21 @@ or subword will incurr a hgiher loss." So no normalization is chosen by
 hand: which reading of a run of letters is the unit is learned from the
 loss, and a longer run is preferred where nothing has taught otherwise.
 
+**Alec, 2026-12-01: four answers to the questions the todo held open.**
+How the lesson's answer is scored when its place varies: "We already have
+the what/where content/location error function." What pushes the concept
+vectors apart: "We can pull random vectors toward the negation of the
+concept to compensate for oulling toward its positive pole (see previous
+work related to podes and antipodes on the unit sphere)." How a look is made
+to pay in the lesson: "We should already have this: there is a budget for
+the amount of thinking that can happen, and looks are just one operator
+within the thinking grammar." The slow map's two rates and the Sigma links
+between neighbouring intensity levels: "I think we had intensities as
+percepts in a codebook; but since the introduction of ignoto, that codebook
+will start with 0,ignoto,1 only, and new percepts can be added. To keep the
+links, there is a part structure (and lookups adjust neaighboring parts, so
+that the partial-order topology manifests in mereological space)."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

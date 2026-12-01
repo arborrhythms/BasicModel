@@ -138,15 +138,15 @@ Standing rules:
      (plan §9.4). A link is an entry of a sparse Pi or Sigma, made implicitly in MTM's pools or
      explicitly by a stated type relation (plan §9.8). M0 is the tier of ideas and M1 of
      relations, in each memory.
-   - **Open for Alec.** How the lesson's answer is scored when its place varies (plan §9.17,
-     Claude's reading: at the place of best match). What pushes the concept vectors apart (plan §9.17.3.1: a light
-     orthogonalization of the Pis, C-means, the negative lane). How a look is made to pay in the
-     lesson (plan §9.17.4). Decided 2026-11-27: "A symbol for every concept is decided" (each
-     Sigma its Pi, with a principal concept and coverage of neighbours; not built; steps 3 and 4
-     are built on it). The
-     slow map's two rates; the Sigma links between neighbouring intensity levels;
-     `OrderZero.read_word` still reads a signed match. Closed: the trace's decay is exponential,
-     as built.
+   - **Answered (Alec, 2026-12-01;
+     [plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18).** The lesson's
+     answer where its place varies is scored by the what/where error already built. The concept
+     vectors are kept apart by pulling random vectors toward a concept's antipode, to balance
+     the pull toward its pole. A look pays through the budget on thinking, of which a look is
+     one operator. The intensity codebook begins as 0, ignoto, 1 and gains percepts; the links
+     between neighbouring levels are its part structure, and a lookup adjusts the neighbouring
+     parts. Still open: `OrderZero.read_word` reads a signed match. Closed: the trace's decay is
+     exponential, as built.
    - **Tests.** Failing and left so, each with Alec's written ok in `test/failures_ok.txt`:
      `test_32_a_known_word_is_not_read_inside_a_longer_known_word` (how a look uses a link below
      zero), `test_81_expectation_restores_the_omitted_native_word` and
@@ -228,7 +228,9 @@ Standing rules:
      its own. It takes step 5 of item 1.4 (behaviour from LTM by way of the basic level), and
      with the training built it removes what states an entry by rule at the moment of a
      statement (`define`'s mutual reading, a stated kind, the tied concept for a full list) and
-     `SentenceLooks.where_match`. To specify.
+     `SentenceLooks.where_match`. Consolidation, as the training of cognition from LTM, and
+     simple forgetting are this item's too, and it is likely to be split in two for two LLMs
+     (Alec, 2026-12-01). To specify.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
