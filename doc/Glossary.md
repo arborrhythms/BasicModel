@@ -32,6 +32,14 @@ Not is the only place where a sign is changed ("that would
 give it the ability to change sign, which should be restricted to not"). In
 the source: `NotLayer3`.
 
+**Conceptual column.** One concept present at more than one order. "Cat" is
+a proper noun, a noun and a count noun: the one cat, the kind, and the unit
+that is counted, each at its own order, and the three are one column. A
+concept is raised to a further order when it and a concept of that order
+entail each other ("let mutual entailment raise the order of the lower-order
+concept to the same order (though a column existing at multiple orders)"), so
+that the two may read each other at one order without a cycle between orders.
+
 **Sigma.** A matrix whose columns are weighted sums, squashed into the range
 from -1 to 1 (`tanh`). It reads the signed values that the Not gives, any
 number of them for one column. Its weights are zero or above and it has no

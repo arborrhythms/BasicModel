@@ -4167,6 +4167,22 @@ every Not at a given value and takes it out of learning (Erasmus: one). Not conf
 of a Sigma's weight no longer chooses the option; and that a stated "not" sets nothing and only
 states the pair.
 
+**Alec, 2026-11-30: the sign, the stated "not", and the reading of the implicit network.** On "The
+sign of a Sigma weight no longer chooses the lane": "This is correct." On a stated "not": "in the
+sentence? that is the Not() operator, which is about explicit verbal comprehension, not learning
+implicitly over a boolean (pi/not/sigma) algebra. But we want to be able to read the implicit
+architecture, so we are making it easy to do so (in CNF, right?)." In code names (mine): a stated
+relation states its pair and gives neither a weight nor a side (`negated` leaves the statements
+again); the grammar's Not() is the explicit one and writes nothing to a `SelectedSigma` or to
+`NotLayer3`. Above order zero a Sigma's weights are at or above zero (the Glossary's Sigma: "Its
+weights are zero or above"), and every denial is a Not parameter on a pair; order zero's Sigma is
+signed and has no Not. Read upward from a Sigma into the Pi above it the network is in conjunctive
+normal form: a concept is a weighted "or" of pairs, each plain or denied, and a symbol's Pi is the
+"and" of such concepts. Also ruled: "conceptual columns ... are the way 'cat' can exists as a proper
+noun, noun, and count noun (i.e. at three orders)" (Glossary), and of Basho: "can use nouns and
+verbs, since they unite for form an order-0 sentence. but he cannot state relations over abstract
+(order 0+) entities, since they would not be reducible to order 0."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
