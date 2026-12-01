@@ -4353,6 +4353,16 @@ one basic percept in opposite directions (the spoon's presence telling for the s
 the fork) read two floating symbols of that row, so order zero reads floating symbols as the other
 orders do. Open: whether `notValue` (Erasmus) fixes the Nots of the basic level as well.
 
+**Alec, 2026-11-30: no NotLayer at the basic level after all; sign in the codebook is not denial.**
+"Lets not add it. I think it would change things." So the paragraph above is withdrawn in its
+consequence: order zero keeps its signed Sigma and has no Not, and reads the rows of the first Pi
+directly. "The sign of the conceptual hyperball codebook can include negative numbers as long as
+the definition of that vector is regarded as the positive pole at the subsequent negation." (My
+reading: a concept's vector in conceptual space may have coordinates below zero; they are
+directions in that space and deny nothing. The concept as its vector defines it is the for pole of
+its symbol, and denial is only what the Not does to that pair. So a vector opposite to a concept's
+is another concept, also a positive pole, and not the concept's denial.)
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
