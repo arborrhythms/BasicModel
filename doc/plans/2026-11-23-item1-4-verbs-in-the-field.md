@@ -4183,6 +4183,20 @@ noun, noun, and count noun (i.e. at three orders)" (Glossary), and of Basho: "ca
 verbs, since they unite for form an order-0 sentence. but he cannot state relations over abstract
 (order 0+) entities, since they would not be reducible to order 0."
 
+**Alec, 2026-11-30: blank objects, and the LDU.** On the blanks that take every free row of an
+order in a small model: "the result of calling interpret on a word that does not yet have an
+associated object ... if we see an unfamiliar word, to assume there is an object that it corresponds
+to is not unreasonable. Perhaps, though, it does not need to be defined until it is at least
+partially characterized. We could also make sure that we are actually calling interpret() only on
+words." Ruled, "Yes to both 2 and 3rd ideas": (a) `Interpret.blank` makes no concept and takes no
+row until something is said of the word's object; (b) `interpret()` is called on words only (to be
+checked in the code); and the word and its object are then joined by mutual parthood at one order,
+with no meta-concept made. On the LDU: "'when LDU went', it never should have gone." It was removed
+for the Sigmas by my specification of this date, (S3) and (S4) above, built in 5e0d04de2b, on my
+reading of his "yes" to "Is losing the exact inverse acceptable"; `SparseLDULayer` and `SparsePiLDU`
+remain, and `SparseSigmaLDU` is in the history at 13a21049b3. How it returns under lists chosen by
+the wiring space is not yet ruled.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
