@@ -4760,6 +4760,12 @@ is mistake, we cannot assume that parent holds complement. So perhaps every
 concept has a complement concept, or such a field can be computed, and that
 is where the value is added." Not built.
 
+**Alec, 2026-12-01: two poles under one roof; for item 1.35.** Of a
+complement concept for each concept: "This gets quite close to a positive
+and negative pole on every concept, and its a nice way to keep the pair
+together under one roof. But the negation of one is not the other (or at
+least, the logic is richer if we allow that)." Not built.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
