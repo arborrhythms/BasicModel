@@ -1025,12 +1025,6 @@ things presence, the thing itself has at most a non-presence, not an
 asserted absence. This ties in a bit with non-affirming negation" (Alec,
 2026-12-01).
 
-The saying attributed to Erasmus puts the same thing as a practice: "Give
-light, and the darkness will disappear of itself." Darkness is not a thing
-to be removed; it is the 0 of the table, and it ends when a presence comes.
-(The line is widely given as his; its place in his works is not
-established.)
-
 **The three natures.** Alec maps Yogācāra's three natures onto the same
 structure:
 
