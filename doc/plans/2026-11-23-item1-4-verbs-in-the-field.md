@@ -4727,6 +4727,12 @@ exchange of a thing's two lanes and nothing else; every Sigma summing each
 lane apart; no weight and no activation below zero; and where, if anywhere,
 for less against is read.
 
+**Alec, 2026-12-01: affirming negation as the affirmation of the complement;
+for item 1.35.** "So not-A becomes the affirmation of the complement of A
+(B,C,D) instead of a negation of the value of A. We might be able to write
+affirming negation in that way, even within a positive network, in order to
+give a read to sentences with negation." Not built.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
