@@ -4521,6 +4521,26 @@ weight on another things presence, the thing itself has at most a
 non-presence, not an asserted absence. This ties in a bit with non-affirming
 negation."
 
+**Alec, 2026-12-01: order zero wired; one start for every order; the a priori
+classes; dropping.** On the full Sigma of order zero: "Please check, but I
+think this is not feasible at production sizes, so we need a wiring space
+there as at higher orders." Checked: its rows are the basic percepts (and
+their one-step-back copies) and order zero has room for as many concepts as
+basic percepts, so at 2^16 of each it is 2^33 entries, 32 GB at four bytes
+before the gradient and the optimizer's moments. The 128 MB of the sizes
+paragraph above counted 2^10 percepts. This withdraws "Keep full, slim it".
+On the random starts: "with evidence against coming from the presence of
+other percepts, this should not be a problem, should it?" and "I would think
+we need random perterbation off of those values, and I would think the same
+initialization should work for all orders." On the declared classes:
+"'objects' and 'words' were a priori concepts that we created, we should be
+able to remove them now that we don't use meta concepts. If we still use it,
+why?" and, of a full list at the top order, "I think we can rely on tied
+concepts and ladders from implicit promotions." On dropping: "Dropping
+happens in the wiring space, since the full matrix is not changing size. If
+an input 'neuron' is dropped and not replaced, the input value should be set
+to zero."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
