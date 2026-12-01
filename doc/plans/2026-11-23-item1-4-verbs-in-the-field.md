@@ -4573,6 +4573,15 @@ consolidation (learning)". Of how the where match is normalized
 (`SentenceLooks.where_match`; `test_item17_looks.py` test_32): "I dont know
 the options for where-match normalization"; open.
 
+**Alec, 2026-12-01: the where match is not to be a score.** Of "When
+attention asks for a word, each reading gets a score": it "is not neural.
+Words are known by their entropy; a long run length is preferred because it
+explains more letters as a unit. but ultimately, words are known as units
+because they are taught that way, in tests where units that are multi-word
+or subword will incurr a hgiher loss." So no normalization is chosen by
+hand: which reading of a run of letters is the unit is learned from the
+loss, and a longer run is preferred where nothing has taught otherwise.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
