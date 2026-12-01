@@ -4733,6 +4733,28 @@ for item 1.35.** "So not-A becomes the affirmation of the complement of A
 affirming negation in that way, even within a positive network, in order to
 give a read to sentences with negation." Not built.
 
+**Alec, 2026-12-01: three forms of negation; for item 1.35.** "but the swap
+is two-lane only when the output from SIGMA is signed. in the current case,
+it is unsigned, there is only one lane, and there is no swap possible (the
+swap on two lanes becomes the swap under the parent, distributed (presumably
+equally) to all of the siblings). So under this model, we can have a
+negation on every channel after the symbol, that would be used only for
+confused people. So the signal *could* be signed with that understanding.
+Would have the opportunity to make that negation a non-affirming negation
+also, which just attenuates (I used the word NON for this elsewhere). But
+the affirming negation continues to exist as an increase to the positive
+values on the siblings, until there is no value left on the negated child.
+So we have three forms of negation (not, distributed not (dnot), and non) on
+a network that has only unsigned weights and tolerates (but does not
+require) the processing of negative numbers. Turning off not gives us a
+language without negation, but perhaps an incomplete logic. Allowing dnot as
+a replacement might give us a complete logic, and might solve paradoxes like
+the accumulation of negative evidence (please run this by hempel's non-black
+non-ravens). Allowing non is a nice way to understand the position that
+makes no assertions about strengthening the siblings, which entails an
+assumption that the posterior is known (and embodied in those siblings)."
+Not built.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
