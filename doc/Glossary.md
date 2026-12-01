@@ -19,7 +19,7 @@ inside the cone is the same thing. A Pi makes what needs all of its members: the
 percepts* at order zero, and the *symbols* above it. Nothing is one to one: a
 row may be read by any number of concepts, and a concept may read any number
 of rows. It builds upward, from
-*parts*. In the source: `PiLayer3`, and the first one `SparsePiLDU`.
+*parts*. In the source: `PiLayer3`, and the first one `SparsePiLayer3`.
 
 **Ternary layer.** The layer between a Pi and a Sigma above order zero. From
 the two values of each row of the Pi, evidence for and evidence against, it
