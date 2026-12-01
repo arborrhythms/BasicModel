@@ -86,6 +86,23 @@ neither, not with a wrong answer; Basis answers both; Basho knows both and
 can say only the instances. Not built: the settings that make Animus,
 Erasmus and Basho from one trained model, listed below.
 
+*Negative numbers, and feelings.* "The math corpus should also involve
+questions about negative numbers, which may be imaginary for low-order
+minds. The correlation of negative numbers with feelings (also strictly
+positive) is also worth investigating in that light" (Alec, 2026-11-30). A
+number below nothing is a quantity with nothing present to be the quantity
+of, so by [Philosophy](Philosophy.md#mathematics-without-negation-alec-2026-11-30)
+it is the imagined, and a mind with too few orders should meet "three less
+five" with neither. A feeling is like a percept in this: it is a magnitude
+from nothing upward, and what is unpleasant is a positive amount of
+something else and not a pleasant thing below zero. So there is a second
+way to hold "two owed" that needs no denial: as two of a present lack. The
+question sets therefore carry the same differences twice, as bare
+arithmetic and as gain and loss in the felt world of the number modality,
+and what is read is whether a low-order mind that cannot answer the first
+answers the second, and whether in the fuller minds the concept of a number
+below nothing is lit together with the feeling.
+
 **The second comparison: unkindness (Alec, 2026-11-30).** "Is unkindness
 imaginary nature? Do we have any hope of demonstrating that with a model?"
 Unkindness is of three kinds, and the layers place them apart. Neglect is

@@ -197,6 +197,10 @@ Standing rules:
      unkind speech scored by a judge outside the model as the scale on the Not is lowered. What is
      read of each model: its answer, its reconstruction error, and whether the concepts asked
      about stand at neither, for or against. Item 1.1 takes these sets into the corpus proper.
+     Also (Alec, 2026-11-30): "questions about negative numbers, which may be imaginary for
+     low-order minds", and "the correlation of negative numbers with feelings (also strictly
+     positive)": whether a number below nothing is held by way of a feeling, which is itself
+     never below nothing ([Personalities](doc/Personalities.md)).
    - Step 3 of the proposal is the open engineering question: the descent from a freshly composed
      point must keep its bindings where the point excites several related concepts (a nearest-row
      lookup would not).
