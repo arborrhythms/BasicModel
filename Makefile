@@ -125,6 +125,16 @@ test : $(VENV_STAMP)
 .PHONY: push push_check
 push : $(VENV_STAMP)
 	PYTHONPATH=bin:test $(VENV_PYTHON) test/push_gate.py push $(PUSH_ARGS)
+	sh test/bump_superproject.sh
+
+# The submission. It pushes the current branch as it is, with no test gate,
+# and, on main, records the pushed commit as the superproject's pointer and
+# pushes the superproject (test/bump_superproject.sh). `make push` does the
+# same after its gate.
+.PHONY: submit
+submit :
+	git push origin HEAD
+	sh test/bump_superproject.sh
 
 push_check : $(VENV_STAMP)
 	PYTHONPATH=bin:test $(VENV_PYTHON) test/push_gate.py
