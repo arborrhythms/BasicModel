@@ -15419,7 +15419,11 @@ class ConceptualSpace(Space):
             parent = visible_store(store)
             bias = parent.bias_column()
             behind = self._behind_of(parent)
+            # The entries of a row that continues a concept are the concept's.
+            heads = parent.chain_heads('cpu').tolist() if parent.continued else None
             for row, column in zip(parent._rows, parent._cols):
+                if heads is not None:
+                    row = heads[row]
                 if column == bias:
                     standing.append(row)
                     continue
@@ -15682,7 +15686,10 @@ class ConceptualSpace(Space):
         cached = self.__dict__.get('_both_above_entries')
         if cached is None or cached[0] != stamp:
             targets, sources, positions = [], [], []
+            # The entries of a row that continues a concept are the concept's.
+            heads = store.chain_heads('cpu').tolist() if store.continued else None
             for (row, column), position in store._index.items():
+                row = row if heads is None else heads[row]
                 for source in store.thing_rows(store.thing_of_column(column)):
                     targets.append(int(row)), sources.append(int(source)), positions.append(int(position))
             cached = (stamp, torch.tensor(targets, dtype=torch.long, device=device),

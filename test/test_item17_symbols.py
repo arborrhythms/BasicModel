@@ -324,6 +324,10 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
             concepts.extend(int(c) for c in word_view(model.inputSpace, 'concept_rows')[0, 0:3:2])
         owner = model._concept_owner()
         assert all(c >= 0 for c in concepts)
+        # Exact numbers: each word's concept reads its centre alone, its
+        # other weights (begun at random) written at nothing by hand.
+        from symbol_fixtures import centre_only
+        centre_only(owner, *concepts)
         seen = {}
         original = ConceptualSpace.cs_read_percept_field
 
@@ -694,6 +698,11 @@ def test_cert_b_words_reads_a_word_through_a_symbol_over_its_concept(lesson_at_s
     word_row = owner._concept_row_of(member)
     assert word_row == reads[0][1]
     assert owner._row_order(word_row) == 0
+    # A statement gives no value: the entry is written at one by hand, and
+    # every other place of the class's rows at nothing, to read exact numbers.
+    store = alloc.layer(0)
+    only_stated(store, *store.chain_rows(words_row))
+    write_entry(store, words_row, store.column_of_thing(reads[0]), 1.)
     rows = torch.tensor([word_row, words_row])
     def read(value):
         seats = torch.tensor([[[[value, 0.]]], [[[0., 0.]]]])
@@ -701,7 +710,7 @@ def test_cert_b_words_reads_a_word_through_a_symbol_over_its_concept(lesson_at_s
     lit, unlit = read(.76), read(0.)
     print(f'\nwords through symbol {reads[0][1]} over word concept {member}: '
           f'present {lit.tolist()}, absent {unlit.tolist()}')
-    # The Sigma's read: tanh of the weight (one) times the symbol's value.
+    # The Sigma's read: tanh of the weight (one, written) times the symbol's value.
     assert float(lit[0]) == pytest.approx(math.tanh(.76)) and float(lit[1]) == 0.
     assert bool((unlit == 0).all())
 

@@ -5258,12 +5258,17 @@ def sigma_fold(value, concepts, inputs, options, size):
     ``[E]`` (each one learned number, its size the weight and its side of
     zero the option) of concepts ``concepts`` ``[E]`` on the options
     ``options`` ``[P, ..., 2]`` at ``inputs`` ``[E]``: ``tanh`` of each
-    concept's sum."""
+    concept's sum (:func:`sigma_sums`)."""
+    return torch.tanh(sigma_sums(value, concepts, inputs, options, size))
+
+
+def sigma_sums(value, concepts, inputs, options, size):
+    """Each concept's sum before the chart, ``[size, ...]``, of the entries
+    :func:`sigma_fold` reads."""
     n = len(value)
     value = value.reshape(n, *([1] * (options.ndim - 2))).expand(n, *options.shape[1:-1])
     terms = _EntryRead.apply(value, options.index_select(0, inputs))
-    total = options.new_zeros(int(size), *options.shape[1:-1]).index_add(0, concepts, terms)
-    return torch.tanh(total)
+    return options.new_zeros(int(size), *options.shape[1:-1]).index_add(0, concepts, terms)
 
 
 def unit_apply(x, source, target, value):
@@ -7400,8 +7405,8 @@ class ConceptStore(Layer):
         self._optimizer = None
         # A definition's entries on rows of the first Pi, basic percepts'
         # rows: ``{(concept row, basic percept row): signed number}``, each
-        # reading that row's options from the Not of order zero, its value
-        # at or above zero and its not-value below (``FieldProjection.close``).
+        # reading that row's presence by the signed number, with no Not, as
+        # order zero reads it (``FieldProjection.close``).
         # Written explicitly; nothing makes one by itself.
         self.percept_entries = {}
         # The rows of each order: order zero's are read in the order-zero

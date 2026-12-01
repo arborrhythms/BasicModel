@@ -257,7 +257,8 @@ class OccurrenceCredit:
         from RequestRead import spatial_match
         from Salience import asked_rows
         rows = self.owner.nVectors
-        what = asked_rows(self.owner, self.bank.rows, request[:rows], field)[..., 0].transpose(0, 1)
+        # A row asked below zero is forecast inactive (kept within 0 to 1).
+        what = asked_rows(self.owner, self.bank.rows, request[:rows], field).transpose(0, 1)
         where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent)
         return what.clamp(0., 1.)[:, None] * where.sigmoid()[..., None]
 

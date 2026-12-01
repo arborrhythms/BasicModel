@@ -354,6 +354,88 @@ def test_an_order_zero_concept_reads_presences_by_signed_weights_with_no_not(mon
     assert torch.equal(alone, for_)
 
 
+def test_a_brought_concept_reads_tanh_one_from_its_centre_alone_and_its_off_centre_weights_learn():
+    """Bringing a concept sets its centre's weight at one; every other
+    weight keeps its random start. With its centre alone present the
+    concept reads exactly tanh(1), since an absent percept gives nothing
+    whatever its weight; and a weight off the centre takes the gradient of
+    the error times its percept's presence."""
+    cs = _cs(nS=64, order=2)
+    x = _mint_row(cs, 0, 9001)
+    basic = cs.basic_percepts
+    p, q = basic.promote(basic.reserve((7,), ())), basic.promote(basic.reserve((8,), ()))
+    sigma = cs.install_order_zero()
+    assert cs.bring_concept(p, x)
+    W = sigma.value.detach().view(sigma.nOutput, sigma.K)[x]
+    assert float(W[p]) == 1. and float(W[q]) != 0.
+
+    def read(p_present, q_present):
+        lanes = torch.zeros(2, 1, 1, 2)
+        lanes[0, 0, 0, 0], lanes[1, 0, 0, 0] = p_present, q_present
+        return cs.order_zero_field(lanes, [p, q], torch.tensor([x]))[0, 0, 0]
+    centre = read(1., 0.).detach()
+    print(dict(centre=centre.tolist(), off_centre=float(W[q])))
+    assert float(centre[0]) == float(torch.tanh(torch.tensor(1.))) and float(centre[1]) == 0.
+    # The error on the concept with both present reaches q's weight.
+    sigma.value.grad = None
+    total = read(1., .5)
+    (total[0] - total[1]).backward()
+    grad = sigma.value.grad.view(sigma.nOutput, sigma.K)[x]
+    derivative = 1. - float(torch.tanh(1. + .5 * W[q])) ** 2
+    assert float(grad[q]) == pytest.approx(derivative * .5) and float(grad[p]) == pytest.approx(derivative)
+
+
+def test_the_way_down_to_order_zero_is_one_signed_number_for_each_presence(monkeypatch):
+    """A concept reading p at +1 and q at -1 goes down by the pseudoinverse
+    of its row: p is asked +v/2 and q -v/2, one signed number each (no
+    lane, no Not); a value below zero asks p below zero and q above."""
+    import Salience
+    from Layers import NotLayer3
+
+    def refused(*args, **kwargs):
+        raise AssertionError('the way down to order zero takes no Not')
+    monkeypatch.setattr(NotLayer3, 'options', refused)
+    sigma = SelectedSigma(3, 2, full=True, presences=True)
+    # Exact numbers: concept 1's weights written by hand, its middle at nothing.
+    write_place(sigma, 1, 0, 1.)
+    write_place(sigma, 1, 1, 0.)
+    write_place(sigma, 1, 2, -1.)
+    for v in (.6, -.6):
+        concepts = torch.zeros(2, 1, 2)
+        concepts[1, 0] = torch.tensor([v, 0.]) if v > 0 else torch.tensor([0., -v])
+        asked = Salience.rows_asked(sigma, [0, 1, 2], concepts)
+        print(v, asked.tolist())
+        assert asked.shape == (3, 1)
+        torch.testing.assert_close(asked[:, 0], torch.tensor([v / 2, 0., -v / 2]))
+
+
+def test_a_definitions_entry_on_a_basic_percept_reads_its_presence_by_signed_weight(monkeypatch):
+    """A concept above order zero with an entry on a basic percept's row
+    (``percept_entries``) reads that row's presence by the entry's signed
+    weight, with no Not: tanh(w p) on its lanes, nothing with the percept
+    absent."""
+    import FieldProjection
+    from Layers import NotLayer3
+    cs = _cs(nS=64, order=2)
+    x = _mint_row(cs, 1, 9101)
+    basic = cs.basic_percepts
+    p = basic.promote(basic.reserve((7,), ()))
+    cs._concept_allocator.layer(0).percept_entries[(x, p)] = -.5
+
+    def refused(*args, **kwargs):
+        raise AssertionError('a basic percept is read with no Not')
+    monkeypatch.setattr(NotLayer3, 'options', refused)
+
+    def read(present):
+        lanes = torch.zeros(1, 1, 1, 2)
+        lanes[0, 0, 0, 0] = present
+        return FieldProjection._close(cs, [x], torch.zeros(1, 1, 1, 2), (lanes, torch.tensor([p])))[0, 0, 0]
+    present, absent = read(1.), read(0.)
+    print(dict(present=present.tolist(), absent=absent.tolist()))
+    torch.testing.assert_close(present, torch.tensor([0., float(torch.tanh(torch.tensor(.5)))]))
+    assert float(absent.abs().sum()) == 0.
+
+
 def test_the_selector_runs_every_wiring_period_of_optimizer_steps():
     """Row 1 states columns 5 to 8 (floating symbols 0 to 3), row 2 column
     9 (symbol 4); with the symbols at 0, 1, 2, ... and row 2 at 2.2, the

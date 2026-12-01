@@ -101,9 +101,10 @@ def _close(owner, rows, evidence, percepts=None):
     store's Sigma and stored as one signed value on two lanes. Where the
     basic percepts' lanes are given (``percepts``, ``(lanes [P, B, E, 2],
     rows [P])``), a definition's entry on a basic percept's row
-    (``store.percept_entries``) reads that row's value or not-value from the
-    value (its for lane; nothing is read against it) in the same Sigma."""
-    from Layers import NotLayer3, sigma_fold, signed_lanes
+    (``store.percept_entries``) reads that row's presence (its for lane; a
+    basic percept has nothing against) by the entry's signed weight, with
+    no Not, added to the same sum."""
+    from Layers import NotLayer3, sigma_sums, signed_lanes
     from CandidateGrowth import visible_store
     store = visible_store(owner._concept_allocator.layer(0))
     positions = {int(row): i for i, row in enumerate(rows)}
@@ -170,16 +171,22 @@ def _close(owner, rows, evidence, percepts=None):
                     kept = owner.delayed_concepts(sources, value.shape[0], value.device).to(value)
                     operands.extend(kept[:, :, None].expand(-1, -1, value.shape[1], -1))
                     edges = edges + [(None, index) for _, index in delayed[row]]
-                options = NotLayer3.options(torch.stack(operands)) if operands else value.new_zeros(0, *value.shape)
-                entry = values.index_select(0, torch.tensor([index for _, index in edges], dtype=torch.long,
-                                                            device=values.device)).to(options)
+                total = value.new_zeros(value.shape[:-1])
+                if operands:
+                    options = NotLayer3.options(torch.stack(operands))
+                    entry = values.index_select(0, torch.tensor([index for _, index in edges], dtype=torch.long,
+                                                                device=values.device)).to(options)
+                    total = sigma_sums(entry, torch.zeros(len(entry), dtype=torch.long, device=options.device),
+                                       torch.arange(len(entry), device=options.device), options, 1)[0]
                 if bound:
-                    # A basic percept's row: its options from the Not of order zero.
+                    # A basic percept's row: its presence (its for lane; it
+                    # has nothing against) by the signed weight, with no Not,
+                    # as order zero reads it.
                     lanes = percepts[0].index_select(0, torch.tensor([i for i, _ in bound], device=percepts[0].device))
-                    options = torch.cat((options, NotLayer3.options(lanes.to(options))))
-                    entry = torch.cat((entry, entry.new_tensor([float(w) for _, w in bound])))
-                read = sigma_fold(entry, torch.zeros(len(entry), dtype=torch.long, device=options.device),
-                                              torch.arange(len(entry), device=options.device), options, 1)[0]
+                    presence = lanes[..., 0].to(total)
+                    weight = total.new_tensor([float(w) for _, w in bound]).reshape(-1, *([1] * total.ndim))
+                    total = total + (weight * presence).sum(0)
+                read = torch.tanh(total)
                 # A row without direct evidence takes its definition. Direct
                 # perceptual evidence and a definition are independent sources.
                 value = torch.maximum(value, signed_lanes(read))

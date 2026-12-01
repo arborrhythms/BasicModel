@@ -19,9 +19,9 @@ reconstruction takes too (:func:`FieldReverse._reverse_core`):
   the log domain. A model with no symbols has no symbols' Pi, and the same
   code runs;
 * the order-zero Sigma is passed by its way back
-  (:meth:`Layers.SelectedSigma.back_rows`), each lane on its own: what
-  each row of the first Pi is asked, a lane's result below nothing asking
-  the row's other lane;
+  (:meth:`Layers.SelectedSigma.back_rows`) from each concept's signed value:
+  what each row of the first Pi is asked, one signed number for its
+  presence, with no Not (a basic percept has nothing against);
 * the first Pi's way back: a row's salience at an occurrence is what it is
   asked for times its read of that occurrence, taken back through the
   reading (the greatest of its occurrences): a what's row reads the
@@ -47,7 +47,7 @@ import torch
 @dataclass(frozen=True)
 class SalienceMap:
     events: torch.Tensor      # [B, occurrences] each occurrence's salience
-    rows: torch.Tensor        # [R, B, 2] what each basic percept's row is asked
+    rows: torch.Tensor        # [R, B] what each basic percept's row is asked, signed
 
 
 def concepts_asked(owner, request):
@@ -136,26 +136,25 @@ def _above(owner, concepts, charted):
 
 
 def rows_asked(sigma, rows, concepts, *, charted=False):
-    """What each of ``rows`` (basic percepts) is given, ``[R, ..., 2]``, by
-    the order-zero Sigma's way back of each lane of the concepts'
-    ``concepts`` ``[V, ..., 2]``: a lane's result below nothing goes to the
-    row's other lane (the Not's). A row no concept reads is given nothing.
-    The way back is the Sigma's own (:meth:`Layers.SelectedSigma.back_rows`);
-    ``charted``, the concepts are values the Sigma's chart gave, undone
-    first, as :meth:`Layers.SelectedSigma.reverse` undoes it."""
+    """What each of ``rows`` (basic percepts) is given, ``[R, ...]``, one
+    signed number for its presence, by the order-zero Sigma's way back of
+    the concepts' signed values (each for less against) ``concepts`` ``[V,
+    ..., 2]``. A basic percept has presence and nothing against, so there
+    is no Not on the way down: a result below zero is a presence asked
+    away from. A row no concept reads is given nothing. The way back is the
+    Sigma's own (:meth:`Layers.SelectedSigma.back_rows`); ``charted``, the
+    concepts are values the Sigma's chart gave, the signed value's chart
+    undone first, as :meth:`Layers.SelectedSigma.reverse` undoes it."""
     R = len(rows)
     if not R:
-        return concepts.new_zeros(R, *concepts.shape[1:])
+        return concepts.new_zeros(R, *concepts.shape[1:-1])
     n = min(len(concepts), sigma.nOutput)
-    every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
-    every[:n] = concepts[:n]
+    every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
+    every[:n] = concepts[:n, ..., 0] - concepts[:n, ..., 1]
     if charted and sigma.nonlinear:
         from Layers import bounded_atanh, EPS_LOG
         every = bounded_atanh(every, EPS_LOG)
-    asked = sigma.back_rows(every, rows)
-    from Layers import signed_lanes
-    f, a = signed_lanes(asked[..., 0]), signed_lanes(asked[..., 1])
-    return torch.stack((f[..., 0] + a[..., 1], f[..., 1] + a[..., 0]), -1)
+    return sigma.back_rows(every, rows)
 
 
 def reverse(owner, concepts, rows, *, charted=False):
@@ -163,7 +162,8 @@ def reverse(owner, concepts, rows, *, charted=False):
     that attention's request and the reconstruction both take: the concepts
     of every order ``concepts`` ``[V, B, readings, 2]`` taken down the
     orders above zero (:func:`above`), then by the order-zero Sigma's way
-    back to ``rows`` (:func:`rows_asked`), ``[R, B, readings, 2]``.
+    back to ``rows`` (:func:`rows_asked`), ``[R, B, readings]``, one signed
+    number for each row's presence.
     ``charted``: the concepts are values their Sigmas' charts gave, each
     chart undone. Every weight it passes keeps its gradient."""
     return rows_asked(owner.order_zero, rows, above(owner, concepts, charted=charted), charted=charted)
@@ -227,7 +227,8 @@ def both_of(field, V):
 
 
 def asked_rows(owner, rows, request, field=None):
-    """What each of ``rows`` (basic percepts) is asked, ``[R, B, 2]``, by
+    """What each of ``rows`` (basic percepts) is asked, ``[R, B]``, one
+    signed number for its presence, by
     ``request`` ``[V, B, 2]`` at the field ``field``: with the field, each
     concept's both (:func:`both_of`) added to what it is asked for, then
     the model's way back (:func:`reverse`). The look's map and its forecast
@@ -244,9 +245,11 @@ def salience(owner, bank, request, *, field=None):
     row's ask by the model's way back (:func:`asked_rows`, :func:`reverse`, at
     the field ``field``) for, times its read of the occurrence (:func:`rows_read`)
     taken back through the reading (:func:`through_the_reading`), summed
-    over the rows. With the field, each concept's both (:func:`both_of`) is
-    added to what it is asked for."""
+    over the rows; a row asked below zero takes from the sum, and an
+    occurrence whose sum is below zero is given nothing. With the field,
+    each concept's both (:func:`both_of`) is added to what it is asked
+    for."""
     asked = asked_rows(owner, bank.rows, request, field)
     read = through_the_reading(rows_read(owner.basic_percepts, bank).to(asked), bank.token)
-    events = (asked[..., 0][:, :, None] * read).sum(0)
+    events = (asked[:, :, None] * read).sum(0)
     return SalienceMap(torch.where(events >= 0, events, 0.), asked)

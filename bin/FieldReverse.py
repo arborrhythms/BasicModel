@@ -485,7 +485,10 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
     # own inverse, then the order-zero Sigma's way back, then the first
     # Pi's: the recreated .what.
     rows = list(range(len(basic.index)))
-    held = reverse(cs, concepts, rows, charted=True)[..., 0]                 # [R, B, E]
+    # Each row's presence, signed: a row below zero is not the greatest
+    # where any row is above zero, and in the what's mixture it weighs
+    # against its own code.
+    held = reverse(cs, concepts, rows, charted=True)                       # [R, B, E]
     kept = basic.kept_percept(rows)[0].to(held)                        # [R, width]
     # A leaf's .what is present as its greatest row that keeps a what is,
     # through the chart (tanh); a place row gives back no .what.

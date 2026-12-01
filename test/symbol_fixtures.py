@@ -92,6 +92,21 @@ def only_stated(store, *rows):
                     W[local, k] = 0.
 
 
+def centre_only(cs, *rows):
+    """Each of the order-zero ``rows`` reads the percepts that brought its
+    concept (its centre, at one) alone: every other weight of its row of the
+    order-zero Sigma written by hand at nothing, for tests that read exact
+    numbers. The model begins those weights at the random start."""
+    sigma = cs.install_order_zero()
+    with torch.no_grad():
+        W = sigma.value.view(sigma.nOutput, sigma.K)
+        for row in rows:
+            centre = cs.concept_percepts(int(row))
+            kept = W[int(row), centre].clone()
+            W[int(row)] = 0.
+            W[int(row), centre] = kept
+
+
 def weigh(cs, position, weight, *, negated=False):
     """The entry at ``position`` (as the space's writers return it) written
     by hand at ``weight``, read against where ``negated``; ``None`` (a

@@ -27,7 +27,7 @@ OWNER = SimpleNamespace(_order_caps=lambda: (4, 4, 4))
 
 def test_definition_depth_bounds_both_directions_and_rechecks_a_changed_topology():
     from dataclasses import replace
-    store = SimpleNamespace(_rows=[1, 2, 2], _cols=[0, 1, 3], bias_column=lambda: 3,
+    store = SimpleNamespace(_rows=[1, 2, 2], _cols=[0, 1, 3], continued=False, bias_column=lambda: 3,
                             column_rows={0: (0,), 1: (0, 1), 2: (2,)}.__getitem__)
     # A topology is the store's inventory indices, a tuple whose first
     # tensor (the edges) names it: the depth is kept until that changes.

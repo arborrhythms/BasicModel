@@ -178,12 +178,15 @@ def case_edges(store, device):
              getattr(store, '_record_revision', 0))
     if cached is None or cached[0] is not indices or cached[1] != stamp:
         edges, complete = [], []
-        for edge, (parent, column) in enumerate(zip(store._rows, store._cols, strict=True)):
+        # The entries of a row that continues a concept are the concept's.
+        heads = store.chain_heads('cpu').tolist() if store.continued else None
+        parents = store._rows if heads is None else [heads[row] for row in store._rows]
+        for edge, (parent, column) in enumerate(zip(parents, store._cols, strict=True)):
             _, children, whole, _ = store._thing_spec(column)
             complete.append(whole)
             edges.extend((edge, parent, child) for child in children)
         table = indices.new_tensor(edges).reshape(-1, 3).T.contiguous()
-        cached = indices, stamp, table, indices.new_tensor(complete, dtype=torch.bool), len(set(store._rows))
+        cached = indices, stamp, table, indices.new_tensor(complete, dtype=torch.bool), len(set(parents))
         store.__dict__['_case_edges'] = cached
     return cached[2:]
 

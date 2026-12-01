@@ -242,9 +242,10 @@ def test_v4_a_place_by_its_wires():
     # With basicFullMatrices (MM_xor) the place's concept holds its own
     # entry once, in the full matrix, at one; its entry on the value's row is
     # the full matrix's, at zero until the gradient moves it, and no sparse
-    # entry is written for either.
+    # entry is written for either: the Sigma is full, every place in its
+    # fixed table.
     sigma = owner.order_zero
-    assert sigma.full is not None and sigma.nnz == 0
+    assert sigma.full and sigma.nnz == sigma.capacity
     for address, row in places.items():
         concept = owner.concept_of_basic_percept(row)
         assert concept is not None and float(sigma.weights()[concept, row]) == 1.

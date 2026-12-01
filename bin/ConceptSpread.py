@@ -75,7 +75,10 @@ def definition_depth(store, size, topology):
     if cached is not None and cached[0] is topology[0]:
         return cached[1]
     parents, remaining = {}, {}
+    # The entries of a row that continues a concept are the concept's.
+    heads = store.chain_heads('cpu').tolist() if store.continued else None
     for target, column in zip(store._rows, store._cols, strict=True):
+        target = target if heads is None else heads[target]
         if 0 <= target < size and column != store.bias_column():
             for source in store.column_rows(column):
                 parents.setdefault(source, set()).add(target)

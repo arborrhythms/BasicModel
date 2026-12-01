@@ -297,10 +297,11 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
         opened_bank(model, monkeypatch, ' '.join(words))
         owner = model._concept_owner()
         basic = owner.basic_percepts
-        # What each concept reads: the order-zero Sigma's entries.
-        members = [(c, p) for c, p, n, _ in owner.order_zero_reads()
-                   if not n and p not in basic.place_rows]
-        (concept, own), (_, other) = members[:2]
+        # A concept and its centre, the row that brought it (its weight
+        # one); the other row is any other, read against below.
+        concept, own = next((c, p) for c, p, _, _ in owner.order_zero_reads()
+                            if p not in basic.place_rows and p in owner.concept_percepts(c))
+        other = next(p for _, p, _, _ in owner.order_zero_reads() if p != own and p not in basic.place_rows)
         sigma = owner.install_order_zero()
         # The order-zero Sigma is full: the concept reads the other row.
         from symbol_fixtures import write_place

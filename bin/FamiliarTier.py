@@ -89,7 +89,10 @@ def held_members(owner):
     store, table = alloc.layer(0), alloc.symbol_table()
     bias = store.bias_column()
     found = {}
+    # The entries of a row that continues a concept are the concept's.
+    heads = store.chain_heads('cpu').tolist() if store.continued else None
     for (row, column), position in store._index.items():
+        row = row if heads is None else heads[row]
         if column == bias or float(store.values[position]) <= 0 or owner._row_order(row) == 0:
             continue
         # A concept one step back is no member: it is not a symbol's column.

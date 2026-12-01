@@ -364,7 +364,9 @@ class MereologicalCodes(nn.Module):
         revision = (id(layer._tensor_row_keys), len(layer._tensor_row_keys), getattr(layer, '_record_revision', 0))
         if revision != self._inventory_revision:
             self._allocated.zero_()
-            rows = list(layer._tensor_row_keys)
+            # A row that continues a concept holds no concept and no form.
+            rows = [row for row, key in layer._tensor_row_keys.items()
+                    if not (isinstance(key, tuple) and key[0] == layer.CONTINUES)]
             if rows:
                 self._allocated[rows] = True
             self._inventory_revision = revision

@@ -169,16 +169,17 @@ def test_56d_a_not_entry_gives_its_share_to_the_rows_against_lane():
         down = Salience.above(cs, request)
         print(dict(negated=negated, row=down[x, 0, 0].tolist()))
         assert float(down[x, 0, 0, lane]) == pytest.approx(1 / .7) and float(down[x, 0, 0, 1 - lane]) == 0.
-    # At order zero (eighth pass, rule 79): the Sigma's way down, the
-    # pseudoinverse of the entry, 1 / .7, on the row's lane the entry reads.
+    # At order zero (rule 79): the Sigma's way down, the pseudoinverse of
+    # the entry, 1 / .7, signed by the entry, one number for the row's
+    # presence: a basic percept has nothing against, so there is no lane.
     from Layers import SelectedSigma
-    for negated, lane in ((True, 1), (False, 0)):
+    for negated in (True, False):
         sigma = SelectedSigma(2, 1, 1)
         sigma.select([0], torch.tensor([[1]]))
         write_place(sigma, 0, 1, -.7 if negated else .7)
         asked = Salience.rows_asked(sigma, (1, 0), torch.tensor([[[1., 0.]]])).detach()
         print(dict(negated=negated, rows=asked[:, 0].tolist()))
-        assert float(asked[0, 0, lane]) == pytest.approx(1 / .7) and float(asked[0, 0, 1 - lane]) == 0.
+        assert float(asked[0, 0]) == pytest.approx(-1 / .7 if negated else 1 / .7)
         assert float(asked[1].abs().sum()) == 0.
 
 
@@ -308,6 +309,11 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         model._sentence_bank = bank   # the look reads the bank it is given
         perception = owner.basic_percepts.read_bank(bank)
         alpha, gamma = word_rows(model, 'alpha', 'gamma')
+        # Each word's concept reads its own row alone: its weights off its
+        # centre (begun at random) written at nothing by hand, so that the
+        # way down of a request for one word reaches no row of the other.
+        from symbol_fixtures import centre_only
+        centre_only(owner, alpha, gamma)
         # The sentence's two words: its units that are no delimiter.
         stem = model.perceptualSpace._forward_input
         units = stem['unit_spans'][0]
@@ -742,7 +748,7 @@ def test_31a_the_way_down_keeps_each_row_where_nothing_differs_in_the_model(tmp_
         concepts_of = model._attention_word_concepts[:, :2]
         request = SentenceLooks.word_request(model, concepts_of, torch.tensor([0]))
         asked = Salience.asked_rows(owner, bank.rows, request)
-        assert float(asked[..., 0].amax()) > 0
+        assert float(asked.amax()) > 0
     finally:
         model.End()
 
@@ -813,6 +819,10 @@ def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkey
             concept = brought[held]
             entry = sigma.find(concept, holder)
             assert entry is not None and abs(float(sigma.w()[entry].detach())) < 1.
+            # Exact numbers: the concept's weights off its centre, the link
+            # among them, written at nothing by hand (they begin at random).
+            from symbol_fixtures import centre_only
+            centre_only(owner, concept)
 
             def whole():
                 """The word's concept by reading, every occurrence present."""

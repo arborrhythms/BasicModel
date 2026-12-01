@@ -35,7 +35,7 @@ def test_a_request_over_concepts_reaches_the_percepts_in_a_model_with_no_symbols
     request[x, 0, 0, 0] = 1.
     rows = Salience.reverse(cs, request, [0, 1])
     print(dict(rows=rows[:, 0, 0].tolist()))
-    assert rows[0, 0, 0].tolist() == [2., 0.] and float(rows[1].abs().sum()) == 0.
+    assert float(rows[0, 0, 0]) == 2. and float(rows[1].abs().sum()) == 0.
 
 
 def _kind():
@@ -54,20 +54,20 @@ def _kind():
 def _reconstructed(cs, concepts, rows=(0, 1)):
     """What the reconstruction gives each row, as FieldReverse takes it:
     every active concept down the one way back."""
-    return Salience.reverse(cs, concepts, list(rows), charted=True)[..., 0]
+    return Salience.reverse(cs, concepts, list(rows), charted=True)
 
 
 def test_with_nothing_above_order_zero_the_reconstruction_is_the_order_zero_one():
     """With no entry above order zero the way back gives exactly what the
-    order-zero Sigma's reverse gives (each lane apart, against negated,
-    summed above nothing); so too where the entries above are at zero: a
+    order-zero Sigma's reverse gives from each concept's signed value (for
+    less against), one signed number for each row; so too where the entries
+    above are at zero: a
     concept whose weights are all nothing returns nothing to the rows it
     reads."""
     from CandidateGrowth import visible_store
     cs, sigma, (x, y, A), concepts = _kind()
     n = sigma.nOutput
-    order_zero = sigma.reverse(torch.stack((concepts[:n, ..., 0], -concepts[:n, ..., 1]), -1),
-                               [0, 1]).clamp_min(0).sum(-1)
+    order_zero = sigma.reverse(concepts[:n, ..., 0] - concepts[:n, ..., 1], [0, 1])
     assert torch.equal(_reconstructed(cs, concepts), order_zero)
     for part in (x, y):
         weigh(cs, cs.add_concept_edge(A, part), 1.)
@@ -138,8 +138,8 @@ def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
     request[A, 0, 0, 0] = 1.
     rows = Salience.reverse(cs, request, [0, 1])
     print(dict(rows=rows[:, 0, 0].tolist()))
-    torch.testing.assert_close(rows[0, 0, 0], torch.tensor([2., 0.]))
-    torch.testing.assert_close(rows[1, 0, 0], torch.tensor([4., 0.]))
+    torch.testing.assert_close(rows[0, 0, 0], torch.tensor(2.))
+    torch.testing.assert_close(rows[1, 0, 0], torch.tensor(4.))
 
 
 def test_a_read_above_order_zero_teaches_the_wiring():

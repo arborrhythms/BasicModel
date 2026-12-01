@@ -843,7 +843,7 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
     pi_rows = torch.tensor([0, 0, 0, 1, 1], device=device)
     owner = SimpleNamespace(nVectors=3, _concept_allocator=None,
         _expected_knowing=torch.zeros(1, 3, 2, device=device),
-        order_zero=SimpleNamespace(nnz=4, nInput=2, entry_row=rows, entry_input=inputs, value=sigma_value,
+        order_zero=SimpleNamespace(full=False, nnz=4, nInput=2, entry_row=rows, entry_input=inputs, value=sigma_value,
                                   w=lambda: sigma_value, entries_read=lambda: (rows, inputs, sigma_value)),
         basic_percepts=SimpleNamespace(pi=SimpleNamespace(n_rows=2, nnz=5, keys=('a', 'b'),
             crow=torch.tensor([0, 3, 5], device=device), col=col, value=pi_value)))
@@ -881,39 +881,29 @@ def test_forecast_structure_keeps_zero_and_muted_seats_without_dynamic_outputs(d
 
 
 @pytest.mark.parametrize('device', ['cpu', 'mps'])
-def test_salience_transpose_fullgraph_preserves_request_gradient(device):
+def test_salience_way_down_fullgraph_preserves_request_gradient(device):
+    """The way down to order zero (:func:`Salience.rows_asked`) compiles
+    as one graph: each concept's signed value (for less against) times its
+    row's pseudoinverse, summed over the concepts, one signed number for
+    each row, and the request's gradient is the same as by hand. A silent
+    concept (every weight nothing) gives nothing."""
     import Salience
-    from ConceptSpread import Structure
+    from Layers import SelectedSigma
     if device == 'mps' and not torch.backends.mps.is_available():
         pytest.skip('requires Metal')
-    parent = torch.tensor([2, 2, 0, 1, 3, 3], device=device)
-    child = torch.tensor([0, 1, 2, 3, 4, 0], device=device)
-    weight = torch.tensor([1., .5, .6, .3, .7, 0.], device=device)
-    negated = torch.tensor([False, False, True, False, False, False], device=device)
-    graph = Structure(parent, child, weight, negated, 2, 1, 1, 1, ('a',))
-    request = torch.tensor([[[.3, -.1], [.2, .4]], [[.1, .2], [0., .6]]], device=device, requires_grad=True)
-    values = torch.linspace(.1, .9, 40, device=device).reshape(5, 2, 2, 2)
-    # The previous compact graph, unrolled with ordinary autograd rather
-    # than the custom transpose. Include a Not, a silent seat and a part.
-    keep = child < graph.part_start
-    a, z = parent[keep], child[keep]
-    symbol = (a >= graph.concepts) & (a < graph.percept_start)
-    # A symbol passes each member the product of its other members' values,
-    # each raised to its weight.
-    w = weight[keep]
-    others = torch.stack([torch.stack([values[z[f]] ** w[f] for f in range(len(a)) if f != e and bool(symbol[f])
-                                       and a[f] == a[e]]).prod(0) if bool(symbol[e]) else torch.ones_like(values[0])
-                          for e in range(len(a))])
-    factor = torch.where(symbol[:, None, None, None], others, 1.) * weight[keep, None, None, None]
-    source = F.pad(torch.where(request >= 0, request, 0.)[:, :, None].expand(-1, -1, 2, -1), (0, 0, 0, 0, 0, 0, 0, 3))
-    expected = source
-    for _ in range(4):
-        lanes = expected[a]
-        lanes = torch.where(negated[keep, None, None, None], lanes.flip(-1), lanes)
-        expected = source.index_add(0, z, lanes * factor)
-    compiled = torch.compile(Salience._down, backend='eager', fullgraph=True)
-    actual = compiled(graph, request[:, :, None].expand(-1, -1, 2, -1), values, 4)
-    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    sigma = SelectedSigma(4, 3, full=True, presences=True).to(device)
+    with torch.no_grad():
+        sigma.value.copy_(torch.tensor([1., .5, 0., -.6, 0., .3, .7, 0., 0., 0., 0., 0.], device=device))
+    rows = torch.arange(4, device=device)
+    request = torch.tensor([[[.3, .1], [.2, .4]], [[.1, .2], [0., .6]], [[.5, 0.], [.4, .1]]],
+                           device=device, requires_grad=True)
+    W = sigma.value.detach().view(3, 4)
+    norm = W.square().sum(1, keepdim=True)
+    coefficient = torch.where(norm > 0, W / torch.where(norm > 0, norm, 1.), 0.)
+    expected = coefficient.T @ (request[..., 0] - request[..., 1])
+    compiled = torch.compile(Salience.rows_asked, backend='eager', fullgraph=True)
+    actual = compiled(sigma, rows, request)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=1e-7)
     torch.testing.assert_close(torch.autograd.grad(actual.square().sum(), request)[0],
                                torch.autograd.grad(expected.square().sum(), request)[0], rtol=1e-6, atol=1e-6)
 
