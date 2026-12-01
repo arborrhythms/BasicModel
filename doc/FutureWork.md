@@ -2897,3 +2897,19 @@ one-step-back inputs that every order already has (`architecture.perceptDelay`:
 a basic percept one step back at order zero, a concept one step back
 above), so no second mechanism is added; this replaces the first thought of
 a band at order zero alone.
+
+On clauses (Alec, 2026-12-01): "clauses within a compound sentence is
+temporally atomic; the sentence itself must use links, and cannot be reduced
+to a single M0. 'He said that she said that' is probably two M1 links over
+three M0 concepts with an unnamed reference within the M0's to signify the
+missing location in the sentence:
+
+    He said X
+    She said X
+    That
+
+We will need to write the grammar to accommodate those clauses asa
+independent sentences." So it is the clause that is temporally atomic, an M0
+with no link inside it; the compound sentence is the chain of its clauses.
+Not built: the grammar that reads each clause as a sentence of its own, and
+the unnamed reference that stands in a clause for the one that follows.
