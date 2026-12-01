@@ -88,7 +88,7 @@ stored for a given time instead of an M0, we need a temporally-indexed data
 structure that contains a reference into M0 or M1 which is the single head
 for the sentence (or sequence) at that time." So there is one kind of relation:
 the child that fills a clause's open place is the one that points forward. Three
-stores: M0, a dense tensor of ideas; M1, the links, each naming an M0 or a
+stores: M0, a dense tensor of ideas; M1, the relations, each naming an M0 or a
 concept and the next M1 by index; and a table indexed by time whose entry is
 the single head of the sentence or sequence at that time, a reference into
 M0 or into M1.
