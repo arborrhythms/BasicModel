@@ -1009,8 +1009,11 @@ something can be present to the mind that perception did not give.
 **Augustine's privation of the good.** In the *Enchiridion* (chapters 11 to
 14, in J. F. Shaw's translation) evil has no nature of its own: "what is
 that which we call evil but the absence of good?" (chapter 11). Chapter 13
-draws the consequence: "there can be no evil where there is no good", and
-"Nothing, then, can be evil except something which is good." Chapter 14
+draws the consequence: "A good ... which contains evil is a faulty or
+imperfect good; and there can be no evil where there is no good." A concept
+that something present tells against is such a good: it is a concept, with
+its percepts, and lessened. And "Nothing, then, can be evil except something
+which is good." Chapter 14
 adds the asymmetry: "Good, however, can exist without evil." The table says
 the same of the negative. The value 0 is the plain absence, a non-presence,
 which has no being and carries nothing. What tells against is not an absence
