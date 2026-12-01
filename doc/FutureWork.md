@@ -2867,3 +2867,33 @@ LTM."
 Not specified, not built. What exists that it would join: the one-step-back
 inputs of the order-zero Sigma (`architecture.perceptDelay`), by which a
 basic concept already reads the basic percepts of the step before.
+
+It goes with item 1.3 (Alec, 2026-12-01: "It can go with 1.3"). His answers
+to five questions, the same day:
+
+- *What is a state?* "M0 that we store in LTM are particular points. Learned
+  behaviors traverse fixed points. The delayed conceptual activations that
+  are introduced for verbs is probably a single mechanism that should serve
+  sequence learning also."
+- *One step back only, and order zero only?* "This is a network over
+  concepts, and I'd say no, we want stimuli/response to operate on general
+  (high-order) concepts."
+- *What does it output to?* "a sequence ought to be able to do multiple
+  outputs from a given input, as when singing."
+- *Where does replay run?* "I think LTM is the training for the sequence,
+  but the sequence execution is neural (on symbols/concepts and their delayed
+  versions)".
+- *The link from one memory to the next.* "If LTM is stored in order, we can
+  assume that link. The link is especially important when that is not the
+  case, or when we are storing relative truth parts explicitly (temporal
+  order can be always implicit, I guess)."
+
+"I think we also have references for 'he said that she said that', which are
+also versions of relative truth (they should be treated as temporally
+atomic, just as M0's without any M1 links)."
+
+Editor's reading, to be confirmed: the transitions are learned on the
+one-step-back inputs that every order already has (`architecture.perceptDelay`:
+a basic percept one step back at order zero, a concept one step back
+above), so no second mechanism is added; this replaces the first thought of
+a band at order zero alone.
