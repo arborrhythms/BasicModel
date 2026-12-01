@@ -4276,6 +4276,15 @@ reads within its own order, the ramification is whole, and mutual parthood is th
 column. The reading of a full list's second concept in the paragraph on K of 8 is by this spiral,
 not by an entry in L.
 
+**Alec, 2026-11-30: what the raising is for.** "Note that this architecture SHOULD get us to learn
+word-object associations (the failing meta tests may have to be re-written to check for cycles)."
+"Also, the call to interpret() can now be limited to mutually-entailed objects." In code names
+(mine): a word and its object are associated when each reads the other through the spiral of a
+column; the tests of the meta-concept are rewritten to find that mutual reading (the word's row
+reads the object's and the object's raised row reads the word's) and no meta-concept;
+`interpret()` runs only for a word whose concept and some object's are so joined, and so makes no
+blank.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
