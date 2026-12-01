@@ -67,7 +67,7 @@ missing location in the sentence:
 
 We will need to write the grammar to accommodate those clauses asa
 independent sentences." So it is the clause that is temporally atomic, an M0
-with no link inside it; the compound sentence is the chain of its clauses.
+with no relation inside it; the compound sentence is the chain of its clauses.
 Not built: the grammar that reads each clause as a sentence of its own, and
 the unnamed reference that stands in a clause for the one that follows.
 
@@ -81,14 +81,18 @@ are the clause and the sentence that fills its open place, as the parse tree
 has it. M0 and M1 are two arrays, and an M1 names an M0 or a concept by its
 index.
 
-On the two jobs of a link (Alec, 2026-12-01): "Creating a multi-clause
+On the two jobs of a relation (Alec, 2026-12-01): "Creating a multi-clause
 sentence is the same as creating a sequence." "M0 should be a dense tensor;
 since there are not unique ideas (M0) for every sentence, and we may have M1
 stored for a given time instead of an M0, we need a temporally-indexed data
 structure that contains a reference into M0 or M1 which is the single head
-for the sentence (or sequence) at that time." So there is one kind of link:
-the child that fills a clause's open place is the link forward. Three
+for the sentence (or sequence) at that time." So there is one kind of relation:
+the child that fills a clause's open place is the one that points forward. Three
 stores: M0, a dense tensor of ideas; M1, the links, each naming an M0 or a
 concept and the next M1 by index; and a table indexed by time whose entry is
 the single head of the sentence or sequence at that time, a reference into
 M0 or into M1.
+
+On the name (Alec, 2026-12-01): "M1 should be called relations, not links."
+The editor's sentences above say relation; his earlier words are left as he
+wrote them.
