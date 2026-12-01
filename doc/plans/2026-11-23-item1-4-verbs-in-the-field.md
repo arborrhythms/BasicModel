@@ -4712,21 +4712,20 @@ can continue with Not as a swap, but not a negation (no subtraction). and no
 negative weights anywhere. Im not sure how to merge the two: If we go this
 way of erasamus, then how do we encode the subtraction of negative people?"
 
-**Alec, 2026-12-01: quaternary, in the positive orthant.** "I think
-quaternary works in conjunction with non-affirming negation. It never does a
-sign flip or multiply. So even concepts become positive orthant. Which is
-the mathematics that Erasamus could understand, anyway." So, to build: a
-concept is two unsigned lanes, for and against, each from 0 to 1, at every
-order, and is never brought to one signed value between orders; both and
-neither stay apart all the way up. The Not exchanges a thing's two lanes and
-does nothing else. Every Sigma is unsigned and sums each lane apart: an
-input wired through the Not adds its for lane to the concept's against lane.
-No weight and no activation is below zero. This replaces "concepts are -1 ..
-1, always" and the not-value as a sign changed. Editor's choice, not
-confirmed: where one number or one answer must be given (an intensity
-output and its loss), for less against is read once, in one function at
-that edge, so that it can be moved or removed; the top-order negation and
-its place are not for this round.
+**Alec, 2026-12-01: quaternary, in the positive orthant; for item 1.35.**
+"I think quaternary works in conjunction with non-affirming negation. It
+never does a sign flip or multiply. So even concepts become positive
+orthant. Which is the mathematics that Erasamus could understand, anyway."
+"that would also reduce the bifurcation that was a result of signed
+concepts." And on when: "no, please do not redesigne the build, yet. this is
+a conversation for 1.35". So item 1.4 is built as ruled above, Pi, Not,
+Sigma at every order with the not-value a sign changed, and what follows is
+for item 1.35 to settle and is not built: a concept as two unsigned lanes,
+for and against, at every order, never brought to one signed value between
+orders, so that both and neither stay apart all the way up; the Not as an
+exchange of a thing's two lanes and nothing else; every Sigma summing each
+lane apart; no weight and no activation below zero; and where, if anywhere,
+for less against is read.
 
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 

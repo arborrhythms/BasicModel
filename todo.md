@@ -191,6 +191,10 @@ Standing rules:
    - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
      settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
      percepts; the links between neighbouring levels are its part structure.
+   - *To settle, then build if it holds* (Alec, 2026-12-01: "this is a conversation for 1.35";
+     plan §9.17.5.18, "quaternary, in the positive orthant"): a concept as two unsigned lanes
+     at every order, the Not as an exchange of lanes with no sign change, no weight or
+     activation below zero, and where for less against is read, if anywhere.
    - Not in this item: what states an entry by rule at the moment of a statement, and
      `SentenceLooks.where_match`, stay as they are until item 1.3 removes them.
 - **1.3. A shared `extend()`** ([the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
