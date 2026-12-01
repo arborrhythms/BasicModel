@@ -4549,6 +4549,13 @@ build with the wiring of order zero: a query, beside `ConceptStore.denials`,
 that lists the tied concepts and says of each whether it ties a word to its
 object or extends a concept whose list was full.
 
+**Alec, 2026-12-01: ties come from training, not from MTM.** Of "Two
+concepts are tied as soon as the entries exist": it "is not something we
+want MTM to do explicitly. MTM can help with writing LTM, and conceptual
+training on LTM should create order relations over indexed concepts. (e.g.
+relation(concept#5, MTM0#7) will end up creating concept#11 eventually at
+its higher order, in virtue of training."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
