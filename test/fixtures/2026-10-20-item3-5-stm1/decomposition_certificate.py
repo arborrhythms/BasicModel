@@ -135,7 +135,8 @@ def run(folder, successors=1):
         trail = {'.'+name for name in ('_last_thought_comparison', '_last_thought_score_function',
                  '_thought_ordinals', '_walk_audit', '_walk_observations', '_walk_previous')}
         trail.update('what_memory.'+name for name in (
-            '_address_sources', '_episode_live', '_thought_next_id', '_what_slots', '_what_closure_pressure'))
+            '_address_sources', '_episode_live', '_thought_next_id', '_what_slots', '_what_closure_pressure',
+            '_thought_held'))
         unexpected = [key for key in changes if '._ltm_store.' not in key and key not in trail]
         changed_rows = [i for i, previous in enumerate(old) if previous != footprint.value_digest(store.meaning_of(i))]
         source_index = store._index_occurrences.get(bindings(meaning).get('_query_occurrence'))

@@ -29,7 +29,7 @@ from collections import namedtuple
 from dataclasses import dataclass, replace
 from contextlib import contextmanager
 from Meaning import ConceptualMeaning, canonical_role_payload
-from Thoughts import LevelledThoughtHistory, ThoughtRecord
+from Thoughts import LevelledThoughtHistory, ThoughtProgress, ThoughtRecord
 
 epsilon = 1e-7  # to avoid log(0)
 
@@ -12951,6 +12951,8 @@ class WhatInteractionMemory(LevelledThoughtHistory):
         self._episode_live = {}          # row -> live ordinary thought records
         self._thought_namespace = 'name-v1'
         self._thought_next_id = 0
+        # Each row's thinking as its records leave it (``Thoughts.advance``).
+        self._thought_held = [ThoughtProgress() for _ in range(self.batch)]
 
     # -- sizing / resets ----------------------------------------------------
 
@@ -12967,6 +12969,7 @@ class WhatInteractionMemory(LevelledThoughtHistory):
         self.batch = batch
         self._what_slots = [collections.deque() for _ in range(batch)]
         self._what_closure_pressure = [0.0 for _ in range(batch)]
+        self._thought_held = [ThoughtProgress() for _ in range(batch)]
         self._episode_live = {}
 
     def reset(self, batch=None):
@@ -12975,12 +12978,14 @@ class WhatInteractionMemory(LevelledThoughtHistory):
             for dq in self._what_slots:
                 dq.clear()
             self._what_closure_pressure = [0.0] * self.batch
+            self._thought_held = [ThoughtProgress() for _ in range(self.batch)]
             self._episode_live = {}
             return
         bi = int(batch)
         if 0 <= bi < len(self._what_slots):
             self._what_slots[bi].clear()
             self._what_closure_pressure[bi] = 0.0
+            self._thought_held[bi] = ThoughtProgress()
             self._episode_live.pop(bi, None)
 
     def Reset(self, batch=None, hard=True):
@@ -13078,16 +13083,19 @@ class WhatInteractionMemory(LevelledThoughtHistory):
         if not detach or not live:
             return 0
         ids = {id(s) for s in live}
-        replaced = 0
+        pairs = []
         if 0 <= bi < len(self._what_slots):
             out = []
             for slot in self._what_slots[bi]:
                 if id(slot) in ids:
-                    slot = slot.snapshot(detach=True)
-                    replaced += 1
+                    detached = slot.snapshot(detach=True)
+                    pairs.append((slot, detached))
+                    slot = detached
                 out.append(slot)
+            # The held progress reads the detached records' meanings.
+            self._thought_held[bi] = self._held_after_detach(bi, pairs)
             self._what_slots[bi] = collections.deque(out)
-        return replaced
+        return len(pairs)
 
     # -- the slot API ---------------------------------------------------------
 

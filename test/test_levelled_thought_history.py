@@ -83,12 +83,17 @@ def test_budget_cutoff_has_only_depth_returns_plus_one_finish(depth):
         memory.commit_thought(_meaning(8), operation="query")
     with pytest.raises(RuntimeError, match="cutoff|budget"):
         memory.descend_thought(_meaning(9))
+    from thought_fold import fold
+    assert memory.thought_state() == fold(memory.thought_history())
     for _ in range(depth):
         memory.return_thought(
             _meaning(10, question=False), support_true=0, support_false=0
         )
+        # The held state is what a fold over the whole history gives.
+        assert memory.thought_state() == fold(memory.thought_history())
     memory.finish_thought(_meaning(11, question=False), support_true=0, support_false=0)
     final = memory.thought_state()
+    assert final == fold(memory.thought_history())
     assert final.finished and final.forced
     assert final.work_spent == depth + 1 and final.drain_count == depth + 1
     assert final.pressure >= cutoff.pressure

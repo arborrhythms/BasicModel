@@ -1,11 +1,12 @@
-"""Levelled execution records and replay over the existing What memory owner.
+"""Levelled execution records over the existing What memory owner.
 
-No memory is allocated here. The mixin uses WhatInteractionMemory._what_slots;
-context views are recovered from that one chronological history, never stored
-as a second planner stack. ConceptualMeaning remains the semantic value.
+No memory is allocated here. The mixin uses WhatInteractionMemory._what_slots,
+the one chronological history, and ``_thought_held``, each row's progress
+(:class:`ThoughtProgress`), which each stored record advances by one step;
+there is no second planner stack. ConceptualMeaning remains the semantic value.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 import collections
 from collections.abc import Mapping
 import math
@@ -149,27 +150,24 @@ class ThoughtState:
         return self.cutoff_depth is not None
 
 
-#: Replays already made: ``(records, state, previous, implicit)``. A history
-#: that extends one of them (the same record objects, in order) is replayed
-#: from where it ended; records are frozen, so the result is the same.
-_REPLAYED = collections.deque(maxlen=16)
+@dataclass(frozen=True)
+class ThoughtProgress:
+    """A row's thinking as its records leave it: the current episode's
+    state (``None`` before any episode), the id of the last record, and the
+    pervasion pairs found in the current episode, by the role references of
+    the meaning they judge. The owner holds one per row and advances it by
+    each record it stores (:func:`advance`)."""
+
+    state: ThoughtState | None = None
+    previous: int = -1
+    implicit: Mapping = field(default_factory=dict)
 
 
-def replay_thoughts(records, *, chunks_state=None, row=0):
-    """Validate chronological execution and derive the most recent episode."""
-    records = [record for record in records if isinstance(record, ThoughtRecord)]
-    state = None
-    previous = -1
-    implicit = {}
-    done = 0
-    if chunks_state is None:
-        for kept, kept_state, kept_previous, kept_implicit in _REPLAYED:
-            if done < len(kept) <= len(records) and all(
-                    a is b for a, b in zip(kept, records)):
-                done, state, previous, implicit = (
-                    len(kept), kept_state, kept_previous, dict(kept_implicit))
-        if done == len(records) and done:
-            return state
+def advance(progress, record):
+    """The progress after one more record: the record is checked against
+    the progress it follows, and a record that does not follow it is
+    refused (``ValueError``); the progress given is not changed."""
+    state, previous, implicit = progress.state, progress.previous, dict(progress.implicit)
     def judged(pair, record):
         from ThoughtReferences import bindings
         if record.kind == 'finish' and bindings(record.meaning).get('_implicit_judgements'):
@@ -177,141 +175,143 @@ def replay_thoughts(records, *, chunks_state=None, row=0):
                 raise ValueError('implicit judgement has no replayed pervasion')
             return tuple(max(a, b) for a, b in zip(pair, implicit[record.meaning.role_refs]))
         return pair
-    for record in records[done:]:
-        if record.id <= previous:
-            raise ValueError("thought occurrences must be strictly chronological")
-        previous = record.id
-        if chunks_state is not None and record.address is not None:
-            from Memory import STMChunks
-            if int(STMChunks.locate(chunks_state, record.address, band=STMChunks.WHEN)[row]) < 0:
-                raise ValueError('replay chunk is absent at its .when address')
-        if record.result is not None and 'pervasion_derivation' in record.result.evidence:
-            from Intuition import pervade
-            proof = record.result.evidence['pervasion_derivation']
-            pair = tuple(pervade(proof['parts'], proof['property']).tolist())
-            key = record.result.evidence['meaning'].role_refs
-            implicit[key] = tuple(max(a, b) for a, b in zip(pair, implicit.get(key, (0., 0.))))
-            if any(abs(a-b) > 1e-6 for a, b in zip(judged(pair, record),
-                    (record.support_true, record.support_false))):
-                raise ValueError('pervasion pair differs from its parts')
-        if record.result is not None and 'derivation' in record.result.evidence:
-            from ThoughtInference import replay_pair
-            computed = replay_pair(record.result.evidence)
-            # replay_pair already joins the alternatives held at this event.
-            # A later serial write may have replaced an earlier conclusion.
-            if any(abs(x-y) > 1e-6 for x, y in zip(judged(computed, record),
-                    (record.support_true, record.support_false))):
-                raise ValueError('thought derivation pair differs from replayed supports')
-        if record.result is not None and 'intuition_derivation' in record.result.evidence:
-            from Intuition import replay
-            proofs = record.result.evidence['intuition_derivation']
-            computed = tuple(replay(proofs)[1].tolist()) if proofs else (0., 0.)
-            for _, pair in record.result.evidence.get('alternatives', ()):
-                computed = tuple(max(a, b) for a, b in zip(computed, pair))
-            if any(abs(x-y) > 1e-6 for x, y in zip(judged(computed, record),
-                    (record.support_true, record.support_false))):
-                raise ValueError('intuition pair differs from replayed rule firings: '
-                    f'event={record.kind}/{record.operation}, replay={judged(computed, record)}, '
-                    f'recorded={(record.support_true, record.support_false)}, '
-                    f'references={record.meaning.role_refs}')
-        if record.result is not None and 'operand_pair' in record.result.evidence:
-            computed = record.result.evidence['operand_pair'][::-1]
-            if any(abs(x-y) > 1e-6 for x, y in zip(judged(computed, record),
-                    (record.support_true, record.support_false))):
-                raise ValueError('thought negation pair differs from replayed supports')
-        if record.kind == "begin":
-            implicit = {}
-            if state is not None and not state.finished:
-                raise ValueError("new thought episode overlaps an active context")
+    if record.id <= previous:
+        raise ValueError("thought occurrences must be strictly chronological")
+    previous = record.id
+    if record.result is not None and 'pervasion_derivation' in record.result.evidence:
+        from Intuition import pervade
+        proof = record.result.evidence['pervasion_derivation']
+        pair = tuple(pervade(proof['parts'], proof['property']).tolist())
+        key = record.result.evidence['meaning'].role_refs
+        implicit[key] = tuple(max(a, b) for a, b in zip(pair, implicit.get(key, (0., 0.))))
+        if any(abs(a-b) > 1e-6 for a, b in zip(judged(pair, record),
+                (record.support_true, record.support_false))):
+            raise ValueError('pervasion pair differs from its parts')
+    if record.result is not None and 'derivation' in record.result.evidence:
+        from ThoughtInference import replay_pair
+        computed = replay_pair(record.result.evidence)
+        # replay_pair already joins the alternatives held at this event.
+        # A later serial write may have replaced an earlier conclusion.
+        if any(abs(x-y) > 1e-6 for x, y in zip(judged(computed, record),
+                (record.support_true, record.support_false))):
+            raise ValueError('thought derivation pair differs from replayed supports')
+    if record.result is not None and 'intuition_derivation' in record.result.evidence:
+        from Intuition import replay
+        proofs = record.result.evidence['intuition_derivation']
+        computed = tuple(replay(proofs)[1].tolist()) if proofs else (0., 0.)
+        for _, pair in record.result.evidence.get('alternatives', ()):
+            computed = tuple(max(a, b) for a, b in zip(computed, pair))
+        if any(abs(x-y) > 1e-6 for x, y in zip(judged(computed, record),
+                (record.support_true, record.support_false))):
+            raise ValueError('intuition pair differs from replayed rule firings: '
+                f'event={record.kind}/{record.operation}, replay={judged(computed, record)}, '
+                f'recorded={(record.support_true, record.support_false)}, '
+                f'references={record.meaning.role_refs}')
+    if record.result is not None and 'operand_pair' in record.result.evidence:
+        computed = record.result.evidence['operand_pair'][::-1]
+        if any(abs(x-y) > 1e-6 for x, y in zip(judged(computed, record),
+                (record.support_true, record.support_false))):
+            raise ValueError('thought negation pair differs from replayed supports')
+    if record.kind == "begin":
+        implicit = {}
+        if state is not None and not state.finished:
+            raise ValueError("new thought episode overlaps an active context")
+        if (
+            record.level != 0
+            or record.episode != record.id
+            or record.cost
+            or record.forced
+        ):
+            raise ValueError("invalid root thought episode")
+        state = ThoughtState(
+            record.episode,
+            (ThoughtContextView(record.meaning, record.meaning),),
+            record.budget,
+            0,
+            0.0,
+            focus_when=record.address,
+        )
+    else:
+        if state is None or state.finished or record.episode != state.episode:
+            raise ValueError("thought event has no matching active episode")
+        if record.budget:
+            raise ValueError("only the root begin event may declare a work budget")
+        if (
+            record.meaning is not None
+            and record.meaning.roles.shape != state.contexts[0].initial.roles.shape
+        ):
+            raise ValueError("thought meaning changed the episode conceptual width")
+        if record.kind == "cutoff":
             if (
-                record.level != 0
-                or record.episode != record.id
+                state.forced
+                or record.level != state.level
                 or record.cost
-                or record.forced
+                or not record.forced
             ):
-                raise ValueError("invalid root thought episode")
-            state = ThoughtState(
-                record.episode,
-                (ThoughtContextView(record.meaning, record.meaning),),
-                record.budget,
-                0,
-                0.0,
-                focus_when=record.address,
-            )
+                raise ValueError("invalid or repeated thought cutoff")
+            state = replace(state, cutoff_depth=state.level)
         else:
-            if state is None or state.finished or record.episode != state.episode:
-                raise ValueError("thought event has no matching active episode")
-            if record.budget:
-                raise ValueError("only the root begin event may declare a work budget")
-            if (
-                record.meaning is not None
-                and record.meaning.roles.shape != state.contexts[0].initial.roles.shape
-            ):
-                raise ValueError("thought meaning changed the episode conceptual width")
-            if record.kind == "cutoff":
+            if state.forced:
                 if (
-                    state.forced
-                    or record.level != state.level
+                    record.kind not in ("return", "finish")
                     or record.cost
                     or not record.forced
                 ):
-                    raise ValueError("invalid or repeated thought cutoff")
-                state = replace(state, cutoff_depth=state.level)
+                    raise ValueError(
+                        "budget cutoff permits only one bounded return/finish drain"
+                    )
+                state = replace(state, drain_count=state.drain_count + 1)
+                if state.drain_count > state.cutoff_depth + 1:
+                    raise ValueError("thought termination drain exceeded its bound")
             else:
-                if state.forced:
-                    if (
-                        record.kind not in ("return", "finish")
-                        or record.cost
-                        or not record.forced
-                    ):
-                        raise ValueError(
-                            "budget cutoff permits only one bounded return/finish drain"
-                        )
-                    state = replace(state, drain_count=state.drain_count + 1)
-                    if state.drain_count > state.cutoff_depth + 1:
-                        raise ValueError("thought termination drain exceeded its bound")
-                else:
-                    if (
-                        record.cost < 1
-                        or record.forced
-                        or record.cost > state.work_remaining
-                    ):
-                        raise ValueError(
-                            "ordinary thought work exceeded the shared budget"
-                        )
-                    spent = state.work_spent + record.cost
-                    state = replace(
-                        state,
-                        work_spent=spent,
-                        pressure=spent / max(1, state.work_budget),
+                if (
+                    record.cost < 1
+                    or record.forced
+                    or record.cost > state.work_remaining
+                ):
+                    raise ValueError(
+                        "ordinary thought work exceeded the shared budget"
                     )
-                contexts = list(state.contexts)
-                if record.kind == "thought":
-                    if record.level != state.level:
-                        raise ValueError(
-                            "ordinary thought cannot change execution level"
-                        )
-                    contexts[-1] = replace(contexts[-1], meaning=record.meaning)
-                elif record.kind == "descend":
-                    if record.level != state.level + 1:
-                        raise ValueError("thought descent skipped a level")
-                    contexts.append(ThoughtContextView(record.meaning, record.meaning))
-                elif record.kind == "return":
-                    if state.level == 0 or record.level != state.level - 1:
-                        raise ValueError("thought return underflow or non-LIFO level")
-                    contexts.pop()
-                    contexts[-1] = replace(
-                        contexts[-1], results=contexts[-1].results + (record,)
+                spent = state.work_spent + record.cost
+                state = replace(
+                    state,
+                    work_spent=spent,
+                    pressure=spent / max(1, state.work_budget),
+                )
+            contexts = list(state.contexts)
+            if record.kind == "thought":
+                if record.level != state.level:
+                    raise ValueError(
+                        "ordinary thought cannot change execution level"
                     )
-                elif record.kind == "finish":
-                    if state.level != 0 or record.level != 0:
-                        raise ValueError("only the root context can finish an episode")
-                    if record.meaning is not None:
-                        contexts[0] = replace(contexts[0], meaning=record.meaning)
-                    state = replace(state, finished=True)
-                state = replace(state, contexts=tuple(contexts))
-        if abs(float(record.pressure) - state.pressure) > 1e-9:
-            raise ValueError("thought pressure differs from the shared work history")
+                contexts[-1] = replace(contexts[-1], meaning=record.meaning)
+            elif record.kind == "descend":
+                if record.level != state.level + 1:
+                    raise ValueError("thought descent skipped a level")
+                contexts.append(ThoughtContextView(record.meaning, record.meaning))
+            elif record.kind == "return":
+                if state.level == 0 or record.level != state.level - 1:
+                    raise ValueError("thought return underflow or non-LIFO level")
+                contexts.pop()
+                contexts[-1] = replace(
+                    contexts[-1], results=contexts[-1].results + (record,)
+                )
+            elif record.kind == "finish":
+                if state.level != 0 or record.level != 0:
+                    raise ValueError("only the root context can finish an episode")
+                if record.meaning is not None:
+                    contexts[0] = replace(contexts[0], meaning=record.meaning)
+                state = replace(state, finished=True)
+            state = replace(state, contexts=tuple(contexts))
+    if abs(float(record.pressure) - state.pressure) > 1e-9:
+        raise ValueError("thought pressure differs from the shared work history")
+    return ThoughtProgress(state, previous, implicit)
+
+
+def settled(progress):
+    """Refuse progress whose budget is spent with no cutoff recorded: a
+    stored run of records must end with its cutoff."""
+    state = progress.state
     if (
         state is not None
         and not state.finished
@@ -319,9 +319,7 @@ def replay_thoughts(records, *, chunks_state=None, row=0):
         and not state.forced
     ):
         raise ValueError("exhausted thought history is missing its cutoff event")
-    if chunks_state is None and len(records) > done:
-        _REPLAYED.append((tuple(records), state, previous, dict(implicit)))
-    return state
+    return progress
 
 
 def _thought_references(value, namespace):
@@ -404,7 +402,25 @@ class LevelledThoughtHistory:
         return () if stm is None else recalled(stm, b)[-limit:]
 
     def thought_state(self, b=0):
-        return replay_thoughts(self.thought_history(b=b))
+        """The current episode's state, as the row holds it."""
+        return self._thought_held[self._thought_row(b)].state
+
+    def _held_after_detach(self, b, pairs):
+        """Row ``b``'s held progress with each record of ``pairs`` (``(old,
+        new)``) replaced by its new record: its meanings and its results."""
+        progress = self._thought_held[b]
+        state = progress.state
+        if state is None or not pairs:
+            return progress
+        records = {id(old): new for old, new in pairs}
+        meanings = {id(old.meaning): new.meaning for old, new in pairs if old.meaning is not None}
+        def meaning(value):
+            return meanings.get(id(value), value)
+        contexts = tuple(
+            replace(context, initial=meaning(context.initial), meaning=meaning(context.meaning),
+                    results=tuple(records.get(id(record), record) for record in context.results))
+            for context in state.contexts)
+        return replace(progress, state=replace(state, contexts=contexts))
 
     def retained_ltm_occurrences(self, namespace):
         """Derive LTM roots from retained ordinary thought records.
@@ -530,12 +546,20 @@ class LevelledThoughtHistory:
     def _store_thought_events(self, events, *, b, reserve=0):
         current = list(self._what_slots[b])
         live = self.detach_mode == "episode" and b in self._episode_live
-        active = replay_thoughts(current)
+        progress = self._thought_held[b]
+        active = progress.state
         when = events[0].address or (active.focus_when if active is not None else None)
         addressed = [replace(record, address=record.address or when) for record in events]
         stored = [record.snapshot(detach=not live) for record in addressed]
+        # Each record advances the row's progress; validation precedes every
+        # owner mutation.
+        for record in stored:
+            progress = advance(progress, record)
+        settled(progress)
         candidate = self._retain_thought_history(current + stored, reserve)
-        replay_thoughts(candidate)  # validation precedes every owner mutation
+        # Eviction takes whole closed prefixes. Only when it takes every
+        # record is there no episode left to hold.
+        self._thought_held[b] = progress if candidate else ThoughtProgress()
         self._what_slots[b] = collections.deque(candidate)
         self._thought_next_id += len(stored)
         if live:
@@ -753,7 +777,7 @@ class LevelledThoughtHistory:
         }
 
     def load_thought_extras(self, extras):
-        """Validate every row before restoring history; rebuild context by replay."""
+        """Validate every row before restoring history; its progress is read from its records."""
         if not isinstance(extras, dict) or extras.get("version") != 6:
             raise ValueError("unsupported thought history checkpoint")
         rows = extras.get("rows")
@@ -772,6 +796,7 @@ class LevelledThoughtHistory:
         if type(counter) is not int or counter < 0:
             raise ValueError("invalid thought occurrence counter")
         candidate = []
+        held = []
         legacy_pressure = []
         identifiers = set()
         for row in rows:
@@ -806,7 +831,14 @@ class LevelledThoughtHistory:
                 identifiers.add(record.id)
                 records.append(record)
             legacy_pressure.append(_legacy_prefix_pressure(records))
-            state = replay_thoughts(records)
+            # A checkpoint holds the records. The row's progress is read from
+            # them on loading, each record checked as when it was stored, so a
+            # malformed history is refused before anything is restored.
+            progress = ThoughtProgress()
+            for record in records:
+                if isinstance(record, ThoughtRecord):
+                    progress = advance(progress, record)
+            state = settled(progress).state
             reserve = (
                 0
                 if state is None or state.finished
@@ -817,13 +849,15 @@ class LevelledThoughtHistory:
                     "thought checkpoint exceeds capacity including active drain reserve"
                 )
             candidate.append(collections.deque(records))
+            held.append(progress)
         self.batch = batch
         self._what_slots = candidate
         self._what_closure_pressure = legacy_pressure
+        self._thought_held = held
         self._episode_live = {
             b: []
-            for b, row in enumerate(candidate)
-            if (state := replay_thoughts(row)) is not None and not state.finished
+            for b, progress in enumerate(held)
+            if progress.state is not None and not progress.state.finished
         }
         self._thought_namespace = namespace
         self._thought_next_id = counter

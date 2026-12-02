@@ -128,7 +128,7 @@ class ThoughtTrialState:
         if torch.compiler.is_compiling():
             owners = []
         else:
-            owners=[(memory,('_what_slots','_what_closure_pressure','_episode_live','_thought_next_id','_address_sources')),
+            owners=[(memory,('_what_slots','_what_closure_pressure','_thought_held','_episode_live','_thought_next_id','_address_sources')),
                     (model,('expectation_gain', '_answer_attention_obs', '_last_answer_construction',
                             '_last_output_comparison', '_last_output_walk_trace',
                             '_sentence_answer_cost', '_sentence_answer_predictions',
@@ -289,7 +289,7 @@ class ThoughtTrialState:
                 return torch.cat((gather([value[:batch] for value in values]), first[batch:]), 0)
             if torch.is_tensor(first) and first.ndim and first.shape[0] == batch:
                 return gather(values)
-            if (name in ('_what_slots', '_thought_contents', '_what_closure_pressure') and isinstance(first, (list, tuple))
+            if (name in ('_what_slots', '_thought_contents', '_what_closure_pressure', '_thought_held') and isinstance(first, (list, tuple))
                     and len(first) >= batch):
                 if indices is None:
                     return first

@@ -18,7 +18,8 @@ def test_replay_uses_the_inferences_resident_alternatives_after_exist(branch):
     """An overwritten anonymous focus is not its episode's earlier maximum."""
     from types import MappingProxyType
     from Queries import ThoughtResult
-    from Thoughts import ThoughtRecord, replay_thoughts
+    from Thoughts import ThoughtRecord
+    from thought_fold import fold
     from ThoughtReferences import evidence_pair, with_slots
 
     empty = ConceptualMeaning.from_description(torch.zeros(8))
@@ -48,9 +49,9 @@ def test_replay_uses_the_inferences_resident_alternatives_after_exist(branch):
     # Both inferences are valid in isolation. The second sees the value
     # exist left in STM, not the first inference's now-overwritten value.
     for pair in ((1., 1.), (0., 0.)):
-        assert replay_thoughts(history((('infer', pair),))).finished
+        assert fold(history((('infer', pair),))).finished
     records = history((('infer', (1., 1.)), ('exist', (0., 0.)), ('infer', (0., 0.))))
-    state = replay_thoughts(records)
+    state = fold(records)
     assert state.finished and evidence_pair(state.contexts[0].meaning) == (0., 0.)
     assert all(record.meaning.role_refs == (None, None, None) for record in records)
     # The proof is still checked at both the operation and the finish.
@@ -58,7 +59,7 @@ def test_replay_uses_the_inferences_resident_alternatives_after_exist(branch):
         corrupt = list(records)
         corrupt[index] = replace(corrupt[index], support_true=.5)
         with pytest.raises(ValueError, match='differs from replayed'):
-            replay_thoughts(corrupt)
+            fold(corrupt)
 
 
 def test_three_rule_union_not_first_and_one_candidate_per_firing():
@@ -616,7 +617,7 @@ def test_retained_mtm_transient_operand_uses_its_working_value_and_rejects_unkno
 def test_returned_intuition_proof_does_not_certify_an_unchanged_parent(source_pair, monkeypatch):
     from test_item6_2_thinking import world, run
     from ThoughtReferences import with_slots, evidence_pair, open_slots
-    from Thoughts import replay_thoughts
+    from thought_fold import fold
     model, registry, store, (a, b, c) = world()
     goal = registry.form('isPart', a, c)
     goal = with_slots(replace(goal, role_refs=(None, goal.role_refs[1], None)),
@@ -648,11 +649,11 @@ def test_returned_intuition_proof_does_not_certify_an_unchanged_parent(source_pa
     assert result.result.semantic_id == 'ask'
     assert 'intuition_derivation' not in result.records[-1].result.evidence
     assert model._what_memory().thought_reference(returned) in result.records[-1].sources
-    assert replay_thoughts(result.records).finished
+    assert fold(result.records).finished
     corrupt = tuple(replace(record, support_true=.5) if record is proof else record
                     for record in result.records)
     with pytest.raises(ValueError, match='intuition pair differs'):
-        replay_thoughts(corrupt)
+        fold(corrupt)
     # A changed pair on the same proposition still carries its proof and is
     # checked by replay. Only the unrelated parent/child attribution is removed.
     from ThoughtStream import completion_result
@@ -696,7 +697,7 @@ def test_empty_child_proof_does_not_certify_a_zero_valued_witnessed_caller():
 def test_exhausted_ask_child_without_result_keeps_its_evidence(monkeypatch):
     from test_item6_2_thinking import world
     from ThoughtReferences import evidence_pair, with_slots
-    from Thoughts import replay_thoughts
+    from thought_fold import fold
     model, registry, store, (a, b, c) = world()
     pair = (.75, .25)
     goal = registry.form('isPart', a, c)
@@ -719,14 +720,14 @@ def test_exhausted_ask_child_without_result_keeps_its_evidence(monkeypatch):
     assert returned.result.evidence['incomplete'] == ('work_budget',)
     assert returned.result.evidence['value'] is None
     assert evidence_pair(returned.result.evidence['meaning']) == pair
-    assert replay_thoughts(result.records).finished
+    assert fold(result.records).finished
 
 
 @pytest.mark.parametrize('dtype', (torch.float32, torch.float64))
 def test_nested_return_keeps_empty_proof_off_known_referent_fallback(dtype, monkeypatch):
     from test_item6_2_thinking import world
     from ThoughtReferences import evidence_pair, open_slots, with_slots
-    from Thoughts import replay_thoughts
+    from thought_fold import fold
     model, registry, store, (a, b, known) = world()
     model._concept_owner().to(dtype=dtype)
     model.shared_grammar.to(dtype=dtype)
@@ -777,20 +778,20 @@ def test_nested_return_keeps_empty_proof_off_known_referent_fallback(dtype, monk
     assert (outer.support_true, outer.support_false) == source_pair
     assert 'intuition_derivation' not in result.records[-1].result.evidence
     assert model._what_memory().thought_reference(inner) in outer.sources
-    assert replay_thoughts(result.records).finished
+    assert fold(result.records).finished
     # The original same-proposition proof remains checked at its own thought.
     # Altering that pair must not become another reason to drop the proof.
     corrupt = tuple(replace(record, support_true=.5) if record is proof else record
                     for record in result.records)
     with pytest.raises(ValueError, match='intuition pair differs'):
-        replay_thoughts(corrupt)
+        fold(corrupt)
 
 
 def test_empty_search_does_not_certify_an_unchanged_zero_valued_idea(monkeypatch):
     from test_item6_2_thinking import world
     from Meaning import ConceptualMeaning
     from ThoughtReferences import evidence_pair, with_slots
-    from Thoughts import replay_thoughts
+    from thought_fold import fold
     model, registry, store, _ = world()
     goal = with_slots(replace(ConceptualMeaning.from_description(
         torch.zeros(model.conceptualSpace.outputShape[-1])), sentence_kind='idea'),
@@ -816,8 +817,8 @@ def test_empty_search_does_not_certify_an_unchanged_zero_valued_idea(monkeypatch
     assert result.records[-1].result is None
     assert result.result.semantic_id == proof.result.semantic_id == 'infer'
     assert result.result.evidence['intuition_derivation'] == proof.result.evidence['intuition_derivation']
-    assert replay_thoughts(result.records).finished
+    assert fold(result.records).finished
     corrupted = tuple(replace(record, support_true=.5) if record is proof else record
                       for record in result.records)
     with pytest.raises(ValueError, match='intuition pair differs'):
-        replay_thoughts(corrupted)
+        fold(corrupted)

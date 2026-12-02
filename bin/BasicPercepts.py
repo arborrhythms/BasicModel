@@ -2591,7 +2591,9 @@ class BasicPercepts(nn.Module):
         from Meaning import require_sentence_tensor
         if counts.shape[:-2] != rows.shape[:-1]:
             raise ValueError('basic percept presence must align to word locations')
-        primitive = self.whole.primitive_properties.on_counts(counts)
+        # Only the properties a percept addresses are read: a read of every
+        # property at every run would be runs by properties by bytes.
+        weights = self.whole.primitive_properties.coefficients()
         cached = self.__dict__.get('_property_members')
         if (cached is None or cached[0] is not self.index or cached[1] != len(self.index)
                 or cached[2].device != rows.device):
@@ -2613,26 +2615,30 @@ class BasicPercepts(nn.Module):
         members = cached[2]
         known = (rows >= 0) & (rows < len(self.index))
         known = known & ~cached[3][torch.where(known, rows, len(self.index))]
-        neutral = known.unsqueeze(-2).expand(*counts.shape[:-1], rows.shape[-1]).to(primitive)
+        neutral = known.unsqueeze(-2).expand(*counts.shape[:-1], rows.shape[-1]).to(weights)
         if not members.shape[1] or uses_wholes is False:
             return neutral
         refs = members[torch.where(known, rows, len(self.index))]
         held = refs != torch.iinfo(torch.long).min
         if (not torch.compiler.is_compiling() and uses_wholes is None
-                and torch.is_grad_enabled() and primitive.requires_grad):
+                and torch.is_grad_enabled() and weights.requires_grad):
             # With no addressed member the scalar reader has no parameter in
             # its graph. Preserve absent gradients for the optimizer.
             if not bool(held.any()):
                 return neutral
-        size = primitive.shape[-1]
+        size = weights.shape[0]
         require_sentence_tensor((~held | ((refs >= -size) & (refs < size))).all(),
                                 'basic percept whole outside primitive inventory', IndexError)
         if not size:
             return neutral
         ids = torch.where(held, refs.remainder(size), 0)
-        runs = primitive.shape[-2]
-        expanded = ids.flatten(-2).unsqueeze(-2).expand(*counts.shape[:-2], runs, -1)
-        values = primitive.gather(-1, expanded).unflatten(-1, refs.shape[-2:])
+        # The intersection read of ``on_counts`` at each run, of each
+        # addressed property: the least coefficient over the run's bytes.
+        present = counts.to(weights) > 0
+        addressed = weights[ids.flatten(-2)].unsqueeze(-3)
+        read = torch.where(present.unsqueeze(-2), addressed, 1.).amin(-1)
+        read = read * (counts.sum(-1, keepdim=True) > 0).to(read)
+        values = read.unflatten(-1, refs.shape[-2:])
         minimum = values.masked_fill(~held.unsqueeze(-3), torch.inf).amin(-1)
         return torch.where(held.any(-1).unsqueeze(-2), minimum, neutral)
 

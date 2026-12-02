@@ -356,7 +356,7 @@ def test_binding_cost_grades_two_incorrect_text_trials_and_credits_better(monkey
 
 def test_worked_token_property_line_queries_backward_and_forward_then_replays(monkeypatch):
     """Felix is a cat; cats are furry; is Felix furry? Words are test data."""
-    from Thoughts import replay_thoughts
+    from thought_fold import fold
     model, registry, store, (token, kind, prop) = world()
     membership = store.append_relation(token[1], kind[1], truth_plus=.7, truth_minus=.2)
     rule_row = store.append_relation(kind[1], prop[1], truth_plus=.9, truth_minus=.3)
@@ -402,7 +402,7 @@ def test_worked_token_property_line_queries_backward_and_forward_then_replays(mo
     assert result.meaning.role_refs[0] == token and result.meaning.role_refs[2] == prop
     assert evidence_pair(result.meaning) == pytest.approx((.7, .3))
     assert bindings(result.meaning)['_thought_witnesses'] == (membership, rule_row)
-    replay = replay_thoughts(result.records, chunks_state=model.conceptualSpace.stm.state)
+    replay = fold(result.records, chunks_state=model.conceptualSpace.stm.state)
     assert replay.finished
     assert evidence_pair(replay.contexts[0].meaning) == pytest.approx((.7, .3))
     # §17.12a keeps the two signed claims separately; §17.21–22 retires
@@ -414,7 +414,7 @@ def test_worked_token_property_line_queries_backward_and_forward_then_replays(mo
     position = next(i for i, record in enumerate(tampered) if record.operation == 'infer' and record.evidence_kind == 'inference')
     tampered[position] = replace(tampered[position], support_true=.1)
     with pytest.raises(ValueError, match='replayed supports'):
-        replay_thoughts(tampered)
+        fold(tampered)
 
 
 def test_opening_episode_preserves_its_selected_resident_premise(monkeypatch):
