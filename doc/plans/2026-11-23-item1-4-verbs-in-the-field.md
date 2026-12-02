@@ -4817,6 +4817,29 @@ does not work out well." So item 1.4 is submitted with Pi, Not, Sigma at
 every order, the Not giving a value and a not-value and every Sigma
 unsigned, and item 1.35 begins from that.
 
+**The wiring choosing between a value and its not-value: a toy (editor,
+2026-12-01, at Alec's "That is exactly what I asked you to prove out before
+implementation. can you please try that now?").** Sixteen basic percepts,
+four that matter (either place, each place, both together) and twelve that
+do not, so thirty-two inputs counting each one's not-value; one concept with
+eight unsigned inputs, to learn exclusive-or; the wiring acts every 64
+steps. Twenty-four starts each.
+
+| How the wiring acts | Learned | Median steps | Most steps |
+| --- | --- | --- | --- |
+| One signed weight a thing; the weakest input replaced by a thing at random | 24 of 24 | 813 | 1,553 |
+| Unsigned; an input at zero replaced by a thing at random, value or not-value at random | 24 of 24 | 886 | 2,694 |
+| Unsigned; an input at zero whose gradient pushed below zero exchanged for the same thing's other input, else replaced at random | 24 of 24 | 1,053 | 11,569 |
+| Unsigned; replaced by the thing that varies most with the concept's error, value or not-value at random | 24 of 24 | 693 | 1,039 |
+
+So a value and a not-value are two candidates for the wiring like any two,
+and an input at zero is dropped like any other; no rule of exchange is
+needed, and the one tried is slower at its worst because inputs that do not
+matter are exchanged back and forth and kept. Not shown: the model's own
+wiring, which proposes by activity together in the wiring space; that is the
+same for a thing's value and its not-value, so the proposal draws between
+the two.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
