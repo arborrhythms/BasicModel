@@ -480,7 +480,7 @@ class Looks:
         if not self._decision_count:
             return ()
         history = self._look_inputs.history
-        actions = self.walk.history.actions
+        actions = history.occurrences.actions
         s = self._walk_state
         return tuple(history.decision(t, actions[:, t], s.found_where, s.found_code)
                      for t in range(self._decision_count))
@@ -496,7 +496,8 @@ class Looks:
         if not self._decision_count:
             return tuple([] for _ in range(len(self.present)))
         interpreted = self.decision_column('interpreted')
-        arrivals = torch.where(interpreted, self.walk.history.actions[:, :self._decision_count], -1)
+        actions = self._look_inputs.history.occurrences.actions
+        arrivals = torch.where(interpreted, actions[:, :self._decision_count], -1)
         return tuple([word for word in row if word >= 0] for row in arrivals.tolist())
 
     def reading(self):
@@ -682,7 +683,7 @@ class Looks:
         forecasts = self.open_forecast
         own = bank.activity.clone() if bank is not None else None
         observation = model.conceptualSpace.stm.model_state
-        observation.begin_looks(state.spans, self.present)
+        observation.begin_looks(state.spans, self.present, state.history)
         field, rows = opened, self.present
         extent = live
         surprise = forecasts.latest if forecasts is not None else None
@@ -888,8 +889,12 @@ class Looks:
         probability = probabilities.gather(1, index.clamp_min(0)[:, None])[:, 0]
         index = torch.where(rows, index, -1)
         where = observation.observe_look(bank.where, index, where)
-        state.record_look(index, (others > 0) & rows & (index >= 0) & (self.supplied is None),
-                          probability, torch.where(rows, proposal, 0.))
+        alternatives = (others > 0) & rows & (index >= 0) & (self.supplied is None)
+        occurrences = history.occurrences.append(index, alternatives, probability, torch.where(rows, proposal, 0.))
+        history = history._replace(occurrences=occurrences)
+        inputs = inputs._replace(history=history)
+        state.history = occurrences
+        state.taken = state.taken + 1
         found = index >= 0
         if not compiling and not bool(found.any()):
             inputs = inputs._replace(current=next_field, where=where, observations=observations)

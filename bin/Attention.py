@@ -111,10 +111,6 @@ class SentenceReading:
                                    alternatives.clone(), probabilities.clone(), probabilities.clone())
         self.taken = 0
 
-    def record_look(self, index, alternative, probability, proposal):
-        self.history = self.history.append(index, alternative, probability, proposal)
-        self.taken = self.taken + 1
-
     def record(self, index, interpreted, read=None):
         """The word ``index`` interpreted where ``interpreted``; a delimiter
         at ``index`` is taken, unread no more, where ``read``."""

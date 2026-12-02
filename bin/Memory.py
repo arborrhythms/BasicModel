@@ -16,7 +16,10 @@ import math
 import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from Attention import LookHistory
 
 import torch
 from architecture import WHERE_WIRES
@@ -509,14 +512,15 @@ class MemoryStore:
 
 class STMLookHistory(NamedTuple):
     """One sentence path's narrowed looks. A column has one tensor row per turn."""
+    occurrences: LookHistory | None
     observations: dict[str, torch.Tensor]
     decisions: dict[str, torch.Tensor]
     errors: torch.Tensor
     active: torch.Tensor
 
     @classmethod
-    def empty(cls, like, present):
-        return cls({}, {}, like.new_zeros(2, len(present), device=present.device), torch.zeros_like(present))
+    def empty(cls, like, present, occurrences=None):
+        return cls(occurrences, {}, {}, like.new_zeros(2, len(present), device=present.device), torch.zeros_like(present))
 
     @staticmethod
     def _write(columns, values, turn, budget):
@@ -555,9 +559,9 @@ class STMLookHistory(NamedTuple):
         if choice is not None:
             decisions = self._write(decisions, choice, turn, budget)
         if costs is None:
-            return STMLookHistory(observations, decisions, self.errors.clone(), self.active.clone())
+            return STMLookHistory(self.occurrences, observations, decisions, self.errors.clone(), self.active.clone())
         errors = torch.stack(costs)
-        return STMLookHistory(observations, decisions, self.errors.to(errors) + errors, self.active | active)
+        return STMLookHistory(self.occurrences, observations, decisions, self.errors.to(errors) + errors, self.active | active)
 
     def decision(self, turn, index, where, code):
         # The occurrence history gives the word. Its place and code are
@@ -663,8 +667,8 @@ class ModelState(torch.nn.Module):
         state.setdefault(prefix + '_extra_state', self._heads.new_empty(0, 1))
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
-    def begin_looks(self, spans, present):
-        self.look_history = STMLookHistory.empty(self.when_code, present)
+    def begin_looks(self, spans, present, occurrences=None):
+        self.look_history = STMLookHistory.empty(self.when_code, present, occurrences)
         self.look_costs = None
         empty = spans.new_full((len(spans), 2), -1)
         if self.last_where is None or self.last_where.shape != empty.shape:

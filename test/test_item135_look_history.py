@@ -280,17 +280,21 @@ def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
     spans = torch.tensor([[[0, 1]], [[2, 3]]])
     live = torch.tensor([True, True])
     stm = ModelState()
-    stm.begin_looks(spans, live)
+    budget = 3
+    cells = torch.zeros(len(live), budget)
+    stm.begin_looks(spans, live, LookHistory(torch.tensor(0), cells.long() - 1,
+                                            cells.bool(), cells.clone(), cells.clone()))
     weight = torch.rand(2, requires_grad=True)
     ids = torch.tensor([[7, 8], [3, 9]])
     evidence = torch.rand(2, 2, 1, 2)
     field = SimpleNamespace(concept_ids=ids, evidence=evidence)
-    budget = 3
 
     def write(turn, history):
         active = live & ((turn == 0) | (ids[0] == 7))
         probability = weight * (turn + 1)
-        return history.record(turn, budget, field, active[:, None], active, None,
+        selected = torch.where(active, ids[0], -1)
+        occurrences = history.occurrences.append(selected, active, probability, probability)
+        return history._replace(occurrences=occurrences).record(turn, budget, field, active[:, None], active, None,
                               dict(probability=probability),
                               (probability * active, (probability * active).square()))
 
@@ -299,13 +303,14 @@ def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
     zero = torch.tensor(0)
     initial = write(zero, stm.look_history)
 
-    def step(turn, observations, decisions, errors, active):
-        after = write(turn, type(initial)(observations, decisions, errors, active))
+    def step(turn, *columns):
+        after = write(turn, type(initial)(*columns))
         return (turn + 1, *after)
 
     count, *columns = torch.while_loop(lambda turn, *_: turn < budget, step, (zero + 1, *initial))
     retained = type(initial)(*columns)
     assert count == budget
+    assert retained.occurrences.actions.tolist() == [[7, 7, 7], [8, -1, -1]]
     torch.testing.assert_close(retained.observations['extent'][:, :, 0],
                                torch.tensor([[True, True], [True, False], [True, False]]))
     torch.testing.assert_close(retained.errors[0], weight * weight.new_tensor([6., 1.]))

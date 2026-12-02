@@ -170,6 +170,7 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
         words = []
         def word_step(index, rows, reading, fragment):
             stm = path.model.conceptualSpace.stm.model_state
+            assert stm.look_history.occurrences is path.walk.history
             assert stm.look_history is path._look_inputs.history
             assert torch.equal(stm.look_history.decisions['action'][len(path.decisions)-1],
                                path.decisions[-1]['action'])
