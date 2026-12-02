@@ -44,6 +44,12 @@ def test_grounded_xor_with_sentence_backward(tmp_path,separate,jitter,pool,trial
 # The taught cut's lesson and the case's training share one worker.
 @pytest.mark.large_memory
 @pytest.mark.usefixtures('taught_models')
+# Alec, 2026-12-02: "You can add this as an xfail, so that we can submit a
+# completed 1.4". A sentence read in a packed batch after training differs
+# from the same sentence read alone ('recovered' is not close; the size
+# differs from run to run). It fails with a signed Sigma as well; the cause
+# is not found.
+@pytest.mark.xfail(reason='packed and single readings differ after training; cause not found (Alec, 2026-12-02)')
 @pytest.mark.parametrize('separate,jitter',[(True,0.),(False,0.),(False,.5)])
 def test_native_packing_after_training_with_selected_backward(tmp_path,monkeypatch,eager_reading,separate,jitter):
     import gc
