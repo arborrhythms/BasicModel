@@ -13070,7 +13070,7 @@ class ConceptualSpace(Space):
         self.utility_prior_rate = float(TheXMLConfig.space(
             section, "utilityPriorRate"))
         # The identity radius is defined from the division threshold (one
-        # geometry setting): the standard deviation along the split axis.
+        # geometry setting): the length of a property row's centroid there.
         _radius = float(TheXMLConfig.space(section, "admissionRadius"))
         self.admission_radius = (_radius if _radius else
             float(TheXMLConfig.space("WholeSpace", "lbgThreshold")) ** 0.5)
@@ -19920,7 +19920,7 @@ class WholeSpace(Space):
 
     def _build_member_cut(self):
         """The codes of the bytes, the members of the property rows, and each
-        row's dividing direction (``MemberCut``), held with the model."""
+        row's dividing centroid (``MemberCut``), held with the model."""
         from MemberCut import MemberCut
         weights = getattr(getattr(self.subspace, 'what', None), 'getW', lambda: None)()
         if weights is None:
@@ -19974,22 +19974,22 @@ class WholeSpace(Space):
     def maybe_split_property_row(self, row):
         """Divide a property row (Mereology.md, "Automatic analysis:
         dividing wholes") when its decayed count is at least ``lbgMinCount``
-        and its spread along its axis above ``lbgThreshold``. With ``d`` the
-        unit-length difference of the mean displacements of the units on
-        the positive and the negative side of the axis, the row moves to
+        and its centroid's squared length above ``lbgThreshold``. With ``d``
+        the unit-length difference of the mean displacements of the units
+        the positive and the negative centroid won, the row moves to
         ``old + lbgEpsilon * d`` and a free row is placed at
         ``old - lbgEpsilon * d``. The new row is taught the old row's
         members: those whose code lies on the negative side as members, the
         rest as not; a byte that is not a member of the old row is not
         taught. Returns the new row, or None when no division happens (too
-        few or too spread-less observations, a side that has held no unit,
+        few observations or centroids too close, a side that has held no unit,
         or no free row)."""
         cut = getattr(self, 'member_cut', None)
         if cut is None or not 0 <= int(row) < cut.tally.numel():
             return None
         section = 'WholeSpace'
         if (float(cut.tally[row]) < float(TheXMLConfig.space(section, 'lbgMinCount'))
-                or not float(cut.spread[row]) > float(TheXMLConfig.space(section, 'lbgThreshold'))):
+                or not float(cut.separation()[row]) > float(TheXMLConfig.space(section, 'lbgThreshold'))):
             return None
         direction = cut.direction(row)
         if direction is None:

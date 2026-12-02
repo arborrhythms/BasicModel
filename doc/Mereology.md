@@ -300,27 +300,44 @@ codebook whose properties have member percepts. Each member percept holds a
 code in a small space (`codeDimension`, 8). A code starts at random and is
 moved by use: at each unit read, the unit's members draw toward their mean by
 `codeRate`, and each moves a quarter as far away from one member drawn at
-random. A unit's point is the mean of its members' codes.
+random. A unit's point is the mean of its members' codes. This space is
+apart from the mereological space, where the codebook's weights and the
+units' codes live.
 
-Each property row holds the decayed count, the decayed mean of the points of
-the units it held, one direction, and the decayed spread along that
-direction. The direction is taught at every observation by Oja's rule: with
-`y = axis · (x − mean)`, `axis += 4·rate·y·((x − mean) − y·axis)`, held at
-unit length, which turns it toward the direction of greatest spread. The
-count, mean and spread decay at `propertyPullDecay`: each observation
-multiplies the count by `1 − rate` and adds one. Nothing earlier than the
-previous step is kept.
+The division is a binary hierarchical decomposition by two centroids of
+which one is stored, a potentially novel algorithm: its parts are known, and
+no published statement of the whole was found. Each property row holds the
+decayed count and the decayed mean of the points of the units it held, and
+one centroid `c` in the space of codes. Taking the mean from each point
+centres the points on the origin, so the row's second centroid is the
+reflection `−c` and need not be stored. At every observation, with
+`z = x − mean`, the nearer of the two centroids wins (`c` when `c · z ≥ 0`,
+`−c` otherwise) and the winner is drawn toward the point with decay:
+`c += step · (s·z − c)`, `s` the winner's sign and `step` four times
+`propertyPullDecay`. The hyperplane between the two centroids passes through
+the origin, normal to `c`. The squared length of `c` measures how far apart
+the two groups are: a single settled group leaves it near zero. The count
+and the mean decay at `propertyPullDecay`: each observation multiplies the
+count by `1 − rate` and adds one. Nothing earlier than the previous step is
+kept. Each division halves one property, so repeated divisions lay the
+members out as a binary tree.
+
+Its relatives: two centroids with the winner drawn toward each input is
+online k-means with two centres; for two clusters the k-means solution
+relaxes to the first principal component (Ding and He, 2004); and the batch
+step `w ← Σ sign(w · xᵢ) xᵢ`, normalised, is L1-norm principal component
+analysis (Kwak, 2008), of which this is the online form with decay.
 
 At the sentence boundary a row whose count is at least `lbgMinCount` and
-whose spread is above `lbgThreshold` divides. A fresh row takes as its
-**analyzer predicate** those members of the old row whose own code, less the
-row's mean, lies against the direction, so the predicate is read from the
-parts rather than declared; the old row keeps its members. The row also
-holds the decayed mean displacement (unit code less the row's weight) of the
-units on each side of the direction; the old row's weight moves `lbgEpsilon`
-toward the positive side's and the fresh row's weight the same distance
-toward the negative side's. A row with no unit on one side does not divide.
-The codes and the rows' state are saved with the model. The new row becomes a column of the
+whose centroid's squared length is above `lbgThreshold` divides. A fresh row
+takes as its **analyzer predicate** those members of the old row whose own
+code, less the row's mean, lies on the reflection's side of the hyperplane,
+so the predicate is read from the parts rather than declared; the old row
+keeps its members. The row also holds the decayed mean displacement (unit
+code less the row's weight) of the units on each side; the old row's weight
+moves `lbgEpsilon` toward the stored centroid's side's and the fresh row's
+weight the same distance toward the other's. A row with no unit on one side
+does not divide. The codes and the rows' state are saved with the model. The new row becomes a column of the
 boundary learner at once (`begins` / `ends` / atom level start off). That is
 how a whole such as "vowels" comes to exist without being defined: the letter
 row's members separate in code, the row splits, the new row's predicate is

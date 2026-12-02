@@ -664,10 +664,10 @@ presentation.
 | `demuxed` (InputSpace) | `Models.py` (`_make_perceptual_space`) | `false` | Routes what/where/when through the demuxed `ModalSpace` composite instead of the muxed PartSpace. Not in the schema. |
 | `lrScale` (OutputSpace) | `Models.py` (`getOptimizer`) | `1.0` | Puts OutputSpace params in their own Adam group at `learningRate * lrScale`. |
 | `definitionFreeSize` (ConceptualSpace) | `Spaces.py` (CS init) | `2` | Symbols a concept's definition may use for free (genus + differentia); the rank-ordered soft-L0 penalizes only surplus ranks. |
-| `lbgThreshold` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`; CS init) | `0.125` | A property row divides when the decayed spread of its units' points along its direction is above this. Also the default of `admissionRadius`, `sqrt(lbgThreshold)`. |
+| `lbgThreshold` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`; CS init) | `0.125` | A property row divides when the squared length of its stored centroid is above this. Also the default of `admissionRadius`, `sqrt(lbgThreshold)`. |
 | `lbgMinCount` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`) | `8` | The decayed count of observations a property row needs before it may divide. |
 | `lbgEpsilon` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`) | `0.125` | How far the two rows' weights move apart at a division. |
-| `propertyPullDecay` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `0.001953125` | The rate at which a property row's count, mean and spread decay per observation, and a quarter of the step of its direction. `0` keeps plain sums and holds the direction still. |
+| `propertyPullDecay` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `0.001953125` | The rate at which a property row's count and mean decay per observation, and a quarter of the step by which its stored centroid is drawn toward a point. `0` keeps plain sums and holds the centroid still. |
 | `codeDimension` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `8` | Dimensions of the space of member percepts' codes (`MemberCut`). |
 | `codeRate` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `0.0625` | How far a unit's members move toward their mean at each read; they move a quarter as far from a member drawn at random. |
 | `divideWithinWhole` (WholeSpace) | `Spaces.py` (WS init + tiling site) | `true` | Divides unattested type-runs into attested concepts by greedy longest-match tiling; explicit `false` keeps the undivided span. |

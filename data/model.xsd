@@ -1342,15 +1342,15 @@
       <xs:element name="codeDimension" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="codeRate" type="nonNegativeFloat" minOccurs="0"/>
       <!-- A property row divides when its decayed count is at least
-           lbgMinCount and its spread along its direction above lbgThreshold;
+           lbgMinCount and its centroid's squared length above lbgThreshold;
            its weight and the new row's move apart by lbgEpsilon each. -->
       <xs:element name="lbgMinCount" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="lbgThreshold" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="lbgEpsilon" type="nonNegativeFloat" minOccurs="0"/>
-      <!-- Per-observation decay of a property row's count, mean, spread and
-           side displacements: each observation of the row multiplies its
-           past by (1 - propertyPullDecay) before adding its own; its
-           direction steps by 4 * propertyPullDecay. -->
+      <!-- Per-observation decay of a property row's count, mean and side
+           displacements: each observation of the row multiplies its past by
+           (1 - propertyPullDecay) before adding its own; its centroid steps
+           by 4 * propertyPullDecay. -->
       <xs:element name="propertyPullDecay" type="nonNegativeFloat" minOccurs="0"/>
       <!-- Phase 4b (analysis/synthesis dual-input plan, rev. 2026-06-09):
            WholeSpace owns the top-down ANALYSIS knobs.

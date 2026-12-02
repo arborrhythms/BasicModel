@@ -1,4 +1,19 @@
-"""A code per member percept and one direction per property, for dividing a property.
+"""A code per member percept, and per property two centroids that divide its members.
+
+Each property row divides its members in two by two centroids that compete
+for the points of the units it holds: at each unit, the centroid nearer the
+point takes it and is drawn toward it. The points are taken less the row's
+running mean, so the two centroids are reflections of each other through
+the origin; one is stored and the other is its negative, and the plane that
+separates their points passes through the origin, normal to the stored one.
+Each division halves one property, so repeated divisions lay the members
+out as a binary tree: a binary hierarchical decomposition, and potentially a
+novel algorithm, in that its parts are known and no published statement of
+the whole was found. Its relatives: two centroids with the winner drawn
+toward each point is online k-means with two centres; the stored centroid's
+step is the online form of L1-norm principal components (Kwak 2008); for two
+clusters the k-means solution relaxes to the first principal component
+(Ding and He 2004).
 
 The owner is the space whose codebook divides: it supplies, per observed
 unit, the count of each member percept in the unit, the property rows that
@@ -32,7 +47,7 @@ _TINY = 2. ** -10
 
 
 class MemberCut(nn.Module):
-    """Codes of member percepts, and per property row a direction that divides them.
+    """Codes of member percepts, and per property row a centroid that divides them.
 
     Held, all float32 (kept so by ``.half()``) and saved with the model:
 
@@ -49,19 +64,20 @@ class MemberCut(nn.Module):
 
     ``tally`` (rows,): the decayed count, ``n <- n * (1 - decay) + 1``.
     ``mean`` (rows, D): ``mean += (x - mean) / n``, with the new ``n``.
-    ``axis`` (rows, D): unit length, drawn at random, stepped by Oja's rule
-    ``y = axis . (x - mean)``, ``axis += 4 * decay * y * ((x - mean) - y * axis)``
-    and renormalised. The step is fixed: ``1 / n`` falls to ``decay`` as the
-    count grows and to zero with no decay, and a direction that stops moving
-    cannot follow members whose codes are still moving.
-    ``spread`` (rows,): ``spread += (y**2 - spread) / n``, the decayed mean
-    square along the axis.
+    ``centroid`` (rows, D): one of the row's two centroids in the space less
+    the mean; the other is ``-centroid``. Drawn at random (normal, scale
+    2**-5). With ``z = x - mean``, the winner is ``s * centroid`` with
+    ``s = +1`` when ``centroid . z >= 0`` and ``-1`` otherwise, and it is
+    drawn toward the point: ``centroid += 4 * decay * (s * z - centroid)``.
+    The step is fixed: ``1 / n`` falls to ``decay`` as the count grows and to
+    zero with no decay, and a centroid that stops moving cannot follow
+    members whose codes are still moving. Its squared length measures the
+    row's separation: the two centroids are ``2 * |centroid|`` apart.
     ``side_sums`` (2, rows, width) and ``side_tally`` (2, rows): for the units
-    on the positive (0) and negative (1) side of the axis (the sign of ``y``),
-    the decayed sum and count of the unit's displacement from the row's
-    weight, in the weights' own width. Each side decays at the units on that
-    side, by the count's law, so ``side_sums / side_tally`` is their decayed
-    mean.
+    the positive (0) and the negative (1) centroid won, the decayed sum and
+    count of the unit's displacement from the row's weight, in the weights'
+    own width. Each side decays at the units on that side, by the count's
+    law, so ``side_sums / side_tally`` is their decayed mean.
     ``first`` (rows,) and ``clock`` (): the clock at a row's first observation
     since it last started, so that rows are offered in that order.
     """
@@ -81,8 +97,7 @@ class MemberCut(nn.Module):
         codes = torch.randn(members, dimension, generator=self._generator(torch.device('cpu'))).to(device) * 2. ** -4
         held('codes', codes / codes.norm(dim=-1, keepdim=True).clamp_min(1.))
         held('mean', torch.zeros(rows, dimension, device=device))
-        held('axis', self._directions(rows, dimension).to(device))
-        held('spread', torch.zeros(rows, device=device))
+        held('centroid', self._centroids(rows, dimension).to(device))
         held('tally', torch.zeros(rows, device=device))
         held('side_sums', torch.zeros(2, rows, width, device=device))
         held('side_tally', torch.zeros(2, rows, device=device))
@@ -99,9 +114,11 @@ class MemberCut(nn.Module):
             self._generators[key] = generator
         return self._generators[key]
 
-    def _directions(self, rows, dimension):
-        axis = torch.randn(rows, dimension, generator=self._generator(torch.device('cpu')))
-        return axis / axis.norm(dim=-1, keepdim=True).clamp_min(2. ** -30)
+    def _centroids(self, rows, dimension):
+        # Scale 2**-5: in 8 dimensions the squared length is about 2**-7, and
+        # a draw long enough to pass the division threshold before the row
+        # has seen a unit is too rare to arise.
+        return torch.randn(rows, dimension, generator=self._generator(torch.device('cpu'))) * 2. ** -5
 
     def _apply(self, fn, recurse=True):
         # A float32 buffer passes through ``fn`` as its bits, so ``.half()``
@@ -133,8 +150,10 @@ class MemberCut(nn.Module):
         # One other member per member and unit, drawn by this module's generator on the device.
         others = torch.randint(0, members, (units, members), device=device,
                                generator=self._generator(device))
-        codes, mean, axis = self.codes, self.mean, self.axis
-        spread, n = self.spread, self.tally
+        codes, mean, centroid, n = self.codes, self.mean, self.centroid, self.tally
+        # A fixed step, not 1 / n: 1 / n falls toward decay as the count grows
+        # (and to zero with no decay), and a centroid that stops moving cannot
+        # follow members whose codes are still moving.
         step = 4. * self.decay
         sides = []
         unit = torch.arange(units, device=device)
@@ -157,17 +176,16 @@ class MemberCut(nn.Module):
             on = mask[:, None]
             mean = torch.where(on, mean + a[:, None] * (x - mean), mean)
             offset = x - mean
-            y = (offset * axis).sum(-1)
-            turned = axis + step * y[:, None] * (offset - y[:, None] * axis)
-            turned = turned / turned.norm(dim=-1, keepdim=True).clamp_min(2. ** -30)
-            axis = torch.where(on, turned, axis)
-            spread = torch.where(mask, spread + a * (y.square() - spread), spread)
+            negative = (offset * centroid).sum(-1) < 0
+            # The winner, the stored centroid or its reflection, drawn toward the point.
+            sign = 1. - 2. * negative.to(torch.float32)
+            drawn = centroid + step * (sign[:, None] * offset - centroid)
+            centroid = torch.where(on, drawn, centroid)
             n = torch.where(mask, grown, n)
-            sides.append(y < 0)
+            sides.append(negative)
         self.codes.copy_(codes)
         self.mean.copy_(mean)
-        self.axis.copy_(axis)
-        self.spread.copy_(spread)
+        self.centroid.copy_(centroid)
         self.tally.copy_(n)
         # The side sums, as if the units came one at a time: a side holding
         # k units of a row in this presentation multiplies its sum by keep**k,
@@ -188,10 +206,14 @@ class MemberCut(nn.Module):
             sums[:, :width].add_(factor.T @ unit_codes - factor.sum(0)[:, None] * weights)
             self.side_tally[s].mul_(scale).add_(factor.sum(0))
 
+    def separation(self):
+        """Per row, the centroid's squared length."""
+        return self.centroid.square().sum(-1)
+
     def pending(self, minimum, threshold):
-        """Rows whose tally is at least ``minimum`` and spread above
-        ``threshold``, in the order they were first observed."""
-        live = (self.tally >= minimum) & (self.spread > threshold)
+        """Rows whose tally is at least ``minimum`` and centroid's squared
+        length above ``threshold``, in the order they were first observed."""
+        live = (self.tally >= minimum) & (self.separation() > threshold)
         ordered = torch.argsort(self.first, stable=True)
         return ordered[live[ordered]].tolist()
 
@@ -211,16 +233,16 @@ class MemberCut(nn.Module):
 
     def cut(self, row):
         """Per member, whether its code less the row's mean lies on the
-        negative side of the row's axis."""
-        return (self.codes - self.mean[row]) @ self.axis[row] < 0
+        negative side of the plane through the origin normal to the row's
+        centroid, the side its reflection wins."""
+        return (self.codes - self.mean[row]) @ self.centroid[row] < 0
 
     @torch.no_grad()
     def reset_row(self, row):
-        """Start ``row`` again: its mean, spread, tally and side sums go to
-        zero and its axis is drawn again. The codes are the members' own."""
+        """Start ``row`` again: its mean, tally and side sums go to zero and
+        its centroid is drawn again. The codes are the members' own."""
         self.mean[row].zero_()
-        self.spread[row] = 0
         self.tally[row] = 0
         self.side_sums[:, row].zero_()
         self.side_tally[:, row] = 0
-        self.axis[row] = self._directions(1, self.axis.shape[-1])[0].to(self.axis.device)
+        self.centroid[row] = self._centroids(1, self.centroid.shape[-1])[0].to(self.centroid.device)

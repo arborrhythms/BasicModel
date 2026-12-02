@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import types
@@ -56,16 +57,17 @@ def test_wholespace_W_is_fixed_and_its_property_members_are_optimizer_visible():
 
 
 def _pending_split(ws, row=0):
-    """Row ``row`` ready to divide: enough observations, a spread above the
-    threshold, a unit on each side, and 'a' and 'b' on either side of its axis."""
+    """Row ``row`` ready to divide: enough observations, a centroid whose
+    squared length is above the threshold, a unit on each side, and 'a' and
+    'b' on either side of the plane normal to the centroid."""
     cut = ws.member_cut
-    cut.tally[row], cut.spread[row] = 8, 1
+    cut.tally[row] = 8
     cut.side_tally[:, row] = 1
     cut.side_sums[:, row] = 0
     cut.side_sums[0, row, 0], cut.side_sums[1, row, 0] = 1, -1
     cut.mean[row] = 0
-    cut.axis[row] = 0
-    cut.axis[row, 0] = 1
+    cut.centroid[row] = 0
+    cut.centroid[row, 0] = 1
     cut.codes[ord('a')] = 0
     cut.codes[ord('b')] = 0
     cut.codes[ord('a'), 0], cut.codes[ord('b'), 0] = .5, -.5
@@ -178,27 +180,41 @@ def test_a_division_teaches_the_new_row_only_the_old_rows_members_on_the_negativ
     torch.testing.assert_close(W[0].detach(), old_W[0] + eps * direction)
     torch.testing.assert_close(W[row].detach(), old_W[0] - eps * direction)
     # The divided row starts again; the codes stay as they were.
-    assert not cut.tally[0] and not cut.spread[0] and not cut.mean[0].any()
+    assert not cut.tally[0] and not cut.mean[0].any()
     assert not cut.side_sums[:, 0].any() and not cut.side_tally[:, 0].any()
-    assert torch.isclose(cut.axis[0].norm(), torch.tensor(1.))
+    assert float(cut.centroid[0, 0]) != 1 and float(cut.separation()[0]) < _setting('lbgThreshold')
     assert cut.codes[ord('b'), 0] == -.5
 
 
-@pytest.mark.parametrize('tally, spread, sides, divides', (
-    (0., 1., (1., 1.), True),          # tally lbgMinCount, spread 1
+def _of_squared_length(square, dimension):
+    """A centroid whose squared length is exactly ``square``, a power of two:
+    one coordinate for an even power, two equal ones for an odd power."""
+    power = math.log2(square)
+    assert power == int(power)
+    centroid = torch.zeros(dimension)
+    if int(power) % 2:
+        centroid[:2] = 2. ** ((power - 1) / 2)
+    else:
+        centroid[0] = 2. ** (power / 2)
+    return centroid
+
+
+@pytest.mark.parametrize('tally, square, sides, divides', (
+    (0., 1., (1., 1.), True),          # tally lbgMinCount, squared length 1
     (-2. ** -4, 1., (1., 1.), False),  # tally below lbgMinCount
-    (0., 0., (1., 1.), False),         # spread lbgThreshold: not above it
+    (0., 0., (1., 1.), False),         # squared length lbgThreshold: not above it
     (0., 1., (1., 0.), False),         # no unit on the negative side
 ))
-def test_a_row_divides_with_enough_observations_spread_and_a_unit_on_each_side(tally, spread, sides, divides):
-    """The tally is given as its excess over lbgMinCount; a spread of 0 is
-    the threshold itself."""
+def test_a_row_divides_with_enough_observations_separation_and_a_unit_on_each_side(tally, square, sides, divides):
+    """The tally is given as its excess over lbgMinCount; a squared length of
+    0 is the threshold itself."""
     ws = _whole_space()
     _pending_split(ws, row=5)
     cut = ws.member_cut
     minimum, threshold = _setting('lbgMinCount'), _setting('lbgThreshold')
     cut.tally[5] = minimum + tally
-    cut.spread[5] = spread or threshold
+    cut.centroid[5] = _of_squared_length(square or threshold, cut.centroid.shape[-1])
+    assert float(cut.separation()[5]) == (square or threshold)
     cut.side_tally[:, 5] = torch.tensor(sides)
     pending = cut.pending(minimum, threshold)
     assert (pending == [5]) is (divides or sides[1] == 0)
@@ -221,8 +237,8 @@ def _hand(cut, held, counts, unit_codes, weights):
     keep, decay, rate = cut.keep, cut.decay, cut.code_rate
     assert rate == 0
     codes = cut.codes.double()
-    mean, axis = cut.mean.double().clone(), cut.axis.double().clone()
-    spread, n = cut.spread.double().clone(), cut.tally.double().clone()
+    mean, centroid = cut.mean.double().clone(), cut.centroid.double().clone()
+    n = cut.tally.double().clone()
     sums, tally = cut.side_sums.double().clone(), cut.side_tally.double().clone()
     for u in range(len(held)):
         x = counts[u].double() @ codes / counts[u].sum()
@@ -231,14 +247,12 @@ def _hand(cut, held, counts, unit_codes, weights):
             a = 1 / n[r]
             mean[r] = mean[r] + a * (x - mean[r])
             off = x - mean[r]
-            y = off @ axis[r]
-            turned = axis[r] + 4 * decay * y * (off - y * axis[r])
-            axis[r] = turned / turned.norm()
-            spread[r] = spread[r] + a * (y * y - spread[r])
-            s = int(y < 0)
+            sign = 1. if float(off @ centroid[r]) >= 0 else -1.
+            centroid[r] = centroid[r] + 4 * decay * (sign * off - centroid[r])
+            s = int(sign < 0)
             sums[s, r] = keep * sums[s, r] + (unit_codes[u].double() - weights[r].double())
             tally[s, r] = keep * tally[s, r] + 1
-    return dict(mean=mean, axis=axis, spread=spread, tally=n, side_sums=sums, side_tally=tally)
+    return dict(mean=mean, centroid=centroid, tally=n, side_sums=sums, side_tally=tally)
 
 
 def _units(n, members, rows, width, generator=None):
@@ -249,7 +263,7 @@ def _units(n, members, rows, width, generator=None):
     return held, counts, torch.randn(n, width, generator=generator)
 
 
-def test_the_mean_spread_tally_axis_and_side_means_are_the_laws_by_hand():
+def test_the_mean_centroid_tally_and_side_means_are_the_laws_by_hand():
     """Codes held still (codeRate 0): each row's state after a short sequence
     equals the laws applied one unit at a time; one presentation of the units
     equals presenting them one at a time; the row no unit holds is unchanged."""
@@ -267,12 +281,13 @@ def test_the_mean_spread_tally_axis_and_side_means_are_the_laws_by_hand():
         for u in range(n):
             single.observe(held[u:u + 1], unit_codes[u:u + 1], weights, counts[u:u + 1])
         for name, value in hand.items():
-            torch.testing.assert_close(getattr(cut, name).double(), value)
+            # The state is float32: it is compared at float32's precision.
+            torch.testing.assert_close(getattr(cut, name), value.to(torch.float32))
         expected = hand
     assert (cut.tally[:3] > 1).all()
     for name in expected:
         torch.testing.assert_close(getattr(cut, name), getattr(single, name))
-    for name in ('mean', 'axis', 'spread', 'tally', 'first'):
+    for name in ('mean', 'centroid', 'tally', 'first'):
         assert torch.equal(getattr(cut, name)[3], before[name][3])
     assert torch.equal(cut.side_sums[:, 3], before['side_sums'][:, 3])
     assert torch.equal(cut.side_tally[:, 3], before['side_tally'][:, 3])
@@ -285,26 +300,43 @@ def test_the_mean_spread_tally_axis_and_side_means_are_the_laws_by_hand():
             torch.testing.assert_close(cut.direction(row), (means[0] - means[1]) / (means[0] - means[1]).norm())
 
 
-def test_one_observation_steps_the_axis_by_ojas_rule():
+@pytest.mark.parametrize('sign', (1., -1.))
+def test_one_observation_draws_the_winning_centroid_toward_the_point(sign):
+    """The stored centroid wins a point on its side and its reflection the
+    point on the other; the winner steps by 4 * decay toward the point, and
+    the unit is counted on the winner's side."""
     from MemberCut import MemberCut
     decay = 2. ** -3
     cut = MemberCut(3, 1, 2, dimension=3, decay=decay, code_rate=0)
     cut.codes.copy_(torch.tensor([[.5, 0., 0.], [0., .25, -.5], [0., 0., 0.]]))
-    cut.mean[0] = torch.tensor([.125, -.25, 0.])
-    cut.axis[0] = torch.tensor([.6, .8, 0.])
+    start = torch.tensor([.125, -.25, 0.])
+    stored = sign * torch.tensor([.25, .5, 0.])
+    cut.mean[0] = start
+    cut.centroid[0] = stored
     cut.tally[0] = 4
     counts = torch.tensor([[1, 3, 0]])
     cut.observe(torch.ones(1, 1, dtype=torch.bool), torch.zeros(1, 2), torch.zeros(1, 2), counts)
     # The unit's point: one of member 0 and three of member 1.
     x = torch.tensor([.5, .75, -1.5]) / 4
     n = 4 * (1 - decay) + 1
-    mean = torch.tensor([.125, -.25, 0.]) + (x - torch.tensor([.125, -.25, 0.])) / n
-    y = (x - mean) @ torch.tensor([.6, .8, 0.])
-    axis = torch.tensor([.6, .8, 0.]) + 4 * decay * y * ((x - mean) - y * torch.tensor([.6, .8, 0.]))
+    mean = start + (x - start) / n
+    z = x - mean
+    assert float(z @ torch.tensor([.25, .5, 0.])) > 0
+    s = 1. if float(z @ stored) >= 0 else -1.
+    assert s == sign
     torch.testing.assert_close(cut.mean[0], mean)
-    torch.testing.assert_close(cut.axis[0], axis / axis.norm())
-    torch.testing.assert_close(cut.spread[0], (y * y / n).reshape(()))
+    torch.testing.assert_close(cut.centroid[0], stored + 4 * decay * (s * z - stored))
     assert float(cut.tally[0]) == n
+    assert float(cut.side_tally[0, 0]) == (sign > 0) and float(cut.side_tally[1, 0]) == (sign < 0)
+
+
+def test_with_no_decay_the_centroid_does_not_move():
+    from MemberCut import MemberCut
+    cut = MemberCut(4, 1, 2, dimension=3, decay=0, code_rate=0)
+    before = cut.centroid.clone()
+    cut.observe(torch.ones(5, 1, dtype=torch.bool), torch.zeros(5, 2), torch.zeros(1, 2),
+                torch.randint(1, 3, (5, 4)))
+    assert torch.equal(cut.centroid, before) and float(cut.tally[0]) == 5
 
 
 def test_codes_move_by_use_and_stay_within_length_one():
@@ -370,7 +402,7 @@ def test_two_hidden_kinds_are_divided_exactly_on_every_start():
 def test_one_kind_alone_does_not_pass_the_threshold():
     cut = _model_cut()
     _two_kinds(cut, _UNITS_PER_MEMBER, kinds=1)
-    assert float(cut.spread[0]) < _setting('lbgThreshold')
+    assert float(cut.separation()[0]) < _setting('lbgThreshold')
     assert cut.pending(_setting('lbgMinCount'), _setting('lbgThreshold')) == []
 
 
@@ -414,7 +446,7 @@ def test_member_cut_state_survives_half_and_saves_and_loads(tmp_path):
     held, counts, unit_codes = _units(9, 256, cut.tally.shape[0], 14)
     cut.observe(held, unit_codes, ws.subspace.what.W.detach(), counts)
     state = {k: v.clone() for k, v in cut.state_dict().items()}
-    assert set(state) == {'codes', 'mean', 'axis', 'spread', 'tally', 'side_sums', 'side_tally',
+    assert set(state) == {'codes', 'mean', 'centroid', 'tally', 'side_sums', 'side_tally',
                           'first', 'clock'}
     cut.half()
     for name, value in state.items():
@@ -437,7 +469,7 @@ def test_rows_are_offered_in_the_order_they_were_first_observed():
         held = torch.zeros(1, 3, dtype=torch.bool)
         held[0, row] = True
         cut.observe(held, torch.zeros(1, 2), torch.zeros(3, 2), counts)
-    cut.spread.fill_(1)
+    cut.centroid.fill_(1)
     assert cut.pending(1, .5) == [2, 0, 1]
     cut.reset_row(2)
     assert cut.pending(0, .5) == [0, 1]
