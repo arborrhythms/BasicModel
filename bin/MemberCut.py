@@ -6,9 +6,8 @@ point takes it and is drawn toward it. The points are taken less the row's
 running mean, so the two centroids are reflections of each other through
 the origin; one is stored and the other is its negative, and the plane that
 separates their points passes through the origin, normal to the stored one.
-Each division halves one property, so repeated divisions lay the members
-out as a binary tree: a binary hierarchical decomposition, and potentially a
-novel algorithm, in that its parts are known and no published statement of
+One division is one step of a binary hierarchical decomposition, and
+potentially a novel algorithm, in that its parts are known and no published statement of
 the whole was found. Its relatives: two centroids with the winner drawn
 toward each point is online k-means with two centres; the stored centroid's
 step is the online form of L1-norm principal components (Kwak 2008); for two

@@ -304,8 +304,8 @@ random. A unit's point is the mean of its members' codes. This space is
 apart from the mereological space, where the codebook's weights and the
 units' codes live.
 
-The division is a binary hierarchical decomposition by two centroids of
-which one is stored, a potentially novel algorithm: its parts are known, and
+The division is one step of a binary hierarchical decomposition by two
+centroids of which one is stored, a potentially novel algorithm: its parts are known, and
 no published statement of the whole was found. Each property row holds the
 decayed count and the decayed mean of the points of the units it held, and
 one centroid `c` in the space of codes. Taking the mean from each point
@@ -319,8 +319,9 @@ the origin, normal to `c`. The squared length of `c` measures how far apart
 the two groups are: a single settled group leaves it near zero. The count
 and the mean decay at `propertyPullDecay`: each observation multiplies the
 count by `1 − rate` and adds one. Nothing earlier than the previous step is
-kept. Each division halves one property, so repeated divisions lay the
-members out as a binary tree.
+kept. One division adds one row for the members on the reflection's side;
+the divided row keeps all its members, and no row records which row it
+came from.
 
 Its relatives: two centroids with the winner drawn toward each input is
 online k-means with two centres; for two clusters the k-means solution
