@@ -4800,6 +4800,14 @@ patterning is not learned exactly even with Not() at the answer, the error
 staying at a sixth or more; the model as built compares inside the sum,
 before the one squash, and learns it exactly.
 
+**Alec, 2026-12-01: decided for item 1.35.** "It does double the number of
+channels, but it lets heterogenous input be processed throughout cognition,
+which is necessary for an enlightened mind. So lets move to this in 1.35,
+and make sure that we have a switch for Not() that turns the model into a
+classical-logic model." And of the editor's caution that with Not() applied
+an untaught concept reads a half: "I think you are making too much of 'an
+untaught model is no longer silent'."
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

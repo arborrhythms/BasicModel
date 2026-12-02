@@ -191,7 +191,9 @@ Standing rules:
    - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
      settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
      percepts; the links between neighbouring levels are its part structure.
-   - *To settle, then build* (Alec, 2026-12-01: "this is a conversation for 1.35"; his words
+   - *Two contraries on every concept, and a switch for Not()* (Alec, 2026-12-01: "lets move
+     to this in 1.35, and make sure that we have a switch for Not() that turns the model into
+     a classical-logic model"; his words
      in plan §9.17.5.18, from "quaternary, in the positive orthant" on, and in
      [Philosophy](doc/Philosophy.md#the-soccer-ball-a-predicate-may-partly-pervade-its-subject-alec-2026-12-01)):
      a concept as two contraries, a positive and a contrary pole, each unsigned, neither the
