@@ -132,12 +132,14 @@ class GrowthTrial:
         view._index = {**store._index, **{edge: store.nnz + i for i, edge in enumerate(added)}}
         view._dev_cache = None
         weight = store.values
-        # A promoted entry is admitted at zero, as the store admits it.
-        additions = torch.zeros(len(added), device=store._device(),
-                               dtype=weight.dtype if weight is not None else torch.get_default_dtype())
+        # Each promoted entry reads at the start its promotion drew (:meth:`promote`).
+        dtype = weight.dtype if weight is not None else torch.get_default_dtype()
+        additions = torch.tensor([self.edges[edge] for edge in added], device=store._device(), dtype=dtype)
         object.__setattr__(view, 'values', additions if weight is None else torch.cat((weight, additions)))
+        # The contrary lane's adjustment of a new entry begins at nothing, as the store's does.
+        unadjusted = torch.zeros_like(additions)
         adjustment = store.contrary_adjustments
-        view.contrary_adjustments = additions if adjustment is None else torch.cat((adjustment, additions))
+        view.contrary_adjustments = unadjusted if adjustment is None else torch.cat((adjustment, unadjusted))
         return view
 
     def promote(self, kind, member):
@@ -152,9 +154,16 @@ class GrowthTrial:
             return None
         if owner.reads_concept(row, source) or (getattr(owner, '_frozen_concepts', None) and row in owner._frozen_rows()):
             return row
+        # Each new entry reads the thing's value at a size drawn once, by the
+        # rule of the kind's order's Sigma for an entry that is not a
+        # diagonal (:meth:`Layers.SelectedSigma._start`): above zero, so the
+        # entry gives its kind a value and a gradient at the trial's reads.
+        _, sigma, _ = self.store.sigma_of(row)
         for thing in things:
             owner._check_thing_order(row, thing)
-            self.edges[row, self.store.column_of_thing(thing)] = None
+            edge = row, self.store.column_of_thing(thing)
+            if edge not in self.edges:
+                self.edges[edge] = float(sigma._start((1,), diagonal=False, dtype=torch.float64))
         return row
 
     @staticmethod
@@ -234,7 +243,8 @@ def read_streams(owner, read, *, axis, live=None, seats=None):
     for b, stream in trial.streams.items():
         # A stream with its own promoted pairs reads alone.
         held = (stream.candidates or {}).get('pi')
-        key = (tuple(stream.edges), b if held is not None and held.pair_count > base else None)
+        # Streams share a read where their entries and the starts drawn for them are equal.
+        key = (tuple(stream.edges.items()), b if held is not None and held.pair_count > base else None)
         if key != ((), None):
             groups.setdefault(key, []).append(b)
     result = read()
