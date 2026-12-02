@@ -54,23 +54,24 @@ def test_lesson_order_remains_fixed_as_streams_finish_at_different_rounds():
 
 
 def test_compose_round_history_records_the_grammar_choice_through_done():
-    from Attention import RoundHistory
+    from Attention import ComposeRounds, RoundHistory
     from Language import OperationSelectionLayer
 
     chooser = OperationSelectionLayer(d_model=4, fragments=(('nounFragment', 'noun'),))
     keys = torch.randn(2, chooser.d_model)
-    history = RoundHistory.empty(keys, 2, 3)
+    rounds = ComposeRounds.empty(keys, 2, 3)
+    history = rounds.history
     # The second row closes immediately. The first takes a fragment, then
     # attends, then runs out of budget and can only close.
     replay = torch.tensor([[2, 1], [0, 1], [1, 1]])
-    initial = (replay.new_zeros(()), torch.zeros(2, dtype=torch.bool), *history)
+    initial = (rounds.turn, rounds.closed, *history)
 
     def step(turn, closed, *columns):
-        choice = chooser.choose_look(keys, ~closed & (turn < 2),
-                                     replay_action=replay.index_select(0, turn.reshape(1))[0],
-                                     fragments=True)
-        saved = RoundHistory(*columns).record(turn, choice)
-        return turn + 1, closed | ~choice['looks'], *saved
+        rounds = ComposeRounds(turn, closed, RoundHistory(*columns))
+        after, _, _ = rounds.choose(chooser, keys, ~closed & (turn < 2),
+                                    replay_action=replay.index_select(0, turn.reshape(1))[0],
+                                    fragments=True)
+        return after.turn, after.closed, *after.history
 
     def running(turn, closed, *columns):
         return ~closed.all() & (turn < replay.shape[0])
@@ -89,12 +90,42 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
                                        replay_action=replay[t], fragments=True)
         for name, value in expected.items():
             torch.testing.assert_close(saved.choice(t)[name], value)
-    # A later write must preserve the earlier chooser's gradient for credit.
-    first = chooser.choose_look(keys, ~initial[1], replay_action=replay[0], fragments=True)
-    journal = history.record(initial[0], first).record(initial[0] + 1, expected)
-    actual = torch.autograd.grad(journal.probability[0].sum(), first['scores'], retain_graph=True)
-    direct = torch.autograd.grad(first['probability'].sum(), first['scores'])
-    torch.testing.assert_close(actual[0], direct[0])
+    # A loss on round zero reaches the chooser after the terminal round.
+    from Models import _carries_with_grad
+    weight = chooser.chooser.mlp[-1].weight
+    trained = torch.while_loop(running, step, _carries_with_grad(initial))
+    first = chooser.choose_look(keys, ~rounds.closed, replay_action=replay[0], fragments=True)
+    actual, = torch.autograd.grad(RoundHistory(*trained[2:]).probability[0].sum(), weight)
+    direct, = torch.autograd.grad(first['probability'].sum(), weight)
+    assert direct.abs().sum() > 0
+    torch.testing.assert_close(actual, direct)
+
+
+def test_compose_replay_ends_at_prior_terminal_even_with_a_longer_new_path():
+    from types import SimpleNamespace
+    from Attention import ComposeRounds
+    from SentenceLooks import Looks
+
+    keys = torch.zeros(2, 4)
+    prior = ComposeRounds.empty(keys, 1, 2)
+    actions = torch.tensor([[0, 1], [1, 1]])
+    prior = prior._replace(turn=torch.tensor(2), history=prior.history._replace(action=actions))
+    present = torch.ones(2, dtype=torch.bool)
+    draw = dict(attention_round=torch.tensor([-1, -1]), close_round=torch.tensor([1, -1]))
+    path = Looks(None, None, 0, present, prior=SimpleNamespace(_compose_rounds=prior, _round_count=2),
+                 draw=draw)
+
+    def step(turn, replayed, masked):
+        options = path._round_options(turn)
+        slot = turn.reshape(1)
+        return (turn + 1, replayed.index_copy(0, slot, options['replay_action'][None]),
+                masked.index_copy(0, slot, options['masked_action'][None]))
+
+    blank = torch.zeros(4, 2, dtype=torch.long)
+    _, replayed, masked = torch.while_loop(lambda turn, *_: turn < 4, step,
+                                           (prior.turn.new_zeros(()), blank, blank.clone()))
+    assert replayed.tolist() == [[0, 1], [-1, 1], [-1, -1], [-1, -1]]
+    assert masked.tolist() == [[-1, -1], [1, -1], [-1, -1], [-1, -1]]
 
 
 def test_a_tensor_loop_reads_two_fixations_at_their_own_concept_rows(tmp_path, monkeypatch):

@@ -188,6 +188,10 @@ Standing rules:
      scored by the what/where error already built; a look pays through the budget on thinking);
      the assessment raising the later operators; `name` and several outputs in the generate
      grammar; the compose loop as `torch.while_loop`; the sixteen `Delimiter` operators.
+     The native memory reader runs in `torch.while_loop`. The sentence reader carries each
+     stream's grammar choices through `done`, including the probabilities used for training.
+     Its outer loop still runs in Python. A full-loop capture reaches the narrowed look, where
+     publishing the selected concept rows on the model breaks capture.
    - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
      settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
      percepts; the links between neighbouring levels are its part structure.

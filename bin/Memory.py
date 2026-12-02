@@ -613,6 +613,14 @@ class ModelState(torch.nn.Module):
     def observe(self, spans, index):
         self.last_where = self.where_after(spans, index, self.last_where)
 
+    def observe_look(self, spans, index, previous):
+        """Advance the look's location, carried explicitly in a tensor loop."""
+        if torch.compiler.is_compiling():
+            return self.where_after(spans, index, previous)
+        self.last_where = previous
+        self.observe(spans, index)
+        return self.last_where
+
     def request_state(self, registry, where=None):
         # The two occupied endpoints locate even a multi-byte percept.
         start, end = (self.last_where if where is None else where).unbind(-1)

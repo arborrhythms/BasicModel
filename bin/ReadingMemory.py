@@ -512,11 +512,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         index = select_occurrence(occurrence_probabilities(scores), sample=model.training)
         index = torch.where(active, index, -1)
         found = index >= 0
-        if torch.compiler.is_compiling():
-            where = observation.where_after(bank.span, index, where)
-        else:
-            observation.observe(bank.span, index)
-            where = observation.last_where
+        where = observation.observe_look(bank.span, index, where)
         field, _, binding, _, _, _ = read_look(owner, activity, bank, fixation=index)
         seats = index.clamp_min(0)
         episode = select(field, episode_width, found)

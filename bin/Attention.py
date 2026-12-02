@@ -74,6 +74,24 @@ class RoundHistory(NamedTuple):
                     fragment=torch.where(action >= 2, action - 2, -1))
 
 
+class ComposeRounds(NamedTuple):
+    """Operator history and the streams that have already taken done."""
+    turn: torch.Tensor
+    closed: torch.Tensor
+    history: RoundHistory
+
+    @classmethod
+    def empty(cls, keys, budget, operators):
+        return cls(keys.new_zeros((), dtype=torch.long), keys.new_zeros(len(keys), dtype=torch.bool),
+                   RoundHistory.empty(keys, budget, operators))
+
+    def choose(self, chooser, key, left, **options):
+        choice = chooser.choose_look(key, left, **options)
+        rows = left & choice['looks']
+        history = self.history.record(self.turn, choice)
+        return ComposeRounds(self.turn + 1, self.closed | ~rows, history), choice, rows
+
+
 class SentenceReading:
     """One path's reading of a sentence, advanced look by look."""
     def __init__(self, chooser, keys, spans, known, poles, limit, width, history, *,

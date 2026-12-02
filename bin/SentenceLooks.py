@@ -13,6 +13,7 @@ probabilities to the eligible words, and a word interpreted is lowered in
 the bank's own activity over its extent.
 """
 from dataclasses import fields
+from typing import NamedTuple
 import torch
 from torch.nn import functional as F
 
@@ -372,6 +373,16 @@ class WordForecast:
         self.publish()
 
 
+class LookInputs(NamedTuple):
+    """The activity, concept field and delimiter context read by the next round."""
+    own: torch.Tensor
+    memory: torch.Tensor
+    observed: torch.Tensor | None
+    current: torch.Tensor
+    delimiter_context: torch.Tensor
+    where: torch.Tensor
+
+
 class Looks:
     """One path's looks and grammar decisions; words arrive on demand."""
     def __init__(self, model, walk, sid, present, *, prior=None, draw=None, kept=None, hold=None):
@@ -380,7 +391,7 @@ class Looks:
         # One choice of the compose loop at each round (attend or done),
         # and one decision at each look taken.
         self.decisions, self.fields = [], []
-        self._round_history, self._round_count = None, 0
+        self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
         self._turn_slots = []
         self.look_credit = None
         self.open_forecast = None
@@ -430,7 +441,7 @@ class Looks:
         first = unread.long().argmax(1, keepdim=True)
         return torch.where(unread.any(1), order.gather(1, first)[:, 0], -1)
 
-    def _look_interpret_and_spread(self, model, owner, bank, state, observation,
+    def _look_interpret_and_spread(self, model, owner, bank, state, where,
                                    look_field, extent, words, rows, index, found,
                                    anticipated, request, found_where, found_code,
                                    own, memory, stream, word_slots, decision, turn, primed=None, kind=None):
@@ -446,7 +457,7 @@ class Looks:
         if self.look_credit is not None:
             self.look_credit.observe(
                 anticipated,
-                torch.where(found[:, None], observation.last_where, -1))
+                torch.where(found[:, None], where, -1))
         word = index.clamp_min(0)
         # A delimiter is read at its look and is not offered to interpret.
         stands = found & state.delimiters.gather(1, word[:, None])[:, 0]
@@ -522,31 +533,39 @@ class Looks:
         self._stack = stack
         self.begin(stack)
         if self._walk_state is not None:
-            rounds = (range(max(1, int(model.attention_budget))) if self._walk_state.compiling
-                      else iter(int, 1))
-            for _ in rounds:
-                if not self.step(arrive, stack):
-                    break
+            if self._walk_state.compiling:
+                rounds, inputs = self._compose_rounds, self._look_inputs
+                budget = max(1, int(model.attention_budget))
+                for _ in range(budget):
+                    rounds, inputs, _ = self._step_round(rounds, inputs, arrive, stack)
+                self._compose_rounds, self._look_inputs, self._round_count = rounds, inputs, budget
+            else:
+                while self.step(arrive, stack):
+                    pass
         return self.end()
 
     def round_column(self, name):
         """The chosen rounds as [stream, round, ...], in the layout used for credit."""
-        return getattr(self._round_history, name)[:self._round_count].transpose(0, 1)
+        return getattr(self._compose_rounds.history, name)[:self._round_count].transpose(0, 1)
 
     @property
     def rounds(self):
         """The recorded operators in path order, including the closing choice."""
-        return tuple(self._round_history.choice(i) for i in range(self._round_count))
+        return tuple(self._compose_rounds.history.choice(i) for i in range(self._round_count))
 
     def _round_options(self, turn):
         """What this round's choice replays of the path it departs from
         (``self.prior``): on the kept path every round; on an explored path
         every round up to the departure, the round of a departure at this
         round masked (the other operator taken)."""
-        r = turn
-        if self.prior is None or r >= self.prior._round_count:
+        if self.prior is None or self.prior._compose_rounds is None:
             return {}
-        old = self.prior._round_history.action[r]
+        if not torch.compiler.is_compiling() and self._round_count >= self.prior._round_count:
+            return {}
+        prior = self.prior._compose_rounds
+        actions = prior.history.action
+        slot = turn.clamp_max(actions.shape[0] - 1).reshape(1)
+        old = torch.where(turn < prior.turn, actions.index_select(0, slot)[0], -1)
         if self.kept is not None:
             return dict(replay_action=torch.where(self.present, old, -1))
         none = torch.full_like(old, -1)
@@ -556,10 +575,10 @@ class Looks:
         # The round that takes the departing look (or the look whose
         # interpretation departs) is replayed: its attend makes that look.
         replay = (((at_attention < 0) | (turn <= at_attention))
-                  & ((at_interpret < 0) | (r <= at_interpret))
-                  & ((at_close < 0) | (r < at_close)))
+                  & ((at_interpret < 0) | (turn <= at_interpret))
+                  & ((at_close < 0) | (turn < at_close)))
         return dict(replay_action=torch.where(replay, old, -1),
-                    masked_action=torch.where(at_close == r, old, -1))
+                    masked_action=torch.where(at_close == turn, old, -1))
 
     def begin(self, stack=None):
         """Open the path's looks: the opening's wide look, its forecasts and
@@ -568,6 +587,7 @@ class Looks:
         there is nothing to look at)."""
         model, state = self.model, self.walk
         self._walk_state = None
+        self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
         owner = model._concept_owner()
         opened = model._sentence_open_fields[self.sid]
         bank = model._sentence_bank = model.__dict__.get('_sentence_banks', {}).get(self.sid)
@@ -597,9 +617,9 @@ class Looks:
             return
         from RequestRead import prepare_place_axes
         prepare_place_axes(bank)
-        from Attention import RoundHistory
-        self._round_history = RoundHistory.empty(state.keys, state.history.actions.shape[1],
-                                                 2 + len(state.chooser.fragment_kinds))
+        from Attention import ComposeRounds
+        self._compose_rounds = ComposeRounds.empty(
+            state.keys, state.history.actions.shape[1], 2 + len(state.chooser.fragment_kinds))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -626,9 +646,6 @@ class Looks:
         compiling = torch.compiler.is_compiling()
         regions = None if compiling else getattr(model, '_compiled_sentence_regions', None)
         from types import SimpleNamespace
-        # Fixed for the path: owner .. look_interpret_fn. Carried from one
-        # round to the next: own, memory, primed, surprise, and closed, the
-        # rows that have taken done.
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
@@ -641,9 +658,6 @@ class Looks:
             look_interpret_fn=(regions['look_interpret_and_spread']
                                if (regions and 'look_interpret_and_spread' in regions)
                                else Looks._look_interpret_and_spread),
-            own=own, memory=memory, primed=primed, surprise=surprise, current=held,
-            delimiter_context=own.new_zeros(B, state.chooser.d_model),
-            closed=torch.zeros_like(self.present),
             # Whether a fragment runs, read once for the path: where none
             # does, a look makes no read for one.
             fragments=state.chooser.fragments_running())
@@ -652,7 +666,10 @@ class Looks:
         # interprets nothing, consults no chooser and takes no round.
         request = attend(model, self.present, open=True)
         _, looked, lit = look(model, bank, request, own, open=True)
-        percepts, kept, place = self._seen(observation, bank, lit, looked)
+        percepts, kept, place, where = self._seen(observation, bank, lit, looked, observation.last_where)
+        observation.last_where = where
+        self._look_inputs = LookInputs(own, memory, None if primed is None else primed[0], held,
+                                       own.new_zeros(B, state.chooser.d_model), where)
         self._keep_look(percepts, kept, place, self.present, torch.zeros_like(self.present),
                         torch.full((B,), -1, dtype=torch.long, device=own.device), opening=True)
 
@@ -664,34 +681,37 @@ class Looks:
         handed to ``arrive``. False where the walk ends here (``done`` taken
         in every row, or nothing is found) or :meth:`begin` left nothing to
         look at; True otherwise, and always while compiling."""
-        s = self._walk_state
-        if s is None:
+        if self._walk_state is None or self._round_count > self.walk.taken:
             return False
+        self._compose_rounds, self._look_inputs, continuing = self._step_round(
+            self._compose_rounds, self._look_inputs, arrive, stack)
+        self._round_count += 1
+        return continuing
+
+    def _step_round(self, rounds, inputs, arrive, stack):
+        s = self._walk_state
         model, state = self.model, self.walk
         owner, bank, concepts, W, live = s.owner, s.bank, s.concepts, s.W, s.live
         forecasts, observation, read, held = s.forecasts, s.observation, s.read, s.held
         found_where, found_code, stream, word_slots = s.found_where, s.found_code, s.stream, s.word_slots
         compiling, regions = s.compiling, s.regions
-        own, memory, primed, surprise = s.own, s.memory, s.primed, s.surprise
+        own, memory, observed, current, delimiter_context, where = inputs
+        primed = None if observed is None else (observed, memory)
         from CandidateGrowth import at_look
         turn = state.taken
-        left = (self.present & ~s.closed & (state.limit > turn)
+        left = (self.present & ~rounds.closed & (state.limit > rounds.turn)
                 & (live & ~state.accepted).any(-1))
         # Whether a word is left to find in a row not closed: attend can be
         # taken only there.
         held_stack = None if stack is None else stack()
         x = read.given(held, memory, left)
-        units = read.units(x, observation.request_state(model.where_registry), held_stack)
+        units = read.units(x, observation.request_state(model.where_registry, where), held_stack)
         chooser = state.chooser
-        operator = chooser.choose_look(round_key(chooser, held_stack, held), left, delimiter_context=s.delimiter_context,
-                                       fragments=s.fragments, **self._round_options(turn))
-        self._round_history = self._round_history.record(state.history.turn, operator)
-        self._round_count = turn + 1
-        # A row looks where attend is taken; where done is, its walk ends.
-        rows = left & operator['looks']
-        s.closed = s.closed | ~rows
+        rounds, operator, rows = rounds.choose(
+            chooser, round_key(chooser, held_stack, held), left, delimiter_context=delimiter_context,
+            fragments=s.fragments, **self._round_options(rounds.turn))
         if not compiling and not bool(rows.any()):
-            return False
+            return rounds, inputs, False
         if primed is not None:
             # The concepts' step is the look: what is one step back is
             # the field observed at the look before, this path's own.
@@ -712,20 +732,20 @@ class Looks:
         else:
             request = attend(model, units)
         # The forecast is made by the same map as the look, at the same field.
-        current = s.current.transpose(0, 1)[:, :, None]
+        current = current.transpose(0, 1)[:, :, None]
         anticipated = self.look_credit.forecast(request, current) if self.look_credit is not None else None
         unread = live & ~state.accepted & rows[:, None]
         look_field, extent, words, looked, lit = s.narrow_fn(
             model, bank, request, own, concepts, state.known, unread, current)
         from SentenceField import inventory
-        s.current = at_rows(inventory(owner, look_field), look_field, int(owner.nVectors), len(rows))
-        percepts, kept, place = self._seen(observation, bank, lit, looked, rows)
-        prediction = None
+        next_field = at_rows(inventory(owner, look_field), look_field, int(owner.nVectors), len(rows))
+        percepts, kept, place, where = self._seen(observation, bank, lit, looked, where, rows)
+        prediction = surprise = None
         if forecasts is not None:
             prediction = forecasts.forecast(extent, rows)
             from ConceptSpread import write_look
             write_look(forecasts.owner, forecasts.inventory_rows(), prediction)
-            surprise = s.surprise = forecasts.observe(
+            surprise = forecasts.observe(
                 look_field, extent, prediction, rows,
                 _core_fn=regions['look_forecast_observe'] if regions else None)
             if model.training:
@@ -756,17 +776,17 @@ class Looks:
         others = (probabilities.detach().gt(0).sum(-1) - 1).clamp_min(0)
         probability = probabilities.gather(1, index.clamp_min(0)[:, None])[:, 0]
         index = torch.where(rows, index, -1)
-        observation.observe(bank.where, index)
+        where = observation.observe_look(bank.where, index, where)
         state.record_look(index, (others > 0) & rows & (index >= 0) & (self.supplied is None),
                           probability, torch.where(rows, proposal, 0.))
         found = index >= 0
         if not compiling and not bool(found.any()):
             self._keep_look(percepts, kept, place, rows, torch.zeros_like(rows), index)
-            return False
+            return rounds, inputs._replace(current=next_field, where=where), False
         decision = len(self.decisions)
         before = None if primed is None else primed[0]
         choice, interpreted, own, memory, primed, fragment_leaf = s.look_interpret_fn(
-            self, model, owner, bank, state, observation,
+            self, model, owner, bank, state, where,
             look_field, extent, words, rows, index, found,
             anticipated, request, found_where, found_code,
             own, memory, stream, word_slots, decision, turn, primed,
@@ -776,10 +796,9 @@ class Looks:
             seen = found & state.delimiters[stream, slot]
             surface = model._staged_concepts_in.reshape(len(rows), -1)
             start = state.spans[stream, slot, 0].clamp(0, surface.shape[1] - 1)
-            s.delimiter_context = model.languageSpace.read_delimiter(
-                s.delimiter_context, surface[stream, start], seen)
+            delimiter_context = model.languageSpace.read_delimiter(
+                delimiter_context, surface[stream, start], seen)
         choice['round'] = turn
-        s.own, s.memory, s.primed = own, memory, primed
         if primed is not None:
             self.final = (before, primed[0], primed[1])
             with torch.no_grad():
@@ -807,10 +826,11 @@ class Looks:
         finally:
             model.__dict__.pop('_fragment_leaf', None)
         self._keep_look(percepts, kept, place, rows, interpreted, index)
-        return True
+        return rounds, LookInputs(own, memory, None if primed is None else primed[0],
+                                 next_field, delimiter_context, where), True
 
     @staticmethod
-    def _seen(observation, bank, lit, activity, rows=None):
+    def _seen(observation, bank, lit, activity, previous, rows=None):
         """What a look has seen before it is interpreted, shared by the open
         look and every look after its ``attend``: the rows of the first Pi
         its map lit most (:func:`returned`), its place (:func:`look_place`),
@@ -828,8 +848,8 @@ class Looks:
         start = torch.cat((torch.where(passed, span[..., 0], beyond), beyond), -1).amin(-1)
         end = torch.cat((torch.where(passed, span[..., 1], -1), -torch.ones_like(beyond)), -1).amax(-1)
         extent = torch.stack((start, end), -1)[:, None]
-        observation.observe(extent, torch.where(passed.any(-1), 0, -1))
-        return percepts, kept, look_place(bank, activity)
+        where = observation.observe_look(extent, torch.where(passed.any(-1), 0, -1), previous)
+        return percepts, kept, look_place(bank, activity), where
 
     @staticmethod
     def _trace(model, owner, observed, before, rows, request, *, open=False):
@@ -902,7 +922,9 @@ class Looks:
         field at ``done`` (:meth:`field_at_done`); the walk's reading is
         returned."""
         s = self._walk_state
-        if s is not None and s.primed is not None:
+        if s is not None:
+            s.observation.last_where = self._look_inputs.where
+        if s is not None and self._look_inputs.observed is not None:
             Looks._commit(s.owner, self.final)
         self.done_field = None
         if s is not None and self._stack is not None:
