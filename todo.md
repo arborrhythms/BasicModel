@@ -194,11 +194,13 @@ Standing rules:
      it observes. STM holds the returned percepts in chunks, the look and interpretation
      records in tensor columns, and the two forecast error totals per stream.
      A look forecasts the percept and concept illumination inside its extent.
-     The grammar receives the interpreted occurrence. The look record runs inside a
-     native tensor loop with training credit. The outer sentence loop still runs in
-     Python. Each word carries its reading directly to the grammar for shift and reduction
-     on the STM stack. Running those operations and the next look together inside the
-     outer `torch.while_loop` remains open.
+     In canonical evaluation with a compiled backend, the sentence's outer
+     `torch.while_loop` takes each look, shifts the interpreted occurrence, reduces it
+     on the STM stack and uses the resulting stack to choose the next operator through
+     `done`. The supplied two-word reading and backward through its first shift's
+     following choice are covered by `test/test_item135_sentence_loop.py`. The eager
+     backend runs individual steps. Training paths still use the host loop for grammar
+     departures and MTM promotions. A forward captured as a whole still unrolls its rounds.
    - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
      settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
      percepts; the links between neighbouring levels are its part structure.

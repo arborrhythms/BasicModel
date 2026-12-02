@@ -53,6 +53,33 @@ class SentenceField:
     def when(self):
         return self._time_intervals()
 
+    def packed_state(self, native):
+        """The sentence's existing arrival columns and STM supports as loop operands."""
+        columns = Arrivals(*(getattr(self, name) for name in Arrivals._fields))
+        if not native:
+            return columns, self.support_window, ()
+        width = native[4].shape[1] * native[4].shape[2] + 1
+        if self._support_width is None and columns.support.shape[2] != width:
+            columns = columns._replace(support=columns.support.new_zeros(
+                *columns.support.shape[:2], width, 2))
+        parts = tuple(torch.zeros_like(carrier[:, -1]) if old is None else old
+                      for old, carrier in zip((self.parts, self.wholes), native[:2], strict=True))
+        return columns, self.support_window, parts
+
+    def use_packed_state(self, state):
+        columns, self.support_window, parts = state
+        (self.where, self.support, self.identities, self.admission, self.valid,
+         self.iterations, self.arrival_turn, self.turn) = columns
+        self._support_width = self.support.shape[2]
+        self.parts, self.wholes = parts if parts else (None, None)
+
+    def at_round(self, state):
+        """Use the sentence's fixed locations with this round's arrival and stack tensors."""
+        field = object.__new__(SentenceField)
+        field.model, field.scope, field.positions = self.model, self.scope, self.positions
+        field.use_packed_state(state)
+        return field
+
     def arrive(self, index, payload, native, rows, *, reading=None):
         """Retain only the interpreted occurrence's own evidence and address."""
         at, extent, support, identity = self.arrival_evidence(index, payload, native, rows, reading=reading)

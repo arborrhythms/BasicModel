@@ -63,6 +63,16 @@ class SymbolField:
         self.source_lanes = None
         self.before = None
 
+    def receipt_columns(self, loss):
+        """Shapes of the cost and report produced by one arriving word."""
+        if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):
+            return [], []
+        orders = self.owner._bank_orders
+        evidence = loss.new_zeros(len(loss), len(orders), 2)
+        report = dict(observed=evidence, expected=evidence, excess=evidence, omission=evidence,
+                      orders=orders, content=evidence, gain=evidence[..., 0])
+        return [loss], [report]
+
     def anticipate(self, state):
         if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):
             self.pending = None

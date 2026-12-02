@@ -500,15 +500,20 @@ def stage_percept_expectation(model, active):
     model._percept_prior = None
 
 
+def percept_bank_rows(owner):
+    """Lexical concept rows admitted to the percept forecast in this sentence."""
+    rows = sorted({row for cid in owner.interpret.lexical_identities()
+                   if (row := owner._concept_row_of(cid)) is not None})
+    return torch.tensor(rows, device=owner.similarity_codebook.W.device, dtype=torch.long)
+
+
 def forecast_percept(model, active, *, history=None):
     """Eager serial boundary, before the current word's percept is computed."""
     owner, expectation = model._concept_owner(), model.percept_expectation
-    rows = sorted({row for cid in owner.interpret.lexical_identities()
-                   if (row := owner._concept_row_of(cid)) is not None})
+    rows = percept_bank_rows(owner)
     def bank():
-        reference = owner.similarity_codebook.W
-        for lo in range(0,len(rows),256):
-            ids = torch.tensor(rows[lo:lo+256],device=reference.device,dtype=torch.long)
+        for lo in range(0, len(rows), 256):
+            ids = rows[lo:lo + 256]
             codes = owner.similarity_codebook.lookup_rows(ids, streams=True)[..., :expectation.width]
             yield ids, codes.detach().expand(len(active), -1, -1)
     from Expectation import ActivationPredictor
@@ -593,6 +598,26 @@ class NativeReading:
                     active.any(), owner.last_arrival['local_loss'], previous['local_loss'])
 
 
+def packed_percept(expectation, state, forecast, payload, native, index, rows):
+    """One native percept per stream, including its forecast and local training loss."""
+    history, predictions, losses = state
+    stream = torch.arange(len(index), device=index.device)
+    observed = native[stream, index, :expectation.width]
+    arrival, local, history = expectation.read_arrival(history, forecast, observed, rows)
+    predictions, losses = place_percept(predictions, losses, index, rows, arrival.expected, local)
+    return (perceived_content(payload, expectation.width, arrival.expected),
+            (history, predictions, losses), (observed.detach(), forecast, local))
+
+
+def place_percept(predictions, losses, index, rows, expected, local):
+    stream = torch.arange(len(index), device=index.device)
+    slot = index[:, None]
+    prediction = torch.where(rows[:, None], expected, predictions[stream, index])
+    loss = torch.where(rows, local, losses[stream, index])
+    return (predictions.scatter(1, slot[..., None].expand_as(prediction[:, None]), prediction[:, None]),
+            losses.scatter(1, slot, loss[:, None]))
+
+
 def observe_percept(model, forecast, payload, sub, index, active, *, path=None, turn=None):
     """Score this arrival against its own pre-observation forecast."""
     expectation = model.percept_expectation
@@ -615,28 +640,24 @@ def observe_percept(model, forecast, payload, sub, index, active, *, path=None, 
     # Different pages can reach one source word on different looks. A
     # later arrival updates only the streams that actually observed it.
     if per_batch:
-        B, W_p, exp_w = model._percept_expected.shape
-        safe_p = index.clamp(0, W_p - 1)
-        prior = model._percept_expected.gather(1, safe_p.reshape(B, 1, 1).expand(B, 1, exp_w)).squeeze(1)
-        loss = model._percept_arrival_loss.gather(1, safe_p.reshape(B, 1)).squeeze(1)
-        model._percept_expected = model._percept_expected.scatter(
-            1, safe_p.reshape(B, 1, 1).expand(B, 1, exp_w),
-            torch.where(active[:, None], arrival.expected, prior).unsqueeze(1))
-        model._percept_arrival_loss = model._percept_arrival_loss.scatter(
-            1, safe_p.reshape(B, 1),
-            torch.where(active, local, loss).unsqueeze(1))
+        model._percept_expected, model._percept_arrival_loss = place_percept(
+            model._percept_expected, model._percept_arrival_loss, safe, active, arrival.expected, local)
     else:
         prior = model._percept_expected[:, index]
         loss = model._percept_arrival_loss[:, index]
         model._percept_expected[:, index] = torch.where(active[:, None], arrival.expected, prior)
         model._percept_arrival_loss[:, index] = torch.where(active, local, loss)
+    return perceived_content(payload, width, arrival.expected)
+
+
+def perceived_content(payload, width, expected):
     # Identity-valued forward chart, retaining the ordinary source pullback.
     # The two poles of conceptual evidence are unchanged by this P interface.
     from Expectation import recombine_percept
     values = list(payload)
     for offset in (0,6):
         value = values[offset]
-        prior = arrival.expected[:,None] if value.ndim == 3 else arrival.expected
+        prior = expected[:,None] if value.ndim == 3 else expected
         form = recombine_percept(value[...,:width],prior).content
         values[offset] = torch.cat((form,value[...,width:]),-1)
     return tuple(values)

@@ -51,12 +51,12 @@ class SalienceMap:
     rows: torch.Tensor        # [R, B] what each basic percept's row is asked, signed
 
 
-def concepts_asked(owner, request):
+def concepts_asked(owner, request, previous=None):
     """Each concept's request with what reaches it from above order zero,
     ``[V, B, 2]``: the request over concepts ``request`` ``[V, B, 2]``
     (entry ``r`` concept row ``r``'s ask, of any order) taken down the
     first stage of :func:`reverse` (:func:`above`)."""
-    return above(owner, _at_concepts(owner, request))[:, :, 0]
+    return above(owner, _at_concepts(owner, request), previous=previous)[:, :, 0]
 
 
 def _at_concepts(owner, request):
@@ -68,12 +68,12 @@ def _at_concepts(owner, request):
     return own[:, :, None]
 
 
-def above(owner, concepts, *, charted=False):
+def above(owner, concepts, *, charted=False, previous=None):
     from CandidateGrowth import read_streams
-    return read_streams(owner, lambda: _above(owner, concepts, charted), axis=1)
+    return read_streams(owner, lambda: _above(owner, concepts, charted, previous), axis=1)
 
 
-def _above(owner, concepts, charted):
+def _above(owner, concepts, charted, previous):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -102,7 +102,7 @@ def _above(owner, concepts, charted):
         raise ValueError('the way down reads every concept row of the store')
     delayed = None
     if store.__dict__.get('_delayed_columns'):
-        delayed = owner.delayed_concepts(torch.arange(N, device=device), B, device)
+        delayed = previous if previous is not None else owner.delayed_concepts(torch.arange(N, device=device), B, device)
     columns = torch.arange(store.nInput, device=device)
     room = store._room
     symbols = torch.arange(room, device=device)
@@ -163,7 +163,7 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
     return sigma.back_rows(every, rows, known)
 
 
-def reverse(owner, concepts, rows, *, charted=False):
+def reverse(owner, concepts, rows, *, charted=False, previous=None):
     """The model's way back from the concepts to the basic percepts, the one
     that attention's request and the reconstruction both take: the concepts
     of every order ``concepts`` ``[V, B, readings, 2]`` taken down the
@@ -174,7 +174,7 @@ def reverse(owner, concepts, rows, *, charted=False):
     chart undone; then what the order-zero inputs one step back added on
     the way up (:func:`past`) is taken out before the way back, and they
     are not reconstructed. Every weight it passes keeps its gradient."""
-    concepts = above(owner, concepts, charted=charted)
+    concepts = above(owner, concepts, charted=charted, previous=previous)
     known = past(owner, concepts[..., 0]) if charted else None
     return rows_asked(owner.order_zero, rows, concepts, charted=charted, known=known)
 
@@ -254,7 +254,7 @@ def both_of(field, V):
     return lanes.amin(-1)
 
 
-def asked_rows(owner, rows, request, field=None):
+def asked_rows(owner, rows, request, field=None, previous=None):
     """What each of ``rows`` (basic percepts) is asked, ``[R, B]``, one
     signed number for its presence, by
     ``request`` ``[V, B, 2]`` at the field ``field``: with the field, each
@@ -264,10 +264,10 @@ def asked_rows(owner, rows, request, field=None):
     if field is not None:
         both = both_of(field, len(request)).to(request)
         request = request + torch.stack((both, torch.zeros_like(both)), -1)
-    return reverse(owner, _at_concepts(owner, request), rows)[:, :, 0]
+    return reverse(owner, _at_concepts(owner, request), rows, previous=previous)[:, :, 0]
 
 
-def salience(owner, bank, request, *, field=None):
+def salience(owner, bank, request, *, field=None, previous=None):
     """The salience map of ``request`` ``[V, B, 2]`` (each concept's two
     lanes: asked for, asked against) over every occurrence of ``bank``: each
     row's ask by the model's way back (:func:`asked_rows`, :func:`reverse`, at
@@ -277,7 +277,7 @@ def salience(owner, bank, request, *, field=None):
     occurrence whose sum is below zero is given nothing. With the field,
     each concept's both (:func:`both_of`) is added to what it is asked
     for."""
-    asked = asked_rows(owner, bank.rows, request, field)
+    asked = asked_rows(owner, bank.rows, request, field, previous)
     read = through_the_reading(rows_read(owner.basic_percepts, bank).to(asked), bank.token)
     events = (asked[:, :, None] * read).sum(0)
     return SalienceMap(torch.where(events >= 0, events, 0.), asked)

@@ -6949,7 +6949,7 @@ class OperationSelectionLayer(nn.Module):
                 rounds_left=None, load_depth=None, reference_data=None,
                 previous_unary=None, stop_exact=None, operand_activations=None,
                 operand_content_activations=None, operand_identities=None, operand_orders=None, policy_grad=True,
-                expectation_prime=None, candidate_orders=None, closing=False):
+                expectation_prime=None, candidate_orders=None, closing=False, symbol_read=None):
         B, N, D = x.shape
         if N < 1:
             raise ValueError("compose needs a nonempty static slab")
@@ -6976,7 +6976,8 @@ class OperationSelectionLayer(nn.Module):
         binds = self._bind_rules.index_select(0, bi) & (reference_data is not None)
         binary_dummy = binds & torch.cat((binds[:1] | True, bi[1:] != bi[:-1]))
         content = x[..., :self.d_model]
-        symbol_read = getattr(self, '_symbol_expectation_read', None)
+        if symbol_read is None:
+            symbol_read = getattr(self, '_symbol_expectation_read', None)
         what_ctx = getattr(self, '_what_context', None) if what_ctx is None else what_ctx
         feature = (lambda value: value.detach()) if self.separate_chooser else (lambda value: value)
         score_context = None if what_ctx is None else feature(what_ctx)
@@ -11821,7 +11822,7 @@ class LanguageSpace(nn.Module):
                          sample=True, masked_action=None,
                          allowance=None, rounds_left=None, reference_scope=None,
                          previous_unary=None, policy_grad=True, lesson_slot=None, occupation=None,
-                         form_spans=None, case_state=None, closing=False):
+                         form_spans=None, case_state=None, closing=False, symbol_read=None):
         """The shared compose layer reads the two newest stack chunks."""
         from Memory import STMChunks
         original = state
@@ -11950,8 +11951,9 @@ class LanguageSpace(nn.Module):
                 leaf_counts=(stack[:,:-1,LEAVES].clamp_min(1),stack[:,1:,LEAVES].clamp_min(1)),
                 action_context=dict(object_value=object_value,object_present=present,group=groups))
         layer = self.language_layer.operation_layer
+        if symbol_read is None:
+            symbol_read = getattr(layer, '_symbol_expectation_read', None)
         content_activations = None
-        symbol_read = getattr(layer, '_symbol_expectation_read', None)
         if symbol_read is not None and symbol_read.strength > 0.:
             # Keep the raw presence/projection coefficient for identity operators
             # and the explicit gained coefficient for their consumer view.
@@ -11959,7 +11961,7 @@ class LanguageSpace(nn.Module):
             occupied = torch.arange(n, device=buffer.device)[None] < window_depth[:, None]
             content_activations = raw_activation * symbol_read.gains(window, occupied,
                 identities=state[4].gather(1, source), orders=state[2].gather(1, source))
-        arguments = dict(depth=window_depth, slots=stop_slots,
+        arguments = dict(depth=window_depth, slots=stop_slots, symbol_read=symbol_read,
             occupation=(None if occupation is None else occupation.gather(1,
                 source[..., None].expand(B, n, occupation.shape[-1]))),
             active=row_gate.reshape(B), sample=sample, masked_action=masked_action,

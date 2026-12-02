@@ -545,7 +545,7 @@ class STMLookHistory(NamedTuple):
             written[name] = before.index_copy(0, slot, value.unsqueeze(0))
         return written
 
-    def record(self, turn, budget, field, extent, active, surprise, choice, costs):
+    def record(self, turn, budget, field, extent, active, surprise, choice, costs, *, measurements=None):
         ids = field.concept_ids
         shared = ids.ndim == 1
         if shared:
@@ -554,6 +554,8 @@ class STMLookHistory(NamedTuple):
                       seats=ids.new_tensor(ids.shape[0]), shared=ids.new_tensor(shared, dtype=torch.bool))
         if surprise is not None:
             values['surprise'] = surprise
+        if measurements:
+            values.update(measurements)
         observations = self._write(self.observations, values, turn, budget)
         decisions = self.decisions
         if choice is not None:

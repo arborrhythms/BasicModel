@@ -607,16 +607,22 @@ class PerceptExpectation(nn.Module):
             total = total + sum(p.sum()*0 for p in self.predictor.parameters())
         return total/mass.clamp_min(1.), admitted
 
-    def preview(self, history, forecast, observed, active):
-        """Advance a trial's causal inputs and score the live prediction."""
+    @staticmethod
+    def read_arrival(history, forecast, observed, active):
+        """Score the forecast and return the causal inputs for the next arrival."""
         expected, admitted = forecast
         value = recombine_percept(observed, expected.detach())
         local = torch.where(active, .5 * (expected - observed.detach()).square().mean(-1), 0.)
         with torch.no_grad():
-            context = history[:4]
-            for dest, update in zip(context, percept_arrival_state(*context, observed, expected, active), strict=True):
+            context = percept_arrival_state(*history[:4], observed, expected, active)
+            known = history.known.index_fill(0, admitted, True)
+        return value, local, PerceptHistory(*context, known)
+
+    def preview(self, history, forecast, observed, active):
+        value, local, updated = self.read_arrival(history, forecast, observed, active)
+        with torch.no_grad():
+            for dest, update in zip(history, updated, strict=True):
                 dest.copy_(update)
-            history.known[admitted] = True
         return value, local
 
     def arrive(self, forecast, observed, active, *, native=None, training=False, sentence=False):

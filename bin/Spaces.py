@@ -15496,7 +15496,7 @@ class ConceptualSpace(Space):
             return None
         return store.delayed_of_column
 
-    def _reached_one_step_back(self, sources, targets, B, device, opening):
+    def _reached_one_step_back(self, sources, targets, B, device, opening, previous=None):
         """``(targets, back)`` for :func:`FieldProjection.reachable_rows`:
         whether the concept of each row ``sources`` ``[D]`` was active one
         step back in each of ``B`` streams, ``[D, B]``, on either lane, as
@@ -15508,6 +15508,8 @@ class ConceptualSpace(Space):
         kept rows (a padded entry) is never active."""
         state = self._delay_state('concept')
         held = None if state is None else (self._concept_delay_opening if opening else state[1])
+        if previous is not None:
+            held = previous
         if held is None or held.shape[1] != B:
             return None
         N = held.shape[0]
@@ -15539,7 +15541,7 @@ class ConceptualSpace(Space):
         seats = torch.where((inputs >= 0) & (inputs < width), inputs, width)
         return rows, live[seats].any(1)
 
-    def _bind_attended_concepts(self, active, rows_t, *, opening=True):
+    def _bind_attended_concepts(self, active, rows_t, *, opening=True, previous=None):
         """Gather every definition reachable from active native percept poles.
 
         ``active[k]`` marks the streams reading a percept of ``rows_t[k]``
@@ -15566,7 +15568,7 @@ class ConceptualSpace(Space):
             from FieldProjection import reachable_rows
             if torch.compiler.is_compiling() and '_closure_plan' in store.__dict__:
                 standing_t, sources_t, targets_t, rounds, back = store.__dict__['_closure_plan']
-                delayed = None if back is None else self._reached_one_step_back(*back, B, device, opening)
+                delayed = None if back is None else self._reached_one_step_back(*back, B, device, opening, previous)
                 return reachable_rows(active, rows_t, standing_t, sources_t, targets_t, rounds, S,
                                       delayed=delayed)
             targets, sources, standing = [], [], []
@@ -15597,7 +15599,7 @@ class ConceptualSpace(Space):
             delayed = None
             if back_sources:
                 delayed = self._reached_one_step_back(rows_t.new_tensor(back_sources),
-                                                      rows_t.new_tensor(back_targets), B, device, opening)
+                                                      rows_t.new_tensor(back_targets), B, device, opening, previous)
             return reachable_rows(active, rows_t, rows_t.new_tensor(standing),
                                   rows_t.new_tensor(sources), rows_t.new_tensor(targets), rounds, S,
                                   delayed=delayed)
@@ -16039,7 +16041,7 @@ class ConceptualSpace(Space):
                 names[b, :len(row)] = torch.tensor(row, device=pair.device)
         return out, names
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
@@ -16062,7 +16064,8 @@ class ConceptualSpace(Space):
             if store.__dict__.get('_delayed_columns'):
                 # A concept one step back reads the kept activations, not
                 # the field (item 1.4).
-                delayed = self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device)
+                delayed = (previous if previous is not None else
+                           self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device))
             values = store.column_lanes(lanes, delayed)
             columns = torch.arange(store.nInput, device=field.device)
             seats = addresses[start:end]
@@ -16112,7 +16115,7 @@ class ConceptualSpace(Space):
         object.__setattr__(self, '_cs_level_rows', list(selected))
         object.__setattr__(self, '_cs_wave_qe', None)
 
-    def _compose_at_rows(self, a_0, caps, inventory, *, packed):
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols
         from Layers import thing_priorities
@@ -16146,7 +16149,7 @@ class ConceptualSpace(Space):
             end = start + count
             rows = torch.arange(start, end, device=field.device)
             from CandidateGrowth import read_streams, row_scope
-            raw = read_streams(self, lambda: self._concept_rung_presence(field, start, end, inventory_rows=inventory), axis=1)
+            raw = read_streams(self, lambda: self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous), axis=1)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)

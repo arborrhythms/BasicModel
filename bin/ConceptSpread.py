@@ -399,7 +399,7 @@ def expected(owner, knowing, *, percepts=None, publish=True):
     return value[:V].transpose(0, 1)
 
 
-def percept_cost(owner, before, arrived):
+def percept_cost(owner, before, arrived, *, stages=None):
     """The basic percepts' stage at one look, ``[B]``: what each basic
     percept expected from what the earlier looks left (``before`` ``[B, V,
     2]``), with the gradient of its own entries of the first Pi alone,
@@ -414,13 +414,15 @@ def percept_cost(owner, before, arrived):
     if not R:
         return before.new_zeros(B)
     error = (expected[:R] - arrived[:, :R].transpose(0, 1).detach()).square().mean((0, 2))
-    stages = dict(getattr(owner, '_expectation_stages', None) or {})
-    stages['percepts'] = error.detach().mean()
-    owner._expectation_stages = stages
+    if stages is None:
+        owner._expectation_stages = dict(getattr(owner, '_expectation_stages', None) or {},
+                                         percepts=error.detach().mean())
+    else:
+        stages['percepts'] = error.detach().mean()
     return error
 
 
-def look_cost(owner, before, arrived):
+def look_cost(owner, before, arrived, *, stages=None):
     """The stages of expectation at one look. ``before`` ``[B, V, 2]`` is
     what the earlier looks left, ``arrived`` ``[B, V, 2]`` what the look
     brought. The concepts' stage: what each concept expected, with the
@@ -443,10 +445,12 @@ def look_cost(owner, before, arrived):
         symbols = stage_values(owner, target, structure_=graph)['symbols']
         rows = slice(graph.concepts, graph.percept_start)
         expected_symbols = union(flow[1][rows], flow[2][rows])
-        owner._expectation_stages = dict(
-            getattr(owner, '_expectation_stages', None) or {},
-            concepts=error.detach().mean(),
-            symbols=(expected_symbols - symbols).square().mean() if len(symbols) else error.new_zeros(()))
+        scores = dict(concepts=error.detach().mean(),
+                      symbols=(expected_symbols - symbols).square().mean() if len(symbols) else error.new_zeros(()))
+        if stages is None:
+            owner._expectation_stages = {**(getattr(owner, '_expectation_stages', None) or {}), **scores}
+        else:
+            stages.update(scores)
     return error
 
 

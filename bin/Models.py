@@ -21984,12 +21984,12 @@ class BasicModel(BaseModel):
                     self._sentence_inverse_candidates = compound_field
                     return restored, (empty_feedback, empty_feedback)
 
-                def observe_compounds(stm, rows):
+                def observe_compounds(stm, rows, field, compound_field):
                     if exploit is not None:
                         rows=rows & (replay | (fork.selected & fork.joined))
                     compound_field.observe(stm, rows,
                         None if field is None else field.support_window)
-                def word_step(path, latches, index, payload, *, closing=False, reading=None):
+                def word_step(path, latches, index, payload, *, field, symbol_field, compound_field, closing=False, reading=None, occupation=None):
                     current_stm, current_lang, _ = path
                     # This candidate was reduced and promoted exactly once.
                     # Its hard support selects that payload, not another pass
@@ -22009,58 +22009,118 @@ class BasicModel(BaseModel):
                         latches = fork.begin_word(index, latches)
                         fork.current_latches = latches
                     payload = (*payload[:9], *latches[0], payload[11], *payload[12:])
-                    observe_compounds(current_stm, payload[7].reshape(B))
+                    observe_compounds(current_stm, payload[7].reshape(B), field, compound_field)
                     symbol_field.anticipate(current_stm)
-                    reducer._symbol_expectation_read = symbol_field.read(
+                    symbol_read = symbol_field.read(
                         incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
                         incoming_lanes=raw_lanes, incoming_rows=payload[8].reshape(B))
                     current_lang, current_stm, current_feedback = compose_word(
                         payload, index, None, current_lang, current_stm,
-                        at_close=(closing if separate_closing else None))
+                        at_close=(closing if separate_closing else None), symbol_read=symbol_read,
+                        **({} if occupation is None else dict(word_occupation=occupation)))
                     if field is not None:
                         field.remember(index, payload[7].reshape(B), current_lang, closing=closing)
                     current_stm = symbol_field.arrive(current_stm, payload[7].reshape(B),
                         lanes=None if field is None else field.slot_lanes().clamp(0, 1))
-                    observe_compounds(current_stm, payload[7].reshape(B))
+                    observe_compounds(current_stm, payload[7].reshape(B), field, compound_field)
                     return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
-                def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches):
-                    from ModelAttention import forecast_percept, observe_percept
+                def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches, percept, field_state, compounds, source_lanes):
+                    from ModelAttention import forecast_percept, packed_percept
                     from SentenceAttention import masked_payload
                     ar = torch.arange(B, device=words.device)
                     safe = word.clamp(0, W - 1)
                     index = safe
-                    if native_path is None:
-                        forecast = forecast_percept(self, rows)
-                    else:
-                        forecast = forecast_percept(self, rows, history=native_path.history)
+                    forecast = forecast_percept(self, rows, history=percept[0])
                     if shared_sources is None:
                         payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
                     else:
                         payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub,
                                                 sources=word_sources(index))
                     payload, sym = symbolize(payload, empty_feedback, index, None, sym)
-                    if native_path is None:
-                        payload = observe_percept(self, forecast, payload, sub, safe, rows)
-                    else:
-                        payload = observe_percept(self, forecast, payload, sub, safe, rows,
-                            path=native_path, turn=0 if reading_walk is None else reading_walk.taken)
+                    payload, percept, receipt = packed_percept(
+                        self.percept_expectation, percept, forecast, payload, sub[1], safe, rows)
                     native = sub[3:9] if native_support else ()
                     payload = masked_payload(payload, rows)
-                    from FragmentRead import as_node
-                    payload, restore = as_node(self, payload, index, rows, fragment)
+                    from FragmentRead import node_input
+                    payload, entry = node_input(self, payload, index, rows, fragment)
+                    round_field = None if field is None else field.at_round(field_state)
+                    if round_field is not None:
+                        round_field.arrive(index, payload, native, rows, reading=reading)
+                    from Generative import LiveConstituents
+                    from SymbolField import SymbolField
+                    round_compounds = object.__new__(LiveConstituents)
+                    round_compounds.words = self._sentence_primed_bank.codes.detach()
+                    round_compounds.word_valid = self._sentence_primed_bank.terminal_valid
+                    round_compounds.codes, round_compounds.valid = (value.clone() for value in compounds)
+                    round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
+                        epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
+                    round_symbols.source_lanes = source_lanes
+                    path, latches = word_step(path, latches, index, payload, reading=reading, field=round_field,
+                                                  symbol_field=round_symbols, compound_field=round_compounds,
+                                                  occupation=None if entry is None else entry[1])
+                    return (sub, sym, path, latches, percept,
+                            () if round_field is None else round_field.packed_state(native),
+                            (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes), (
+                                receipt if native_path is not None else receipt[-1],
+                                round_symbols.losses, round_symbols.reports)
+
+                def open_arrivals():
+                    owner = self.percept_expectation
+                    history = owner.history(B) if native_path is None else native_path.history
+                    percept = (history, self._percept_expected, self._percept_arrival_loss)
+                    field_state = () if field is None else field.packed_state(sub[3:9] if native_support else ())
+                    lanes = symbol_field.source_lanes
+                    if lanes is None:
+                        occupied = path[0][0].ne(0).any(-1)
+                        lanes = torch.stack((occupied, torch.zeros_like(occupied)), -1).to(path[0][0])
+                    return sub, sym, path, latches, percept, field_state, compound_field.snapshot(), lanes
+
+                def open_compose_loop():
+                    from ModelAttention import percept_bank_rows
+                    state = open_arrivals()
+                    local = self._percept_arrival_loss[:, 0]
+                    percept = local
+                    if native_path is not None:
+                        observed = self._percept_expected[:, 0]
+                        percept = observed, (observed, percept_bank_rows(self._concept_owner())), local
+                    costs, reports = symbol_field.receipt_columns(local)
+                    return state, (percept, costs, reports)
+
+                def close_arrivals(advanced):
+                    nonlocal sub, sym, path, latches
+                    sub, sym, path, latches, percept, field_state, compounds, symbol_field.source_lanes = advanced
+                    compound_field.codes, compound_field.valid = compounds
                     if field is not None:
-                        field.arrive(index, payload, native, rows, reading=reading)
-                    path, latches = word_step(path, latches, index, payload, reading=reading)
-                    if restore is not None:
-                        restore()
-                    return sub, sym, path, latches
+                        field.use_packed_state(field_state)
+                    updated, self._percept_expected, self._percept_arrival_loss = percept
+                    if native_path is None:
+                        with torch.no_grad():
+                            for dest, value in zip(self.percept_expectation.history(B), updated, strict=True):
+                                dest.copy_(value)
+                    else:
+                        native_path.history, native_path.expected, native_path.loss = percept
+
+                def record_arrival(turn, rows, result):
+                    receipt, costs, reports = result
+                    symbol_field.losses.extend(costs)
+                    symbol_field.reports.extend(reports)
+                    if native_path is None:
+                        owner = self.percept_expectation
+                        with torch.no_grad():
+                            owner.updates.add_(rows.any().to(owner.updates))
+                        owner.last_arrival = dict(local_loss=receipt)
+                    else:
+                        observed, forecast, _ = receipt
+                        native_path.arrivals[turn, -1] = (observed, (forecast[0].detach(), forecast[1]), rows)
 
                 def arrival(word, rows, reading=None, fragment=None):
                     nonlocal sub, sym, source_columns, shared_sources, path, latches
                     from ModelAttention import forecast_percept, observe_percept
                     from SentenceAttention import masked_payload
                     if torch.is_tensor(word):
-                        sub, sym, path, latches = packed_arrival(word, rows, reading, fragment, sub, sym, path, latches)
+                        advanced, result = packed_arrival(word, rows, reading, fragment, *open_arrivals())
+                        close_arrivals(advanced)
+                        record_arrival(0 if reading_walk is None else reading_walk.taken, rows, result)
                         return
                     index = word_slots[word]
                     old = cached.get(word)
@@ -22110,7 +22170,8 @@ class BasicModel(BaseModel):
                     payload, restore = as_node(self, payload, index, rows, fragment)
                     if field is not None:
                         field.arrive(index, payload, native, rows, reading=reading)
-                    path, latches = word_step(path, latches, index, payload, reading=reading)
+                    path, latches = word_step(path, latches, index, payload, reading=reading,
+                                              field=field, symbol_field=symbol_field, compound_field=compound_field)
                     if restore is not None:
                         restore()
                 path, latches = start_compose()
@@ -22131,6 +22192,8 @@ class BasicModel(BaseModel):
                         draw=None if exploit is None else draw,kept=kept,hold=hold)
                     # Each path reads its own parse: the STM its trial restored
                     # and its own words have shifted and reduced since.
+                    if native_support and fork is None and not self._sentence_training:
+                        looks.compose_state = open_compose_loop, packed_arrival, close_arrivals, record_arrival
                     reading = looks.run(arrival, stack=lambda: path[0])
                     if exploit is None:
                         greedy_attention = reading
@@ -22166,7 +22229,8 @@ class BasicModel(BaseModel):
                             torch.full((B,),-1,device=words.device,dtype=torch.long),
                             torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
                             rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                        path, latches = word_step(path, latches, index, payload, closing=True)
+                        path, latches = word_step(path, latches, index, payload, closing=True,
+                                                      field=field, symbol_field=symbol_field, compound_field=compound_field)
                     else:
                         for word in last[present].unique().tolist():
                             rows = present & (last==word)
@@ -22176,7 +22240,8 @@ class BasicModel(BaseModel):
                                 torch.full((B,),-1,device=words.device,dtype=torch.long),
                                 torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
                                 rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                            path, latches = word_step(path, latches, index, payload, closing=True)
+                            path, latches = word_step(path, latches, index, payload, closing=True,
+                                                      field=field, symbol_field=symbol_field, compound_field=compound_field)
                 if kept is not None and field is not None:
                     self.inputSpace._ar_grammar_leaf_mask = field.grammar_leaves(source_leaf_mask)
                 if kept is None and self._sentence_training and torch.is_grad_enabled():
@@ -22960,10 +23025,12 @@ class BasicModel(BaseModel):
             """IS(w) -> {PS(w),WS(w)} -> CSSub(w), with peer-only reads."""
             del _word, _live
             part, whole = word_sources(index) if sources is None else sources
-            row = _gather_word(concept_rows, index).reshape(B)
-            order = _gather_word(concept_orders, index).reshape(B)
-            object_row = _gather_word(object_rows, index).reshape(B)
-            object_order = _gather_word(object_orders, index).reshape(B)
+            # Resolve word views inside the round. Packed sentences can refresh the
+            # symbol bank, and the grammar reads the same underlying buffers.
+            row = _gather_word(word_view(isp, 'concept_rows') if canonical else concept_rows, index).reshape(B)
+            order = _gather_word(word_view(isp, 'concept_orders') if canonical else concept_orders, index).reshape(B)
+            object_row = _gather_word(word_view(isp, 'object_rows') if canonical else object_rows, index).reshape(B)
+            object_order = _gather_word(word_view(isp, 'object_orders') if canonical else object_orders, index).reshape(B)
             object_atom = _gather_word(isp._ar_word_object_atoms, index).reshape(
                 B, concept_dim)
             commit = _gather_word(commit_mask, index).reshape(B, 1)
@@ -23093,7 +23160,7 @@ class BasicModel(BaseModel):
         apply_language_choice = cs.apply_language_choice
 
         def stage_cs_lang(cs_sym_payload, index, _live,
-                          current_cs_lang, current_stm, *, at_close=None):
+                          current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None):
             """Alternate LS choices with CS-owned applications/STM commit.
 
             LanguageSpace owns every grammar decision and returns immutable
@@ -23136,11 +23203,13 @@ class BasicModel(BaseModel):
             pre_loss = word_idea.new_zeros(B)
             # The conceptual pass also reports its fold depth. A lexical
             # leaf's order is the order of its staged word row, not that depth.
-            word_order = (_gather_word(concept_orders, index).reshape(B)
-                          if torch.is_tensor(word_atoms) and torch.is_tensor(concept_orders)
+            word_orders = word_view(isp, 'concept_orders') if canonical else concept_orders
+            word_rows = word_view(isp, 'concept_rows') if canonical else concept_rows
+            word_order = (_gather_word(word_orders, index).reshape(B)
+                          if torch.is_tensor(word_atoms) and torch.is_tensor(word_orders)
                           else symbolic_orders[:, 0].to(dtype=torch.long))
-            if torch.is_tensor(word_atoms) and torch.is_tensor(concept_rows):
-                row = _gather_word(concept_rows, index).reshape(B)
+            if torch.is_tensor(word_atoms) and torch.is_tensor(word_rows):
+                row = _gather_word(word_rows, index).reshape(B)
             grammar_order = torch.zeros_like(word_order)
             torch._assert_async((~commit.reshape(B) | (pre_state[1] < capacity)).all(),
                 'compose admission reached a full stack despite its reduction deadline')
@@ -23238,9 +23307,10 @@ class BasicModel(BaseModel):
             else:
                 operation_values, operation_refs, reference_relations = current_cs_lang[19:22]
             unary_history = language.push_unary_history(current_cs_lang[22], commit)
-            word_occupation = _gather_word(occupations, index).reshape(B, -1)
+            if word_occupation is None:
+                word_occupation = _gather_word(occupations, index).reshape(B, -1)
             word_occupation = word_occupation + language.parts_of_speech.expected_arguments(
-                getattr(reducer, '_symbol_expectation_read', None), word_occupation)
+                symbol_read, word_occupation)
             occupation_words = torch.where(commit.reshape(B, 1, 1),
                 torch.cat((word_occupation[:, None], current_cs_lang[25][:, :-1]), 1),
                 current_cs_lang[25])
@@ -23428,7 +23498,7 @@ class BasicModel(BaseModel):
                     case_state=working_case_state if case_enabled and sentence_transactions else None,
                     previous_unary=working_unary_history, lesson_slot=slot,
                     occupation=working_occupation_words,
-                    policy_grad=policy_grad_flag)
+                    policy_grad=policy_grad_flag, symbol_read=symbol_read)
                 choice = proposal[0] if sentence_transactions else proposal
                 if fork is not None:
                     if fork.explore:
@@ -23693,7 +23763,7 @@ class BasicModel(BaseModel):
                         form_spans=wholes,
                         case_state=case_state if case_enabled and sentence_transactions else None,
                         previous_unary=unary_history, lesson_slot=slot, occupation=occupation_words,
-                        policy_grad=policy_grad)
+                        policy_grad=policy_grad, symbol_read=symbol_read)
                     choice = proposal[0] if sentence_transactions else proposal
                     if fork is not None:
                         fork.record(choice, slot, _fork_state_legacy(final_stm, round_active),
@@ -23792,7 +23862,7 @@ class BasicModel(BaseModel):
                         form_spans=wholes,
                         case_state=case_state if case_enabled and sentence_transactions else None,
                         previous_unary=unary_history, lesson_slot=slot, occupation=occupation_words,
-                        policy_grad=policy_grad)
+                        policy_grad=policy_grad, symbol_read=symbol_read)
                     choice = proposal[0] if sentence_transactions else proposal
                     if fork is not None:
                         fork.record(choice, slot, _fork_state_legacy(end_stm, closing_active),

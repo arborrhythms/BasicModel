@@ -146,7 +146,7 @@ class LookForecast:
         """The inventory row of each forecast position."""
         return self.forecast_rows
 
-    def stage_costs(self, field, perception, extent, looked=None, *, observations=None):
+    def stage_costs(self, field, perception, extent, looked=None, *, observations=None, stages=None):
         """Score both teaching stages against the same observations outside this look."""
         observations = self.observations if observations is None else observations
         live, inputs = self._outside(extent, looked, compact=False, observations=observations)
@@ -164,7 +164,7 @@ class LookForecast:
         arrived = actual.new_zeros(len(actual), int(self.owner.nVectors), 2)
         arrived[:, self.inventory_rows()] = actual
         if compiling:
-            concepts = torch.where(live, ConceptSpread.look_cost(self.owner, inputs, arrived), 0.)
+            concepts = torch.where(live, ConceptSpread.look_cost(self.owner, inputs, arrived, stages=stages), 0.)
         else:
             cost = read_streams(self.owner, lambda: ConceptSpread.look_cost(self.owner, inputs, arrived),
                                 axis=0, live=live, seats=batch)
@@ -185,7 +185,7 @@ class LookForecast:
             selected = selected.index_select(1, batch)
         observed[:, rows] = selected.transpose(0, 1)
         if compiling:
-            return concepts, torch.where(live, ConceptSpread.percept_cost(self.owner, inputs, observed), 0.)
+            return concepts, torch.where(live, ConceptSpread.percept_cost(self.owner, inputs, observed, stages=stages), 0.)
         cost = read_streams(self.owner, lambda: ConceptSpread.percept_cost(self.owner, inputs, observed),
                             axis=0, live=live, seats=batch)
         return concepts, empty.index_add(0, batch, cost)
@@ -244,26 +244,27 @@ class OccurrenceCredit:
         other.terms = []
         return other
 
-    def forecast(self, request, field=None):
+    def forecast(self, request, field=None, previous=None):
         """The same descending content request, at the same field ``field``,
         and native place query used to look."""
         from RequestRead import spatial_match
         from Salience import asked_rows
         rows = self.owner.nVectors
         # A row asked below zero is forecast inactive (kept within 0 to 1).
-        what = asked_rows(self.owner, self.bank.rows, request[:rows], field).transpose(0, 1)
+        what = asked_rows(self.owner, self.bank.rows, request[:rows], field, previous).transpose(0, 1)
         where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent)
         return what.clamp(0., 1.)[:, None] * where.sigmoid()[..., None]
 
+    def measure(self, anticipated, span, *, _core_fn=None):
+        if not self.bank.surface_width or not anticipated.shape[-1]:
+            return None
+        fn = _occurrence_observe_core if _core_fn is None else _core_fn
+        return fn(self.observed, self.bank.span, self.bank.activity, self.bank.surface_width, anticipated, span)
+
     def observe(self, anticipated, span, *, _core_fn=None):
-        bank = self.bank
-        if not bank.surface_width or not anticipated.shape[-1]:
-            return
-        fn = _core_fn if _core_fn is not None else _occurrence_observe_core
-        error, mass, live = fn(
-            self.observed, bank.span, bank.activity, bank.surface_width, anticipated, span)
-        if torch.compiler.is_compiling() or bool(live.any()):
-            self.terms.append((error, mass, live))
+        term = self.measure(anticipated, span, _core_fn=_core_fn)
+        if term is not None and (torch.compiler.is_compiling() or bool(term[2].any())):
+            self.terms.append(term)
 
     def for_rows(self, rows):
         from copy import copy

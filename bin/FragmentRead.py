@@ -124,11 +124,8 @@ def occupation(language, table, run, kind, rows):
     return torch.where(rows[:, None], node, 0.)
 
 
-def as_node(model, payload, index, rows, held):
-    """The payload of the word taken where its look took a fragment: its
-    value is the read idea, and its part of speech in the word table the
-    node's (:func:`occupation`). Returns the payload and a function that puts
-    the word table back."""
+def node_input(model, payload, index, rows, held):
+    """The arriving value and part-of-speech row of the fragment at this look."""
     if held is None:
         return payload, None
     taking = rows & held['taking'] & (held['index'] == index)
@@ -148,10 +145,21 @@ def as_node(model, payload, index, rows, held):
     ar = torch.arange(len(taking), device=table.device)
     slots = (index if torch.is_tensor(index) and index.ndim else
              torch.as_tensor(index, device=table.device).expand(len(taking))).clamp(0, W - 1)
-    saved = table[ar, slots].clone()
     node = occupation(model.languageSpace, table.detach(), words, held['kind'], taking)
+    return payload, (slots, torch.where(taking[:, None], node.to(table), table[ar, slots]))
+
+
+def as_node(model, payload, index, rows, held):
+    """Expose the fragment's part of speech for a scalar grammar call."""
+    payload, entry = node_input(model, payload, index, rows, held)
+    if entry is None:
+        return payload, None
+    slots, value = entry
+    table = model._occupation_word_table
+    ar = torch.arange(len(slots), device=table.device)
+    saved = table[ar, slots].clone()
     with torch.no_grad():
-        table[ar, slots] = torch.where(taking[:, None], node.to(table), saved)
+        table[ar, slots] = value
 
     def restore():
         with torch.no_grad():
