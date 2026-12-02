@@ -209,7 +209,7 @@ Standing rules:
      travel upward. One layout for both minds (Alec: "OK, one layout is fine"). His first
      formula, "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the other", is set aside: a toy
      found its half on an absent thing cannot be cancelled by unsigned weights. Basis is the mind
-     with Not; Erasmus the mind without it; Animus the mind without it at order zero alone
+     with Not; Erasmus the mind without it; Animus the mind without it that has concepts of order zero only
      ([Personalities](doc/Personalities.md)).
    - *The test case of what a mind without Not cannot do* (Alec: "Im not convinced we need to
      make the decision when we act, please create the test case to illustrate what we cannot
