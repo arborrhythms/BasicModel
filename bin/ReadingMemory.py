@@ -508,12 +508,13 @@ def _read(model, bank, concepts):
     credit = OccurrenceCredit(owner, bank) if model.training and torch.is_grad_enabled() else None
     chooser = model._stm_reducer()
     closed = torch.zeros_like(left[:, 0])
+    delimiter_context = round_key(chooser, None, opened)
     for taken in range(model.conceptualSpace.stm.capacity):
         # attend can be taken while a word is left within the work budget.
         can = left.any(-1) & ~closed & (taken < model.attention_budget)
         units = reader.units(reader.given(opened, memory, can),
                              observation.request_state(model.where_registry))
-        operator = chooser.choose_look(round_key(chooser, None, opened), can)
+        operator = chooser.choose_look(delimiter_context, can)
         active = can & operator['looks']
         closed = closed | ~active
         if not active.any():
@@ -544,6 +545,10 @@ def _read(model, bank, concepts):
         # location. The existing grammar leaf rule excludes it from the head.
         leaves = torch.where(content[batch, seats], index, -1)
         start = looked_at[batch, seats, 0]
+        if model.languageSpace.delimiter_names:
+            byte = surface[batch, start.clamp(0, surface.shape[1] - 1)]
+            delimiter_context = model.languageSpace.read_delimiter(
+                delimiter_context, byte, found & ~content[batch, seats])
         between, beyond = runs(ends[:, None], start[:, None])
         held = torch.cat((between[:, 0], beyond), 1).tolist()
         unheld(sum(row.pop() for row in held))

@@ -100,6 +100,22 @@
            makes one look, done closes the sentence. -->
       <operator>attend</operator>
       <operator>done</operator>
+      <operator>Delimiter1</operator>
+      <operator>Delimiter2</operator>
+      <operator>Delimiter3</operator>
+      <operator>Delimiter4</operator>
+      <operator>Delimiter5</operator>
+      <operator>Delimiter6</operator>
+      <operator>Delimiter7</operator>
+      <operator>Delimiter8</operator>
+      <operator>Delimiter9</operator>
+      <operator>Delimiter10</operator>
+      <operator>Delimiter11</operator>
+      <operator>Delimiter12</operator>
+      <operator>Delimiter13</operator>
+      <operator>Delimiter14</operator>
+      <operator>Delimiter15</operator>
+      <operator>Delimiter16</operator>
       <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
       <rule>sign_argout1 = sign.forward(sign_argin1)</rule>
       <!-- Relations R (the relation family): part / whole / equal are

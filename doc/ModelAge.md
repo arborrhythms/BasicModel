@@ -187,6 +187,12 @@ declares. Passing 1.00 opens output and the surface rule for sequences.
 Passing 1.50 opens interpretation, 1.75 opens binding, and 2.75 opens
 addition for counting. The assessment reports which flags it raised.
 
+The complete grammar declares sixteen delimiter roles. When a look lands on
+a single byte that the learned cut treats as a delimiter, its learned
+weights over the available roles update the context for the next compose
+choice. Each role has its own effect on that choice. No character is assigned
+a role in the grammar file.
+
 Counting needs internal representations: what is said is not in the input, so
 it has to be something the model holds. The echo test is the first place
 where the answer is said from what the model holds of a word, and that is why

@@ -605,6 +605,7 @@ class Looks:
                                if (regions and 'look_interpret_and_spread' in regions)
                                else Looks._look_interpret_and_spread),
             own=own, memory=memory, primed=primed, surprise=surprise, current=held,
+            delimiter_context=own.new_zeros(B, state.chooser.d_model),
             closed=torch.zeros_like(self.present),
             # Whether a fragment runs, read once for the path: where none
             # does, a look makes no read for one.
@@ -645,7 +646,7 @@ class Looks:
         x = read.given(held, memory, left)
         units = read.units(x, observation.request_state(model.where_registry), held_stack)
         chooser = state.chooser
-        operator = chooser.choose_look(round_key(chooser, held_stack, held), left,
+        operator = chooser.choose_look(round_key(chooser, held_stack, held) + s.delimiter_context, left,
                                        fragments=s.fragments, **self._round_options(turn))
         self.rounds.append(operator)
         # A row looks where attend is taken; where done is, its walk ends.
@@ -732,6 +733,13 @@ class Looks:
             anticipated, request, found_where, found_code,
             own, memory, stream, word_slots, decision, turn, primed,
             kind=torch.where(rows, operator['fragment'], -1) if s.fragments else None)
+        if model.languageSpace.delimiter_names:
+            slot = index.clamp_min(0)
+            seen = found & state.delimiters[stream, slot]
+            surface = model._staged_concepts_in.reshape(len(rows), -1)
+            start = state.spans[stream, slot, 0].clamp(0, surface.shape[1] - 1)
+            s.delimiter_context = model.languageSpace.read_delimiter(
+                s.delimiter_context, surface[stream, start], seen)
         choice['round'] = len(self.rounds) - 1
         s.own, s.memory, s.primed = own, memory, primed
         if primed is not None:

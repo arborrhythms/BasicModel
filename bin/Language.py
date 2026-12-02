@@ -1251,7 +1251,8 @@ class Grammar:
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done')]
+        unknown = [name for name in names if name not in ('attend', 'done')
+                   and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
         self.compose_operators = names
@@ -11425,11 +11426,18 @@ class LanguageSpace(nn.Module):
         # operations that defines none holds none.
         fragments = tuple(getattr(operations, 'fragment_kinds', ()))
         self._fragment_kinds = fragments
+        delimiters = tuple(name for name in TheGrammar.compose_operators if name.startswith('Delimiter'))
+        self.delimiter_names = delimiters
+        if delimiters and operations is not None:
+            self.delimiter_binding = nn.Embedding(256, len(delimiters))
+            self.delimiter_effect = nn.Parameter(torch.zeros(len(delimiters), operations.d_model))
         names = tuple(dict.fromkeys((*(rule.method_name for rules in groups for rule in rules),
                                      *self.LOOK_OPERATORS, 'interpret',
                                      *(name for name in thoughts if isinstance(name, str)),
-                                     *(name for name, _ in fragments))))
+                                     *(name for name, _ in fragments), *delimiters)))
         self.rule_names = names
+        self.register_buffer('_delimiter_indices', torch.tensor([names.index(name) for name in delimiters],
+                             dtype=torch.long), persistent=False)
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
         from FragmentRead import ALL
@@ -11477,6 +11485,10 @@ class LanguageSpace(nn.Module):
         # Flags saved before the fragment operators are the leading names;
         # each later one keeps the flag the model was built with
         # (``rulesAvailable``).
+        if hasattr(self, 'delimiter_binding'):
+            for name, value in (('delimiter_binding.weight', self.delimiter_binding.weight),
+                                ('delimiter_effect', self.delimiter_effect)):
+                state_dict.setdefault(prefix + name, value.detach().clone())
         key = prefix + 'rule_available'
         saved = state_dict.get(key)
         if torch.is_tensor(saved) and saved.ndim == 1 and len(saved) < len(self.rule_available):
@@ -11484,6 +11496,16 @@ class LanguageSpace(nn.Module):
                                          self.rule_available[len(saved):]))
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
+
+    def read_delimiter(self, previous, byte, seen):
+        """Compose chooser context after observing the cut's single-byte delimiter."""
+        if not hasattr(self, 'delimiter_binding'):
+            return previous
+        enabled = self.rule_available[self._delimiter_indices]
+        logits = self.delimiter_binding(byte.long())
+        weights = logits.masked_fill(~enabled, torch.finfo(logits.dtype).min).softmax(-1) * enabled
+        context = weights @ self.delimiter_effect
+        return torch.where(seen[:, None], context.to(previous), previous)
 
     def available_fragments(self):
         """``[K]`` bool: which fragment operators run, in their order."""
