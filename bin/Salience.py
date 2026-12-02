@@ -5,7 +5,7 @@ the way up (rule 79, §19.121).
 The way up is the first Pi (a basic percept's row read from the ``.what`` of
 an occurrence, or, a place's row, from its ``.where`` and ``.when``) and
 the Sigma of order zero, and above it, at each higher order, the symbols'
-Pi, the TernaryLayer and the kinds' Sigma (:func:`ConceptSpread.structure`).
+Pi, the NotLayer and the kinds' Sigma (:func:`ConceptSpread.structure`).
 The way down is the model's way back (:func:`reverse`), the one the
 reconstruction takes too (:func:`FieldReverse._reverse_core`):
 
@@ -88,7 +88,7 @@ def _above(owner, concepts, charted):
     Where no concept's value differs from its read, every row keeps its
     own value. Every weight it passes keeps its gradient."""
     from CandidateGrowth import visible_store
-    from Layers import TernaryLayer, bounded_atanh, signed_lanes, EPS_LOG
+    from Layers import NotLayer, bounded_atanh, signed_lanes, EPS_LOG
     store = visible_store(owner._concept_allocator.layer(0))
     values = torch.where(concepts >= 0, concepts, 0.)
     if not getattr(store, '_thing_columns', False) or not len(store.orders):
@@ -113,7 +113,7 @@ def _above(owner, concepts, charted):
         n = sigma.nOutput
         target = values[lo:lo + n]
         lanes = store.column_lanes(values, delayed)
-        stand = sigma.sums(TernaryLayer.difference(lanes), columns, torch.arange(n, device=device))
+        stand = sigma.sums(NotLayer.difference(lanes), columns, torch.arange(n, device=device))
         wanted = target[..., 0] - target[..., 1]
         if charted and sigma.nonlinear:
             difference = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand), EPS_LOG)

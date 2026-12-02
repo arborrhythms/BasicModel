@@ -7,12 +7,13 @@ read for, to a degree, and nothing is read against it. A row is admitted
 only when MTM nominates it, and it brings a concept. The Pi alone reads the
 percepts' codes.
 
-The concepts of order zero are a full ``SelectedSigma`` over the rows'
-values: every concept reads every row, each weight begun at a small random
-value and learned, signed as at every order. There is no Not between the
-first Pi and this Sigma. A percept is from 0 to 1; a concept of order zero,
-as every concept, from -1 to 1: a present row read by a weight below zero
-can lower it below nothing.
+The concepts of order zero are a ``SelectedSigma`` over the rows' values,
+each weight at or above zero, begun at the size of a small random value and
+learned, as at every order. Between the first Pi and this Sigma is the Not
+(``Layers.NotLayer``), which gives each row's value and its not-value. A
+percept is from 0 to 1 and is never negated as a point of a space; a concept
+of order zero, as every concept, is from -1 to 1: a present row read by its
+not-value can lower it below nothing.
 """
 import torch
 from torch import nn

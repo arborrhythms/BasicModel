@@ -4840,6 +4840,8 @@ wiring, which proposes by activity together in the wiring space; that is the
 same for a thing's value and its not-value, so the proposal draws between
 the two.
 
+**The XOR fit uses Adam (Alec, 2026-12-01).** His words: "Adam, please. Advising not LBGFS, please". Measured before the change, with LBFGS in `test/numeric_xor.py`: the fit without a conjunction percept failed about one time in sixteen, by weights grown past about 10 and nearly dependent (float32 rounding on the way back above 1e-6) or by a start that stuck near an error of 0.1; a line search made it worse (12 of 48). With Adam at a constant step of 2**-6, a boundary every 64 steps and the stop at 2**-22: 0 failures of 48 without a conjunction, 0 of 24 with one (`XOR_exact.xml`), 0 of 16 on `MM_xor.xml`; about 310 steps, largest weight about 2. (My reading: his word covers the test's fit; it says nothing of the model's own training.)
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

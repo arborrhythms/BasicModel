@@ -203,9 +203,9 @@ CS = ConceptualSpace, SS = SymbolSpace).
 The concept store's weights are the Pi and the Sigma of each order
 ([Sigma and Pi Layers](#sigma-and-pi-layers)): at order zero the first Pi over
 the basic percepts' parts and wholes, and a Sigma over the basic percepts'
-values, each concept reading `sigmaInputs` of them through the wiring space;
-above it a Pi of symbols over concepts, the ternary layer, and a Sigma of
-concepts over symbols. Every Sigma is
+values and not-values, each concept reading `sigmaInputs` of them through
+the wiring space; above it a Pi of symbols over concepts, the Not, and a
+Sigma of concepts over symbols. Every Sigma is
 stored as compressed rows on the device with an index of columns, and every
 matrix is grown into room allocated beforehand by the geometric taper
 (`_order_caps`). A promotion writes an edge at one; the penalty thins the
@@ -229,7 +229,8 @@ reconstruction; they do not determine conceptual presence.
 #### Relation-table entry contract
 
 At the sparse-entry level, one entry binds one concept row index to one symbol
-column index, plus its weight, which is signed: an entry below zero is a
+column index, read on the symbol's value or its not-value, plus its weight,
+which is at zero or above: an entry above zero on a not-value is a
 denial. A concept definition is
 therefore not limited to one symbol: the same concept index may occur in
 multiple entries, each paired with a different symbol index. Those repeated
@@ -339,7 +340,7 @@ which properties/level).
   bracket supplies the scope handed to mereology.
 
 **Concept spread is an expectation.** When a sentence
-opens, expectation, the spread on the structure's own Pi, ternary layer and Sigma
+opens, expectation, the spread on the structure's own Pi, Not and Sigma
 ([Sigma and Pi Layers](#sigma-and-pi-layers)), reads the observed field on
 both lanes and gives the expected field at every order, frozen for every
 path of the sentence (`ConceptSpread.open_prediction`). The relevance read (`relevance_weights`) is
@@ -500,7 +501,7 @@ alone; this remains a limitation even though perception retains span metadata.
 The design splits representation into a **dense, subsymbolic** code (the
 percepts' codes in perceptual space, overlapping vectors of parts and
 wholes, read by the first Pi alone) and a **sparse** composer (the Sigma at
-every order, and the Pi and the ternary layer above order zero, stored as compressed
+every order with the Not before it, and the Pi above order zero, stored as compressed
 rows, which compose the *scalar values* of concepts from rows and symbols).
 This is not an
 arbitrary engineering choice; the split, and specifically *why sparsity belongs
@@ -707,7 +708,7 @@ is released with the attended field; only scalar refinement history persists.
 |-------|------|------|-------|
 | **InputSpace** | Lifts raw data into working dimensionality; surface tokenization | LiftingLayer; lexer wiring (text mode) | Reaches PS's lexicon via back-ref; no own lexicon |
 | **PartSpace** | Bottom-up ordered part synthesis | Radix parts, native codes and `<synthesis>` policy | A form's code is the set of its parts, the greatest of their codes in a parts half of 64 coordinates on two lanes. Recurrence forms parts; one lookup a sentence reads the percept bank. |
-| **ConceptualSpace** | STM container + main grammatical CPU + the layers of every order | STM (`ShortTermMemory`, depth ~8); the first Pi of basic percepts (`BasicPercepts`) and the Sigma of order zero (`order_zero`), wired by `order_zero_wiring`; above them the Pi of symbols, the ternary layer and the Sigma of concepts, as compressed rows; the relation store (`ConceptAllocator` + ordered records) | `forward(subspace, word_subspace=None)`: STM bookkeeping only. The layers read each reading once; grammar ops are dispatched via the signal router. |
+| **ConceptualSpace** | STM container + main grammatical CPU + the layers of every order | STM (`ShortTermMemory`, depth ~8); the first Pi of basic percepts (`BasicPercepts`) and the Not and the Sigma of order zero (`order_zero`), wired by `order_zero_wiring`; above them the Pi of symbols, the Not and the Sigma of concepts, as compressed rows; the relation store (`ConceptAllocator` + ordered records) | `forward(subspace, word_subspace=None)`: STM bookkeeping only. The layers read each reading once; grammar ops are dispatched via the signal router. |
 | **WholeSpace** | Top-down division by properties | The table of wholes (`PrimitiveProperties`) and `<analysis>` policy | A whole's code is the OR of the codes of the characters that belong to it, or the AND of other wholes; a percept's wholes half is the least of its wholes' codes, from all ones. A whole is read where a run lies. |
 | **OutputSpace** | Final prediction | LinearLayer | nActive, nDim, nVectors |
 
@@ -719,7 +720,7 @@ CS.forward(subspace, word_subspace):
     STM[1..7] = STM[0..6];  STM[0] = folded          # newest at slot 0, shift toward higher indices, oldest (slot 7) drops off; mode-dispatched, the pump stays subsymbolic
 # POST-PUMP cutover (sparse-active, once per forward, in _forward_body):
 #   the bank's basic percepts -> first Pi (one presence a row)
-#   -> wired Sigma of order zero -> at each order above: Pi of symbols, ternary layer, Sigma of concepts
+#   -> Not -> wired Sigma of order zero -> at each order above: Pi of symbols, Not, Sigma of concepts
 SS:  no atomic forward operator; hosts write-required grammar ops
      (the CS->SS symbol bind leg is SymbolSpace.forward_concept_to_symbol, .forward()-mediated)
 ```
@@ -928,10 +929,12 @@ properties"). It is the gradient of the asked concepts by the percepts of the
 sentence, taken from the open run, the first look, in which the whole
 sentence is read at once, and it is carried down by the transposes of the
 matrices of the way up: through the Sigma's weights, which is before its
-squash, so that a concept already lit still returns its percepts ("You said weights were better, lets do that"), a weight below zero
-returning its share with its sign; through the ternary layer above order
-zero, which gives each of a row's two lanes its share, the against lane with
-the sign exchanged; and through the first Pi's own entries, passed by the derivative of the product at
+squash, so that a concept already lit still returns its percepts ("You said weights were better, lets do that"), the weights
+taken as the effective matrix (a weight on a value less `notScale` times one
+on that thing's not-value), so that a read of a not-value returns its share
+with its sign changed; through the Not and, above order zero, the symbol's
+for less against, which gives each of a row's two lanes its share, the
+against lane with the sign exchanged; and through the first Pi's own entries, passed by the derivative of the product at
 the values of the open run, onto every member of a row, its parts on the part
 tower and its properties on the property tower, each on its lane, and onto
 its where. It has no weights of its own, makes no lookup on the host, and no
@@ -1332,7 +1335,7 @@ and nothing shares a row between them. The form is a percept: its code is the
 set of its parts and the wholes it lies in, on two lanes, within 0 to 1
 ([Mereology](Mereology.md#percept-code)). Its basic percept is a row of the
 first Pi, and the concept that row brings is one signed value, a Sigma over
-the rows' presences, from 0 to 1, with signed weights ([Sigma and Pi Layers](#sigma-and-pi-layers)).
+the rows' presences, from 0 to 1, and their not-values, with weights at zero or above ([Sigma and Pi Layers](#sigma-and-pi-layers)).
 It reads no code.
 Above order zero a symbol is a row of a Pi over concepts, split from its
 concept and with no dimensions: it has no vector, place, form or trust read
@@ -1375,8 +1378,9 @@ percepts: no row `where` column exists.
 
 **The conceptual field is the concepts of a reading.** Each concept reads,
 through its entries in the Sigma, the values of the rows of the first Pi
-present in the reading, and above order zero the signed values that the
-ternary layer gives for the symbols of the concepts of the orders below. The where stays with the percept
+present in the reading, and above order zero the signed values, for less
+against, of the symbols of the concepts of the orders below, each read as its
+value or its not-value through the Not. The where stays with the percept
 events and the reading ([Sigma and Pi Layers](#sigma-and-pi-layers)).
 
 **Parallel mode is not a mode.** A sentence's attention starts fully open for one pass and then, where the grammar has serial options, looks word by word; the field read, the knowing and `intuit` are that one-pass calculus. A grammar with no serial options therefore forces `intuit` to reach S: with `intuit` the grammar's only rule, `intuit` alone completes the field and the thought finishes. No conceptual-mode flag exists, and `<serial>` is rejected at configuration.
@@ -1643,17 +1647,16 @@ See [Thought-operator contracts](QueryContracts.md).
 
 ## Sigma and Pi Layers
 
-The model has one structure above order zero: a Pi, then the ternary layer, then a Sigma. A Pi makes rows that need all
-their members; the ternary layer joins a row's two lanes into one signed
-value; a Sigma weighs what it reads into concepts. Order zero has the Pi and
-the Sigma and nothing between them. **Evidence in perception is positive**: a basic
+The model has one structure at every order, order zero included: a Pi, then the Not, then a Sigma. A Pi makes rows that need all
+their members; the Not gives each row's value and its not-value; a Sigma
+weighs what it reads into concepts. **Evidence in perception is positive**: a basic
 percept is read for, to a degree within 0 to 1, and nothing is read against
 it. Perceptual space is the positive unit hypercube. On percepts the opposite
 of 1 is 0, not -1, as in Boole, and that 0 is no evidence, never evidence
 against. **Evidence against is a concept's**: a concept is one signed value
 on two lanes, for and against, and what tells against it is another percept
-found at the same place, by an entry below zero in the concept's Sigma
-("positive evidence for one object may count as negative evidence for
+found at the same place, by an entry of the concept's Sigma on that
+percept's not-value ("positive evidence for one object may count as negative evidence for
 another"). Zero on both of a concept's lanes is no evidence. The second lane
 of a percept's value is kept in the tensors and is empty. Intersection and union, the least and the greatest of graded values,
 are operations of the basic level, below symbols; conjunction and
@@ -1704,21 +1707,31 @@ think they need to be of the same form (for biological plausibility)").
 
 $$y_c = \tanh\Big(\sum_i w_{ci}\, s_i\Big) \in [-1, 1],$$
 
-the sum over the concept's entries, with $w_{ci}$ signed and $s_i$ the value
-of input $i$: at order zero a basic percept's presence, from 0 to 1, and
-above it the signed value the ternary layer gives for symbol $i$. It has no
-bias. Each concept reads at most `sigmaInputs` inputs, chosen through the
-wiring space, at every order, order zero included; its weights are the
-factors of an LDU, the diagonal starting at one and every other wired input
-at a small random start, the same at every order. An entry below zero is a
-*denial* ("the gradient should be able to make a not entry, that is the
-implicit definition"): it is made by the gradient, where teaching carries a
-weight through zero, and `ConceptStore.denials` lists the denials of a
-model. An absent percept contributes nothing, so a basic concept is below
-zero only where something present tells against it. An omission teaches
-through the gradient. A concept gains or loses inputs only between
-sentences, with consolidation; an input dropped in the wiring space and not
-replaced has its weight set to zero. A concept is one
+the sum over the concept's entries, with $w_{ci}$ at zero or above and $s_i$
+the input its place reads: a thing's value $v_t$ or its not-value
+$-\nu\,v_t$, $\nu$ being `architecture.notScale`. A thing's value is at
+order zero a basic percept's presence, from 0 to 1, and above it a symbol's
+for less against, from -1 to 1. A concept may read both the value and the
+not-value of one thing. It has no bias and no clamp. Each concept reads at
+most `sigmaInputs` inputs, chosen through the wiring space, at every order,
+order zero included; its weights are the factors of an LDU, the diagonal
+(the concept's weight on its own thing's value) held at one or above and
+every other weight at zero or above, the diagonal starting at one plus a
+small random start and every other wired input at a small random start, the
+same at every order. An entry above zero on a not-value is a *denial* ("the
+gradient should be able to make a not entry, that is the implicit
+definition"): it is made by the gradient, where teaching raises such a
+weight, and `ConceptStore.denials` lists the denials of a model. An absent
+percept's value is zero and so is its not-value, so it contributes nothing,
+and a basic concept is below zero only where something present is read by
+its not-value. An omission teaches through the gradient. A concept gains or
+loses inputs only between sentences, with consolidation; an input dropped in
+the wiring space and not replaced has its weight set to zero. A weight
+cannot cross zero: when the wiring proposes a thing new to a concept's list,
+whether the place reads its value or its not-value is drawn at even odds and
+kept when the list is selected again; at the sentence's boundary a place
+whose weight is at zero is let go (`release_zeros`), and the thing may be
+proposed again, its side drawn anew. A concept is one
 signed value whose size is its certainty ("Signed
 sigma; good, this is knowing in the signed hyperball"). It
 is stored as two unsigned lanes (`signed_lanes`): .5 is .5 for and nothing
@@ -1727,33 +1740,39 @@ concept is never "both". "Both" is two concepts, one for presence and one for
 absence, each with its own value ("The concept remains a
 signed fuzzy keen on certainty, but we can represent "both" with two
 concepts"). Where an answer is read from a Sigma, the signed number is read.
-Its way back returns the input by least squares where there are as many
-concepts as inputs or more, and not otherwise; a signed value on the way back
-is replaced by its two unsigned parts before a percept or a symbol holds it.
+Its way back runs on the effective matrix, each concept's weight on a value
+less $\nu$ times its weight on that thing's not-value, and returns the input
+by least squares where there are as many concepts as inputs or more, and not
+otherwise; a signed value on the way back is replaced by its two unsigned
+parts before a percept or a symbol holds it.
 
-**Pi, ternary layer, Sigma** ("Pi reads perceptual space, its two
+**Pi, Not, Sigma** ("Pi reads perceptual space, its two
 lanes get passed to Not, and those are combined into on signed lane for
 processing by sigma (which may process an arbitrary number of those signed
-values)"; the layer that combines them is the ternary layer,
-`TernaryLayer`). From each row's two values, for and against, it gives one
-signed value, for less against, within -1 to 1 and graded; it has no
-learned number and changes no sign. The sign is the Sigma's weight: a
-concept that reads a row with a weight below zero is told against by it.
-Nothing is one to one: a row may be read by any number of concepts, and a
-concept reads up to `sigmaInputs` rows, its list extended past that by a
-tied concept.
+values)"; the Not is `NotLayer`, in `bin/Layers.py`, and the grammar's
+explicit `not` is a different class, `Language.NotLayer`). From each thing
+the Pi makes, the Not gives the Sigma two inputs: the thing's value, and its
+not-value, the value with its sign changed, times `architecture.notScale`
+(0 to 1; 1 by default, and 0 turns the Not off). Above order zero a thing's
+value is for less against over its symbol's two lanes
+(`NotLayer.difference`), within -1 to 1 and graded; at order zero it is the
+basic percept's presence. An absent thing's value is zero, and so is its
+not-value. The Not has no learned number. A concept that reads a thing's
+not-value with a weight above zero is told against by it. Nothing is one to
+one: a row may be read by any number of concepts, and a concept reads up to
+`sigmaInputs` inputs, its list extended past that by a tied concept.
 
 What each of the three steps takes and gives:
 
 | Step | Its input | Its weights | Its output |
 | --- | --- | --- | --- |
-| Pi | signed values of concepts, each given as two unsigned lanes | unsigned | a thing on two unsigned lanes |
-| Ternary layer | a thing's two unsigned lanes | none | one signed value, for less against |
-| Sigma | signed values from the ternary layer, with no doubling | signed | a concept's one signed value |
+| Pi | at order zero percepts; above it, signed values of concepts, each given as two unsigned lanes | unsigned | a thing: a presence at order zero, two unsigned lanes above it |
+| Not | each thing (its value: the presence, or for less against) | none | the thing's value and its not-value, $-\nu$ times the value |
+| Sigma | values and not-values from the Not, each place reading one of them | unsigned | a concept's one signed value |
 
 "The NotLayer operates over unsigned two channel symbols (or percepts) and
-yields signed outputs (possibly negated)" (the layer he names is the ternary
-layer); the Sigma "does not need this doubling".
+yields signed outputs (possibly negated)"; the Sigma "does not need this
+doubling" of lanes, since it reads one value or one not-value at each place.
 
 **The fused pair** (`SigmaPiLayer`). A Pi and then a Sigma with no way back,
 fused into one expression so that a row of pairs is captured as one graph:
@@ -1852,8 +1871,9 @@ the hypercube, and the only thing touching that is the pi. This applies to
 both .what and .where"): the where enters at the Pi, as a look's match of
 place, and no concept has a weight on a where wire.
 
-Nothing stands between the first Pi and the Sigma of order zero; the
-ternary layer stands between the Pi and the Sigma of every order above.
+The Not stands between the Pi and the Sigma of every order, order zero
+included: between the first Pi and the Sigma of order zero it gives each
+basic percept's presence and its not-value.
 
 **The concepts of order zero** (`SelectedSigma`,
 `ConceptualSpace.order_zero`) are the Sigma on the rows' values, each from 0
@@ -1935,9 +1955,9 @@ others.
 **The cycle.** At an order with $n$ concepts there are $n$ signed values,
 stored as $2n$ unsigned lanes. The rows above that are the symbols, one for
 each concept, read the space of those concepts on its two
-lanes; the ternary layer gives each symbol's one signed value, and the next
-Sigma reads those. A concept that reads a symbol with a weight below zero
-denies it. With the unit delay each concept's activation one step back is a column
+lanes; each symbol's value is for less against, the Not gives that value and
+its not-value, and the next Sigma reads those. A concept that reads a
+symbol's not-value with a weight above zero denies it. With the unit delay each concept's activation one step back is a column
 of the concept store of its own, on which a concept of any order above zero
 may hold an entry: a concept contains another of its own order through that
 column, and two that each contain the other are two such entries, which give
@@ -2056,7 +2076,7 @@ one state held outside STM, MTM and LTM ([STM](STM.md)).
 
 **Expectation is made at each look and learned stage by stage.** There is no
 map of expectation beside the structure. What is expected is what the spread
-gives on the Pi, the ternary layer and the Sigma of each order ("at
+gives on the Pi, the Not and the Sigma of each order ("at
 each attend(), we want to expect perceptual and symbolic activation and then
 learn that stage by stage as we move over the orders"). The stages are the
 basic percepts, the concepts and the symbols, and not the output. At each
@@ -2142,7 +2162,7 @@ read during the read; no sentence is estimated, at a close or before the
 next row. The original identity and activation gain stay separate.
 The conceptual spread that primes attention, the chooser and retrieval is not
 this head's: it is expectation, the spread on the structure's own Pi,
-ternary layer and Sigma ("C. Parse time" above).
+Not and Sigma ("C. Parse time" above).
 
 Document addresses from the corpus cursor reset only the affected row's
 transient prediction context. Soft boundaries retain it; hard resets and
@@ -2346,8 +2366,8 @@ presence and one for absence ([Sigma and Pi Layers](#sigma-and-pi-layers)).
 The grammar's leaves and ideas keep the pair, operators act lane by lane,
 and an idea with evidence on both lanes is stored as two rows, one for each
 lane. The order alternation is: percepts (perceptual), then the concepts of
-order zero, a Sigma over their rows' presences, with signed weights
-(conceptual), then the symbols,
+order zero, a Sigma over their rows' presences and not-values, with weights
+at zero or above (conceptual), then the symbols,
 Pi rows over those concepts with no dimensions, then the concepts of order
 one, a Sigma over symbols, and so on.
 
@@ -2846,7 +2866,7 @@ Output is a sequence of order-0 points, one decode per item; the word order come
 
 The architecture is a dual-process model, and the distinction is structural, not a label on speeds. The line between the two systems "is equivalently at symbols, or higher-order logic (which is what symbols allow)". The distinction is the design's account of what separates animal from human cognition.
 
-**System 1** is everything the loop needs to close without thinking: perception (parts, wholes, basic percepts), the first block of Pi and Sigma that makes the order-0 concepts, the order-0 decoder, expectation (made at each look on the structure's own Pi, ternary layer and Sigma, by `ConceptSpread`, and taught stage by stage; in a mind with symbols it runs over the orders, [Sigma and Pi Layers](#sigma-and-pi-layers)), intuition's own map (a Pi and Sigma outside the architecture, which the operator `intuit` calls), and memory's linking at order zero: MTM's nomination of basic percepts and its behavioral chains, by recurrence. No row of order zero reads a symbol: a symbol is read by concepts above order zero. Animals have that much: a mind with System 1 alone perceives, knows order-0 concepts, expects, follows the continuity of things and of courses of events, and learns all of it without grammar. The identity of a thing across moments is a symbol of order 1, and System 2's. The loop with no thinking step is that mind.
+**System 1** is everything the loop needs to close without thinking: perception (parts, wholes, basic percepts), the first block of Pi and Sigma that makes the order-0 concepts, the order-0 decoder, expectation (made at each look on the structure's own Pi, Not and Sigma, by `ConceptSpread`, and taught stage by stage; in a mind with symbols it runs over the orders, [Sigma and Pi Layers](#sigma-and-pi-layers)), intuition's own map (a Pi and Sigma outside the architecture, which the operator `intuit` calls), and memory's linking at order zero: MTM's nomination of basic percepts and its behavioral chains, by recurrence. No row of order zero reads a symbol: a symbol is read by concepts above order zero. Animals have that much: a mind with System 1 alone perceives, knows order-0 concepts, expects, follows the continuity of things and of courses of events, and learns all of it without grammar. The identity of a thing across moments is a symbol of order 1, and System 2's. The loop with no thinking step is that mind.
 
 **System 2** is the higher-order logic that symbols allow: symbols, read from order 1 up, the identities MTM promotes among their concepts, and the higher orders, the three grammars compose, think and generate with their choosers (`OperationSelectionLayer`, `GeneratePolicy`, the selected-thought chooser), definitions and LTM recall, the derivation and its inverse, and STM's sparse face, its ideas and relations as symbols. "Compose is thought in the sense that it is symbolic understanding ... compose, think, and generate grammars all operate as system 2, on top of system 1". Human cognition is the same loop with thinking steps between input and output.
 
@@ -3155,15 +3175,15 @@ from an operator, whereas expect is built in to a model parameter").
 
 | | Expectation (`expect`) | Intuition (`intuit`) |
 | --- | --- | --- |
-| Where it is computed | in the architecture: the spread on the structure's own Pi, ternary layer and Sigma | outside the architecture: a Pi and Sigma of its own, from concepts to concepts |
+| Where it is computed | in the architecture: the spread on the structure's own Pi, Not and Sigma | outside the architecture: a Pi and Sigma of its own, from concepts to concepts |
 | What turns it on | built in; a parameter of the model | an operator, when thought calls it |
 | What it gives | the expected field, a guess at activation, never evidence | the intuited field, which the operator writes into knowing, marked as intuition |
 | Taught by | stage by stage at each look: basic percepts, concepts, symbols, each against what arrives | the field that thought leaves, with the output's cost |
 
 Intuition's map, each kernel of `marker`, and the read from a field to a
 point (`idea_stack`) are learned maps from one space to another, not explicit
-rules. Each is a `SigmaPiStack`, a row of fused `SigmaPiLayer` pairs of the
-same structure as the layers: in each pair a Pi over the two lanes of what it
+rules. Each is a `SigmaPiStack`, a row of fused `SigmaPiLayer` pairs, each a
+Pi and a Sigma with no Not between them: in each pair a Pi over the two lanes of what it
 reads, with entries of zero or more, each symbol's pair taken as for less
 against, and a Sigma with signed weights, giving one signed number in -1 to 1 for each output, with no clip and no
 way back. The stacks read concepts, which are scalars, as their two lanes,

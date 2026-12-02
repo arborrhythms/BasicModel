@@ -153,8 +153,8 @@ def test_5_for_in_one_place_and_against_in_another_is_both_only_under_the_whole_
     store = owner._concept_allocator.layer(0)
     only_stated(store, row)
     for member in members:
-        write_entry(store, row, store.column_of_row(member),
-                    (-1. if member == concepts[1] else 1.) if member in concepts else 0.)
+        write_entry(store, row, store.column_of_row(member), 1. if member in concepts else 0.,
+                    negated=True if member == concepts[1] else None)
     x = torch.tensor([[1., 1.]]).unsqueeze(-1)
     with torch.no_grad():
         whole = model.numeric_percepts.read(x)

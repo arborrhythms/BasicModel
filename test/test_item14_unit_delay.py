@@ -24,26 +24,29 @@ PIXEL, OTHER = [3, 2, 0, 50], [5, 5, 0, 200]
 def test_gained_lost_and_kept_are_each_learned_one_order_up_on_a_row_and_its_delayed_input():
     """The concept of one row now and the concept of its input one step
     back, values of order zero (presences, nothing against). Three concepts
-    of order one each read the two by signed weights, every number at its
-    start (the first entry its slot's diagonal, near one), and are taught
+    of order one each read the two by their values and their not-values
+    (the Not), every number at its start (the first entry its slot's
+    diagonal, near one; every number held at or above zero), and are taught
     one of: gained (now and not before), lost (before and not now), kept
-    (both). Each learns its own pattern of signs, a denial a weight carried
-    below zero, and reads its own case above the other three."""
+    (both). Each learns its own pattern of effective signs, a denial a
+    weight carried above zero on a not-value, and reads its own case above
+    the other three."""
     from Layers import SelectedSigma
     cases = torch.tensor([[1., 0., 1., 0.],      # now:    gained, lost, kept, neither
                           [0., 1., 1., 0.]])     # before
     targets = dict(gained=[1., -1., 0., 0.], lost=[-1., 1., 0., 0.], kept=[.5, .5, 1., 0.])
     learned = {}
     for name, target in targets.items():
-        sigma = SelectedSigma(2, 1, 2)
-        sigma.select([0], torch.tensor([[0, 1]]))
+        sigma = SelectedSigma(2, 1, 4)
+        sigma.select([0], torch.tensor([[0, 1, 0 + 2, 1 + 2]]))
         optimizer = torch.optim.Adam([sigma.value], lr=2. ** -4)
         for _ in range(600):
             optimizer.zero_grad()
             read = sigma(cases, [0, 1], [0])[0]
             (torch.atanh(read.clamp(-.999, .999)) - torch.tensor(target)).square().sum().backward()
             optimizer.step()
-        weights = sigma.weights().detach()[0]
+        assert bool((sigma.value >= 0).all())
+        weights = sigma.entry([0, 0], [0, 1]).detach()
         read = sigma(cases, [0, 1], [0])[0].detach()
         learned[name] = (weights.tolist(), read.tolist())
     print(learned)
@@ -245,7 +248,7 @@ def test_a_kind_reads_a_concept_one_step_back_and_the_step_is_the_percepts(monke
     cs, store, rows = _two_orders(monkeypatch)
     x, gained, before = rows['x'], rows['gained'], rows['before']
     weigh(cs, cs.add_concept_edge(gained, x), 1.)
-    weigh(cs, cs.link_delayed_concept(gained, x), -1.)
+    weigh(cs, cs.link_delayed_concept(gained, x), 1., negated=True)
     weigh(cs, cs.link_delayed_concept(before, x), 1.)
     # Each kind reads its written entries alone (the others begin at random).
     from symbol_fixtures import only_stated
@@ -278,9 +281,11 @@ def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch
     """A kind given an entry on ``x`` and one on ``x`` one step back, both at
     zero as MTM writes a link, is taught "x now and not before": the
     gradient reaches the delayed entry through the ordinary Sigma, and it
-    learns to read the row and to deny its delayed input: a weight above
-    zero on the row, and one carried below zero on the delayed input (a
-    denial, :meth:`Layers.ConceptStore.denials`)."""
+    learns to read the row and to deny its delayed input: an effective
+    weight above zero on the row, and on the delayed input one below zero,
+    its not-value read (a denial, :meth:`Layers.ConceptStore.denials`): a
+    read at zero is let go at the boundary (every 16 steps) and proposed
+    again on a side drawn anew."""
     cs, store, rows = _two_orders(monkeypatch)
     x, gained = rows['x'], rows['gained']
     own = cs.add_concept_edge(gained, x)
@@ -298,13 +303,18 @@ def test_an_entry_on_a_concept_one_step_back_is_learned_by_the_sigma(monkeypatch
     cases = dict(gained=(.9, 0., 1.), lost=(0., .9, 0.), kept=(.9, .9, 0.), neither=(0., 0., 0.))
     optimizer = torch.optim.SGD(store_parameters(store), lr=.2)
     first = None
-    for _ in range(150):
+    pairs = {name: (store._rows[at], store._cols[at]) for name, at in (('own', own), ('delayed', delayed))}
+    for step in range(256):
         optimizer.zero_grad()
         loss = sum((field(now, earlier) - target) ** 2 for now, earlier, target in cases.values())
         loss.backward()
         if first is None:
             first = float(joined_grad(store)[delayed])
         optimizer.step()
+        if step % 16 == 15:
+            # The boundary: a read at zero is let go and proposed again.
+            store.select()
+    own, delayed = (store._index[pairs[name]] for name in ('own', 'delayed'))
     weights = store.values.detach()
     learned = dict(own=float(weights[own]), delayed=float(weights[delayed]), first_delayed_grad=first,
                    reads={name: round(float(field(now, earlier)), 3) for name, (now, earlier, _) in cases.items()})
@@ -341,7 +351,7 @@ def test_a_kind_on_a_concept_one_step_back_is_seated_from_what_was_active_then(m
         if code is not None:
             feature(cs, rows[name], 'ps', code, size=1.0)
     weigh(cs, cs.link_delayed_concept(rows['lost'], rows['x']), 1.)
-    weigh(cs, cs.add_concept_edge(rows['lost'], rows['x']), -1.)
+    weigh(cs, cs.add_concept_edge(rows['lost'], rows['x']), 1., negated=True)
     # Each concept reads its written entries alone (the others begin at
     # random): x and y their own percepts, lost its two entries.
     from symbol_fixtures import only_stated, write_place

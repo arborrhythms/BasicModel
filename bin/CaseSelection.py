@@ -192,9 +192,9 @@ def case_edges(store, device):
 def case_membership(addresses, topology, weights, *, size, order_zero):
     """Direct cases and all cases reached by reversing higher definitions.
     Each entry reaches its child through its signed weight's sign
-    (:meth:`Layers.TernaryLayer.exchange`); a direct case is on the lane its
+    (:meth:`Layers.NotLayer.exchange`); a direct case is on the lane its
     sign leans to (against below zero)."""
-    from Layers import TernaryLayer, weight_signs
+    from Layers import NotLayer, weight_signs
     (edges, parents, children), complete, depth = topology
     count = len(addresses)
     seat = addresses.new_full((size,), count)
@@ -220,7 +220,7 @@ def case_membership(addresses, topology, weights, *, size, order_zero):
     higher = (addresses >= order_zero)[None, :, None]
     for _ in range(min(count, 2 * depth + 1) if len(edges) else 0):
         request = (observed * higher).index_select(1, parent).transpose(0, 1)
-        incoming = TernaryLayer.exchange(request, degree)
+        incoming = NotLayer.exchange(request, degree)
         observed = observed.transpose(0, 1).scatter_reduce(0, target, incoming, 'amax').transpose(0, 1)
     return cases, observed
 

@@ -59,9 +59,9 @@ def test_unequal_attribution_shares_preserve_the_signed_demand():
     row = _mint_row(owner, 0, 9001)
     feature(owner, row, 'ps', 65, size=1.0)
     feature(owner, row, 'ws', 3, size=1.0, negated=True, parts=(65,))
-    # The unequal shares are written on the Sigma, each keeping its side of zero.
+    # The unequal shares are written on the Sigma, each on the read it holds.
     for (row, percept), weight in order_zero_reads(owner).items():
-        set_order_zero_weight(owner, row, percept, -.75 if weight < 0 else .25)
+        set_order_zero_weight(owner, row, percept, .75 if weight < 0 else .25, negated=weight < 0)
     query = torch.zeros(sum(owner._order_caps()), 1, 1, 2)
     query[row, 0, 0] = torch.tensor([.8, .6])
     columns, attributed, spans = owner.cs_percept_attribution(query)

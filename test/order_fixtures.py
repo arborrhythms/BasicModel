@@ -15,16 +15,17 @@ def order_zero_reads(owner):
     return {(row, percept): weight for row, percept, weight in owner.order_zero_reads()}
 
 
-def set_order_zero_weight(owner, row, percept, weight):
-    """Write ``row``'s entry on ``percept`` at ``weight``, signed."""
+def set_order_zero_weight(owner, row, percept, weight, *, negated=False):
+    """Write ``row``'s entry on ``percept`` at ``weight``, at or above zero
+    (``negated``: on the percept's not-value)."""
     from symbol_fixtures import write_place
-    write_place(owner.order_zero, int(row), int(percept), float(weight))
+    write_place(owner.order_zero, int(row), int(percept), float(weight), negated=negated)
 
 
 def sized_feature(owner, row, tower, value, size, *, negated=False):
     """A declared member (:meth:`add_concept_feature`) whose weights on
     ``row`` over the basic percepts it reaches are written by hand at
-    ``size``, below zero where ``negated``: for a fixture that needs given
+    ``size``, on the percepts' not-values where ``negated``: for a fixture that needs given
     sizes. A literal on a basic percept is stated, so the row reads it; one
     over a boundary is wired into the row's list by hand where it is not
     read (:func:`symbol_fixtures.wire_more`)."""
@@ -40,5 +41,5 @@ def sized_feature(owner, row, tower, value, size, *, negated=False):
     if not frozen:
         wire_more(owner, row, *reached)
         for percept in reached:
-            write_place(sigma, row, percept, -float(size) if negated else float(size))
+            write_place(sigma, row, percept, float(size), negated=bool(negated))
     return added or bool(reached and not frozen)

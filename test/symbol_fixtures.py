@@ -52,30 +52,52 @@ def store_columns(store, *rows):
     return columns
 
 
-def write_entry(store, row, col, weight):
-    """A hand-written W at ``weight`` (signed) on the pair of
+def write_entry(store, row, col, weight, *, negated=False):
+    """A hand-written weight ``weight`` (at or above zero) on the pair of
     ``row`` and column ``col`` in the Sigma of ``row``'s order, the pair
     stated first where the row does not read the column, for tests of the
     readers; the model itself begins every weight at random and learns it.
-    Where the statement is raised (:meth:`Layers.ConceptStore.state`), the
-    entry written is the one the rung holds. Returns the
-    entry's place among the store's entries."""
+    ``negated`` True: on the column's not-value (a denial), False: on its
+    value (:func:`write_place`). Where the statement is raised
+    (:meth:`Layers.ConceptStore.state`), the entry written is the one the
+    rung holds. Returns the entry's place among the store's entries."""
     row, col, weight = int(row), int(col), float(weight)
     _, sigma, local = store.sigma_of(row)
     if sigma.find(local, col) is None:
         position = store.state(row, col)
         row, col = store._rows[position], store._cols[position]
         _, sigma, local = store.sigma_of(row)
-    write_place(sigma, local, col, weight)
+    write_place(sigma, local, col, weight, negated=negated)
     return store._index[(row, col)]
 
 
-def write_place(sigma, row, input, weight):
-    """W of ``sigma`` written by hand at ``weight`` where output ``row``
-    reads ``input``, which it must read already (:meth:`Layers.SelectedSigma.set_w`:
-    its number is solved for that W), signed: a weight below zero is a
-    denial."""
+def write_place(sigma, row, input, weight, *, negated=False):
+    """The weight of ``sigma`` written by hand at ``weight`` (at or above
+    zero) where output ``row`` reads ``input``, which it must read already
+    (:meth:`Layers.SelectedSigma.set_w`: its number is solved for that
+    weight), at the first place of its list that reads it. ``negated``
+    True: on the input's not-value, a denial; False: on its value; where
+    that place reads the other side, the place of the same symbol on the
+    side asked, where the row has one; else the first place reads this one (:meth:`Layers.SelectedSigma.twin`), unless it
+    is the row's diagonal, which reads the value: then the not-value is read
+    beside it (:meth:`Layers.SelectedSigma.add_read`): the diagonal is
+    written at one, its floor, and the not-value at ``weight`` plus one, so
+    that the input is read at ``-weight`` in all."""
+    negated = bool(negated)
+    # The first place of the row's list that reads the input (a stated one
+    # comes first), on the side asked.
     entry = sigma.find(row, input)
+    if entry is not None and bool(sigma.place_negated[entry]) != negated:
+        other, entry = entry, None
+        flat = sigma.table.view(-1)
+        # The row may read that place's symbol on the side asked too.
+        same = (sigma.table[int(row)] == sigma.twin_of(flat[other])).nonzero().flatten()
+        if sigma.place_kind[other] == sigma.DIAGONAL:
+            symbol = int(flat[other])
+            entry = int(row) * sigma.K + int(same[0]) if len(same) else sigma.add_read(row, symbol + sigma.nSymbols)
+            sigma.set_w(other, 1.)
+            return sigma.set_w(entry, float(weight) + 1.)
+        entry = int(row) * sigma.K + int(same[0]) if len(same) else sigma.twin(other)
     if entry is None:
         raise ValueError(f'output {row} does not read input {input}')
     return sigma.set_w(entry, float(weight))
@@ -90,14 +112,15 @@ def only_stated(store, *rows):
         stated = set(store.stated[int(row)].tolist()) - {-1}
         with torch.no_grad():
             W = sigma.value.view(sigma.nOutput, sigma.K)
-            for k, symbol in enumerate(sigma.table[local].tolist()):
+            for k, symbol in enumerate(sigma.symbol_list()[local].tolist()):
                 if symbol not in stated:
                     W[local, k] = 0.
 
 
 def wire_percepts(cs, row, *inputs):
     """The order-zero ``row``'s list written by hand: it reads ``inputs``
-    (basic percepts' rows, or their rows one step back) alone, the first its
+    (basic percepts' rows, or their rows one step back, each its value; a
+    row plus the Sigma's inputs, its not-value) alone, the first its
     slot's diagonal where no other slot holds it, each number at its start,
     for tests of the readers; the model's lists are its wiring's. Returns
     the order-zero Sigma."""
@@ -114,8 +137,9 @@ def wire_more(cs, row, *inputs):
     list giving up its last places, never its first), for tests of the
     readers. Returns the order-zero Sigma."""
     sigma = cs.install_order_zero()
-    held = sigma.symbols_read(int(row))
-    added = [int(i) for i in inputs if int(i) not in held]
+    held = sigma.reads(int(row))
+    read = set(sigma.symbols_read(int(row)))
+    added = [int(i) for i in inputs if int(i) not in read]
     if added:
         # A full list keeps its first (the concept's own) and gives up its last.
         kept = held[:1] + held[1:][:max(0, sigma.K - 1 - len(added))]
@@ -151,14 +175,15 @@ def brought_at_one(owner):
             sigma.value[place] = 1.
 
 
-def weigh(cs, position, weight):
+def weigh(cs, position, weight, *, negated=False):
     """The entry at ``position`` (as the space's writers return it) written
-    by hand at ``weight``, signed (below zero, a denial); ``None`` (a frozen
-    row: nothing stated) is passed on."""
+    by hand at ``weight``, at or above zero (``negated``: on its column's
+    not-value, a denial; :func:`write_place`); ``None`` (a frozen row:
+    nothing stated) is passed on."""
     if position is None:
         return None
     store = cs._concept_allocator.layer(0)
-    return write_entry(store, store._rows[position], store._cols[position], float(weight))
+    return write_entry(store, store._rows[position], store._cols[position], float(weight), negated=negated)
 
 
 def entry_factor(store, position):

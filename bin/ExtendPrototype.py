@@ -29,7 +29,7 @@ from torch.nn import functional as F
 
 from ConceptSpread import Structure, spread, union as spread_union
 from FieldLogic import reduce as field_reduce
-from Layers import TernaryLayer, PiLayer3, SigmaLayer3, cube_chart, cube_unchart
+from Layers import NotLayer, PiLayer3, SigmaLayer3, cube_chart, cube_unchart
 from MeaningKernels import householder_action
 
 
@@ -300,7 +300,7 @@ class PiNotSigmaStage(nn.Module):
     def symbols(self, lanes: torch.Tensor) -> torch.Tensor:
         """Evaluate Π followed by Not difference ``for - against`` -> ``[..., n_sym]``."""
         pi_out = self.pi(lanes)
-        return TernaryLayer.difference(pi_out.transpose(-1, -2))
+        return NotLayer.difference(pi_out.transpose(-1, -2))
 
     def forward(self, lanes: torch.Tensor) -> torch.Tensor:
         sym = self.symbols(lanes)
@@ -642,7 +642,7 @@ class TemporalVerbPiNotSigma(nn.Module):
     def forward(self, before_pt: torch.Tensor, now_pt: torch.Tensor) -> torch.Tensor:
         pair = torch.cat((before_pt, now_pt), dim=-1)
         pi_out = self.pi(pair)
-        sym = TernaryLayer.difference(pi_out.transpose(-1, -2))
+        sym = NotLayer.difference(pi_out.transpose(-1, -2))
         return sym @ self.sigma.weight
 
 
@@ -685,7 +685,7 @@ class SuperposedOperatorField(nn.Module):
     def open_pass(self, noun_point: torch.Tensor) -> SharedActivation:
         base_ext = self.hierarchy.extend(noun_point)
         bank_lanes = self.open_bank(noun_point)
-        bank_signed = TernaryLayer.difference(bank_lanes.transpose(-1, -2))
+        bank_signed = NotLayer.difference(bank_lanes.transpose(-1, -2))
         return SharedActivation(
             noun_point=noun_point,
             base_basic_chart=cube_chart(base_ext.basic, bounded=False),
@@ -1497,9 +1497,9 @@ class PiNotSigmaMux(nn.Module):
         self, t_point: torch.Tensor
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         t_lanes = self.temporal_stage(t_point)
-        t_signed = TernaryLayer.difference(t_lanes.transpose(-1, -2))
+        t_signed = NotLayer.difference(t_lanes.transpose(-1, -2))
         e_t = subspace_identity(self.n_temporal, device=t_point.device)
-        e_signed = TernaryLayer.difference(self.temporal_stage(e_t).transpose(-1, -2))
+        e_signed = NotLayer.difference(self.temporal_stage(e_t).transpose(-1, -2))
         centered = t_signed - e_signed
         delta_basic = torch.einsum('...m,mlf->...lf', centered, self.delta_basic_head)
         delta_kinds = torch.einsum('...m,mlj->...lj', centered, self.delta_kinds_head)

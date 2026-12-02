@@ -176,6 +176,8 @@
       <!-- The standard deviation of a learned weight's random start, before it
            is divided by the square root of the inputs its unit reads. -->
       <xs:element name="sigmaStartScale" type="xs:double" minOccurs="0"/>
+      <!-- The scale on every not-value the Not gives, 0 (off) to 1. -->
+      <xs:element name="notScale" type="unitInterval" minOccurs="0"/>
       <!-- The floating symbols for each column of the concept store. -->
       <xs:element name="floatingSymbolsPerColumn" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="wiringDim" type="xs:positiveInteger" minOccurs="0"/>

@@ -98,7 +98,7 @@ def close(owner, rows, evidence, percepts=None):
 
 def _close(owner, rows, evidence, percepts=None):
     """Read each definition once, in dependency order: each kind's entries,
-    each on its column's for less against (:class:`Layers.TernaryLayer`)
+    each on its column's for less against (:class:`Layers.NotLayer`)
     by its signed weight, summed by the store's Sigma and stored as one signed value on two
     lanes. Where the
     basic percepts' lanes are given (``percepts``, ``(lanes [P, B, E, 2],
@@ -106,7 +106,7 @@ def _close(owner, rows, evidence, percepts=None):
     (``store.percept_entries``) reads that row's presence (its for lane; a
     basic percept has nothing against) by the entry's signed weight, with
     no Not, added to the same sum."""
-    from Layers import TernaryLayer, sigma_sums, signed_lanes
+    from Layers import NotLayer, sigma_sums, signed_lanes
     from CandidateGrowth import visible_store
     store = visible_store(owner._concept_allocator.layer(0))
     positions = {int(row): i for i, row in enumerate(rows)}
@@ -173,7 +173,7 @@ def _close(owner, rows, evidence, percepts=None):
                     edges = edges + [(None, index) for _, index in delayed[row]]
                 total = value.new_zeros(value.shape[:-1])
                 if operands:
-                    read = TernaryLayer.difference(torch.stack(operands))
+                    read = NotLayer.difference(torch.stack(operands))
                     at = torch.tensor([index for _, index in edges], dtype=torch.long, device=values.device)
                     entry = values.index_select(0, at).to(read)
                     total = sigma_sums(entry, torch.zeros(len(entry), dtype=torch.long, device=read.device),

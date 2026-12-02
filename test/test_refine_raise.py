@@ -43,7 +43,7 @@ def field_case(raw, patience=2):
             if read not in own:
                 write_place(zero, row, read, 0.)
     weigh(cs, cs.add_concept_edge(individual, 0), 1.)
-    weigh(cs, cs.add_concept_edge(individual, other), -1.)
+    weigh(cs, cs.add_concept_edge(individual, other), 1., negated=True)
     raw = torch.tensor([raw])
     b, length = raw.shape
     ix = torch.arange(length)
@@ -164,7 +164,7 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
     other = _mint_row(cs, 0, 110)
     individual = _mint_row(cs, 1, 101)
     weigh(cs, cs.add_concept_edge(individual, 0), 1.)
-    weigh(cs, cs.add_concept_edge(individual, other), -1.)
+    weigh(cs, cs.add_concept_edge(individual, other), 1., negated=True)
     basic_feature(cs, 0, 'ps', (1, 2) if grouped else 1, size=1.0)
     basic_feature(cs, other, 'ps', (3, 4) if grouped else 2, size=1.0)
     # Each reads its witness's rows alone (each weight its wiring reads begins at random).
@@ -198,7 +198,7 @@ def test_extent_containment_does_not_fill_gaps_between_part_witnesses(grouped):
 def test_learned_particular_stays_at_one_scattered_kind_raises_to_two(run):
     cs, felix, _ = field_case([49, 49])
     garfield = _mint_row(cs, 1, 102)
-    weigh(cs, cs.add_concept_edge(garfield, 0), -1.)
+    weigh(cs, cs.add_concept_edge(garfield, 0), 1., negated=True)
     cs._promotion_enabled = True
     store = Spaces._concept_alloc_of(cs).layer()
     # Both primitive poles are now directly observed. Learn the particular's

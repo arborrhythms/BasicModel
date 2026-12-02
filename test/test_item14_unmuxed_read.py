@@ -306,7 +306,7 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
         # The concept reads the other row, wired by hand where its wiring did not.
         from symbol_fixtures import wire_more, write_place
         wire_more(owner, concept, other)
-        write_place(sigma, concept, other, -1.)
+        write_place(sigma, concept, other, 1., negated=True)
         A = 4
         percepts = torch.full((1, 8, A), -1)
         percepts[0, 0, 0], percepts[0, 1, 0] = own, other

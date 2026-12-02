@@ -17,18 +17,18 @@ from pathlib import Path
 import pytest
 import torch
 
-from Layers import SelectedSigma, TernaryLayer
+from Layers import SelectedSigma, NotLayer
 from OrderZero import read_word
 from symbol_fixtures import only_stated, store_parameters, weigh, write_entry, write_place
 
 
 def _sigma(inputs, outputs, entries):
-    """Order zero's Sigma (with no Not, its weights at or above zero) whose
-    lists are the inputs of ``entries`` ``[(output, input, weight)]``, each
-    weight written by hand."""
+    """Order zero's Sigma whose lists are the inputs of ``entries``
+    ``[(output, input, weight)]``, each weight written by hand: at or above
+    zero on the input's value, below zero its size on its not-value."""
     lists = {}
-    for output, input, _ in entries:
-        lists.setdefault(output, []).append(input)
+    for output, input, weight in entries:
+        lists.setdefault(output, []).append(input + (inputs if weight < 0 else 0))
     K = max([1] + [len(held) for held in lists.values()])
     sigma = SelectedSigma(inputs, outputs, K)
     if lists:
@@ -37,7 +37,7 @@ def _sigma(inputs, outputs, entries):
             table[k, :len(held)] = torch.tensor(held)
         sigma.select(list(lists), table)
     for output, input, weight in entries:
-        write_place(sigma, output, input, weight)
+        write_place(sigma, output, input, abs(weight), negated=weight < 0)
     return sigma
 
 
@@ -139,8 +139,11 @@ def test_51b_with_no_weight_below_zero_raising_a_row_never_lowers_a_concept():
     each row raised in turn."""
     torch.manual_seed(int.from_bytes(__import__('os').urandom(4), 'little'))
     rows, concepts = 6, 4
-    sigma = _sigma(rows, concepts, [(c, r, float(torch.rand(()))) for c in range(concepts)
-                                    for r in torch.randperm(rows)[:3].tolist()])
+    sigma = SelectedSigma(rows, concepts, 3)
+    sigma.select(range(concepts), torch.stack([torch.randperm(rows)[:3] for _ in range(concepts)]))
+    with torch.no_grad():
+        # Drawn numbers at or above zero (a diagonal at or above one).
+        sigma.value.copy_(sigma.floor() + torch.rand_like(sigma.value) * (sigma.table.reshape(-1) >= 0))
     assert bool((sigma.w() >= 0).all())
     lanes = torch.rand(rows, 20, 2)
     y = sigma(_signed(lanes), range(rows), range(concepts))
@@ -168,13 +171,13 @@ def _floating(owners, nOutput, lists):
 
 def test_51c_a_concept_of_presence_and_one_of_absence_over_one_concept():
     """Two concepts of order one over one concept of order zero: one reads
-    it by a weight of one, one by a weight of minus one (a second floating
-    symbol of the same owner; the weights written by hand), and both stand;
-    a third reads it and another, each at one. A present thing denies a
-    concept at order one."""
-    sigma = _floating([0, 0, 1], 3, [[0], [1], [0, 2]])
+    it by a weight of one on its value, one by a weight of one on its
+    not-value (a second floating symbol of the same owner, read through the
+    Not; the weights written by hand), and both stand; a third reads it and
+    another, each at one. A present thing denies a concept at order one."""
+    sigma = _floating([0, 0, 1], 3, [[0], [1 + 3], [0, 2]])
     for output, owner, weight in ((0, 0, 1.), (1, 0, -1.), (2, 0, 1.), (2, 1, 1.)):
-        write_place(sigma, output, owner, weight)
+        write_place(sigma, output, owner, abs(weight), negated=weight < 0)
     values = torch.tensor([[1.], [1.]])                                 # the two owners' values
     y = sigma(values, [0, 1], [0, 1, 2])[:, 0]
     t = float(torch.tanh(torch.tensor(1.)))
@@ -183,29 +186,39 @@ def test_51c_a_concept_of_presence_and_one_of_absence_over_one_concept():
     assert sigma.rows_reading(0) == [0, 1, 2]
 
 
-def test_51d_the_gradient_carries_a_weight_through_zero():
-    """(d), one order up: a concept on its symbol (its slot's diagonal,
-    begun near one), taught to be present where its owner is read against
-    and absent where it is read for, comes by the gradient alone to a
-    weight below zero. A pair read for and read against are each other's
-    opposite, so it settles between, the two readings each other's
-    opposite."""
-    sigma = SelectedSigma(1, 1, 1)
-    sigma.select([0], torch.tensor([[0]]))
-    lanes = torch.tensor([[[1., 0.], [0., 1.]]])  # read for, read against
+def test_51d_the_gradient_brings_in_the_not_value():
+    """(d), one order up: a concept on its own symbol (input 1, its slot's
+    diagonal, never present here) and on a symbol 0, its weight begun at
+    the random start on a side drawn, taught to be present where 0 is read
+    against and absent where it is read for, its list selected again every
+    32 steps (the boundary): a read of 0's value falls to zero, is let go
+    and proposed again on a side drawn anew
+    (:meth:`Layers.SelectedSigma.release_zeros`), until 0's not-value is
+    read, whose weight grows; every number stays at or above zero. A pair read
+    for and read against are each other's opposite, so it settles between,
+    the two readings each other's opposite."""
+    from Layers import OrderZeroWiring
+    sigma = SelectedSigma(2, 1, 2)
+    wiring = OrderZeroWiring(sigma, lambda: torch.ones(2, dtype=torch.bool), lambda: [0])
+    wiring.state(0, 1, own=True)
+    wiring.state(0, 0)
+    lanes = torch.tensor([[[1., 0.], [0., 1.]], [[0., 0.], [0., 0.]]])  # 0 read for, read against
     target = torch.tensor([0., 1.])
-    read = lambda: sigma(_signed(lanes), [0], [0])[0]
-    entry = lambda: dict(entry=sigma.entries(0), reads=read().detach().tolist())
+    read = lambda: sigma(_signed(lanes), [0, 1], [0])[0]
+    entry = lambda: dict(entry=float(sigma.entry([0], [0])[0]), reads=read().detach().tolist(),
+                         negated=bool(sigma.place_negated[sigma.find(0, 0)]))
     before = entry()
-    assert before['entry'][0][1] > 0.
+    assert before['entry'] != 0.
     optimizer = torch.optim.Adam([sigma.value], lr=.05)
-    for _ in range(500):
+    for step in range(1000):
         optimizer.zero_grad()
         ((read() - target) ** 2).mean().backward()
         optimizer.step()
+        if step % 32 == 31:
+            wiring.select(optimizer=optimizer)
     after = entry()
     print(dict(before=before, after=after))
-    assert after['entry'][0][1] < 0
+    assert after['entry'] < 0 and after['negated'] and bool((sigma.value >= 0).all())
     assert after['reads'][1] > 0 > after['reads'][0]
 
 
@@ -221,7 +234,7 @@ def test_a_checkpoint_of_the_dense_sigma_is_refused_with_the_reason():
 # Certificate 54: the Sigma of order zero reads rows (rule 62).
 
 ORDER_ZERO_READERS = {
-    'Layers.py': ('TernaryLayer', 'SparseLDULayer', 'SelectedSigma'),
+    'Layers.py': ('NotLayer', 'SparseLDULayer', 'SelectedSigma'),
     'OrderZero.py': ('read_word',),
     'NumericPercepts.py': ('read',),
     'Spaces.py': ('order_zero_reading', 'install_order_zero', 'order_zero_field',
@@ -400,7 +413,7 @@ def _present_forward(sigma, signed, inputs, rows):
     inputs = torch.as_tensor(inputs, dtype=torch.long).reshape(-1)
     rows = torch.as_tensor(rows, dtype=torch.long).reshape(-1)
     S, nS = sigma.nSlots, sigma.nSymbols
-    v = sigma.value.to(signed)
+    v = sigma._factors().to(signed)
     kind, source, target = sigma.place_kind, sigma.place_source, sigma.place_target
     eye = torch.eye(S, dtype=signed.dtype)
     lower = eye.index_put((source, target), torch.where(kind == sigma.LOWER, v, 0.), accumulate=True)
@@ -420,7 +433,7 @@ def _present_forward(sigma, signed, inputs, rows):
 
 @pytest.mark.parametrize('denied', (0, .4))
 def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(denied):
-    """Random lists (with a share ``denied`` of numbers below zero), random
+    """Random lists (with a share ``denied`` of reads on not-values), random
     rows read and asked: the read by the lists (scatters over
     the slots) gives the values and the gradients, in the numbers and in
     the rows' values, of the read over dense matrices of the LDU's
@@ -429,25 +442,25 @@ def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(denied):
     P, C, K = 40, 30, 8
     sigma = SelectedSigma(P, C, K)
     table = torch.stack([torch.randperm(P)[:K] for _ in range(C)])
+    table = torch.where(torch.rand(C, K) < denied, table + P, table)
     table[torch.rand(C, K) < .2] = -1
     sigma.select(range(C), table)
     with torch.no_grad():
-        sign = torch.where(torch.rand(C * K) < denied, -1., 1.)
-        sigma.value.copy_(torch.rand(C * K) * (torch.rand(C * K) > .1) * sign)
+        sigma.value.copy_(torch.rand(C * K) * (torch.rand(C * K) > .1))
     sigma.double()
     for _ in range(5):
         inputs = torch.randperm(P)[:int(torch.randint(1, P, ()))]
         rows = torch.cat((torch.randint(-1, C, (12,)), torch.randperm(C)[:5]))
         lanes = torch.rand(len(inputs), 3, 2, dtype=torch.float64, requires_grad=True)
-        y = sigma(TernaryLayer.difference(lanes), inputs, rows)
+        y = sigma(NotLayer.difference(lanes), inputs, rows)
         g = torch.randn_like(y)
         got = torch.autograd.grad(y, (sigma.value, lanes), g)
-        y0 = _present_forward(sigma, TernaryLayer.difference(lanes), inputs, rows)
+        y0 = _present_forward(sigma, NotLayer.difference(lanes), inputs, rows)
         want = torch.autograd.grad(y0, (sigma.value, lanes), g)
         torch.testing.assert_close(y, y0, atol=1e-6, rtol=0)
         for a, b in zip(got, want):
             torch.testing.assert_close(a, b, atol=1e-6, rtol=0)
-    print(dict(entries=sigma.nnz, denied=int((sigma.value < 0).sum())))
+    print(dict(entries=sigma.nnz, denied=int(sigma.place_negated.sum())))
 
 
 # Rule 9, in part (certificate 6's first clause is not yet met: the store's
@@ -864,7 +877,7 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
 
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, other = rows
-    weigh(cs, cs.add_concept_edge(cats, word), -.5)
+    weigh(cs, cs.add_concept_edge(cats, word), .5, negated=True)
     # The symbol of cats covers dogs at one: the product of the two.
     store.symbol_table.weigh(cats, ids[2], 1.)
     write_entry(store, green, cats, .7)
@@ -924,7 +937,7 @@ def test_cert_23d_above_order_zero_a_symbol_read_by_a_weight_below_zero_reads_it
     opposite."""
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
-    weigh(cs, cs.add_concept_edge(cats, word), -1.)
+    weigh(cs, cs.add_concept_edge(cats, word), 1., negated=True)
     weigh(cs, cs.add_concept_edge(dogs, word), 1.)
     # Each reads only what it states.
     only_stated(store, cats, dogs)
@@ -942,9 +955,11 @@ def test_cert_23d_above_order_zero_a_symbol_read_by_a_weight_below_zero_reads_it
 
 def test_cert_6_the_symbols_leg_carries_each_symbols_two_lanes_and_no_code():
     """Certificate 6, its first clause over the leg: the symbolic leg is
-    each symbol's two lanes, the product of its members' (here one member at
-    (.7, .2)), and nothing else: no code, place or time of a concept, and no
-    concept's identity. The gradient reaches the concept field."""
+    the two lanes of each seated concept's own symbol, read by a concept
+    above it or not (:meth:`Layers.ConceptStore.seated_symbols`), the
+    product of its members' (here one member at (.7, .2)), and nothing
+    else: no code, place or time of a concept, and no concept's identity.
+    The gradient reaches the concept field."""
     from types import SimpleNamespace
     import Language
     cs, store, ids, rows = _small_space()
@@ -956,18 +971,17 @@ def test_cert_6_the_symbols_leg_carries_each_symbols_two_lanes_and_no_code():
     ss = SimpleNamespace(conceptualSpace=cs,
                          _publish_symbol_snapshot=lambda event, **_kw: SimpleNamespace(event=event))
     leg = Language.SymbolSpace.forward_concept_to_symbol(ss, carrier)
-    view = store.bind(inventory)
+    view = store.seated_symbols(inventory)
     print(f'\ncertificate 6: leg {tuple(leg.event.shape)}, lanes {leg.event[0].tolist()}, '
           f'symbols {leg._symbol_ids.tolist()}')
-    assert leg.event.shape == (1, len(view._things), 2) == (1, 1, 2)
-    torch.testing.assert_close(leg.event[0, 0], torch.tensor([.7, .2]))
-    assert leg._symbol_ids.tolist() == [[view._things[0][1]]]
+    assert leg.event.shape == (1, len(view._things), 2) == (1, 2, 2)
+    assert leg._symbol_ids.tolist() == [[thing[1] for thing in view._things]]
+    # The word's symbol (symbol r is row r's) carries its member's lanes.
+    at = [thing[1] for thing in view._things].index(word)
+    torch.testing.assert_close(leg.event[0, at], torch.tensor([.7, .2]))
     assert set(vars(leg)) == {'event', '_symbol_ids'}
     leg.event[..., 0].sum().backward()
     assert float(field.grad[0, 0, 0, 0]) == 1.
-    # No symbol read: no leg.
-    carrier = SimpleNamespace(_concept_activations=field.detach(), _concept_inventory_rows=torch.tensor([dogs, green]))
-    assert Language.SymbolSpace.forward_concept_to_symbol(ss, carrier) is None
 
 
 # Certificate 18: a word and its object read each other (rule 20; Alec,
@@ -1119,13 +1133,13 @@ def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_ano
     table = store.symbol_table
     table.weigh(cats, ids[2], 1.)
     weigh(cs, cs.add_concept_edge(green, cats), 1.)
-    plain = TernaryLayer.difference(torch.tensor([.8 * .5, .1 * .2]))
+    plain = NotLayer.difference(torch.tensor([.8 * .5, .1 * .2]))
     at_one, _, entry = _covered_read(cs, store, rows, 1.)
     torch.testing.assert_close(at_one[0], torch.tanh(plain), rtol=0, atol=1e-6)
     at_zero, _, _ = _covered_read(cs, store, rows, 0.)
-    torch.testing.assert_close(at_zero[0], torch.tanh(TernaryLayer.difference(torch.tensor([.8, .1]))), rtol=0, atol=1e-6)
+    torch.testing.assert_close(at_zero[0], torch.tanh(NotLayer.difference(torch.tensor([.8, .1]))), rtol=0, atol=1e-6)
     at_half, field, _ = _covered_read(cs, store, rows, .5)
-    half = TernaryLayer.difference(torch.tensor([.8 * .5 ** .5, .1 * .2 ** .5]))
+    half = NotLayer.difference(torch.tensor([.8 * .5 ** .5, .1 * .2 ** .5]))
     torch.testing.assert_close(at_half[0], torch.tanh(half), rtol=0, atol=1e-6)
     assert float(at_half[0]) != pytest.approx(float(at_one[0]))
     table.pi.value.grad = None

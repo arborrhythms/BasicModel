@@ -93,26 +93,30 @@ class NumericPercepts:
             # The unit delay: each row one step back is an input as well.
             lanes, inputs = owner.delayed_percepts(presence, nominated)
         evidence = owner.order_zero_field(lanes, inputs, rows)
+        # Each concept's sum before the chart, for the way back.
+        sums = owner.install_order_zero().sums(lanes[..., 0], inputs, rows)
         evidence = close(owner, rows, evidence, (presence, nominated))
         if owner.percept_delay:
             owner.keep_concept_activations(evidence, torch.as_tensor(rows, dtype=torch.long, device=evidence.device))
         ids = torch.tensor([owner.concept_id_at_row(row) for row in rows], device=values.device)
         when = torch.full_like(bank.where, self.model.present())
-        return ConceptualField(ids, evidence, bank.where, when, percepts)
+        return ConceptualField(ids, evidence, bank.where, when, percepts, sums=sums)
 
     def reverse(self, field):
         """The way back from what is read for: each basic percept's row
         that a concept of order zero of the field reads, by the Sigma's own
         way back (:meth:`Layers.SelectedSigma.reverse`, the chart undone
         and the weights inverted) from the concepts' values (for less
-        against) at each reading, kept within 0 to 1; at each place, the
+        against) at each reading, kept within 0 to 1; where a value is the
+        chart of the sum the Sigma read (``field.sums``), that sum, which the
+        chart's inverse cannot give back near one; at each place, the
         centroid of a percept of intensity times that degree, the greatest
         over the percepts. A row reads for only inside its region, so one
         is read for at a place. A thing's row gives its parts back in their
         order at their places, each its centroid times its degree
         (:meth:`BasicPercepts.BasicPercepts.thing_back`); where a thing's
         and a pixel's both give a place back, the lesser."""
-        from Layers import clamp_activation
+        from Layers import clamp_activation, bounded_atanh, EPS_LOG
         owner = self.model._concept_owner()
         basic = owner.basic_percepts
         A = self.dimensions
@@ -127,6 +131,13 @@ class NumericPercepts:
             mine = (rows >= 0) & (rows < sigma.nOutput)
             y = evidence.new_zeros(sigma.nOutput, *evidence.shape[1:3]).index_copy(
                 0, rows[mine], (evidence[..., 0] - evidence[..., 1])[mine])
+            a = bounded_atanh(y, EPS_LOG) if sigma.nonlinear else y
+            if field.sums is not None and sigma.nonlinear:
+                # Where a value is the chart of the sum the Sigma read, the
+                # sum: the chart's inverse loses the digits its value lost
+                # near one (and all of them at its bound).
+                sums = y.new_zeros(y.shape).index_copy(0, rows[mine], field.sums.to(y)[mine])
+                a = torch.where(torch.tanh(sums) == y, sums, a)
             # The basic percepts the Sigma reads: each of intensity, then each
             # thing; a row that holds no basic percept (not admitted, or with
             # no occurrence) is neither a value nor a thing.
@@ -139,8 +150,8 @@ class NumericPercepts:
             if felt or things:
                 # The inputs one step back are given, not reconstructed.
                 from Salience import past
-                degree = clamp_activation(sigma.reverse(y.to(sigma.value), felt + things,
-                                                        past(owner, y.to(sigma.value))), 0., 1.)
+                degree = clamp_activation(sigma.back_rows(a.to(sigma.value), felt + things,
+                                                          past(owner, y.to(sigma.value))), 0., 1.)
                 if felt:
                     codes = basic.felt(felt).to(degree)
                     values = (degree[:len(felt), :, :A] * codes[:, None, None]).amax(0).to(values)

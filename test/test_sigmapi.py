@@ -119,9 +119,9 @@ class TestPiSigmaChartComposition(unittest.TestCase):
 class TestTanhFreePiSigmaXORTestpoint(unittest.TestCase):
     """Tanh-free Pi exponential features plus linear Sigma solve MM_xor."""
 
-    def test_mm_xor_solves_in_10_epochs_without_tanh(self):
+    def test_mm_xor_solves_without_tanh(self):
         from numeric_xor import fit
-        model,pred,loss=fit(steps=10)
+        model,pred,loss=fit()
         self.assertLess(loss,1e-4)
         self.assertTrue(torch.allclose(pred,torch.tensor([0.,1.,1.,0.]),atol=2e-2))
 

@@ -97,54 +97,70 @@ def test_on_the_xor_gate_nothing_is_read_against_and_each_place_learns_the_other
 def test_a_link_is_learned_below_zero_at_order_zero():
     """What tells against a concept is learned on the link (§12.1): taught
     that a place's concept is absent where the conjunction is found, the
-    entry on the conjunction's row goes below zero, the concept reads
-    nothing there, and no other entry is made. The rows are read as
-    presences by the signed Sigma, with no Not; every number begins at its
-    start."""
-    from Layers import SelectedSigma
+    conjunction's row comes to be read by its not-value (the Not): a read
+    at zero is let go at the boundary (every 32 steps) and proposed again on
+    a side drawn anew, and the weight on the not-value grows: the
+    entry tells against, the concept reads nothing there, and no other
+    entry is made. The rows are read as presences; every number begins at
+    its start and stays at or above zero."""
+    from Layers import OrderZeroWiring, SelectedSigma
     sigma = SelectedSigma(3, 2, 2)
-    sigma.select([0], torch.tensor([[0, 2]]))
+    wiring = OrderZeroWiring(sigma, lambda: torch.ones(3, dtype=torch.bool), lambda: [0])
+    wiring.state(0, 0, own=True)
+    wiring.state(0, 2)
     own, link = sigma.find(0, 0), sigma.find(0, 2)
     presence = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [rows, cases]
     target = torch.tensor([1., 0.])       # the place alone; the place with the conjunction
     optimizer = torch.optim.SGD([sigma.value], lr=.05)
     before = sigma.nnz
-    for _ in range(400):
+    for step in range(800):
         optimizer.zero_grad()
         read = sigma(presence, [0, 1, 2], [0])[0]
         (torch.atanh(read.clamp(-.999, .999)) - target).square().sum().backward()
         optimizer.step()
+        if step % 32 == 31:
+            # The boundary: a read at zero is let go and proposed again.
+            wiring.select(optimizer=optimizer)
+    link = sigma.find(0, 2)
     weights = sigma.w().detach()
     read = sigma(presence, [0, 1, 2], [0])[0].detach()
     print(dict(own=float(weights[own]), link=float(weights[link]), read=read.tolist()))
     assert sigma.nnz == before and float(weights[link]) < 0. < float(weights[own])
+    assert bool(sigma.place_negated[link]) and bool((sigma.value >= 0).all())
     assert float(read[0]) > .5 and float(read[1]) < 2. ** -8
 
 
 def test_a_link_is_learned_by_a_weight_below_zero_one_order_up():
     """What tells against a concept is learned one order up (§12.1): a
     concept of order one reads a place's concept of order zero and the
-    conjunction's, each by a signed weight; taught that it is there with
-    the place alone and absent where the conjunction is found too, the
-    conjunction's weight goes below zero and the place's stays above. The
-    order-zero values are signed, each on its two lanes. Every number
-    begins at its start (drawn, not chosen) and is learned."""
-    from Layers import SelectedSigma
+    conjunction's; taught that it is there with the place alone and absent
+    where the conjunction is found too, the conjunction comes to be read by
+    its not-value (proposed on that side by the wiring at a boundary) and
+    the place by its value: the
+    effective weight on the conjunction is below zero, the place's above.
+    The order-zero values are signed, each on its two lanes. Every number
+    begins at its start (drawn, not chosen), is learned and stays at or
+    above zero."""
+    from Layers import OrderZeroWiring, SelectedSigma
     sigma = SelectedSigma(3, 1, 2)
-    sigma.select([0], torch.tensor([[0, 2]]))
+    wiring = OrderZeroWiring(sigma, lambda: torch.ones(3, dtype=torch.bool), lambda: [0])
+    wiring.state(0, 0, own=True)
+    wiring.state(0, 2)
     concepts = torch.tensor([[1., 1.], [0., 1.], [0., 1.]])   # [order-zero concepts, cases]
     target = torch.tensor([1., 0.])       # the place alone; the place with the conjunction
     optimizer = torch.optim.Adam([sigma.value], lr=2. ** -4)
     before = sigma.nnz
-    for _ in range(1 << 9):
+    for step in range(1 << 10):
         optimizer.zero_grad()
         read = sigma(concepts, [0, 1, 2], [0])[0]
         (read - target).square().sum().backward()
         optimizer.step()
+        if step % 32 == 31:
+            wiring.select(optimizer=optimizer)
     weights = sigma.weights().detach()[0]
     read = sigma(concepts, [0, 1, 2], [0])[0].detach()
     print(dict(weights=weights.tolist(), read=read.tolist()))
-    assert sigma.nnz == before
+    assert sigma.nnz == before and bool((sigma.value >= 0).all())
     assert float(weights[1]) < 0. < float(weights[0])
     assert float(read[0]) > .5 and abs(float(read[1])) < .5
 
@@ -277,7 +293,7 @@ def test_both_is_read_one_order_up_across_the_concepts_a_concept_reads():
     weigh(cs, cs.add_concept_edge(tableware, spoon), 1.)
     weigh(cs, cs.add_concept_edge(tableware, fork), 1.)
     weigh(cs, cs.add_concept_edge(cutlery, knife), 1.)
-    weigh(cs, cs.add_concept_edge(cutlery, fork), -1.)
+    weigh(cs, cs.add_concept_edge(cutlery, fork), 1., negated=True)
     only_stated(cs._concept_allocator.layer(0), tableware, cutlery)
     lanes = torch.zeros(sum(cs._order_caps()), 1, 4, 2)
     # Reading 0: a spoon alone. 1: a spoon and a fork. 2: a spoon alone.
@@ -377,7 +393,7 @@ def test_both_above_reads_each_page_by_its_own_bindings(monkeypatch):
     weigh(cs, cs.add_concept_edge(tableware, spoon), 1.)
     weigh(cs, cs.add_concept_edge(tableware, fork), 1.)
     weigh(cs, cs.add_concept_edge(cutlery, knife), 1.)
-    weigh(cs, cs.add_concept_edge(cutlery, fork), -1.)
+    weigh(cs, cs.add_concept_edge(cutlery, fork), 1., negated=True)
     lanes = torch.zeros(sum(cs._order_caps()), 1, 4, 2)
     lanes[spoon, 0, :3, 0] = 1.
     lanes[fork, 0, 0, 1] = 1.

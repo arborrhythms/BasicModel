@@ -354,12 +354,13 @@ The seam between perceptual and relational definition is operational in the
 forward, which has one terminal cutover
 ([Architecture](Architecture.md#a-symbolic-weights-the-two-phase-forward)).
 At it the first Pi reads the basic percepts present, each a presence from 0
-to 1, and each order-0 concept reads `sigmaInputs` of those values, chosen
-through the wiring space, with signed weights, and runs from -1 to 1; above it
-the one structure repeats: a Pi makes symbols over the concepts of every
-lower order, the ternary layer joins each symbol's two lanes into one signed
-value, and a Sigma makes the concepts of the next order from
-those symbols
+to 1, the Not gives each presence and its not-value, and each order-0
+concept reads `sigmaInputs` of those values and not-values, chosen through
+the wiring space, with weights at zero or above, and runs from -1 to 1; above
+it the one structure repeats: a Pi makes symbols over the concepts of every
+lower order, each symbol's value is for less against its two lanes, the Not
+gives that value and its not-value, and a Sigma makes the concepts of the
+next order from those
 ([Architecture](Architecture.md#sigma-and-pi-layers)).
 An order-0 concept is thus
 defined by its perceptual features, and a concept of order $\ge 1$ by its
@@ -494,8 +495,10 @@ with triangular factors and a diagonal scale so forward and reverse share the
 same learned transform without forming a dense inverse on every call. Each lane
 of a square `PiLayer3` is such a map in the log domain, so the Pi inverts
 exactly; the Sigma (`SelectedSigma`) is $y_c = \tanh(\sum_i w_{ci} s_i)$
-over the basic percepts' presences at order zero and the signed values the
-ternary layer gives above it, with signed weights and no bias, and returns its input by least squares where there are enough
+over the values and not-values the Not gives, of the basic percepts'
+presences at order zero and of the symbols' for less against above it, with
+weights at zero or above and no bias, and returns its input by least squares,
+on the effective matrix, where there are enough
 concepts. See
 [Architecture.md](Architecture.md#sigma-and-pi-layers) for the contract.
 

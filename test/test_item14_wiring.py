@@ -22,18 +22,24 @@ ladders (:meth:`ConceptStore.tied_pairs`); at the top order the statement
 is refused and counted.
 
 A statement states its pair and gives neither a weight nor a side. Every
-number of every Sigma is signed. Order zero reads each basic percept's
-presence with no Not, from 0 to 1, and a concept of order zero, as every
-concept, is a value from -1 to 1 on its two lanes, the unsigned split of
-its sign: a present percept read by a weight below zero can lower it below
-nothing; an absent one contributes nothing.
-Above it each column's two lanes are one signed value, for less against
-(:class:`Layers.TernaryLayer`, no learned number), and a weight below zero
-reads it denied."""
+order is a Pi, a Not and a Sigma: the Not (:class:`Layers.NotLayer`, no
+learned number) gives each thing's value and its not-value, the value with
+its sign changed times ``architecture.notScale``; every number of every
+Sigma is held at or above zero (a diagonal at or above one), on a value or
+on a not-value. Order zero reads each basic percept's presence, from 0 to
+1, and a concept of order zero, as every concept, is a value from -1 to 1
+on its two lanes, the unsigned split of its sign: a present percept read by
+its not-value can lower it below nothing; an absent one contributes
+nothing. Above it each column's value is its for less against. A thing's
+value and its not-value are two candidates of the wiring: a read new to a
+list is proposed on a side drawn at even odds, and a read at zero is let go
+when the list is selected again, at the boundary, so that it may be
+proposed again on a side drawn anew (:meth:`Layers.SelectedSigma.draw_sides`,
+:meth:`Layers.SelectedSigma.release_zeros`)."""
 import pytest
 import torch
 
-from Layers import ConceptStore, Layer, SelectedSigma, TernaryLayer, WiringSelector, WiringSpace, signed_lanes
+from Layers import ConceptStore, Layer, NotLayer, OrderZeroWiring, SelectedSigma, WiringSelector, WiringSpace, signed_lanes
 from symbol_fixtures import readable, store_columns, wire_percepts, write_place
 from test_cs_sparse_weights import _cs, _mint_row
 
@@ -83,8 +89,8 @@ def _recording():
 
 def test_a_diagonal_begins_near_one_and_every_other_entry_at_the_random_start():
     """A row's first symbol is its slot's diagonal, begun at one plus the
-    start drawn; the others at the start drawn, signed; nothing else gives
-    a number."""
+    size of the start drawn; the others at the size of the start drawn;
+    nothing else gives a number."""
     sigma = SelectedSigma(16, 2, 3)
     starts, original, recorded = _recording()
     Layer.random_start = staticmethod(recorded)
@@ -94,14 +100,14 @@ def test_a_diagonal_begins_near_one_and_every_other_entry_at_the_random_start():
         Layer.random_start = staticmethod(original)
     value = sigma.value.detach().view(2, 3)
     assert sigma.diagonal(1) == 3 and sigma.diagonal(0) is None and int(sigma.held[1]) == 4
-    drawn = torch.cat([s.reshape(-1) for s in starts])
+    drawn = torch.cat([s.reshape(-1) for s in starts]).abs()
     print(dict(value=value[1].tolist(), drawn=drawn.tolist()))
     assert float(value[1, 0]) in (1. + drawn).tolist()
     assert float(value[1, 1]) in drawn.tolist() and abs(float(value[1, 1])) < .5
     assert float(value[1, 2]) == 0. and float(value[0].abs().sum()) == 0.
     # W at the diagonal is its d; at the entry on a symbol no slot holds, its number.
     W = sigma.weights().detach()
-    assert float(W[1, 0]) == float(value[1, 0]) and float(W[1, 1]) == float(value[1, 1])
+    assert float(W[1, 0]) == float(value[1, 0]) and abs(float(W[1, 1])) == float(value[1, 1])
 
 
 def test_a_kept_index_keeps_its_number_and_a_new_one_begins_anew():
@@ -200,12 +206,12 @@ def test_the_way_back_is_exact_down_then_up_and_up_then_down():
     and the others' (an entry of U or of L by the order of the slots; L's
     products fall at pairs read): reading back what the way back gives
     returns the concepts' sums, and the way back of a read of the held
-    inputs returns them. A weight below zero is undone as any other."""
+    inputs returns them. A read of a not-value (input 2 by concept 0,
+    input 1 by concept 2) is undone as any other."""
     sigma = _trained(SelectedSigma(8, 3, 3, nonlinear=False))
-    sigma.select([0, 1, 2], torch.tensor([[1, 2, 4], [2, 1, 4], [4, 1, 2]]))
+    sigma.select([0, 1, 2], torch.tensor([[1, 2 + 8, 4], [2, 1, 4], [4, 1 + 8, 2]]))
     _trained(sigma)
-    with torch.no_grad():
-        sigma.value[1] = -sigma.value[1].abs()
+    assert sigma.place_negated.view(3, 3).tolist() == [[False, True, False], [False] * 3, [False, True, False]]
     kinds = sigma.place_kind.view(3, 3).tolist()
     print(dict(kinds=kinds, upper=sigma.depth_upper, lower=sigma.depth_lower))
     assert [k[0] for k in kinds] == [SelectedSigma.DIAGONAL] * 3 and sigma.depth_lower > 0
@@ -514,7 +520,7 @@ def test_the_tied_pairs_are_the_concepts_that_read_each_other():
     A2, B2 = store.ladder_rows_of(A)[2], store.ladder_rows_of(B)[2]
     sigma, start = store.order_sigma(2), store.order_start(2)
     write_place(sigma, A2 - start, store.column_of_row(B), .25)
-    write_place(sigma, B2 - start, store.column_of_row(A), -.5)
+    write_place(sigma, B2 - start, store.column_of_row(A), .5, negated=True)
     found = store.tied_pairs()
     print(found)
     assert len(found) == 1
@@ -554,7 +560,7 @@ def _read_up(store, present, orders):
     columns = torch.arange(store.nInput)
     for order in orders:
         sigma, start = store.order_sigma(order), store.order_start(order)
-        values = TernaryLayer.difference(store.column_lanes(lanes))
+        values = NotLayer.difference(store.column_lanes(lanes))
         read = sigma(values, columns, torch.arange(sigma.nOutput))
         lanes = torch.cat((lanes[:start], signed_lanes(read), lanes[start + sigma.nOutput:]))
     return lanes
@@ -613,7 +619,8 @@ def test_mutual_parthood_is_learned_by_repeated_reads():
 
 def test_a_statement_gives_neither_a_weight_nor_a_side():
     """A stated pair's number is a start (a diagonal's near one, another
-    entry's small and signed); the statement takes no side, and a floating
+    entry's small, on a side the wiring draws); the statement takes no
+    side, and a floating
     symbol is a pair pointing at one owner."""
     cs = _cs(nS=64, order=2)
     x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
@@ -650,26 +657,35 @@ def test_a_brought_concept_holds_its_row_as_its_diagonal_and_nothing_else_moves(
     assert torch.equal(sigma.value.detach(), after)
 
 
-def test_a_pair_read_by_a_weight_above_zero_and_below_it():
-    """Row 1 states column 3 (lanes .8 for, .2 against): read by its weight
-    w it gives tanh(w * .6); by -w, tanh(-w * .6); the way back gives the
-    column its sum over the weight."""
+def test_a_pair_read_by_its_value_and_by_its_not_value():
+    """Row 1 states column 5 (its diagonal) and column 3 (lanes .8 for, .2
+    against, its value .6): read by a weight w on the value it gives
+    tanh(w * .6); on the not-value, tanh(-w * .6), and with ``notScale``
+    one half, tanh(-w * .3). The way back of the diagonal gives its column
+    its sum over the weight."""
     store = ConceptStore(8, 3, blocks=(1, 2))
+    store.state(1, 5)
     store.state(1, 3)
     sigma = store.order_sigma(1)
-    w = float(sigma.entry([0], [3])[0])
+    with torch.no_grad():
+        sigma.value.view(sigma.nOutput, sigma.K)[0, 2:] = 0.
     lanes = torch.zeros(store.nInput, 1, 2)
     lanes[3, 0] = torch.tensor([.8, .2])
-    for n in (1., -1.):
-        write_place(sigma, 0, 3, n * w)
-        read = sigma(TernaryLayer.difference(lanes), torch.arange(store.nInput), [0])
-        print(n, read.tolist())
-        torch.testing.assert_close(read[0, 0], torch.tanh(torch.tensor(n * w * .6)))
-        back = sigma.back_rows(torch.tensor([[.5], [0.]]), [3])
-        torch.testing.assert_close(back[0, 0], torch.tensor(.5 / (n * w)))
-    # The way down: a weight's sign passes the pair as it is or exchanged.
+    w = .5
+    for negated, scale, expected in ((False, 1., .3), (True, 1., -.3), (True, .5, -.15)):
+        sigma.negation.scale = scale
+        write_place(sigma, 0, 3, w, negated=negated)
+        read = sigma(NotLayer.difference(lanes), torch.arange(store.nInput), [0])
+        print(negated, scale, read.tolist())
+        torch.testing.assert_close(read[0, 0], torch.tanh(torch.tensor(expected)))
+        assert float(sigma.w(unsigned=True)[sigma.find(0, 3)]) == pytest.approx(w)
+    sigma.negation.scale = 1.
+    d = float(sigma.entry([0], [5])[0])
+    back = sigma.back_rows(torch.tensor([[.5], [0.]]), [5])
+    torch.testing.assert_close(back[0, 0], torch.tensor(.5 / d))
+    # The way down: a weight's effective sign passes the pair as it is or exchanged.
     pair = torch.tensor([[.8, .2], [.8, .2]])
-    torch.testing.assert_close(TernaryLayer.exchange(pair, torch.tensor([1., -1.])),
+    torch.testing.assert_close(NotLayer.exchange(pair, torch.tensor([1., -1.])),
                                torch.tensor([[.8, .2], [.2, .8]]))
 
 
@@ -679,38 +695,128 @@ def _learn(store, steps, optimizer, lanes, target):
     sigma = store.order_sigma(1)
     for _ in range(steps):
         optimizer.zero_grad()
-        read = sigma(TernaryLayer.difference(lanes), torch.arange(store.nInput), torch.arange(sigma.nOutput))
+        read = sigma(NotLayer.difference(lanes), torch.arange(store.nInput), torch.arange(sigma.nOutput))
         (read - target).square().sum().backward()
         optimizer.step()
 
 
-def test_evidence_against_carries_the_weight_below_zero():
-    """Row 1 states column 3, which is shown against alone, and its read is
-    taught toward one: the weight, begun near one (the slot's diagonal), is
-    carried below zero by the gradient alone, and the read goes above zero.
-    Nothing is written by hand."""
+def test_evidence_against_admits_the_not_value():
+    """Row 1 states column 5 (its diagonal) and column 3, which is shown
+    against alone, and its read is taught toward one, the lists selected
+    again every sixteen steps (the boundary). Where the place reads 3's
+    value (its side is drawn), its weight falls to zero, and at the
+    boundary the list lets it go and the wiring proposes 3 again on a side
+    drawn anew, until it reads 3's not-value, whose weight grows; the read
+    goes above zero; the denials list it. Nothing is written by hand."""
     store = ConceptStore(8, 3, blocks=(1, 2))
+    store.state(1, 5)
     store.state(1, 3)
     sigma = store.order_sigma(1)
+    place = sigma.find(0, 3)
     lanes = torch.zeros(store.nInput, 1, 2)
     lanes[3, 0, 1] = 1.
     optimizer = torch.optim.Adam([sigma.value], lr=2 ** -5)
-    weights = []
-    for _ in range(64):
+    weights = [(bool(sigma.place_negated[place]), float(sigma.w(unsigned=True)[place]))]
+    for step in range(256):
         _learn(store, 1, optimizer, lanes, 1.)
-        weights.append(float(sigma.weights()[0, 0]))
+        if step % 16 == 15:
+            store.select()
+        place = sigma.find(0, 3)
+        weights.append((bool(sigma.place_negated[place]), float(sigma.w(unsigned=True)[place])))
     print(dict(weights=weights[::8]))
-    assert weights[0] > 0. and weights[-1] < 0.
-    read = sigma(TernaryLayer.difference(lanes), torch.arange(store.nInput), [0])
+    assert weights[-1][0] and weights[-1][1] > 0.
+    assert all(w >= 0. for _, w in weights)
+    read = sigma(NotLayer.difference(lanes), torch.arange(store.nInput), [0])
     assert float(read[0, 0]) > 0.
     assert any(order == 1 and concept == 1 and input == 3 for order, concept, input, _ in store.denials())
 
 
-def test_an_order_zero_concept_reads_presences_by_weights_with_no_not(monkeypatch):
-    """Weights .5 on percept p and .25 on q, nothing elsewhere: the value is
-    nothing with nothing present and above zero with either present, on
-    the for lane, the against lane at nothing; an absent percept moves
-    nothing. The read does not call the TernaryLayer."""
+def _xor_percepts():
+    """The four readings of two places x and y, each reading's percepts
+    ``[4, x or y, x, y, x and y]`` (each 0 to 1), and the answers of
+    exclusive-or."""
+    X = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]])
+    P = torch.stack([X.amax(1), X[:, 0], X[:, 1], X.prod(1)], 1)
+    return P.T.contiguous(), torch.tensor([0., 1., 1., 0.])
+
+
+def _xor_taught(scale, steps=2048):
+    """One concept of order zero over the four percepts of
+    :func:`_xor_percepts`, its own the first (its diagonal), wired by an
+    order-zero wiring and taught exclusive-or with the Not at ``scale``,
+    its list selected again every 64 steps (the boundary)."""
+    P, T = _xor_percepts()
+    sigma = SelectedSigma(4, 1, 4)
+    sigma.negation.scale = float(scale)
+    wiring = OrderZeroWiring(sigma, lambda: torch.ones(4, dtype=torch.bool), lambda: [0])
+    wiring.state(0, 0, own=True)
+    sigma.select([0], torch.tensor([[0, 1, 2, 3]]))
+    optimizer = torch.optim.Adam([sigma.value], lr=2 ** -5)
+    for step in range(steps):
+        y = sigma(P, torch.arange(4), [0])[0]
+        loss = ((y - T) ** 2).mean()
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+        if step % 64 == 63:
+            # The boundary: a read at zero is let go and proposed again.
+            wiring.select(optimizer=optimizer)
+    return sigma, sigma(P, torch.arange(4), [0])[0].detach()
+
+
+def test_exclusive_or_is_learned_at_order_zero_through_the_not():
+    """``notScale`` one: from random starts, exclusive-or of x and y, read
+    from the percepts x or y, x, y and x and y, is learned by one concept of
+    order zero, unseeded, every time: x and y is read by its not-value
+    (proposed on that side by the wiring), and every weight is at or above
+    zero."""
+    for _ in range(4):
+        sigma, y = _xor_taught(1.)
+        print(dict(y=y.tolist(), reads=sigma.reads(0), weights=sigma.value.tolist()))
+        assert float((y - _xor_percepts()[1]).abs().max()) < .1
+        assert 3 + 4 in sigma.reads(0) and bool((sigma.value >= 0).all())
+
+
+def test_with_the_not_off_no_present_thing_lowers_a_concept_and_exclusive_or_is_not_learned():
+    """``notScale`` nothing (the Not off, Erasmus): no concept reading is
+    below zero, and so a reading with x and y both present is never below
+    one with x alone: exclusive-or is not learned."""
+    P, T = _xor_percepts()
+    sigma, y = _xor_taught(0.)
+    print(dict(y=y.tolist(), reads=sigma.reads(0)))
+    assert bool((y >= 0).all()) and float(y[3]) >= float(y[2]) - 1e-6
+    assert float((y - T).abs().max()) > .25
+    # Nothing on a not-value reads anything at nothing.
+    sigma.select([0], torch.tensor([[0, 1, 2, 3 + 4]]))
+    with torch.no_grad():
+        sigma.value[3] = 4.
+    assert bool((sigma(P, torch.arange(4), [0]) >= 0).all())
+
+
+def test_a_not_scale_between_scales_every_not_value():
+    """``notScale`` one half: a not-value read at weight w lowers the
+    concept by half of what it does at one; exclusive-or is still learned."""
+    P, T = _xor_percepts()
+    sigma = SelectedSigma(4, 1, 2)
+    sigma.select([0], torch.tensor([[1, 3 + 4]]))
+    with torch.no_grad():
+        sigma.value.copy_(torch.tensor([1., 1.]))
+    full = sigma.sums(P, torch.arange(4), [0])[0].detach()
+    sigma.negation.scale = .5
+    half = sigma.sums(P, torch.arange(4), [0])[0].detach()
+    torch.testing.assert_close(full, P[1] - P[3])
+    torch.testing.assert_close(half, P[1] - .5 * P[3])
+    sigma, y = _xor_taught(.5)
+    print(dict(y=y.tolist(), reads=sigma.reads(0), weights=sigma.value.tolist()))
+    assert float((y - T).abs().max()) < .1
+
+
+def test_an_order_zero_concept_reads_presences_by_weights_on_their_values(monkeypatch):
+    """Weights .5 on percept p's value and .25 on q's, nothing elsewhere:
+    the value is nothing with nothing present and above zero with either
+    present, on the for lane, the against lane at nothing; an absent
+    percept moves nothing. A percept is never brought to a for less
+    against (no :meth:`NotLayer.difference`)."""
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
@@ -720,9 +826,8 @@ def test_an_order_zero_concept_reads_presences_by_weights_with_no_not(monkeypatc
     write_place(sigma, x, q, .25)
 
     def refused(*args, **kwargs):
-        raise AssertionError('order zero reads no TernaryLayer')
-    monkeypatch.setattr(TernaryLayer, 'difference', refused)
-    monkeypatch.setattr(TernaryLayer, 'forward', refused)
+        raise AssertionError('order zero takes no for less against')
+    monkeypatch.setattr(NotLayer, 'difference', refused)
 
     def read(p_present, q_present):
         lanes = torch.zeros(2, 1, 1, 2)
@@ -779,8 +884,8 @@ def test_the_way_back_to_order_zero_is_one_signed_number_for_each_presence(monke
 
     def refused(*args, **kwargs):
         raise AssertionError('the way back to order zero takes no Not')
-    monkeypatch.setattr(TernaryLayer, 'difference', refused)
-    monkeypatch.setattr(TernaryLayer, 'exchange', refused)
+    monkeypatch.setattr(NotLayer, 'difference', refused)
+    monkeypatch.setattr(NotLayer, 'exchange', refused)
     sigma = SelectedSigma(3, 2, 3)
     sigma.select([1], torch.tensor([[0, 1, 2]]))
     assert sigma.diagonal(1) == 3
@@ -810,8 +915,8 @@ def test_a_definitions_entry_on_a_basic_percept_reads_its_presence_by_signed_wei
     cs._concept_allocator.layer(0).percept_entries[(x, p)] = -.5
 
     def refused(*args, **kwargs):
-        raise AssertionError('a basic percept is read with no TernaryLayer')
-    monkeypatch.setattr(TernaryLayer, 'difference', refused)
+        raise AssertionError('a basic percept is read with no for less against')
+    monkeypatch.setattr(NotLayer, 'difference', refused)
 
     def read(present):
         lanes = torch.zeros(1, 1, 1, 2)
@@ -923,7 +1028,7 @@ def test_a_checkpoint_keeps_the_positions_the_tables_the_numbers_and_the_slots()
     store.state(4, 7)
     store.select()
     with torch.no_grad():
-        store.order_sigma(1).value[:3] = torch.tensor([-1., .5, 0.])
+        store.order_sigma(1).value[:3] = torch.tensor([1., .5, 0.])
     saved = store.orders_state()
     again = ConceptStore(40, 6, blocks=(2, 2, 2))
     again.load_orders_state(saved)
@@ -973,18 +1078,25 @@ def test_an_older_checkpoint_is_refused():
         sigma.load_state_dict(dict(value=torch.zeros(8)))
 
 
-def test_the_ternary_layer_gives_for_less_against_and_has_no_parameter():
-    """(d) The TernaryLayer's read is one call over every pair, ``[pairs,
-    ...]`` in and out: each pair's for less against, graded, within -1 to
-    1; it holds no parameter and no buffer."""
-    layer = TernaryLayer(5)
-    assert not list(layer.parameters()) and not list(layer.buffers())
+def test_the_not_gives_the_value_and_the_not_value_and_has_no_parameter():
+    """(d) The Not holds no parameter and no buffer. From each thing's value
+    it gives the value and the not-value, the value with its sign changed
+    times its scale, ``[things, ..., 2]``, an absent thing's both at
+    nothing; a symbol's value is its for less against, graded, within -1 to
+    1, in one call over every pair."""
+    layer = NotLayer(5)
+    assert not list(layer.parameters()) and not list(layer.buffers()) and layer.scale == 1.
     pairs = torch.tensor([[.8, .2], [.1, .7], [1., 0.], [0., 1.], [.5, .5]])
     lanes = pairs[:, None, None].expand(5, 3, 4, 2)
-    read = layer(lanes)
-    assert read.shape == (5, 3, 4)
-    torch.testing.assert_close(read[:, 0, 0], torch.tensor([.6, -.6, 1., -1., 0.]))
-    assert float(layer(torch.tensor([[2., 0.], [0., 2.]])).abs().max()) == 1.
+    value = layer.difference(lanes)
+    assert value.shape == (5, 3, 4)
+    torch.testing.assert_close(value[:, 0, 0], torch.tensor([.6, -.6, 1., -1., 0.]))
+    assert float(layer.difference(torch.tensor([[2., 0.], [0., 2.]])).abs().max()) == 1.
+    torch.testing.assert_close(layer(torch.tensor([.6, 0., .25])), torch.tensor([[.6, -.6], [0., 0.], [.25, -.25]]))
+    layer.scale = .5
+    torch.testing.assert_close(layer(torch.tensor([.6])), torch.tensor([[.6, -.3]]))
+    with pytest.raises(ValueError):
+        NotLayer(2, scale=2.)
 
 
 def _order_zero_lanes(cs, store, percepts, present, rows):
@@ -1001,20 +1113,22 @@ def _order_zero_lanes(cs, store, percepts, present, rows):
 
 def _order_one(store, lanes, row):
     """Store row ``row``'s value (order one), read from the columns of the
-    rows' ``lanes`` through the TernaryLayer and its Sigma."""
+    rows' ``lanes`` through the Not and its Sigma."""
     order, sigma, local = store.sigma_of(row)
     assert order == 1
-    values = TernaryLayer.difference(store.column_lanes(lanes))
+    values = NotLayer.difference(store.column_lanes(lanes))
     return sigma(values, torch.arange(store.nInput), torch.tensor([local]))[0, 0]
 
 
-def test_a_weight_below_zero_at_order_zero_lowers_a_concept_below_nothing():
-    """(a) With p's weight at one and q's at -.5 (written by hand), the
-    concept reads tanh(1) with p alone, less with p and q, and tanh(-.5)
-    with q alone, on its against lane: a present inhibiting percept takes
-    it below nothing. Taught toward minus one from random presences, the
-    Sigma's weights go below zero and so do the concepts' values, each on
-    its against lane alone."""
+def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
+    """(a) With p's weight at one and .5 on q's not-value (written by
+    hand), the concept reads tanh(1) with p alone, less with p and q, and
+    tanh(-.5) with q alone, on its against lane: a present inhibiting
+    percept takes it below nothing. Taught toward minus one from random
+    presences, the lists selected again every eight steps (the boundary),
+    the wiring comes to read not-values and the concepts' values go below
+    zero, each on its against lane alone;
+    no weight is below zero."""
     cs = _cs(nS=64, order=2)
     rows = [_mint_row(cs, 0, 9001 + k) for k in range(3)]
     x = rows[0]
@@ -1025,7 +1139,7 @@ def test_a_weight_below_zero_at_order_zero_lowers_a_concept_below_nothing():
     for row in rows[1:]:
         wire_percepts(cs, row, *percepts)
     write_place(sigma, x, p, 1.)
-    write_place(sigma, x, q, -.5)
+    write_place(sigma, x, q, .5, negated=True)
 
     def read(p_present, q_present):
         lanes = torch.zeros(2, 1, 1, 2)
@@ -1043,28 +1157,43 @@ def test_a_weight_below_zero_at_order_zero_lowers_a_concept_below_nothing():
         lanes = torch.zeros(len(percepts), presence.shape[1], 1, 2)
         lanes[..., 0, 0] = presence
         return cs.order_zero_field(lanes, percepts, torch.tensor(rows))
-    for _ in range(32):
+    for step in range(64):
         optimizer.zero_grad()
         (field(torch.rand(len(percepts), 8))[..., 0] + 1.).square().sum().backward()
         optimizer.step()
+        if step % 8 == 7:
+            cs.order_zero_wiring.select(optimizer=optimizer)
     read = field(torch.rand(len(percepts), 64)).detach()
-    print(dict(least_weight=float(sigma.w().min()), least_value=float(read[..., 0].min())))
-    assert float(sigma.w().min()) < 0.
+    print(dict(least_weight=float(sigma.value.min()), least_value=float(read[..., 0].min())))
+    assert float(sigma.value.min()) >= 0. and float(sigma.w().min()) < 0.
+    assert len(cs._concept_allocator.layer(0).denials(sigma)) > 1
     assert float(read[..., 1].max()) > 0.
     assert float((read[..., 0] * read[..., 1]).abs().max()) == 0.
 
 
-def test_a_weight_below_zero_at_order_one_on_a_present_concept_gives_a_value_below_zero():
+def _reader_of_second(cs, first, second):
+    """A concept of order one stated on ``first`` (its diagonal, on the
+    value) and then on ``second``, so that the second may be read by its
+    value or its not-value."""
+    B = _mint_row(cs, 1, 9102)
+    cs.add_concept_edge(B, first)
+    cs.add_concept_edge(B, second)
+    return B
+
+
+def test_a_not_value_at_order_one_of_a_present_concept_gives_a_value_below_zero():
     """(b) A of order one reads the column of the order-zero concept x:
-    with x's percept present, x is above zero; read by a weight of one, A
-    is above zero; by minus one, A is below zero, its negative."""
+    with x's percept present, x is above zero; read by a weight of one on
+    its value, A is above zero; by one on its not-value, A is below zero,
+    its negative."""
     cs, (x, y, A) = _kind()
     store = cs._concept_allocator.layer(0)
     basic = cs.basic_percepts
     p = basic.promote(basic.reserve((7,), ()))
     write_place(wire_percepts(cs, x, p), x, p, 1.)
+    A = _reader_of_second(cs, y, x)
     order, sigma, local = store.sigma_of(A)
-    column = store.stated_columns(A)[0]
+    column = store.stated_columns(A)[1]
     assert store.column_row(column) == x
     with torch.no_grad():
         sigma.value.view(sigma.nOutput, sigma.K)[local] = 0.
@@ -1072,61 +1201,69 @@ def test_a_weight_below_zero_at_order_one_on_a_present_concept_gives_a_value_bel
     lanes = _order_zero_lanes(cs, store, [p], [1.], [x, y])
     assert float(lanes[x, 0, 0]) > 0. and float(lanes[x, 0, 1]) == 0.
     plain = _order_one(store, lanes, A)
-    write_place(sigma, local, column, -1.)
+    with torch.no_grad():
+        sigma.value.view(sigma.nOutput, sigma.K)[local] = 0.
+    write_place(sigma, local, column, 1., negated=True)
     denied = _order_one(store, lanes, A)
     print(dict(x=lanes[x, 0].tolist(), plain=float(plain), denied=float(denied)))
     assert float(plain) > 0. and float(denied) < 0.
     torch.testing.assert_close(denied, -plain)
 
 
-def test_an_absent_input_gives_nothing_whatever_its_weights_sign():
+def test_an_absent_input_gives_nothing_whatever_its_read():
     """(c) With x's percept absent, x is at nothing, and A, reading x alone
-    by a weight of one or of minus one, is at nothing; at order zero, an
-    absent percept read by a weight below zero gives what a percept left
-    out gives."""
+    by a weight of one on its value or on its not-value, is at nothing; at
+    order zero, an absent percept read by its not-value gives what a
+    percept left out gives."""
     cs, (x, y, A) = _kind()
     store = cs._concept_allocator.layer(0)
     basic = cs.basic_percepts
     p, q = basic.promote(basic.reserve((7,), ())), basic.promote(basic.reserve((8,), ()))
     zero = wire_percepts(cs, x, p, q)
     write_place(zero, x, p, 1.)
+    A = _reader_of_second(cs, y, x)
     order, sigma, local = store.sigma_of(A)
-    column = store.stated_columns(A)[0]
+    column = store.stated_columns(A)[1]
     with torch.no_grad():
         sigma.value.view(sigma.nOutput, sigma.K)[local] = 0.
     lanes = _order_zero_lanes(cs, store, [p], [0.], [x, y])
     assert float(lanes[x].abs().sum()) == 0.
-    for weight in (1., -1.):
-        write_place(sigma, local, column, weight)
+    for negated in (False, True):
+        write_place(sigma, local, column, 1., negated=negated)
         assert float(_order_one(store, lanes, A)) == 0.
-    write_place(zero, x, q, -.5)
+    write_place(zero, x, q, .5, negated=True)
     with_q = cs.order_zero_field(torch.tensor([[[[1., 0.]]], [[[0., 0.]]]]), [p, q], torch.tensor([x]))
     without = cs.order_zero_field(torch.tensor([[[[1., 0.]]]]), [p], torch.tensor([x]))
     assert torch.equal(with_q, without)
 
 
-def test_the_denials_are_exactly_the_entries_below_zero():
+def test_the_denials_are_exactly_the_not_values_read():
     """(e) :meth:`ConceptStore.denials` gives ``(order, concept, input,
-    weight)`` for each entry below zero, of every order and, given it, of
-    the order-zero Sigma, and nothing else."""
+    weight)`` for each entry on a not-value whose weight is above zero, of
+    every order and, given it, of the order-zero Sigma, and nothing else;
+    every weight it gives is at or above zero."""
     store = ConceptStore(8, 4, blocks=(1, 2, 1))
     store.state(1, 3)
+    store.state(1, 4)
     store.state(2, 4)
+    store.state(2, 6)
     store.state(3, 5)
+    store.state(3, 7)
     zero = SelectedSigma(4, 2, 4)
-    zero.select([0, 1], torch.arange(4).repeat(2, 1))
+    zero.select([0, 1], torch.tensor([[0, 1 + 4, 2, 3 + 4], [2 + 4, 1, 3 + 4, -1]]))
     with torch.no_grad():
-        zero.value.copy_(torch.tensor([.5, -.25, 0., -1., .125, .5, -.5, .25]))
-    write_place(store.order_sigma(1), 1, 4, -.75)
-    write_place(store.order_sigma(2), 0, 5, -.5)
-    expected = [(0, 0, 1, -.25), (0, 0, 3, -1.), (0, 1, 2, -.5)]
+        zero.value.copy_(torch.tensor([1.5, .25, 0., 1., .5, .75, 0., 0.]))
+    write_place(store.order_sigma(1), 0, 4, .75, negated=True)
+    write_place(store.order_sigma(2), 0, 7, .5, negated=True)
+    expected = [(0, 0, 1, .25), (0, 0, 3, 1.), (0, 1, 2, .5)]
     for order in (1, 2):
         sigma, start = store.order_sigma(order), store.order_start(order)
-        W, read = sigma.weights().detach(), sigma.owner_table()
+        W, read = sigma.w(unsigned=True).detach().view(sigma.nOutput, sigma.K), sigma.owner_table()
+        negated = sigma.place_negated.view(sigma.nOutput, sigma.K)
         expected += [(order, start + r, int(read[r, k]), float(W[r, k]))
-                     for r, k in (W < 0).nonzero().tolist()]
+                     for r, k in ((W > 0) & negated).nonzero().tolist()]
     found = store.denials(zero)
     print(found)
     assert found == expected
-    assert (1, 2, 4, pytest.approx(-.75)) in found and (2, 3, 5, pytest.approx(-.5)) in found
-    assert all(weight < 0 for *_, weight in found)
+    assert (1, 1, 4, pytest.approx(.75)) in found and (2, 3, 7, pytest.approx(.5)) in found
+    assert all(weight > 0 for *_, weight in found)

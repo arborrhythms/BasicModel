@@ -1098,13 +1098,15 @@ greedy path.
 
 The concepts of order zero are the Sigma of the first layer
 (`SelectedSigma`): for a concept $c$, $y_c = \tanh(\sum_i w_{ci} s_i)$ in
--1..1, the sum over its entries, $w_{ci}$ signed and $s_i$ the presence of
-basic percept row $i$, from 0 to 1; there is no bias, and one concept for
+-1..1, the sum over its entries, $w_{ci}$ at zero or above and $s_i$ the
+presence of basic percept row $i$, from 0 to 1, or its not-value, as the Not
+gives them; there is no bias, and one concept for
 each basic percept ([Architecture](Architecture.md#sigma-and-pi-layers)). A
 concept reads at most `sigmaInputs` rows, chosen through the wiring space:
 its own row at a weight starting at one, and the others at a small random
 start, as at every order; the network then learns its weights. The gradient
-makes a denial where it carries a weight through zero. A concept gains or
+makes a denial where it raises the weight of a not-value the wiring
+proposed. A concept gains or
 loses inputs only between sentences, with consolidation. The Sigma of order
 zero takes no sparsity penalty. Entries above it are learned under a penalty
 on the entries of the Pi and of the Sigma alike, which thins the values of

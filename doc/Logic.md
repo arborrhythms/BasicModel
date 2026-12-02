@@ -27,8 +27,8 @@ test or accumulate the resulting propositions.
 > all zeros, *wholes* top-down from all ones); **basic percept** = a row of
 > the first Pi over its parts and wholes, nominated by MTM; **concept** = a
 > ConceptualSpace thing, one signed value whose size is its certainty: an
-> order-zero concept is a Sigma, with signed weights, over the presences of
-> the basic percepts it reads, and a concept of a higher order a Sigma over symbols;
+> order-zero concept is a Sigma, with weights at zero or above, over the
+> presences of the basic percepts it reads and their not-values, and a concept of a higher order a Sigma over symbols;
 > **symbol** = a row of a Pi over the conceptual space of one order (no
 > dimensions, INTENSIONAL), a thing, a region of sameness that may hold one
 > concept or several; there is no symbol of a concept. A Pi makes things and
@@ -69,7 +69,7 @@ against exists, and it is a concept's. A percept has positive evidence
 alone: it is found, to a degree, or it is not found, and not found is no
 evidence. Nothing is perceived to be absent. A concept is one signed value
 on two lanes, and it is told against by what is present: another percept at
-the same place, on which the concept's Sigma holds an entry below zero. So
+the same place, whose not-value the concept's Sigma reads with a weight above zero. So
 the two lanes below are the lanes of concepts, fields and ideas; the rows of
 the first Pi have one, and the complement of a property (`1 - x`) is not
 read anywhere as evidence.
@@ -120,25 +120,27 @@ withheld ([Language](Language.md#words-narrow-the-domain-of-discourse)).
 
 ### And, or and not in the layers
 
-The layers have one structure at every order above zero, a Pi, the ternary
-layer and a Sigma ([Architecture](Architecture.md#sigma-and-pi-layers)), and it says the
+The layers have one structure at every order, a Pi, the Not and a Sigma
+([Architecture](Architecture.md#sigma-and-pi-layers)), and it says the
 three connectives without a grammar operator ("Please also
 verify that the SigmaPi stack can do And, Or, and Not ... I want to make
 sure that what we are doing is interpretable in those terms").
 
 - **And** is a row of a Pi: the product of the lanes it has weight on, so it
   requires every member. On percepts it is Boole's $xy$.
-- **Or** is a Sigma: a weighted sum of signed values squashed by tanh, its
-  weights at zero or above, any one term being enough.
-- **Not** is a weight below zero in a Sigma, a denial: what it reads tells
-  against the concept. Between a Pi and the Sigma above it the ternary layer
-  gives each row one signed value, for less against, and changes no sign; a
-  sign is the Sigma's. On percepts the opposite of one is zero, not minus one
+- **Or** is a Sigma: a weighted sum of values and not-values squashed by
+  tanh, its weights at zero or above, any one term being enough.
+- **Not** is the layer between a Pi and the Sigma above it (`NotLayer`): it
+  gives each row's value, its presence at order zero or its for less against
+  above it, and its not-value, the value with its sign changed, times
+  `architecture.notScale`. A Sigma's weight above zero on a not-value is a
+  denial: what it reads tells against the concept. On percepts the opposite of one is zero, not minus one
   ("Omission teaches not: yes, for percepts, the opposite
   of 1 is 0, not -1, as in Boole"): a denial at the basic level records
   that one percept, where it is found, tells against the concept. It is made by the gradient,
-  where teaching carries a weight through zero, which is how an omission
-  teaches it, or by a member declared against the concept.
+  where teaching raises the weight of a not-value the wiring proposed, which
+  is how an omission teaches it, or by a member declared against the
+  concept.
   `ConceptStore.denials` lists the denials of a model.
 
 These are conjunction and disjunction, the symbolic level's two; the least
@@ -153,10 +155,10 @@ sense"; the NOT he names is, in current terms, the denials). With no denial
 read, a mind speaks only of what is ([Philosophy](Philosophy.md)).
 A denial needs something present and a place (Alec, 2026-11-26: "we cannot
 negate that which does not exist unless we know exactly where it does not
-exist"). An absent input contributes nothing, so absence alone is never
+exist"). An absent input's value is zero and so is its not-value, so it contributes nothing, and absence alone is never
 made into "not this" at any order: what tells against a concept is
-something present, another percept found at the same place, read by a
-weight below zero in the concept's Sigma
+something present, another percept found at the same place, read on its
+not-value by a weight above zero in the concept's Sigma
 ([Philosophy](Philosophy.md#negation-needs-a-place-alec-2026-11-26)).
 The operator `not` of a sentence or a thought is separate: it swaps the lanes
 of what it is put on (`FieldLogic.reduce`), can be put on any symbol, and

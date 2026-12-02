@@ -32,10 +32,10 @@ def test_grounded_xor_with_sentence_backward(tmp_path,separate,jitter,pool,trial
                       ('architecture/reconstructionJitter',jitter)]:
         _set_text(tree.getroot(),key,value)
     path=tmp_path/'numeric.xml';tree.write(path)
-    model,answers,error=fit(path,steps=64,backward=backward)
+    model,answers,error=fit(path,backward=backward)
     assert error<1e-6
     torch.testing.assert_close(answers,torch.tensor([0.,1.,1.,0.]),atol=1e-6,rtol=0)
-    assert len(calls)==64
+    assert len(calls)==model.xor_evaluations>0
     receipt(tmp_path,f'xor-{separate}-{jitter}-{pool}-{trial}',dict(
         separate_chooser=separate,reconstruction_jitter=jitter,pool=pool,trial=trial,
         mse=error,backwards=len(calls),seed=None))

@@ -3,7 +3,7 @@ import torch
 from recon_bench import _build_model
 
 
-def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, backward=None):
+def fit(config='data/MM_xor.xml', *, promotion=True, steps=4096, period=64, backward=None):
     model, *_ = _build_model(str(config))
     owner = model._concept_owner()
     # Without promotion no conjunction of the two axes is nominated.
@@ -24,32 +24,38 @@ def fit(config='data/MM_xor.xml', *, promotion=True, iterations=32, steps=1, bac
     # made before a later percept was admitted may read it.
     owner.admit_pending()
     owner.order_zero_wiring.select()
-    # The readout, and the order-zero Sigma's entries.
+    # The readout and the order-zero Sigma's entries are fitted together by
+    # Adam at a constant step (Alec, 2026-12-01: "Adam, please"), at most
+    # ``steps`` steps. Its small steps keep the Sigma's weights small, so W
+    # stays well conditioned and the way back exact. After each step every
+    # weight of the Sigma is back within its bounds (the step's projection);
+    # every ``period`` steps a boundary selects the lists again, where a read
+    # at zero is let go and proposed again on a side drawn anew
+    # (``release_zeros``, ``draw_sides``). The fit ends once every answer is
+    # within 2**-22 of its target.
     sigma = owner.install_order_zero()
-    learned = [*model.outputSpace.field_readout.parameters(), sigma.value]
-    # The stop on a change of the loss lies far below the square of the
-    # answers' tolerance (1e-6), so a fit is not stopped while one answer
-    # still stands a millionth off.
-    optimizer = torch.optim.LBFGS(learned,
-        max_iter=iterations,tolerance_grad=1e-10,tolerance_change=2.**-60)
-    evaluations = [0]
-    def loss():
+    optimizer = torch.optim.Adam(
+        [*model.outputSpace.field_readout.parameters(), sigma.value], lr=2.**-6)
+    evaluations = 0
+    while evaluations < steps:
         optimizer.zero_grad()
         owner.clear_delay()
         prediction = model.forward(values)[2].reshape(-1)
+        if float((prediction-target).abs().max().detach()) < 2.**-22:
+            break
         error = (prediction-target).square().mean()
         error.backward() if backward is None else backward(model,optimizer,error)
-        evaluations[0] += 1
-        return error
-    for _ in range(steps):
-        optimizer.step(loss)
+        optimizer.step()
+        evaluations += 1
+        if evaluations % period == 0:
+            owner.order_zero_wiring.select(optimizer=optimizer)
     model.eval()
     owner.clear_delay()
     understood = model.understand(values)
     prediction = understood.execution[2].reshape(-1)
     reconstructed, _ = model.reverseReconstruct(understood)
     torch.testing.assert_close(reconstructed,values,rtol=0,atol=1e-6)
-    model.xor_evaluations = evaluations[0]
+    model.xor_evaluations = evaluations
     return model, prediction, float((prediction-target).square().mean().detach())
 
 

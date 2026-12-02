@@ -74,6 +74,7 @@ sub-elements `<training>` and `<data>` (see below).
 | `conceptBinding` | string | `"mixing"`; BasicModel `aligned` | PS/WS concept-formation mode. `aligned` preserves location and fuses every non-raw cumulative fold from both towers, without allocating `ConceptualCombine`; exact ordered paths ride on the concept, and its order is read from the block its row lies in. `mixing` keeps the learned `ConceptualCombine` matrix as the parallel-path alternative. |
 | `processSymbols` | bool | `false` | Apply extra symbolic processing after Sigma. |
 | `monotonic` | bool | `false` | Constrain invertible Sigma / Pi to $W \ge 0$ so the lift / lower chain is order-preserving on the parthood cone. |
+| `notScale` | unitInterval | `1` | The scale of every not-value the Not gives (`NotLayer`, between each Pi and its Sigma at every order): a thing's not-value is its value with the sign changed, times this. `1` is the whole Not; `0` turns it off, so no concept is lowered by a present thing and no reading falls below zero. |
 | `ergodic` | bool | `false` | Ergodic exploration: eligible layers use `W_eff = bias * W + var * noise`; `bias`/`var` are gradient-energy buffers, not Adam parameters. See [Ergodic.md](Ergodic.md). |
 | `naive` | bool | `false` | Materialise `W_eff` densely in `InvertibleLinearLayer`. Slower; debugging only. `false` uses sequential L / D / U triangular solves. |
 | `attentionBudget` | nonnegative int | `32` | One allowance for the looks of a sentence, symbol recall and thought attention. Each call of `attend` spends one unit; `attend` can be taken at a round of the compose loop only while a word is left within it. Under a forward compiled whole the compose loop makes this many rounds, each row's rounds after its `done` masked. Grammatical word composition does not spend it. Zero disables the looks and thought work while retaining ordinary word composition for the VP-only control. |
@@ -381,8 +382,9 @@ PartSpace has no `<codebook>` element: the percept prototypes live on the
 Order-zero concepts are a Sigma over a reading's basic percept rows, each a
 presence from 0 to 1, one concept for each basic percept, each reading at most
 `architecture.sigmaInputs` rows through the wiring space; above order zero a
-Pi makes symbols over concepts, the ternary layer joins their lanes, and a
-Sigma makes the concepts, each order with
+Pi makes symbols over concepts and a Sigma makes the concepts. At every order
+the Not between the Pi and the Sigma gives each thing's value and its
+not-value, and the Sigma's weights are held at zero or above, each order with
 half the units of the one below ([Architecture](Architecture.md#sigma-and-pi-layers)).
 `conceptUseFloor` is the separate discovery gate over measured use.
 
@@ -432,8 +434,8 @@ Grammatical lift/lower own their chart maps.
 `markerKernels`, `markerHidden` and `markerLayers` are declared in
 `data/model.xsd`, each with the default above, so a configuration that omits
 them is unchanged. The three maps are one class, a stacked sigma-pi
-(`SigmaPiStack`), a row of fused pairs (`SigmaPiLayer`), each the structure
-of every order: a Pi of unsigned rows on the two lanes (`PiLayer3`, a product
+(`SigmaPiStack`), a row of fused pairs (`SigmaPiLayer`), each a Pi and a
+Sigma with no Not between them: a Pi of unsigned rows on the two lanes (`PiLayer3`, a product
 of the inputs' memberships with weights at zero or above), then a Sigma
 (`SigmaLayer3`) with signed weights, which gives one signed
 number in $[-1, 1]$ for each output. The next pair reads that number as its
@@ -940,8 +942,9 @@ the next step it is a second input of the order-zero Sigma beside the row
 itself, which is then twice as wide. The same holds one order up: each concept's
 activation one step back is a column of the concept store of its own, on which
 a kind of a higher order may hold an entry. A concept brought by a row is linked to
-the row's delayed input at zero; learned below zero it reads "there now and
-not before". For basic percepts one step is one tick of the model's clock at
+the row's delayed input at zero, on its value or its not-value as the wiring
+draws; learned above zero on the not-value it reads "there now and not
+before". For basic percepts one step is one tick of the model's clock at
 which percepts are read: a sentence's opening; a look's read is given what is
 one step back and is not kept, so the basic percepts are compared from opening
 to opening. For concepts one step is one look, and the opening is look zero

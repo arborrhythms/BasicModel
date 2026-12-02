@@ -32,14 +32,17 @@ of good, is still his, and is cited as his. Erasmus's own record is disputed
 in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
 
 - **Basis** is the basic model as it is, with symbols and the higher-order
-  logic they allow.
+  logic they allow. It uses the mind with the Not: `architecture.notScale`
+  at 1, so that between each Pi and its Sigma the Not gives each thing's
+  value and its not-value, and a concept may be lowered by a present thing.
 - **Animus** is the model after the grammatical change that makes it
   "resemble animal cognition (cognition without negation or symbols)". It
   has order zero and nothing above (Alec, 2026-11-30: "order one is
-  symbols, so Animus does not have that"). Order zero's weights are signed
-  and its basic concepts run from -1 to 1. An absent percept contributes
-  nothing, so a basic concept goes below zero only where something present
-  tells against it (Alec, 2026-12-01: "We infer the absence of a thing by a
+  symbols, so Animus does not have that"). Order zero's Sigma reads each
+  basic percept's value and its not-value, with weights at zero or above,
+  and its basic concepts run from -1 to 1. An absent percept's value and
+  not-value are zero, so a basic concept goes below zero only where
+  something present is read by its not-value (Alec, 2026-12-01: "We infer the absence of a thing by a
   negative weight on another things presence, the thing itself has at most
   a non-presence, not an asserted absence. This ties in a bit with
   non-affirming negation."). Animus has these inferred absences and no
@@ -68,9 +71,10 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   in its weights and its memory when the higher orders are turned off.
   It has no denial above order zero (Alec, 2026-11-24: "Add also the
   removal of NOT at all orders to Augustine"; the NOT he names is, in
-  current terms, a Sigma's weight below zero). A denial is a weight below
-  zero in a Sigma, so in Erasmus those weights are held at or above zero at
-  every order, order zero included (Alec, 2026-12-01: "Yes"): no concept
+  current terms, the Not between each Pi and its Sigma). A denial is a
+  Sigma's weight above zero on a thing's not-value, so in Erasmus no
+  not-value is read, `notScale` at 0, at every order, order zero included
+  (Alec, 2026-12-01: "Yes"), and no reading falls below zero: no concept
   tells against another, so every concept it has is a positive one, with a
   positive meaning and no negation, and it speaks only of what is
   ([Logic](Logic.md): "the removal of the NOT is exactly what is necessary
@@ -78,9 +82,10 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   nothing: "by modulating the amount of negation, we can control to what
   degree the model operates in terms of counterfactuals. This can apply to
   speech analysis as well as synthesis" (Alec, 2026-11-24). A single
-  scale on the weights below zero, from nothing to all, sets how far the
-  model thinks in what is not the case, in what it understands of speech as
-  in what it says. How it is to be built: "I still want to do this with
+  scale on the not-values, `architecture.notScale`, from 0 to 1, sets how
+  far the model thinks in what is not the case, in what it understands of
+  speech as in what it says. The Sigma's weights are unsigned and the Not is
+  a layer of its own (`NotLayer`), as he asked: "I still want to do this with
   negation and an unsigned Sigma, which would make that work easier. There
   ought to be an easy way to do that, STE and gradient manipulation need not
   be involved: we are just treating signed input weights as a sign and
@@ -170,7 +175,7 @@ they are built.
 | --- | --- | --- | --- |
 | **Basis** | every order, with denial | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
 | **Animus** | order zero alone: basic concepts from -1 to 1, below zero only where something present tells against them; no symbol | what is present | bound to the present: approaches and avoids, is held back by a warning sign, says nothing abstract, denies no idea, and cannot deceive |
-| **Erasmus** | every order, no weight below zero above order zero | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
+| **Erasmus** | every order, with no Not (`notScale` 0): no not-value read | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
 | **Basho** | every order, with denial | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
 
 Basho's difference is in its grammar and nowhere else (Alec, 2026-11-30:
@@ -194,9 +199,8 @@ to select will help demonstration of the architecture."
 
 To specify: the grammatical change that defines Animus, as a setting of the
 model and not a second code path; the switch that turns the higher orders off
-in a trained model, the hold on weights below zero above order zero that
-makes Erasmus, the scale on negation and where it is applied in understanding and in
-speaking, and whether Erasmus goes on learning after it; how
+in a trained model, the setting of `notScale` to 0 that makes Erasmus, where
+that scale on negation is applied in understanding and in speaking, and whether Erasmus goes on learning after it; how
 a user selects a personality; and the measurements on which the four are
 compared.
 

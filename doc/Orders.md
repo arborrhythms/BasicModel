@@ -44,7 +44,7 @@ at the same time, so there is no basis for abstraction into a noun". The word ov
 word as a thing is a symbol over that concept; and a kind of words, such as
 noun, collects those symbols. Above order zero the structure repeats: a
 symbol is a row of a Pi over the conceptual space beneath it, and a concept
-is a Sigma over symbols. Pi, ternary layer and Sigma at every order are the common
+is a Sigma over symbols. Pi, Not and Sigma at every order are the common
 basis of the order alternation.
 
 **Where a noun begins**. A row of the first Pi is read at an occurrence,
@@ -762,7 +762,7 @@ from that.
   does not exist unless we know exactly where it does not exist"
   ([Philosophy](Philosophy.md)), and what tells against it is another
   percept found there. A symbol has no place to be absent from. To deny it
-  is to deny it everywhere at once, by an entry below zero on its row,
+  is to deny it everywhere at once, by an entry on its row's not-value,
   which is why denial belongs to concepts and not to perception.
 - *Replacing behaviour.* A sequence of acts can be run only by doing them.
   A sequence of symbols can be run without doing anything, since a symbol

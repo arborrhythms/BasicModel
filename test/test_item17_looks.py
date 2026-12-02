@@ -65,7 +65,8 @@ def held_banks(monkeypatch):
 def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(tmp_path, monkeypatch):
     """(a) In a model: the request for a word's concept lands on the events of
     its row's run of parts and on the events that carry its row's properties,
-    by the first Pi's entries; the other word's events take nothing."""
+    by the first Pi's entries; the other word's events take nothing, every
+    concept of order zero reading its own row alone."""
     from test_item18_expect import lesson, read
     from nomination_fixtures import readings_before_nomination
     from PrependedSymbols import word_view
@@ -78,6 +79,11 @@ def test_56a_a_request_for_a_words_concept_lights_its_parts_and_its_properties(t
     read(model, 'alpha gamma')
     owner, bank = model._concept_owner(), banks[-1]
     concept, other = word_view(model.inputSpace, 'concept_rows')[0, :2].tolist()
+    # Every concept of order zero reads its own row alone (its weights,
+    # begun at random, written by hand), so that the way back of the request
+    # reaches the other word through no untaught entry of any concept.
+    from symbol_fixtures import centre_only
+    centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
     request = torch.zeros(int(owner.nVectors), 1, 2)
     request[concept, 0, 0] = 1.
     reads = {'host': 0}
@@ -163,7 +169,7 @@ def test_56d_a_pair_read_exchanged_gives_its_share_to_the_rows_against_lane():
         cs = _cs(nS=64, order=2)
         x, A = _mint_row(cs, 0, 9001), _mint_row(cs, 1, 9101)
         readable(cs, x)
-        weigh(cs, cs.add_concept_edge(A, x), -.7 if negated else .7)
+        weigh(cs, cs.add_concept_edge(A, x), .7, negated=negated)
         only_stated(cs._concept_allocator.layer(0), A)
         request = torch.zeros(int(cs.nVectors), 1, 1, 2)
         request[A, 0, 0, 0] = 1.
@@ -310,12 +316,13 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         model._sentence_bank = bank   # the look reads the bank it is given
         perception = owner.basic_percepts.read_bank(bank)
         alpha, gamma = word_rows(model, 'alpha', 'gamma')
-        # Each word's concept reads its own row alone: its weights (begun
-        # at random) written by hand, one on the row that brought it and
-        # nothing elsewhere, so that the way down of a request for one word
-        # reaches no row of the other.
+        # Every concept of order zero reads its own row alone: its weights
+        # (begun at random) written by hand, one on the row that brought it
+        # and nothing elsewhere, so that the way down of a request for one
+        # word reaches no row of the other through an untaught entry of any
+        # concept (the way back solves every concept's reads at once).
         from symbol_fixtures import centre_only
-        centre_only(owner, alpha, gamma)
+        centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
         # The sentence's two words: its units that are no delimiter.
         stem = model.perceptualSpace._forward_input
         units = stem['unit_spans'][0]
@@ -783,95 +790,95 @@ def test_31c_printed_parts_present_by_degree_two_ways():
         assert float(events) == pytest.approx(min(red, round_))
 
 
-def test_32_a_known_word_is_not_read_inside_a_longer_known_word(tmp_path, monkeypatch):
-    """A word's concept and a longer known word that holds its letters,
-    ``is`` at ``This``, ``here`` at ``There``, ``the`` at ``there``. Nothing
-    is read against a row (item 1.4, §12.1), so with every occurrence
-    present the word's concept reads its row inside the longer word as at
-    its own token, tanh(1): the word's concept's entry on the longer word's
-    row is at or above zero (the order-zero Sigma is full, the entry at the
-    random start), so the longer word found cannot tell against it at order
-    zero; that is read one order up, through the Not. The look that asks
-    for the word returns it at its own token and not the longer word."""
+def _short_in_long(model, banks, text, word, at, longer, holding):
+    """The look that asks for ``word`` at its own token ``at`` in ``text``,
+    where the longer known word ``holding`` at ``longer`` holds its
+    letters: each occurrence's value, the probabilities of the occurrence
+    policy and the occurrence it takes."""
     import SentenceLooks
     from Attention import occurrence_probabilities, select_occurrence
     from Spaces import _concept_alloc_of
     from test_item18_expect import read
+    read(model, text)
+    owner, bank = model._concept_owner(), banks[-1]
+    model._sentence_bank = bank
+    basic = owner.basic_percepts
+    units = model.perceptualSpace._forward_input['unit_spans'][0]
+    count = int((units[:, 1] > units[:, 0]).sum())
+    concepts = model._attention_word_concepts[:, :count]
+    brought = _concept_alloc_of(owner).brought
+    held, = [row for row in basic.form_rows[word.encode()] if row in brought]
+    holder, = [row for row in basic.form_rows[holding.encode()] if row in brought]
+    assert holder in basic.holder_rows(held) and held in basic.held_rows(holder)
+    request = SentenceLooks.word_request(model, concepts, torch.tensor([at]))
+    field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
+    extent = SentenceLooks.extent_of(bank, activity, count)
+    value = SentenceLooks.word_activity(field, concepts, torch.ones(1, count, dtype=torch.bool),
+                                        extent, bank.activity, bank).detach()
+    probabilities = occurrence_probabilities(value)
+    return value, probabilities, int(select_occurrence(probabilities, sample=False)[0])
+
+
+#: Each case: the text, the short word, its token, the longer word's token,
+#: and the longer word that holds the short one's letters.
+_SHORT_IN_LONG = (('This is here', 'is', 2, 0, 'This'),
+                  ('There is here', 'here', 4, 0, 'There'),
+                  ('there is the', 'the', 4, 0, 'there'))
+
+
+def _short_and_long_model(tmp_path, monkeypatch):
     from taught_cut import taught_cut
-    model = nominated_lesson(tmp_path, monkeypatch, texts=('This is here', 'There is the', 'the is there'),
-                             cut=taught_cut())
+    return nominated_lesson(tmp_path, monkeypatch, texts=('This is here', 'There is the', 'the is there'),
+                            cut=taught_cut())
+
+
+def test_32a_untaught_a_request_for_a_short_word_lights_the_longer_run(tmp_path, monkeypatch):
+    """Untaught (the weights as the lesson leaves them, nothing written by
+    hand), which reading of a run of letters is the unit is not yet known:
+    a request for a short known word, ``is`` at ``This``, ``here`` at
+    ``There``, ``the`` at ``there``, lights the longer run that holds its
+    letters too, and the longer run is preferred, since it explains more
+    letters as a unit (plan, Alec 2026-12-01: the where match is not a
+    score; a unit is known by being taught)."""
+    model = _short_and_long_model(tmp_path, monkeypatch)
     try:
         banks = held_banks(monkeypatch)
-        one = float(torch.tanh(torch.tensor(1.)))
         found = {}
-        # Columns of the units: each word, with a delimiter between words.
-        for text, word, at, longer, holding in (('This is here', 'is', 2, 0, 'This'),
-                                                ('There is here', 'here', 4, 0, 'There'),
-                                                ('there is the', 'the', 4, 0, 'there')):
-            read(model, text)
-            owner, bank = model._concept_owner(), banks[-1]
-            model._sentence_bank = bank
-            basic, sigma = owner.basic_percepts, owner.install_order_zero()
-            perception = basic.read_bank(bank)
-            units = model.perceptualSpace._forward_input['unit_spans'][0]
-            count = int((units[:, 1] > units[:, 0]).sum())
-            concepts = model._attention_word_concepts[:, :count]
-            # The link: the word's concept on its holder's row.
-            brought = _concept_alloc_of(owner).brought
-            held, = [row for row in basic.form_rows[word.encode()] if row in brought]
-            holder, = [row for row in basic.form_rows[holding.encode()] if row in brought]
-            assert holder in basic.holder_rows(held) and held in basic.held_rows(holder)
-            concept = brought[held]
-            # Wired by hand where the concept's wiring did not choose it.
-            from symbol_fixtures import wire_more
-            wire_more(owner, concept, holder)
-            entry = sigma.find(concept, holder)
-            assert entry is not None and abs(float(sigma.w()[entry].detach())) < 1.
-            # Exact numbers: the concept's weights written by hand (they
-            # begin at random), one on the row that brought it and nothing
-            # elsewhere, the link among them.
-            from symbol_fixtures import centre_only
-            centre_only(owner, concept)
-
-            def whole():
-                """The word's concept by reading, every occurrence present."""
-                inputs = [key[1] for key in perception.keys]
-                field = owner.order_zero_field(perception.values.detach(), inputs, [concept])
-                return (field[0, 0, :count, 0] - field[0, 0, :count, 1]).tolist()
-
-            def looked():
-                request = SentenceLooks.word_request(model, concepts, torch.tensor([at]))
-                field, activity, _ = SentenceLooks.look(model, bank, request, bank.activity)
-                ids = field.concept_ids if field.concept_ids.ndim == 1 else field.concept_ids[:, 0]
-                own = (ids == concepts[0, at]).nonzero().flatten()
-                signed = field.evidence[own[0], 0, :count].detach()
-                extent = SentenceLooks.extent_of(bank, activity, count)
-                value = SentenceLooks.word_activity(field, concepts, torch.ones(1, count, dtype=torch.bool),
-                                                    extent, bank.activity, bank).detach()
-                probabilities = occurrence_probabilities(value)
-                return (signed[:, 0] - signed[:, 1]).tolist(), value, probabilities, \
-                    select_occurrence(probabilities, sample=False)
-
-            # Item 1.4: with the link at zero the row is read for inside the
-            # longer word too, by the whole read and by the look.
-            before = whole()
-            assert before[longer] == pytest.approx(one, abs=1e-6) and before[at] == pytest.approx(one, abs=1e-6)
-            inner, value, _, _ = looked()
-            assert inner[longer] > 0 and inner[at] > 0 and torch.isfinite(value[0, at])
-            inner, value, probabilities, index = looked()
-            found[(text, word)] = dict(concept_by_reading_link_at_zero=[round(v, 4) for v in before],
-                                       look_inner_concept_by_reading=[round(v, 4) for v in inner],
-                                       returned=[round(float(v), 4) for v in value[0]],
-                                       taken=int(index[0]), probabilities=probabilities[0].tolist())
-            assert torch.isfinite(value[0, at])
-            # Open under item 1.4, and failing at ``the`` in ``there``: the
-            # word's row reads for at the occurrence of a longer word that
-            # begins with it, the look lights that occurrence, and the longer
-            # word's concept, which the link does not lower, is returned
-            # above the word at its own token.
-            assert not torch.isfinite(value[0, longer]) or float(value[0, longer]) < float(value[0, at]), \
-                found[(text, word)]
-            assert int(index[0]) == at and (probabilities[0] == probabilities[0, at]).sum() == 1, found[(text, word)]
+        for text, word, at, longer, holding in _SHORT_IN_LONG:
+            value, probabilities, taken = _short_in_long(model, banks, text, word, at, longer, holding)
+            found[(text, word)] = dict(returned=[round(float(v), 4) for v in value[0]], taken=taken)
+            assert torch.isfinite(value[0, longer]) and torch.isfinite(value[0, at]), found[(text, word)]
+            assert float(value[0, longer]) >= float(value[0, at]), found[(text, word)]
         print(found)
+    finally:
+        model.End()
+
+
+def test_32b_taught_as_a_unit_a_short_word_is_returned_at_its_own_token(tmp_path, monkeypatch):
+    """Taught: each short word presented as a unit in several companies,
+    through the model's ordinary training pass (``read(..., training=True)``),
+    so that reading it inside the longer word costs more loss than reading
+    it as its own token; then the request for it returns its own token and
+    not the longer word's."""
+    from test_item18_expect import read
+    model = _short_and_long_model(tmp_path, monkeypatch)
+    try:
+        companies = {'is': ('it is so', 'so is it', 'is it so', 'what is it'),
+                     'here': ('so here it is', 'here it is', 'it is here', 'here is it'),
+                     'the': ('the it is', 'so the it', 'it is the', 'is the so')}
+        optimizer = model.getOptimizer(lr=.003)
+        for _ in range(8):
+            for texts in companies.values():
+                for text in texts:
+                    read(model, text, training=True, optimizer=optimizer)
+        banks = held_banks(monkeypatch)
+        found = {}
+        for text, word, at, longer, holding in _SHORT_IN_LONG:
+            value, probabilities, taken = _short_in_long(model, banks, text, word, at, longer, holding)
+            found[(text, word)] = dict(at=at, returned=[round(float(v), 4) for v in value[0]], taken=taken,
+                                       probabilities=probabilities[0].tolist())
+        print(found)
+        for (text, word), seen in found.items():
+            assert seen['taken'] == seen['at'], (text, word, seen)
     finally:
         model.End()

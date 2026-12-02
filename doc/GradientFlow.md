@@ -109,7 +109,7 @@ separate over the weights"). Either way each sentence makes one optimizer step.
 | Owner | Parameters | Trained by |
 |---|---|---|
 | reconstruction | perception codebooks, conceptual definitions, the compose and generate operators, the compose chooser, and every parameter no other owner claims | the input and order-zero reconstruction losses and compose lessons; the chooser rewards (owner `chooser`) use the same parameter set |
-| expectation | the conceptual components (`IndependentComponents`, including the bind resolver `reference_close`), the shared `ActivationPredictor` (`_inter_predictor`) and word predictor, `expect`'s spread on the structure's own Pi, ternary layer and Sigma (`ConceptSpread`; it has no map of its own), the read from a field to one point (`idea_stack`) and the percept predictor (`PerceptExpectation`: context and moments update at each arrival, and its parameters receive the accumulated arrival error once, in the sentence's update) | expectation terms whose targets and sources are detached, so a predictor never trains what it predicts; `expect` by omission (`expectation.concepts`); the read to a point by the kept sentence's idea (`expectation.idea`); also `expectation.bind_score_function` |
+| expectation | the conceptual components (`IndependentComponents`, including the bind resolver `reference_close`), the shared `ActivationPredictor` (`_inter_predictor`) and word predictor, `expect`'s spread on the structure's own Pi, Not and Sigma (`ConceptSpread`; it has no map of its own), the read from a field to one point (`idea_stack`) and the percept predictor (`PerceptExpectation`: context and moments update at each arrival, and its parameters receive the accumulated arrival error once, in the sentence's update) | expectation terms whose targets and sources are detached, so a predictor never trains what it predicts; `expect` by omission (`expectation.concepts`); the read to a point by the kept sentence's idea (`expectation.idea`); also `expectation.bind_score_function` |
 | output | output space, answer attention and record reader, the conceptual space's `IntuitionLayer` and the generate policy; named output concepts also own their sparse coefficients | supplied-answer costs; the generate policy also takes the generate lessons (owner `generate_lesson`) |
 | attention | `attend`'s map, from the understood prefix to the request over all concepts | The reading lesson teaches the request. With separate ownership its `reading_policy` term reaches the shared chooser. |
 
@@ -148,7 +148,7 @@ else. Where an expectation gain is configured, the gain multiplies the signal
 detached (`Expectation.gain_field`), so a predictor cannot learn to mispredict
 in order to brighten a signal or to over-predict in order to silence it. At
 the conceptual layer the expectation is made at each look on the
-structure's own Pi, ternary layer and Sigma ([Expectation](ExpectationRetention.md)),
+structure's own Pi, Not and Sigma ([Expectation](ExpectationRetention.md)),
 whose output is also the spread that primes attention, the chooser and
 retrieval, read detached; it is taught stage by stage, each order's expected
 values against what the look brings there (`expectation.percepts`,
@@ -364,8 +364,9 @@ pullback from its recorded forward input; earlier sentence graphs stay cut.
   `attend`'s mask over all concepts on two lanes, is carried down through the
   matrices of the way up as a gradient of the asked concepts by the
   sentence's percepts, taken from the open run. Each Sigma is passed by its
-  weights, before its squash; the ternary layer gives each of a row's two
-  lanes its share; and each Pi is passed by the derivative of its product at the values
+  effective weights (a weight on a value less `notScale` times one on the
+  not-value), before its squash; the Not and each symbol's for less against
+  give each of a row's two lanes its share; and each Pi is passed by the derivative of its product at the values
   of the open run, the first Pi onto every member of a row, its parts and its
   properties. It is computed by the transposes of the same sparse matrices
   with the Pi's local derivatives kept from the open run, so it has no

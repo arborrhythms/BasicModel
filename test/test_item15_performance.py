@@ -426,7 +426,7 @@ def test_sparse_topology_tracks_swap_removal_and_checkpoint():
     sigma = SelectedSigma(5, 4, 2)
     sigma.select([0, 1, 2], torch.tensor([[0, -1], [2, 1], [3, -1]]))
     for row, source, weight in [(1, 2, .3), (2, 3, .5), (1, 1, .6), (0, 0, .2)]:
-        write_place(sigma, row, source, -weight if source == 1 else weight)
+        write_place(sigma, row, source, weight, negated=source == 1)
     sigma.remove(2, 3)
     saved = SelectedSigma(5, 4, 2)
     saved.load_state_dict(sigma.state_dict())

@@ -376,6 +376,10 @@ class ConceptualField:
     # priming ``[V, B, readings, 2]``, every concept whether it has a seat
     # or not; the reconstruction goes down from it where it is given.
     primed: Any = None
+    # Each order-zero concept's sum before its chart ``[len(ids), B,
+    # readings]``, where the field was read by the order-zero Sigma: the
+    # way back reads it where the chart saturates (NumericPercepts.reverse).
+    sums: Any = None
 
     def __post_init__(self) -> None:
         for name in self.__dataclass_fields__:
@@ -394,6 +398,7 @@ class ConceptualField:
         object.__setattr__(value, 'wires', self.wires)
         object.__setattr__(value, 'said', self.said)
         object.__setattr__(value, 'primed', None)
+        object.__setattr__(value, 'sums', None)
         return value
 
 

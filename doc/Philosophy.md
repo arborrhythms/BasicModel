@@ -770,8 +770,8 @@ is the object.
   scene. What attention excludes is *not taken up*: not conceived, no trace,
   no absence. Where there is a prediction it only biases where attention
   opens: what primes attention, the chooser and retrieval is the field
-  expectation gives, made at each look on the structure's own Pi, ternary
-  layer and Sigma, read detached, and it selects without adding anything.
+  expectation gives, made at each look on the structure's own Pi, Not
+  and Sigma, read detached, and it selects without adding anything.
 - **Where there is also a prediction, it is applied to everything but the
   object.** The context is dimmed to the extent that it was expected, and
   the object of observation is conceived in full, expected or not. This is
@@ -863,13 +863,13 @@ and, of how it can then be formed at all:
 Three things follow, each a property of the layers and none a rule added to
 them.
 
-- *Nothing cannot be negated.* An absent input contributes nothing, and a
-  weight below zero on nothing is nothing. So no order of the hierarchy turns an unlit concept
+- *Nothing cannot be negated.* An absent input's value is zero and so is
+  its not-value, and a weight on the not-value of nothing is nothing. So no order of the hierarchy turns an unlit concept
   into its denial: silence about a letter never becomes "not a letter".
   This is the privation of Augustine in the model's terms: an absence has
   no being of its own to be read.
 - *What is present can tell against.* Where a digit's percept is found, a
-  concept of the letter may hold a weight below zero on that percept. The
+  concept of the letter may hold a weight on that percept's not-value. The
   letter's concept is then below zero there: "not a letter" at that place.
   The denial is carried, entirely, by something that is there.
 - *So a denial is always somewhere.* The percept that tells against has a
@@ -905,7 +905,7 @@ which is why it is "defined only via relative truth, not absolute" (Alec,
 the same day): it is said wholly by way of the things it denies and has no
 content of its own, like a hole, which is defined only by what is around
 it. What a test of it has to show, when one is built: as the layers stand,
-a weight below zero on a concept with no evidence gives nothing, so a
+a weight on the not-value of a concept with no evidence gives nothing, so a
 concept made only of such denials is unlit where no thing is found; the test is whether
 "nothing" is read there all the same, and by what.
 
@@ -927,15 +927,15 @@ what tells against a concept is learned in its Sigma.
 > the ultimate nature of the spoon (which has also its relative nature).
 
 In the layers: the spoon's percept is found at a place, and that is all
-perception gives. The fork's concept holds a weight below zero on that
-percept, so at that place the fork's concept is read against. There is one
+perception gives. The fork's concept holds a weight on that percept's
+not-value, so at that place the fork's concept is read against. There is one
 event, the spoon's presence, and it is read twice: as the spoon, by its own
 content, and as telling against the fork, by a weight in another concept's
 Sigma. No row at order zero is "not-fork", nothing is perceived as missing,
 and no percept stands for what did not come. The fork's concept below zero
 there is an inferred absence; a concept of not-fork, the fork's concept
-denied as a thing, first stands above order zero. A weight below zero at
-order zero is one percept, present at a place, telling against a concept at
+denied as a thing, first stands above order zero. A weight on a not-value
+at order zero is one percept, present at a place, telling against a concept at
 that place.
 
 Shantideva opens the ninth chapter of the *Bodhicaryavatara* with the two
@@ -944,7 +944,7 @@ within the reach of the intellect, and the intellect is what is called
 relative. Everything has both. Read here, the spoon's ultimate nature is met
 without a concept, in the positive cube of percepts, where nothing is
 denied; its relative nature is everything said of it by way of something
-else, and it lives in the signed weights of the concepts. Being not a fork
+else, and it lives in the weights of the concepts, those on not-values among them. Being not a fork
 is of the second kind. The model keeps the two apart in the same way and
 for the same reason: what is met is never a counterfactual.
 
@@ -976,17 +976,18 @@ as all things merged in the one that is met). Either way it is the spoon
 and the fork. Perception is not a reflection that holds both a thing and
 its other; what is met is lit, and what is not met is not lit against, it
 is dark. The fork at the spoon's place is not seen to be absent. No percept
-of it is lit, and only its concept, by a weight learned on the spoon, is
-read against there: "not a fork" is inferred, never seen.
+of it is lit, and only its concept, by a weight learned on the spoon's
+not-value, is read against there: "not a fork" is inferred, never seen.
 
 ### Three values at order zero: privation and the three natures (Alec, 2026-11-30)
 
 A concept of order zero sums its weights on the percepts present. A percept
-is a presence in `[0, 1]` and has nothing against it; a weight may be above
-or below zero. So what is perceived bears on the concept in three ways and
+is a presence in `[0, 1]` and has nothing against it; the Not gives the
+Sigma its value and its not-value, the value with its sign changed, and a
+weight, always at zero or above, is on one or the other. So what is perceived bears on the concept in three ways and
 no fourth:
 
-| Sum of the weights on what is present | What it says |
+| Sum on what is present (weights on values less weights on not-values) | What it says |
 | --- | --- |
 | above zero | perceived: percepts are present that tell for it |
 | zero | nothing bearing on it was perceived |
@@ -999,10 +1000,10 @@ Alec, on the last row:
 
 The concept's own value runs from -1 to 1, and it goes below zero only
 where what is present tells against it: an inferred absence, which holds no
-idea to be not so. A weight below zero can only take away, and only where a
-percept stands. Nothing at order zero is lit by an absence. Above order zero
-a concept reads other concepts, and a weight below zero on a concept that
-is itself below zero lights its reader, so a concept can be lit by the
+idea to be not so. A weight on a not-value can only take away, and only
+where a percept stands. Nothing at order zero is lit by an absence. Above
+order zero a concept reads the symbols of other concepts, and a weight on
+the not-value of a symbol whose value is itself below zero lights its reader, so a concept can be lit by the
 denial of another with no percept behind it. That is the first place
 something can be present to the mind that perception did not give.
 
@@ -1017,7 +1018,7 @@ which is good." Chapter 14
 adds the asymmetry: "Good, however, can exist without evil." The table says
 the same of the negative. The value 0 is the plain absence, a non-presence,
 which has no being and carries nothing. What tells against is not an absence
-either: it exists only as a weight below zero on something that is there, so
+either: it exists only as a weight on the not-value of something that is there, so
 there is no against without a presence, as there is no privation without a
 good to be deprived. Nothing is ever told against by its own not being
 there. "We infer the absence of a thing by a negative weight on another
@@ -1072,7 +1073,7 @@ percepts could not hold. So the relative less the imaginary is not a second
 thing standing over the world-line from percepts. It is that world-line,
 read in more than one step. The perfected as "the dependent without the
 imagined" and the absolute as "what the percepts give" are then the same,
-and the model's Erasmus variant, with no weight below zero above order zero
+and the model's Erasmus variant, with no Not (`notScale` 0)
 ([Personalities](Personalities.md)), is the configuration in which it holds.
 
 Where it still strains: for Vasubandhu the imagined is first the split of
@@ -1133,8 +1134,8 @@ from symbolic thought and speech altogether: the mind stays with what is
 met. The other speaks freely and refrains only from negation. In the
 model's variants ([Personalities](Personalities.md)) the first is nearest
 Animus, which has order zero and no symbols, and the second is Erasmus,
-which keeps its higher orders and its speech with no weight below zero
-above order zero. (Basho is a third thing: it thinks with the higher orders and
+which keeps its higher orders and its speech with no Not (`notScale`
+0). (Basho is a third thing: it thinks with the higher orders and
 restricts only the grammar of what it says.)
 
 By the argument above the two are equal in what they can hold: higher
@@ -1167,7 +1168,7 @@ reads other concepts, so a mind that stays at order zero has no place where
 an idea could be denied. Its freedom from the imagined
 is a fact of its structure and needs no restraint to keep. The speaking
 mind's freedom is a restraint: its higher orders are there, and their
-weights below zero are held at nothing by a setting that could be raised. So the trade is between
+not-values are held at nothing by a setting, `notScale`, that could be raised. So the trade is between
 a guarantee and a surface. Silence cannot go wrong in this one way and has
 fewer occasions to be corrected in the others; speech without negation has
 those occasions and has to keep refraining.
@@ -1940,7 +1941,7 @@ covers memory, the two truths, expectation, testimony and feeling.
   and its spreading-activation account (Collins & Loftus 1975) describe
   activation flowing along associative edges and decaying with distance. In
   the model the bias on a read is the field expectation gives: the spread
-  on the structure's own Pi, ternary layer and Sigma from the observed field, taught by
+  on the structure's own Pi, Not and Sigma from the observed field, taught by
   the reconstruction, so that it restores what a sentence left out. It
   follows no stored edge: the correspondence is with the priming effect,
   not with its spreading-activation mechanism. The route with the best
@@ -2816,7 +2817,7 @@ The object file remains MTM's origin at every level, including basic percepts: r
 In this design, Dharmakīrti's perception, *pratyakṣa*, free of conceptual construction (*kalpanāpoḍha*), corresponds to System 1. Identity across moments, the *santāna*, is attributed by conceptual determination, *adhyavasāya*, corresponding to System 2. Continuity opens the file; determination supplies the identity it becomes. Yogācāra's seventh consciousness, *manas*, imputes persistence: its imputation belongs to System 2, and the tracking on which it works to System 1. The loop without a thinking step is the animal mind in this architectural reading; Kahneman's fast/slow distinction and Evans and Stanovich's autonomous Type 1 versus working-memory Type 2 distinction provide its modern dual-process comparison.
 
 System 1 holds no explicit rule. What it expects and what it intuits are two
-things: expectation, made at each look on the structure's own Pi, ternary layer and
+things: expectation, made at each look on the structure's own Pi, Not and
 Sigma and taught stage by stage by what each look brings; and intuition's map, a Pi and Sigma of its own from
 concepts to concepts, called by the operator `intuit` and taught by the field
 thought leaves and by the output cost.

@@ -13,7 +13,7 @@ The structure read, as edges from a row to what it reads (its inputs):
   its weight;
 * a symbol reads the concepts it holds (the symbols' Pi), each at one;
 * a kind reads symbols (the store's Sigma), each entry by the size of its
-  weight, through its sign (:meth:`Layers.TernaryLayer.exchange`).
+  weight, through its sign (:meth:`Layers.NotLayer.exchange`).
 
 Up: a node's value is split among the rows that read it, each by its
 weight's share of all the weights it is read with (its fan). Down: a row's
@@ -199,10 +199,10 @@ def union(*values):
 
 def _carry(values, source, target, share, swap, size):
     """Each edge carries its source's two lanes, by its share, to its
-    target, through its sign ``swap`` (:meth:`Layers.TernaryLayer.exchange`);
+    target, through its sign ``swap`` (:meth:`Layers.NotLayer.exchange`);
     joined at each target as the product on complements."""
-    from Layers import TernaryLayer
-    lanes = TernaryLayer.exchange(values.index_select(0, source), swap)
+    from Layers import NotLayer
+    lanes = NotLayer.exchange(values.index_select(0, source), swap)
     lanes = lanes * share[:, None, None]
     index = target.reshape(-1, *([1] * (lanes.ndim - 1))).expand_as(lanes)
     rest = values.new_ones(size, *values.shape[1:]).scatter_reduce(0, index, 1. - lanes, 'prod')

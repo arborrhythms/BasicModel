@@ -351,18 +351,19 @@ the other.
   occurrence to the next and is never an identity or a key: it keeps only
   its role as a place.
 - **Implicit (the layers).** The same content is held in the matrices of
-  one structure, a Pi, the ternary layer and a Sigma, at every order above zero
+  one structure, a Pi, the Not and a Sigma, at every order
   ([Architecture](Architecture.md#sigma-and-pi-layers)). A row of a Pi is a
   basic percept at order zero, or a symbol above it, a thing: it is made
   implicitly by the Pi or nominated by MTM when its constituents always
   occur together, and each row brings one concept of the Sigma above it to
   start with. A basic percept's constituents are coordinates of perceptual
   space and a symbol's are coordinates of conceptual space; each row is a
-  cone over the coordinates its members share. Above order zero the ternary
-  layer gives each row's one signed value, for less against, and a concept
-  is one signed value, $y_c = \tanh(\sum_i w_{ci} s_i)$, a kind, whose size
-  is its certainty. Its weights are signed, and a denial is a weight below
-  zero. The many-to-one abstraction lives on the Sigma's entries; the
+  cone over the coordinates its members share. A row's value is its
+  presence at order zero and, above it, for less against; the Not gives each
+  row's value and its not-value, and a concept is one signed value,
+  $y_c = \tanh(\sum_i w_{ci} s_i)$, a kind, whose size is its certainty,
+  each $s_i$ a value or a not-value. Its weights are at zero or above, and a
+  denial is a weight above zero on a not-value. The many-to-one abstraction lives on the Sigma's entries; the
   Pi's entries at order zero are the mereology, a percept over its parts and
   wholes.
 
@@ -591,7 +592,7 @@ lies inside the other.
 need something driving that analysis top-down just like synthesis drives
 bottom-up part construction"). No Sigma writes into the wholes half of a
 code. A request over concepts is carried down by the transposes of the
-matrices of the way up, through the Sigma's weights, the ternary layer and
+matrices of the way up, through the Sigma's weights, the Not and
 the first Pi's own entries, onto every member of a row, its parts on the part tower
 and its properties on the property tower, and onto its where
 ([Architecture](Architecture.md#one-attention)). Two forms such as `archer` and `archery` are told apart by their parts
@@ -753,8 +754,8 @@ and analysis cuts (`byte`, `word`, `raw`, `sentence`, `grammatical`) are
 legacy front ends dispatched by `bin/Legacy.py`. The two towers mirror each
 other in the code: the parts half grows from all zeros by the OR of its
 parts, and the wholes half shrinks from all ones by the AND of its wholes.
-No percept is negated and nothing is read against a percept: a sign is a
-Sigma's weight, and a weight below zero is a denial.
+No percept is negated and nothing is read against a percept: a sign is the
+Not's, and a Sigma's weight above zero on a not-value is a denial.
 Rank is mereological level in both towers, and all ranks use the same
 `[0,1]^D` membership cube. Conceptual order counts symbolizations.
 
@@ -832,9 +833,9 @@ extent; the wholes are read where the run lies. So the row of `archer` reads
 1 on `archer` and 1 on `archery`, and the character `7` under the property
 "capital" reads nothing. What tells `archer` from `archery` is the row of
 `archery`, present at the same place, which the concept of `archer` may come
-to read with a weight below zero. "Both" is a concept's and never a row's:
-it stands across one reading, one entry above zero and one below zero found
-together.
+to read on its not-value. "Both" is a concept's and never a row's:
+it stands across one reading, one entry on a value and one on a not-value
+found together.
 
 A row exists only when MTM nominates it on recurrence, and each nominated
 row brings one concept of order zero to start with. A basic percept is an

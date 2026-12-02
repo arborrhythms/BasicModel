@@ -14706,8 +14706,9 @@ class ConceptualSpace(Space):
         """The pair of the kind on store row ``row`` and ``thing`` (a symbol
         ``('sym', s)``, or ``None``, the bias) stated in the store
         (:meth:`Layers.ConceptStore.state`): the kind reads the thing at
-        once; its weight begins at the random start, signed, and is only
-        learned.
+        once, by its value or its not-value, the side drawn
+        (:meth:`Layers.SelectedSigma.draw_sides`); its weight begins at the
+        size of the random start and is only learned.
         A kind (the Sigma of order ``k``) reads, at the present step, the
         symbols of every epistemic level below its own: a symbol over
         concepts of order below ``k``. An entry on a symbol at or above it, one that holds a concept
@@ -14786,8 +14787,9 @@ class ConceptualSpace(Space):
 
     def order_zero_reading(self, rows, percepts):
         """Each word's entry of the order-zero Sigma on its basic percept's
-        row, ``[..., 1]``: the signed weight at it; zero where either is
-        absent."""
+        row, ``[..., 1]``: the effective signed weight at it (its weight on
+        the value less ``notScale`` times its weight on the not-value); zero
+        where either is absent."""
         sigma = self.order_zero
         rows = torch.as_tensor(rows, dtype=torch.long, device=sigma.value.device)
         percepts = torch.as_tensor(percepts, dtype=torch.long, device=sigma.value.device)
@@ -14803,11 +14805,13 @@ class ConceptualSpace(Space):
         percepts' values, each from 0 to 1, by the order-zero concepts, each
         reading at most ``sigmaInputs`` of them, chosen through a wiring
         space as at every order above (:class:`Layers.OrderZeroWiring`,
-        ``order_zero_wiring``). Each weight is signed and begins at the
-        random start, a concept's own basic percept, its diagonal, at one
-        plus it (:class:`Layers.SelectedSigma`). There is no Not: an absent
-        percept adds nothing, and a present one read by a weight below zero
-        lowers the concept below zero. It reads no code and no place."""
+        ``order_zero_wiring``). Each weight is at or above zero and begins at
+        the size of the random start, a concept's own basic percept, its
+        diagonal, at one plus it (:class:`Layers.SelectedSigma`). Its Not
+        (:class:`Layers.NotLayer`) gives each percept's value and not-value:
+        an absent percept adds nothing, and a present one read by its
+        not-value lowers the concept below zero. It reads no code and no
+        place."""
         if getattr(self, 'order_zero', None) is not None:
             return self.order_zero
         from Layers import SelectedSigma, OrderZeroWiring
@@ -15134,7 +15138,8 @@ class ConceptualSpace(Space):
         """The order-zero concepts of ``rows`` (``-1`` reads nothing) from
         the values ``lanes`` ``[P, B, E, 2]`` of the basic percepts
         ``inputs`` (``[P]``): the Sigma over each row's presence, its for
-        lane, from 0 to 1, by signed weights, with no Not. A concept of
+        lane, from 0 to 1, each read by its value or its not-value (the
+        Not), every weight at or above zero. A concept of
         order zero is signed, -1 to 1, as at every order, and is held as its
         two unsigned lanes (:func:`Layers.signed_lanes`):
         ``[len(rows), B, E, 2]``, the field's shape at every order."""
@@ -15680,8 +15685,9 @@ class ConceptualSpace(Space):
         """The order-zero concepts of the current open-attention percept field.
 
         In each reading the Sigma of order zero reads each basic percept's
-        presence by its signed weights, with no Not. A concept bound to its
-        members reads a member of weight below zero on its other lane.
+        presence by its value or its not-value (the Not). A concept bound to
+        its members reads a member it reads by its not-value on its other
+        lane.
         """
         members = tuple((row, percept, weight < 0) for row, percept, weight in self.order_zero_reads())
         self._open_read()
@@ -15766,7 +15772,7 @@ class ConceptualSpace(Space):
         ``[S, B, E, 2]``: the least of what its entries give for and what
         they give against, each joined by the union. An entry gives the
         concept it reads through its weight's sign
-        (:meth:`Layers.TernaryLayer.exchange`); an entry at zero gives nothing. Nothing
+        (:meth:`Layers.NotLayer.exchange`); an entry at zero gives nothing. Nothing
         for a concept of order zero, whose both is across basic percepts."""
         from CandidateGrowth import visible_store
         from ConceptEvidence import both_on_rows
@@ -15956,8 +15962,9 @@ class ConceptualSpace(Space):
         """Each symbol's two lanes from a concept field ``[S, B, L, 2]``.
 
         The field's occurrences are joined (:func:`ConceptEvidence.symbols`),
-        and each symbol read by the store over the seated rows takes the
-        product of its members' lanes (:func:`Layers.thing_lanes`). Returns
+        and each symbol whose principal is seated
+        (:meth:`Layers.ConceptStore.seated_symbols`) takes the product of its
+        members' lanes (:func:`Layers.thing_lanes`). Returns
         ``([B, T, 2], [B, T])``: the lanes, and the symbol of each row
         (``-1`` where a stream holds fewer symbols than another).
         """
@@ -15972,8 +15979,13 @@ class ConceptualSpace(Space):
         if addresses.ndim == 1:
             addresses = addresses[:, None].expand(-1, B)
         lanes, ids = [], []
+        from CandidateGrowth import visible_store
+        store = visible_store(_concept_alloc_of(self).layer(0))
         for b in range(B):
-            view = self._concept_field_store(addresses[:S, b])
+            # Every seated concept's own symbol, read or not by a concept
+            # above it.
+            view = (store.seated_symbols(addresses[:S, b]) if getattr(store, '_thing_columns', False)
+                    else self._concept_field_store(addresses[:S, b]))
             seats = getattr(view, '_thing_seats', None)
             if seats is None or not len(seats):
                 lanes.append(pair.new_zeros(0, 2))
@@ -15995,7 +16007,7 @@ class ConceptualSpace(Space):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
-        :class:`Layers.TernaryLayer`), and the Sigma (each kind's entries,
+        :class:`Layers.NotLayer`), and the Sigma (each kind's entries,
         each by its signed weight)."""
         from Layers import thing_values, sigma_read, signed_lanes
         addresses = self._field_inventory_rows() if inventory_rows is None else inventory_rows
@@ -16015,7 +16027,7 @@ class ConceptualSpace(Space):
                 # A concept one step back reads the kept activations, not
                 # the field (item 1.4).
                 delayed = self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device)
-            values = store.ternary(store.column_lanes(lanes, delayed))
+            values = store.negation.difference(store.column_lanes(lanes, delayed))
             columns = torch.arange(store.nInput, device=field.device)
             seats = addresses[start:end]
             # Each seat is of one order, read through that order's Sigma.

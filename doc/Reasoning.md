@@ -214,7 +214,7 @@ output, and thoughts are a distillation of intuition."
 - *Understanding* is the conceptual definitions, trained by
   reconstruction: they explain the input.
 - *Expectation* is bottom-up. It is made at each look on the
-  structure's own Pi, ternary layer and Sigma
+  structure's own Pi, Not and Sigma
   ([below](#expectation-in-stages-on-the-structure)). The expected field is the
   spread of activation that primes attention, the chooser and retrieval.
   It is taught stage by stage, each order's expected values against what
@@ -353,7 +353,7 @@ from the arch, please let intuit have the pi-not-sigma that exists outside of
 the architecture"). Beside them is a read from a field to a point.
 
 - *Expectation*, `expect`, is made at each look on the structure's own Pi,
-  ternary layer and Sigma. Its stages are the basic percepts, the concepts and the
+  Not and Sigma. Its stages are the basic percepts, the concepts and the
   symbols, and not the output. It is built in, and taught stage by stage: at
   each order what was expected against what arrives there.
 - *Intuition's map* is a Pi and Sigma of its own, from the observed
@@ -427,7 +427,7 @@ symbols are PI(concepts), and concepts are SIGMA(symbols). concepts are also
 SIGMA(basic percepts)."
 
 - **A Sigma gives one signed value for each concept**, $\tanh(\sum_i
-  w_{ci} s_i)$ in $[-1, 1]$, over the basic percepts' presences at order zero and the signed values $s_i$ the ternary layer gives above it, whose size is its certainty, stored as two unsigned lanes: its
+  w_{ci} s_i)$ in $[-1, 1]$, with $w_{ci}$ at zero or above and each $s_i$ a value or a not-value the Not gives, of a basic percept's presence at order zero or of a symbol's for less against above it, whose size is its certainty, stored as two unsigned lanes: its
   positive part on the lane for and its negative part on the lane against
   ("Signed sigma; good, this is knowing in the signed
   hyperball"). A **Pi gives unsigned rows**, each a product of its members'
@@ -444,13 +444,13 @@ SIGMA(basic percepts)."
   irrelevant details of members are removed by their variation in that
   subspace)". "system 2 creates a symbolic vertical structure
   on top of that, which is used by all higher-order concepts."
-- **One structure at every order**: a Pi, the ternary layer and a
-  Sigma. The ternary layer gives each row one signed value, for less
-  against, and has no learned number; the Sigma's weights are signed, and a
-  weight below zero is a denial
-  ([Architecture](Architecture.md#sigma-and-pi-layers)). Order zero has the
-  Pi and the Sigma alone: a Sigma at order zero reads basic percepts and
-  above it reads symbols.
+- **One structure at every order**, order zero included: a Pi, the Not and
+  a Sigma. The Not gives each row's value and its not-value, the value with
+  its sign changed times `architecture.notScale`, and has no learned number;
+  the Sigma's weights are at zero or above, and a weight above zero on a
+  not-value is a denial
+  ([Architecture](Architecture.md#sigma-and-pi-layers)). A Sigma at order
+  zero reads basic percepts and above it reads symbols.
 - **A cone in place of a nearest neighbour.** "in places where we now ask
   "what is close to this vector", we are effectively asking about the
   hypercone centered on that vector"; a hierarchy of cones lets a read "look
@@ -462,13 +462,13 @@ SIGMA(basic percepts)."
   one for each lane, since a Pi has unsigned weights and cannot change a
   sign. It is a region of sameness and may hold one concept or several:
   "my dog" and "Voyager" are two concepts and one symbol,
-  and there is no symbol of a concept. The ternary layer gives the pair as
-  one signed value, for less against, and a concept above reads it with a
-  signed weight ("its two lanes get passed to Not, and those are combined
-  into on signed lane for processing by sigma"; the layer he calls Not is
-  the ternary layer). A concept stays one signed value; "both" is two
-  concepts, one for presence and one for absence, the second reading through
-  a weight below zero.
+  and there is no symbol of a concept. The pair's value is for less
+  against, the Not gives that value and its not-value, and a concept above
+  reads either with a weight at zero or above ("its two lanes get passed to
+  Not, and those are combined into on signed lane for processing by sigma";
+  the layer he calls Not is `NotLayer`). A concept stays one signed value;
+  "both" is two concepts, one for presence and one for absence, the second
+  reading through a not-value.
 
 ### The layers
 
@@ -487,12 +487,17 @@ and sigma, respectively."
   own reading, and its exact way back is the triangular solve of its
   `L D U` matrix.
 - **The Sigma is a weighted sum with one exit**, $y_c = \tanh(\sum_i
-  w_{ci} s_i)$, over its inputs' values $s_i$, with signed weights and no
-  bias; a weight below zero is a denial. Each concept reads at most
-  `sigmaInputs` inputs, chosen through the wiring space, its diagonal
-  starting at one and the others at a small random start. The gradient
-  makes a denial where it carries a weight through zero, and a member
-  declared against a concept makes one explicitly. Its way back gives the input by least squares where there are
+  w_{ci} s_i)$, over its inputs $s_i$, each a thing's value or its
+  not-value, with weights at zero or above and no bias; a weight above zero
+  on a not-value is a denial. Each concept reads at most `sigmaInputs`
+  inputs, chosen through the wiring space, its diagonal held at one or above
+  and starting at one, the others at a small random start; a new input
+  reads the value or the not-value at even odds, and one whose weight is at
+  zero is dropped at the sentence's boundary (`release_zeros`), so the thing
+  may be proposed again on a side drawn anew. The gradient makes a denial
+  where it raises the weight of a not-value, and a member declared against
+  a concept makes one explicitly. Its way back, on the effective matrix,
+  gives the input by least squares where there are
   enough concepts, and a signed value on the way back is split into its two
   unsigned parts before a percept or a symbol holds it: -.5 is .5 on the lane
   against and nothing on the lane for.
@@ -551,7 +556,7 @@ taught."
   and a mapping". System 2 holds the first, as edges; System 1 holds the
   second, as maps.
 - **Expectation and intuition are maps.** They follow no edge. Expectation
-  is the spread on the structure's own Pi, ternary layer and Sigma, and intuition's
+  is the spread on the structure's own Pi, Not and Sigma, and intuition's
   map is a stacked sigma-pi of its own (below). A sigma over single elements
   cannot give an expectation that depends on a combination (below), so each
   starts with a pi, whose units are conjunctions of their inputs.
@@ -624,7 +629,7 @@ strict (felix is a cat) but neighbor relations are not (Felix is like Ciao).
 So perhaps expectation is nonlinear in virtue of vertical propagation."
 
 Expectation has no map beside the structure. It is made at each look on the
-structure's own Pi, ternary layer and Sigma ("using the existing
+structure's own Pi, Not and Sigma ("using the existing
 architecture will allow us to to sparse in interconnection, which should
 help amplify the salience"; "at each attend(), we want to expect
 perceptual and symbolic activation and then learn that stage by stage as we
@@ -704,8 +709,8 @@ point and for each kernel of `marker`.
   nothing is clipped between pairs.
 - *Lanes.* An input enters on its two lanes, for and against, and the
   stack reads concepts, each one signed value held as its two lanes. A
-  symbol's two rows are joined by the ternary layer into one signed value,
-  for less against, before the Sigma reads it
+  symbol's two rows are taken as one signed value, for less against,
+  before the Sigma reads it, with no Not between them
   ([above](#the-split-of-sigma-and-pi)).
 - *Nothing at the start.* The last sigma's weights start at zero, so a new
   stack gives zero and adds nothing. Its first weights come from a

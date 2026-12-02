@@ -208,7 +208,7 @@ and `False` once any non-default operator rule (`part`, `equal`,
 ## Folds and orders in the grammar
 
 **What the grammar's `sigma` and `pi` bind to.** Nothing. The
-layers Pi, ternary layer and Sigma are the model's one structure at every order, the
+layers Pi, Not and Sigma are the model's one structure at every order, the
 first of them over the percepts
 ([Architecture](Architecture.md#sigma-and-pi-layers)); they are not
 operations a grammar chooses. So a unary
@@ -321,7 +321,7 @@ is this.
   the open run. Each Sigma is passed by its weights, before its squash, so
   that a concept already lit still returns its percepts ("You said weights were better, lets do that"). It is conceptual attention,
   the analysis from above: carried by the transposes of the matrices of the
-  way up, through the Sigma, the ternary layer and the first Pi's own entries, it
+  way up, through the Sigma, the Not and the first Pi's own entries, it
   reaches a row's parts and its properties, and it has no weights of its
   own. It lands on what each event is and on its band of where wires, and
   the look is the intersection of the two.
