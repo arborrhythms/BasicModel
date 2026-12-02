@@ -268,22 +268,19 @@ Standing rules:
      that every property holds it; the two readers compiled as whole graphs
      (`synthesize_word_parts`, `compute_word_property_event`) cannot admit but can read a mask
      of what is admitted; and intensity's admission reads the host, only its read of the ignoto
-     is on the device. To settle before it is coded:
-     1. the given property rows: kept over all bytes (no ignoto for bytes), taught for a byte
-        only when it is admitted (still given, applied when met), or removed and learned by
-        division from one whole;
-     2. what counts as meeting a byte: delivered in the input, read in a unit, or used enough
-        to be placed;
-     3. which bytes are admitted from the start: the absent byte only, or none;
-     4. a unit that mixes met and unmet bytes: its parts from the met ones with its wholes at
-        the top, or the whole unit read as the ignoto;
-     5. the grain: properties and the table of forms are by byte, the atoms by character;
-     6. for intensity, whether a level's neighbours are the nearest admitted levels everywhere
-        (`level_neighbours` uses the adjacent levels; [Params](doc/Params.md) says the nearest
-        admitted, the code gives a level its own seat as its part and its whole);
-     7. where a division takes place when members arrive one at a time (the plan's paragraph
-        "The division as a tree", [item 1.4
-        plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18).
+     is on the device. Settled (Alec, 2026-12-02, his words in the
+     [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18, "The atoms
+     are not given"; the spec is [Mereology](doc/Mereology.md#why-this-design), "Open above and
+     below"): a perceptual codebook, of characters as of intensities, begins with three codes,
+     the lower anchor, the ignoto and the upper anchor, and nothing else is initialised ("There
+     might be intensities or characters that we never see, and we should not initialize them");
+     an atom, a byte or a value, is discovered in the input and inserted in sorted order by the
+     rule that finds parts ("working up from atoms and down from the universe"); no property is
+     given over atoms beforehand ("we cannot presume what things are there a priori"), so the
+     nine property rows given at construction go and properties come from dividing the ignoto.
+     Open, for him: the tree as built fixes a divided property's mean and centroid at its
+     division, and the finding of parts "does mandate that the codebook vectors in the tree
+     are not fixed".
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
      to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of
