@@ -288,3 +288,31 @@ def test_mux_pi_not_sigma_affordance_gating_and_superposed_adv():
 
     # Superposed ADV(VP) over ONE spatial descent matches individual MUX calls identically
     assert metrics['sup_max_diff'] < 1e-5
+
+
+def test_atomic_only_regularization_and_temporal_identity():
+    from ExtendPrototype import PiNotSigmaMux, PiNotSigmaStage, subspace_identity
+
+    stage = PiNotSigmaStage(4, 4, 3)
+    penalty = stage.l1_penalty()
+    expected = stage.pi_l1() + (stage.sigma_for.weight.abs().mean() +
+                                stage.sigma_against.weight.abs().mean()) / 8
+    torch.testing.assert_close(penalty, expected)
+    penalty.backward()
+    assert all(torch.isfinite(p.grad).all() for p in (stage.pi.raw, stage.sigma_for.weight,
+                                                       stage.sigma_against.weight))
+
+    hierarchy = PiNotSigmaHierarchy()
+    mux = PiNotSigmaMux(hierarchy)
+    point = torch.rand(3, 2, hierarchy.n_concepts)
+    expected = hierarchy.extend(point)
+    identity = subspace_identity(mux.n_temporal, batch=(3,))
+    with torch.no_grad():
+        mux.replace_basic_head.normal_()
+        mux.replace_kinds_head.normal_()
+    single = mux.mux(point, identity)
+    candidates = torch.stack((identity, torch.rand_like(identity)))
+    many = mux.mux_superposed(point, candidates)
+    for name in ('basic', 'kinds'):
+        assert torch.equal(getattr(single, name), getattr(expected, name))
+        assert torch.equal(getattr(many, name)[0], getattr(expected, name))

@@ -318,11 +318,14 @@ class PiNotSigmaStage(nn.Module):
             self.sigma_for.weight[: self.atomic].abs().mean()
             + self.sigma_against.weight[: self.atomic].abs().mean()
         )
+        penalty = self.pi_l1() + 0.25 * atomic_sigma
+        if self.atomic == self.n_sym:
+            return penalty
         conj_sigma = 0.5 * (
             self.sigma_for.weight[self.atomic :].abs().mean()
             + self.sigma_against.weight[self.atomic :].abs().mean()
         )
-        return self.pi.raw.abs().mean() + 0.25 * atomic_sigma + 2.0 * conj_sigma
+        return penalty + 2.0 * conj_sigma
 
 
 class RoleSubspaces(nn.Module):
@@ -1509,43 +1512,26 @@ class PiNotSigmaMux(nn.Module):
 
     def mux(self, s_point: torch.Tensor, t_point: torch.Tensor) -> MuxResult:
         """Combine spatial point ``s_point`` and temporal point ``t_point`` into basic phenomena."""
-        base_ext = self.hierarchy.extend(s_point)
+        base = self.hierarchy.extend(s_point)
         delta_basic, delta_kinds, replace_basic, replace_kinds = self._temporal_deltas(t_point)
-        joint_st = torch.cat((base_ext.basic, cube_unchart(delta_basic)), dim=-1)
-        affordance = self.affordance_stage(joint_st).squeeze(-1)  # [..., 2]
-        compat = affordance[..., 0].unsqueeze(-1).unsqueeze(-1)  # [..., 1, 1]
-        basic = cube_unchart(
-            cube_chart(base_ext.basic, bounded=False) * (1.0 - compat * replace_basic)
-            + compat * delta_basic
-        )
-        kinds = cube_unchart(
-            cube_chart(base_ext.kinds, bounded=False) * (1.0 - compat * replace_kinds)
-            + compat * delta_kinds
-        )
-        return MuxResult(basic=basic, kinds=kinds, affordance=affordance, s_point=s_point, t_point=t_point)
+        spatial, change = torch.broadcast_tensors(base.basic, cube_unchart(delta_basic))
+        affordance = self.affordance_stage(torch.cat((spatial, change), dim=-1)).squeeze(-1)
+        compat = affordance[..., :1].unsqueeze(-1)
+        # The temporal identity requests no replacement. Scale the gate
+        # continuously from zero at identity to full strength at a cube face.
+        extent = (t_point - 0.5).abs().amax(dim=(-1, -2), keepdim=True) * 2
+
+        def update(value, delta, replacement):
+            edited = cube_chart(value, bounded=False) * (1 - compat * extent * replacement) + compat * delta
+            return torch.where(extent == 0, value, cube_unchart(edited))
+
+        return MuxResult(basic=update(base.basic, delta_basic, replace_basic),
+                         kinds=update(base.kinds, delta_kinds, replace_kinds),
+                         affordance=affordance, s_point=s_point, t_point=t_point)
 
     def mux_superposed(self, s_point: torch.Tensor, t_points: torch.Tensor) -> MuxResult:
-        """Evaluate K candidate temporal points ``[K, B, 2, D_T]`` over ONE spatial descent of ``s_point``."""
-        K = t_points.shape[0]
-        base_ext = self.hierarchy.extend(s_point)
-        base_basic_chart = cube_chart(base_ext.basic, bounded=False).unsqueeze(0)
-        base_kinds_chart = cube_chart(base_ext.kinds, bounded=False).unsqueeze(0)
-
-        delta_basic, delta_kinds, replace_basic, replace_kinds = self._temporal_deltas(t_points)
-        base_b_exp = base_ext.basic.unsqueeze(0).expand(K, *base_ext.basic.shape)
-        affordance = self.affordance_stage(
-            torch.cat((base_b_exp, cube_unchart(delta_basic)), dim=-1)
-        ).squeeze(-1)
-        compat = affordance[..., 0].unsqueeze(-1).unsqueeze(-1)
-        basic = cube_unchart(
-            base_basic_chart * (1.0 - compat * replace_basic)
-            + compat * delta_basic
-        )
-        kinds = cube_unchart(
-            base_kinds_chart * (1.0 - compat * replace_kinds)
-            + compat * delta_kinds
-        )
-        return MuxResult(basic=basic, kinds=kinds, affordance=affordance, s_point=s_point, t_point=t_points)
+        """Evaluate K temporal candidates over one spatial descent, broadcasting the candidate axis."""
+        return self.mux(s_point, t_points)
 
 
 def train_unified_operation_mux(
