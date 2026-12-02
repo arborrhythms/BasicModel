@@ -97,7 +97,7 @@ class SentenceReading:
     def __init__(self, chooser, keys, spans, known, poles, limit, width, history, *,
                  exploit=None, departure=None, replay_until=None, delimiters=None):
         self.chooser, self.keys, self.spans = chooser, keys, spans
-        self.known, self.poles, self.limit = known, poles, limit
+        self.known, self.native_poles, self.limit = known, poles, limit
         # The units the cut stands alone: looked at and read, never interpreted.
         self.delimiters = torch.zeros_like(known) if delimiters is None else delimiters
         self.width, self.exploit = width, exploit
@@ -124,15 +124,20 @@ class SentenceReading:
         self.accepted = self.accepted | taken
         self.values = torch.where(picked[..., None], self.keys, self.values)
 
+    @property
+    def poles(self):
+        """The native evidence, with a positive witness for each word first read whole."""
+        return torch.where(self.descended[..., None],
+            torch.stack((torch.ones_like(self.known), torch.zeros_like(self.known)), -1).to(self.keys),
+            self.native_poles).detach()
+
     def reading(self):
         W = self.known.shape[1]
-        poles = torch.where(self.descended[..., None],
-            torch.stack((torch.ones_like(self.known), torch.zeros_like(self.known)), -1).to(self.keys), self.poles)
         _, actions, alternatives, probabilities, proposals = self.history
         looks = actions.ge(0).sum(1)
         reading = Reading(self.values, self.accepted, self.descended,
             actions.clone(), alternatives.clone(), probabilities.clone(),
-            proposals.clone(), poles.detach(), looks)
+            proposals.clone(), self.poles, looks)
         pad = self.width - W
         return reading._replace(values=F.pad(reading.values, (0, 0, 0, pad)),
             accepted=F.pad(reading.accepted, (0, pad)), descended=F.pad(reading.descended, (0, pad)),

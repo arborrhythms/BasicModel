@@ -8065,7 +8065,7 @@ class BasicModel(BaseModel):
             'sentence_charge': _compile_region(SentenceField.charge),
             'sentence_reconstruct': _compile_region(SentenceField._reconstruct_core),
             'sentence_open_field': _compile_region(SentenceField.open_field),
-            'word_arrivals_step': _compile_region(WordExpectation.WordArrivals.step),
+            'word_arrivals_step': _compile_region(WordExpectation.WordArrivals.read),
             'symbol_field_anticipate': _compile_region(SymbolField._anticipate_core),
             'symbol_field_read': _compile_region(SymbolField._read_core),
             'symbol_field_arrive': _compile_region(SymbolField._arrive_core),
@@ -20475,16 +20475,16 @@ class BasicModel(BaseModel):
         for cs in self.conceptualSpaces:
             cs.similarity_codebook.trust.project()
 
-    def _attention_sentence_payload(self, payload, index):
+    def _attention_sentence_payload(self, payload, index, *, reading=None):
         """Carry both field magnitudes beside the independent form presence."""
-        reading = getattr(self, '_attention_words', None)
-        if reading is None:
+        current = getattr(self, '_attention_words', None) if reading is None else reading
+        if current is None:
             return payload
         event, orders, row, presence, obj, obj_order, atom, gate, commit, routing, valid, evidence = payload
-        w = index.clamp(0,reading.accepted.shape[1]-1)
+        w = index.clamp(0,current.accepted.shape[1]-1)
         B = event.shape[0]
         from ModelAttention import read_poles
-        pair = read_poles(self, '_attention_sentence_payload').gather(
+        pair = read_poles(self, '_attention_sentence_payload', reading=reading).gather(
             1,w.reshape(-1,1,1).expand(B,1,2)).squeeze(1)
         pole_representation = getattr(self, '_attention_pole_representation', False)
         if pole_representation:
@@ -20492,7 +20492,7 @@ class BasicModel(BaseModel):
             atom = pair.to(atom)
             presence = torch.ones_like(presence)
         return (event,orders,row,presence,obj,obj_order,atom,gate,
-                commit & reading.accepted.gather(1,w.reshape(-1,1).expand(B,1)).reshape_as(commit),routing,valid,pair)
+                commit & current.accepted.gather(1,w.reshape(-1,1).expand(B,1)).reshape_as(commit),routing,valid,pair)
 
     def _compose_score_function_loss(self, path, costs):
         """§16.3: p(departure) times its detached paired cost difference.
@@ -21964,11 +21964,9 @@ class BasicModel(BaseModel):
                             torch.where(closes >= 0, closes, self.attention_budget)))
                         reading_walk = self._attention_open(exploit=greedy_attention, departure=departure,
                             replay_until=replay_until, sentence=sid, spent_override=attention_spent)
-                current_stm = current_lang = current_feedback = latches = None
                 field = symbol_field = compound_field = replay = None
-                def start_compose(index):
-                    nonlocal reading, greedy_attention, current_stm, current_lang, current_feedback
-                    nonlocal latches, field, symbol_field, compound_field, replay
+                def start_compose():
+                    nonlocal field, symbol_field, compound_field, replay
                     # Every trial begins with restored history. Give its first
                     # word the same grad contract as subsequent word carries,
                     # without connecting it to a previous optimizer version.
@@ -21978,8 +21976,6 @@ class BasicModel(BaseModel):
                         restored = select_rows(snapshot(exploit, live=single), restored, rereads)
                     self._restore_sentence_state(restored)
                     self.languageSpace._reference_bank = reference_bank
-                    current_stm, current_lang, current_feedback = restored
-                    latches = [empty_feedback, empty_feedback]
                     field = None
                     if field_enabled:
                         from SentenceAttention import SentenceField
@@ -22011,32 +22007,34 @@ class BasicModel(BaseModel):
                     if fork is not None:
                         fork.inverse_candidates=compound_field
                     self._sentence_inverse_candidates = compound_field
-                def observe_compounds(rows):
+                    return restored, (empty_feedback, empty_feedback)
+
+                def observe_compounds(stm, rows):
                     if exploit is not None:
                         rows=rows & (replay | (fork.selected & fork.joined))
-                    compound_field.observe(current_stm,rows,
+                    compound_field.observe(stm, rows,
                         None if field is None else field.support_window)
-                def word_step(index, payload, native, *, closing=False):
-                    nonlocal current_stm, current_lang, current_feedback, latches
+                def word_step(path, latches, index, payload, *, closing=False, reading=None):
+                    current_stm, current_lang, _ = path
                     # This candidate was reduced and promoted exactly once.
                     # Its hard support selects that payload, not another pass
                     # through the perceptual reducer with an already resolved row.
                     raw_lanes = payload[11]
                     if not closing:
-                        reading = getattr(self, '_attention_words', None)
-                        if reading is not None:
+                        current = getattr(self, '_attention_words', None) if reading is None else reading
+                        if current is not None:
                             from ModelAttention import read_poles
-                            w = index.clamp(0, reading.accepted.shape[1]-1)
-                            raw_lanes = read_poles(self, 'SymbolField.read').gather(
+                            w = index.clamp(0, current.accepted.shape[1]-1)
+                            raw_lanes = read_poles(self, 'SymbolField.read', reading=reading).gather(
                                 1, w.reshape(-1,1,1).expand(B,1,2)).squeeze(1)
-                        payload = self._attention_sentence_payload(payload,index)
+                        payload = self._attention_sentence_payload(payload, index, reading=reading)
                     if fork is not None:
                         fork.current_rows = payload[7].reshape(B).clone()
                         fork.phase = ('closing' if closing else 'word') if separate_closing else None
                         latches = fork.begin_word(index, latches)
                         fork.current_latches = latches
                     payload = (*payload[:9], *latches[0], payload[11], *payload[12:])
-                    observe_compounds(payload[7].reshape(B))
+                    observe_compounds(current_stm, payload[7].reshape(B))
                     symbol_field.anticipate(current_stm)
                     reducer._symbol_expectation_read = symbol_field.read(
                         incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
@@ -22048,19 +22046,19 @@ class BasicModel(BaseModel):
                         field.remember(index, payload[7].reshape(B), current_lang, closing=closing)
                     current_stm = symbol_field.arrive(current_stm, payload[7].reshape(B),
                         lanes=None if field is None else field.slot_lanes().clamp(0, 1))
-                    observe_compounds(payload[7].reshape(B))
-                    latches = [latches[1], current_feedback]
+                    observe_compounds(current_stm, payload[7].reshape(B))
+                    return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
                 path_forecast = word_forecast.begin_path(reading_walk)
                 forecast_paths.append(path_forecast)
-                def arrival(word, rows):
-                    nonlocal sub, sym, source_columns, shared_sources
+                def arrival(word, rows, reading=None, fragment=None):
+                    nonlocal sub, sym, source_columns, shared_sources, path, latches
                     from ModelAttention import forecast_percept, observe_percept
                     from SentenceAttention import masked_payload
                     if torch.is_tensor(word):
                         ar = torch.arange(B, device=words.device)
                         safe = word.clamp(0, W - 1)
                         index = safe
-                        lanes = (self._attention_words.poles[ar, safe] if reading_walk is not None else
+                        lanes = (reading.poles[ar, safe] if reading is not None else
                                  torch.stack((rows, torch.zeros_like(rows)), -1).to(words))
                         path_forecast.arrive(safe, rows, lanes)
                         if native_path is None:
@@ -22081,15 +22079,15 @@ class BasicModel(BaseModel):
                         native = sub[3:9] if native_support else ()
                         payload = masked_payload(payload, rows)
                         from FragmentRead import as_node
-                        payload, restore = as_node(self, payload, index, rows)
+                        payload, restore = as_node(self, payload, index, rows, fragment)
                         if field is not None:
-                            field.arrive(index, payload, native, rows)
-                        word_step(index, payload, native)
+                            field.arrive(index, payload, native, rows, reading=reading)
+                        path, latches = word_step(path, latches, index, payload, reading=reading)
                         if restore is not None:
                             restore()
                         return
                     index = word_slots[word]
-                    lanes = (self._attention_words.poles[:,word] if reading_walk is not None else
+                    lanes = (reading.poles[:,word] if reading is not None else
                              torch.stack((rows,torch.zeros_like(rows)),-1).to(words))
                     path_forecast.arrive(word, rows, lanes)
                     old = cached.get(word)
@@ -22136,30 +22134,31 @@ class BasicModel(BaseModel):
                     _,payload,native,_ = cached[word]
                     payload = masked_payload(payload,rows)
                     from FragmentRead import as_node
-                    payload, restore = as_node(self,payload,index,rows)
+                    payload, restore = as_node(self, payload, index, rows, fragment)
                     if field is not None:
-                        field.arrive(index,payload,native,rows)
-                    word_step(index,payload,native)
+                        field.arrive(index, payload, native, rows, reading=reading)
+                    path, latches = word_step(path, latches, index, payload, reading=reading)
                     if restore is not None:
                         restore()
-                start_compose(torch.zeros((),device=words.device,dtype=torch.long))
+                path, latches = start_compose()
                 looks = None
                 separate_closing = field is not None or reading_walk is not None
                 if reading_walk is not None:
                     self._canonical_sentence_bricks = bool(native_support)
                     def hold(percepts, activity, rows, slot, *, where=None, when=None, opening=False):
                         # What a look returned, kept in this path's STM.
-                        nonlocal current_stm
+                        nonlocal path
                         from Memory import STMChunks
-                        current_stm, slot = STMChunks.hold(current_stm, percepts, activity, rows,
-                                                           slot, where=where, when=when, opening=opening)
+                        stm, slot = STMChunks.hold(path[0], percepts, activity, rows, slot,
+                                                   where=where, when=when, opening=opening)
+                        path = stm, path[1], path[2]
                         return slot
                     looks = Looks(self,reading_walk,sid,present,
                         prior=None if exploit is None else look_trials[0],
                         draw=None if exploit is None else draw,kept=kept,hold=hold)
                     # Each path reads its own parse: the STM its trial restored
                     # and its own words have shifted and reduced since.
-                    reading = looks.run(arrival, stack=lambda: current_stm)
+                    reading = looks.run(arrival, stack=lambda: path[0])
                     if exploit is None:
                         greedy_attention = reading
                         self._attention_greedy = reading
@@ -22185,7 +22184,7 @@ class BasicModel(BaseModel):
                     # was never interpreted. It deposits no candidate.
                     last = torch.where(active & (sentence_ids==sid),
                         torch.arange(W,device=words.device),-1).amax(-1)
-                    D = current_stm[0].shape[-1]
+                    D = path[0][0].shape[-1]
                     if torch.compiler.is_compiling():
                         rows = present & (last >= 0)
                         index = last.clamp(0, W - 1)
@@ -22194,7 +22193,7 @@ class BasicModel(BaseModel):
                             torch.full((B,),-1,device=words.device,dtype=torch.long),
                             torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
                             rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                        word_step(index,payload,(),closing=True)
+                        path, latches = word_step(path, latches, index, payload, closing=True)
                     else:
                         for word in last[present].unique().tolist():
                             rows = present & (last==word)
@@ -22204,8 +22203,7 @@ class BasicModel(BaseModel):
                                 torch.full((B,),-1,device=words.device,dtype=torch.long),
                                 torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
                                 rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                            word_step(index,payload,(),closing=True)
-                path = (current_stm, current_lang, current_feedback)
+                            path, latches = word_step(path, latches, index, payload, closing=True)
                 if kept is not None and field is not None:
                     self.inputSpace._ar_grammar_leaf_mask = field.grammar_leaves(source_leaf_mask)
                 if kept is None and self._sentence_training and torch.is_grad_enabled():

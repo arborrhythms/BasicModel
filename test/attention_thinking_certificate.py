@@ -100,9 +100,9 @@ class Observer:
             state = path.walk
             before = self.attend_count
             arrivals = []
-            def arrived(index, rows):
+            def arrived(index, rows, reading, fragment):
                 arrivals.append(dict(index=int(index), rows=rows.tolist()))
-                return arrive(index, rows)
+                return arrive(index, rows, reading, fragment)
             lanes_seen.append({})
             try:
                 result = native_run(path, arrived, **kwargs)

@@ -313,6 +313,10 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
         activity = torch.zeros(1, 8, A)
         activity[0, 0, 0] = activity[0, 1, 0] = 1.
         wires = torch.zeros(1, 8, model.where_registry.grid.shape[-1])
+        def unexpected_write(*args):
+            raise AssertionError("reading held STM slots published a new current conceptual field")
+        monkeypatch.setattr(owner, '_publish_binding', unexpected_write)
+        monkeypatch.setattr(owner, '_publish_levels', unexpected_write)
         with torch.no_grad():
             field = slot_readings(model, percepts, activity, wires)
         rows = inventory(owner, field)

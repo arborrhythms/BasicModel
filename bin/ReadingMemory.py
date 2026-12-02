@@ -439,25 +439,6 @@ def commit(stores, heads, durable):
     return tuple(committed)
 
 
-def read(model, bank, concepts):
-    """Write the narrowed looks to memory and return the caller its open field."""
-    owner = model._concept_owner()
-    # Each look binds its own packed rows. Keep their addresses and evidence
-    # together when returning to the parallel input that triggered the read.
-    names = ('_percept_field', '_cs_last_a0', '_cs_order0_raw', '_cs_field_rows',
-             '_cs_field_concept_ids', '_cs_field_caps', '_cs_field_where', '_cs_field_when',
-             '_cs_field_wires', '_cs_level_act_tensor', '_cs_level_rows', '_cs_wave_qe')
-    opened = {name: vars(owner)[name] for name in names if name in vars(owner)}
-    try:
-        return _read(model, bank, concepts)
-    finally:
-        for name in names:
-            if name in opened:
-                object.__setattr__(owner, name, opened[name])
-            else:
-                vars(owner).pop(name, None)
-
-
 def _memory_looks(model, bank, opened, content, surface, capacity, episode_width, credit):
     """Choose and read successive fixations. The returned columns are in arrival order."""
     from Attention import occurrence_probabilities, select_occurrence
@@ -542,7 +523,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
     return count, history
 
 
-def _read(model, bank, concepts):
+def read(model, bank, concepts):
     """One round at a time, by the compose loop's rule (``Looks.step``):
     ``attend`` (one look) or ``done`` is taken in each row, until every row
     has taken ``done``, the store is full or nothing is found."""

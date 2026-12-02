@@ -66,11 +66,11 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
         looks, extents = [], []
         forecast, write = LookForecast.forecast, ConceptSpread.write_look
-        def forecast_extent(self, extent, looked=None):
-            _, inputs = self._outside(extent, looked)
+        def forecast_extent(self, extent, looked=None, **kwargs):
+            _, inputs = self._outside(extent, looked, **kwargs)
             came = inputs[0].amax(-1) > 0 if len(inputs) else None
             extents.append((None, extent.detach().clone(), came))
-            return forecast(self, extent, looked)
+            return forecast(self, extent, looked, **kwargs)
         def write_kept(owner_, rows, value):
             write(owner_, rows, value)
             looks.append((extents[-1], owner_._expected_knowing[0].detach().clone()))

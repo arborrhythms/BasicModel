@@ -15445,6 +15445,8 @@ class ConceptualSpace(Space):
         store = alloc.layer()
         from CandidateGrowth import visible_store
         parent = visible_store(store)
+        if getattr(parent, '_thing_columns', False):
+            parent._symbol_members(device)
         S = int(store.nOutput)
         bias = parent.bias_column()
         targets, sources, standing = [], [], []
@@ -15615,31 +15617,19 @@ class ConceptualSpace(Space):
                              for i, width in enumerate(blocks))
                        if torch.compiler.is_compiling() else None))
         ids = names[torch.where(rows >= 0, rows, S)]
-        if torch.compiler.is_compiling():
-            pair_pool = getattr(getattr(self, 'mtm', None), '_candidate_pairs', None)
-            if pair_pool is not None and len(ids) <= pair_pool.binding_width:
-                from CandidateGrowth import binding_names
-                nomination_ids = binding_names(ids, max(1, len(ids)))
-            else:
-                nomination_ids = None
-        else:
-            nomination_ids = names[:-1][reached.any(1) & (names[:-1] >= 0)].unique()
         # The symbols' members, read by every order's way up, made on the
         # host before a forward compiled whole reads them.
         parent = visible_store(store)
         if not torch.compiler.is_compiling() and getattr(parent, '_thing_columns', False):
             parent._symbol_members(device)
-        return tuple(caps), rows, ids, nomination_ids
+        return tuple(caps), rows, ids
 
     def _publish_binding(self, binding):
-        caps, rows, ids, nomination_ids = binding
+        """Set the per-order widths, inventory rows and concept IDs of the current field."""
+        caps, rows, ids = binding
         object.__setattr__(self, '_cs_field_caps', tuple(caps))
         object.__setattr__(self, '_cs_field_rows', rows)
         object.__setattr__(self, '_cs_field_concept_ids', ids)
-        if getattr(self, 'mtm', None) is not None:
-            # The binding already resolved these seat handles and their orders.
-            # Candidate observations gather the evidence for them on device.
-            self.mtm._field_nominees = nomination_ids
 
     def cs_read_memberships(self, percepts, extents, *, publish=True):
         """Read the nominated basic percepts inside each bracket, then the

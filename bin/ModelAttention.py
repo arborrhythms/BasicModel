@@ -12,11 +12,11 @@ POLE_CONSUMERS = ('_attention_sentence_payload', '_pushed_word_slab:poles',
                   'WordExpectation.word_distribution')
 
 
-def read_poles(model, consumer):
+def read_poles(model, consumer, *, reading=None):
     """Declared handoff seam, also the observer's complete consumer census."""
     if consumer not in POLE_CONSUMERS:
         raise ValueError(f'undeclared attention pole consumer: {consumer}')
-    pair = getattr(model, '_attention_poles', None)
+    pair = reading.poles if reading is not None else getattr(model, '_attention_poles', None)
     return None if pair is None else pair.detach()
 
 
@@ -405,11 +405,9 @@ def handoff(model, reading):
     model._attention_words=reading
     base=getattr(model,"_attention_grammar_mask",None)
     model.inputSpace._ar_grammar_leaf_mask=(reading.accepted if base is None else base & reading.accepted)
-    native=model._attention_native_poles
-    # A word read whole with no word concept is a positive witness of itself.
-    native=torch.where(reading.descended[...,None],
-        torch.stack((torch.ones_like(reading.accepted),torch.zeros_like(reading.accepted)),-1).to(native),native)
-    model._attention_poles=native.detach()
+    native = model._attention_native_poles
+    model._attention_poles = torch.where(reading.descended[..., None],
+        torch.stack((torch.ones_like(reading.accepted), torch.zeros_like(reading.accepted)), -1), native).detach()
 
 
 def stage_expectation(model, *, prefix=None):

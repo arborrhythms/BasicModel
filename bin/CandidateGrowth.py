@@ -375,7 +375,7 @@ def field_readings(owner, field, active, binding):
     if torch.is_tensor(binding) and len(binding):
         names = binding
     else:
-        names = binding_names(owner._cs_field_concept_ids, max(1, len(binding)))
+        names = binding_names(field.concept_ids, max(1, len(binding)))
     if active is None:
         active = torch.ones(field.evidence.shape[1], dtype=torch.bool, device=names.device)
     values, ranks = field_levels(field.concept_ids, field.evidence, names, active)
@@ -751,14 +751,14 @@ def withheld_words(model, extent):
     return held
 
 
-def at_opening(model, field, extent, active, prior=None, *, binding=None):
+def at_opening(model, field, extent, active, prior=None):
     """All departures inherit this observation before their first fixation."""
     trial = _current_trial
     if trial is None:
-        at_look(model, field, extent, active, binding=binding)
+        at_look(model, field, extent, active)
         return None
     if prior is None:
-        at_look(model, field, extent, active, binding=binding)
+        at_look(model, field, extent, active)
         # Paths zero through explore_paths own the writable trial seats.
         # The final reserved set holds the unchanged opening for siblings.
         return trial.from_reading(path=model.explore_paths + 1)
@@ -799,7 +799,7 @@ def _compiled_readings(owner, field, active, binding, withheld, limit):
             for page in range(B)]
 
 
-def at_look(model, field, extent=None, active=None, *, forecast=None, binding=None):
+def at_look(model, field, extent=None, active=None, *, forecast=None):
     """The candidates' step at one look, in training. A pair is offered and
     weighed from what the sentence held at the look: its field, and the
     words the omission withheld inside the look's ``extent`` (``[B, W]``)."""
@@ -826,6 +826,14 @@ def at_look(model, field, extent=None, active=None, *, forecast=None, binding=No
     observed = None
     activity = active if trial is not None else None
     pool = getattr(owner.mtm, '_candidate_pairs', None)
+    # The field already names the concepts MTM can consider at this look.
+    binding = None
+    if pool is not None:
+        ids = field.concept_ids
+        if not torch.compiler.is_compiling():
+            binding = ids[ids >= 0].unique()
+        elif len(ids) <= pool.binding_width:
+            binding = binding_names(ids, max(1, len(ids)))
     withheld = withheld_names(owner, omission, extent)
     has_withheld = withheld is not None and (torch.compiler.is_compiling() or bool((withheld >= 0).any()))
     if torch.compiler.is_compiling():

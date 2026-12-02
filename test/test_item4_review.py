@@ -94,11 +94,14 @@ def test_native_s_gain_uses_raw_arrival_and_p_preserves_the_full_payload(tmp_pat
     monkeypatch.setattr(ModelAttention,'stage_percept_expectation',perfect_percept_prior)
     payload=model._attention_sentence_payload
     current={};records=[]
-    def record_payload(value,index):
-        raw=model._attention_poles.detach()
+    def record_payload(value, index, *, reading=None):
+        raw = model._attention_poles if reading is None else torch.where(
+            reading.descended[..., None], model._attention_native_poles.new_tensor([1., 0.]),
+            model._attention_native_poles[:, :reading.descended.shape[1]])
+        raw = raw.detach()
         w=index.clamp(0,raw.shape[1]-1)
         current['raw']=raw.gather(1,w.reshape(1,1,1).expand(len(raw),1,2)).squeeze(1).clone()
-        result=payload(value,index)
+        result = payload(value, index, reading=reading)
         current['content']=result[11].clone()
         return result
     monkeypatch.setattr(model,'_attention_sentence_payload',record_payload)

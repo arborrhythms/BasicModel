@@ -26,6 +26,18 @@ def test_7_incremental_word_forecast_follows_arrival_order(monkeypatch):
     for field in fields(expected):
         actual = torch.cat([getattr(reading, field.name) for reading in readings], 1)
         torch.testing.assert_close(actual, getattr(expected, field.name), rtol=0, atol=0)
+    # A tensor loop can carry the same prefix without mutating the shared reader.
+    def arrival(turn, costs, *prefix):
+        at = turn.reshape(1)
+        current, after, _ = other.read(prefix, sequence.index_select(1, at)[:, 0],
+                                        order.index_select(1, at)[:, 0])
+        return turn + 1, costs.index_copy(1, at, current.loss), *after
+
+    with torch.no_grad():
+        count, costs, *_ = torch.while_loop(lambda turn, *_: turn < sequence.shape[1], arrival,
+            (order.new_zeros(()), torch.zeros_like(expected.loss), *other.prefix))
+    assert int(count) == sequence.shape[1]
+    torch.testing.assert_close(costs, expected.loss, rtol=0, atol=0)
     first = other.step(bank[:, 1], torch.tensor([1]))
     # A different first arrival changes no forecast before that arrival.
     torch.testing.assert_close(first.activation, readings[0].activation, rtol=0, atol=0)
@@ -80,17 +92,18 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
             events.append(('word',int(index)))
         return remember(field,index,rows,language,closing=closing)
 
-    look = SentenceLooks.look
-    def counted(*args):
-        result = look(*args)
-        events.append(('look',len(events)))
-        extents.append(result[1].detach().clone())
+    look = SentenceLooks.mapped_look
+    def counted(*args, **kwargs):
+        result = look(*args, **kwargs)
+        if not kwargs.get('open', False):
+            events.append(('look',len(events)))
+            extents.append(result[1].detach().clone())
         return result
 
     monkeypatch.setattr(chooser,'choose_interpret',optional)
     monkeypatch.setattr(ModelAttention,'observe_percept',brick)
     monkeypatch.setattr(SentenceField,'remember',word_step)
-    monkeypatch.setattr(SentenceLooks,'look',counted)
+    monkeypatch.setattr(SentenceLooks,'mapped_look',counted)
     try:
         with torch.no_grad():
             model.understand(model.inputSpace.prepInput([text]))
@@ -155,9 +168,9 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
 
     def traced(path, arrive, *args, **kwargs):
         words = []
-        def word_step(index, rows):
+        def word_step(index, rows, reading, fragment):
             words.append((len(path.decisions)-1, int(index)))
-            return arrive(index, rows)
+            return arrive(index, rows, reading, fragment)
         result = run(path, word_step, *args, **kwargs)
         paths.append(path)
         arrivals.append(words)

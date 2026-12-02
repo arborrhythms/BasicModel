@@ -178,17 +178,17 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
     _basic, places = places_of(model)
     place_rows = torch.tensor(sorted(places.values()), dtype=torch.long)
     records = []
-    original_look = SentenceLooks.look
+    original_look = SentenceLooks.mapped_look
 
     def look(model, bank, request, own, field=None, *, open=False):
         result = original_look(model, bank, request, own, field, open=open)
         # The open look (look zero) shares a look's routine and is no look
         # of the two measured.
         if not open and len(records) < 2:
-            records.append(_measure(model, bank, request.detach(), own.detach(), result, place_rows, g))
+            records.append(_measure(model, bank, request.detach(), own.detach(), result[:3], place_rows, g))
         return result
 
-    monkeypatch.setattr(SentenceLooks, 'look', look)
+    monkeypatch.setattr(SentenceLooks, 'mapped_look', look)
     with torch.no_grad():
         read(model, 'This is Felix.')
     model.End()

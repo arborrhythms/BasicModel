@@ -143,9 +143,8 @@ def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_
         nodes = []
         as_node = FragmentRead.as_node
 
-        def capture(host, payload, index, rows):
-            value, restore = as_node(host, payload, index, rows)
-            held = host.__dict__.get('_fragment_leaf')
+        def capture(host, payload, index, rows, held):
+            value, restore = as_node(host, payload, index, rows, held)
             if held is not None and bool((rows & held['taking'] & (held['index'] == index)).any()):
                 nodes.append(dict(slot=int(index if not torch.is_tensor(index) or not index.ndim else index[0]),
                                   table=host._occupation_word_table[0, int(index if not torch.is_tensor(index)

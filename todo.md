@@ -190,8 +190,11 @@ Standing rules:
      grammar; the compose loop as `torch.while_loop`; the sixteen `Delimiter` operators.
      The native memory reader runs in `torch.while_loop`. The sentence reader carries each
      stream's grammar choices through `done`, including the probabilities used for training.
-     Its outer loop still runs in Python. A full-loop capture reaches the narrowed look, where
-     publishing the selected concept rows on the model breaks capture.
+     Narrowed looks use their own inventory rows. MTM takes the candidate IDs from the field
+     it observes, and STM holds the returned percepts. The outer sentence loop still runs in
+     Python. Each word carries its reading directly to the grammar for shift and reduction
+     on the STM stack. Running those operations and the next look together inside the
+     outer `torch.while_loop` remains open.
    - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
      settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
      percepts; the links between neighbouring levels are its part structure.

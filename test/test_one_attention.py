@@ -306,9 +306,9 @@ def test_glance_forecast_reads_only_live_word_extents(tmp_path, monkeypatch):
         import ConceptSpread
         calls = []
         expected = ConceptSpread.expected
-        def measure(current, knowing):
+        def measure(current, knowing, **kwargs):
             calls.append(len(knowing))
-            return expected(current, knowing)
+            return expected(current, knowing, **kwargs)
         with patch.object(ConceptSpread, 'expected', measure):
             short = LookForecast(owner, opened, opened.where)
             padded = torch.nn.functional.pad(opened.where, (0, 0, 0, 7))

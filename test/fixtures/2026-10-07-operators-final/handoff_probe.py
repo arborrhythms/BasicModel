@@ -9,8 +9,8 @@ def observe_handoff(result):
     original = ModelAttention.read_poles
     result['pole_consumers'] = dict.fromkeys(ModelAttention.POLE_CONSUMERS, 0)
     result['containment'] = {}
-    def observed(model, consumer):
-        pair = original(model, consumer)
+    def observed(model, consumer, **kwargs):
+        pair = original(model, consumer, **kwargs)
         if pair is not None:
             result['pole_consumers'][consumer] += 1
         return pair

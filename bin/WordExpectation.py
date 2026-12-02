@@ -93,7 +93,7 @@ class WordArrivals:
             amax = positions.amax(1)
             recent = torch.where((amax > 0).unsqueeze(-1),
                 values[torch.arange(B, device=bank.device), (amax - 1).clamp_min(0)], 0.)
-            self.source, self.total, self.count, self.recent = source, total, count, recent
+            self.prefix = source, total, count, recent
             return
         source = bank.new_zeros(B, C, 2)
         total, count, recent = bank.new_zeros(B, D), bank.new_zeros(B, 1), bank.new_zeros(B, D)
@@ -121,10 +121,17 @@ class WordArrivals:
             count[row] = occupied.sum()
             positions = torch.where(occupied,torch.arange(len(values),device=bank.device)+1,0)
             recent[row] = torch.where(positions.amax() > 0, values[(positions.amax()-1).clamp_min(0)], 0.)
-        self.source, self.total, self.count, self.recent = source, total, count, recent
+        self.prefix = source, total, count, recent
 
     def step(self, words, targets, *, active=None, arrived=None, lanes=None, forecast=True):
-        """Forecast the supplied arrival, then add it to the observed prefix."""
+        """Forecast the supplied arrival, then add it to this reader's observed prefix."""
+        result, self.prefix, self._logits = self.read(
+            self.prefix, words, targets, active=active, arrived=arrived, lanes=lanes,
+            logits=None if forecast else self._logits)
+        return result
+
+    def read(self, prefix, words, targets, *, active=None, arrived=None, lanes=None, logits=None):
+        """Score a word against its incoming prefix and return the prefix for the next word."""
         words = words.detach()
         owner, bank, valid = self.owner, self.bank, self.valid
         B, C, D = bank.shape
@@ -133,11 +140,10 @@ class WordArrivals:
         active = torch.ones(B, device=words.device, dtype=torch.bool) if active is None else active
         arrived = active if arrived is None else active & arrived
         gain, epsilon, saturation = self.gain, self.epsilon, self.saturation
-        source, total, count, recent = self.source, self.total, self.count, self.recent
-        if forecast:
+        source, total, count, recent = prefix
+        if logits is None:
             context = torch.cat((total/count.clamp_min(1), recent), -1)
-            self._logits = owner.word_predictor(*owner._prediction_inputs((bank, context, source)))
-        logits = self._logits
+            logits = owner.word_predictor(*owner._prediction_inputs((bank, context, source)))
         expected = logits.sigmoid() * valid[..., None]
         target = targets.clamp(0, C-1)
         observed = ((targets >= 0) & (targets < C)
@@ -151,27 +157,29 @@ class WordArrivals:
         probability = mass / mass.sum(-1, keepdim=True).clamp_min(epsilon)
         loss = (actual - expected).square().sum((1, 2)) / (2*valid.sum(-1)).clamp_min(1)
         rank = 1. / (1. + (probability > probability.gather(1, target[:, None])).sum(-1))
-        self.observe(words, arrived, lanes)
         gains = field.gain.gather(1, target[:, None])[:, 0]
         known = (targets >= 0) & (targets < C) & valid.gather(1, target[:, None])[:, 0]
         gains = torch.where(active, torch.where(known, gains, 1.), 0.)
-        return ExpectedWords(probability[:, None],
+        result = ExpectedWords(probability[:, None],
             torch.einsum('bc,bcd->bd', probability, bank)[:, None],
             (words * gains[:, None])[:, None], gains[:, None],
             field.excess[:, None], field.omission[:, None],
             torch.where(observed, loss, 0.)[:, None],
             ((probability.argmax(-1) == target) & observed)[:, None],
             torch.where(observed, rank, 0.)[:, None], expected[:, None])
-
+        return result, self.observed(prefix, words, arrived, lanes), logits
 
     def observe(self, words, seen, lanes=None):
         """Advance this path's prefix, including shared, already forecast words."""
+        self.prefix = self.observed(self.prefix, words, seen, lanes)
+
+    def observed(self, prefix, words, seen, lanes):
         words = words.detach()
         # An observed prefix need not be a labelled candidate in this read's
         # bank (e.g. a held-out completion). It still supplies factual STM.
         bank, valid = self.bank, self.valid
         B = len(words)
-        source, total, count, recent = self.source, self.total, self.count, self.recent
+        source, total, count, recent = prefix
         total = total + words * seen[:, None]
         count = count + seen[:, None]
         recent = torch.where(seen[:, None], words, recent)
@@ -182,7 +190,7 @@ class WordArrivals:
         source_actual = matched[..., None].to(words) * source_pair[:, None]
         source = torch.where(seen[:, None, None], torch.maximum(source, source_actual), source)
 
-        self.source, self.total, self.count, self.recent = source, total, count, recent
+        return source, total, count, recent
 
 
 def word_distribution(owner, words, bank, valid, targets, *, gain=1., observed_prefix=None, active=None, lanes=None,

@@ -109,20 +109,14 @@ class LookForecast:
         # The observed knowing is the greatest reading on each lane.
         return torch.where(mask[..., None, None], values[:, None], 0.).amax(2)
 
-    def _extent(self, extent):
-        """``extent`` ``[B, readings]`` as wide as the observations' readings."""
-        width = self.observations.shape[1]
-        return F.pad(extent, (0, max(0, width - extent.shape[1])))[:, :width]
-
-    def _outside(self, extent, looked=None, *, compact=True):
-        """Each stream's look (``live``, ``[B]``: ``looked``, or where its
-        extent holds a reading) and what the readings outside its extent
-        observed, at the order-zero addresses. A look whose extent holds
-        nothing is expected from everything observed."""
-        extent = self._extent(extent)
+    def _outside(self, extent, looked=None, *, compact=True, observations=None):
+        """Read the observations outside the extent of each active look."""
+        observations = self.observations if observations is None else observations
+        width = observations.shape[1]
+        extent = F.pad(extent, (0, max(0, width - extent.shape[1])))[:, :width]
         live = extent.any(-1) if looked is None else looked.to(extent.device)
         outside = ~extent
-        knowing = self._pool(self.observations, outside[:, None])[:, 0]
+        knowing = self._pool(observations, outside[:, None])[:, 0]
         if compact:
             knowing = knowing[live]
         inputs = knowing.new_zeros(len(knowing), self.order_zero_width, 2)
@@ -134,33 +128,22 @@ class LookForecast:
         return torch.cat((value[:, :self.order_zero_width], value[:, self.higher_rows]), 1)
 
     @torch.no_grad()
-    def forecast(self, extent, looked=None):
-        """What each stream's look is expected to hold, ``[B, width, 2]``,
-        from the readings outside its extent only."""
-        from CandidateGrowth import speculative
-        if speculative(self.owner):
-            # A private spread publishes no side outputs. Keep page seats
-            # fixed through the spread and discard inactive predictions.
-            live, inputs = self._outside(extent, looked, compact=False)
-            prediction = self._compact(read_streams(
-                self.owner, lambda: ConceptSpread.expected(self.owner, inputs), axis=0))
-            return torch.where(live[:, None, None], prediction, 0.)
-        live, inputs = self._outside(extent, looked)
-        result = self.observations.new_zeros(*live.shape, self.width, 2)
-        if not len(inputs):
-            return result
-        result[live] = self._compact(read_streams(
-            self.owner, lambda: ConceptSpread.expected(self.owner, inputs), axis=0, live=live))
-        return result
+    def forecast(self, extent, looked=None, *, observations=None):
+        """Predict each stream's concepts from the readings outside its look."""
+        live, inputs = self._outside(extent, looked, compact=False, observations=observations)
+        prediction = self._compact(read_streams(
+            self.owner, lambda: ConceptSpread.expected(self.owner, inputs, publish=False), axis=0))
+        return torch.where(live[:, None, None], prediction, 0.)
 
     def inventory_rows(self):
         """The inventory row of each forecast position."""
         return self.forecast_rows
 
-    def stage_costs(self, field, perception, extent, looked=None):
+    def stage_costs(self, field, perception, extent, looked=None, *, observations=None):
         """Score both teaching stages against the same observations outside this look."""
-        live, inputs = self._outside(extent, looked, compact=False)
-        empty = self.observations.new_zeros(live.shape[0])
+        observations = self.observations if observations is None else observations
+        live, inputs = self._outside(extent, looked, compact=False, observations=observations)
+        empty = observations.new_zeros(live.shape[0])
         compiling = torch.compiler.is_compiling()
         if not compiling:
             batch = live.nonzero().flatten()
@@ -220,13 +203,17 @@ class LookForecast:
         return torch.stack((field.excess.sum((-1, -2)), field.omission.sum((-1, -2))), -1)
 
     @torch.no_grad()
-    def observe(self, field, extent, forecast, looked=None, *, _core_fn=None):
+    def after_look(self, field, rows, extent, forecast, looked, observations, *, _core_fn=None):
         fn = _core_fn if _core_fn is not None else _look_observe_core
-        rows = field_rows(self.owner, field)
-        pair, self.latest, self.observations = fn(
+        return fn(
             field.evidence.detach().permute(1, 2, 0, 3), rows, self.index, len(self.rows),
             extent, forecast, looked, self.basic_count, self.address, self.width,
-            self.latest, self.observations)
+            self.latest, observations)
+
+    def observe(self, field, extent, forecast, looked=None, *, _core_fn=None):
+        pair, self.latest, self.observations = self.after_look(
+            field, field_rows(self.owner, field), extent, forecast, looked, self.observations,
+            _core_fn=_core_fn)
         return pair
 
 

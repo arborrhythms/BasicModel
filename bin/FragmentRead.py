@@ -124,12 +124,11 @@ def occupation(language, table, run, kind, rows):
     return torch.where(rows[:, None], node, 0.)
 
 
-def as_node(model, payload, index, rows):
+def as_node(model, payload, index, rows, held):
     """The payload of the word taken where its look took a fragment: its
     value is the read idea, and its part of speech in the word table the
     node's (:func:`occupation`). Returns the payload and a function that puts
     the word table back."""
-    held = model.__dict__.get('_fragment_leaf')
     if held is None:
         return payload, None
     taking = rows & held['taking'] & (held['index'] == index)

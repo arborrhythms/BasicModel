@@ -453,7 +453,7 @@ def _looks_recorded(monkeypatch, model):
     from SentenceField import inventory
     owner = model._concept_owner()
     paths = []
-    run, look, given = SentenceLooks.Looks.run, SentenceLooks.look, RequestRead.given
+    run, look, given = SentenceLooks.Looks.run, SentenceLooks.mapped_look, RequestRead.given
     interpret = SentenceLooks.Looks._look_interpret_and_spread
 
     def kept(name):
@@ -486,17 +486,17 @@ def _looks_recorded(monkeypatch, model):
             path['given'].append(memory.detach().clone())
         return given(self, opened, memory, found)
 
-    def recorded_interpret(self, model_, owner_, bank, state, observation, look_field, extent,
+    def recorded_interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                            words, rows, index, *args, **kwargs):
         from Salience import concepts_asked
         paths[-1]['observed'].append(at_rows(inventory(owner_, look_field), look_field,
                                              int(owner_.nVectors), len(rows), index))
         request = args[2]
         paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.request_read.rows].detach()).transpose(0, 1))
-        return interpret(self, model_, owner_, bank, state, observation, look_field, extent,
+        return interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                          words, rows, index, *args, **kwargs)
     monkeypatch.setattr(SentenceLooks.Looks, 'run', recorded_run)
-    monkeypatch.setattr(SentenceLooks, 'look', recorded_look)
+    monkeypatch.setattr(SentenceLooks, 'mapped_look', recorded_look)
     monkeypatch.setattr(RequestRead, 'given', recorded_given)
     monkeypatch.setattr(SentenceLooks.Looks, '_look_interpret_and_spread', recorded_interpret)
     return paths

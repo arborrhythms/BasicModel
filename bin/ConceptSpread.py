@@ -380,10 +380,10 @@ def stage_values(owner, observed, *, percepts=None, structure_=None):
     return dict(concepts=concepts, symbols=symbols)
 
 
-def expected(owner, knowing, *, percepts=None):
+def expected(owner, knowing, *, percepts=None, publish=True):
     """The expected concepts ``[B, W, 2]`` of the observed ``knowing``
     ``[B, W, 2]`` (``W`` the inventory or its first order), detached; the
-    expected basic percepts and parts are kept beside them
+    opening (``publish``) also records the expected basic percepts and parts
     (``_expected_percepts``, ``_expected_parts``) and the expected symbols
     (``_expected_symbols``)."""
     B, width = knowing.shape[:2]
@@ -392,7 +392,7 @@ def expected(owner, knowing, *, percepts=None):
     observed[:width] = knowing.transpose(0, 1).detach()
     value, graph = spread(owner, observed, percepts=percepts)
     from CandidateGrowth import speculative
-    if not speculative(owner):
+    if publish and not speculative(owner):
         owner._expected_percepts = value[graph.percept_start:graph.part_start]
         owner._expected_parts = (graph.part_keys, value[graph.part_start:])
         owner._expected_symbols = value[graph.concepts:graph.percept_start]

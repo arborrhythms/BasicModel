@@ -121,7 +121,7 @@ def look_lane_counts(sink):
         return measure
 
     with patch.object(FamiliarTier, 'open_sentence', measured(FamiliarTier.open_sentence, 'opening')), \
-         patch.object(SentenceLooks, 'perceive', measured(SentenceLooks.perceive, 'selected')):
+         patch.object(SentenceLooks, 'read_look', measured(SentenceLooks.read_look, 'selected')):
         yield
 
 

@@ -625,7 +625,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         torch.testing.assert_close(registry.grid.detach(), code)
         # 30: count the materialize() calls made inside a look.
         inside, calls = [False], [0]
-        materialize, look = Spaces.SubSpace.materialize, SentenceLooks.look
+        materialize, look = Spaces.SubSpace.materialize, SentenceLooks.mapped_look
         def counted(self, *args, **kwargs):
             calls[0] += inside[0]
             return materialize(self, *args, **kwargs)
@@ -636,7 +636,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
             finally:
                 inside[0] = False
         monkeypatch.setattr(Spaces.SubSpace, 'materialize', counted)
-        monkeypatch.setattr(SentenceLooks, 'look', watched)
+        monkeypatch.setattr(SentenceLooks, 'mapped_look', watched)
         looks = []
         run = SentenceLooks.Looks.run
         def observed(self, arrive, **kwargs):
@@ -647,7 +647,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         read(model, 'alpha gamma')
         assert looks and looks[0] >= 2
         assert calls[0] == 0
-        monkeypatch.setattr(SentenceLooks, 'look', look)
+        monkeypatch.setattr(SentenceLooks, 'mapped_look', look)
         # 35 and 36: "words" over a sentence with runs of letters that are no form.
         banks = held_banks(monkeypatch)
         read(model, 'qzv alpha xwpt')

@@ -36,7 +36,7 @@ def _counted(monkeypatch):
             return _original(self, *a, **k)
         host[name] = original
         monkeypatch.setattr(torch.Tensor, name, read)
-    perceive = SentenceLooks.perceive
+    perceive = SentenceLooks.read_look
     def perceived(*a, **k):
         counts['looks'] += 1
         where.append('read')
@@ -44,7 +44,7 @@ def _counted(monkeypatch):
             return perceive(*a, **k)
         finally:
             where.pop()
-    monkeypatch.setattr(SentenceLooks, 'perceive', perceived)
+    monkeypatch.setattr(SentenceLooks, 'read_look', perceived)
     run = SentenceLooks.Looks.run
     def running(self, arrive, **k):
         def arriving(*a, **kk):

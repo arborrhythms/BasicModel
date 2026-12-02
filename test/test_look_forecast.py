@@ -68,9 +68,9 @@ def test_glance_predicts_each_stream_in_one_batch(tmp_path, monkeypatch):
         batches = []
         original = ConceptSpread.expected
 
-        def observe_call(owner, evidence):
+        def observe_call(owner, evidence, **kwargs):
             batches.append(evidence.shape[0])
-            return original(owner, evidence)
+            return original(owner, evidence, **kwargs)
 
         monkeypatch.setattr(ConceptSpread, 'expected', observe_call)
         forecast = LookForecast(owner, field, spans)

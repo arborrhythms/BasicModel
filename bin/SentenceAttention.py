@@ -53,9 +53,9 @@ class SentenceField:
     def when(self):
         return self._time_intervals()
 
-    def arrive(self, index, payload, native, rows):
+    def arrive(self, index, payload, native, rows, *, reading=None):
         """Retain only the interpreted occurrence's own evidence and address."""
-        at, extent, support, identity = self.arrival_evidence(index, payload, native, rows)
+        at, extent, support, identity = self.arrival_evidence(index, payload, native, rows, reading=reading)
         if native:
             for name, carrier in zip(('parts', 'wholes'), native[:2]):
                 value = torch.where(rows[:, None, None], carrier[:, -1], 0.)
@@ -71,7 +71,7 @@ class SentenceField:
         (self.where, self.support, self.identities, self.admission, self.valid,
          self.iterations, self.arrival_turn, self.turn) = state.record(at, extent, support, identity, rows)
 
-    def arrival_evidence(self, index, payload, native, rows):
+    def arrival_evidence(self, index, payload, native, rows, *, reading=None):
         """Read each stream's selected word at its absolute page address."""
         B = self.scope.shape[0]
         # The index addresses the whole packed page. Only the destination
@@ -89,7 +89,7 @@ class SentenceField:
         start = registry.decode(band).to(torch.long)
         known = torch.where((identity >= 0)[:, None] & band.ne(0).any(-1, keepdim=True),
                             torch.stack((start, start + 1), -1), -1)
-        poles = self.model._attention_words.poles
+        poles = (self.model._attention_words if reading is None else reading).poles
         pair = poles[ar, safe]
         if native:
             _, _, codes, roles, evidence, mask = native

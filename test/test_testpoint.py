@@ -664,9 +664,9 @@ class TestBellSalivate:
             owner = model._concept_owner()
             looks = []
             forecast, write = LookForecast.forecast, ConceptSpread.write_look
-            def forecast_extent(self, extent, looked=None):
+            def forecast_extent(self, extent, looked=None, **kwargs):
                 looks.append([None, extent.detach().clone(), None])
-                return forecast(self, extent, looked)
+                return forecast(self, extent, looked, **kwargs)
             def write_kept(owner_, at, value):
                 write(owner_, at, value)
                 looks[-1][2] = owner_._expected_knowing[0].detach().clone()
