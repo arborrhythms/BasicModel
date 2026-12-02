@@ -81,11 +81,12 @@ The controller that writes these records is described in
 a physical index. A new thought idea takes one tick of the model clock and has
 an empty `.where`; `ThoughtChunks.put` refuses an occupied stamp, and an update
 names its chunk explicitly. The episode's focus chunk is pinned on the STM
-stack from `begin_thought_episode` until its finish. `replay_thoughts` resolves
-an address through `STMChunks.locate(..., band=WHEN)` when a chunk state is
-supplied, recomputes each derivation's pair from the recorded supports (minimum
-along the path, maximum across alternatives, lane exchange for negation) and
-rejects a record whose stored pair differs. The worked line replays with its
-pair and ordered witnesses: for a question about a token's property, `query`
+stack from `begin_thought_episode` until its finish. The What memory
+holds each row's thinking state, and each record it stores advances that state
+by one step (`Thoughts.advance`). The step recomputes the record's derivation
+pair from the recorded supports (minimum along the path, maximum across
+alternatives, lane exchange for negation) and refuses a record whose stored
+pair differs; a refused record changes nothing. `thought_state` returns the
+held state. The worked line is recorded with its pair and ordered witnesses: for a question about a token's property, `query`
 brings a kind-level rule, backward `infer` asks the token's membership, `query`
 fills it, and forward `infer` writes the conclusion with the minimum pair.
