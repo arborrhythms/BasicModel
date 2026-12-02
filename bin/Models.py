@@ -8712,6 +8712,7 @@ class BasicModel(BaseModel):
 
     def _refresh_compiled_host_stage(self, batch_size, device, input_data=None):
         """Refresh host staging and lookup caches used by compiled regions/graphs."""
+        _ensure_grad_anchors(device)
         owner = self._concept_owner()
         if owner is not None and getattr(owner, 'definitions', None) is not None:
             owner.definitions._ensure()
