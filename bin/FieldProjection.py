@@ -105,7 +105,8 @@ def _close(owner, rows, evidence, percepts=None):
     rows [P])``), a definition's entry on a basic percept's row
     (``store.percept_entries``) reads that row's presence (its for lane; a
     basic percept has nothing against) by the entry's signed weight, with
-    no Not, added to the same sum."""
+    no Not (unlike order zero's Sigma, which reads a presence by its value
+    or its not-value), added to the same sum."""
     from Layers import NotLayer, sigma_sums, signed_lanes
     from CandidateGrowth import visible_store
     store = visible_store(owner._concept_allocator.layer(0))
@@ -180,8 +181,7 @@ def _close(owner, rows, evidence, percepts=None):
                                        torch.arange(len(entry), device=read.device), read, 1)[0]
                 if bound:
                     # A basic percept's row: its presence (its for lane; it
-                    # has nothing against) by the signed weight, with no Not,
-                    # as order zero reads it.
+                    # has nothing against) by the signed weight, with no Not.
                     lanes = percepts[0].index_select(0, torch.tensor([i for i, _ in bound], device=percepts[0].device))
                     presence = lanes[..., 0].to(total)
                     weight = total.new_tensor([float(w) for _, w in bound]).reshape(-1, *([1] * total.ndim))

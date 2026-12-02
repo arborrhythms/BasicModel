@@ -15087,9 +15087,9 @@ class ConceptualSpace(Space):
         activation in it. One step is one tick of the model's clock at
         which percepts are read; with no model the step is ended by
         :meth:`step_percept_delay`. Nothing
-        is subtracted: "there now and not before" is an entry above zero
-        on the row and one below zero on its delayed input, the concept held
-        at nothing where the second is the greater. Returns the joined
+        is subtracted: "there now and not before" is an entry on the row's
+        value and one on its delayed input's not-value (the Not), the
+        concept held at nothing where the second is the greater. Returns the joined
         values and inputs.
 
         The kept activations and the tick are registered buffers, read and

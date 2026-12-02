@@ -7971,8 +7971,9 @@ class ConceptStore(Layer):
         self._optimizer = None
         # A definition's entries on rows of the first Pi, basic percepts'
         # rows: ``{(concept row, basic percept row): signed number}``, each
-        # reading that row's presence by the signed number, with no Not, as
-        # order zero reads it (``FieldProjection.close``).
+        # reading that row's presence by the signed number, with no Not
+        # (``FieldProjection.close``); order zero's Sigma reads a presence by
+        # its value or its not-value instead.
         # Written explicitly; nothing makes one by itself.
         self.percept_entries = {}
         # The rows of each order: order zero's are read in the order-zero

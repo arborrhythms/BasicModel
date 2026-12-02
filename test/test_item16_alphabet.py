@@ -308,7 +308,8 @@ def test_a6_a_sigma_over_the_rows_beneath_it(tmp_path, monkeypatch):
                         store.percept_entries[(row, percept)] = sign
                     else:
                         column = store.column_of_thing(('sym', things[target]))
-                        write_entry(store, row, column, sign)
+                        # Negative: the entry is on the symbol's not-value.
+                        write_entry(store, row, column, abs(sign), negated=sign < 0)
                     evidence = torch.zeros(3, 1, 1, 2)
                     given = torch.tensor([f, a])
                     if target != 'percept':
