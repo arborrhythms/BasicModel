@@ -168,7 +168,7 @@ def test_a_tensor_loop_reads_two_fixations_at_their_own_concept_rows(tmp_path, m
         model.End()
 
 
-def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_path, monkeypatch):
+def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_path, monkeypatch, taught_models):
     import Models
     import ReadingMemory
     from test_item17_one_reconstruction import _grammar_free_text_model
@@ -181,6 +181,7 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
     model = _grammar_free_text_model(tmp_path, monkeypatch)
     try:
         nominate(model, ('cat', 'dog', 'cat dog'))
+        assert model.wholeSpace.unit_spans_of_bytes(b'cat dog') == [(0, 3), (3, 4), (4, 7)]
         captured = []
         scan = ReadingMemory._memory_looks
 
