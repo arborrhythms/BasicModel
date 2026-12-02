@@ -14262,7 +14262,7 @@ class BasicModel(BaseModel):
             stage_omission(self)
             concepts_in = self._staged_concepts_in
             self._observe_word_units(analysis_input if _ss is not None else concepts_in, _spans_full)
-            self._record_unit_pulls(_ss)
+            self._observe_property_units(_ss)
             self._pad_staged_unit_maps(_ss)
             self._ensure_pid_byte_table()
         if target_only:
@@ -18649,15 +18649,16 @@ class BasicModel(BaseModel):
 
 
 
-    def _record_unit_pulls(self, ws):
-        """After the ladder stem: each unit's rung-0 code pulls on every
-        property row its bytes hold (the LBG accumulation of contract 2),
-        with the unit's bytes for predicate acquisition.  Eager, bounded by
-        the number of units; no-op off the canonical path."""
+    def _observe_property_units(self, ws):
+        """After the ladder stem: each unit's bytes and rung-0 code are
+        observed by every property row its bytes hold (``MemberCut``): the
+        bytes' codes move by use, and each row's direction, spread and side
+        displacements take the unit.  Eager, bounded by the number of units;
+        no-op off the canonical path."""
         ps = getattr(self, "perceptualSpace", None)
         if ws is None or ps is None or not getattr(ps, "_meronomy", False):
             return
-        if not hasattr(ws, 'record_property_pull'):
+        if not hasattr(ws, 'observe_property_units'):
             return
         fi = getattr(ps, "_forward_input", None) or {}
         codes = getattr(ps, "_embedded_input", None)
@@ -18692,8 +18693,8 @@ class BasicModel(BaseModel):
                 unit_rows.append(held_rows)
                 unit_codes.append(codes[b, w, :n_what])
                 unit_bytes.append(bv)
-        if unit_rows and hasattr(ws, "record_property_pulls"):
-            ws.record_property_pulls(unit_rows, torch.stack(unit_codes, dim=0), unit_bytes)
+        if unit_rows:
+            ws.observe_listed_units(unit_rows, torch.stack(unit_codes, dim=0), unit_bytes)
 
     def _concept_owner(self):
         """The grammar's shared identity owner, including unshared bodies.

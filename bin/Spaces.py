@@ -19692,6 +19692,7 @@ class WholeSpace(Space):
         self.type_subspace = None
         self._build_type_subspace()
         self._build_boundary_predicates()
+        self._build_member_cut()
 
 
         self.__dict__.pop("symbolSpace", None)
@@ -19917,81 +19918,82 @@ class WholeSpace(Space):
             w.clamp_(-8.0, 8.0)
 
 
-    def _prepare_property_pulls(self, weights):
-        from PropertyPulls import PropertyPulls
-        pulls = getattr(self, 'property_pulls', None)
-        if pulls is None:
-            pulls = self.property_pulls = PropertyPulls(
-                weights, float(TheXMLConfig.space('WholeSpace', 'propertyPullDecay')))
-        previous = self.__dict__.pop('_property_lbg', None)
-        if previous:
-            pulls.restore_records(previous)
-        return pulls
+    def _build_member_cut(self):
+        """The codes of the bytes, the members of the property rows, and each
+        row's dividing direction (``MemberCut``), held with the model."""
+        from MemberCut import MemberCut
+        weights = getattr(getattr(self.subspace, 'what', None), 'getW', lambda: None)()
+        if weights is None:
+            self.member_cut = None
+            return
+        section = 'WholeSpace'
+        self.member_cut = MemberCut(
+            256, weights.shape[0], weights.shape[1],
+            dimension=int(TheXMLConfig.space(section, 'codeDimension')),
+            decay=float(TheXMLConfig.space(section, 'propertyPullDecay')),
+            code_rate=float(TheXMLConfig.space(section, 'codeRate')),
+            device=weights.device)
 
     def observe_property_units(self, surface, spans, codes):
-        """Record observed property memberships and bytes on the reading device."""
-        from PropertyPulls import byte_counts
+        """Observe each unit's bytes and code on the reading device."""
+        from MemberCut import byte_counts
         from WordSurfaces import held_properties
         basis = self.subspace.what
         weights = basis.getW()
-        if getattr(self, '_online_learning_frozen', False) or weights is None or not surface.numel():
+        cut = getattr(self, 'member_cut', None)
+        if (getattr(self, '_online_learning_frozen', False) or weights is None or cut is None
+                or not surface.numel()):
             return
         held = held_properties(surface, spans, basis.primitive_properties.coefficients().detach())
-        pulls = self._prepare_property_pulls(weights)
-        pulls.observe(held.flatten(0, 1), codes.detach().flatten(0, 1), weights.detach(),
-                      byte_counts(surface, spans).flatten(0, 1))
+        cut.observe(held.flatten(0, 1), codes.detach().flatten(0, 1), weights.detach(),
+                    byte_counts(surface, spans).flatten(0, 1))
 
-    def record_property_pull(self, row, vec, byte_values):
-        if torch.is_tensor(vec):
-            self.record_property_pulls([[row]], vec.reshape(1, -1), [byte_values])
-
-    def record_property_pulls(self, unit_rows, codes, unit_bytes):
-        """Record an externally supplied list of unit observations in presentation order."""
+    def observe_listed_units(self, unit_rows, codes, unit_bytes):
+        """Observe units given as lists, in presentation order: each unit's
+        property rows, its code and its bytes."""
         if getattr(self, '_online_learning_frozen', False) or not torch.is_tensor(codes):
             return
         basis = getattr(getattr(self, 'subspace', None), 'what', None)
         weights = basis.getW() if basis is not None and hasattr(basis, 'getW') else None
-        if weights is None:
+        cut = getattr(self, 'member_cut', None)
+        if weights is None or cut is None:
             return
         observations = [(u, int(r)) for u, rows in enumerate(unit_rows) for r in rows
                         if 0 <= int(r) < weights.shape[0]]
         if not observations:
             return
         units, rows = torch.tensor(observations, device=weights.device).unbind(1)
-        held = rows[:, None] == torch.arange(weights.shape[0], device=weights.device)
+        held = torch.zeros((len(unit_rows), weights.shape[0]), dtype=torch.bool, device=weights.device)
+        held[units, rows] = True
         counts = torch.zeros((len(unit_rows), 256), dtype=torch.int32, device='cpu')
         for u, spelling in enumerate(unit_bytes):
             ids = torch.tensor([int(b) & 255 for b in spelling], device='cpu', dtype=torch.long)
             counts[u] = torch.bincount(ids, minlength=256)
-        self._prepare_property_pulls(weights).observe(
-            held, codes.detach().to(weights)[units], weights.detach(), counts.to(weights.device)[units])
+        cut.observe(held, codes.detach().to(weights), weights.detach(), counts.to(weights.device))
 
     def maybe_split_property_row(self, row):
-        """LBG split of a property row (Mereology.md, "Automatic analysis:
-        dividing wholes"): when the max per-coordinate decayed variance of
-        the row's displacements exceeds ``lbgThreshold`` with a decayed
-        count of at least ``lbgMinCount``, the
-        row moves to ``old + eps*d``, a fresh row is admitted at
-        ``old - eps*d`` (``d`` the unit mean displacement) and acquires as
-        its predicate the bytes whose summed displacement, projected on
-        ``d``, is below zero; returns the new row or None."""
-        if self.__dict__.get('_property_lbg'):
-            self._prepare_property_pulls(self.subspace.what.getW())
-        pulls = getattr(self, 'property_pulls', None)
-        if pulls is None or not 0 <= int(row) < pulls.count.numel():
+        """Divide a property row (Mereology.md, "Automatic analysis:
+        dividing wholes") when its decayed count is at least ``lbgMinCount``
+        and its spread along its axis above ``lbgThreshold``. With ``d`` the
+        unit-length difference of the mean displacements of the units on
+        the positive and the negative side of the axis, the row moves to
+        ``old + lbgEpsilon * d`` and a free row is placed at
+        ``old - lbgEpsilon * d``. The new row is taught the old row's
+        members: those whose code lies on the negative side as members, the
+        rest as not; a byte that is not a member of the old row is not
+        taught. Returns the new row, or None when no division happens (too
+        few or too spread-less observations, a side that has held no unit,
+        or no free row)."""
+        cut = getattr(self, 'member_cut', None)
+        if cut is None or not 0 <= int(row) < cut.tally.numel():
             return None
-        # The decayed count, mean and variance of the row's displacements.
-        if float(pulls.count[row]) < max(1, int(getattr(self, '_lbg_min_count', 8))):
+        section = 'WholeSpace'
+        if (float(cut.tally[row]) < float(TheXMLConfig.space(section, 'lbgMinCount'))
+                or not float(cut.spread[row]) > float(TheXMLConfig.space(section, 'lbgThreshold'))):
             return None
-        mean = pulls.mean(row)
-        var = pulls.variance()[row]
-        if float(var.max()) < float(getattr(self, "_lbg_threshold", 0.5)):
+        direction = cut.direction(row)
+        if direction is None:
             return None
-        norm = float(mean.norm())
-        if norm < 1e-9:
-            pulls.reset_row(row)
-            return None
-        direction = mean / norm
         cb = getattr(getattr(self, "subspace", None), "what", None)
         W = cb.W
         n_rows = int(W.shape[0])
@@ -20001,18 +20003,25 @@ class WholeSpace(Space):
         if not free:
             return None
         new_row = int(free[0]); used.add(new_row)
-        d = int(mean.shape[0]); eps = float(getattr(self, "_lbg_epsilon", 0.1))
+        d = min(int(direction.shape[0]), int(W.shape[1]))
+        eps = float(TheXMLConfig.space('WholeSpace', 'lbgEpsilon'))
         if not hasattr(cb, '_property_identity_width'):
             with torch.no_grad():
+                step = eps * direction[:d].to(W.device, W.dtype)
                 old = W[int(row), :d].detach().clone()
-                W.data[int(row), :d].copy_(old + eps * direction.to(W.device, W.dtype))
-                W.data[new_row, :d].copy_(old - eps * direction.to(W.device, W.dtype))
-        ids = torch.arange(256, device=W.device)
-        target = pulls.split_bytes(row, direction).to(device=W.device, dtype=torch.float32)
-        cb.primitive_properties.teach(new_row, ids, target)
+                W.data[int(row), :d].copy_(old + step)
+                W.data[new_row, :d].copy_(old - step)
+        # Teaching the new row writes the new row's coefficients alone: the
+        # old row keeps every member it had, on both sides.
+        primitive = cb.primitive_properties
+        members = primitive.coefficients()[int(row)].detach() > 0
+        ids = members.nonzero().flatten()
+        if ids.numel():
+            target = cut.cut(int(row)).to(W.device)[ids].to(torch.float32)
+            primitive.teach(new_row, ids, target)
         self.__dict__["_predicate_byte_lut"] = None
         self._prime_predicate_masks()
-        pulls.reset_row(row)
+        cut.reset_row(row)
         return new_row
 
     def _prime_predicate_masks(self):
@@ -20026,13 +20035,11 @@ class WholeSpace(Space):
         if hard and not getattr(self, "_online_learning_frozen", False):
             self._update_boundary_predicates()
             self._prime_predicate_masks()
-            if self.__dict__.get('_property_lbg'):
-                self._prepare_property_pulls(self.subspace.what.getW())
-            pulls = getattr(self, 'property_pulls', None)
-            if pulls is not None:
-                minimum = max(1, int(getattr(self, '_lbg_min_count', 8)))
-                threshold = float(getattr(self, '_lbg_threshold', 0.5))
-                for row in pulls.pending(minimum, threshold):
+            cut = getattr(self, 'member_cut', None)
+            if cut is not None:
+                section = 'WholeSpace'
+                for row in cut.pending(float(TheXMLConfig.space(section, 'lbgMinCount')),
+                                       float(TheXMLConfig.space(section, 'lbgThreshold'))):
                     self.maybe_split_property_row(row)
         super().Reset(batch=batch, hard=hard)
 

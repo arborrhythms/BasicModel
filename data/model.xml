@@ -807,13 +807,28 @@
     <!-- Enable VQ-VAE-style quantization rather than EMA codebook. -->
     <invertible>false</invertible>
     <butterfly>false</butterfly>
-    <lbgThreshold>0.5</lbgThreshold>
+    <!-- Each byte holds a code in a small space (codeDimension wide),
+         drawn at random and moved by use: at each unit its bytes draw
+         toward their mean by codeRate and away from one byte drawn at
+         random by codeRate / 4; a code's length is at most 1. Each property
+         row holds one direction, taught by Oja's rule over the mean codes of
+         the units it holds, and the mean square of those along it (the
+         spread). -->
+    <codeDimension>8</codeDimension>
+    <codeRate>0.0625</codeRate>
+    <!-- A property row divides at reset when its decayed count is at least
+         lbgMinCount and its spread above lbgThreshold: one settled group of
+         bytes reads about 2^-9, two groups about 1. The row's weight moves
+         by lbgEpsilon one way and the new row's the other. -->
+    <lbgMinCount>8</lbgMinCount>
+    <lbgThreshold>0.125</lbgThreshold>
+    <lbgEpsilon>0.125</lbgEpsilon>
     <!-- Each observation of a property row multiplies that row's past by
          (1 - propertyPullDecay) before adding its own: its count of
-         observations, the mean and variance of its displacements, and its
-         per-byte displacement sums. An observation's share after n later
-         ones is (1 - propertyPullDecay)^n, and the count tends to
-         1 / propertyPullDecay. 2^-9: about 512 observations. 0: no decay. -->
+         observations, its mean and spread, and the mean displacements of
+         the units on each side of its direction. The count tends to
+         1 / propertyPullDecay; the direction steps by 4 * propertyPullDecay.
+         2^-9: about 512 observations. -->
     <propertyPullDecay>0.001953125</propertyPullDecay>
     <divideWithinWhole>true</divideWithinWhole>
     <boundaryTypes>none</boundaryTypes>

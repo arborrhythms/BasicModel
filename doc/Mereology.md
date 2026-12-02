@@ -291,20 +291,36 @@ concept's word bindings. Such bindings do not by themselves establish an
 object kind. Retained brackets belong to the attentive field, never to a
 permanent conceptual location.
 
-### Automatic analysis: dividing wholes by LBG splitting {#lbg-division}
+### Automatic analysis: dividing wholes {#lbg-division}
 
-Wholes are divided by splitting property rows on WholeSpace
-(`record_property_pull`, `maybe_split_property_row`). After the ladder stem,
-each unit's rung-0 code (the max over its atoms) pulls on every property row
-its bytes hold, with each byte occurrence voting on the side of its unit. The stem passes
-the observed byte tensor and its disjoint spans to WholeSpace. WholeSpace
-keeps lifetime displacement sums and the most recent 512 pulls per property
-in device tensors. At the sentence boundary a row whose
-pulls' largest per-coordinate variance exceeds a fixed threshold (0.5) after
-at least eight pulls splits along its mean pull, the fresh row taking as its
-**analyzer predicate** the bytes whose pulls fell on its side, so the
-predicate is read from the parts rather than declared. `lbgThreshold` is
-read only for the admission radius. The new row becomes a column of the
+Wholes are divided by dividing property rows on WholeSpace
+(`observe_property_units`, `maybe_split_property_row`), with the state held in
+`MemberCut` (`bin/MemberCut.py`), which knows nothing of bytes and serves any
+codebook whose properties have member percepts. Each member percept holds a
+code in a small space (`codeDimension`, 8). A code starts at random and is
+moved by use: at each unit read, the unit's members draw toward their mean by
+`codeRate`, and each moves a quarter as far away from one member drawn at
+random. A unit's point is the mean of its members' codes.
+
+Each property row holds the decayed count, the decayed mean of the points of
+the units it held, one direction, and the decayed spread along that
+direction. The direction is taught at every observation by Oja's rule: with
+`y = axis · (x − mean)`, `axis += 4·rate·y·((x − mean) − y·axis)`, held at
+unit length, which turns it toward the direction of greatest spread. The
+count, mean and spread decay at `propertyPullDecay`: each observation
+multiplies the count by `1 − rate` and adds one. Nothing earlier than the
+previous step is kept.
+
+At the sentence boundary a row whose count is at least `lbgMinCount` and
+whose spread is above `lbgThreshold` divides. A fresh row takes as its
+**analyzer predicate** those members of the old row whose own code, less the
+row's mean, lies against the direction, so the predicate is read from the
+parts rather than declared; the old row keeps its members. The row also
+holds the decayed mean displacement (unit code less the row's weight) of the
+units on each side of the direction; the old row's weight moves `lbgEpsilon`
+toward the positive side's and the fresh row's weight the same distance
+toward the negative side's. A row with no unit on one side does not divide.
+The codes and the rows' state are saved with the model. The new row becomes a column of the
 boundary learner at once (`begins` / `ends` / atom level start off). That is
 how a whole such as "vowels" comes to exist without being defined: the letter
 row's members separate in code, the row splits, the new row's predicate is
