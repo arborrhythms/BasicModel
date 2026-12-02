@@ -808,10 +808,12 @@
     <invertible>false</invertible>
     <butterfly>false</butterfly>
     <lbgThreshold>0.5</lbgThreshold>
-    <!-- Each observation of a property row multiplies that row's per-byte
-         displacement sums by (1 - propertyPullDecay) before adding its own,
-         so an observation's share after n later ones is
-         (1 - propertyPullDecay)^n. 2^-9: about 512 observations. 0: no decay. -->
+    <!-- Each observation of a property row multiplies that row's past by
+         (1 - propertyPullDecay) before adding its own: its count of
+         observations, the mean and variance of its displacements, and its
+         per-byte displacement sums. An observation's share after n later
+         ones is (1 - propertyPullDecay)^n, and the count tends to
+         1 / propertyPullDecay. 2^-9: about 512 observations. 0: no decay. -->
     <propertyPullDecay>0.001953125</propertyPullDecay>
     <divideWithinWhole>true</divideWithinWhole>
     <boundaryTypes>none</boundaryTypes>

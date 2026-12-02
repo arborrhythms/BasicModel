@@ -19908,8 +19908,9 @@ class WholeSpace(Space):
 
     def maybe_split_property_row(self, row):
         """LBG split of a property row (Mereology.md, "Automatic analysis:
-        dividing wholes"): when the max per-coordinate assignment variance
-        exceeds ``lbgThreshold`` after at least ``lbgMinCount`` pulls, the
+        dividing wholes"): when the max per-coordinate decayed variance of
+        the row's displacements exceeds ``lbgThreshold`` with a decayed
+        count of at least ``lbgMinCount``, the
         row moves to ``old + eps*d``, a fresh row is admitted at
         ``old - eps*d`` (``d`` the unit mean displacement) and acquires as
         its predicate the bytes whose summed displacement, projected on
@@ -19919,12 +19920,11 @@ class WholeSpace(Space):
         pulls = getattr(self, 'property_pulls', None)
         if pulls is None or not 0 <= int(row) < pulls.count.numel():
             return None
-        n = int(pulls.count[row])
-        if n < max(1, int(getattr(self, '_lbg_min_count', 8))):
+        # The decayed count, mean and variance of the row's displacements.
+        if float(pulls.count[row]) < max(1, int(getattr(self, '_lbg_min_count', 8))):
             return None
-        total, squared = pulls.moments.view(pulls.precision)[:, row]
-        mean = total / n
-        var = squared / n - mean * mean
+        mean = pulls.mean(row)
+        var = pulls.variance()[row]
         if float(var.max()) < float(getattr(self, "_lbg_threshold", 0.5)):
             return None
         norm = float(mean.norm())

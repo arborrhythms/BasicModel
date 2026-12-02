@@ -61,7 +61,7 @@ def _pending_split(ws):
     mean = torch.ones(width)
     sums = torch.zeros(256, width)
     sums[ord('a')], sums[ord('b')] = mean, -mean
-    ws._property_lbg = {0: dict(n=8, sum=mean * 8, sq=mean * 24, bytes=sums)}
+    ws._property_lbg = {0: dict(n=8, mean=mean, var=mean * 2, bytes=sums)}
     ws._lbg_threshold, ws._lbg_min_count = .5, 8
 
 
@@ -163,7 +163,7 @@ def test_property_pulls_without_decay_hold_the_plain_sums_of_displacement_by_byt
     assert hist[1, 7] == hist[1, 255] == hist[1, 0] == 1
     assert not hist[2].any() and hist.sum() == 5
     generator = torch.Generator().manual_seed(447)
-    observations, total, squared = [], torch.zeros_like(weights), torch.zeros_like(weights)
+    observations = []
     for n in (7, 518, 13):
         codes = _quarters(generator, n, 2)
         held = torch.stack((torch.arange(n) % 3 != 0, torch.ones(n, dtype=torch.bool)), -1)
@@ -173,11 +173,6 @@ def test_property_pulls_without_decay_hold_the_plain_sums_of_displacement_by_byt
             1, bytes_, torch.full_like(bytes_, 2, dtype=torch.int32))
         pulls.observe(held, codes, weights, letters)
         observations.append((held, codes, weights, letters))
-        for i, row in held.nonzero().tolist():
-            delta = codes[i] - weights[row]
-            total[row] += delta
-            squared[row] += delta.square()
-    assert torch.equal(pulls.moments.view(torch.float32), torch.stack((total, squared)))
     # With no decay every observation counts in full, all 538 of them.
     sums = _hand_sums(observations, 2, 2)
     assert torch.equal(pulls.byte_pulls.view(torch.float32), sums)
@@ -192,8 +187,10 @@ def test_property_pulls_without_decay_hold_the_plain_sums_of_displacement_by_byt
     pulls.reset_row(1)
     assert pulls.pending(1) == [0]
     assert not pulls.byte_pulls[1].any() and not pulls.split_bytes(1, direction).any()
+    moments, count = pulls.moments.clone(), pulls.count.clone()
     pulls.half()
-    assert torch.equal(pulls.moments.view(torch.float32)[0, 0], total[0])
+    assert torch.equal(pulls.moments, moments) and torch.equal(pulls.count, count)
+    assert pulls.count.dtype == torch.float32
     assert torch.equal(pulls.byte_pulls.view(torch.float32)[0], sums[0])
 
 
@@ -250,8 +247,14 @@ def test_an_observation_keeps_a_share_of_its_sum_to_the_power_of_later_observati
         share = share * keep
     assert torch.equal(one.byte_pulls.view(torch.float32)[0, ord('q')], share)
     assert torch.equal(many.byte_pulls.view(torch.float32)[0, ord('q')], old[0] * keep ** n)
-    # A row not observed does not decay.
+    # A row not observed does not decay: not its byte sums, its count, its
+    # mean or its variance.
     assert torch.equal(one.byte_pulls[2], rows_kept) and torch.equal(many.byte_pulls[2], rows_kept)
+    for pulls in (one, many):
+        assert float(pulls.count[2]) == 1 and torch.equal(pulls.mean(2), old[1])
+        assert not pulls.variance()[2].any()
+    # One presentation of the n units is their observation one at a time.
+    assert torch.equal(one.moments, many.moments) and torch.equal(one.count, many.count)
     assert torch.equal(rows_kept.view(torch.float32)[ord('q')], old[1])
 
 
@@ -312,7 +315,11 @@ def test_an_observation_where_every_row_is_seated_reads_nothing_back_to_the_host
     with monkeypatch.context() as patch:
         _no_host_reads(patch)
         pulls.observe(observation[0], observation[1], weights, observation[2])
-    assert pulls.count.tolist() == [0, 9, 0, 0, 9, 0]
+    # Nine observations at a decay of 2**-9: n -> n * (1 - 2**-9) + 1 nine times.
+    n = torch.zeros((), dtype=torch.float32)
+    for _ in range(9):
+        n = n * (1 - 2 ** -9) + 1
+    assert pulls.count.tolist() == [0, n, 0, 0, n, 0]
 
 
 def test_wide_byte_sums_take_the_seat_observed_longest_ago(monkeypatch):
@@ -346,8 +353,7 @@ def test_wide_byte_sums_take_the_seat_observed_longest_ago(monkeypatch):
         return wide.byte_pulls.view(torch.float32)[int(wide.seat_of[row])]
 
     def same_as_dense(row):
-        n = int(dense.count[row])
-        assert int(wide.count[row]) == n
+        assert torch.equal(wide.count[row], dense.count[row])
         assert torch.equal(wide.moments[:, row], dense.moments[:, row])
         assert torch.equal(sums(row), dense.byte_pulls.view(torch.float32)[row])
         assert torch.equal(wide.split_bytes(row, direction), dense.split_bytes(row, direction))
@@ -364,7 +370,8 @@ def test_wide_byte_sums_take_the_seat_observed_longest_ago(monkeypatch):
     same_as_dense(3), same_as_dense(4)
     last = observe(2, [0])               # row 0 comes back and starts again, on row 3's seat
     assert sorted(wide.row_of.tolist()) == [0, 4]
-    assert int(wide.count[0]) == 2 and int(wide.count[3]) == 0 and int(wide.seat_of[3]) == -1
+    # Two observations at a decay of a half: 1, then 1 / 2 + 1.
+    assert float(wide.count[0]) == 1.5 and float(wide.count[3]) == 0 and int(wide.seat_of[3]) == -1
     # Row 0 starts from zero: its sums are those of this observation alone.
     assert torch.equal(sums(0), _hand_sums([last], 5, 2, keep=.5)[0])
     same_as_dense(4)
@@ -373,6 +380,167 @@ def test_wide_byte_sums_take_the_seat_observed_longest_ago(monkeypatch):
     assert sorted(wide.row_of.tolist()) == [1, 2]
     assert wide.count.tolist() == [0, 1, 1, 0, 0]
     same_as_dense(1), same_as_dense(2)
+
+
+# A float32 rounding moves a value by at most this times itself.
+_U = 2. ** -24
+
+
+def _weighted(x, rate):
+    """By hand, in float64, for one row's displacements ``x`` (one
+    coordinate, in observation order): the count, mean and variance under
+    the weights ``(1 - rate)**k`` of the observations ``k`` back, and how far
+    the float32 law may read from each.
+
+    The bounds are to first order in ``_U`` and hold where, as in the data
+    here, the displacements and the means all lie within a factor of two of
+    each other (so ``x - mean`` is exact) and the mean's exponent is above
+    the step's (so its remainder is exact). ``N`` is the count, ``M`` the
+    mean, ``D`` the range of ``x``, ``X`` the largest ``|x - M|`` and ``W``
+    half the range of ``(x - M)**2``.
+
+    Count: each observation rounds ``n * keep`` and ``n * keep + 1``, each
+    by at most ``_U * N``, and the error decays by ``keep``, so
+    ``|n - N| <= 2 _U N**2``; at rate 0 the count is an integer, exact.
+
+    Weights: ``a = 1 / n`` is then off by a fraction ``alpha <= _U (1 + 2N)``
+    (``_U`` at rate 0). The law with these ``a`` gives the exact mean and
+    variance under weights ``omega`` that sum to one, each ``omega_i / w_i``
+    off by ``alpha (1 + sum_{j>i} a_j / (1 - a_j))``, whose ``w``-weighted
+    sum is ``2 alpha``. So their mean is within ``2 alpha X`` of ``M``, and
+    since ``sum (omega - w) = 0`` lets any constant come off ``(x - M)**2``,
+    their variance is within ``2 alpha W + (2 alpha X)**2`` of the variance.
+
+    Rounding: per observation the gap ``x - mean - rest`` and the mean's
+    step are rounded twice each, ``2 _U a |gap|`` each, and errors decay by
+    ``1 - a``: the held mean (float and remainder) is off by at most
+    ``4 _U D``, and its read rounds their sum once, ``_U |M|``. The variance step
+    rounds ``1 - a``, the sum and the product (``3 _U v``, with
+    ``v <= D**2 / 4``) and ``a gap**2`` (``2 _U a gap**2``), and the gap's
+    error enters as ``2 a |gap| (|mean error| + 2 _U |gap|)``. Decaying by
+    ``1 - a``, the ``3 _U v`` terms sum to ``3 _U S D**2 / 4`` with
+    ``S = sum_k prod_{j>k} (1 - a_j) = sum_k keep**(t-k) N_k / N_t``, and the
+    terms with a factor ``a`` to at most their largest,
+    ``(2 + 4 + 8) _U D**2``.
+    """
+    x = x.double()
+    t = len(x)
+    keep = 1. - rate
+    w = keep ** torch.arange(t - 1, -1, -1, dtype=torch.float64)
+    n = w.sum()
+    mean = (w * x).sum() / n
+    square = (x - mean).square()
+    var = (w * square).sum() / n
+    counts = (keep ** torch.arange(t, dtype=torch.float64)).cumsum(0)
+    S = (w[1:] * counts[1:]).sum() / n
+    D, X = x.max() - x.min(), (x - mean).abs().max()
+    W = (square.max() - square.min()) / 2
+    alpha = _U * (1 + 2 * n) if rate else _U
+    bounds = dict(count=2 * _U * n * n if rate else 0.,
+                  mean=4 * _U * D + _U * mean.abs() + 2 * alpha * X,
+                  var=_U * (3 * S * D * D / 4 + 14 * D * D) + 2 * alpha * W + (2 * alpha * X) ** 2)
+    return dict(count=n, mean=mean, var=var), bounds
+
+
+def _check_row(pulls, row, x, rate):
+    """Every coordinate of ``row`` reads within the bounds of ``_weighted``."""
+    for k in range(x.shape[1]):
+        value, bound = _weighted(x[:, k], rate)
+        read = dict(count=pulls.count[row], mean=pulls.mean(row)[k], var=pulls.variance()[row, k])
+        for name in value:
+            assert abs(float(read[name]) - float(value[name])) <= float(bound[name]), (name, row, k)
+
+
+@pytest.mark.parametrize('rate', (0., 2. ** -2))
+def test_property_moments_are_the_weighted_count_mean_and_variance(rate):
+    """At rate 0 the count is the plain count and the mean and variance the
+    plain mean and population variance; with decay they are the weighted
+    ones. A presentation equals observing its units one at a time, and a
+    row not held keeps what it holds."""
+    from PropertyPulls import PropertyPulls
+    generator = torch.Generator().manual_seed(53)
+    # Sixteenths, so every displacement is exact; all lie in [5.5, 10.5].
+    weights = _quarters(generator, 4, 3) / 4
+    batch, single = PropertyPulls(weights, rate), PropertyPulls(weights, rate)
+    seen = [[] for _ in range(4)]
+    for n in (5, 11, 7):
+        held = torch.rand(n, 4, generator=generator) < .7
+        held[:, 3] = False
+        codes = 8 + _quarters(generator, n, 3)
+        letters = torch.zeros(n, 256, dtype=torch.int32)
+        batch.observe(held, codes, weights, letters)
+        for u in range(n):
+            single.observe(held[u:u + 1], codes[u:u + 1], weights, letters[u:u + 1])
+        for u, row in held.nonzero().tolist():
+            seen[row].append(codes[u] - weights[row])
+        if n == 11:
+            # Row 0 is not held by the last presentation: it keeps its bits.
+            kept = batch.moments[:, 0].clone(), batch.count[0].clone()
+    assert torch.equal(batch.moments, single.moments) and torch.equal(batch.count, single.count)
+    for row in range(3):
+        x = torch.stack(seen[row])
+        assert len(x) > 2
+        _check_row(batch, row, x, rate)
+        if not rate:
+            assert float(batch.count[row]) == len(x)
+    assert not batch.count[3] and not batch.moments[:, 3].any()
+
+
+def test_property_variance_keeps_its_digits_when_the_mean_is_large():
+    """Mean 1000, spread a quarter, in float32: 100,000 observations at a
+    decay of 2**-9 read the weighted variance, about 1/16, within the bound
+    of ``_weighted`` (about 2**-17 here), and the count tends to 2**9. The
+    variance as the mean square less the squared mean would lose about
+    1000**2 * 2**-24 of it at once."""
+    from PropertyPulls import PropertyPulls
+    rate, total, chunk = 2. ** -9, 100_000, 2 ** 12
+    generator = torch.Generator().manual_seed(61)
+    signs = torch.randint(0, 2, (total, 4), generator=generator).float() * 2 - 1
+    x = 1000 + signs / 4
+    weights = torch.zeros(1, 4)
+    pulls = PropertyPulls(weights, rate)
+    for start in range(0, total, chunk):
+        codes = x[start:start + chunk]
+        held = torch.ones(len(codes), 1, dtype=torch.bool)
+        pulls.observe(held, codes, weights, torch.zeros(len(codes), 256, dtype=torch.int32))
+    _check_row(pulls, 0, x, rate)
+    # The count tends to 1 / rate: N_t = (1 - keep**t) / rate.
+    limit = 1 / rate
+    assert abs(float(pulls.count[0]) - limit) <= 2 * _U * limit ** 2 + limit * (1 - rate) ** total
+
+
+def _divisible(ws, row, spread, units):
+    """Observe ``units`` units of ``row`` whose displacement is ``spread``
+    and ``-spread`` in turn on the first coordinate and a quarter on the
+    second, so their mean is not zero."""
+    W = ws.subspace.what.W.detach()
+    shift = torch.zeros(units, W.shape[1])
+    shift[:, 0] = spread * (1 - 2 * (torch.arange(units) % 2))
+    shift[:, 1] = .25
+    ws.record_property_pulls([[row]] * units, W[row] + shift, [b'ab'] * units)
+
+
+@pytest.mark.parametrize('spread, units, divides', (
+    (1., 9, True),        # variance about 1, decayed count about 8.93
+    (1., 8, False),       # decayed count about 7.95: below lbgMinCount
+    (.5, 64, False),      # variance about 1/4: below lbgThreshold
+))
+def test_a_row_divides_at_the_threshold_with_enough_decayed_observations(spread, units, divides):
+    from Spaces import WholeSpace
+    from util import init_config
+    init_config(path=_CONFIG, defaults_path=_DEFAULTS)
+    ws = WholeSpace([8, 14], [64, 14], [8, 14])
+    _divisible(ws, 5, spread, units)
+    pulls = ws.property_pulls
+    minimum, threshold = 8, .5
+    assert (pulls.pending(minimum, threshold) == [5]) is divides
+    assert (float(pulls.count[5]) >= minimum) is (units > 8)
+    assert (float(pulls.variance()[5].max()) > threshold) is (spread > .5)
+    row = ws.maybe_split_property_row(5)
+    assert (row is not None) is divides
+    if divides:
+        # The row starts again; the new row holds the bytes on the negative side.
+        assert not pulls.count[5] and not pulls.moments[:, 5].any()
 
 
 def test_restored_row_records_keep_their_sums_when_they_take_a_seat():
@@ -386,19 +554,26 @@ def test_restored_row_records_keep_their_sums_when_they_take_a_seat():
     delta = torch.tensor([1., -2.])
     byte_sums = torch.zeros(256, 2)
     byte_sums[ord('a')] = byte_sums[ord('b')] = 3 * delta
-    record = dict(n=3, sum=3 * delta, sq=3 * delta.square(), bytes=byte_sums)
+    record = dict(n=3, mean=delta, var=delta.square() / 4, bytes=byte_sums)
     pulls.restore_records({4: record})
-    assert int(pulls.count[4]) == 3 and int(pulls.seat_of[4]) >= 0
-    assert torch.equal(pulls.moments.view(torch.float32)[:, 4], torch.stack((3 * delta, 3 * delta.square())))
+    assert float(pulls.count[4]) == 3 and int(pulls.seat_of[4]) >= 0
+    assert torch.equal(pulls.moments.view(torch.float32)[:, 4],
+                       torch.stack((delta, torch.zeros(2), delta.square() / 4)))
+    assert torch.equal(pulls.mean(4), delta) and torch.equal(pulls.variance()[4], delta.square() / 4)
     assert torch.equal(pulls.byte_pulls.view(torch.float32)[int(pulls.seat_of[4])], byte_sums)
     votes = pulls.split_bytes(4, torch.tensor([-1., 0.]))
     assert votes[ord('a')] and votes[ord('b')] and int(votes.sum()) == 2
 
 
-def test_a_row_record_without_byte_sums_is_refused():
+@pytest.mark.parametrize('form', ('sums', 'no bytes', 'more'))
+def test_a_row_record_in_another_form_is_refused(form):
     from PropertyPulls import PropertyPulls
     pulls = PropertyPulls(torch.zeros(5, 2), 2 ** -9)
     delta = torch.tensor([1., -2.])
-    record = dict(n=3, sum=3 * delta, sq=3 * delta.square(), pulls=[(delta, b'ab')] * 3)
-    with pytest.raises(ValueError, match='holds no byte sums'):
+    record = {'sums': dict(n=3, sum=3 * delta, sq=3 * delta.square(), bytes=torch.zeros(256, 2)),
+              'no bytes': dict(n=3, mean=delta, var=delta.square()),
+              'more': dict(n=3, mean=delta, var=delta.square(), bytes=torch.zeros(256, 2),
+                           sum=3 * delta)}[form]
+    with pytest.raises(ValueError, match='a record holds n, mean, var and bytes'):
         pulls.restore_records({4: record})
+    assert not pulls.count.any() and not pulls.moments.any()

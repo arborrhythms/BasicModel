@@ -1338,8 +1338,9 @@
            unchanged. -->
       <xs:element name="initScale" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="lbgThreshold" type="nonNegativeFloat" minOccurs="0"/>
-      <!-- Per-observation decay of a property row's per-byte displacement
-           sums: each observation of the row multiplies them by
+      <!-- Per-observation decay of a property row's count, displacement
+           mean and variance, and per-byte displacement sums: each
+           observation of the row multiplies its past by
            (1 - propertyPullDecay) before adding its own. 0 = no decay. -->
       <xs:element name="propertyPullDecay" type="nonNegativeFloat" minOccurs="0"/>
       <!-- Phase 4b (analysis/synthesis dual-input plan, rev. 2026-06-09):
