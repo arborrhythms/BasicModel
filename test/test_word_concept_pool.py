@@ -279,20 +279,27 @@ def test_word_property_meet_keeps_tied_gradients_and_empty_rows(device):
     from types import SimpleNamespace
     from BasicPercepts import BasicPercepts
     groups = [(0, 2), (), (1,), (-1, 0)]
+    # Three properties over the bytes, each run's bytes given by counts.
+    weights = (torch.rand(3, 256, device=device) * .5 + .25).requires_grad_()
     basic = SimpleNamespace(index={i: i for i in range(4)},
         occurrences=[((), group) for group in groups], is_value=lambda row: False,
-        whole=SimpleNamespace(primitive_properties=SimpleNamespace(on_counts=lambda counts: counts)))
-    primitive = torch.ones(2, 3, 4, 3, device=device, requires_grad=True)
+        whole=SimpleNamespace(primitive_properties=SimpleNamespace(coefficients=lambda: weights)))
+    primitive = (torch.rand(2, 3, 4, 256, device=device) < 2.**-5).int()
+    primitive[0, 0, 1] = 0  # a run with no byte
     rows = torch.tensor([[[0, 0], [1, 2], [2, -1]], [[3, 0], [7, 2], [0, 1]]], device=device)
     result = BasicPercepts.property_presence(basic, primitive, rows, uses_wholes=True)
+    # A property's read of a run is its least coefficient over the run's
+    # bytes, and nothing of a run with no byte.
+    present = primitive > 0
+    read = torch.where(present.unsqueeze(-2), weights, 1.).amin(-1) * present.any(-1, keepdim=True)
     reference = torch.zeros_like(result)
     for row, group in enumerate(groups):
-        presence = primitive[..., list(group)].amin(-1) if group else torch.ones_like(primitive[..., 0])
+        presence = read[..., list(group)].amin(-1) if group else torch.ones_like(read[..., 0])
         reference = reference + presence[..., None] * (rows == row).unsqueeze(-2)
     assert torch.equal(result, reference)
-    weights = torch.arange(result.numel(), device=device, dtype=result.dtype).reshape_as(result)
-    got, = torch.autograd.grad((weights * result).sum(), primitive)
-    expected, = torch.autograd.grad((weights * reference).sum(), primitive)
+    scale = torch.arange(result.numel(), device=device, dtype=result.dtype).reshape_as(result)
+    got, = torch.autograd.grad((scale * result).sum(), weights)
+    expected, = torch.autograd.grad((scale * reference).sum(), weights)
     assert torch.equal(got, expected)
     empty = BasicPercepts.property_presence(basic, primitive, -torch.ones_like(rows))
     assert not empty.requires_grad and not empty.any()
