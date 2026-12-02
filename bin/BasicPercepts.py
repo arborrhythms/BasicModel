@@ -603,7 +603,9 @@ class BasicPercepts(nn.Module):
         # is ``k / (n - 1)`` for the life of the model, whatever falls to it,
         # so that a compiled run in bfloat16, which cannot hold a level's slow
         # drift, reads the same alphabet over 0..1 as an eager one.
-        self.levels_fixed = bool(TheXMLConfig.get('architecture.intensityLevelsFixed', True))
+        self.levels_fixed = bool(TheXMLConfig.get('architecture.intensityLevelsFixed'))
+        self.LEVEL_RATE = float(TheXMLConfig.get('architecture.intensityLevelRate'))
+        self.NEIGHBOUR_SHARE = float(TheXMLConfig.get('architecture.intensityNeighbourShare'))
         self.register_buffer('level_meets', torch.zeros(cardinality, dtype=torch.long))
         self.register_buffer('level_seats', torch.zeros(cardinality, dtype=torch.long))
         # The levels are the leaves of the whole space of values, as the
@@ -899,14 +901,22 @@ class BasicPercepts(nn.Module):
         values = torch.as_tensor(values, device=self.levels.device).to(self.levels)
         return torch.bucketize(values, (self.levels[1:] + self.levels[:-1]) / 2)
 
-    #: How far one hit moves the level it falls to, as a share of the way to
-    #: it: small, so that the alphabet changes very slowly (Alec, 2026-11-26)
-    #: and what fell to a level goes on falling to it while its row is
-    #: nominated and read.
-    LEVEL_RATE = 1e-4
-    #: How far a hit moves the levels beside the one it falls to, as a share
-    #: of how far it moves its own.
-    NEIGHBOUR_SHARE = .5
+    def adjacent_percepts(self, level):
+        """Indices of the immediately smaller and larger admitted intensities.
+
+        The endpoints bound the line even before either has a percept row.
+        Inserting a level splits the link between its predecessor and successor.
+        """
+        last = len(self.levels) - 1
+        admitted = (self.level_seats != 0).nonzero().flatten()
+        lower = admitted[admitted < level]
+        upper = admitted[admitted > level]
+        neighbours = []
+        if level > 0:
+            neighbours.append(int(lower[-1]) if len(lower) else 0)
+        if level < last:
+            neighbours.append(int(upper[0]) if len(upper) else last)
+        return neighbours
 
     @torch.no_grad()
     def learn(self, level, value, count=1):
@@ -930,15 +940,16 @@ class BasicPercepts(nn.Module):
         last = len(self.levels) - 1
         rate = 1 - (1 - self.LEVEL_RATE) ** int(count)
         target = torch.as_tensor(value).to(self.levels)
-        for at, share in ((level, 1.), (level - 1, self.NEIGHBOUR_SHARE), (level + 1, self.NEIGHBOUR_SHARE)):
+        neighbours = {level - 1, level + 1, *self.adjacent_percepts(level)}
+        for at in (level, *sorted(neighbours)):
             if 0 < at < last:
-                self.levels[at] = torch.lerp(self.levels[at], target, share * rate)
-        # Hits taken together (:meth:`perceive_intensities`) fell before any
-        # level moved; keep the order they were told apart by.
-        self.levels.copy_(torch.cummax(self.levels, 0).values.clamp(0, 1))
-        for at in (level - 1, level, level + 1):
-            if 0 <= at <= last and int(self.level_seats[at]):
-                self.value_codes[-int(self.level_seats[at]) - self.identity_width - 1] = self.levels[at]
+                share = 1. if at == level else self.NEIGHBOUR_SHARE
+                current = self.levels[at]
+                low = torch.nextafter(self.levels[at - 1], current)
+                high = torch.nextafter(self.levels[at + 1], current)
+                self.levels[at] = torch.lerp(current, target, share * rate).clamp(low, high)
+        seated = self.level_seats != 0
+        self.value_codes[-self.level_seats[seated] - self.identity_width - 1] = self.levels[seated]
 
     def level_seat(self, level):
         """The reference of ``level``'s seat in the table of values, holding
@@ -984,12 +995,16 @@ class BasicPercepts(nn.Module):
         level before any level moves."""
         percepts = torch.full(values.shape, -1, dtype=torch.long, device=values.device)
         found = [(value, values == value, int(self.fall(value))) for value in values.unique() if value > 0]
-        for level in sorted({level for _, _, level in found}):
+        levels = sorted({level for _, _, level in found})
+        # All simultaneous observations join the same ordered codebook
+        # before any of their neighbours move.
+        rows = {level: self.atom(level) for level in levels}
+        for level in levels:
             here = [(value, int(mask.sum())) for value, mask, at in found if at == level]
             count = sum(n for _, n in here)
             self.learn(level, sum(float(value) * n for value, n in here) / count if len(here) > 1 else here[0][0], count)
         for value, here, level in found:
-            percepts = torch.where(here, self.atom(level), percepts)
+            percepts = torch.where(here, rows[level], percepts)
         return percepts
 
     @torch.no_grad()
@@ -2281,6 +2296,20 @@ class BasicPercepts(nn.Module):
         return PerceptField(tuple(('bp', row) for row in rows), values, events, look.span,
             where, when, None, band, boundaries, None, token, look.index, scope is not None)
 
+    def intensity_what(self, values):
+        """Look up intensity codes without admitting a new level.
+
+        The endpoints are known from the start. An interior level takes
+        its own code when it gains a seat. Every unseated interior level
+        has the ignoto code, with no parts and all properties.
+        """
+        level = self.fall(values)
+        known = (level == 0) | (level == len(self.levels) - 1) | (self.level_seats[level] != 0)
+        felt = self.levels[level]
+        parts = self.value_code(felt, self.identity_width)
+        wholes = self.value_whole(felt)
+        return torch.cat((parts * known[..., None], torch.where(known[..., None], wholes, 1.)), -1)
+
     def value_bank(self, values, places, *, registry, when_encoding, time=0):
         """An image's bank of occurrences (:class:`PerceptBank`), its rows to
         be named: each place of ``places`` ``[B, A, 2]`` whose intensity in
@@ -2294,9 +2323,7 @@ class BasicPercepts(nn.Module):
         span = torch.where(real[..., None], places, places[..., :1].expand(-1, -1, 2))
         token = torch.where(real, torch.arange(A, device=values.device)[None], -1)
         time = torch.where(real, int(time), -1)
-        felt = self.levels[self.fall(values)].to(self.value_codes)
-        what = torch.cat((self.value_code(felt, self.identity_width),
-                          self.value_whole(felt)), -1) * real[..., None]
+        what = self.intensity_what(values) * real[..., None]
         wires = registry.band(places[..., 0]).detach().to(what)
         ticks = when_encoding.encode(time.clamp_min(0)).to(what) * real[..., None]
         lanes = lambda c: torch.stack((c, 1 - c), -1) * real[..., None, None]

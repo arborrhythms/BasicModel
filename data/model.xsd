@@ -163,7 +163,9 @@
       <xs:element name="whereAxes" type="xs:positiveInteger" minOccurs="0"/>
       <!-- The number of levels of the alphabet of intensity. -->
       <xs:element name="intensityPartCardinality" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="intensityLevelsFixed" type="xs:boolean" minOccurs="0"/>
+      <xs:element name="intensityLevelsFixed" type="xs:boolean" default="true" minOccurs="0"/>
+      <xs:element name="intensityLevelRate" type="unitInterval" default="0.0001" minOccurs="0"/>
+      <xs:element name="intensityNeighbourShare" type="unitInterval" default="0.5" minOccurs="0"/>
       <xs:element name="perceptDelay" type="xs:boolean" minOccurs="0"/>
       <xs:element name="basicFullMatrices" type="xs:boolean" minOccurs="0"/>
       <!-- The L1 weight on the first Pi's weights' distance from where each began. -->

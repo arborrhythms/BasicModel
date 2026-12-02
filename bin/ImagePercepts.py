@@ -81,6 +81,10 @@ def perceive(model, bank, values):
     owner = model._concept_owner()
     basic = owner.basic_percepts
     percepts = basic.perceive_intensities(values)
+    # Admission can turn an unknown intensity into a particular percept.
+    from dataclasses import replace
+    what = basic.intensity_what(values) * (values > 0)[..., None]
+    bank = replace(bank, table=torch.cat((what, bank.table[..., basic.width:]), -1))
     nominate(owner, percepts, 'value')
     meet(owner, bank)
     bank, things = basic.with_things(bank, percepts)
@@ -170,49 +174,38 @@ def read(model, sid, bank):
 
 
 def _given_back(model, field):
-    """What the field gives back at each place of the box, ``[B, places of
-    the box]``, from the pixels' rows and from the things' rows, and where
-    each gives one back. From the pixels: at each place, the greatest over
-    the values' rows of the row's centroid times whether a concept of the
-    field reads for it at that place's reading (its for lane above zero), the
-    derivative of that for lane passed through. From the things: a thing's
-    row read for so at a reading gives its parts back in their order at
-    their places, each its centroid
-    (:meth:`BasicPercepts.BasicPercepts.thing_back`)."""
+    """Recover pixel and thing intensities from the field, with their place masks.
+
+    Each centroid is weighted by its percept's reconstructed presence at
+    the reading. Pixels and things use the same inverse as the text read.
+    """
+    from Layers import clamp_activation
+    from Salience import reverse
+    from SentenceField import seated_concepts
+
     owner = model._concept_owner()
     basic = owner.basic_percepts
     lo, hi = model.where_registry.slices['scene']
-    where = field.where                                                                  # [B, E, 2]
+    where = field.where
     B, E = where.shape[:2]
     place = (where[..., 0] >= lo) & (where[..., 1] <= hi) & (where[..., 1] - where[..., 0] == 1)
-    found = field.evidence[..., 0]                                                       # [C, B, E]
-    degree = (found > 0).to(found) + (found - found.detach())
-    readers, things = {}, {}
-    for concept, percept, weight in owner.order_zero_reads():
-        if weight > 0 and (basic.is_value(percept) or percept in basic.things):
-            cid = owner.concept_id_at_row(concept)
-            if cid is not None:
-                (readers if basic.is_value(percept) else things).setdefault(percept, set()).add(int(cid))
-    ids = field.concept_ids if field.concept_ids.ndim == 2 else field.concept_ids[:, None].expand(-1, B)
-
-    def read(by):
-        """``[rows, B, E]``: the degree to which a concept of the field reads for each row."""
-        rows = list(by)
-        # [V, C, B]: whether the field's concept reads the row.
-        member = torch.tensor([[[int(cid) in by[row] for cid in column] for column in ids.T.tolist()]
-                               for row in rows], dtype=torch.bool, device=found.device)
-        member = member.reshape(len(rows), B, ids.shape[0]).transpose(1, 2)
-        return (degree[None] * member[..., None].to(degree)).amax(1)
-    rows = list(readers)
+    found = field.evidence
+    rows = [row for row in range(len(basic.index)) if basic.occurrences[row] is not None and basic.is_value(row)]
+    things = list(basic.things)
+    concepts = seated_concepts(owner, field)
+    degree = clamp_activation(reverse(owner, concepts, rows + things, charted=True), 0., 1.)
+    # A reading with no concept evidence gives back no percept, including
+    # where a delayed input contributed to the preceding forward pass.
+    degree = degree * found.ne(0).any(dim=(0, 3))
     value = basic.felt(rows).to(found) if rows else found.new_zeros(0)
-    candidates = read(readers) * value[:, None, None]                                   # [V, B, E]
+    candidates = degree[:len(rows)] * value[:, None, None]
     back = torch.cat((found.new_zeros(1, B, E), candidates)).amax(0) * place
     index = (where[..., 0] - lo).clamp(0, hi - lo - 1)
     spread = F.one_hot(index, hi - lo).to(back) * place[..., None].to(back)            # [B, E, P]
     pixels = (back[..., None] * spread).amax(1)
     if not things:
         return pixels, pixels.detach() > 0, torch.zeros_like(pixels), torch.zeros_like(pixels, dtype=torch.bool)
-    thing, given = basic.thing_back(list(things), read(things), where, model.where_registry, lo, hi)
+    thing, given = basic.thing_back(things, degree[len(rows):], where, model.where_registry, lo, hi)
     return pixels, pixels.detach() > 0, thing.to(pixels), given
 
 

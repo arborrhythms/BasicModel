@@ -939,8 +939,13 @@ and read as a form is, for inside the region and against above it. A place is to
 its wires, through a place's row that is nominated when occurrences recur at
 it. Zero is no presence. Reverse returns at each place the centroid of the
 percept a concept of the field reads for there, so an input is put back once
-its regions and places are known. `architecture.intensityPartCardinality` (256) is the number of levels
-of the alphabet of intensity, a codebook over one pixel's value.
+its regions and places are known. `architecture.intensityPartCardinality` (256) bounds the number of distinguishable intensity levels.
+The codebook begins with the two endpoints and ignoto. An interior level
+gains its own code on its first encounter. Its immediate part and whole
+are the nearest admitted levels below and above it. When the levels learn,
+each hit moves its level by `architecture.intensityLevelRate` (0.0001) of the
+distance to the observation. Neighbours move by `architecture.intensityNeighbourShare`
+(0.5) of that rate.
 `architecture.perceptDelay` (true) is the unit delay on basic percepts (item
 1.4): true, each basic percept's greatest activation in a step is kept, and at
 the next step it is a second input of the order-zero Sigma beside the row

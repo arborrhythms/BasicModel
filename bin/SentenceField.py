@@ -45,6 +45,11 @@ def field_concepts(owner, field):
     one row summed."""
     if field.primed is not None:
         return field.primed
+    return seated_concepts(owner, field)
+
+
+def seated_concepts(owner, field):
+    """Scatter the evidence at the supplied seats into inventory row order."""
     value = field.evidence
     rows_at = inventory(owner, field)
     if rows_at.ndim == 1:

@@ -569,11 +569,10 @@ places.
 - **What a fresh model reads.** A value's row and a place's row are
   nominated on recurrence, so an image's first presentations read no
   concept, and the way back gives nothing for them.
-- **Back from the field.** `NumericPercepts.reverse` and
-  `ImagePercepts.put_back` give each place the centroid of the basic
-  percept that a concept of the field reads for there: the value itself
-  where one value recurred, and a value within the bin otherwise. Nothing
-  kept from the input is read.
+- **Back from the field.** The image inverse recovers each intensity
+  percept's degree from the conceptual evidence. Its contribution at a
+  pixel is that degree times its centroid. A thing gives back each part
+  with the recovered degree of the thing. A silent reading contributes zero.
 - **The scalar beside the words** is a row of the same table of values. It
   is charted by `feeling` before it is read, and it keeps a reading of its
   own, by its two bounds and not through the Sigma

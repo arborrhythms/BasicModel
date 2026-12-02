@@ -279,8 +279,8 @@
          wires of the two-rung ladder; text lies on the first axis. -->
     <whereAxes>3</whereAxes>
     <!-- The alphabet of intensity: the number of levels on the sorted line
-         of values; at 256, before any learning, each step of an eight-bit
-         pixel is a level. -->
+         of values available for admission. Before an interior level is met
+         its code is ignoto. The endpoints begin known. -->
     <intensityPartCardinality>256</intensityPartCardinality>
     <!-- true (the default) keeps the levels of intensity linear and fixed:
          level k of n is k / (n - 1) on 0..1 for the life of the model and
@@ -289,6 +289,8 @@
          same alphabet. false lets the levels learn as a linear
          self-organizing map, very slowly, with its ends fixed at 0 and 1. -->
     <intensityLevelsFixed>true</intensityLevelsFixed>
+    <intensityLevelRate>0.0001</intensityLevelRate>
+    <intensityNeighbourShare>0.5</intensityNeighbourShare>
     <perceptDelay>true</perceptDelay>
     <!-- true holds every entry of the first Pi: each row over its own
          modality's wires, begun at the code it was reserved with and moved
