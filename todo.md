@@ -285,8 +285,9 @@ Standing rules:
      levels (the one interval between the anchors is the ignoto; a level admitted splits the
      interval it falls in; the halves inherit its code, its place in the tree and its
      memberships), and an interval is split "when its containers N (its accumulated count of
-     categorizations) 'far exceeds' the other counts". To choose when built: how far "far
-     exceeds" is, and where the interval is cut. The tree's centroids are running means that
+     categorizations) 'far exceeds' the other counts". "Far exceeds" is a power of two times the others'
+     count (a default in `data/model.xml`, the power chosen by a toy), and the interval is cut
+     at the running mean of the values that fell in it. The tree's centroids are running means that
      keep moving after a division (built in `MemberCut`).
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
