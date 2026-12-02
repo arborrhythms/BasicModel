@@ -80,7 +80,7 @@ Standing rules:
        ([plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18). As of
        2026-12-01: the meta-concept is removed (a word's object is the concept it reads and
        that reads it), the open look is built, and order zero is wired like the orders above;
-       left are the image's way back graded, `symbolPassFraction`, the embedding (the
+       left are the image's way back graded, the embedding (the
        concepts' vectors trained from the activation over concepts, after the priming and
        before the expectation round) and exclusive-or learned from every random start.
        `test_item14_meta_concept` stage B waits on 1.4b's step 2 and on item 1.3's alternation.
@@ -182,7 +182,7 @@ Standing rules:
      together, collocate", in the open pass after the priming and before the expectation round;
      concepts' vectors only. They are kept apart by pulling random vectors toward a concept's
      antipode ([Lexicon](doc/Lexicon.md), podes and antipodes). `trainEmbedding` is the setting.
-   - *The image's way back graded*, and the fraction of symbols that pass (`symbolPassFraction`).
+   - *The image's way back graded*. Alec removed the symbol cut in §9.17.5.18. Concept weight regularization supplies sparsity.
    - *One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
      look; among other words the model learns `done` first; the answer's place varies and is
      scored by the what/where error already built; a look pays through the budget on thinking);
