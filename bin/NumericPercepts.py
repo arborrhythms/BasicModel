@@ -187,6 +187,14 @@ class NumericPercepts:
         bracket = torch.stack((field.where[..., 0].amin(1), field.where[..., 1].amax(1)), -1)
         field = open_field(self.model, field, bracket=bracket)
         owner = self.model._concept_owner()
+        if self.model.training and self.model.train_embedding != 'NONE':
+            from ConceptPlacement import embed_opening
+            from ConceptSpread import prime
+            from SentenceField import seated_concepts
+            with torch.no_grad():
+                activity = prime(owner, seated_concepts(owner, field))
+                present = (field.where[..., 1] > field.where[..., 0]).any(-1)
+                embed_opening(owner, activity, present)
         point = key(owner, field, order=0)
         carrier = SubSpace.from_tensor(point, inputShape=point.shape[1:], outputShape=point.shape[1:],
                                       nInputDim=point.shape[-1], nOutputDim=point.shape[-1])

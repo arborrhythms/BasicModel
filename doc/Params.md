@@ -190,7 +190,7 @@ Training loop and I/O.
 | `negSamples` | int | `64` | Negative samples per positive for CBOW / SBOW. Memory cost: $O(\text{batch} \cdot \text{negSamples} \cdot \text{dim})$ vs $O(\text{batch} \cdot \text{vocab})$ for full softmax. |
 | `TruthLoss` | float | `0.0` | Additive penalty for opposite-evidence overlap with the TruthSet: affirmed coordinates overlap denials, and denied coordinates overlap affirmations. `0.0` disables. |
 | `maskRate` | float | `0.15` | Within-sentence IR Bernoulli mask rate. BERT default 0.15. |
-| `trainEmbedding` | string | `"NONE"` | Embedding update mode: `NONE`, `CBOW`, `SBOW`, `BACKPROP`, `BOTH`, `JOINT`. See table below. |
+| `trainEmbedding` | string | `"SBOW"` | Embedding update mode: `NONE`, `CBOW`, `SBOW`, `BACKPROP`, `BOTH`, `JOINT`. See table below. |
 | `embeddingScale` | float | `0.25` | JOINT-mode embedding loss weight $\lambda$: $\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{model}} + \lambda \cdot \mathcal{L}_{\text{emb}}$. Ignored by other modes. |
 | `autoload` | bool | `true` | Load weights from `weightsPath` at construction. Stale incompatible checkpoints fail fast. |
 | `autosave` | bool | `false` | Save weights after training completes. |
@@ -221,14 +221,19 @@ Which objective trains which parameters is in [GradientFlow](GradientFlow.md).
 
 #### `<trainEmbedding>` --- Embedding Update Modes
 
-| Value | Embedding method | Model layers | Gradients through codebook |
-|-------|------------------|--------------|---------------------------|
-| `NONE` | Frozen | Trained | No |
-| `CBOW` | CBOW (padded context) | Trained | No |
-| `SBOW` | SBOW (leave-one-out centroid) | Trained | No |
-| `BACKPROP` | Backprop only | Trained | Yes |
-| `BOTH` | SBOW post-batch | Trained | Yes (two optimizers) |
-| `JOINT` | Single backward | Trained | Yes ($\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{model}} + \lambda \cdot \mathcal{L}_{\text{SBOW}}$) |
+During a training sentence's open pass, each enabled mode moves concept
+directions after priming and before the first forecast. Coactivation within
+a reading pulls same-order concepts together. Random inactive concepts of
+that order move toward the antipode of the active context. The step keeps
+the radius of each vector and excludes frozen rows. The symbol and percept
+forms supply no training context.
+
+| Mode | Open-pass concept embedding | Percept embeddings in the model optimizer |
+|------|-----------------------------|------------------------------------------|
+| `NONE` | Off | No |
+| `CBOW`, `SBOW` | On | No |
+| `BACKPROP`, `BOTH`, `JOINT` | On | Yes |
+
 
 ---
 

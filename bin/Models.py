@@ -11303,87 +11303,6 @@ class BasicModel(BaseModel):
         'outputPred', 'symbols', 'lossOut', 'lossIn', 'inputPred', 'forwardInput',
     ])
 
-    def trainEmbeddings(self, trainMod, index, split, *, errors=None):
-        """Run one SBOW training step on the sample at (index, split).
-
-        ``trainMod`` is the iterable of training-embedding modes that
-        should fire (e.g. {'SBOW'}); the call is a no-op when the
-        configured ``train_embedding`` isn't in that set or when the
-        lexer is byte-mode (perceptual SBOW replaces InputSpace SBOW).
-        Returns the per-step loss or None.
-        """
-        sbow = None
-        te = getattr(self, 'train_embedding', 'NONE')
-        if te in trainMod:
-            # Skip InputSpace SBOW/CBOW when lexer=byte -- perceptual SBOW
-            # replaces it (see perceptual_sbow_loss).
-            if getattr(self, 'lexer', None) in ('byte', 'bytes'):
-                return None
-            emb = self.perceptualSpace.vocabulary
-            if isinstance(emb, Embedding):
-                sentences = self._get_sentences(split)
-                if sentences and index < len(sentences):
-                    sentence = sentences[index]
-                    words = [t for t, _ in parse(sentence, lex='words')]
-                    if te in ('JOINT'):
-                        sbow = self.perceptualSpace.sbow_loss(words, errors=errors)
-                    elif te in ('CBOW', 'SBOW', 'BOTH'):
-                        # CBOW uses padded context; SBOW and BOTH use the faster centroid method
-                        method = 'CBOW' if te == 'CBOW' else 'SBOW'
-                        self.perceptualSpace.train_embeddings(words, method=method)
-        return sbow
-
-    def perceptual_sbow_loss(self, *, errors=None):
-        """SBOW loss over the percepts USED in the forward, WITH negative
-        sampling (the pode/antipode repulsion).
-
-        Each used percept is trained toward the leave-one-out centroid of the
-        OTHER used percepts in its row, while K random codebook rows are
-        repelled -- ``PretrainModel.sbow_loss_indices`` -> the canonical
-        ``_neg_sampling_loss`` in embed.py. Two things make this NOT collapse,
-        where the prior centroid-only cosine did (every row decoded to the
-        null percept): (1) the positives are exactly the gathered percept ids,
-        excluding the null/padding slots AND the untrained reserve -- we train
-        ONLY the vectors used in the computation; (2) the negative samples
-        supply the antipode repulsion that balances the centroid attractor.
-
-        Returns a scalar loss tensor, or None when the percept-index path is
-        unavailable or every row holds < 2 used percepts.
-        """
-        ps_space = getattr(self, "perceptualSpace", None)
-        sub = getattr(ps_space, "subspace", None) if ps_space is not None else None
-        cb = getattr(sub, "what", None) if sub is not None else None
-        pretrain = getattr(cb, "pretrain", None) if cb is not None else None
-        fwd = getattr(ps_space, "_forward_input", None) if ps_space is not None else None
-        if (pretrain is None
-                or not hasattr(pretrain, "sbow_loss_indices")
-                or fwd is None or "indices" not in fwd):
-            return None
-        pid_grid = fwd["indices"]
-        if not torch.is_tensor(pid_grid) or pid_grid.dim() != 2:
-            return None
-        # Resolve the null/padding percept id so its slots are excluded.
-        null_pid = None
-        ps_store = fwd.get("percept_store", None)
-        if ps_store is not None:
-            try:
-                null_pid = ps_store.get_id(b"\x00")
-            except Exception:
-                null_pid = None
-        null_pid = int(null_pid) if null_pid is not None else None
-        terms = []
-        for row in pid_grid.detach().cpu().tolist():
-            used = [int(p) for p in row
-                    if null_pid is None or int(p) != null_pid]
-            if len(used) < 1:
-                continue
-            t = pretrain.sbow_loss_indices(used, errors=errors)
-            if t is not None:
-                terms.append(t)
-        if not terms:
-            return None
-        return torch.stack(terms).mean()
-
     def conceptual_sbow_loss(self, *, errors=None):
         """Situate each order's parked sibling slab against its own row pool.
 
@@ -15541,25 +15460,6 @@ class BasicModel(BaseModel):
                 else lossRev,
                 sentences=len(what_questions))
 
-            # JOINT mode: compute SBOW embedding loss
-            sbow = None
-            if train:
-                embedding_errors = Error()
-                sbow = self.trainEmbeddings(('JOINT'), sentenceIdx, split, errors=embedding_errors)
-                # Perceptual SBOW: when lexer=byte, train percept vectors
-                # via leave-one-out centroid prediction
-                if getattr(self, 'lexer', None) in ('byte', 'bytes'):
-                    psbow = self.perceptual_sbow_loss(errors=embedding_errors)
-                    if psbow is not None:
-                        sbow = psbow if sbow is None else sbow + psbow
-                if sbow is not None:
-                    self.record_loss(
-                        "embedding_sbow", sbow,
-                        weight=self.loss.embedding_scale,
-                        space="SymbolSpace", category="embedding", trained=False,
-                    )
-                    self.errors.merge(embedding_errors, prefix='embedding.', weight=self.loss.embedding_scale)
-
             # Trial-split: on a PURE next-idea PREDICTION trial, zero the
             # reconstruction + auxiliary terms so the next-idea signal (inter
             # MSE + InfoNCE contrastive) is the SOLE gradient. prediction_trial_
@@ -15569,7 +15469,6 @@ class BasicModel(BaseModel):
             if train and trial_mode == "predict":
                 _z = torch.zeros((), device=TheDevice.get())
                 lossOut, lossIn = _z, _z
-                sbow = None
                 lossRev = None
 
             # The registry owns the trained sum; raw gate metrics stay separate.
@@ -15735,7 +15634,6 @@ class BasicModel(BaseModel):
             details = ", ".join([
                 _loss_value("lossOut", lossOut),
                 _loss_value("lossIn", lossIn),
-                _loss_value("sbow", sbow),
                 _loss_value("arma", arma_loss),
                 _loss_value("symbol", symbol_loss),
                 _loss_value("total", totalLoss),
@@ -16819,29 +16717,6 @@ class BasicModel(BaseModel):
                     # checkpoint's progress metadata describes the update it
                     # actually contains, not the preceding batch.
                     self._maybe_save_periodic_checkpoint()
-
-                # Per-batch CBOW/SBOW embedding training for text AR
-                # modes that don't use the byte cursor (word/sentence
-                # lexer). Byte-cursor path has its own embedding update
-                # plumbing inside runBatch.
-                if (training and not use_byte_cursor
-                        and text_input
-                        and isinstance(inp_items, list)
-                        and inp_items
-                        and (isinstance(inp_items[0], str)
-                             or (use_packed_cursor
-                                 and isinstance(inp_items[0], list)))):
-                    te = getattr(self, 'train_embedding', 'NONE')
-                    if te in ('CBOW', 'SBOW', 'BOTH'):
-                        method = 'CBOW' if te == 'CBOW' else 'SBOW'
-                        sentences = (
-                            [sentence for row in inp_items for sentence in row]
-                            if use_packed_cursor else inp_items)
-                        for sentence in sentences:
-                            words = [t for t, _
-                                     in parse(sentence, lex='words')]
-                            self.perceptualSpace.train_embeddings(
-                                words, method=method)
 
         # Stop the prefetch worker now that the loop is done. The
         # thread is daemon=True so an exception unwinding past this

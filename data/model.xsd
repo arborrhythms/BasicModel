@@ -967,7 +967,7 @@
            collapse). 0.0 = off (byte-identical; the head is not built). -->
       <xs:element name="leafDistillWeight" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="maskRate" type="unitInterval" minOccurs="0"/>
-      <xs:element name="trainEmbedding" type="trainEnum" minOccurs="0"/>
+      <xs:element name="trainEmbedding" type="trainEnum" minOccurs="0" default="SBOW"/>
       <xs:element name="embeddingScale" type="nonNegativeFloat" minOccurs="0"/>
       <!-- Weight of the conceptual-similarity SBOW loss (the rotation SBOW that
            situates ConceptualSpace.similarity_codebook, which is always built).
@@ -1181,10 +1181,10 @@
   <xs:complexType name="conceptualSpaceType">
     <xs:all>
       <xs:element name="meaningWidth" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="placementRate" type="nonNegativeFloat" minOccurs="0"/>
+      <xs:element name="placementRate" type="nonNegativeFloat" minOccurs="0" default="0.1"/>
       <xs:element name="objectStartNeighbours" type="xs:positiveInteger" default="3" minOccurs="0"/>
-      <xs:element name="placementNegatives" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="placementNegativeWeight" type="nonNegativeFloat" minOccurs="0"/>
+      <xs:element name="placementNegatives" type="xs:nonNegativeInteger" minOccurs="0" default="5"/>
+      <xs:element name="placementNegativeWeight" type="nonNegativeFloat" minOccurs="0" default="1.0"/>
       <xs:element name="primingBridgeCapacity" type="xs:nonNegativeInteger" minOccurs="0"/>
       <!-- Reading drift tolerance: 15 degrees by default; three documents promote. -->
       <xs:element name="raiseEvidence" type="unitInterval" minOccurs="0"/>

@@ -441,7 +441,7 @@
 
       <!-- Embedding update mode:
            NONE | CBOW | SBOW | BACKPROP | BOTH | JOINT. -->
-      <trainEmbedding>NONE</trainEmbedding>
+      <trainEmbedding>SBOW</trainEmbedding>
       <!-- Embedding co-occurrence loss weight λ in JOINT mode. -->
       <embeddingScale>0.25</embeddingScale>
 
