@@ -6057,7 +6057,8 @@ class SparsePiLDU(SparseLDULayer):
 
         z = exp( log(m) @ L @ D @ U ),
 
-    on each lane alone (the lanes on the last axis). The law: a diagonal
+    over scalar lane addresses. Each triangular edge selects its input lane
+    for each output product. The principal preserves both lanes. The law: a diagonal
     at one or more, every other entry at zero or more, no bias, so that no
     product of entries is below nothing and an output never exceeds the
     reading of what it holds. An output reads nothing where an input that
@@ -6070,6 +6071,36 @@ class SparsePiLDU(SparseLDULayer):
     def __init__(self, nInput, nOutput, entries):
         super().__init__(nInput, nOutput, entries)
         bound_weights(self.value, 0.)
+        self.register_buffer('lane_sources', torch.arange(2).repeat(entries, 1))
+
+    def _factors(self, dtype, device):
+        # Expand each slot to its two scalar lanes. A triangular edge can
+        # reach either output lane from either input lane, without cycles.
+        source, target, lower, upper, diagonal = super()._factors(dtype, device)
+        lanes = self.lane_sources[:len(source)].to(device)
+        sources = (2 * source[:, None] + lanes).flatten()
+        targets = (2 * target[:, None] + torch.arange(2, device=device)).flatten()
+        return (sources, targets, lower.repeat_interleave(2), upper.repeat_interleave(2),
+                diagonal.repeat_interleave(2))
+
+    def up(self, x):
+        flat = x.movedim(-1, 1).flatten(0, 1)
+        return super().up(flat).unflatten(0, (x.shape[0], 2)).movedim(1, -1)
+
+    def back(self, y):
+        flat = y.movedim(-1, 1).flatten(0, 1)
+        return super().back(flat).unflatten(0, (y.shape[0], 2)).movedim(1, -1)
+
+    def _remove_entry(self, entry):
+        last = self._n - 1
+        self.lane_sources[entry] = self.lane_sources[last].clone()
+        super()._remove_entry(entry)
+
+    def operands(self, operands, entries):
+        """Gather each member's selected lane for each lane of the product."""
+        routes = self.lane_sources[entries.clamp_min(0)].to(operands.device)
+        routes = routes.reshape(*entries.shape, *([1] * (operands.ndim - entries.ndim - 1)), 2)
+        return operands.gather(-1, routes.expand_as(operands))
 
     @torch.no_grad()
     def add(self, row, input, weight=1.0, *, negated=False):
@@ -6078,6 +6109,7 @@ class SparsePiLDU(SparseLDULayer):
         if negated:
             raise ValueError('a Pi has no Not entry')
         entry = super().add(row, input, weight)
+        self.lane_sources[entry] = torch.arange(2, device=self.value.device)
         kind, value = self._kind_of(entry), float(self.value[entry])
         if (kind == self.DIAGONAL and value < 1) or value < 0:
             raise ValueError('a Pi\'s diagonal is at one or more and its other entries at zero or more')
@@ -9118,6 +9150,7 @@ class ConceptStore(Layer):
             weights = self.symbol_table.weights().to(lanes)
             powers = torch.where(entries >= 0, weights[entries.clamp_min(0)], weights.new_ones(()))
             operands = lanes.index_select(0, rows.clamp_min(0).flatten()).reshape(room, K, *trailing)
+            operands = self.symbol_table.pi.operands(operands, entries)
             operands = torch.where((rows >= 0).reshape(room, K, *ones), operands, 1.)
             symbols = operands.pow(powers.reshape(room, K, *ones)).prod(1)
         else:
@@ -9555,6 +9588,7 @@ def thing_lanes(view, seat_values):
         padded = torch.cat((seat_values, seat_values.new_zeros(1, N, 2)))
         index = torch.where(seats >= 0, seats, S).reshape(-1)
         operands = padded.index_select(0, index).reshape(T, K, N, 2)
+        operands = table.pi.operands(operands, entries)
         operands = torch.where((entries >= 0)[:, :, None, None], operands, 1.)
         lanes = operands.pow(power[:, :, None, None]).prod(1)
     elif K == 1:

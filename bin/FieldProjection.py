@@ -156,8 +156,8 @@ def _close(owner, rows, evidence, percepts=None):
                         held = [done.get(source, torch.zeros_like(value)) for source in sources]
                         at_pi = torch.tensor(table.entries_on(sources[0], sources), device=pi_weights.device)
                         power = pi_weights[at_pi.clamp_min(0)].to(value)
-                        item = (torch.stack(held).pow(power.reshape(-1, *([1] * value.ndim))).prod(0)
-                                if held else torch.zeros_like(value))
+                        operands = table.pi.operands(torch.stack(held), at_pi)
+                        item = operands.pow(power.reshape(-1, *([1] * value.ndim))).prod(0)
                     operands.append(item)
                 if delayed[row]:
                     # A concept one step back: its kept lanes in each stream.

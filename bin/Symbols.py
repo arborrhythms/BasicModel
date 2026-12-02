@@ -8,7 +8,7 @@ read one step back it is a column of its own (the store's
 its Pi's weights alone, kept in no list beside them: a weight of zero is
 not in its receptive field and counts as a factor of one going up and
 going down. A symbol's value in a reading is the Pi's product of the lanes
-of the concepts it weighs, each raised to its weight; it holds no code,
+selected from the concepts it weighs, each raised to its weight; it holds no code,
 place or time. A symbol's index is a column of the concept store
 (``ConceptStore``): a kind above order zero reads symbols. The
 concepts a symbol's Pi reads are of one order, and its row is a cone over
@@ -154,11 +154,12 @@ class SymbolTable:
         empty product's."""
         return self.pi.reverse(lanes, self._inputs(concepts))
 
-    def weigh(self, symbol, concept, weight):
+    def weigh(self, symbol, concept, weight, *, lanes=(0, 1)):
         """The weight of ``symbol``'s Pi on ``concept`` set to ``weight``
         (above zero; at zero the concept is not in the receptive field and
         no entry is kept). Both have their symbols; ``concept`` is not the
-        principal. Returns the entry, or ``None`` at zero."""
+        principal. ``lanes`` gives the input lane for each of the two output
+        products (0 for, 1 against). Returns the entry, or ``None`` at zero."""
         symbol, member = int(symbol), self.symbol_of.get(int(concept))
         if member is None or not 0 <= symbol < self.capacity or self.brought[symbol] < 0:
             raise ValueError(f'symbol {symbol} cannot weigh concept {concept}: each needs its row')
@@ -166,6 +167,9 @@ class SymbolTable:
             raise ValueError('a symbol\'s principal is weighed at one')
         if not float(weight) > 0:
             return None
+        lanes = tuple(lanes)
+        if len(lanes) != 2 or any(lane not in (0, 1) for lane in lanes):
+            raise ValueError('a Pi member needs one input lane per output lane')
         entry = self.pi.find(symbol, member)
         if entry is None:
             if len(self.pi.inputs_read(symbol)) >= self.ENTRIES_PER_ROW:
@@ -173,17 +177,24 @@ class SymbolTable:
             entry = self.pi.add(symbol, member, float(weight))
         else:
             self.pi.set_w(entry, float(weight))
+        self.pi.lane_sources[entry] = self.pi.lane_sources.new_tensor(lanes)
         self.revision += 1
         return entry
 
     def state(self):
         """A plain record of the weights above the principals, ``(symbol,
-        concept, weight)``; the principals are the store's rows, made again
+        concept, weight, lanes)``; the principals are the store's rows, made again
         from them."""
         pi = self.pi
         weights = pi.w(occupied_only=True).detach().tolist() if pi.nnz else []
-        coverage = [(int(row), self.brought[int(member)], float(weights[entry]))
-                    for entry, (row, member) in enumerate(pi._entry_pairs) if row != member]
+        lanes = pi.lane_sources[:pi.nnz].tolist()
+        coverage = []
+        for entry, (symbol, member) in enumerate(pi._entry_pairs):
+            if symbol != member:
+                record = (symbol, self.brought[member], weights[entry])
+                if lanes[entry] != [0, 1]:
+                    record += (tuple(lanes[entry]),)
+                coverage.append(record)
         return dict(version=2, coverage=coverage)
 
     def restore(self, state, rows):
@@ -194,8 +205,9 @@ class SymbolTable:
         self.clear()
         for row, concept in sorted(rows.items()):
             self.principal(row, concept)
-        for symbol, concept, weight in state.get('coverage', ()):
-            self.weigh(symbol, concept, weight)
+        for record in state.get('coverage', ()):
+            symbol, concept, weight = record[:3]
+            self.weigh(symbol, concept, weight, lanes=record[3] if len(record) == 4 else (0, 1))
         self.revision += 1
 
     def clear(self):
