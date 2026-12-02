@@ -15,6 +15,7 @@ import torch
 import math
 import random
 import uuid
+import weakref
 import hashlib
 import json
 import copy
@@ -2728,14 +2729,14 @@ class GrammarLayer(Layer):
     surface_schema   = T4_BINARY_JUXTAPOSE
 
     # Chart authority registration -- Surface-3 wiring (see
-    # doc/three-surfaces.md). When a SyntacticLayer registers
-    # itself as the class-level authority, every GrammarLayer instance
-    # constructed afterwards adds itself to the authority's roster, and
-    # its `gated_run(x, fn, *args)` helper consults the authority
-    # before running `fn`. The chart can then gate Pi / Sigma /
-    # Not / etc. via `rule_probability(rule_name)`. Default: no
-    # authority -> layers run unconditionally (backward-compat).
-    _chart_authority = None
+    # doc/three-surfaces.md). The model being built names its
+    # SymbolSubSpace as the authority; every GrammarLayer constructed
+    # meanwhile adds itself to that authority's roster and keeps a weak
+    # reference to it as its own, so its `gated_run(x, fn, *args)` consults the
+    # grammar of the model it belongs to. The class holds a weak
+    # reference too, so it does not keep a finished model alive. No
+    # authority -> layers run unconditionally.
+    _chart_authority_ref = None
 
     def __init__(self, nInput=0, nOutput=0, butterfly=False, N=None):
         """Initialize GrammarLayer; allocate state for the class contract.
@@ -2847,15 +2848,18 @@ class GrammarLayer(Layer):
         # Auto-register with the chart authority (if any). Only
         # layers that carry a non-empty rule_name participate; the
         # base GrammarLayer with rule_name="" stays anonymous.
-        if (GrammarLayer._chart_authority is not None
-                and self.rule_name):
+        authority = GrammarLayer.chart_authority()
+        if authority is not None and self.rule_name:
             try:
-                GrammarLayer._chart_authority.register_grammar_layer(self)
+                authority.register_grammar_layer(self)
             except AttributeError:
                 # Authority object is not a SyntacticLayer-shaped
-                # registrar; ignore so we don't trip back-compat
-                # construction paths.
+                # registrar; the layer stays ungated.
                 pass
+            else:
+                # A weak reference, not a submodule: the authority is
+                # the owning model's space, not a part of this layer.
+                self.__dict__['_chart_authority_ref'] = weakref.ref(authority)
 
     # ---------------------------------------------------------------
     # Butterfly cascade machinery (Stage 5).
@@ -3119,15 +3123,23 @@ class GrammarLayer(Layer):
 
     @classmethod
     def set_chart_authority(cls, syntactic_layer):
-        """Install ``syntactic_layer`` as the class-level chart
-        authority. Future GrammarLayer instances will auto-register;
-        existing instances can be registered manually via the
-        authority's ``register_grammar_layer`` method.
+        """Name ``syntactic_layer`` as the chart authority of the model
+        being built. GrammarLayer instances constructed while it lives
+        register with it and keep it as their own; existing instances can
+        be registered manually via the authority's
+        ``register_grammar_layer`` method. The class keeps a weak
+        reference only.
 
-        Pass ``None`` to clear the authority (e.g. for tests that
-        want unconditional forward behavior).
+        Pass ``None`` to clear the authority.
         """
-        cls._chart_authority = syntactic_layer
+        GrammarLayer._chart_authority_ref = (
+            None if syntactic_layer is None else weakref.ref(syntactic_layer))
+
+    @staticmethod
+    def chart_authority():
+        """The chart authority new layers register with, or ``None``."""
+        ref = GrammarLayer._chart_authority_ref
+        return None if ref is None else ref()
 
     # -- Sentence / sugar absorption marker -----------------------------
     #
@@ -3146,7 +3158,7 @@ class GrammarLayer(Layer):
     def gated_run(self, x, fn, *fn_args, **fn_kwargs):
         """Soft-gate the layer's forward through the chart authority.
 
-        If no authority is registered, this is a passthrough: returns
+        If the layer has no authority, this is a passthrough: returns
         ``fn(x, *fn_args, **fn_kwargs)``.
 
         If an authority is registered, queries
@@ -3158,7 +3170,8 @@ class GrammarLayer(Layer):
         code already uses for `union(C, C)` / `Contiguous(S)` /
         `not(S)` gating).
         """
-        auth = GrammarLayer._chart_authority
+        ref = self.__dict__.get('_chart_authority_ref')
+        auth = None if ref is None else ref()
         if auth is None or not self.rule_name:
             return fn(x, *fn_args, **fn_kwargs)
         try:
@@ -8036,6 +8049,21 @@ class SparseLayer(Layer):
         return view
 
 
+def owner_hook(function, owner):
+    """A gradient hook that returns ``function(owner, grad)`` while ``owner``
+    lives. The hook holds ``owner`` by a weak reference. A graph held past
+    a sentence that reaches the hooked parameter keeps that parameter alive
+    from inside autograd, where the garbage collector does not look; a hook
+    holding its owner strongly would keep the owner, and the model around
+    it, alive with it."""
+    ref = weakref.ref(owner)
+
+    def hook(grad):
+        live = ref()
+        return grad if live is None else function(live, grad)
+    return hook
+
+
 def _zero_frozen_rows(sigma, grad):
     """No gradient on the entries of a Sigma's frozen rows."""
     if not sigma.frozen_rows:
@@ -8159,8 +8187,8 @@ class ConceptStore(Layer):
                 sigma._sidecar_owned = True
                 sigma.owners = functools.partial(getattr, self, 'owners')
                 # A frozen concept learns nothing.
-                sigma.value.register_hook(functools.partial(_zero_frozen_rows, sigma))
-                sigma.contrary.register_hook(functools.partial(_zero_frozen_rows, sigma))
+                sigma.value.register_hook(owner_hook(_zero_frozen_rows, sigma))
+                sigma.contrary.register_hook(owner_hook(_zero_frozen_rows, sigma))
                 sigma._observer = functools.partial(ConceptStore._observe, self, order)
                 sigmas.append(sigma.to(device) if device is not None else sigma)
                 starts.append(at)

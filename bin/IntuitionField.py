@@ -72,14 +72,17 @@ def read(owner, *, row, work):
     bracket = getattr(model, '_intuition_bracket', None)
     if bracket is not None:
         locations &= (field.where[row] == bracket[row]).all(-1)
+    # Each read of ``evidence`` that is written back is a copy: a view saved
+    # for backward and then overwritten would tie the graph to itself, and
+    # such a graph is never freed.
     for index, address in enumerate(rows):
         if address < prediction.shape[1]:
             addition = prediction[0,address][None] * locations[:,None]
-            evidence[index,row] = torch.maximum(evidence[index,row], addition)
+            evidence[index,row] = torch.maximum(evidence[index,row].clone(), addition)
     # Closure writes only the active stream; another stream's field is held.
     from CandidateGrowth import row_scope
     with row_scope(owner, row):
-        evidence[:,row:row+1] = close(owner, rows, evidence[:,row:row+1])
+        evidence[:,row:row+1] = close(owner, rows, evidence[:,row:row+1].clone())
     publish(model, ConceptualField(ids, evidence, field.where, field.when, field.percepts))
 
 

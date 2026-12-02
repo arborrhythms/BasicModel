@@ -19,6 +19,7 @@ warnings.filterwarnings(
 )
 import torch
 from Layers import bounded_atanh as _bounded_atanh
+from Layers import owner_hook as _owner_hook
 import torch.nn as nn
 import torch.nn.functional as F
 import random
@@ -3883,7 +3884,8 @@ class Codebook(Tensor):
         if getattr(self, "_freeze_hook_handle", None) is not None:
             return True
         self._ensure_freezing_buffers(w.shape[0])
-        self._freeze_hook_handle = w.register_hook(self._record_codebook_grad)
+        self._freeze_hook_handle = w.register_hook(
+            _owner_hook(type(self)._record_codebook_grad, self))
         return True
 
     def freeze_well_learned(self, threshold=None):
@@ -14828,7 +14830,7 @@ class ConceptualSpace(Space):
         # A frozen concept is read as a reference and never by perception.
         self.params.append(sigma.value)
         self.params.extend(wiring.wiring.parameters())
-        sigma.value.register_hook(self._zero_frozen_entries)
+        sigma.value.register_hook(_owner_hook(type(self)._zero_frozen_entries, self))
         return sigma
 
     def _order_zero_admitted(self):

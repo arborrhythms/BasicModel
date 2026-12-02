@@ -435,7 +435,9 @@ class PartsOfSpeech(nn.Module):
             pair = program.leaf_evidence[position].detach().to(evidence)
             for name in arguments:
                 row = lookup[self.concepts[name]]
-                evidence[row, stream, at] = torch.maximum(evidence[row, stream, at], pair)
+                # The read is a copy: a view saved for backward and then
+                # overwritten would tie the graph to itself, never freed.
+                evidence[row, stream, at] = torch.maximum(evidence[row, stream, at].clone(), pair)
                 address = self.owner._concept_row_of(self.concepts[name])
                 observed = self.owner._observed_knowing
                 observed[stream, address] = torch.maximum(observed[stream, address], pair)

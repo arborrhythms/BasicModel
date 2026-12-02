@@ -350,7 +350,7 @@ class TestLiftLowerWiredIntoSignalRouter(unittest.TestCase):
                 return 1.0
 
         auth = _FakeAuthority()
-        prev = _GL._chart_authority
+        prev = _GL.chart_authority()
         try:
             _GL.set_chart_authority(auth)
             lift = _Lift(nInput=4, nOutput=4)
