@@ -4808,6 +4808,15 @@ classical-logic model." And of the editor's caution that with Not() applied
 an untaught concept reads a half: "I think you are making too much of 'an
 untaught model is no longer silent'."
 
+**Alec, 2026-12-01: the untaught model; and what item 1.4 is submitted
+with.** "yeah, untaught models have to emit random behavior, otherwise they
+become unteachable." Of submitting now or after the build of the Not with
+an unsigned Sigma: "I like option B, I know the negation code may be
+replaced, but at least we have a solid foundation if the heterogenous logic
+does not work out well." So item 1.4 is submitted with Pi, Not, Sigma at
+every order, the Not giving a value and a not-value and every Sigma
+unsigned, and item 1.35 begins from that.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
