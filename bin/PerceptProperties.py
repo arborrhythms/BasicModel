@@ -58,10 +58,18 @@ class _PropertySupportRead(torch.autograd.Function):
     so the gradient is exactly the dense amin/amax gradient.
     """
     @staticmethod
+    def step(present):
+        """How many properties are read at once: at most 256, and fewer
+        where there are many events, so that the workspace (events by
+        properties by bytes) stays within 2**26 values."""
+        return max(1, min(256, 2 ** 26 // max(1, present.numel())))
+
+    @staticmethod
     def forward(ctx, weights, present, conjunctive):
         chunks = []
-        for start in range(0, weights.shape[0], 256):
-            values = torch.where(present.unsqueeze(-2), weights[start:start + 256],
+        step = _PropertySupportRead.step(present)
+        for start in range(0, weights.shape[0], step):
+            values = torch.where(present.unsqueeze(-2), weights[start:start + step],
                                  1. if conjunctive else 0.)
             chunks.append(values.amin(-1) if conjunctive else values.amax(-1))
         result = (torch.cat(chunks, -1) if chunks else
@@ -74,11 +82,12 @@ class _PropertySupportRead(torch.autograd.Function):
     def backward(ctx, gradient):
         weights, present, result = ctx.saved_tensors
         chunks = []
-        for start in range(0, weights.shape[0], 256):
-            values = torch.where(present.unsqueeze(-2), weights[start:start + 256],
+        step = _PropertySupportRead.step(present)
+        for start in range(0, weights.shape[0], step):
+            values = torch.where(present.unsqueeze(-2), weights[start:start + step],
                                  1. if ctx.conjunctive else 0.)
-            ties = values == result[..., start:start + 256, None]
-            share = gradient[..., start:start + 256, None] / ties.sum(-1, keepdim=True)
+            ties = values == result[..., start:start + step, None]
+            share = gradient[..., start:start + step, None] / ties.sum(-1, keepdim=True)
             credited = torch.where(present.unsqueeze(-2), share * ties, 0.)
             if present.ndim > 1:
                 credited = credited.sum(tuple(range(present.ndim - 1)))
