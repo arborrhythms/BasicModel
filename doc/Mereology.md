@@ -291,6 +291,51 @@ concept's word bindings. Such bindings do not by themselves establish an
 object kind. Retained brackets belong to the attentive field, never to a
 permanent conceptual location.
 
+### Making things out of the ignoto {#from-the-ignoto}
+
+A perceptual codebook begins with three codes: a lower anchor, an upper
+anchor, and between them the ignoto, the unknown. Nothing else is written
+beforehand. Which atoms there will be is not known in advance, and a
+character or an intensity that is never met never has a code.
+
+**Attention makes the partition.** Attention divides what is given into an
+attended and an unattended. The attended becomes known through repeated
+presentation, and in becoming known it defines the unattended as what is
+left. The attended is not known in its entirety. Only one feature of it is
+known, and that is enough to tell it from the unknown.
+
+**Up from parts.** The least such feature is one value at one place. That
+happens to be an atom, though anything that separates would do. A letter in
+the codebook of atoms over one place is a differentiator with two uses. Of a
+particle it asks: is this character that atom? Of a part it asks: does this
+span consist only of that atom? So the one code serves both to chunk parts
+and to divide wholes.
+
+**Down from wholes.** The top level, everything, is the OR of the parts made
+out so far and the unknown. A whole could be divided by taking one atom away
+at a time, but it is better to dichotomize the codebook of atoms that forms
+the top, because then the runs that each half holds divide the whole about
+equally. With one atom the two come to the same thing. With many, the
+dichotomies make a tree, in fact a forest, that divides the whole well, and
+every atom of the one-place codebook is at its top level. That tree is the
+one [below](#lbg-division): its root is the property that holds every atom
+met, and each division is a dichotomy of a property's atoms.
+
+**Characters and intensities.** Both are found the same way: a character (a
+byte) or an intensity (a value) is discovered in the input and inserted into
+its codebook. They differ in one respect. Characters form an unordered set:
+they have no sort, and no character's code is greater or less than
+another's. Intensities are ordered by less-than, which is parthood, a lesser
+value being a part of a greater, and their codes take part in the sort.
+Atoms within a scalar are chunked into larger parts, which are codes.
+
+As built: the alphabet of intensity begins as its two endpoints and the
+ignoto and admits a level when it is met (`BasicPercepts.intensity_what`,
+`level_seat`); the members of the tree are admitted when met (`MemberCut`).
+Text is not yet built this way: every byte is present from construction and
+nine properties over the bytes are given (`_CANONICAL_PROPERTY_ROWS`), and
+the division of an ignoto by attention is not built.
+
 ### Automatic analysis: dividing wholes {#lbg-division}
 
 Wholes are divided by dividing property rows on WholeSpace

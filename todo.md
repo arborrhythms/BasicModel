@@ -274,8 +274,11 @@ Standing rules:
      below"): a perceptual codebook, of characters as of intensities, begins with three codes,
      the lower anchor, the ignoto and the upper anchor, and nothing else is initialised ("There
      might be intensities or characters that we never see, and we should not initialize them");
-     an atom, a byte or a value, is discovered in the input and inserted in sorted order by the
-     rule that finds parts ("working up from atoms and down from the universe"); no property is
+     an atom, a byte or a value, is discovered in the input and inserted by the
+     rule that finds parts; characters are an unordered set with no sort, intensities are
+     ordered and their codes take part in the sort; attention partitions the ignoto, the
+     attended is known by one feature, and every atom is at the top level of the tree that
+     dichotomizes them ([Mereology](doc/Mereology.md#from-the-ignoto)) ("working up from atoms and down from the universe"); no property is
      given over atoms beforehand ("we cannot presume what things are there a priori"), so the
      nine property rows given at construction go and properties come from dividing the ignoto.
      Open, for him: the tree as built fixes a divided property's mean and centroid at its
