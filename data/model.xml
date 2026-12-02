@@ -316,10 +316,8 @@
          from a normal of this standard deviation over the square root of
          the concept's inputs; a diagonal at one plus it. -->
     <sigmaStartScale>0.0625</sigmaStartScale>
-    <!-- The Not between each Pi and its Sigma, at every order, gives each
-         thing's value and its not-value, the value with its sign changed
-         and multiplied by notScale (0 to 1): 1 is the whole Not, 0 turns it
-         off (no concept is lowered by a present thing). -->
+    <!-- With Not on, the selected Sigma returns its signed value split into
+         two lanes. At zero its for and against sums are charted separately. -->
     <notScale>1</notScale>
     <floatingSymbolsPerColumn>4</floatingSymbolsPerColumn>
     <wiringDim>4</wiringDim>

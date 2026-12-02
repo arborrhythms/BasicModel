@@ -115,7 +115,9 @@ def _above(owner, concepts, charted):
         lanes = store.column_lanes(values, delayed)
         stand = sigma.sums(NotLayer.difference(lanes), columns, torch.arange(n, device=device))
         wanted = target[..., 0] - target[..., 1]
-        if charted and sigma.nonlinear:
+        if charted and not sigma.negation.scale:
+            difference = sigma.negation.unchart(target, nonlinear=sigma.nonlinear) - stand
+        elif charted and sigma.nonlinear:
             difference = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand), EPS_LOG)
         elif charted:
             difference = wanted - stand.clamp(-1., 1.)
@@ -154,10 +156,10 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
         return concepts.new_zeros(R, *concepts.shape[1:-1])
     n = min(len(concepts), sigma.nOutput)
     every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
-    every[:n] = concepts[:n, ..., 0] - concepts[:n, ..., 1]
-    if charted and sigma.nonlinear:
-        from Layers import bounded_atanh, EPS_LOG
-        every = bounded_atanh(every, EPS_LOG)
+    if charted:
+        every[:n] = sigma.negation.unchart(concepts[:n], nonlinear=sigma.nonlinear)
+    else:
+        every[:n] = concepts[:n, ..., 0] - concepts[:n, ..., 1]
     return sigma.back_rows(every, rows, known)
 
 

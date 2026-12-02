@@ -21,16 +21,13 @@ row may be read by any number of concepts, and a concept reads up to
 `sigmaInputs` rows, chosen by the wiring. It builds upward, from
 *parts*. In the source: `PiLayer3`, and the first one `SparsePiLayer3`.
 
-**Not.** The layer between a Pi and its Sigma, at every order. From each
-thing the Pi makes it gives the Sigma two inputs: the thing's *value*, and its
-*not-value*, which is the value with its sign changed, times the setting
-`architecture.notScale` (0 to 1; 1 by default, and 0 turns the Not off). A
-thing's value is a basic percept's presence, from 0 to 1, at order zero, and
-above it a symbol's evidence for less its evidence against, from -1 to 1. An
-absent thing's value is zero, and so is its not-value. The Not has no learned
-number. In the source: `NotLayer` in `Layers.py`, whose `difference` gives a
-symbol's value from its two lanes. The grammar's explicit `not` is a
-different class, `Language.NotLayer`.
+**Not.** The parameter-free reduction of a selected Sigma's evidence.
+Its two piles sum to F for and A against. With `architecture.notScale` at
+one the nonlinear concept splits `tanh(F - A)` into its positive and
+negative parts. The linear order-zero chart splits the clamped difference.
+At zero the two outputs are `tanh(F)` and `tanh(A)`. Each lane may then
+carry evidence into the next order even when the other is active.
+The grammar's explicit negation is `Language.NotLayer`.
 
 **Conceptual ladder.** One concept present at more than one order. "Cat" is
 a proper noun, a noun and a count noun: the one cat, the kind, and the unit

@@ -15143,10 +15143,9 @@ class ConceptualSpace(Space):
         order zero is signed, -1 to 1, as at every order, and is held as its
         two unsigned lanes (:func:`Layers.signed_lanes`):
         ``[len(rows), B, E, 2]``, the field's shape at every order."""
-        from Layers import signed_lanes
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
-        return signed_lanes(sigma(lanes[..., 0], inputs, rows, stream_rows=stream_rows))
+        return sigma.read_lanes(lanes, inputs, rows, stream_rows=stream_rows, presence=True)
 
     def add_concept_feature(self, row, tower, feature, *, negated=False):
         """A declared member of an order-zero concept. A literal on a basic
@@ -16027,16 +16026,16 @@ class ConceptualSpace(Space):
                 # A concept one step back reads the kept activations, not
                 # the field (item 1.4).
                 delayed = self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device)
-            values = store.negation.difference(store.column_lanes(lanes, delayed))
+            values = store.column_lanes(lanes, delayed)
             columns = torch.arange(store.nInput, device=field.device)
             seats = addresses[start:end]
             # Each seat is of one order, read through that order's Sigma.
-            total = field.new_zeros(width, *field.shape[1:3])
+            total = field.new_zeros(width, *field.shape[1:])
             for order, sigma in zip(store._order_of_sigma, store.orders):
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
-                total = total + sigma.forward(values, columns, local, stream_rows=True)
-            return signed_lanes(total)
+                total = total + sigma.read_lanes(values, columns, local, stream_rows=True)
+            return total
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
                 inventory_rows=addresses[:, b]) for b in range(field.shape[1])], 1)

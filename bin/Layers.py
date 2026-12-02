@@ -5126,27 +5126,17 @@ class SigmaLayer3(Layer):
 
 
 class NotLayer(Layer):
-    r"""The Not between a Pi and its Sigma, at every order: from each of
-    ``things`` things the Pi makes it gives the Sigma two inputs, the value
-    and the not-value, the value with its sign changed,
-
-        (v, -s v),
-
-    ``s`` the setting ``architecture.notScale`` (0 to 1; 0 turns the Not
-    off). It has no learned number and reaches into nothing. A thing's value
-    is a basic percept's presence (0 to 1) at order zero and, above it, a
-    symbol's for less against its two lanes (:meth:`difference`, -1 to 1);
-    an absent thing's value is nothing, and so is its not-value. The Sigma
-    that reads the pair holds an unsigned weight on either
-    (:class:`SelectedSigma`); by linearity a place on the not-value reads its
-    source times :meth:`factor`. The grammar's explicit Not is another
-    class, ``Language.NotLayer``.
+    """Parameter-free evidence chart. The global setting selects the
+    reduced pair or the two independently charted sums. Algebra on signed
+    values uses the sign of the selected read to route contrary evidence.
     """
 
     def __init__(self, things, scale=None):
         super().__init__(int(things), 2 * int(things))
         self.things = int(things)
         self.scale = float(TheXMLConfig.get('architecture.notScale') if scale is None else scale)
+        if scale is None and self.scale not in (0., 1.):
+            raise ValueError('architecture.notScale must be 0 or 1')
         if not 0. <= self.scale <= 1.:
             raise ValueError('the Not\'s scale is from 0 to 1')
 
@@ -5160,11 +5150,26 @@ class NotLayer(Layer):
         the values ``[P, ...]``."""
         return torch.stack((values, -self.scale * values), -1)
 
+    def from_sums(self, sums, *, nonlinear=True):
+        """Chart the Sigma's nonnegative for and against sums, on the last axis."""
+        if self.scale:
+            value = sums[..., 0] - sums[..., 1]
+            return signed_lanes(torch.tanh(value) if nonlinear else clamp_activation(value, -1., 1.))
+        return torch.tanh(sums)
+
+    def unchart(self, lanes, *, nonlinear=True):
+        """Recover the signed sum for the inverse LDU from charted evidence."""
+        if not self.scale:
+            lanes = bounded_atanh(lanes, EPS_LOG)
+            return lanes[..., 0] - lanes[..., 1]
+        value = lanes[..., 0] - lanes[..., 1]
+        return bounded_atanh(value, EPS_LOG) if nonlinear else value
+
     def factor(self, negated, like):
         """What each read multiplies its source by, ``[E]``: one on a value,
         ``-scale`` on a not-value (``negated``)."""
         negated = negated.to(like.device)
-        return torch.where(negated, like.new_full((), -self.scale), like.new_ones(()))
+        return torch.where(negated, like.new_full((), -(self.scale or 1.)), like.new_ones(()))
 
     @staticmethod
     def exchange(lanes, sign):
@@ -6412,6 +6417,9 @@ class SelectedSigma(Layer):
         self.depth_upper = self._depth(self.UPPER)
         self.depth_lower = self._depth(self.LOWER)
         self._products = None
+        self._pile_indices = None
+        if not self.negation.scale:
+            self._pile_layout()
         self._changed()
 
     def _depth(self, kind):
@@ -6439,7 +6447,7 @@ class SelectedSigma(Layer):
         kind = self.place_kind.to(v.device)
         if not torch.compiler.is_compiling() and not self._twins:
             return torch.cat((v.new_ones(self.nSymbols), d))
-        twin = torch.where(kind == self.TWIN, v if signed else -self.negation.scale * v, v.new_zeros(()))
+        twin = torch.where(kind == self.TWIN, v if signed else -(self.negation.scale or 1.) * v, v.new_zeros(()))
         d = d.index_add(0, self.entry_row.to(v.device), twin)
         return torch.cat((v.new_ones(self.nSymbols), d))
 
@@ -6496,6 +6504,9 @@ class SelectedSigma(Layer):
     def _apply(self, fn, *args, **kwargs):
         result = super()._apply(fn, *args, **kwargs)
         self._products = None
+        self._pile_indices = None
+        if not self.negation.scale:
+            self._pile_layout()
         self._changed()
         return result
 
@@ -7021,6 +7032,67 @@ class SelectedSigma(Layer):
         x = unit_apply(x, source, target, torch.where(kind == self.UPPER, v, v.new_zeros(())))
         return x[self.nSymbols:]
 
+    def _pile_layout(self):
+        """Group all LDU terms by (source symbol, output), including fill-in."""
+        cached = self._pile_indices
+        if cached is not None and cached[0].device == self.value.device:
+            return cached
+        symbols = self.symbol_list().flatten().tolist()
+        kinds = self.place_kind.tolist()
+        source = self.place_source.tolist()
+        target = self.place_target.tolist()
+        direct, lower, upper, diagonal, pairs = [], [], [], [], []
+        leaving = {}
+        for i, kind in enumerate(kinds):
+            if kind == self.NONE:
+                continue
+            direct.append(i)
+            pairs.append((symbols[i], i // self.K))
+            if kind == self.UPPER:
+                leaving.setdefault(source[i], []).append(i)
+        for i, kind in enumerate(kinds):
+            if kind == self.LOWER:
+                for j in leaving.get(target[i], ()):
+                    lower.append(i)
+                    upper.append(j)
+                    diagonal.append(target[i])
+                    pairs.append((symbols[i], j // self.K))
+        device = self.value.device
+        indices = torch.tensor(pairs, device=device, dtype=torch.long).reshape(-1, 2)
+        unique, group = indices.unique(dim=0, return_inverse=True) if pairs else (indices, indices[:, 0])
+        self._pile_indices = tuple(torch.tensor(x, device=device, dtype=torch.long)
+                                   for x in (direct, lower, upper, diagonal)) + (unique, group)
+        return self._pile_indices
+
+    def _pile_sums(self, symbols):
+        """Route each lane by the sign of its effective LDU coefficient."""
+        direct, lower, upper, diagonal, pairs, group = self._pile_layout()
+        factors = self._factors()
+        terms = torch.cat(((factors * self._scales(factors))[direct],
+                           factors[lower] * self._slot_d(factors)[diagonal] * factors[upper]))
+        weight = factors.new_zeros(len(pairs)).index_add(0, group, terms).to(symbols)
+        read = symbols.index_select(0, pairs[:, 0])
+        weight = weight.reshape(-1, *([1] * (read.ndim - 1)))
+        counted = torch.where(weight >= 0, read * weight, read.flip(-1) * -weight)
+        return symbols.new_zeros(self.nOutput, *symbols.shape[1:]).index_add(0, pairs[:, 1], counted)
+
+    def read_lanes(self, lanes, inputs, rows, *, stream_rows=False, presence=False):
+        """Read both lanes of the Pi and return both lanes of the concept."""
+        if self.negation.scale:
+            # F - A factors as the signed LDU applied to for - against.
+            # Retain the operation order of the classical model in float32.
+            value = lanes[..., 0] if presence else NotLayer.difference(lanes)
+            return signed_lanes(self.forward(value, inputs, rows, stream_rows=stream_rows))
+        if presence:
+            lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
+        found = self._sums(lanes, inputs, rows, stream_rows, piles=True)
+        if found is None:
+            return lanes.new_zeros(self._read_shape(lanes, rows, stream_rows))
+        sums, values, symbols = found
+        if self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling():
+            self._observer(self, values, symbols, rows, sums)
+        return self.negation.from_sums(sums, nonlinear=self.nonlinear)
+
     def back(self, a):
         """The LDU's way back of each concept's sum ``a`` ``[nOutput, F]``
         to each symbol's value ``[nSymbols, F]``: U undone, D divided out
@@ -7052,7 +7124,7 @@ class SelectedSigma(Layer):
         den = s.new_zeros(self.nInput + 1).index_add(0, at, n.square())
         return torch.where(den[:, None] > 0, num / torch.where(den > 0, den, 1.)[:, None], 0.)[:self.nInput]
 
-    def _sums(self, values, inputs, rows, stream_rows):
+    def _sums(self, values, inputs, rows, stream_rows, *, piles=False):
         """``(sums, each input's value, each symbol's value)`` of the way
         up, or ``None`` where nothing is read."""
         device = values.device
@@ -7068,7 +7140,7 @@ class SelectedSigma(Layer):
         x = self._inputs_dense(values, inputs)                              # [nInput, *T]
         s = self.symbol_values(x)                                           # [nSymbols, *T]
         trailing = x.shape[1:]
-        y = self.up(s.reshape(self.nSymbols, -1)).reshape(self.nOutput, *trailing)
+        y = self._pile_sums(s) if piles else self.up(s.reshape(self.nSymbols, -1)).reshape(self.nOutput, *trailing)
         live = (rows >= 0) & (rows < self.nOutput)
         r = rows.clamp(0, self.nOutput - 1)
         if stream_rows:
@@ -7086,6 +7158,8 @@ class SelectedSigma(Layer):
         not among ``inputs`` reads zero, and each input is read once, at its
         first place. With ``stream_rows``, ``rows`` ``[R, B]`` gives each
         stream's own output seats. Each value is from -1 to 1."""
+        if not self.negation.scale:
+            return self.read_lanes(signed_lanes(values), inputs, rows, stream_rows=stream_rows)[..., 0]
         found = self._sums(values, inputs, rows, stream_rows)
         if found is None:
             return values.new_zeros(self._read_shape(values, rows, stream_rows))
@@ -7094,10 +7168,9 @@ class SelectedSigma(Layer):
             self._observer(self, x, s, rows, total)
         return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
 
-    def sums(self, values, inputs, rows):
-        """Each of ``rows``' sum before the chart, ``[R, ...]``, read as
-        :meth:`forward` reads it."""
-        found = self._sums(values, inputs, rows, False)
+    def sums(self, values, inputs, rows, *, piles=False):
+        """Read the signed sum, or both raw sums from paired inputs with ``piles``."""
+        found = self._sums(values, inputs, rows, False, piles=piles)
         return values.new_zeros(self._read_shape(values, rows, False)) if found is None else found[0]
 
     def _read_shape(self, values, rows, stream_rows):

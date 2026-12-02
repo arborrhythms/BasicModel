@@ -97,16 +97,9 @@ def close(owner, rows, evidence, percepts=None):
 
 
 def _close(owner, rows, evidence, percepts=None):
-    """Read each definition once, in dependency order: each kind's entries,
-    each on its column's for less against (:class:`Layers.NotLayer`)
-    by its signed weight, summed by the store's Sigma and stored as one signed value on two
-    lanes. Where the
-    basic percepts' lanes are given (``percepts``, ``(lanes [P, B, E, 2],
-    rows [P])``), a definition's entry on a basic percept's row
-    (``store.percept_entries``) reads that row's presence (its for lane; a
-    basic percept has nothing against) by the entry's signed weight, with
-    no Not (unlike order zero's Sigma, which reads a presence by its value
-    or its not-value), added to the same sum."""
+    """Read each definition once in dependency order. A signed entry
+    routes its source lanes onto the concept's for and against piles.
+    A basic percept contributes presence on its for lane alone."""
     from Layers import NotLayer, sigma_sums, signed_lanes
     from CandidateGrowth import visible_store
     store = visible_store(owner._concept_allocator.layer(0))
@@ -132,7 +125,7 @@ def _close(owner, rows, evidence, percepts=None):
                 sources = None if store.thing_of_column(column) is None else store.column_rows(column)
                 definitions[row].append((sources, index))
     # Each basic percept's place among the lanes given.
-    at = {} if percepts is None else {int(p): i for i, p in enumerate(percepts[1])}
+    percept_at = {} if percepts is None else {int(p): i for i, p in enumerate(percepts[1])}
     done, pending = {}, set(positions)
     while pending:
         ready = [row for row in sorted(pending) if all(
@@ -143,8 +136,8 @@ def _close(owner, rows, evidence, percepts=None):
         for row in ready:
             value = evidence[positions[row]]
             edges = definitions[row]
-            bound = [(at[percept], weight) for (target, percept), weight in store.percept_entries.items()
-                     if target == row and weight and percept in at]
+            bound = [(percept_at[percept], weight) for (target, percept), weight in store.percept_entries.items()
+                     if target == row and weight and percept in percept_at]
             if edges or bound or delayed[row]:
                 operands = []
                 for sources, _ in edges:
@@ -172,24 +165,31 @@ def _close(owner, rows, evidence, percepts=None):
                     kept = owner.delayed_concepts(sources, value.shape[0], value.device).to(value)
                     operands.extend(kept[:, :, None].expand(-1, -1, value.shape[1], -1))
                     edges = edges + [(None, index) for _, index in delayed[row]]
-                total = value.new_zeros(value.shape[:-1])
+                # Preserve the classical sum's evaluation order, including
+                # the separate sum of entries on basic percepts.
+                reduced = bool(store.negation.scale)
+                total = value.new_zeros(value.shape[:-1] if reduced else value.shape)
                 if operands:
-                    read = NotLayer.difference(torch.stack(operands))
-                    at = torch.tensor([index for _, index in edges], dtype=torch.long, device=values.device)
-                    entry = values.index_select(0, at).to(read)
-                    total = sigma_sums(entry, torch.zeros(len(entry), dtype=torch.long, device=read.device),
-                                       torch.arange(len(entry), device=read.device), read, 1)[0]
+                    pairs = torch.stack(operands)
+                    indices = torch.tensor([index for _, index in edges], dtype=torch.long, device=values.device)
+                    weight = values.index_select(0, indices).to(value)
+                    if reduced:
+                        read = NotLayer.difference(pairs)
+                        total = sigma_sums(weight, torch.zeros_like(indices), torch.arange(len(indices),
+                                           device=indices.device), read, 1)[0]
+                    else:
+                        w = weight.reshape(-1, *([1] * value.ndim))
+                        total = torch.where(w >= 0, pairs * w, pairs.flip(-1) * -w).sum(0)
                 if bound:
-                    # A basic percept's row: its presence (its for lane; it
-                    # has nothing against) by the signed weight, with no Not.
-                    lanes = percepts[0].index_select(0, torch.tensor([i for i, _ in bound], device=percepts[0].device))
-                    presence = lanes[..., 0].to(total)
-                    weight = total.new_tensor([float(w) for _, w in bound]).reshape(-1, *([1] * total.ndim))
-                    total = total + (weight * presence).sum(0)
-                read = torch.tanh(total)
-                # A row without direct evidence takes its definition. Direct
-                # perceptual evidence and a definition are independent sources.
-                value = torch.maximum(value, signed_lanes(read))
+                    indices = torch.tensor([i for i, _ in bound], device=percepts[0].device)
+                    presence = percepts[0].index_select(0, indices)[..., 0].to(value)
+                    w = value.new_tensor([float(w) for _, w in bound]).reshape(-1, *([1] * (value.ndim - 1)))
+                    if reduced:
+                        total = total + (w * presence).sum(0)
+                    else:
+                        total = total + signed_lanes(w * presence).sum(0)
+                read = signed_lanes(torch.tanh(total)) if reduced else store.negation.from_sums(total)
+                value = torch.maximum(value, read)
             done[row] = value
             pending.remove(row)
     return torch.stack([done[int(row)] for row in rows]) if rows else evidence

@@ -94,7 +94,12 @@ class NumericPercepts:
             lanes, inputs = owner.delayed_percepts(presence, nominated)
         evidence = owner.order_zero_field(lanes, inputs, rows)
         # Each concept's sum before the chart, for the way back.
-        sums = owner.install_order_zero().sums(lanes[..., 0], inputs, rows)
+        sigma = owner.install_order_zero()
+        if sigma.negation.scale:
+            sums = sigma.sums(lanes[..., 0], inputs, rows)
+        else:
+            presence_lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
+            sums = sigma.sums(presence_lanes, inputs, rows, piles=True)
         evidence = close(owner, rows, evidence, (presence, nominated))
         if owner.percept_delay:
             owner.keep_concept_activations(evidence, torch.as_tensor(rows, dtype=torch.long, device=evidence.device))
@@ -116,7 +121,7 @@ class NumericPercepts:
         order at their places, each its centroid times its degree
         (:meth:`BasicPercepts.BasicPercepts.thing_back`); where a thing's
         and a pixel's both give a place back, the lesser."""
-        from Layers import clamp_activation, bounded_atanh, EPS_LOG
+        from Layers import clamp_activation
         owner = self.model._concept_owner()
         basic = owner.basic_percepts
         A = self.dimensions
@@ -131,13 +136,20 @@ class NumericPercepts:
             mine = (rows >= 0) & (rows < sigma.nOutput)
             y = evidence.new_zeros(sigma.nOutput, *evidence.shape[1:3]).index_copy(
                 0, rows[mine], (evidence[..., 0] - evidence[..., 1])[mine])
-            a = bounded_atanh(y, EPS_LOG) if sigma.nonlinear else y
-            if field.sums is not None and sigma.nonlinear:
+            a = y.new_zeros(y.shape).index_copy(0, rows[mine], sigma.negation.unchart(
+                evidence[mine], nonlinear=sigma.nonlinear))
+            if field.sums is not None and sigma.nonlinear and sigma.negation.scale:
                 # Where a value is the chart of the sum the Sigma read, the
                 # sum: the chart's inverse loses the digits its value lost
                 # near one (and all of them at its bound).
                 sums = y.new_zeros(y.shape).index_copy(0, rows[mine], field.sums.to(y)[mine])
                 a = torch.where(torch.tanh(sums) == y, sums, a)
+            elif field.sums is not None and not sigma.negation.scale:
+                sums = field.sums.to(evidence)[mine]
+                # Definition closure can alter either lane after the read.
+                unchanged = (torch.tanh(sums) == evidence[mine]).all(-1)
+                exact = torch.where(unchanged, sums[..., 0] - sums[..., 1], a[rows[mine]])
+                a = a.index_copy(0, rows[mine], exact)
             # The basic percepts the Sigma reads: each of intensity, then each
             # thing; a row that holds no basic percept (not admitted, or with
             # no occurrence) is neither a value nor a thing.
