@@ -96,7 +96,7 @@ class NumericPercepts:
         # Each concept's sum before the chart, for the way back.
         sigma = owner.install_order_zero()
         if sigma.negation.scale:
-            sums = sigma.sums(lanes[..., 0], inputs, rows)
+            sums = sigma.sums(lanes[..., 0], inputs, rows, presence=True)
         else:
             presence_lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
             sums = sigma.sums(presence_lanes, inputs, rows, piles=True)

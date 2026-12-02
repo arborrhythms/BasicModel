@@ -51,9 +51,12 @@ come to lie together.
 
 **Sigma.** A selected matrix of weighted sums. Its learned weights are held
 at zero or above. The wiring chooses up to `sigmaInputs` reads per concept.
-The effective signed coefficient of a symbol determines how its evidence
-is counted. A positive coefficient counts its for lane toward F and its
-against lane toward A. A negative coefficient exchanges those destinations.
+Each input lane has its own effective signed coefficient. A positive
+coefficient counts that lane toward F, and a negative one counts it toward A.
+The for lane starts with the signed LDU coefficient W. The against lane
+starts with −W. Two nonnegative learned weights on each selected connection
+adjust the against coefficient upward and downward. Both start at zero, so
+loading weights saved before this change reproduces the original read.
 At order zero a basic percept contributes only its presence, from 0 to 1.
 The *Not* determines how the two sums become the concept's output lanes. A Sigma makes *concepts*: what any one of its members can be
 enough for. A column divides the space beneath it by a hyperplane: the Sigma
@@ -75,9 +78,9 @@ layer (`PiLayer3`, `SigmaLayer3`); a layer is never an order.
 **Pi, Not, Sigma.** The structure at every order. The Pi produces a basic
 percept at order zero or a symbol above it. The Sigma counts the evidence
 for and against a concept. The parameter-free Not reduces the result when
-enabled for the model. For a classical read, applying the signed Sigma to
-the difference of the input lanes gives the same signed sum and preserves
-the submitted model's floating-point evaluation order.
+enabled for the model. The reduction applies the signed LDU to the difference of the lanes and
+adds the against lane's learned adjustment before charting. This preserves
+the submitted model's floating-point evaluation order for its weights.
 
 **Entry.** One place of a matrix: a member of a row of a Pi, or a weight of a
 Sigma on one input.

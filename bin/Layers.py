@@ -5181,6 +5181,14 @@ class NotLayer(Layer):
         return (1. + n) * .5 * lanes + (1. - n) * .5 * lanes.flip(-1)
 
 
+def counted_lanes(lanes, weights):
+    """Assign each scalar lane to the pile named by its own coefficient."""
+    positive = weights >= 0
+    amounts = lanes * weights
+    return torch.stack((torch.where(positive, amounts, 0.).sum(-1),
+                        torch.where(positive, 0., -amounts).sum(-1)), -1)
+
+
 def weight_signs(weights):
     """Each weight's sign ``[E]``: one at or above zero, minus one below."""
     return torch.where(weights < 0, -weights.new_ones(()), weights.new_ones(()))
@@ -6337,6 +6345,10 @@ class SelectedSigma(Layer):
         self.register_buffer('held', torch.full((self.nOutput,), -1, dtype=torch.long))
         self.register_buffer('table', torch.full((self.nOutput, K), -1, dtype=torch.long))
         self.value = nn.Parameter(torch.zeros(E))
+        # Two nonnegative coordinates allow the contrary lane's coefficient
+        # to move in either direction from the classical value, -W.
+        self.contrary = nn.Parameter(torch.zeros(E, 2))
+        bound_weights(self.contrary, 0.)
         import weakref
         bound_weights(self.value, functools.partial(SelectedSigma._held_floor, weakref.ref(self)))
         # Whether each place reads a not-value, flat (from the table).
@@ -6946,7 +6958,7 @@ class SelectedSigma(Layer):
             return 0
         places = (rows[:, None] * self.K + torch.arange(self.K, device=device)[None]).reshape(-1)
         at = places[(self.table.view(-1)[places] >= 0) & (self.value.detach().to(device)[places] <= 0)
-                    & (places % self.K > 0)]
+                    & (self.contrary_adjustment().detach()[places] == 0) & (places % self.K > 0)]
         if not len(at):
             return 0
         self.table.view(-1)[at] = -1
@@ -6975,6 +6987,7 @@ class SelectedSigma(Layer):
     def clear(self):
         """Every list emptied and every slot let go."""
         self.table.fill_(-1)
+        self.contrary.zero_()
         self.value.data.zero_()
         self.held.fill_(-1)
         self._place()
@@ -6985,14 +6998,17 @@ class SelectedSigma(Layer):
         begins empty where ``source[k]`` is ``-1``; so does the gradient. A
         state not kept by place (L-BFGS's history over every parameter)
         starts again."""
-        held = [optimizer.state.get(self.value)] if optimizer is not None else []
-        tensors = [t for state in held if state for t in state.values()
-                   if torch.is_tensor(t) and t.shape == self.value.shape]
-        if self.value.grad is not None:
-            tensors.append(self.value.grad)
-        for t in tensors:
-            at, src = places.to(t.device), source.to(t.device)
-            t[at] = torch.where(src >= 0, t[src.clamp_min(0)], t.new_zeros(()))
+        for parameter in (self.value, self.contrary):
+            state = optimizer.state.get(parameter, {}) if optimizer is not None else {}
+            tensors = [t for t in state.values() if torch.is_tensor(t) and t.shape == parameter.shape]
+            if parameter.grad is not None:
+                tensors.append(parameter.grad)
+            if parameter is self.contrary:
+                tensors.append(parameter)
+            for t in tensors:
+                at, src = places.to(t.device), source.to(t.device)
+                keep = (src >= 0).reshape(len(src), *([1] * (t.ndim - 1)))
+                t[at] = torch.where(keep, t[src.clamp_min(0)], t.new_zeros(()))
         if isinstance(optimizer, torch.optim.LBFGS):
             optimizer.state[optimizer._params[0]].clear()
 
@@ -7008,14 +7024,15 @@ class SelectedSigma(Layer):
         if (prefix + 'count' in state_dict or prefix + 'entry_input' in state_dict or prefix + 'weight' in state_dict
                 or prefix + 'held' not in state_dict):
             raise ValueError(self.REFUSED)
-        if bool((state_dict.get(prefix + 'value', torch.zeros(())) < 0).any()):
+        state_dict.setdefault(prefix + 'contrary', torch.zeros_like(self.contrary))
+        if bool((state_dict[prefix + 'contrary'] < 0).any()) or bool((state_dict.get(prefix + 'value', torch.zeros(())) < 0).any()):
             raise ValueError(self.REFUSED)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
         self._place()
 
     @torch.no_grad()
-    def load_lists(self, table, value, held):
+    def load_lists(self, table, value, held, contrary=None):
         """The lists, the numbers and the symbol each slot holds, as
         :meth:`ConceptStore.orders_state` keeps them."""
         for target, saved in ((self.table, table), (self.value, value), (self.held, held)):
@@ -7023,6 +7040,7 @@ class SelectedSigma(Layer):
                 raise ValueError('the concept store was saved at another construction')
         if bool((value < 0).any()):
             raise ValueError(self.REFUSED)
+        self.contrary.copy_(torch.zeros_like(self.contrary) if contrary is None else contrary)
         self.table.copy_(table.to(self.table))
         self.value.copy_(value.to(self.value))
         self.held.copy_(held.to(self.held))
@@ -7101,31 +7119,52 @@ class SelectedSigma(Layer):
                                    for x in (direct, lower, upper, diagonal)) + (unique, group)
         return self._pile_indices
 
+    def contrary_adjustment(self):
+        coordinates = weight_read(self.contrary, 0.)
+        return coordinates[:, 0] - coordinates[:, 1]
+
     def _pile_sums(self, symbols):
-        """Route each lane by the sign of its effective LDU coefficient."""
+        """Group both effective scalar coefficients before assigning their piles."""
         direct, lower, upper, diagonal, pairs, group = self._pile_layout()
         factors = self._factors()
         terms = torch.cat(((factors * self._scales(factors))[direct],
                            factors[lower] * self._slot_d(factors)[diagonal] * factors[upper]))
-        weight = factors.new_zeros(len(pairs)).index_add(0, group, terms).to(symbols)
+        zero = factors.new_zeros(len(pairs))
+        positive = zero.index_add(0, group, terms)
+        contrary = zero.index_add(0, group[:len(direct)], self.contrary_adjustment()[direct]) - positive
         read = symbols.index_select(0, pairs[:, 0])
-        weight = weight.reshape(-1, *([1] * (read.ndim - 1)))
-        counted = torch.where(weight >= 0, read * weight, read.flip(-1) * -weight)
-        return symbols.new_zeros(self.nOutput, *symbols.shape[1:]).index_add(0, pairs[:, 1], counted)
+        weights = torch.stack((positive, contrary), -1).to(read)
+        weights = weights.reshape(len(pairs), *([1] * (read.ndim - 2)), 2)
+        return symbols.new_zeros(self.nOutput, *symbols.shape[1:]).index_add(
+            0, pairs[:, 1], counted_lanes(read, weights))
+
+    def _reduced_sums(self, symbols):
+        """F-A with the submitted LDU evaluation order for the shared coefficient."""
+        return self._signed_read(NotLayer.difference(symbols), symbols[..., 1])
+
+    def _signed_read(self, signed, against):
+        reduced = self.up(signed.reshape(self.nSymbols, -1)).reshape(self.nOutput, *signed.shape[1:])
+        sources = self.symbol_list().flatten()
+        contrary = against.index_select(0, sources.clamp_min(0))
+        weight = torch.where(sources >= 0, self.contrary_adjustment(), 0.).to(against)
+        change = contrary * weight.reshape(-1, *([1] * (contrary.ndim - 1)))
+        return reduced.index_add(0, self.entry_row, change)
 
     def read_lanes(self, lanes, inputs, rows, *, stream_rows=False, presence=False):
-        """Read both lanes of the Pi and return both lanes of the concept."""
-        if self.negation.scale:
-            # F - A factors as the signed LDU applied to for - against.
-            # Retain the operation order of the classical model in float32.
-            value = lanes[..., 0] if presence else NotLayer.difference(lanes)
-            return signed_lanes(self.forward(value, inputs, rows, stream_rows=stream_rows))
+        """Read both input lanes and optionally reduce their piles before charting."""
+        if presence and self.negation.scale:
+            return signed_lanes(self._forward_signed(lanes[..., 0], inputs, rows, stream_rows, presence=True))
         if presence:
             lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
-        found = self._sums(lanes, inputs, rows, stream_rows, piles=True)
+        found = self._sums(lanes, inputs, rows, stream_rows, piles=not self.negation.scale,
+                           reduce_lanes=bool(self.negation.scale))
         if found is None:
             return lanes.new_zeros(self._read_shape(lanes, rows, stream_rows))
         sums, values, symbols = found
+        if self.negation.scale:
+            if self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling():
+                self._observer(self, NotLayer.difference(values), NotLayer.difference(symbols), rows, sums)
+            return signed_lanes(torch.tanh(sums) if self.nonlinear else clamp_activation(sums, -1., 1.))
         if self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling():
             self._observer(self, values, symbols, rows, sums)
         return self.negation.from_sums(sums, nonlinear=self.nonlinear)
@@ -7161,7 +7200,7 @@ class SelectedSigma(Layer):
         den = s.new_zeros(self.nInput + 1).index_add(0, at, n.square())
         return torch.where(den[:, None] > 0, num / torch.where(den > 0, den, 1.)[:, None], 0.)[:self.nInput]
 
-    def _sums(self, values, inputs, rows, stream_rows, *, piles=False):
+    def _sums(self, values, inputs, rows, stream_rows, *, piles=False, reduce_lanes=False, signed_input=False):
         """``(sums, each input's value, each symbol's value)`` of the way
         up, or ``None`` where nothing is read."""
         device = values.device
@@ -7177,7 +7216,14 @@ class SelectedSigma(Layer):
         x = self._inputs_dense(values, inputs)                              # [nInput, *T]
         s = self.symbol_values(x)                                           # [nSymbols, *T]
         trailing = x.shape[1:]
-        y = self._pile_sums(s) if piles else self.up(s.reshape(self.nSymbols, -1)).reshape(self.nOutput, *trailing)
+        if reduce_lanes:
+            y = self._reduced_sums(s)
+        elif signed_input:
+            y = self._signed_read(s, (-s).clamp_min(0))
+        elif piles:
+            y = self._pile_sums(s)
+        else:
+            y = self.up(s.reshape(self.nSymbols, -1)).reshape(self.nOutput, *trailing)
         live = (rows >= 0) & (rows < self.nOutput)
         r = rows.clamp(0, self.nOutput - 1)
         if stream_rows:
@@ -7197,7 +7243,10 @@ class SelectedSigma(Layer):
         stream's own output seats. Each value is from -1 to 1."""
         if not self.negation.scale:
             return self.read_lanes(signed_lanes(values), inputs, rows, stream_rows=stream_rows)[..., 0]
-        found = self._sums(values, inputs, rows, stream_rows)
+        return self._forward_signed(values, inputs, rows, stream_rows)
+
+    def _forward_signed(self, values, inputs, rows, stream_rows, *, presence=False):
+        found = self._sums(values, inputs, rows, stream_rows, signed_input=not presence)
         if found is None:
             return values.new_zeros(self._read_shape(values, rows, stream_rows))
         total, x, s = found
@@ -7205,10 +7254,14 @@ class SelectedSigma(Layer):
             self._observer(self, x, s, rows, total)
         return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
 
-    def sums(self, values, inputs, rows, *, piles=False):
+    def sums(self, values, inputs, rows, *, piles=False, reduce_lanes=False, presence=False):
         """Read the signed sum, or both raw sums from paired inputs with ``piles``."""
-        found = self._sums(values, inputs, rows, False, piles=piles)
-        return values.new_zeros(self._read_shape(values, rows, False)) if found is None else found[0]
+        found = self._sums(values, inputs, rows, False, piles=piles, reduce_lanes=reduce_lanes,
+                           signed_input=not (presence or piles or reduce_lanes))
+        if found is None:
+            shape = self._read_shape(values, rows, False)
+            return values.new_zeros(shape[:-1] if reduce_lanes else shape)
+        return found[0]
 
     def _read_shape(self, values, rows, stream_rows):
         rows = torch.as_tensor(rows)
@@ -7989,7 +8042,7 @@ def _zero_frozen_rows(sigma, grad):
         return grad
     frozen = torch.tensor(sorted(sigma.frozen_rows), dtype=torch.long, device=sigma.entry_row.device)
     held = torch.isin(sigma.entry_row, frozen).to(grad.device)
-    return torch.where(held, torch.zeros_like(grad), grad)
+    return torch.where(held.reshape(-1, *([1] * (grad.ndim - 1))), torch.zeros_like(grad), grad)
 
 
 class ConceptStore(Layer):
@@ -8107,6 +8160,7 @@ class ConceptStore(Layer):
                 sigma.owners = functools.partial(getattr, self, 'owners')
                 # A frozen concept learns nothing.
                 sigma.value.register_hook(functools.partial(_zero_frozen_rows, sigma))
+                sigma.contrary.register_hook(functools.partial(_zero_frozen_rows, sigma))
                 sigma._observer = functools.partial(ConceptStore._observe, self, order)
                 sigmas.append(sigma.to(device) if device is not None else sigma)
                 starts.append(at)
@@ -8187,9 +8241,11 @@ class ConceptStore(Layer):
             return self._joined()[at]
         if name == 'values':
             return self._weights()
+        if name == 'contrary_adjustments':
+            return self._weights(contrary_adjustment=True)
         return super().__getattr__(name)
 
-    def _weights(self):
+    def _weights(self, *, contrary_adjustment=False):
         """W at every entry, order by order (``None`` where there is none):
         where a list reads one column by more than one place (its value and
         its not-value, or two symbols of one owner), the first place holds
@@ -8200,7 +8256,8 @@ class ConceptStore(Layer):
         for sigma in self.orders:
             if not sigma.nnz:
                 continue
-            w = sigma.w(occupied_only=True)
+            w = (sigma.contrary_adjustment()[sigma._host_view()[4]] if contrary_adjustment
+                 else sigma.w(occupied_only=True))
             stamp, _, pairs, *_ = sigma._host_view()
             held = sigma.__dict__.get('_first_of_pair')
             if held is None or held[0] != stamp:
@@ -8966,6 +9023,7 @@ class ConceptStore(Layer):
         the tied concepts are in the row map."""
         return dict(orders={int(order): dict(table=sigma.table.detach().cpu().clone(),
                                              value=sigma.value.detach().cpu().clone(),
+                                             contrary=sigma.contrary.detach().cpu().clone(),
                                              held=sigma.held.detach().cpu().clone())
                             for order, sigma in zip(self._order_of_sigma, self.orders)},
                     store={name: getattr(self, name).detach().cpu().clone() for name in self._KEPT},
@@ -8986,7 +9044,9 @@ class ConceptStore(Layer):
             if held is None:
                 sigma.clear()
                 continue
-            if set(held) != {'table', 'value', 'held'}:
+            if set(held) - {'contrary'} != {'table', 'value', 'held'}:
+                raise ValueError(self.REFUSED)
+            if 'contrary' in held and (held['contrary'].shape != sigma.contrary.shape or (held['contrary'] < 0).any()):
                 raise ValueError(self.REFUSED)
             targets += [(sigma.table, held['table']), (sigma.value, held['value']), (sigma.held, held['held'])]
             lists.append((sigma, held))
@@ -8996,7 +9056,7 @@ class ConceptStore(Layer):
         for target, value in targets[:len(targets) - 3 * len(lists)]:
             target.copy_(value.to(target))
         for sigma, held in lists:
-            sigma.load_lists(held['table'], held['value'], held['held'])
+            sigma.load_lists(held['table'], held['value'], held['held'], held.get('contrary'))
         self._owners_changed()
         self._wiring_steps = int(saved['steps'])
         self._candidates_ready = bool(saved['ready'])
@@ -9349,6 +9409,7 @@ class ConceptStore(Layer):
         view._dev_cache = (rows_t.device, rows_t, cols_t)
         if self.values is not None:
             object.__setattr__(view, 'values', self.values.index_select(0, selected_t))
+            view.contrary_adjustments = self.contrary_adjustments.index_select(0, selected_t)
         view._inventory_edges = selected_t
         view._missing_sources, view._thing_complete = flags.split((count, T))
         view._thing_columns = True
@@ -9646,6 +9707,22 @@ def sigma_read(matrix, values, start=0, end=None):
     return sigma_fold(weight, (rows - int(start)).clamp(0, size - 1), cols, values, size)
 
 
+def _reader_weights(matrix):
+    positive = matrix.values.detach()
+    adjustment = getattr(matrix, 'contrary_adjustments', None)
+    against = -positive if adjustment is None else adjustment.detach() - positive
+    return torch.stack((positive, against), -1)
+
+
+def _requested_inputs(request, weights):
+    # Each input lane receives the demand for the pile it contributes to.
+    # A disconnected lane receives nothing.
+    shape = (len(weights), *([1] * (request.ndim - 2)), 2)
+    weights = weights.reshape(shape)
+    return torch.where(weights > 0, request[..., :1],
+                       torch.where(weights < 0, request[..., 1:], 0.))
+
+
 def sigma_transpose(matrix, request, *, observed=None, start=0, end=None):
     """The Sigma's transpose: a request on the concepts ``request``
     (``[nOutput, N, 2]``, two lanes each) carried to the columns,
@@ -9661,17 +9738,17 @@ def sigma_transpose(matrix, request, *, observed=None, start=0, end=None):
     if matrix.values is None or not matrix.nnz:
         return result
     keep, rows, cols = _entry_range(matrix, start, end, request.device)
-    value = matrix.values.to(request).index_select(0, keep).detach()
-    keep = keep[value != 0]
-    value = value[value != 0]
+    weights = _reader_weights(matrix).to(request).index_select(0, keep)
+    live = weights.ne(0).any(-1)
+    keep, weights = keep[live], weights[live]
     if not len(keep):
         return result
     rows, cols = rows.index_select(0, keep), cols.index_select(0, keep)
-    lanes = NotLayer.exchange(request.index_select(0, rows), weight_signs(value))
+    lanes = _requested_inputs(request.index_select(0, rows), weights)
     if observed is not None:
         lanes = torch.minimum(lanes, observed.index_select(0, cols))
     else:
-        size = value.abs()
+        size = weights.abs().amax(-1)
         strongest = size.new_full((matrix.nOutput,), -1.).scatter_reduce(
             0, rows, size, reduce='amax', include_self=True)
         first = torch.arange(len(rows), device=rows.device)
@@ -9732,11 +9809,10 @@ def observed_case_closure(view, field, observed_things, higher):
     if routes is not None:
         bias = torch.arange(2, device=cols.device).expand(1, seats.shape[1], 2)
         routes = torch.cat((routes, bias)).index_select(0, cols)
-    weights = view.values.detach().to(field)
-    live = (weights != 0) & ~view._missing_sources
+    weights = _reader_weights(view).to(field)
+    live = weights.ne(0).any(-1) & ~view._missing_sources
     targets = torch.where(live[:, None] & (targets >= 0), targets, size)
     source = observed_things.index_select(0, cols)
-    sign = weight_signs(weights)
     result = field.reshape(size, batch * extent, 2)
     sink = result.new_zeros(1, batch * extent, 2)
     # Each simple path can visit either lane of each source row once. Returning
@@ -9745,7 +9821,7 @@ def observed_case_closure(view, field, observed_things, higher):
     rounds = min(size, 2 * len(set(view._rows)) + 1)
     for _ in range(rounds):
         request = (result * higher[:, None, None]).index_select(0, rows)
-        request = torch.minimum(NotLayer.exchange(request, sign), source)
+        request = torch.minimum(_requested_inputs(request, weights), source)
         lanes = _member_requests(request, targets, routes).flatten(0, 1)
         index = targets.reshape(-1, 1, 1).expand_as(lanes)
         result = torch.cat((result.clamp_min(0), sink)).scatter_reduce(

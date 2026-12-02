@@ -100,11 +100,12 @@ def _close(owner, rows, evidence, percepts=None):
     """Read each definition once in dependency order. A signed entry
     routes its source lanes onto the concept's for and against piles.
     A basic percept contributes presence on its for lane alone."""
-    from Layers import NotLayer, sigma_sums, signed_lanes
+    from Layers import NotLayer, counted_lanes, sigma_sums, signed_lanes
     from CandidateGrowth import visible_store
     store = visible_store(owner._concept_allocator.layer(0))
     positions = {int(row): i for i, row in enumerate(rows)}
     values = store.values
+    adjustments = store.contrary_adjustments
     definitions = {row: [] for row in positions}
     # The entries on concepts one step back (item 1.4): ``(source, index)``.
     delayed = {row: [] for row in positions}
@@ -117,7 +118,8 @@ def _close(owner, rows, evidence, percepts=None):
     entries = [entry for entry in entries if entry[0] in positions]
     if values is not None and entries:
         indices = torch.tensor([entry[2] for entry in entries], device=values.device)
-        active = values.detach().index_select(0, indices).ne(0).tolist()
+        active = (values.detach().index_select(0, indices).ne(0) |
+                  adjustments.detach().index_select(0, indices).ne(0)).tolist()
         for (row, column, index), enabled in zip(entries, active, strict=True):
             if enabled and behind is not None and behind(column) is not None:
                 delayed[row].append((behind(column), index))
@@ -173,13 +175,17 @@ def _close(owner, rows, evidence, percepts=None):
                     pairs = torch.stack(operands)
                     indices = torch.tensor([index for _, index in edges], dtype=torch.long, device=values.device)
                     weight = values.index_select(0, indices).to(value)
+                    shift = adjustments.index_select(0, indices).to(value)
+                    shift = shift.reshape(-1, *([1] * (pairs.ndim - 2)))
                     if reduced:
                         read = NotLayer.difference(pairs)
                         total = sigma_sums(weight, torch.zeros_like(indices), torch.arange(len(indices),
                                            device=indices.device), read, 1)[0]
+                        total = total + (shift * pairs[..., 1]).sum(0)
                     else:
-                        w = weight.reshape(-1, *([1] * value.ndim))
-                        total = torch.where(w >= 0, pairs * w, pairs.flip(-1) * -w).sum(0)
+                        w = weight.reshape_as(shift)
+                        contrary = shift - w
+                        total = counted_lanes(pairs, torch.stack((w, contrary), -1)).sum(0)
                 if bound:
                     indices = torch.tensor([i for i, _ in bound], device=percepts[0].device)
                     presence = percepts[0].index_select(0, indices)[..., 0].to(value)

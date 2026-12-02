@@ -58,3 +58,71 @@ def test_order_zero_keeps_both_piles_and_the_next_order_can_read_the_contrary(mo
     lanes = torch.cat((torch.zeros_like(result), result))
     upwards = upper.read_lanes(lanes, [0, 1], [0])
     torch.testing.assert_close(upwards.flatten(), expected.flip(-1).tanh())
+
+
+def test_independent_lane_weights_reduce_the_new_piles_and_follow_the_read():
+    sigma = SelectedSigma(3, 1, 3)
+    sigma.select([0], torch.tensor([[0, 1, 2]]))
+    with torch.no_grad():
+        sigma.value.fill_(1.)
+    lanes = torch.tensor([[0., 0.], [.2, .7], [0., 0.]])
+    classical = sigma.read_lanes(lanes, range(3), [0])
+    old = {k: v.clone() for k, v in sigma.state_dict().items() if k != 'contrary'}
+    with torch.no_grad():
+        sigma.contrary[1, 0] = 3.
+    # One input, independently weighted: F = .2 + 2*.7, A = 0.
+    expected = signed_lanes(torch.tensor([1.6]).tanh())
+    for setting in (0, 1):
+        sigma.negation.scale = setting
+        torch.testing.assert_close(sigma.read_lanes(lanes, range(3), [0]), expected)
+    sigma.select([0], torch.tensor([[0, 2, 1]]))
+    torch.testing.assert_close(sigma.read_lanes(lanes, range(3), [0]), expected)
+    sigma.read_lanes(lanes, range(3), [0])[0, 0].backward()
+    assert sigma.contrary.grad[2, 0] > 0
+    restored = SelectedSigma(3, 1, 3)
+    restored.load_state_dict(sigma.state_dict())
+    torch.testing.assert_close(restored.read_lanes(lanes, range(3), [0]), expected)
+    restored.load_state_dict(old)
+    assert torch.equal(restored.read_lanes(lanes, range(3), [0]), classical)
+
+
+def test_seated_definition_and_reverse_request_follow_independent_lane_weights():
+    from FieldProjection import close
+    from Layers import sigma_transpose
+    from test_item17_symbols import _small_space, weigh
+
+    owner, store, _, rows = _small_space()
+    _, cats, _, green, _ = rows
+    position = owner.add_concept_edge(green, cats)
+    weigh(owner, position, 1.)
+    sigma, place = store.entry_place(position)
+    with torch.no_grad():
+        sigma.contrary[place, 0] = 3.
+    seats = [cats, green]
+    field = torch.tensor([[[[.2, .7]]], [[[0., 0.]]]])
+    expected = torch.tensor([1.6, 0.]).tanh()
+    for setting in (0, 1):
+        store.negation.scale = sigma.negation.scale = setting
+        torch.testing.assert_close(close(owner, seats, field)[1, 0, 0], expected)
+    bound = store.bind(seats)
+    request = torch.tensor([[[0., 0.]], [[.8, .1]]])
+    attribution = sigma_transpose(bound, request, observed=torch.ones(bound.nInput, 1, 2))
+    torch.testing.assert_close(attribution[bound._things.index(('sym', cats)), 0], torch.tensor([.8, .8]))
+
+
+def test_gradient_can_move_the_against_lane_to_the_for_pile():
+    sigma = SelectedSigma(1, 1, 1)
+    sigma.select([0], torch.tensor([[0]]))
+    # Teach only the contrary read. This isolates its effect on the other input lane.
+    optimizer = torch.optim.SGD([sigma.contrary], lr=.5)
+    only_for, only_against = torch.eye(2).reshape(2, 1, 2)
+    before = sigma.read_lanes(only_for, [0], [0]).detach()
+    total = sigma.sums(only_against, [0], [0], reduce_lanes=True)
+    (total - 1).square().sum().backward()
+    optimizer.step()
+    assert (sigma.contrary >= 0).all()
+    assert torch.equal(sigma.read_lanes(only_for, [0], [0]), before)
+    for setting in (0, 1):
+        sigma.negation.scale = setting
+        torch.testing.assert_close(sigma.read_lanes(only_against, [0], [0]),
+                                   torch.tensor([[1., 0.]]).tanh())

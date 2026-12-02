@@ -113,7 +113,7 @@ def _above(owner, concepts, charted):
         n = sigma.nOutput
         target = values[lo:lo + n]
         lanes = store.column_lanes(values, delayed)
-        stand = sigma.sums(NotLayer.difference(lanes), columns, torch.arange(n, device=device))
+        stand = sigma.sums(lanes, columns, torch.arange(n, device=device), reduce_lanes=True)
         wanted = target[..., 0] - target[..., 1]
         if charted and not sigma.negation.scale:
             difference = sigma.negation.unchart(target, nonlinear=sigma.nonlinear) - stand

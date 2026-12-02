@@ -15893,7 +15893,7 @@ class ConceptualSpace(Space):
                 base.append(parameter)
                 seen.add(id(parameter))
         for ly in (getattr(self, "_sparse_fam", None) or {}).values():
-            held = () if ly is None else (*(sigma.value for sigma in ly.orders), *ly.wiring.parameters())
+            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary)), *ly.wiring.parameters())
             for value in held:
                 if id(value) not in seen:
                     seen.add(id(value))
@@ -15926,7 +15926,7 @@ class ConceptualSpace(Space):
             matrix._optimizer = optimizer
             # The symbols' Pi, a module of the store, learns its weights too.
             pi = matrix._modules.get('symbol_pi')
-            for value in (*(sigma.value for sigma in matrix.orders), *matrix.wiring.parameters(),
+            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary)), *matrix.wiring.parameters(),
                           None if pi is None else pi.value):
                 if value is not None and id(value) not in owned:
                     # getOptimizer places CS feature parameters in its first

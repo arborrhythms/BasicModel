@@ -136,6 +136,8 @@ class GrowthTrial:
         additions = torch.zeros(len(added), device=store._device(),
                                dtype=weight.dtype if weight is not None else torch.get_default_dtype())
         object.__setattr__(view, 'values', additions if weight is None else torch.cat((weight, additions)))
+        adjustment = store.contrary_adjustments
+        view.contrary_adjustments = additions if adjustment is None else torch.cat((adjustment, additions))
         return view
 
     def promote(self, kind, member):
