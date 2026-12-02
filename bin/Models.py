@@ -22050,41 +22050,47 @@ class BasicModel(BaseModel):
                     return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
                 path_forecast = word_forecast.begin_path(reading_walk)
                 forecast_paths.append(path_forecast)
+                def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches):
+                    from ModelAttention import forecast_percept, observe_percept
+                    from SentenceAttention import masked_payload
+                    ar = torch.arange(B, device=words.device)
+                    safe = word.clamp(0, W - 1)
+                    index = safe
+                    lanes = (reading.poles[ar, safe] if reading is not None else
+                             torch.stack((rows, torch.zeros_like(rows)), -1).to(words))
+                    path_forecast.arrive(safe, rows, lanes)
+                    if native_path is None:
+                        forecast = forecast_percept(self, rows)
+                    else:
+                        forecast = forecast_percept(self, rows, history=native_path.history)
+                    if shared_sources is None:
+                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
+                    else:
+                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub,
+                                                sources=word_sources(index))
+                    payload, sym = symbolize(payload, empty_feedback, index, None, sym)
+                    if native_path is None:
+                        payload = observe_percept(self, forecast, payload, sub, safe, rows)
+                    else:
+                        payload = observe_percept(self, forecast, payload, sub, safe, rows,
+                            path=native_path, turn=0 if reading_walk is None else reading_walk.taken)
+                    native = sub[3:9] if native_support else ()
+                    payload = masked_payload(payload, rows)
+                    from FragmentRead import as_node
+                    payload, restore = as_node(self, payload, index, rows, fragment)
+                    if field is not None:
+                        field.arrive(index, payload, native, rows, reading=reading)
+                    path, latches = word_step(path, latches, index, payload, reading=reading)
+                    if restore is not None:
+                        restore()
+                    return sub, sym, path, latches
+
                 def arrival(word, rows, reading=None, fragment=None):
                     nonlocal sub, sym, source_columns, shared_sources, path, latches
                     from ModelAttention import forecast_percept, observe_percept
                     from SentenceAttention import masked_payload
                     if torch.is_tensor(word):
-                        ar = torch.arange(B, device=words.device)
-                        safe = word.clamp(0, W - 1)
-                        index = safe
-                        lanes = (reading.poles[ar, safe] if reading is not None else
-                                 torch.stack((rows, torch.zeros_like(rows)), -1).to(words))
-                        path_forecast.arrive(safe, rows, lanes)
-                        if native_path is None:
-                            forecast = forecast_percept(self, rows)
-                        else:
-                            forecast = forecast_percept(self, rows, history=native_path.history)
-                        if shared_sources is None:
-                            payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
-                        else:
-                            payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub,
-                                                    sources=word_sources(index))
-                        payload, sym = symbolize(payload, empty_feedback, index, None, sym)
-                        if native_path is None:
-                            payload = observe_percept(self, forecast, payload, sub, safe, rows)
-                        else:
-                            payload = observe_percept(self, forecast, payload, sub, safe, rows,
-                                path=native_path, turn=0 if reading_walk is None else reading_walk.taken)
-                        native = sub[3:9] if native_support else ()
-                        payload = masked_payload(payload, rows)
-                        from FragmentRead import as_node
-                        payload, restore = as_node(self, payload, index, rows, fragment)
-                        if field is not None:
-                            field.arrive(index, payload, native, rows, reading=reading)
-                        path, latches = word_step(path, latches, index, payload, reading=reading)
-                        if restore is not None:
-                            restore()
+                        sub, sym, path, latches = packed_arrival(word, rows, reading, fragment, sub, sym, path, latches)
                         return
                     index = word_slots[word]
                     lanes = (reading.poles[:,word] if reading is not None else
