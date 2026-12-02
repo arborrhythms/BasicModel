@@ -1020,7 +1020,11 @@ but neither asserts a perceptual negation.
 A record may also carry a `scene`, an image of intensities: `null` for no
 image, an empty list for an image with nothing in it, or pixels `[x, y, z,
 steps]` with steps from 1 to 255, one pixel at a place. The value of a pixel
-is its steps over 255. `architecture.sceneShape` declares the shape of the
+is its steps over 255. A Python caller can also pass a two-dimensional
+tensor of intensities in [0, 1]. Its rows and columns occupy the scene at
+`(x=column, y=row, z=0)` starting at the origin. Every supplied pixel is
+observed, including zero. Places outside the raster have no observation.
+`architecture.sceneShape` declares the shape of the
 scene's box, up to `whereAxes` whole numbers separated by spaces (`8 8 8`);
 its default in `data/model.xml` is empty, and a model with no box refuses a
 record that carries an image. Where it is declared the registry has a range

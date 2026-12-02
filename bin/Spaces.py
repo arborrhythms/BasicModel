@@ -9239,11 +9239,22 @@ class InputSpace(Space):
         """A row's scene as its pixels: ``None`` for no image, otherwise a
         tuple of ``(x, y, z, value)``, the value a pixel's steps over 255.
         A pixel is ``[x, y, z, steps]`` with its place inside the box and
-        its steps from 1 to 255, one pixel at a place."""
+        its steps from 1 to 255, one pixel at a place. A two-dimensional
+        tensor supplies normalized intensities at z = 0, including black."""
         if scene is None:
             return None
         if not self.scene_shape:
             raise ValueError('a scene was given to a model with no box for one (architecture.sceneShape)')
+        if torch.is_tensor(scene):
+            # A dense raster observes every pixel, including black. Sparse
+            # coordinate records below describe foreground pixels alone.
+            if scene.ndim != 2 or any(n < 1 or n > side for n, side in
+                                      zip(reversed(scene.shape), self.scene_shape)):
+                raise ValueError(f'a scene raster must have height and width inside {self.scene_shape}')
+            if scene.is_complex() or not bool(((scene >= 0) & (scene <= 1)).all()):
+                raise ValueError('scene raster intensities must lie between 0 and 1')
+            return tuple((x, y, 0, value) for y, row in enumerate(scene.tolist())
+                         for x, value in enumerate(row))
         pixels, seen = [], set()
         for pixel in scene:
             if len(pixel) != 4 or not all(isinstance(n, int) and not isinstance(n, bool) for n in pixel):

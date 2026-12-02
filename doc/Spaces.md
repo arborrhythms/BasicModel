@@ -624,7 +624,11 @@ for dim 3."
   range moves. A row of input may then carry a `scene` beside its `text`:
   pixels `[x, y, z, steps]`, each kept as its place and its value, the
   steps over 255. No image (`null`) and an image with nothing in it (an
-  empty list) are kept apart (`InputSpace._scenes`).
+  empty list) are kept apart (`InputSpace._scenes`). A two-dimensional
+  tensor supplies a dense raster at z = 0. Each pixel is an observed
+  intensity in [0, 1]. An observed zero has its own percept and can supply
+  evidence against a concept such as “composed of ones.” A missing pixel
+  supplies no evidence.
 - **The image is read with its sentence** (`ImagePercepts`). At a
   sentence's opening a row's image has a bank of its own in the box; its
   rows, read by numerical parthood, and the sentence's, read by the first

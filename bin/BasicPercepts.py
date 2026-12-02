@@ -983,7 +983,9 @@ class BasicPercepts(nn.Module):
         so that its region is the level and the set of values allowed to it
         is what falls to it. Its centroid is its level. The row is reserved,
         not promoted: its reader nominates it."""
-        value = self._felt_presence(value)
+        value = torch.as_tensor(value, device=self.levels.device, dtype=self.levels.dtype)
+        if value.ndim or not bool((value >= 0) & (value <= 1)):
+            raise ValueError('an intensity requires one value in [0, 1]')
         level = int(self.fall(value))
         self.learn(level, value, count)
         return self.atom(level)
@@ -994,13 +996,16 @@ class BasicPercepts(nn.Module):
         reference = self.level_seat(level)
         return self.reserve((reference,), (reference,) if self.property_width else ())
 
-    def perceive_intensities(self, values):
-        """Each intensity of ``values`` above zero perceived
+    def perceive_intensities(self, values, observed=None):
+        """Each observed intensity (by default each value above zero) perceived
         (:meth:`perceive_intensity`), with as many occurrences as it has: its
         row at each, ``-1`` where nothing is. Every intensity falls to its
         level before any level moves."""
         percepts = torch.full(values.shape, -1, dtype=torch.long, device=values.device)
-        found = [(value, values == value, int(self.fall(value))) for value in values.unique() if value > 0]
+        if observed is None:
+            observed = values > 0
+        found = [(value, observed & (values == value), int(self.fall(value)))
+                 for value in values[observed].unique()]
         levels = sorted({level for _, _, level in found})
         # All simultaneous observations join the same ordered codebook
         # before any of their neighbours move.
@@ -2319,16 +2324,17 @@ class BasicPercepts(nn.Module):
         wholes = self.value_whole(felt)
         return torch.cat((parts * known[..., None], torch.where(known[..., None], wholes, 1.)), -1)
 
-    def value_bank(self, values, places, *, registry, when_encoding, time=0):
+    def value_bank(self, values, places, *, registry, when_encoding, time=0, observed=None):
         """An image's bank of occurrences (:class:`PerceptBank`), its rows to
         be named: each place of ``places`` ``[B, A, 2]`` whose intensity in
-        ``values`` ``[B, A]`` is above zero is an occurrence. Its ``.what`` is
+        ``values`` ``[B, A]`` is observed is an occurrence. Without an explicit
+        observation mask, positive values are the occurrences. Its ``.what`` is
         the code of the level it falls to on one lane, its
         ``.where`` the twelve wires of its place, its ``.when`` the moment ``time``. The
         readings are each place, then the bracket over them all; a place with
         nothing at it is no occurrence (an empty span)."""
         B, A = values.shape
-        real = values > 0
+        real = values > 0 if observed is None else observed
         span = torch.where(real[..., None], places, places[..., :1].expand(-1, -1, 2))
         token = torch.where(real, torch.arange(A, device=values.device)[None], -1)
         time = torch.where(real, int(time), -1)
@@ -2390,7 +2396,7 @@ class BasicPercepts(nn.Module):
         registry = bank.registry
         B, O = bank.token.shape
         K = bank.where.shape[1]
-        real = bank.span[..., 1] > bank.span[..., 0]
+        real = (bank.span[..., 1] > bank.span[..., 0]) & (bank.values > 0)
         found = []
         for b in range(B):
             occurrences = real[b].nonzero().flatten().tolist()

@@ -24,3 +24,25 @@ def test_the_image_inverse_uses_the_recovered_degree():
     model = SimpleNamespace(_concept_owner=lambda: owner, where_registry=SimpleNamespace(slices={'scene': (0, 4)}))
     back = put_back(model, observed)
     torch.testing.assert_close(back[0], basic.felt([pixel])[0] * evidence)
+
+
+def test_recovered_black_pixel_meets_a_bright_thing_at_the_same_place():
+    from WhereRegistry import WhereRegistry
+
+    owner = _cs(nS=64, order=2)
+    basic = owner.basic_percepts
+    black, white = [basic.promote(basic.perceive_intensity(v)) for v in (0., 1.)]
+    thing = basic.promote(basic.perceive_thing((((0, 0, 0), white), ((1, 0, 0), white))))
+    inputs = [black, thing]
+    rows = [_mint_row(owner, 0, cid) for cid in (9001, 9002)]
+    for row, percept in zip(rows, inputs):
+        sigma = wire_percepts(owner, row, percept)
+        write_place(sigma, row, percept, 1.)
+    # Black was read at the first pixel. The bright thing spans both.
+    presence = torch.eye(2)[:, None, :]
+    lanes = torch.stack((presence, torch.zeros_like(presence)), -1)
+    where = torch.tensor([[[0, 1], [0, 2]]])
+    field = ConceptualField(torch.tensor([9001, 9002]), owner.order_zero_field(lanes, inputs, rows),
+                            where, where, None)
+    model = SimpleNamespace(_concept_owner=lambda: owner, where_registry=WhereRegistry([('scene', 2)]))
+    torch.testing.assert_close(put_back(model, field), torch.tensor([[0., 1.]]))

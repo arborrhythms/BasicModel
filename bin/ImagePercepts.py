@@ -62,7 +62,7 @@ def image_bank(model):
                                      dtype=values.dtype)[order]
     places = torch.stack((addresses, ends), -1)
     bank = basic.value_bank(values, places, registry=registry, when_encoding=model.when_encoding,
-                            time=model.present())
+                            time=model.present(), observed=ends > addresses)
     has = torch.tensor([scene is not None for scene in scenes], device=device)
     bracket = torch.where(has[:, None], torch.tensor([lo, hi], device=device), lo)
     from dataclasses import replace
@@ -80,10 +80,11 @@ def perceive(model, bank, values):
     from Places import meet, nominate
     owner = model._concept_owner()
     basic = owner.basic_percepts
-    percepts = basic.perceive_intensities(values)
+    observed = bank.token >= 0
+    percepts = basic.perceive_intensities(values, observed)
     # Admission can turn an unknown intensity into a particular percept.
     from dataclasses import replace
-    what = basic.intensity_what(values) * (values > 0)[..., None]
+    what = basic.intensity_what(values) * observed[..., None]
     bank = replace(bank, table=torch.cat((what, bank.table[..., basic.width:]), -1))
     nominate(owner, percepts, 'value')
     meet(owner, bank)
@@ -203,10 +204,12 @@ def _given_back(model, field):
     index = (where[..., 0] - lo).clamp(0, hi - lo - 1)
     spread = F.one_hot(index, hi - lo).to(back) * place[..., None].to(back)            # [B, E, P]
     pixels = (back[..., None] * spread).amax(1)
+    read = (degree[:len(rows)].detach() > 0).any(0)
+    by_pixels = (read[..., None] & spread.bool()).any(1)
     if not things:
-        return pixels, pixels.detach() > 0, torch.zeros_like(pixels), torch.zeros_like(pixels, dtype=torch.bool)
+        return pixels, by_pixels, torch.zeros_like(pixels), torch.zeros_like(by_pixels)
     thing, given = basic.thing_back(things, degree[len(rows):], where, model.where_registry, lo, hi)
-    return pixels, pixels.detach() > 0, thing.to(pixels), given
+    return pixels, by_pixels, thing.to(pixels), given
 
 
 def put_back(model, field):
