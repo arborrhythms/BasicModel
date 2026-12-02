@@ -13740,6 +13740,8 @@ class BasicModel(BaseModel):
                     menu = menu._replace(occupation=occupation_features(language, parent,
                         menu.left, menu.right, expected=expected_arguments))
                 named = stack_refs[ar, pos] > 0
+                if 'output' in getattr(language, 'generate_operators', ()):
+                    named = named & language.runs('output')
                 # A supplied identity already names this terminal. It needs
                 # no numerical identification or nearest-code projection.
                 menu = menu._replace(

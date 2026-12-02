@@ -226,6 +226,8 @@ def eligibility_menu(parent,lefts,rights,available,binary,unary,proposals,recomp
     exact=torch.stack(exact,1)
     # Preserve the existing pair-first exact reading. Approximate alternatives
     # are available only when no exact pair or terminal already explains it.
+    exact_pairs = exact_pairs & available[:, :len(binary)]
+    singular = singular & available[:, -1]
     compound=exact_pairs.any(-1)
     resolved=compound|singular
     strict=torch.cat((exact_pairs,torch.zeros_like(available[:,len(binary):-1]),
@@ -729,10 +731,12 @@ def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
     lefts.append(parent); rights.append(parent); missing.append(torch.zeros_like(live))
     available = ~torch.stack(missing, 1)
     if hasattr(language, 'available_rules'):
-        # A rule not yet taught is on no menu (§19.135, 6); STOP always is.
+        # The final action emits one terminal and pops its operand. A grammar
+        # declaring output admits that action when the curriculum opens it.
+        output = (language.runs('output').reshape(1) if 'output' in getattr(language, 'generate_operators', ())
+                  else torch.ones(1, dtype=torch.bool, device=available.device))
         taught = torch.cat((language.available_rules('generate_binary'),
-                            language.available_rules('generate_unary'),
-                            torch.ones(1, dtype=torch.bool, device=available.device)))
+                            language.available_rules('generate_unary'), output))
         available = available & taught[None]
     # Priming can name an unspelled structural whole. Keep it in the
     # forward search while restricting only STOP to lexical realizations.

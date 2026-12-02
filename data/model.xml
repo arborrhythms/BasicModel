@@ -602,6 +602,7 @@
           </symbols>
         </compose>
         <generate>
+          <operator>output</operator>
           <percepts>
             <rule>P = sigma.reverse(P)</rule>
           </percepts>

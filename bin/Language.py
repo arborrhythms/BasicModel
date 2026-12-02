@@ -649,6 +649,7 @@ class Grammar:
         self.thought_rules = []
         self.thought_operations = ()
         self.compose_operators = ()
+        self.generate_operators = ()
         # PartSpace meronymic rule tables. Populated only when a
         # grammar file carries a ``<PartSpace>`` section (Phase 8b,
         # doc/plans/2026-05-30-subsymbolic-analyzer-terminal-emitter.md).
@@ -883,6 +884,7 @@ class Grammar:
         self.thought_rules = []
         self.thought_operations = ()
         self.compose_operators = ()
+        self.generate_operators = ()
         self._configured = True
 
         # PS / Symbolic-sectioned form (Phase 8b,
@@ -911,6 +913,7 @@ class Grammar:
                                    default_space_role='subsymbolic')
             if isinstance(ws_block, dict):
                 self._read_compose_operators(ws_block.get('compose') or {})
+                self._read_generate_operators(ws_block.get('generate') or {})
                 self._fill_section(self.rules_upward,
                                    ws_block.get('compose') or {})
                 self._fill_thought_section(ws_block.get('thought') or {})
@@ -942,6 +945,7 @@ class Grammar:
                 thought = grammar_dict.get('thought') or {}
                 dn = grammar_dict.get('generate') or {}
                 self._read_compose_operators(up)
+                self._read_generate_operators(dn)
                 self._fill_section(self.rules_upward, up)
                 self._fill_thought_section(thought)
                 self._fill_section(self.rules_downward, dn)
@@ -1256,6 +1260,14 @@ class Grammar:
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
         self.compose_operators = names
+
+    def _read_generate_operators(self, section_dict):
+        """Terminal actions offered by this generate grammar."""
+        declared = section_dict.get('operator', ()) if isinstance(section_dict, dict) else ()
+        names = (declared,) if isinstance(declared, str) else tuple(declared)
+        if any(name != 'output' for name in names):
+            raise ValueError(f'unknown generate terminal operator in {names}')
+        self.generate_operators = names
 
     def _fill_thought_section(self, section_dict):
         """Read the declarative `<thought>` allow-list without runtime rules.
@@ -11427,6 +11439,7 @@ class LanguageSpace(nn.Module):
         fragments = tuple(getattr(operations, 'fragment_kinds', ()))
         self._fragment_kinds = fragments
         delimiters = tuple(name for name in TheGrammar.compose_operators if name.startswith('Delimiter'))
+        self.generate_operators = TheGrammar.generate_operators
         self.delimiter_names = delimiters
         if delimiters and operations is not None:
             self.delimiter_binding = nn.Embedding(256, len(delimiters))
@@ -11434,7 +11447,7 @@ class LanguageSpace(nn.Module):
         names = tuple(dict.fromkeys((*(rule.method_name for rules in groups for rule in rules),
                                      *self.LOOK_OPERATORS, 'interpret',
                                      *(name for name in thoughts if isinstance(name, str)),
-                                     *(name for name, _ in fragments), *delimiters)))
+                                     *(name for name, _ in fragments), *delimiters, *self.generate_operators)))
         self.rule_names = names
         self.register_buffer('_delimiter_indices', torch.tensor([names.index(name) for name in delimiters],
                              dtype=torch.long), persistent=False)
@@ -11460,7 +11473,8 @@ class LanguageSpace(nn.Module):
         # generate rule and each thought operator (:meth:`answers_once`).
         self.register_buffer('_answer_operators', torch.tensor(sorted(
             {names.index(rule.method_name) for rules in groups[2:] for rule in rules}
-            | {names.index(name) for name in thoughts if isinstance(name, str)}), dtype=torch.long),
+            | {names.index(name) for name in thoughts if isinstance(name, str)}
+            | {names.index(name) for name in self.generate_operators}), dtype=torch.long),
             persistent=False)
         # Each fragment's flag, its seat among the parts of speech and
         # whether its operation carries words up.
