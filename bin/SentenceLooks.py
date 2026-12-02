@@ -399,13 +399,23 @@ class Looks:
     def reading(self):
         return self.walk.reading()
 
-    def _supplied(self, state):
-        """The next word of a supplied reading, ``[B]`` (-1 where none). A
-        reading supplies words: a delimiter is no occurrence of it."""
+    def _supplied_order(self, state):
+        """Resolve the lesson against this sentence once at its opening."""
+        if self.supplied is None:
+            return None
         words = torch.where(state.delimiters[..., None], 0, state.spans)
         order = self.supplied.positions(self.model._attention_forms[0], words)
-        return state.spans.new_tensor([next((w for w in row if not bool(state.accepted[b, w])), -1)
-                                       for b, row in enumerate(order)])
+        width = state.accepted.shape[1]
+        return state.spans.new_tensor([row + [-1] * (width - len(row)) for row in order])
+
+    def _supplied(self, state):
+        """First unread word of each stream's supplied sequence, or -1."""
+        order, accepted = self._walk_state.supplied_order, state.accepted
+        if order.shape[1] == 0:
+            return order.new_full((len(order),), -1)
+        unread = (order >= 0) & ~accepted.gather(1, order.clamp_min(0))
+        first = unread.long().argmax(1, keepdim=True)
+        return torch.where(unread.any(1), order.gather(1, first)[:, 0], -1)
 
     def _look_interpret_and_spread(self, model, owner, bank, state, observation,
                                    look_field, extent, words, rows, index, found,
@@ -593,7 +603,7 @@ class Looks:
         # round to the next: own, memory, primed, surprise, and closed, the
         # rows that have taken done.
         self._walk_state = SimpleNamespace(
-            owner=owner, bank=bank, concepts=concepts, W=W, live=live,
+            owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
             forecasts=forecasts, observation=observation,
             found_where=found_where, found_code=found_code,
             read=model.request_read, held=held,

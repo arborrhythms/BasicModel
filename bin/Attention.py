@@ -28,6 +28,24 @@ class Reading(NamedTuple):
     looks: torch.Tensor               # [B] looks taken
 
 
+class LookHistory(NamedTuple):
+    """Fixed-size occurrence choices carried between compose rounds."""
+    turn: torch.Tensor
+    actions: torch.Tensor
+    alternatives: torch.Tensor
+    probabilities: torch.Tensor
+    proposals: torch.Tensor
+
+    def append(self, index, alternative, probability, proposal):
+        column = self.turn.reshape(1, 1).expand(len(index), 1)
+        return LookHistory(
+            self.turn + 1,
+            self.actions.scatter(1, column, index[:, None]),
+            self.alternatives.scatter(1, column, alternative[:, None]),
+            self.probabilities.to(probability).scatter(1, column, probability[:, None]),
+            self.proposals.to(proposal).scatter(1, column, proposal[:, None]))
+
+
 class SentenceReading:
     """One path's reading of a sentence, advanced look by look."""
     def __init__(self, chooser, keys, spans, known, poles, limit, width, history, *,
@@ -42,18 +60,13 @@ class SentenceReading:
         self.accepted = torch.zeros_like(known)
         self.descended = torch.zeros_like(known)
         self.values = torch.zeros_like(keys)
-        self.actions, self.alternatives, self.probabilities = (column.clone() for column in history)
-        self.proposals = history[2].clone()
+        actions, alternatives, probabilities = history
+        self.history = LookHistory(spans.new_zeros((), dtype=torch.long), actions.clone(),
+                                   alternatives.clone(), probabilities.clone(), probabilities.clone())
         self.taken = 0
 
     def record_look(self, index, alternative, probability, proposal):
-        turn = self.taken
-        self.actions[:, turn] = index
-        self.alternatives[:, turn] = alternative
-        self.probabilities = self.probabilities.to(probability)
-        self.proposals = self.proposals.to(proposal)
-        self.probabilities[:, turn] = probability
-        self.proposals[:, turn] = proposal
+        self.history = self.history.append(index, alternative, probability, proposal)
         self.taken += 1
 
     def record(self, index, interpreted, read=None):
@@ -69,10 +82,11 @@ class SentenceReading:
         W = self.known.shape[1]
         poles = torch.where(self.descended[..., None],
             torch.stack((torch.ones_like(self.known), torch.zeros_like(self.known)), -1).to(self.keys), self.poles)
-        looks = self.actions.ge(0).sum(1)
+        _, actions, alternatives, probabilities, proposals = self.history
+        looks = actions.ge(0).sum(1)
         reading = Reading(self.values, self.accepted, self.descended,
-            self.actions.clone(), self.alternatives.clone(), self.probabilities.clone(),
-            self.proposals.clone(), poles.detach(), looks)
+            actions.clone(), alternatives.clone(), probabilities.clone(),
+            proposals.clone(), poles.detach(), looks)
         pad = self.width - W
         return reading._replace(values=F.pad(reading.values, (0, 0, 0, pad)),
             accepted=F.pad(reading.accepted, (0, pad)), descended=F.pad(reading.descended, (0, pad)),
