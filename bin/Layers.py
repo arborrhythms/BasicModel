@@ -7864,11 +7864,13 @@ class SparseLayer(Layer):
                 # that owner's family, rather than the first (Adam) child.
                 optimizer.add_param_group({'params': [new]})
         if old is not None and old.requires_grad:
-            def relay(gradient):
-                live = self.values
+            # The hook holds this layer weakly (owner_hook), so a graph that
+            # reaches the retired parameter does not keep the layer alive.
+            def relay(layer, gradient):
+                live = layer.values
                 if live is None:
                     return gradient.new_zeros(gradient.shape)
-                positions = {key: i for i, key in enumerate(self._edge_ids)}
+                positions = {key: i for i, key in enumerate(layer._edge_ids)}
                 pairs = [(i, positions[key]) for i, key in enumerate(old_ids) if key in positions]
                 if pairs:
                     old_i, new_i = zip(*pairs)
@@ -7876,9 +7878,9 @@ class SparseLayer(Layer):
                     credit[list(new_i)] = gradient[list(old_i)].to(credit)
                     live.grad = credit if live.grad is None else live.grad + credit
                 return gradient.new_zeros(gradient.shape)
-            old.register_hook(relay)
+            old.register_hook(owner_hook(relay, self))
             if old.grad is not None:
-                relay(old.grad)
+                relay(self, old.grad)
 
     def role_slice(self, name):
         """The ``(start, end)`` input-column range of role block ``name``."""
@@ -17999,6 +18001,15 @@ class Error:
     def reset(self):
         """Clear the per-batch term store.  Preserves history."""
         self._terms.clear()
+
+    def release(self):
+        """Each term keeps its contributions' values and drops their graphs.
+        Called once the backward that reads them has run, at the end of the
+        batch, so that the registry holds no graph into the next one."""
+        for rec in self._terms.values():
+            for key in ('values', 'numerators', 'baselines', 'entries'):
+                if key in rec:
+                    rec[key] = [v.detach() if torch.is_tensor(v) else v for v in rec[key]]
 
     def clear(self):
         """Alias for ``reset``; used by per-subspace transit accumulators.

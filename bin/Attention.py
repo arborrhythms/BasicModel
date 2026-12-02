@@ -268,7 +268,9 @@ class PrimedSymbolReader(nn.Module):
         out = symbols.clone()
         if identity:
             from Layers import cube_translate
-            out[..., :d] = cube_translate(out[..., :d], add)
+            # The read is a copy: the chart saves its input for backward, and
+            # a saved view then overwritten would tie the graph to itself.
+            out[..., :d] = cube_translate(out[..., :d].clone(), add)
         else:
             out[..., :d] = out[..., :d] + add
         return out

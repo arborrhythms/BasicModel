@@ -241,12 +241,14 @@ class ReferenceClose(nn.Module):
             kind = self.store._concept_point(entry.kind)
             if kind is not None:
                 size = min(value.numel(), kind.numel())
-                value[:size] = torch.maximum(value[:size], kind[:size].to(value))
+                # Each read written back is a copy: a view saved for backward
+                # and then overwritten would tie the graph to itself.
+                value[:size] = torch.maximum(value[:size].clone(), kind[:size].to(value))
         for occurrence in entry.occurrences[1:]:
             point = self.store.point_of_row(occurrence)
             if point is not None:
                 size = min(value.numel(), point.numel())
-                value[:size] = torch.maximum(value[:size], point[:size].to(value))
+                value[:size] = torch.maximum(value[:size].clone(), point[:size].to(value))
         return value
 
     def prediction(self, identity, predicate, role):
@@ -580,7 +582,9 @@ class ReferenceClose(nn.Module):
             for member in members:
                 observed = member['content'].to(value)
                 size = min(width, observed.numel())
-                value[:size] = torch.maximum(value[:size], observed[:size])
+                # The read is a copy: a view saved for backward and then
+                # overwritten would tie the graph to itself, never freed.
+                value[:size] = torch.maximum(value[:size].clone(), observed[:size])
             latest = max(members, key=lambda x: x['position'])
             result[identity] = dict(content=self.coordinates(value), value=value,
                 role=latest['role'], position=latest['position'],

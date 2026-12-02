@@ -181,7 +181,9 @@ def loss(owner, staged):
                 continue
             j = classes.index(e.row)
             value = torch.minimum(e.activation[b, :, None], e.evidence[None])
-            teacher[j] = torch.maximum(teacher[j], value)
+            # The read is a copy: a view saved for backward and then
+            # overwritten would tie the graph to itself, never freed.
+            teacher[j] = torch.maximum(teacher[j].clone(), value)
             mask[j] |= (e.activation[b, :, None] > 0) & (e.evidence[None] > 0)
         target = torch.maximum(q.detach(), teacher)
         costs.append(torch.where(mask, (q-target).square(), 0.).sum()/mask.sum().clamp_min(1))

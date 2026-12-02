@@ -23,6 +23,32 @@ def detached(value):
     return value
 
 
+def released(value):
+    """``value`` with each tensor that carries an autograd graph replaced by
+    its detached value. A part that carries no graph is returned as the same
+    object; a tuple, list, mapping or dataclass is rebuilt only where a part
+    of it changed. Modules are returned as they are."""
+    if torch.is_tensor(value):
+        return value.detach() if value.grad_fn is not None else value
+    if isinstance(value, (dict, MappingProxyType)):
+        items = {key: released(item) for key, item in value.items()}
+        if all(items[key] is item for key, item in value.items()):
+            return value
+        return MappingProxyType(items) if isinstance(value, MappingProxyType) else type(value)(items)
+    if isinstance(value, (tuple, list)):
+        if type(value) is tuple and frozen_metadata(value):
+            return value
+        items = [released(item) for item in value]
+        if all(new is old for new, old in zip(items, value)):
+            return value
+        return type(value)(*items) if hasattr(value, '_fields') else type(value)(items)
+    if is_dataclass(value) and not isinstance(value, type):
+        changed = {f.name: new for f in fields(value) if f.init
+                   for old in (getattr(value, f.name),) for new in (released(old),) if new is not old}
+        return replace(value, **changed) if changed else value
+    return value
+
+
 def finish(model, sub, sym, perception_sub, perception_sym, written, perception_presences):
     """Only sentence-produced state is severed; pre-loop slabs remain live."""
     trace = model._reconstruction_stack()

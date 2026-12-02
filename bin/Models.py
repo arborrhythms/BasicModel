@@ -2626,6 +2626,71 @@ class BaseModel(Mereology, nn.Module):
             optimizer.add_param_group({'params': new})
         fresh.clear()
 
+    def held_graphs(self, depth=8):
+        """Every tensor reachable from the model that carries an autograd
+        graph, as ``(path, tensor)`` pairs. Each module's ``__dict__`` and
+        buffers are walked, and through them lists, tuples, sets, mappings,
+        deques, dataclass and namespace fields, objects' ``__dict__`` and
+        ``__slots__``, ``functools.partial`` arguments and closure cells,
+        to ``depth`` levels below the module, each object once. A tensor
+        counts when ``grad_fn`` is set, or when its ``.grad`` has one.
+        Parameters are leaves; a parameter counts only by its ``.grad``. At
+        the end of a sentence the list is empty: each sentence's graph has
+        been used by its backward and released."""
+        import types
+        import functools
+        import dataclasses
+        import weakref
+        import collections.abc
+        seen = {id(module) for module in self.modules()}
+        found = []
+        atoms = (str, bytes, int, float, bool, complex, type(None), type, range,
+                 types.ModuleType, types.BuiltinFunctionType, torch.dtype, torch.device)
+
+        def visit(value, path, level):
+            if isinstance(value, atoms) or id(value) in seen:
+                return
+            seen.add(id(value))
+            if torch.is_tensor(value):
+                if value.grad_fn is not None:
+                    found.append((path, value))
+                elif value.grad is not None and value.grad.grad_fn is not None:
+                    found.append((path + '.grad', value.grad))
+                return
+            if level >= depth or isinstance(value, (weakref.ref, types.FrameType)):
+                return
+            if isinstance(value, collections.abc.Mapping):
+                items = [(f'[{key!r}]', item) for key, item in list(value.items())]
+            elif isinstance(value, (list, tuple, set, frozenset, collections.deque)):
+                items = [(f'[{index}]', item) for index, item in enumerate(list(value))]
+            elif isinstance(value, functools.partial):
+                items = [('.args', value.args), ('.keywords', value.keywords)]
+            elif isinstance(value, types.FunctionType):
+                items = [(f'.<cell {index}>', cell.cell_contents)
+                         for index, cell in enumerate(value.__closure__ or ())
+                         if cell.cell_contents is not None]
+            elif isinstance(value, types.MethodType):
+                items = [('.__self__', value.__self__)]
+            else:
+                items = []
+                if dataclasses.is_dataclass(value):
+                    items += [(f'.{field.name}', getattr(value, field.name, None))
+                              for field in dataclasses.fields(value)]
+                for slot in getattr(type(value), '__slots__', ()):
+                    if isinstance(slot, str) and hasattr(value, slot):
+                        items.append((f'.{slot}', getattr(value, slot)))
+                if isinstance(getattr(value, '__dict__', None), dict):
+                    items += [(f'.{key}', item) for key, item in list(vars(value).items())]
+            for suffix, item in items:
+                visit(item, path + suffix, level + 1)
+
+        for name, module in self.named_modules():
+            for key, value in list(vars(module).items()):
+                if key == '_modules':
+                    continue
+                visit(value, f'{name or "model"}.{key}', 0)
+        return found
+
     def ownership_gradient_diagnostics(self, optimizer):
         """Report actual backward writers, including inactive owned parameters."""
         names = {id(p): name for name, p in self.named_parameters()}
@@ -6675,6 +6740,23 @@ class BasicModel(BaseModel):
         for space in self.spaces:
             if hasattr(space, 'End'):
                 space.End()
+        # The batch's backward and step have read its graph. What the model
+        # keeps of the batch keeps its values and drops the graph; what
+        # nothing reads after the batch is let go.
+        from SentenceBoundary import released
+        teacher = self.__dict__.get('teacher')
+        if teacher is not None:
+            teacher.end_batch()
+        registry = self.__dict__.get('_sentence_cost_registry')
+        if hasattr(registry, 'release'):
+            registry.release()
+        for name in ('_last_understanding', '_last_what_answers', '_last_what_actual',
+                     '_sentence_answer_raw_cost', 'symbol_states', '_last_primary_costs'):
+            if name in self.__dict__:
+                self.__dict__[name] = released(self.__dict__[name])
+        for name in ('_sentence_symbol_field', '_reading_symbol_result'):
+            if name in self.__dict__:
+                self.__dict__[name] = None
 
     def Finish(self, symbols):
         """Project concatenated symbols to task output via OutputSpace.

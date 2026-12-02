@@ -78,6 +78,16 @@ LanguageOperationChoice = namedtuple(
 """One immutable operation/location choice; only ConceptualSpace applies it."""
 
 
+def release_own_graphs(owner):
+    """Each plain tensor attribute of ``owner`` that carries an autograd
+    graph keeps its value and drops the graph. A space and its carrier call
+    it at the end of a batch, after the batch's backward has read the graph;
+    registered parameters and buffers are not plain attributes."""
+    for name, value in list(vars(owner).items()):
+        if torch.is_tensor(value) and value.grad_fn is not None:
+            object.__setattr__(owner, name, value.detach())
+
+
 def gauge_orient(u, referent):
     """Fix the stored-sign gauge at mint (MeronomySpec §3; Stage 5).
 
@@ -2529,6 +2539,13 @@ class Codebook(Tensor):
         self.W.detach_()
         self.W.copy_(values)
         self._property_revision = revision
+
+    def end_forward(self):
+        """Close the sentence: the dictionary keeps its codes and drops the
+        graph that took credit through it, which the sentence's backward has
+        read by the batch's end."""
+        if hasattr(self, '_property_identity_width'):
+            self.W.detach_()
 
     def refresh_changed_property_codes(self):
         """Refresh the property codes where the memberships changed since the
@@ -6438,7 +6455,10 @@ class SubSpace(nn.Module):
         if hasattr(basis, "clearActivation"):
             basis.clearActivation()
         if hasattr(basis, '_property_identity_width'):
-            return  # Persistent membership-derived dictionary, not runtime state.
+            # Persistent membership-derived dictionary, not runtime state:
+            # it keeps its codes and drops the forward's graph.
+            basis.end_forward()
+            return
         if hasattr(basis, "setW"):
             basis.setW(None)
 
@@ -6474,6 +6494,7 @@ class SubSpace(nn.Module):
         Counterpart to Start(); same semantics. Called from Space.End() so
         cached per-batch state is released before the next batch begins.
         """
+        release_own_graphs(self)
         for basis in (self.event, self.what, self.where, self.when, self.activation):
             self._clear_runtime_basis(basis)
         self._index = None
@@ -8292,7 +8313,7 @@ class Space(SpaceCarrierMixin, nn.Module):
         if getattr(vq, 'learnable_codebook', False) \
                 and isinstance(getattr(vq, 'codebook', None), nn.Parameter) \
                 and not getattr(vq, '_ref_law_hooked', False):
-            def _grad_hook(grad, _vq=vq):
+            def _grad_hook(_vq, grad):
                 # Compiled-backward replays can fire the hook with
                 # grad=None (the codebook received no gradient in that
                 # subgraph) — nothing to partition then.
@@ -8303,7 +8324,9 @@ class Space(SpaceCarrierMixin, nn.Module):
                 if allowed is None:
                     return grad
                 return grad * allowed.to(grad.dtype).unsqueeze(-1)
-            vq.codebook.register_hook(_grad_hook)
+            # The hook holds ``vq`` weakly, so a graph reaching the codebook
+            # does not keep the quantizer and its model alive.
+            vq.codebook.register_hook(_owner_hook(_grad_hook, vq))
             vq._ref_law_hooked = True
         return True
 
@@ -8797,6 +8820,7 @@ class Space(SpaceCarrierMixin, nn.Module):
         sub = getattr(self, 'subspace', None)
         if sub is not None and hasattr(sub, 'End'):
             sub.End()
+        release_own_graphs(self)
 
 
 def resolve_lexer():

@@ -406,6 +406,11 @@ class Teacher:
         )
         return self.lesson
 
+    def end_batch(self) -> None:
+        """Close the batch: its backward has read the costs, which keep their
+        values and drop their graphs."""
+        self.errors.release()
+
     @staticmethod
     def _split_code(split: str) -> int:
         return {
