@@ -309,10 +309,18 @@ def test_57d_the_percepts_stage_is_registered_beside_the_concepts():
     terms = {}
     registry = SimpleNamespace(error=lambda name, value, baseline, **kw: terms.__setitem__(name, (value, kw)))
     mask = torch.tensor([True])
-    model = SimpleNamespace(_expectation_looks=[(torch.tensor([.3]), mask)],
-                            _expectation_percept_looks=[(torch.tensor([.2]), mask), (torch.tensor([.1]), mask)])
+    from Memory import ModelState
+    stm = ModelState()
+    model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
+    stm.begin_looks(torch.zeros(1, 1, 2, dtype=torch.long), mask)
+    history = stm.look_history
+    field = SimpleNamespace(concept_ids=torch.tensor([5]), evidence=torch.ones(1, 1, 1, 2))
+    for turn, costs in enumerate(((.3, .2), (0., .1))):
+        history = history.record(torch.tensor(turn), 2, field, mask[:, None], mask, None, None,
+                                 tuple(torch.tensor([cost]) for cost in costs))
+    stm.look_costs = history.errors, history.active
     ConceptSpread.complete(model, mask, registry)
     assert set(terms) == {'expectation.concepts', 'expectation.percepts'}
     assert float(terms['expectation.percepts'][0]) == pytest.approx(.3)
     assert all(kw['category'] == 'expectation' for _, kw in terms.values())
-    assert model._expectation_looks == [] and model._expectation_percept_looks == []
+    assert stm.look_costs is None

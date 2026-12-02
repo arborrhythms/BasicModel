@@ -45,7 +45,7 @@ class GrowthTrial:
         self.streams = {}
         self.looks = []
         self.expected = None
-        self.costs = {'_expectation_looks': [], '_expectation_percept_looks': []}
+        self.costs = None
 
     def from_reading(self, *, path=None):
         """An output-only departure inherits the completed reading by value."""
@@ -54,7 +54,7 @@ class GrowthTrial:
         other.expected = self.expected
         other.looks = self.looks.copy()
         other.edges = self.edges.copy()
-        other.costs = {name: entries.copy() for name, entries in self.costs.items()}
+        other.costs = self.costs
         if self.candidates is not None:
             other.candidates = other.fork_matrices(self.candidates)
         return other
@@ -77,19 +77,19 @@ class GrowthTrial:
         field = self.owner._expected_knowing[:batch]
         opening = field.detach().clone()
         self.opening_forecast = opening if self.expected is None else self.expected
-        prior = {name: getattr(model, name, None) for name in self.costs}
+        stm = model.conceptualSpace.stm.model_state
+        prior = stm.look_costs
         try:
             if self.expected is not None:
                 field.copy_(self.expected)
-            for name, terms in self.costs.items():
-                setattr(model, name, terms)
+            stm.look_costs = self.costs
             yield self
             self.expected = field.detach().clone()
+            self.costs = stm.look_costs
         finally:
             field.copy_(opening)
             self.opening_forecast = None
-            for name, original in prior.items():
-                setattr(model, name, original)
+            stm.look_costs = prior
             _current_trial = previous
 
     @staticmethod
@@ -104,18 +104,18 @@ class GrowthTrial:
         else:
             indices = selected.tolist() if indices is None else indices
             retained = {trials[index] for index in indices}
-        for name in trials[0].costs:
-            terms = []
-            for trial in dict.fromkeys(trials):
-                if retained is not None and trial not in retained:
-                    continue
-                winners = torch.zeros_like(selected, dtype=torch.bool)
-                for index, candidate in enumerate(trials):
-                    if candidate is trial:
-                        winners |= selected == index
-                terms.extend((torch.where(winners, cost, 0.), mask & winners)
-                             for cost, mask in trial.costs[name])
-            setattr(model, name, terms)
+        kept = None
+        for trial in dict.fromkeys(trials):
+            if trial.costs is None or (retained is not None and trial not in retained):
+                continue
+            winners = torch.zeros_like(selected, dtype=torch.bool)
+            for index, candidate in enumerate(trials):
+                if candidate is trial:
+                    winners |= selected == index
+            total, active = trial.costs
+            total, active = torch.where(winners, total, 0.), active & winners
+            kept = (total, active) if kept is None else (kept[0] + total, kept[1] | active)
+        model.conceptualSpace.stm.model_state.look_costs = kept
 
     def projected_store(self):
         # Keep the optimizer's registered Parameter and sparse metadata intact.

@@ -271,3 +271,72 @@ def test_packed_word_arrivals_carry_their_own_places_and_stack_support(monkeypat
     monkeypatch.setattr(Models, '_reconstruction_while_loop', torch.while_loop)
     closed = field.move_support(window, words[0], live[0], (None, columns, actions, actions.bool()), closing=True)
     assert closed.tolist() == [[[1, 1], [0, 0]], [[0, 0], [1, 0]]]
+
+
+def test_stm_keeps_each_look_and_its_training_credit_inside_a_tensor_loop():
+    from types import SimpleNamespace
+    from Memory import ModelState
+
+    spans = torch.tensor([[[0, 1]], [[2, 3]]])
+    live = torch.tensor([True, True])
+    stm = ModelState()
+    stm.begin_looks(spans, live)
+    weight = torch.rand(2, requires_grad=True)
+    ids = torch.tensor([[7, 8], [3, 9]])
+    evidence = torch.rand(2, 2, 1, 2)
+    field = SimpleNamespace(concept_ids=ids, evidence=evidence)
+    budget = 3
+
+    def write(turn, history):
+        active = live & ((turn == 0) | (ids[0] == 7))
+        probability = weight * (turn + 1)
+        return history.record(turn, budget, field, active[:, None], active, None,
+                              dict(probability=probability),
+                              (probability * active, (probability * active).square()))
+
+    # The first real look establishes the column shapes. Subsequent turns
+    # carry just the tensors and the loop counter.
+    zero = torch.tensor(0)
+    initial = write(zero, stm.look_history)
+
+    def step(turn, observations, decisions, errors, active):
+        after = write(turn, type(initial)(observations, decisions, errors, active))
+        return (turn + 1, *after)
+
+    count, *columns = torch.while_loop(lambda turn, *_: turn < budget, step, (zero + 1, *initial))
+    retained = type(initial)(*columns)
+    assert count == budget
+    torch.testing.assert_close(retained.observations['extent'][:, :, 0],
+                               torch.tensor([[True, True], [True, False], [True, False]]))
+    torch.testing.assert_close(retained.errors[0], weight * weight.new_tensor([6., 1.]))
+    torch.testing.assert_close(retained.errors[1], weight.square() * weight.new_tensor([14., 1.]))
+    from SentenceLooks import LookFields
+    reported = LookFields(None, retained, budget, spans, spans, None)
+    for turn in range(budget):
+        result = reported[turn + 1]['field']
+        torch.testing.assert_close(result.concept_ids, ids)
+        torch.testing.assert_close(result.evidence, evidence)
+    gradient, = torch.autograd.grad(retained.errors[0].sum() + retained.decisions['probability'][0].sum(), weight)
+    torch.testing.assert_close(gradient, weight.new_tensor([7., 2.]))
+
+
+def test_stm_reports_each_fields_original_concept_seats():
+    from Memory import STMLookHistory
+    from SentenceLooks import LookFields
+    from Understanding import ConceptualField
+
+    active = torch.tensor([True, True])
+    spans = torch.tensor([[[0, 1]], [[2, 3]]])
+    history = STMLookHistory.empty(torch.empty(0), active)
+    names = (torch.tensor([13]), torch.tensor([[8, 9], [13, -1]]), torch.tensor([8]))
+    fields = []
+    for turn, ids in enumerate(names):
+        evidence = torch.rand(len(ids), 2, 1, 2)
+        field = ConceptualField(ids, evidence, spans, spans, None)
+        fields.append(field)
+        history = history.record(torch.tensor(turn), len(names), field, active[:, None], active,
+                                 None, None, None)
+    report = LookFields(None, history, len(names), spans, spans, None)
+    for expected, actual in zip(fields, report[1:], strict=True):
+        torch.testing.assert_close(actual['field'].concept_ids, expected.concept_ids)
+        torch.testing.assert_close(actual['field'].evidence, expected.evidence)

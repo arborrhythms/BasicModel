@@ -467,8 +467,6 @@ def open_prediction(model, present, *, sid=None):
     open_read(model, knowing)
     prediction = expected(owner, knowing)
     model._concept_prediction = Prediction(prediction[:, :len(rows)], rows, present.clone())
-    model._expectation_looks = []
-    model._expectation_percept_looks = []
     with torch.no_grad():
         stored = owner._expected_knowing[:B]
         stored.copy_(torch.where(present[:, None, None], prediction, stored))
@@ -483,22 +481,17 @@ def write_look(owner, rows, value):
         owner._expected_knowing[:B, rows] = value.detach()
 
 
-def loss(model, looks='_expectation_looks'):
-    looks = getattr(model, looks, None)
-    if not looks:
-        return None
-    return torch.stack([error for error, _ in looks]).sum(0)
+def loss(model):
+    """The per-stream total of the concept forecast errors held by STM."""
+    costs = model.conceptualSpace.stm.model_state.look_costs
+    return None if costs is None else costs[0][0]
 
 
 def complete(model, present, registry):
-    """The stages of expectation, each summed over the looks: at each look
-    what was expected against what arrived, each look's cost on its own
-    stage's entries: the concepts (``expectation.concepts``) and the basic
-    percepts (``expectation.percepts``)."""
-    for name, looks in (('expectation.concepts', '_expectation_looks'),
-                        ('expectation.percepts', '_expectation_percept_looks')):
-        held = getattr(model, looks, None)
-        if held:
-            active = torch.stack([mask for _, mask in held]).any(0)
-            registry.error(name, loss(model, looks), 1., mask=active & present, category='expectation')
-        setattr(model, looks, [])
+    """Charge the kept path's two forecast totals to their respective stages."""
+    stm = model.conceptualSpace.stm.model_state
+    if stm.look_costs is not None:
+        totals, active = stm.look_costs
+        for name, total in zip(('expectation.concepts', 'expectation.percepts'), totals):
+            registry.error(name, total, 1., mask=active & present, category='expectation')
+    stm.look_costs = None

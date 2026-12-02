@@ -44,6 +44,17 @@ STM before it is used. The one exception is the unit delay
 stay on the conceptual space as a delay on the wires and not as a memory.
 In each memory tier 0 holds ideas and tier 1 the relations over them.
 
+During a sentence, STM's `model_state.look_history` holds the active path's
+look records in tensor columns indexed by turn. A narrowed look records its
+concept IDs and evidence, its extent, the streams that looked, and its forecast
+surprise. The interpretation decision records the request, scores and choice
+probabilities used to inspect or train the grammar. The occurrence history
+already identifies the selected word, so its place and code are read from the
+sentence bank. The chunk for the look holds the returned percepts and their
+activity. Each trial carries its own history. The concept and percept forecast
+errors accumulate in two totals per stream, and the winning path supplies the
+totals charged at sentence close.
+
 A temporal sequence has one head. A single look can leave one idea.
 With two looks the head is an ordered pair of occurrences. Each further
 look extends the right end. For example, three arrivals A, B, C leave

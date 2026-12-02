@@ -8863,8 +8863,8 @@ class BasicModel(BaseModel):
                             _pe = getattr(self, 'percept_expectation', None)
                             if _pe is not None:
                                 _pe.last_arrival = None
-                            self._expectation_looks = []
-                            self._expectation_percept_looks = []
+                            self.conceptualSpace.stm.model_state.look_history = None
+                            self.conceptualSpace.stm.model_state.look_costs = None
                             for _space in getattr(self, 'conceptualSpaces', ()):
                                 if '_cs_field_caps' not in _space.__dict__ and hasattr(_space, '_order_caps'):
                                     object.__setattr__(_space, '_cs_field_caps', tuple(_space._order_caps()))
@@ -22263,9 +22263,8 @@ class BasicModel(BaseModel):
                 trace = self._reconstruction_stack()
                 owners, _, _ = self._compose_round_owners(trace._choice_actions)
                 eligible = trace._choice_attempted & trace._choice_explorable & (owners == sid)
-                interpretations = (None if not look_trials or look_trials[0] is None
-                    or not look_trials[0].decisions else
-                    torch.stack([decision['eligible'] for decision in look_trials[0].decisions], -1))
+                interpretations = (look_trials[0].decision_column('eligible')
+                                   if look_trials and look_trials[0] is not None else None)
                 # The compose loop's rounds where more than one operator could
                 # be taken (attend, done, a fragment). With neither done nor a
                 # fragment running none can be, and a reading with no look
@@ -22379,10 +22378,9 @@ class BasicModel(BaseModel):
                         looks = look_trials[path_index]
                         if looks is not None and credit['interpret']:
                             from SentenceCredit import score_function
-                            decisions = looks.decisions
-                            probabilities = torch.stack([entry['probability'] for entry in decisions],-1)
-                            corrections = torch.stack([entry['proposal'] for entry in decisions],-1)
-                            chosen = torch.arange(len(decisions),device=words.device)[None] == draw['interpret_round'][:,None]
+                            probabilities = looks.decision_column('probability')
+                            corrections = looks.decision_column('proposal')
+                            chosen = torch.arange(probabilities.shape[1], device=words.device)[None] == draw['interpret_round'][:,None]
                             policy,_ = score_function(probabilities,
                                 corrections*(draw['walk_count']*draw['walk_rounds'])[:,None],chosen,pair)
                             from ObjectiveOwnership import policy_objective

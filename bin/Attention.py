@@ -113,7 +113,7 @@ class SentenceReading:
 
     def record_look(self, index, alternative, probability, proposal):
         self.history = self.history.append(index, alternative, probability, proposal)
-        self.taken += 1
+        self.taken = self.taken + 1
 
     def record(self, index, interpreted, read=None):
         """The word ``index`` interpreted where ``interpreted``; a delimiter

@@ -88,7 +88,9 @@ def test_trial_restores_on_error_and_retained_forecast_only_has_winner_gradients
     from test_item17_symbols import _small_space
     owner, _, _, _ = _small_space()
     owner._expected_knowing = torch.zeros(2, 16, 2)
-    model = SimpleNamespace(_expectation_looks=[], _expectation_percept_looks=[])
+    from Memory import ModelState
+    stm = ModelState()
+    model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
     opening = owner._expected_knowing.clone()
     left, right = growth.GrowthTrial(owner), growth.GrowthTrial(owner)
     costs = [torch.tensor([2., 3.], requires_grad=True), torch.tensor([5., 7.], requires_grad=True)]
@@ -96,9 +98,9 @@ def test_trial_restores_on_error_and_retained_forecast_only_has_winner_gradients
         with trial.active(model, 2):
             assert torch.equal(owner._expected_knowing, opening)
             owner._expected_knowing.fill_(index + 1)
-            model._expectation_looks.append((costs[index], torch.tensor([True, True])))
+            stm.look_costs = torch.stack((costs[index], torch.zeros_like(costs[index]))), torch.tensor([True, True])
         assert torch.equal(owner._expected_knowing, opening)
-        assert model._expectation_looks == []
+        assert stm.look_costs is None
     with pytest.raises(ValueError):
         with growth.GrowthTrial(owner).active(model, 2):
             owner._expected_knowing.fill_(99)
@@ -106,7 +108,8 @@ def test_trial_restores_on_error_and_retained_forecast_only_has_winner_gradients
     assert torch.equal(owner._expected_knowing, opening)
     growth.GrowthTrial.keep_forecasts(model, (left, right), torch.tensor([1, 0]))
     assert torch.equal(owner._expected_knowing[:, 0, 0], torch.tensor([2., 1.]))
-    loss = sum(cost.sum() for cost, mask in model._expectation_looks)
+    from ConceptSpread import loss as forecast_loss
+    loss = forecast_loss(model).sum()
     left_grad, right_grad = torch.autograd.grad(loss, costs)
     assert left_grad.tolist() == [0., 1.]
     assert right_grad.tolist() == [1., 0.]
@@ -147,7 +150,9 @@ def test_rejected_trial_preserves_an_existing_adam_moment():
     from test_item17_symbols import _small_space
     owner, _, _, _ = _small_space()
     owner._expected_knowing = torch.zeros(1, 16, 2)
-    model = SimpleNamespace(_expectation_looks=[], _expectation_percept_looks=[])
+    from Memory import ModelState
+    stm = ModelState()
+    model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
     kept, rejected = [torch.nn.Parameter(torch.ones(1)) for _ in range(2)]
     optimizer = torch.optim.Adam([kept, rejected], lr=.01)
     (kept + rejected).sum().backward()
@@ -160,7 +165,7 @@ def test_rejected_trial_preserves_an_existing_adam_moment():
     trials = [growth.GrowthTrial(owner), growth.GrowthTrial(owner)]
     for trial, cost in zip(trials, (kept * 0., rejected.square()), strict=True):
         with trial.active(model, 1):
-            model._expectation_looks.append((cost, torch.ones_like(cost, dtype=torch.bool)))
+            stm.look_costs = torch.stack((cost, torch.zeros_like(cost))), torch.ones_like(cost, dtype=torch.bool)
     growth.GrowthTrial.keep_forecasts(model, trials, torch.tensor([0]))
     loss(model).sum().backward()
     assert torch.equal(kept.grad, torch.zeros_like(kept)) and rejected.grad is None

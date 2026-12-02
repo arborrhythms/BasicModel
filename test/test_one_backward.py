@@ -99,8 +99,11 @@ def test_bands_and_intuition_receive_exactly_their_own_terms_in_one_surrogate(tm
     knowing = semantic[:,None].expand(-1,2,-1)
     predicted = predictor(keys.detach(),context.detach(),knowing.detach()).sigmoid()
     # One look's cost of the concepts' stage, as the looks keep it.
-    concept_model = SimpleNamespace(_expectation_looks=[
-        ((predicted-target.detach()).square().mean((1,2)), torch.tensor([True]))])
+    from Memory import ModelState
+    stm = ModelState()
+    concept_error = (predicted-target.detach()).square().mean((1,2))
+    stm.look_costs = torch.stack((concept_error, torch.zeros_like(concept_error))), torch.tensor([True])
+    concept_model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
     attention = torch.nn.Linear(2,2,bias=False)
     attended = (keys.detach() * attention(semantic.detach())[:,None]).sum(-1).sigmoid()
     consumed = recombine_percept(semantic, predicted[:,0], attended[:,0,None]).content

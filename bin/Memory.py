@@ -507,8 +507,72 @@ class MemoryStore:
         self.clear_caches()
 
 
+class STMLookHistory(NamedTuple):
+    """One sentence path's narrowed looks. A column has one tensor row per turn."""
+    observations: dict[str, torch.Tensor]
+    decisions: dict[str, torch.Tensor]
+    errors: torch.Tensor
+    active: torch.Tensor
+
+    @classmethod
+    def empty(cls, like, present):
+        return cls({}, {}, like.new_zeros(2, len(present), device=present.device), torch.zeros_like(present))
+
+    @staticmethod
+    def _write(columns, values, turn, budget):
+        slot = turn.reshape(1)
+        written = {}
+        for name, value in values.items():
+            before = columns.get(name)
+            if before is None:
+                before = value.new_zeros(budget, *value.shape)
+            elif name in ('ids', 'evidence'):
+                # Eager field binding packs just the reached concept seats.
+                # Compiled binding gives every turn the same physical width.
+                width = max(before.shape[1], value.shape[0])
+                if before.shape[1] < width:
+                    padding = before.new_full((budget, width - before.shape[1], *before.shape[2:]),
+                                              -1 if name == 'ids' else 0)
+                    before = torch.cat((before, padding), dim=1)
+                if value.shape[0] < width:
+                    padding = value.new_full((width - value.shape[0], *value.shape[1:]),
+                                             -1 if name == 'ids' else 0)
+                    value = torch.cat((value, padding))
+            written[name] = before.index_copy(0, slot, value.unsqueeze(0))
+        return written
+
+    def record(self, turn, budget, field, extent, active, surprise, choice, costs):
+        ids = field.concept_ids
+        shared = ids.ndim == 1
+        if shared:
+            ids = ids[:, None].expand(-1, len(active))
+        values = dict(ids=ids, evidence=field.evidence, extent=extent, active=active,
+                      seats=ids.new_tensor(ids.shape[0]), shared=ids.new_tensor(shared, dtype=torch.bool))
+        if surprise is not None:
+            values['surprise'] = surprise
+        observations = self._write(self.observations, values, turn, budget)
+        decisions = self.decisions
+        if choice is not None:
+            decisions = self._write(decisions, choice, turn, budget)
+        if costs is None:
+            return STMLookHistory(observations, decisions, self.errors.clone(), self.active.clone())
+        errors = torch.stack(costs)
+        return STMLookHistory(observations, decisions, self.errors.to(errors) + errors, self.active | active)
+
+    def decision(self, turn, index, where, code):
+        # The occurrence history gives the word. Its place and code are
+        # those of the same word in the sentence bank at every turn.
+        stream = torch.arange(len(index), device=index.device)
+        slot = index.clamp_min(0)
+        found = index[:, None] >= 0
+        return dict({k: column[turn] for k, column in self.decisions.items()},
+                    index=index, slot=slot, round=turn,
+                    where=torch.where(found, where[stream, slot].detach(), 0.),
+                    code=torch.where(found, code[stream, slot].detach(), 0.))
+
+
 class ModelState(torch.nn.Module):
-    """STM owns the model clock and each stream's last attended native extent."""
+    """STM's clock, the last attended extent, and the active sentence's look history."""
     def __init__(self):
         super().__init__()
         from RowTime import encoder
@@ -517,6 +581,8 @@ class ModelState(torch.nn.Module):
         self.register_buffer('when_time', tick, persistent=False)
         self.register_buffer('when_code', encoder().encode(tick).float(), persistent=False)
         self.last_where = None
+        self.look_history = None
+        self.look_costs = None
 
         # A tick names one durable head per stream. Signed names use the
         # same occurrence/relation convention as the sentence-close result.
@@ -598,6 +664,8 @@ class ModelState(torch.nn.Module):
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
     def begin_looks(self, spans, present):
+        self.look_history = STMLookHistory.empty(self.when_code, present)
+        self.look_costs = None
         empty = spans.new_full((len(spans), 2), -1)
         if self.last_where is None or self.last_where.shape != empty.shape:
             self.last_where = empty
