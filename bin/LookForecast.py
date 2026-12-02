@@ -7,7 +7,6 @@ import torch
 from torch.nn import functional as F
 
 import ConceptSpread
-from CandidateGrowth import read_streams
 from FieldProjection import inventory
 from SentenceField import inventory as field_rows
 
@@ -138,8 +137,7 @@ class LookForecast:
     def forecast(self, extent, looked=None, *, observations=None):
         """Predict each stream's concepts from the readings outside its look."""
         live, inputs = self._outside(extent, looked, compact=False, observations=observations)
-        prediction = self._compact(read_streams(
-            self.owner, lambda: ConceptSpread.expected(self.owner, inputs, publish=False), axis=0))
+        prediction = self._compact(ConceptSpread.expected(self.owner, inputs, publish=False))
         return torch.where(live[:, None, None], prediction, 0.)
 
     def inventory_rows(self):
@@ -166,8 +164,7 @@ class LookForecast:
         if compiling:
             concepts = torch.where(live, ConceptSpread.look_cost(self.owner, inputs, arrived, stages=stages), 0.)
         else:
-            cost = read_streams(self.owner, lambda: ConceptSpread.look_cost(self.owner, inputs, arrived),
-                                axis=0, live=live, seats=batch)
+            cost = ConceptSpread.look_cost(self.owner, inputs, arrived)
             concepts = empty.index_add(0, batch, cost)
 
         # The final occurrence supplies a repeated percept address, as in the
@@ -186,8 +183,7 @@ class LookForecast:
         observed[:, rows] = selected.transpose(0, 1)
         if compiling:
             return concepts, torch.where(live, ConceptSpread.percept_cost(self.owner, inputs, observed, stages=stages), 0.)
-        cost = read_streams(self.owner, lambda: ConceptSpread.percept_cost(self.owner, inputs, observed),
-                            axis=0, live=live, seats=batch)
+        cost = ConceptSpread.percept_cost(self.owner, inputs, observed)
         return concepts, empty.index_add(0, batch, cost)
 
     def read(self, evidence, extent):

@@ -80,9 +80,7 @@ def read(owner, *, row, work):
             addition = prediction[0,address][None] * locations[:,None]
             evidence[index,row] = torch.maximum(evidence[index,row].clone(), addition)
     # Closure writes only the active stream; another stream's field is held.
-    from CandidateGrowth import row_scope
-    with row_scope(owner, row):
-        evidence[:,row:row+1] = close(owner, rows, evidence[:,row:row+1].clone())
+    evidence[:,row:row+1] = close(owner, rows, evidence[:,row:row+1].clone())
     publish(model, ConceptualField(ids, evidence, field.where, field.when, field.percepts))
 
 

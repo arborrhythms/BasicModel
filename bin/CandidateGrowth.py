@@ -2,7 +2,8 @@
 candidate pools kept with MTM (:class:`Memory.MTMPairRows`,
 :class:`Memory.MTM1`).
 
-At each look, in training:
+Each look supplies observations. After the sentence selects a reading for each
+stream, MTM applies those observations in look and stream order:
 
 * the Pi above order zero: concepts of one order present together at the
   look offer a candidate row over the pair (a symbol of the pair); a
@@ -19,8 +20,8 @@ fixed width. What holds between looks (a pair already a row, an entry
 already in the store, an order, a symbol holding both) is read for those
 from the promoted rows, the store's indices and the symbols' members.
 """
-from contextlib import contextmanager, nullcontext
-from copy import copy
+from contextlib import contextmanager
+from typing import NamedTuple
 
 import torch
 from torch.nn import functional as F
@@ -33,35 +34,27 @@ PRESENT = .5
 _current_trial = None
 
 
-class GrowthTrial:
-    """Provisional observations and sparse promotions of one batched reading."""
+class CandidateLook(NamedTuple):
+    active: torch.Tensor
+    events: dict
 
-    def __init__(self, owner, *, path=None, stream=None):
+
+class GrowthTrial:
+    """Observations and forecast costs of one candidate reading, retained until sentence close."""
+
+    def __init__(self, owner):
         self.owner = owner
-        self.path, self.stream = path, stream
-        self.store = owner._concept_allocator.layer(0)
-        self.candidates = None
-        self.edges = {}
-        self.streams = {}
         self.looks = []
         self.expected = None
         self.costs = None
 
-    def from_reading(self, *, path=None):
+    def from_reading(self):
         """An output-only departure inherits the completed reading by value."""
-        other = GrowthTrial(self.owner, path=path, stream=self.stream)
-        other.streams = {b: stream.from_reading(path=path) for b, stream in self.streams.items()}
+        other = GrowthTrial(self.owner)
         other.expected = self.expected
         other.looks = self.looks.copy()
-        other.edges = self.edges.copy()
         other.costs = self.costs
-        if self.candidates is not None:
-            other.candidates = other.fork_matrices(self.candidates)
         return other
-
-    def fork_matrices(self, held):
-        return dict(pi=self.owner.mtm.candidate_relations(self.path, self.stream, source=held['pi'], pairs=True),
-                    sigma=self.owner.mtm.candidate_relations(self.path, self.stream, source=held['sigma']))
 
     @contextmanager
     def active(self, model=None, batch=None):
@@ -117,46 +110,6 @@ class GrowthTrial:
             kept = (total, active) if kept is None else (kept[0] + total, kept[1] | active)
         model.conceptualSpace.stm.model_state.look_costs = kept
 
-    def projected_store(self):
-        # Keep the optimizer's registered Parameter and sparse metadata intact.
-        # Earlier weights retain their gradient through the concatenation. New
-        # edges become parameters only after the retained sentence's update.
-        store = self.store
-        added = [edge for edge in self.edges if edge not in store._index]
-        if not added:
-            return store
-        view = object.__new__(type(store))
-        view.__dict__.update(store.__dict__)
-        view._rows = store._rows + [r for r, _ in added]
-        view._cols = store._cols + [c for _, c in added]
-        view._index = {**store._index, **{edge: store.nnz + i for i, edge in enumerate(added)}}
-        view._dev_cache = None
-        weight = store.values
-        # A promoted entry is admitted at zero, as the store admits it.
-        additions = torch.zeros(len(added), device=store._device(),
-                               dtype=weight.dtype if weight is not None else torch.get_default_dtype())
-        object.__setattr__(view, 'values', additions if weight is None else torch.cat((weight, additions)))
-        adjustment = store.contrary_adjustments
-        view.contrary_adjustments = additions if adjustment is None else torch.cat((adjustment, additions))
-        return view
-
-    def promote(self, kind, member):
-        owner = self.owner
-        row, source = owner._concept_row_of(kind), owner._concept_row_of(member)
-        if row is None or source is None or row == source or owner._row_order(row) < 1:
-            return None
-        # A member of a lower order is read by its own symbol; one of the
-        # kind's order or above, by its symbol one step back.
-        things = owner.things_reading(row, source)
-        if not things:
-            return None
-        if owner.reads_concept(row, source) or (getattr(owner, '_frozen_concepts', None) and row in owner._frozen_rows()):
-            return row
-        for thing in things:
-            owner._check_thing_order(row, thing)
-            self.edges[row, self.store.column_of_thing(thing)] = None
-        return row
-
     @staticmethod
     @torch.no_grad()
     def commit(trials, selected):
@@ -170,11 +123,17 @@ class GrowthTrial:
         pool = getattr(owner.mtm, '_candidate_pairs', None)
         together = pool is not None and all(trial.owner is owner for trial in winners)
         releases = pool.reserve_publication(turns * len(winners)) if together else None
+        # Closed streams supply no MTM step, even when a sibling still
+        # makes looks. Transfer all winning activity flags at close.
+        inactive = next(trial.looks[0].active for trial in winners if trial.looks).new_zeros(())
+        active = torch.stack([torch.stack([trial.looks[turn].active[b] if turn < len(trial.looks)
+                                          else inactive for b, trial in enumerate(winners)])
+                              for turn in range(turns)]).tolist()
         written = 0
         try:
             for turn in range(turns):
-                events = [(batch, trial.looks[turn][batch]) for batch, trial in enumerate(winners)
-                          if turn < len(trial.looks) and batch in trial.looks[turn]]
+                events = [(batch, trial.looks[turn].events[batch]) for batch, trial in enumerate(winners)
+                          if active[turn][batch] and batch in trial.looks[turn].events]
                 offers = retained_pair_offers(owner, pool, events) if together else {}
                 things = retained_things(owner, events) if together else {}
                 if offers or things:
@@ -194,7 +153,7 @@ class GrowthTrial:
                             things.clear()
                         pi_step(owner, sentence, collect=pending, prior=releases[:written], offers=offers.get(batch))
                         if pending:
-                            releases[written].copy_(pending[0][1])
+                            releases[written].copy_(pending[0])
                             written += 1
                     if batch in things:
                         sigma_step(trial.owner, present, expected, things_read=things[batch])
@@ -211,65 +170,13 @@ class GrowthTrial:
                 pool.append_pairs(promoted, number)
 
 
-def row_scope(owner, batch):
-    trial = _current_trial
-    if trial is None or trial.owner is not owner or not trial.streams:
-        return nullcontext()
-    stream = trial.streams.get(batch)
-    return (stream if stream is not None else GrowthTrial(owner)).active()
-
-
-def read_streams(owner, read, *, axis, live=None, seats=None):
-    """Use each stream's own provisional topology, sharing equal topologies.
-
-    The callback returns independent batch rows. A compacted forecast supplies
-    its physical stream mask so its first live row keeps its original owner.
-    """
-    trial = _current_trial
-    if trial is None or trial.owner is not owner or not trial.streams:
-        return read()
-    base = getattr(getattr(owner, 'mtm', None), '_candidate_pairs', None)
-    base = 0 if base is None else base.pair_count
-    groups = {}
-    for b, stream in trial.streams.items():
-        # A stream with its own promoted pairs reads alone.
-        held = (stream.candidates or {}).get('pi')
-        key = (tuple(stream.edges), b if held is not None and held.pair_count > base else None)
-        if key != ((), None):
-            groups.setdefault(key, []).append(b)
-    result = read()
-    for members in groups.values():
-        with trial.streams[members[0]].active():
-            local = read()
-        indices = torch.tensor(members, device=result.device)
-        if live is None:
-            mask = torch.zeros(result.shape[axis], dtype=torch.bool, device=result.device)
-            mask[indices] = True
-        else:
-            mask = torch.zeros_like(live)
-            mask[indices] = True
-            mask = mask[live] if seats is None else mask.index_select(0, seats)
-        shape = [1] * result.ndim
-        shape[axis] = -1
-        result = torch.where(mask.view(shape), local, result)
-    return result
-
-
 def speculative(owner):
     trial = _current_trial
     return trial is not None and trial.owner is owner
 
 
-def visible_store(store):
-    trial = _current_trial
-    return trial.projected_store() if trial is not None and trial.store is store and trial.edges else store
-
-
 def pair_pool(owner):
-    """The Pi candidates whose promoted pairs the current trial reads."""
-    trial = _current_trial
-    if trial is not None and trial.owner is owner and trial.candidates is not None:
-        return trial.candidates['pi']
+    """The Pi candidates shared by the next sentence's streams."""
     return getattr(getattr(owner, 'mtm', None), '_candidate_pairs', None)
 
 
@@ -284,27 +191,10 @@ def matrices(owner):
     sized by ``architecture.candidateCapacity``."""
     pool = owner.mtm
     held = getattr(pool, 'candidates', None)
-    trial = _current_trial
-    if trial is not None and trial.owner is owner:
-        if trial.candidates is not None:
-            return trial.candidates
-        if held is not None:
-            trial.candidates = trial.fork_matrices(held)
-            return trial.candidates
-    else:
-        trial = None
     if held is None:
-        if not hasattr(pool, '_candidate_relations'):
-            pool.reserve_relation_trials(0, 0, owner.similarity_codebook.W.device)
-        sigma = (pool.candidate_relations() if trial is None else pool.candidate_relations(
-            trial.path, trial.stream, source=pool._candidate_relations))
-        pi = (pool.candidate_relations(pairs=True) if trial is None else pool.candidate_relations(
-            trial.path, trial.stream, source=pool._candidate_pairs, pairs=True))
-        held = dict(pi=pi, sigma=sigma)
-        if trial is None:
-            pool.candidates = held
-        else:
-            trial.candidates = held
+        pool.reserve_relation_pools(owner.similarity_codebook.W.device)
+        held = dict(pi=pool._candidate_pairs, sigma=pool._candidate_relations)
+        pool.candidates = held
     return held
 
 
@@ -492,7 +382,7 @@ def pi_step(owner, present, *, collect=None, prior=None, offers=None):
     if occupied == 0 and held.hold > 1:
         return []
     if collect is not None:
-        collect.append((held, promoted, True, None))
+        collect.append(promoted)
         return []
     written = held.publish(promoted)
     held.append_pairs(promoted, len(written))
@@ -550,7 +440,7 @@ def retained_things(owner, events):
     return prepared
 
 
-def sigma_step(owner, present, expected, batch=None, *, collect=None, things_read=None):
+def sigma_step(owner, present, expected, batch=None, *, things_read=None):
     """One step of the Sigma's candidates at a look: a kind expected there
     and not read, with a thing present there. The entries written."""
     alloc = owner._concept_allocator
@@ -563,7 +453,7 @@ def sigma_step(owner, present, expected, batch=None, *, collect=None, things_rea
     held = matrices(owner)['sigma']
     if not isinstance(present, tuple):
         names, values, ranks = dict_readings(held, present, places=True)
-    store = visible_store(alloc.layer(0))
+    store = alloc.layer(0)
     symbols = owner.mtm._candidate_relations
     symbols.read_symbols(owner)
     if batch is not None and expected is not None:
@@ -613,55 +503,13 @@ def sigma_step(owner, present, expected, batch=None, *, collect=None, things_rea
         observed=torch.where(wanted, observed, 0.), read_pairs=True)
     if occupied == 0 and held.hold > 1:
         return []
-    trial = _current_trial
-    if collect is not None:
-        collect.append((held, promoted, False, trial))
-        return []
-    return publish_relations(owner, held.publish(promoted), trial)
-
-
-def publish_relations(owner, promoted, trial):
     table = owner._concept_allocator.symbol_table()
-    promote = trial.promote if trial is not None and trial.owner is owner else owner.kind_entry
+    promoted = held.publish(promoted)
     written = []
     for kind, symbol in promoted:
-        if promote(kind, table.brought[symbol]) is not None:
+        if owner.kind_entry(kind, table.brought[symbol]) is not None:
             written.append((kind, symbol))
     return written
-
-
-def publish_look(owner, pending):
-    """Expose this look's promotions to their own next fixation."""
-    if not pending:
-        return
-    if torch.compiler.is_compiling():
-        queue = owner.__dict__.get('_deferred_growth_looks')
-        if queue is None:
-            queue = owner.__dict__['_deferred_growth_looks'] = []
-        queue.append(list(pending))
-        return
-    device = pending[0][1].device
-    summary = torch.stack([
-        torch.stack((pool.count if pool.count.device == device else pool.count.to(device),
-                     (promoted[:, 0] >= 0).sum().to(device)))
-        for pool, promoted, _, _ in pending
-    ]).tolist()
-    sigma_items = [
-        promoted if promoted.device == device else promoted.to(device)
-        for (_, n_promo), (_, promoted, paired, _) in zip(summary, pending, strict=True)
-        if not paired and n_promo > 0
-    ]
-    sigma_pairs = iter(torch.stack(sigma_items).tolist()) if sigma_items else ()
-    for (count, n_promo), (pool, promoted, paired, trial) in zip(summary, pending, strict=True):
-        pool._remember_count(count)
-        if paired:
-            if n_promo:
-                pool.append_pairs(promoted, n_promo)
-        elif n_promo:
-            pairs = [(left, right) for left, right in next(sigma_pairs) if left >= 0]
-            if pairs:
-                with trial.active():
-                    publish_relations(owner, pairs, trial)
 
 
 def withheld_names(owner, targets, extent):
@@ -759,11 +607,8 @@ def at_opening(model, field, extent, active, prior=None):
         return None
     if prior is None:
         at_look(model, field, extent, active)
-        # Paths zero through explore_paths own the writable trial seats.
-        # The final reserved set holds the unchanged opening for siblings.
-        return trial.from_reading(path=model.explore_paths + 1)
-    trial.looks.extend(prior.looks)
-    trial.streams = {b: stream.from_reading(path=trial.path) for b, stream in prior.streams.items()}
+        return tuple(trial.looks)
+    trial.looks.extend(prior)
     return prior
 
 
@@ -800,9 +645,8 @@ def _compiled_readings(owner, field, active, binding, withheld, limit):
 
 
 def at_look(model, field, extent=None, active=None, *, forecast=None):
-    """The candidates' step at one look, in training. A pair is offered and
-    weighed from what the sentence held at the look: its field, and the
-    words the omission withheld inside the look's ``extent`` (``[B, W]``)."""
+    """Record the observed field and the words withheld inside its extent.
+    MTM weighs the retained reading's candidates after the sentence closes."""
     if not (getattr(model, 'training', False) and getattr(model, '_sentence_training', True)) or field is None:
         return
     owner = model._concept_owner()
@@ -820,11 +664,9 @@ def at_look(model, field, extent=None, active=None, *, forecast=None):
     else:
         kind_rows, values = forecast
     events = {}
-    if trial is not None:
-        trial.looks.append(events)
     held = None
     observed = None
-    activity = active if trial is not None else None
+    activity = active
     pool = getattr(owner.mtm, '_candidate_pairs', None)
     # The field already names the concepts MTM can consider at this look.
     binding = None
@@ -860,19 +702,12 @@ def at_look(model, field, extent=None, active=None, *, forecast=None):
                     live = activity.tolist() if activity is not None else None
                 observed = [(b, present, {**present, **held[b]} if held and held[b] else present)
                             for b, present in enumerate(readings) if live is None or live[b]]
-    pending = [] if trial is not None else None
-    held_pi = matrices(owner)['pi']
-    prepared_offers = retained_pair_offers(
-        owner, held_pi, [(b, (p, s, None)) for b, p, s in observed])
     for batch, present, sentence in observed:
-        forecast = None if values is None else values[batch]
+        forecast = None if values is None else values[batch].detach().clone()
         if kind_rows is not None:
             forecast = (kind_rows, forecast)
-        if trial is not None:
-            events[batch] = (present, sentence, forecast)
-            if batch not in trial.streams:
-                trial.streams[batch] = GrowthTrial(owner, path=trial.path, stream=batch)
-        with row_scope(owner, batch):
-            pi_step(owner, sentence, collect=pending, offers=prepared_offers.get(batch))
-            sigma_step(owner, present, forecast, collect=pending)
-    publish_look(owner, pending)
+        events[batch] = (present, sentence, forecast)
+    if trial is not None:
+        live = active if active is not None else field.evidence.new_ones(field.evidence.shape[1], dtype=torch.bool)
+        trial.looks.append(CandidateLook(live.detach().clone(), events))
+    return events

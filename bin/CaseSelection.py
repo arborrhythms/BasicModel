@@ -258,11 +258,7 @@ def stage_case_bank(space, required_ids, *, limit):
     identities = torch.where(identities != 0, identities, -1)
     codes = space.similarity_codebook.lookup_rows(addresses if batch is None else
         addresses[None].expand(batch,-1), streams=batch is not None).clone()
-    from CandidateGrowth import visible_store
-    projected = visible_store(store)
-    if projected is not store:
-        topology = case_edges(projected, basis.device)
-    weights = basis.new_empty(0) if projected.values is None else projected.values.to(basis)
+    weights = basis.new_empty(0) if store.values is None else store.values.to(basis)
     cases, observed = case_membership(addresses, topology, weights, size=store.nOutput,
                                       order_zero=space._order_caps()[0])
     required = required_ids.reshape(1, -1) if required_ids.ndim < 2 else required_ids.reshape(required_ids.shape[0], -1)

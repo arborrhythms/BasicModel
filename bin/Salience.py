@@ -69,11 +69,6 @@ def _at_concepts(owner, request):
 
 
 def above(owner, concepts, *, charted=False, previous=None):
-    from CandidateGrowth import read_streams
-    return read_streams(owner, lambda: _above(owner, concepts, charted, previous), axis=1)
-
-
-def _above(owner, concepts, charted, previous):
     """The first stage of :func:`reverse`: the concepts of every order
     ``concepts`` ``[V, B, readings, 2]`` (two lanes each) taken down the
     orders above zero, the top order first, ``[V, B, readings, 2]``. At
@@ -87,9 +82,8 @@ def _above(owner, concepts, charted, previous):
     (:meth:`Layers.SparsePiLDU.back_logs`).
     Where no concept's value differs from its read, every row keeps its
     own value. Every weight it passes keeps its gradient."""
-    from CandidateGrowth import visible_store
     from Layers import NotLayer, bounded_atanh, signed_lanes, EPS_LOG
-    store = visible_store(owner._concept_allocator.layer(0))
+    store = owner._concept_allocator.layer(0)
     values = torch.where(concepts >= 0, concepts, 0.)
     if not getattr(store, '_thing_columns', False) or not len(store.orders):
         return values

@@ -92,17 +92,11 @@ def inventory(owner):
 
 
 def close(owner, rows, evidence, percepts=None):
-    from CandidateGrowth import read_streams
-    return read_streams(owner, lambda: _close(owner, rows, evidence, percepts), axis=1)
-
-
-def _close(owner, rows, evidence, percepts=None):
     """Read each definition once in dependency order. A signed entry
     routes its source lanes onto the concept's for and against piles.
     A basic percept contributes presence on its for lane alone."""
     from Layers import NotLayer, counted_lanes, sigma_sums, signed_lanes
-    from CandidateGrowth import visible_store
-    store = visible_store(owner._concept_allocator.layer(0))
+    store = owner._concept_allocator.layer(0)
     positions = {int(row): i for i, row in enumerate(rows)}
     values = store.values
     adjustments = store.contrary_adjustments

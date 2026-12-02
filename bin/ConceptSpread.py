@@ -105,9 +105,8 @@ def definition_depth(store, size, topology):
 def _store_edges(owner, V, device):
     """The symbols' Pi and the kinds' Sigma over every inventory row."""
     from Spaces import _concept_alloc_of
-    from CandidateGrowth import visible_store
     store = (None if getattr(owner, '_concept_allocator', None) is None else
-             visible_store(_concept_alloc_of(owner).layer(0)))
+             _concept_alloc_of(owner).layer(0))
     edges = []
     T, height = 0, 0
     if getattr(store, '_thing_columns', False) and store.values is not None and (store.values.numel() if torch.compiler.is_compiling() else store.nnz):
@@ -277,11 +276,6 @@ def prime(owner, concepts):
     value as the product on complements, written so that a concept it does
     not reach keeps its own value exactly; the spread is detached, so
     nothing is taught through it."""
-    from CandidateGrowth import read_streams
-    return read_streams(owner, lambda: _prime(owner, concepts), axis=1)
-
-
-def _prime(owner, concepts):
     from dataclasses import replace
     V, B, E = concepts.shape[:3]
     observed = concepts.detach().clamp(0., 1.).reshape(V, B * E, 2)
@@ -313,8 +307,7 @@ def _delayed_edges(owner, device):
     from Spaces import _concept_alloc_of
     if getattr(owner, '_concept_allocator', None) is None:
         return None
-    from CandidateGrowth import visible_store
-    store = visible_store(_concept_alloc_of(owner).layer(0))
+    store = _concept_alloc_of(owner).layer(0)
     if not store.__dict__.get('_delayed_columns') or store.values is None:
         return None
     rows, sources, positions = store.delayed_entries(device)
@@ -476,13 +469,18 @@ def open_prediction(model, present, *, sid=None):
         stored.copy_(torch.where(present[:, None, None], prediction, stored))
 
 
-def write_look(owner, rows, value):
+def write_look(owner, rows, value, *, active=None):
     """Write what is expected at a look, ``value`` ``[B, W, 2]`` at inventory
     rows ``rows`` ``[W]``, anew: nothing earlier is kept."""
     with torch.no_grad():
         B = value.shape[0]
-        owner._expected_knowing[:B].zero_()
-        owner._expected_knowing[:B, rows] = value.detach()
+        stored = owner._expected_knowing[:B]
+        if active is None:
+            stored.zero_()
+            stored[:, rows] = value.detach()
+        else:
+            updated = torch.zeros_like(stored).index_copy(1, rows, value.detach())
+            stored.copy_(torch.where(active, updated, stored))
 
 
 def loss(model):

@@ -1437,13 +1437,10 @@ class MediumTermMemory(MemoryStore):
         """The one strength of the penalty, shared by both candidate pools."""
         return float(TheXMLConfig.get('architecture.candidatePenalty', default=.2))
 
-    def reserve_relation_trials(self, streams, trials, device):
-        """Reserve MTM1 rows before the paths branch; each stream/trial owns its writes."""
+    def reserve_relation_pools(self, device):
+        """The two candidate pools updated at a retained sentence boundary."""
         base = getattr(self, '_candidate_relations', None)
-        prior_width = getattr(self, '_relation_trial_width', 0)
-        streams = max(streams, prior_width)
-        if (base is not None and base.refs.device == device and streams == prior_width
-                and len(self._relation_trials) >= streams * trials):
+        if base is not None and base.refs.device == device:
             return
         room = int(TheXMLConfig.get('architecture.candidateCapacity', default=64))
         things = int(TheXMLConfig.get('architecture.candidateThings', default=128))
@@ -1454,33 +1451,14 @@ class MediumTermMemory(MemoryStore):
             self._candidate_relations = MTM1(room, strength=self.penalty(), inventory=inventory, things=things).to(
                 device=device, dtype=dtype)
             self._candidate_pairs = MTMPairRows(room, strength=self.penalty()).to(device=device, dtype=dtype)
-            self._relation_trials, self._pair_trials = [], []
             for pool in (self._candidate_pairs, self._candidate_relations):
-                pool.pack_trial_columns()
                 pool._remember_count(0)
-        required = streams * trials
-        for pool, seats in ((self._candidate_relations, self._relation_trials),
-                            (self._candidate_pairs, self._pair_trials)):
-            if pool.refs.device != device:
+        else:
+            for pool in (self._candidate_relations, self._candidate_pairs):
                 occupied = pool._known_count()
                 pool.to(device=device, dtype=dtype)
                 if occupied is not None:
                     pool._remember_count(occupied)
-                seats.clear()
-            for _ in range(len(seats), required):
-                seat = type(pool)(room, strength=pool.strength).to(device=device, dtype=dtype)
-                seat.pack_trial_columns()
-                seats.append(seat)
-        self._relation_trial_width = streams
-
-    def candidate_relations(self, path=None, stream=None, *, source=None, pairs=False):
-        pool, seats = ((self._candidate_pairs, self._pair_trials) if pairs else
-                       (self._candidate_relations, self._relation_trials))
-        if path is None or stream is None:
-            return pool if source is None else source.fork()
-        held = seats[path * self._relation_trial_width + stream]
-        held.reset_from(pool if source is None else source)
-        return held
 
     def staging_store(self, durable):
         """Use the native idea layout for values needed across recent observations."""

@@ -194,13 +194,17 @@ Standing rules:
      it observes. STM holds the returned percepts in chunks, the look and interpretation
      records in tensor columns, and the two forecast error totals per stream.
      A look forecasts the percept and concept illumination inside its extent.
-     In canonical evaluation with a compiled backend, the sentence's outer
-     `torch.while_loop` takes each look, shifts the interpreted occurrence, reduces it
-     on the STM stack and uses the resulting stack to choose the next operator through
-     `done`. The supplied two-word reading and backward through its first shift's
-     following choice are covered by `test/test_item135_sentence_loop.py`. The eager
-     backend runs individual steps. Training paths still use the host loop for grammar
-     departures and MTM promotions. A forward captured as a whole still unrolls its rounds.
+     The canonical sentence executor with a compiled backend runs each reading through
+     `done` in the outer `torch.while_loop` during training and evaluation. Each look
+     shifts the interpreted occurrence and reduces it on the STM stack. The next operator
+     reads that stack. The training loop also carries the sampled grammar departures.
+     Each reading sees the same Pi rows and Sigma entries throughout the sentence.
+     At close, MTM weighs each stream's retained observations. Promoted entries and rows
+     are available to the next sentence, including the next slot of a packed batch.
+     `test/test_item135_sentence_loop.py` exercises the full reading and its backward
+     pass, and checks that the captured compose graph contains the loop operator.
+     Explicit whole-forward capture stages one sentence per stream. The eager backend
+     runs individual steps.
    - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
      settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
      percepts; the links between neighbouring levels are its part structure.

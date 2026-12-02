@@ -170,11 +170,6 @@ def at_rows(rows, field, V, B, index=None):
 
 
 def spread_once(owner, held, graph=None):
-    from CandidateGrowth import read_streams
-    return read_streams(owner, lambda: _spread_once(owner, held, graph), axis=0)
-
-
-def _spread_once(owner, held, graph):
     """The last look's field ``[B, V, 2]`` spread once (up then down on the
     structure, :func:`ConceptSpread.spread`), joined with what it held as
     the product on complements; detached."""
@@ -216,11 +211,6 @@ def prime(model, owner, observed, before=None, rows=None, asked=None):
     field spread once (:func:`spread_once`). Where ``rows`` ``[B]`` is false
     the trace is ``before``, unchanged. Returns the trace ``[B, V, 2]``,
     detached: expectation is never evidence."""
-    from CandidateGrowth import read_streams
-    return read_streams(owner, lambda: _prime(model, owner, observed, before, rows, asked), axis=0)
-
-
-def _prime(model, owner, observed, before, rows, asked):
     from ConceptSpread import _flow, structure, union
     from Expectation import gain_field
     strength = float(getattr(model, 'word_expectation_gain', 0.))

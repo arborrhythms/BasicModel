@@ -13852,12 +13852,10 @@ class ConceptualSpace(Space):
         if torch.is_tensor(cached):
             self.chunk_row_table(cached.device)
 
-    def reserve_candidate_trials(self):
+    def reserve_candidate_pools(self):
         # A space made alone (no model around it) reserves nothing.
-        model = getattr(self, '_model', None)
-        if model is not None and getattr(model, 'explore_paths', 0):
-            self.mtm.reserve_relation_trials(self.nStreams, 2 + model.explore_paths,
-                                             self.similarity_codebook.W.device)
+        if getattr(self, '_model', None) is not None:
+            self.mtm.reserve_relation_pools(self.similarity_codebook.W.device)
 
     def Reset(self, batch=None, hard=True):
         """Clear the subspace event so next forward() does a full recompute.
@@ -13869,7 +13867,7 @@ class ConceptualSpace(Space):
 
         See ``Space.Reset`` for ``batch`` / ``hard`` semantics.
         """
-        self.reserve_candidate_trials()
+        self.reserve_candidate_pools()
         # Fullgraph refactor (2026-06-03): the word auto-bind (host-side WS
         # symbol creation, untraceable under torch.compile) is deferred off
         # the compiled forward to here -- the sentence/document boundary.
@@ -15177,7 +15175,7 @@ class ConceptualSpace(Space):
         """
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
-        return sigma.read_lanes(lanes, inputs, rows, stream_rows=stream_rows, presence=True)
+        return sigma(lanes, inputs, rows, stream_rows=stream_rows, paired=True, presence=True)
 
     def add_concept_feature(self, row, tower, feature, *, negated=False):
         """A declared member of an order-zero concept. A literal on a basic
@@ -15443,16 +15441,14 @@ class ConceptualSpace(Space):
         if alloc is None:
             return
         store = alloc.layer()
-        from CandidateGrowth import visible_store
-        parent = visible_store(store)
-        if getattr(parent, '_thing_columns', False):
-            parent._symbol_members(device)
+        if getattr(store, '_thing_columns', False):
+            store._symbol_members(device)
         S = int(store.nOutput)
-        bias = parent.bias_column()
+        bias = store.bias_column()
         targets, sources, standing = [], [], []
         back_targets, back_sources = [], []
-        behind = self._behind_of(parent)
-        for row, column in zip(parent._rows, parent._cols):
+        behind = self._behind_of(store)
+        for row, column in zip(store._rows, store._cols):
             if column == bias:
                 standing.append(row)
                 continue
@@ -15460,7 +15456,7 @@ class ConceptualSpace(Space):
                 back_targets.append(row)
                 back_sources.append(behind(column))
                 continue
-            for source in parent.column_rows(column):
+            for source in store.column_rows(column):
                 targets.append(row)
                 sources.append(source)
         # Fixed preallocation, so the staged plan keeps one shape between
@@ -15557,7 +15553,6 @@ class ConceptualSpace(Space):
         entries' structure and not their weights, so an entry at zero
         reaches its kind as any other entry does.
         """
-        from CandidateGrowth import read_streams, visible_store
         store = _concept_alloc_of(self).layer()
         S = int(store.nOutput)
         device = active.device
@@ -15573,10 +15568,9 @@ class ConceptualSpace(Space):
                                       delayed=delayed)
             targets, sources, standing = [], [], []
             back_targets, back_sources = [], []
-            parent = visible_store(store)
-            bias = parent.bias_column()
-            behind = self._behind_of(parent)
-            for row, column in zip(parent._rows, parent._cols):
+            bias = store.bias_column()
+            behind = self._behind_of(store)
+            for row, column in zip(store._rows, store._cols):
                 if column == bias:
                     standing.append(row)
                     continue
@@ -15584,7 +15578,7 @@ class ConceptualSpace(Space):
                     back_targets.append(row)
                     back_sources.append(behind(column))
                     continue
-                for source in parent.column_rows(column):
+                for source in store.column_rows(column):
                     targets.append(row)
                     sources.append(source)
             # A shortest path never revisits a row. Each intermediate row
@@ -15604,7 +15598,7 @@ class ConceptualSpace(Space):
                                   rows_t.new_tensor(sources), rows_t.new_tensor(targets), rounds, S,
                                   delayed=delayed)
 
-        reached = read_streams(self, closure, axis=1)
+        reached = closure()
         orders = max(2, int(self._symbolic_order)) + 1
         from FieldProjection import field_seats, seated_names
         names, live = seated_names(_concept_alloc_of(self), S, rows_t)
@@ -15621,9 +15615,8 @@ class ConceptualSpace(Space):
         ids = names[torch.where(rows >= 0, rows, S)]
         # The symbols' members, read by every order's way up, made on the
         # host before a forward compiled whole reads them.
-        parent = visible_store(store)
-        if not torch.compiler.is_compiling() and getattr(parent, '_thing_columns', False):
-            parent._symbol_members(device)
+        if not torch.compiler.is_compiling() and getattr(store, '_thing_columns', False):
+            store._symbol_members(device)
         return tuple(caps), rows, ids
 
     def _publish_binding(self, binding):
@@ -15812,10 +15805,9 @@ class ConceptualSpace(Space):
         concept it reads through its weight's sign
         (:meth:`Layers.NotLayer.exchange`); an entry at zero gives nothing. Nothing
         for a concept of order zero, whose both is across basic percepts."""
-        from CandidateGrowth import visible_store
         from ConceptEvidence import both_on_rows
         alloc = getattr(self, '_concept_allocator', None)
-        store = visible_store(None if alloc is None else alloc._layers.get(0))
+        store = None if alloc is None else alloc._layers.get(0)
         S, B = lanes.shape[:2]
         result = lanes.new_zeros(lanes.shape[:-1])
         if store is None or store.values is None or not len(store._index):
@@ -15872,8 +15864,7 @@ class ConceptualSpace(Space):
         source: a symbol gives the rows of the concepts it holds (one pair
         for each); the bias gives ``nVectors``. Empty when none."""
         alloc = getattr(self, "_concept_allocator", None)
-        from CandidateGrowth import visible_store
-        ly = visible_store(None if alloc is None else alloc._layers.get(0))
+        ly = None if alloc is None else alloc._layers.get(0)
         if ly is None or ly.values is None:
             return []
         r = int(row)
@@ -15894,8 +15885,7 @@ class ConceptualSpace(Space):
         reads concept ``source`` (a row), by either option: on the symbol
         that :meth:`things_reading` finds without making."""
         alloc = getattr(self, "_concept_allocator", None)
-        from CandidateGrowth import visible_store
-        ly = visible_store(None if alloc is None else alloc._layers.get(0))
+        ly = None if alloc is None else alloc._layers.get(0)
         if ly is None or self.concept_id_at_row(int(source)) is None:
             return ()
         found = (ly._index.get((int(row), ly.column_of_thing(thing)))
@@ -16017,8 +16007,7 @@ class ConceptualSpace(Space):
         if addresses.ndim == 1:
             addresses = addresses[:, None].expand(-1, B)
         lanes, ids = [], []
-        from CandidateGrowth import visible_store
-        store = visible_store(_concept_alloc_of(self).layer(0))
+        store = _concept_alloc_of(self).layer(0)
         for b in range(B):
             # Every seated concept's own symbol, read or not by a concept
             # above it.
@@ -16049,8 +16038,7 @@ class ConceptualSpace(Space):
         each by its signed weight)."""
         from Layers import thing_values, sigma_read, signed_lanes
         addresses = self._field_inventory_rows() if inventory_rows is None else inventory_rows
-        from CandidateGrowth import visible_store
-        store = visible_store(_concept_alloc_of(self).layer(0))
+        store = _concept_alloc_of(self).layer(0)
         if getattr(store, '_thing_columns', False):
             width = end - start
             if width <= 0 or not len(store.orders) or (not torch.compiler.is_compiling() and not store.nnz):
@@ -16074,7 +16062,7 @@ class ConceptualSpace(Space):
             for order, sigma in zip(store._order_of_sigma, store.orders):
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
-                total = total + sigma.read_lanes(values, columns, local, stream_rows=True)
+                total = total + sigma(values, columns, local, stream_rows=True, paired=True)
             return total
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
@@ -16148,8 +16136,7 @@ class ConceptualSpace(Space):
                 continue
             end = start + count
             rows = torch.arange(start, end, device=field.device)
-            from CandidateGrowth import read_streams, row_scope
-            raw = read_streams(self, lambda: self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous), axis=1)
+            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)
@@ -16163,8 +16150,7 @@ class ConceptualSpace(Space):
                     addresses = inventory
                     hops = []
                     for b in range(B):
-                        with row_scope(self, b):
-                            bound = self._concept_field_store(addresses[:, b] if addresses.ndim == 2 else addresses)
+                        bound = self._concept_field_store(addresses[:, b] if addresses.ndim == 2 else addresses)
                         # Each thing's priority is its concepts' greatest.
                         pole = thing_priorities(bound, p_rel[:, b:b+1])
                         pole = torch.cat((pole, pole.new_zeros(1, 1)))
@@ -16195,8 +16181,7 @@ class ConceptualSpace(Space):
     def cs_reverse_presence(self, field, *, observed=None, inventory_rows=None, stream_batch=True):
         if not stream_batch:
             return self._reverse_presence(field, observed, inventory_rows)
-        from CandidateGrowth import read_streams
-        return read_streams(self, lambda: self._reverse_presence(field, observed, inventory_rows), axis=1)
+        return self._reverse_presence(field, observed, inventory_rows)
 
     def _reverse_presence(self, field, observed, inventory_rows, bound_store=None):
         """Select cases by pi against the field, or choose without a field.

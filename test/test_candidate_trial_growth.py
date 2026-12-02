@@ -7,32 +7,38 @@ import torch
 import CandidateGrowth as growth
 
 
-def test_provisional_sigma_serves_later_reads_without_registering_a_parameter():
+def _look(owner, names, levels, kind_row):
+    model = SimpleNamespace(training=True, _concept_owner=lambda: owner)
+    evidence = torch.stack((levels, torch.zeros_like(levels)), -1)[:, :, None, :]
+    field = SimpleNamespace(concept_ids=torch.tensor(names), evidence=evidence)
+    active = torch.ones(levels.shape[1], dtype=torch.bool)
+    growth.at_look(model, field, active[:, None], active,
+                   forecast=(torch.tensor([kind_row]), torch.ones(len(active), 1)))
+
+
+def test_pi_and_sigma_promote_between_sentences_and_keep_the_optimizer_parameter():
     from test_item17_symbols import _small_space
     owner, store, ids, rows = _small_space()
-    root, first, second, kind, _ = ids
-    # Each concept is read through its own row's symbol.
+    _, first, second, kind, _ = ids
     owner.kind_entry(kind, first)
-    # The kind's entries are its order's Sigma's, whose storage is made once.
     weight = store.sigma_of(rows[3])[1].value
     optimizer = torch.optim.Adam([weight], lr=.01)
-    edges = store._index.copy()
-    sibling, discarded = growth.GrowthTrial(owner), growth.GrowthTrial(owner)
-    with discarded.active():
-        assert discarded.promote(kind, second) == rows[3]
-        assert owner.reads_concept(rows[3], rows[2])
-        projection = growth.visible_store(store)
-        assert projection.nnz == store.nnz + 1
-        local_cost = projection.values.square().sum()
-        assert any(p is weight for p in store.parameters())
-        assert not optimizer.state
-    with sibling.active():
+    held = growth.matrices(owner)
+    selected, rejected = growth.GrowthTrial(owner), growth.GrowthTrial(owner)
+    with selected.active():
+        for _ in range(max(pool.hold for pool in held.values()) + 1):
+            _look(owner, [first, second], torch.ones(2, 1), rows[3])
+            assert not owner.reads_concept(rows[3], rows[2])
+            assert (first, second) not in growth.pair_rows(owner)
+    with rejected.active():
         assert not owner.reads_concept(rows[3], rows[2])
-        assert growth.visible_store(store) is store
-    assert store._index == edges and store.sigma_of(rows[3])[1].value is weight
-    assert torch.equal(torch.autograd.grad(local_cost, weight)[0], 2 * weight)
-    assert weight.grad is None
+    growth.GrowthTrial.commit([selected, rejected], [0])
+    with growth.GrowthTrial(owner).active():
+        assert (first, second) in growth.pair_rows(owner)
+        assert owner.reads_concept(rows[3], rows[2])
+    assert store.sigma_of(rows[3])[1].value is weight
     assert optimizer.param_groups[0]['params'] == [weight]
+    assert not optimizer.state and weight.grad is None
 
 
 def test_mixed_winners_replay_observations_in_look_then_stream_order(monkeypatch):
@@ -43,6 +49,11 @@ def test_mixed_winners_replay_observations_in_look_then_stream_order(monkeypatch
         return ({value: .5}, {value: 1.}, [(value, .25)])
     left.looks = [{0: observation(1), 1: observation(2)}, {0: observation(3)}]
     right.looks = [{0: observation(4), 1: observation(5)}, {0: observation(6), 1: observation(7)}]
+    for trial in (left, right):
+        trial.looks = [growth.CandidateLook(torch.tensor([b in entries for b in range(2)]), entries)
+                       for entries in trial.looks]
+    # The captured reading has a padded observation after stream 1 closed.
+    left.looks[1].events[1] = observation(8)
     actual = []
     monkeypatch.setattr(growth, 'pi_step', lambda owner, sentence: actual.append(('pi', sentence)))
     monkeypatch.setattr(growth, 'sigma_step', lambda owner, present, expected:
@@ -68,11 +79,12 @@ def test_published_pairs_cannot_be_renominated_by_later_winning_reads(native):
             values = torch.tensor([read.get(name, 0.) for name in bound.tolist()])
             read = (bound, values, torch.arange(len(bound)), len(bound))
         return read, read, []
-    retained.looks = [{0: observation(first_read), 1: observation(next_read)} for _ in range(6)]
+    retained.looks = [growth.CandidateLook(torch.ones(2, dtype=torch.bool),
+        {0: observation(first_read), 1: observation(next_read)}) for _ in range(6)]
     for space in (baseline, owner):
         growth.matrices(space)
     for turn in retained.looks:
-        for present, sentence, expected in turn.values():
+        for present, sentence, expected in turn.events.values():
             growth.pi_step(baseline, sentence)
             growth.sigma_step(baseline, present, expected)
     growth.GrowthTrial.commit([retained], [0, 0])
@@ -115,34 +127,23 @@ def test_trial_restores_on_error_and_retained_forecast_only_has_winner_gradients
     assert right_grad.tolist() == [1., 0.]
 
 
-def test_mixed_streams_read_their_own_promotions_and_compact_live_rows():
+def test_mixed_streams_share_topology_and_only_retained_observations_promote():
     from test_item17_symbols import _small_space
-    from FieldProjection import close
-    owner, store, ids, rows = _small_space()
+    owner, _, ids, rows = _small_space()
     _, first, second, kind, _ = ids
-    # Each concept is read through its own row's symbol.
-    owner.kind_entry(kind, first)
-    trial = growth.GrowthTrial(owner)
-    trial.streams[1] = private = growth.GrowthTrial(owner)
-    with private.active():
-        private.promote(kind, second)
-    evidence = torch.zeros(5, 3, 1, 2)
-    evidence[2, :, 0, 0] = .7
-    evidence.requires_grad_()
-    with trial.active():
-        visible = close(owner, rows, evidence)[3, :, 0, 0]
-        live = torch.tensor([False, True, True])
-        compact = growth.read_streams(owner, lambda: torch.full((2,), growth.visible_store(store).nnz),
-                                      axis=0, live=live)
-    with private.active():
-        reference = close(owner, rows, evidence[:, 1:2])[3, 0, 0, 0]
-    assert reference > 0
-    assert visible.tolist() == [0., reference.item(), 0.]
-    assert compact.tolist() == [store.nnz + 1, store.nnz]
-    gradient, = torch.autograd.grad(visible.sum(), evidence)
-    reference_gradient, = torch.autograd.grad(reference, evidence)
-    assert reference_gradient[2, 1, 0, 0] > 0
-    assert torch.equal(gradient[2], reference_gradient[2])
+    held = growth.matrices(owner)
+    left, right = growth.GrowthTrial(owner), growth.GrowthTrial(owner)
+    for trial, values in ((left, [1., 0.]), (right, [0., 1.])):
+        with trial.active():
+            for _ in range(max(pool.hold for pool in held.values()) + 1):
+                _look(owner, [first, second], torch.tensor(values).expand(2, 2), rows[3])
+                assert not growth.pair_rows(owner)
+    growth.GrowthTrial.commit([left, right], [1, 0])
+    assert not growth.pair_rows(owner)
+    assert not owner.reads_concept(rows[3], rows[2])
+    growth.GrowthTrial.commit([left, right], [0, 1])
+    assert (first, second) in growth.pair_rows(owner)
+    assert owner.reads_concept(rows[3], rows[2])
 
 
 def test_rejected_trial_preserves_an_existing_adam_moment():
@@ -322,39 +323,26 @@ def test_distinct_observed_nominations_match_serial_eviction():
             assert torch.equal(getattr(batched, name), getattr(reference, name)), name
 
 
-def test_departures_inherit_one_opening_in_independent_mtm_slots(monkeypatch):
+def test_departures_share_the_opening_and_keep_their_own_later_observations(monkeypatch):
     from test_item17_symbols import _small_space
     owner, _, _, _ = _small_space()
-    owner.mtm.reserve_relation_trials(1, 4, owner.similarity_codebook.W.device)
-    model = SimpleNamespace(explore_paths=2)
     observed = []
-    def look(*_, forecast=None, binding=None):
-        trial = growth._current_trial
-        observed.append(trial.path)
-        trial.looks.append({0: ('opening',)})
-        stream = growth.GrowthTrial(owner, path=trial.path, stream=0)
-        trial.streams[0] = stream
-        with stream.active():
-            pool = growth.matrices(owner)['sigma']
-            pair = pool.refs.new_tensor([[2, 4]])
-            pool.observe(pair, pair[:, 0], pool.activity.new_ones(1), pair[:, 1], pool.activity.new_ones(1))
+    def look(*args):
+        observed.append(growth._current_trial)
+        growth._current_trial.looks.append({0: ('opening',)})
     monkeypatch.setattr(growth, 'at_look', look)
-    greedy = growth.GrowthTrial(owner, path=0)
-    with greedy.active():
-        opening = growth.at_opening(model, None, None, None)
-    slots = [opening.streams[0].candidates['sigma'], greedy.streams[0].candidates['sigma']]
-    slots[1].held.add_(5)
-    for path in (1, 2):
-        child = growth.GrowthTrial(owner, path=path)
+    first = growth.GrowthTrial(owner)
+    with first.active():
+        opening = growth.at_opening(None, None, None, None)
+    first.looks.append({0: ('first',)})
+    for _ in range(2):
+        child = growth.GrowthTrial(owner)
         with child.active():
-            assert growth.at_opening(model, None, None, None, prior=opening) is opening
+            assert growth.at_opening(None, None, None, None, prior=opening) is opening
         assert child.looks == [{0: ('opening',)}]
-        held = child.streams[0].candidates['sigma']
-        assert torch.equal(held.held, slots[0].held) and int(held.held[1]) == 1
-        held.held.add_(path)
-        slots.append(held)
-    assert observed == [0]
-    assert len({pool.refs.data_ptr() for pool in slots}) == 4
+        child.looks.append({0: ('child',)})
+    assert observed == [first]
+    assert first.looks == [{0: ('opening',)}, {0: ('first',)}]
 
 
 def test_native_pair_candidates_preserve_lru_tallies_and_admission_order():

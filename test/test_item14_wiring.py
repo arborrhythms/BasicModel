@@ -921,7 +921,7 @@ def test_a_definitions_entry_on_a_basic_percept_reads_its_presence_by_signed_wei
     def read(present):
         lanes = torch.zeros(1, 1, 1, 2)
         lanes[0, 0, 0, 0] = present
-        return FieldProjection._close(cs, [x], torch.zeros(1, 1, 1, 2), (lanes, torch.tensor([p])))[0, 0, 0]
+        return FieldProjection.close(cs, [x], torch.zeros(1, 1, 1, 2), (lanes, torch.tensor([p])))[0, 0, 0]
     present, absent = read(1.), read(0.)
     print(dict(present=present.tolist(), absent=absent.tolist()))
     torch.testing.assert_close(present, torch.tensor([0., float(torch.tanh(torch.tensor(.5)))]))

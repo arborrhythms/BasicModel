@@ -44,6 +44,43 @@ class SentenceFork:
         self.phase = None
         self.reservoir = [None] * max(1, int(capacity))
 
+    def loop_state(self, stm, lang, latches, compounds, closing_budget):
+        """Reserve the same grammar prefix saved at an eligible operation inside a word."""
+        if self.explore:
+            return self.joined, self.taken
+        if all(item is not None for item in self.reservoir):
+            return self.count, tuple(self.reservoir)
+        from torch.utils._pytree import tree_map
+        # Only the operation values, relation flags, and case journal are local
+        # to a word's three choices and its bounded closing.
+        width = 3 + closing_budget
+        case = lang[31:]
+        if case:
+            case = (*case[:3], case[3][:, :width], case[4][:, :width], case[5])
+        row = self.selected
+        state = (lang, stm, row, lang[7], lang[8], lang[9], lang[1:6],
+                 *lang[12:19], lang[19][:, :width], lang[20], lang[21][:, :width],
+                 lang[22], lang[23], lang[24], self.word, self.word, row, row,
+                 lang[0], row[:, None], row[:, None], row, lang[25], case)
+        empty = tree_map(torch.zeros_like, dict(state=state, latches=latches, inverse_prefix=compounds,
+                                               word=self.word, slot=self.slot, action=self.action, valid=row))
+        return self.count, tuple(empty if item is None else item for item in self.reservoir)
+
+    def use_loop_state(self, packed):
+        if self.explore:
+            self.joined, self.taken = packed
+        else:
+            self.count, reservoir = packed
+            self.reservoir = list(reservoir)
+
+    def at_round(self, packed, compounds):
+        """A local view. Changes to its reservoir become the next round's operands."""
+        current = object.__new__(SentenceFork)
+        current.__dict__.update(self.__dict__)
+        current.inverse_candidates = compounds
+        current.use_loop_state(packed)
+        return current
+
     def record(self, choice, slot, state, *, word, latches):
         if self.explore:
             at = self.selected & self.current_rows & (self.slot == slot)

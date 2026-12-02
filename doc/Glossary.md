@@ -369,7 +369,10 @@ it would join. It starts at nothing, is read as an entry is, and is promoted
 or forgotten by its value as a member. A Pi's candidate is offered by what is
 found together, and is worth what both of its constituents say of it: one
 present without the other counts against it. A Sigma's candidate is offered by
-a thing found where a kind was expected. In the source: MTM's candidate
+a thing found where a kind was expected. All looks in a sentence read the
+same promoted rows and entries. At sentence close, MTM weighs the observations
+from each stream’s retained reading in look and stream order. The next
+sentence can read the resulting promotions. In the source: MTM's candidate
 rows, `MTMPairRows` beside the Pi and `MTM1` beside the Sigma
 (`CandidateGrowth`).
 

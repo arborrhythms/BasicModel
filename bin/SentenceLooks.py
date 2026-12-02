@@ -491,9 +491,9 @@ class Looks:
         look's request read: at the first round as the sentence begins,
         after it as the last look's reduces left it. :meth:`begin`, then
         :meth:`step` once per round until it returns False (``done`` taken
-        in every row), then :meth:`end`. Under a forward compiled whole the
-        loop makes a fixed number of rounds, the walk's work budget
-        (``attentionBudget``), each row's rounds after its ``done`` masked."""
+        in every row), then :meth:`end`. The canonical sentence executor carries
+        these steps through a native while loop during training and evaluation.
+        Its trace has room for the walk's work budget and its closing choice."""
         model = self.model
         self._stack = stack
         stm = model.conceptualSpace.stm.model_state
@@ -502,7 +502,7 @@ class Looks:
             self.begin(stack)
             if self._walk_state is not None:
                 import util
-                if self.compose_state is not None and util.TheCompileBackend != 'none' and not self._walk_state.compiling:
+                if self.compose_state is not None and (self._walk_state.compiling or util.TheCompileBackend != 'none'):
                     self._run_compose_loop()
                 elif self._walk_state.compiling:
                     for _ in range(max(1, int(model.attention_budget))):
@@ -528,6 +528,8 @@ class Looks:
             seats=ids.new_zeros(budget), shared=flag.new_zeros(budget))
         if self.model.training and s.forecasts is not None:
             observations.update({name: score.new_zeros(budget) for name in ('concepts', 'symbols', 'percepts')})
+            if self.model._sentence_training:
+                observations['kind_forecast'] = score.new_zeros(budget, batch, len(s.forecasts.higher_rows))
         if self.look_credit is not None and s.bank.surface_width and self.look_credit.observed.shape[-1]:
             observations.update(error=score.new_zeros(budget, batch), mass=score.new_zeros(budget, batch),
                                 scored=flag.new_zeros(budget, batch))
@@ -573,7 +575,7 @@ class Looks:
             return tree_unflatten(columns, spec)
 
         def pack(state):
-            values = tree_flatten(state)[0]
+            values = spec.flatten_up_to(state)
             return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
 
         def condition(*tensors):
@@ -610,24 +612,40 @@ class Looks:
         (self._compose_rounds, _, _, _), self._look_inputs, reading, grammar, receipts, prediction = unpack(result)
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
-        walk.taken = int(walk.history.turn)
-        self._round_count = int(self._compose_rounds.turn)
+        # A captured forward exports fixed-width columns. The activity flags
+        # distinguish the executed turns; the recurrence itself stops at done.
+        capturing = torch.compiler.is_compiling()
+        walk.taken = budget if capturing else int(walk.history.turn)
+        self._round_count = budget + 1 if capturing else int(self._compose_rounds.turn)
         self._decision_count = self._field_count = walk.taken
         if not walk.taken:
             return
         close_state(grammar)
         if prediction is not None:
             from ConceptSpread import write_look
-            write_look(s.owner, s.forecasts.inventory_rows(), prediction)
+            rows = s.forecasts.inventory_rows()
+            if capturing:
+                write_look(s.owner, rows, prediction, active=walk.history.turn > 0)
+            else:
+                write_look(s.owner, rows, prediction)
         columns = self._look_inputs.history.observations
+        if self.model.training and self.model._sentence_training:
+            from CandidateGrowth import at_look
+            for turn, entry in enumerate(self.fields[1:]):
+                forecast = (s.forecasts.higher_rows, columns['kind_forecast'][turn]) if s.forecasts is not None else None
+                at_look(self.model, entry['field'], entry['extent'], entry['active'], forecast=forecast)
         if self.model.training and s.forecasts is not None:
-            s.owner._expectation_stages = dict(getattr(s.owner, '_expectation_stages', None) or {},
-                **{name: columns[name][walk.taken - 1] for name in ('concepts', 'symbols', 'percepts')})
+            stages = getattr(s.owner, '_expectation_stages', None) or {}
+            last = (walk.history.turn - 1).clamp_min(0).reshape(1)
+            s.owner._expectation_stages = dict(stages, **{name: torch.where(walk.history.turn > 0,
+                columns[name].index_select(0, last)[0], stages.get(name, columns[name].new_zeros(())))
+                for name in ('concepts', 'symbols', 'percepts')})
         if self.look_credit is not None and 'scored' in columns:
             self.look_credit.terms.extend(zip(*(columns[name][:walk.taken].unbind()
                                                for name in ('error', 'mass', 'scored')), strict=True))
         interpreted = self._look_inputs.history.decisions['interpreted'][:walk.taken]
-        for turn in interpreted.any(-1).nonzero().flatten().tolist():
+        turns = range(budget) if capturing else interpreted.any(-1).nonzero().flatten().tolist()
+        for turn in turns:
             record(turn + 1, interpreted[turn], tree_map(lambda col: col[turn], receipts))
 
     def round_column(self, name):
@@ -849,9 +867,8 @@ class Looks:
                 owner._concept_delay_previous.copy_(primed[0].transpose(0, 1))
                 owner._concept_delay_current.zero_()
         if regions:
-            from CandidateGrowth import visible_store
             from ConceptSpread import definition_depth
-            _store = visible_store(owner._concept_allocator.layer(0))
+            _store = owner._concept_allocator.layer(0)
             _V = int(owner.nVectors)
             _store.spread_indices(_V, own.device)
             definition_depth(_store, _V, _store.inventory_indices(_V, own.device))
@@ -894,7 +911,10 @@ class Looks:
         # forecast and stay valid while other paths run.
         kind_forecast = None if prediction is None else (
             forecasts.higher_rows, prediction[:, forecasts.order_zero_width:, 0])
-        at_look(model, look_field, extent, rows, forecast=kind_forecast)
+        if scheduled is None:
+            at_look(model, look_field, extent, rows, forecast=kind_forecast)
+        elif model.training and model._sentence_training and kind_forecast is not None:
+            measurements['kind_forecast'] = kind_forecast[1]
         entry = dict(field=look_field, extent=extent, active=rows, surprise=surprise, prediction=prediction, measurements=measurements)
         replay = masked = None
         exploit = state.exploit

@@ -65,7 +65,6 @@ def test_with_nothing_above_order_zero_the_reconstruction_is_the_order_zero_one(
     above are at zero: a
     concept whose weights are all nothing returns nothing to the rows it
     reads."""
-    from CandidateGrowth import visible_store
     cs, sigma, (x, y, A), concepts = _kind()
     n = sigma.nOutput
     order_zero = sigma.reverse(concepts[:n, ..., 0] - concepts[:n, ..., 1], [0, 1])
@@ -148,9 +147,8 @@ def test_a_read_above_order_zero_teaches_the_wiring():
     """The read above order zero goes through each order's own Sigma; a
     read that keeps a gradient is kept for the wiring's loss, whose
     gradient moves the wiring's positions."""
-    from CandidateGrowth import visible_store
     cs, (x, y, A), _ = _read_kind()
-    store = visible_store(cs._concept_allocator.layer(0))
+    store = cs._concept_allocator.layer(0)
     store.wiring_loss()
     opening = torch.zeros(cs._order_caps()[0], 1, 1, 2)
     opening[x, 0, 0, 0], opening[y, 0, 0, 0] = .3, .6
@@ -236,7 +234,6 @@ def _read_up_and_back(entries):
     order (:meth:`Spaces.ConceptualSpace.cs_forward_content`) and the field
     goes back down as the reconstruction takes it. ``A``'s value and the
     gradient of the reconstruction alone on each of its entries."""
-    from CandidateGrowth import visible_store
     cs = _cs(nS=64, order=2)
     x, y = _mint_row(cs, 0, 9001), _mint_row(cs, 0, 9002)
     A = _mint_row(cs, 1, 9101)
@@ -244,7 +241,7 @@ def _read_up_and_back(entries):
     _order_zero(cs, (x, 0, .5), (y, 1, .25))
     for part in (x, y):
         weigh(cs, cs.add_concept_edge(A, part), 1.)
-    store = visible_store(cs._concept_allocator.layer(0))
+    store = cs._concept_allocator.layer(0)
     for part, entry in zip((x, y), entries):
         weigh(cs, cs.add_concept_edge(A, part), entry)
     opening = torch.zeros(cs._order_caps()[0], 1, 1, 2)

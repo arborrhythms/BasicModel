@@ -7242,14 +7242,17 @@ class SelectedSigma(Layer):
         total = torch.where(live.reshape(*live.shape, *([1] * (total.ndim - live.ndim))), total, total.new_zeros(()))
         return total, x, s
 
-    def forward(self, values, inputs, rows, *, stream_rows=False):
-        """Each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
+    def forward(self, values, inputs, rows, *, stream_rows=False, paired=False, presence=False):
+        """With paired inputs return both output lanes. With scalar inputs return
+        each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
         values ``values`` ``[P, ...]`` of inputs ``inputs`` ``[P]`` (each
         for less against :meth:`NotLayer.difference`, or at order zero
         each presence), each read by its value or its not-value. An input
         not among ``inputs`` reads zero, and each input is read once, at its
         first place. With ``stream_rows``, ``rows`` ``[R, B]`` gives each
         stream's own output seats. Each value is from -1 to 1."""
+        if paired:
+            return self.read_lanes(values, inputs, rows, stream_rows=stream_rows, presence=presence)
         if not self.negation.scale:
             return self.read_lanes(signed_lanes(values), inputs, rows, stream_rows=stream_rows)[..., 0]
         return self._forward_signed(values, inputs, rows, stream_rows)
@@ -7675,7 +7678,8 @@ class OrderZeroWiring(nn.Module):
     def wiring_loss(self):
         """The wiring space's loss over the reads kept since the last and
         the stated pairs (:meth:`WiringSpace.loss`)."""
-        return self.wiring.loss(self._stated())
+        stated = getattr(self, '_compiled_stated', None) if torch.compiler.is_compiling() else None
+        return self.wiring.loss(self._stated() if stated is None else stated)
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
@@ -9370,10 +9374,6 @@ class ConceptStore(Layer):
         seated is missing: it contributes no evidence, as a source outside
         the field.
         """
-        from CandidateGrowth import visible_store
-        projected = visible_store(self)
-        if projected is not self:
-            return projected.bind(inventory_rows)
         if not self._thing_columns:
             return SparseLayer.bind(self, inventory_rows)
         device = self._device()
