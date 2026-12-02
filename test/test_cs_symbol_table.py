@@ -163,11 +163,13 @@ def test_singleton_populates_one_untyped_edge():
     """Min-support exemption: the singleton's weighted reading is its ONE
     untyped edge onto the constituent's global row (v3)."""
     cs = _cs_sparse_active()
-    _word, A = recurrent_interpretation(cs, [1], 2, key="w")   # order-0 sym
+    # A word is an order-0 symbol; it names no object by reading alone.
+    A, _ = recurrent_interpretation(cs, [1], 2, key="w")
     S = class_over(cs, [('sym', A)])
     assert cs._concept_source_order(S) == 1
     row = cs._csw_rows[(1, S)]
-    assert cs.concept_weights(row) == [(cs._csw_rows[(0, A)], 1.0)]
+    # The edge is stated and given no value (System 1 weights by experience).
+    assert [source for source, _ in cs.concept_weights(row)] == [cs._csw_rows[(0, A)]]
 
 
 
@@ -196,7 +198,10 @@ def test_interpret_word_accumulates_word_parts():
 
 def test_object_symbol_is_refinable_not_yet_identity():
     cs = _cs()
-    _, B = recurrent_interpretation(cs, [65, 66, 67], WORD)
+    A, _ = recurrent_interpretation(cs, [65, 66, 67], WORD)
+    # A word names no object by reading alone; one is supplied.
+    from reading_fixtures import supply_object
+    B = supply_object(cs, A)
     # B starts as a 1-part/1-whole tie (ATOM <= UNIVERSE) -- structurally an
     # identity SHAPE, but it is the unspecified poles awaiting refinement, so it
     # is still in the active set until the lifecycle specializes it.
@@ -303,7 +308,8 @@ def test_prune_removes_bias_edge_of_dropped_everything():
     physical edge pruning can retire is the EVERYTHING bias -- global
     (row, nVectors) -- of a pool concept once a tighter whole is linked."""
     cs = _cs_sparse_active()
-    _word, A = recurrent_interpretation(cs, [1], 2, key="w")   # A: order-0 sym
+    # A word is an order-0 symbol; it names no object by reading alone.
+    A, _ = recurrent_interpretation(cs, [1], 2, key="w")        # A: order-0 sym
     c = cs.new_concept()
     cs.add_part(c, ("sym", A))                       # order 1
     cs.add_whole(c, EVERYTHING)
@@ -312,7 +318,8 @@ def test_prune_removes_bias_edge_of_dropped_everything():
     before = ly.nnz
     row = cs._csw_rows[(1, c)]
     bias = int(cs.nVectors)
-    assert (bias, 1.0) in cs.concept_weights(row)
+    # The bias edge is stated and given no value.
+    assert bias in [col for (col, _w) in cs.concept_weights(row)]
     cs.add_whole(c, 42)                              # a tighter whole arrives
     cs.prune_concept_links()
     assert ly.nnz == before - 1                      # the bias edge retired

@@ -188,7 +188,8 @@ def test_g2_generated_leaf_without_object_uses_same_resolver(monkeypatch, kind, 
     expected = f.identities[target]
     marker = f'm{kind}{other}'
     word = recurrent_word(f.cs.interpret, [100+kind*4+other], (), form=marker)
-    assert f.cs.interpret.forward(word) == word and f.cs.interpret.no_object(word)
+    # A word with no object has none: interpret reads it as None.
+    assert f.cs.interpret.forward(word) is None and f.cs.interpret.no_object(word)
     from Spaces import _concept_alloc_of
     assert word in _concept_alloc_of(f.cs).word_forms[marker]
     assert word in f.cs.word_concepts(marker)

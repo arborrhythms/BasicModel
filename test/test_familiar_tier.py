@@ -41,7 +41,9 @@ def test_symbol_and_promoted_occurrence_members_have_the_same_definition():
     second = index_part_row(cs, ids[0], cs.concept_id_at_row(other_base))
     index_part_row(cs, (OCCURRENCE,key[-1]), second)
     left,right = cs._concept_row_of(first),cs._concept_row_of(second)
-    assert dict(cs.concept_weights(left)) == dict(cs.concept_weights(right)) == {a:1.,b:1.}
+    # Each states the same members, and gives them no value (System 1
+    # weights by experience).
+    assert set(dict(cs.concept_weights(left))) == set(dict(cs.concept_weights(right))) == {a,b}
     torch.testing.assert_close(cb.lookup_rows(left),cb.lookup_rows(right))
     assert not cb.W[[left,right],:3].any()
     assert not cb.mereology.placement_witnesses[[left,right]].any()
@@ -59,7 +61,8 @@ def test_transient_occurrence_is_deferred_and_covered_when_its_symbol_arrives():
     assert not cs.concept_weights(row) and cb.mereology.placement_witnesses[row] == 0
     pointers = cb.W.data_ptr(),cb.mereology.placement.data_ptr()
     cs.mtm.promote(key, cs.concept_id_at_row(b))
-    assert dict(cs.concept_weights(row)) == {b:1.}
+    # The arriving symbol is stated as a member, and given no value.
+    assert set(dict(cs.concept_weights(row))) == {b}
     assert not cb.lookup_rows(row)[:3].any()
     from ConceptPlacement import seed
     torch.testing.assert_close(cb.mereology.placement[row], seed(cs.concept_id_at_row(row), cb.mereology.placement[row]))
@@ -232,7 +235,9 @@ def test_candidate_promotion_keeps_weighted_definition_and_no_inherited_place_or
     symbol, = cs.mtm.promote_candidates(cs)
     row = cs._concept_row_of(symbol)
     assert cs.mtm.entries[key].symbol == symbol
-    assert dict(cs.concept_weights(row)) == {a:2.,b:1.}
+    # The mint states the support's members and gives them no value: each
+    # entry begins as any new entry does (System 1 weights by experience).
+    assert set(dict(cs.concept_weights(row))) == {a,b}
     assert not cb.lookup_rows(row)[:3].any()
     from ConceptPlacement import seed
     torch.testing.assert_close(cb.mereology.placement[row], seed(cs.concept_id_at_row(row), cb.mereology.placement[row]))

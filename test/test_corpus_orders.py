@@ -44,7 +44,8 @@ def test_two_witnessed_individuals_name_a_kind_without_forcing_any_order():
     pointer = alloc.singleton_values.data_ptr()
     symbol_equality(cs, store, left, word)
     assert alloc.order_of(word) == 0
-    assert cs.interpret.forward(word) == word
+    # One witness names no object yet: interpret reads None.
+    assert cs.interpret.forward(word) is None
     symbol_equality(cs, store, other, word)
     assert not cs.definitions.objects(word)
     symbol_equality(cs, store, third, word)
@@ -67,7 +68,7 @@ def test_an_unbound_label_keeps_first_witnesses_of_different_orders_independent(
     for close in calls if member_first else reversed(calls):
         close()
     assert len(alloc.raised) == before
-    assert cs.interpret.forward(word) == word and alloc.order_of(word) == 0
+    assert cs.interpret.forward(word) is None and alloc.order_of(word) == 0
     snapshots = [entry for entry in alloc.singleton_members.values()
                  if entry[0][1] in (individual, occurrence)]
     assert len(snapshots) == 2

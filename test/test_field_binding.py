@@ -16,8 +16,9 @@ from test_concept_memberships import binary_features
 def test_bound_field_can_include_unwritten_inventory_addresses():
     cs = _cs(nS=128, order=2)
     store = Spaces._concept_alloc_of(cs).layer()
-    # A definition-free store may precede the expanded inventory.
-    store.grow_inventory(128)
+    # The store is preallocated to the whole inventory, and holds no
+    # definition yet: its addresses are there, unwritten.
+    assert store.nOutput == cs.nVectors == 128
     view = cs._concept_field_store(torch.tensor([0, 112, 127, -1]))
     assert view.nnz == 0 and view.nOutput == 4
 
@@ -31,6 +32,7 @@ import torch
 
 import Spaces
 from PerceptProperties import PrimitiveProperties
+from symbol_fixtures import readable
 from test_cs_sparse_weights import _cs
 from test_structural_checkpoint import _model_with
 
@@ -116,6 +118,8 @@ def test_one_active_percept_reaches_every_referencing_concept():
 ])
 def test_observed_complement_is_pooled_inside_one_bracket(bracket, expected):
     cs = with_own_codes(_cs(), (48, 49))
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     primitive = PrimitiveProperties(1)
     primitive.teach(0, [48, 49], [0., 1.])
     basic_feature(cs, 0, "ws", 0, size=1.0, parts=(48, 49))

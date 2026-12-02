@@ -35,6 +35,8 @@ def test_production_snap_background_is_neither(parts):
 def test_membership_read_keeps_both_until_symbol_readout():
     from basic_fixtures import with_own_codes
     cs = with_own_codes(_cs(), (48, 49))
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     native, extents = binary_features(cs, torch.tensor([[49, 48]]))
     read = cs.cs_read_memberships(native, extents)
     field = cs._percept_field

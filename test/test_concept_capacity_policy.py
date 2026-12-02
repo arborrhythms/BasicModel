@@ -80,7 +80,8 @@ def _allocator_snapshot(cs):
     return {
         "next_id": int(alloc.next_id),
         "placement": dict(alloc.concepts),
-        "definitions": dict(cs.definitions._rows),
+        "definitions": {int(word): tuple(cs.definitions.objects(word))
+                        for word in cs.definitions.word_ids},
         "relate_idx": dict(alloc.relate_idx),
         "constituents": {
             key: list(value) for key, value in layer._constituents.items()
@@ -158,8 +159,12 @@ def test_rejected_word_does_not_consume_location_fallback_rows(remaining):
     for row in range(cs._order_caps()[0] - remaining):
         force_order(cs, 1000 + row, 0)
         cs._csw_concept_row(0, 1000 + row)
-    store = cs.definitions._store()
-    cs._concept_allocator.next_id = store.capacity
+    # The form was read before; this reading is the one that would nominate
+    # it, and the definition store has no handle left for it.
+    from nomination_fixtures import short_of_nomination
+    short_of_nomination(cs.interpret, [10, 11], (0,), form='new')
+    alloc = cs._concept_allocator
+    alloc.next_id = alloc.parts.capacity
     before = _allocator_snapshot(cs)
     spans = torch.tensor([[[0, 2]]])
     cs._autobind_property_concepts(
@@ -177,6 +182,10 @@ def test_rejected_mixed_type_word_suppresses_every_overlapping_ws_span():
     for row in range(cs._order_caps()[0]):
         force_order(cs, 1000 + row, 0)
         cs._csw_concept_row(0, 1000 + row)
+    # The form was read before; this reading is the one that would nominate
+    # it, and order zero has no row left for it.
+    from nomination_fixtures import short_of_nomination
+    short_of_nomination(cs.interpret, [10, 11, 12, 13], (0,), form='abc1')
     before = _allocator_snapshot(cs)
     ws = _property_ws(torch.tensor([[[0, 3], [3, 4]]]))
     cs._autobind_property_concepts(
