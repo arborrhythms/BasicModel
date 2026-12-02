@@ -8,6 +8,9 @@ from Meaning import frozen_metadata
 def detached(value):
     if torch.is_tensor(value):
         return value.detach()
+    if hasattr(value, 'mapped'):
+        # A view over a path's looks (:class:`SentenceLooks.LookFields`).
+        return value.mapped(detached)
     if isinstance(value, dict):
         return {key: detached(item) for key, item in value.items()}
     if isinstance(value, MappingProxyType):
@@ -30,6 +33,8 @@ def released(value):
     of it changed. Modules are returned as they are."""
     if torch.is_tensor(value):
         return value.detach() if value.grad_fn is not None else value
+    if hasattr(value, 'mapped'):
+        return value.mapped(released)
     if isinstance(value, (dict, MappingProxyType)):
         items = {key: released(item) for key, item in value.items()}
         if all(items[key] is item for key, item in value.items()):
