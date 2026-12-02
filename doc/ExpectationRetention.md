@@ -16,9 +16,10 @@ estimates a sentence. No read is made at a sentence's close or for the next
 row of a document, no sentence is taken as a target, and nothing answers what
 comes next.
 
-`SymbolExpectation` owns one activation predictor shared by two reads during
-the read of a sentence: the word read (`WordArrivals`) and the field read of
-the symbols a word's composition gives (`SymbolField`). It predicts
+`SymbolExpectation` owns one activation predictor used during
+composition for the field of symbols produced by the grammar (`SymbolField`).
+An explicitly requested lexical evaluation can read the same predictor over
+a word bank (`WordArrivals`). It predicts
 independent for/against activations over native identity rows, over the whole
 symbol bank. It has no byte, ARMA, root-only or slot-structured prediction
 head.
@@ -225,8 +226,7 @@ an untaught `attend` asks as it would without them. The comparison is reported a
 not a cost: expectation is taught stage by stage at each look, by what the
 look brings at each order. The concept and basic percept targets both pool the
 for and against lanes within the same looked-at extent. Both stages use the
-observations held before the current look. An interpreted word may subsequently
-be scored by symbol expectation.
+observations held before the current look. Interpretation passes an occurrence to the grammar.
 
 ## The observation and its surprise
 
@@ -258,14 +258,11 @@ mask of a nested question follows its owned occurrence on the controller's
 ordinary work meter. The held prior remains immutable when its local loss is
 replayed against a newly arrived observation.
 
-An order-zero arrival has two local training reads of the shared head: the
-word read predicts the next admitted word from its preceding word context;
-the S read predicts the symbolic field before the ensuing composition and
-scores the resulting field. These distinct causal contexts and targets are
-intentional. They do not apply the content gain twice. Each local loss keeps
-its declared weight (`expectation.word` at `wordExpectationLossWeight`,
-`expectation.symbols` at `symbolFieldLossWeight`); neither enters the R+A
-judge.
+During composition the percept and concept stages receive their own illumination
+errors. The S read predicts the symbolic field before composition and scores
+the resulting field (`expectation.symbols` at `symbolFieldLossWeight`).
+A lexical evaluation can explicitly score word candidates. The sentence
+compose loop carries no word prefix and charges no next-word objective.
 
 Source encodings, observed targets, thought effects and durable history are
 detached. Only the expectation maps (the shared predictor, the read to a

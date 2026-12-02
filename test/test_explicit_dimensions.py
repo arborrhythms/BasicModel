@@ -198,19 +198,17 @@ def _run_xor_grammar_in_process():
     from collections import defaultdict
     from unittest.mock import patch
     from Models import BasicModel, ModelFactory
-    from SentenceLooks import WordForecast
+    from SentenceLooks import Looks
     arrivals = defaultdict(list)
-    arrive = WordForecast.arrive
+    arrive = Looks._arrive
     commit = BasicModel._commit_sentence
 
-    def capture_arrival(forecast, index, rows, lanes):
-        # The grammar receives occurrences one at a time. Record each handoff
-        # before composition or reconstruction can reorder it.
-        if not forecast.model._sentence_training:
-            forms = forecast.model._attention_forms[0]
-            for row in rows.nonzero().flatten().tolist():
-                arrivals[row].append(forms[row][int(index)])
-        return arrive(forecast, index, rows, lanes)
+    def capture_arrival(looks, receive, reading, fragment, index, interpreted):
+        if not looks.model._sentence_training:
+            forms = looks.model._attention_forms[0]
+            for row in interpreted.nonzero().flatten().tolist():
+                arrivals[row].append(forms[row][int(index[row])])
+        return arrive(looks, receive, reading, fragment, index, interpreted)
 
     def capture(model, state, sid, active, *args):
         if not model._sentence_training:
@@ -223,7 +221,7 @@ def _run_xor_grammar_in_process():
             model._grammar_gate_reconstructions = texts
             model._grammar_gate_unavailable = unavailable.detach().cpu().tolist()
         return commit(model, state, sid, active, *args)
-    with patch.object(WordForecast, 'arrive', capture_arrival), patch.object(BasicModel, '_commit_sentence', capture):
+    with patch.object(Looks, '_arrive', capture_arrival), patch.object(BasicModel, '_commit_sentence', capture):
         results = ModelFactory.run("data/XOR_grammar.xml")
     model = results[0][2]  # (name, rCorrect, model)
     # One reconstruction (seventeenth pass, item 8): the open field's

@@ -89,7 +89,7 @@ def test_word_distribution_score_uses_final_active_word_per_row():
                         [[0.,0.],[0.,1.],[0.,1.]]])
     active=torch.tensor([[True,True,False],[True,True,False],[False,True,True],[False,True,True]])
     model=SimpleNamespace(symbolSpace=SimpleNamespace(expectation=layer),
-        _word_expectation_input=(codes,None,None,None),
+        _attention_forms=(None,None,codes,None),
         _attention_words=SimpleNamespace(accepted=active),
         inputSpace=SimpleNamespace(_word_active_mask=active))
     scores,targets,predictions,counts=gate.word_candidate_scores(model,choices=2)
@@ -122,7 +122,7 @@ def test_candidate_waves_preserve_the_complete_choice_bank(monkeypatch):
         words = torch.zeros(len(texts), width, 1)
         for row, text in enumerate(texts):
             words[row, counts[row]-1, 0] = int(text.split()[-1])
-        model._word_expectation_input = (words,)
+        model._attention_forms = (None,None,words,None)
         model.inputSpace._word_active_mask = active
         model._attention_words = SimpleNamespace(accepted=active)
     model._lex_embed_stem = read
@@ -181,19 +181,18 @@ def test_frozen_control_scoring_disables_autograd(monkeypatch):
     from test_mm_xor import _fresh_model
     model, _, data = _fresh_model('data/XOR_grammar.xml')
     model.eval()
-    owner = model.symbolSpace.expectation
-    expect = owner.expect
+    score = gate.word_candidate_scores
     calls = []
     def inference(*args, **kwargs):
         calls.append(torch.is_grad_enabled())
         assert not torch.is_grad_enabled(), 'held-out scoring retained a backward graph'
-        return expect(*args, **kwargs)
-    monkeypatch.setattr(owner, 'expect', inference)
+        return score(*args, **kwargs)
+    monkeypatch.setattr(gate, 'word_candidate_scores', inference)
     item = dict(prefix='hello ', candidates=['world', 'there'])
     with gate.frozen_online_learning(model):
         result = gate._score_control_batch(model, data, [item], 'intact', 2)
-    # With no sentence no candidate is admitted, so nothing is scored
-    # (1.8 §68.89); the one expectation made, the stem's, kept no graph.
+    # The evaluator checks admission with gradients disabled. An empty
+    # admission returns before the lexical predictor runs.
     assert result is None
     assert calls == [False]
 

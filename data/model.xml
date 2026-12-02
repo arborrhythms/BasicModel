@@ -478,7 +478,6 @@
            the local residual alone trains its weights. -->
       <symbolFieldLossWeight>0.1</symbolFieldLossWeight>
       <wordExpectation>true</wordExpectation>
-      <wordExpectationLossWeight>0.1</wordExpectationLossWeight>
       <reconstructionBasisLimit>16</reconstructionBasisLimit>
       <!-- graph | compiled | eager. -->
       <reconstructionPlacement>graph</reconstructionPlacement>

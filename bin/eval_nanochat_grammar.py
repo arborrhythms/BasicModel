@@ -358,10 +358,10 @@ def word_candidate_scores(model, *, choices, captured=None):
     import torch
     owner=getattr(model.symbolSpace,'expectation',None)
     if captured is None:
-        staged=getattr(model,'_word_expectation_input',None)
-        if staged is None or owner is None:
+        from ModelAttention import word_codes
+        if getattr(model, '_attention_forms', None) is None or owner is None:
             raise RuntimeError('model produced no word-level expectation bank')
-        words=staged[0].detach()
+        words=word_codes(model)
         active=model.inputSpace._word_active_mask
         accepted=model._attention_words.accepted
     else:
@@ -633,7 +633,8 @@ def _score_control_batch(model, data, items, control, choices):
             model._lex_embed_stem(input_tensor)
             _validate_candidate_reached(model, (), control, choices,
                 offsets=offsets[start:start+capacity])
-            captured.append((model._word_expectation_input[0].detach().clone(),
+            from ModelAttention import word_codes
+            captured.append((word_codes(model).clone(),
                              model.inputSpace._word_active_mask.detach().clone(),
                              model._attention_words.accepted.detach().clone()))
     width = max(words.shape[1] for words, _, _ in captured)

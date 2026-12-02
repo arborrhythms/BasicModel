@@ -233,9 +233,7 @@ def stage_input(model):
     model._attention_greedy=None
     model._attention_pole_representation=False
     model._word_expectation=None
-    model._word_expectation_input=None
     model._word_expectation_mask=None
-    model.conceptualSpace._word_column=None
     from QueryWork import QueryWorkBudget
     pending = getattr(model, '_pending_attention_meters', ())
     model._pending_attention_meters = ()
@@ -410,19 +408,24 @@ def handoff(model, reading):
         torch.stack((torch.ones_like(reading.accepted), torch.zeros_like(reading.accepted)), -1), native).detach()
 
 
+def word_codes(model):
+    """Candidate points for an explicit word read, in the sentence's native order."""
+    keys = model._attention_forms[2]
+    codes = getattr(model.inputSpace, '_ar_word_object_atoms', None)
+    if not torch.is_tensor(codes):
+        codes = getattr(model.inputSpace, '_ar_grammar_object_atoms', None)
+    return (codes if torch.is_tensor(codes) and codes.shape == keys.shape else keys).detach()
+
+
 def stage_expectation(model, *, prefix=None):
-    """Stage the admitted arrivals once, shared by this sentence's paths."""
+    """Score words when a caller explicitly requests a lexical evaluation."""
     staged=getattr(model,'_attention_forms',None)
     owner=getattr(model.symbolSpace,'expectation',None)
     if (staged is None or owner is None or 'word' not in owner.enabled_levels
             or getattr(model, '_attention_words', None) is None):
         return
-    forms,identities,keys,live=staged
-    isp=model.inputSpace
-    codes=getattr(isp,'_ar_word_object_atoms',None)
-    if not torch.is_tensor(codes):codes=getattr(isp,'_ar_grammar_object_atoms',None)
-    if not torch.is_tensor(codes) or codes.shape != keys.shape:codes=keys
-    codes=codes.detach()
+    _, identities, _, live = staged
+    codes = word_codes(model)
     bank = codes
     valid = live & (identities == torch.arange(codes.shape[1], device=codes.device))
     accepted=model._attention_words.accepted & live
@@ -435,15 +438,19 @@ def stage_expectation(model, *, prefix=None):
         lanes=torch.where(earlier[...,None],prefix.poles,lanes)
     targets=torch.where(accepted,identities,-1)
     stage_symbol_bank(model, owner)
-    model._word_expectation_input=(codes,bank,valid,targets)
     expected=owner.expect('word',codes,bank,valid,targets,
         gain=model.word_expectation_gain,active=accepted,
         epsilon=model.expectation_epsilon,saturation=model.expectation_saturation,
         lanes=lanes)
-    model._word_expectation=expected
-    # The reader receives the attenuated whole; novelty has separate lanes.
-    model.conceptualSpace._word_column=expected.content
-    model._word_expectation_mask=accepted
+    # Unaccepted brackets have no scored word, including in a padded batch.
+    from dataclasses import fields, replace
+    columns = {}
+    for field in fields(expected):
+        value = getattr(expected, field.name)
+        live = accepted.reshape(*accepted.shape, *([1] * (value.ndim - 2)))
+        columns[field.name] = value.masked_fill(~live, 0)
+    model._word_expectation = replace(expected, **columns)
+    model._word_expectation_mask = accepted
 
 
 def prepare_symbol_bank_host(space, device):

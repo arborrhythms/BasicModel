@@ -199,8 +199,7 @@ Training loop and I/O.
 | `intervalLogFile` | string | `output/intervals.jsonl` | Append-only interval JSON records. The reconstruction sample includes its native reconstructed event and byte cost. |
 | `profile` | bool | `false` | cProfile the training loop. |
 | `certainty` | bool | `false` | Per-neuron certainty tracking in ergodic layers. Allows individual neurons to transition exploration $\to$ exploitation at different rates. |
-| `wordExpectation` | bool | `true` | Order-zero reads of the shared two-lane native-symbol activation predictor. |
-| `wordExpectationLossWeight` | nonnegative float | `0.1` | Local activation MSE weight at accepted word brackets. |
+| `wordExpectation` | bool | `true` | Enables explicit word-bank reads of the shared symbol predictor. |
 | `sentenceExpectation` | bool | `true` | Enables the field read during the read of a sentence (`SymbolField`) and its residuals. It makes no estimate of a sentence. Explicit `false` bypasses that read while understanding and the single What memory remain available. |
 | `expectationPrime` | bool | `true` | Enables the selection prime in compose and in `attend` independently of attenuation. Off only in the declared parity configuration (`test/fixtures/item4-parity.json`); prediction, residuals and retention stay enabled. |
 | `perceptExpectationGain` | float in `[0,1]` | `0` | Scales the detached signed percept residual `attend` reads through its context projection. The forward content is the exact attended observation; this knob does not attenuate it. |

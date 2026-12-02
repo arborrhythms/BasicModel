@@ -192,8 +192,10 @@ Standing rules:
      stream's grammar choices through `done`, including the probabilities used for training.
      Narrowed looks use their own inventory rows. MTM takes the candidate IDs from the field
      it observes. STM holds the returned percepts in chunks, the look and interpretation
-     records in tensor columns, and the two forecast error totals per stream. The look record
-     runs inside a native tensor loop with training credit. The outer sentence loop still runs in
+     records in tensor columns, and the two forecast error totals per stream.
+     A look forecasts the percept and concept illumination inside its extent.
+     The grammar receives the interpreted occurrence. The look record runs inside a
+     native tensor loop with training credit. The outer sentence loop still runs in
      Python. Each word carries its reading directly to the grammar for shift and reduction
      on the STM stack. Running those operations and the next look together inside the
      outer `torch.while_loop` remains open.

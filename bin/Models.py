@@ -1570,7 +1570,6 @@ class BaseModel(Mereology, nn.Module):
     word_expectation_gain = 0.0
     expectation_prime_enabled = True
     expectation_omission_threshold = 0.5
-    word_expectation_weight = 0.1
     reconstruct_in_loop = False
     # PS/WS concept binding at the serial word boundary. ``mixing`` keeps the
     # historical learned ConceptualCombine path for every existing config;
@@ -8043,7 +8042,6 @@ class BasicModel(BaseModel):
         import SentenceField
         import SentenceLooks
         import SymbolField
-        import WordExpectation
         first_region = True
         def _compile_region(fn):
             nonlocal first_region
@@ -8065,7 +8063,6 @@ class BasicModel(BaseModel):
             'sentence_charge': _compile_region(SentenceField.charge),
             'sentence_reconstruct': _compile_region(SentenceField._reconstruct_core),
             'sentence_open_field': _compile_region(SentenceField.open_field),
-            'word_arrivals_step': _compile_region(WordExpectation.WordArrivals.read),
             'symbol_field_anticipate': _compile_region(SymbolField._anticipate_core),
             'symbol_field_read': _compile_region(SymbolField._read_core),
             'symbol_field_arrive': _compile_region(SymbolField._arrive_core),
@@ -14272,7 +14269,7 @@ class BasicModel(BaseModel):
         # has exposed its exact residual parts and WS has staged the matching
         # property analysis. This remains wholly eager; the compiled word cell
         # sees fixed tensors and performs no dictionary walk or host sync.
-        from ModelAttention import stage_input, stage_expectation
+        from ModelAttention import stage_input
         fi = getattr(self.perceptualSpace, '_forward_input', None)
         if isinstance(fi, dict) and 'word_texts' not in fi and torch.is_tensor(fi.get('sentence_bytes')):
             # The word-major stem hands its forms to MTM inside the sentence.
@@ -14302,7 +14299,6 @@ class BasicModel(BaseModel):
         if attention is not None:
             from ModelAttention import handoff
             handoff(self,attention)
-        stage_expectation(self)
         # the snapshot's surfaces need the bank the concept rows just staged
         self._stage_snapshot_bytes()
         self._stage_mixing_reconstruction_bank()
@@ -15619,14 +15615,6 @@ class BasicModel(BaseModel):
                 if gradient_objectives is not None:
                     gradient_objectives["reconstruction"] = (
                         gradient_objectives["reconstruction"] + _rr * lossRev)
-            word_expected = getattr(self, '_word_expectation', None)
-            if train and word_expected is not None and not getattr(self, '_sentence_trial_costs', ()):
-                mask = self._word_expectation_mask
-                word_loss = (word_expected.loss * mask).sum() / mask.sum().clamp_min(1)
-                self.record_loss('expectation.word', word_loss,
-                    weight=self.word_expectation_weight, category='expectation')
-                if gradient_objectives is not None:
-                    gradient_objectives['expectation'] += self.word_expectation_weight * word_loss
             if hasattr(self, 'outputSpace'):
                 pipeline_errors = self.outputSpace.subspace.errors
                 self.errors.merge(pipeline_errors)
@@ -17834,7 +17822,6 @@ class BasicModel(BaseModel):
                            self._empty_seed_ss)
 
         from Expectation import unit, positive
-        self.word_expectation_weight = float(TheXMLConfig.training('wordExpectationLossWeight'))
         self.expectation_prime_enabled = bool(TheXMLConfig.training('expectationPrime', True))
         self.percept_expectation_gain = unit(TheXMLConfig.training('perceptExpectationGain', 0.), 'perceptExpectationGain')
         self.word_expectation_gain = unit(TheXMLConfig.training('symbolExpectationGain', 0.), 'symbolExpectationGain')
@@ -20955,16 +20942,6 @@ class BasicModel(BaseModel):
             cost = component_cost * components.weight
             self._sentence_expectation_comparison = (cost if self._sentence_expectation_comparison is None
                 else self._sentence_expectation_comparison + cost)
-        # Score each word against the forecast made from this path’s own prior arrivals.
-        word_expected = getattr(self, '_word_expectation', None)
-        if word_expected is not None and self.word_expectation_weight > 0:
-            mask = self._word_expectation_mask & (self.inputSpace._packed_sentence_ids == sid)
-            targets = getattr(self, '_omission_targets', None)
-            if targets is not None:
-                mask = mask & ~targets['draw'].forms.any(-1)
-            loss = (word_expected.loss * mask).sum(-1) / mask.sum(-1).clamp_min(1)
-            errors.error('expectation.word', loss, 1., mask=active & mask.any(-1),
-                         weight=self.word_expectation_weight, category='expectation')
         symbol_field = getattr(self, '_sentence_symbol_field', None)
         local = None if symbol_field is None else symbol_field.loss()
         if local is not None and self.symbol_field_loss_weight > 0:
@@ -21831,9 +21808,7 @@ class BasicModel(BaseModel):
                 # A row's image is put back from the field and charged beside it.
                 from ImagePercepts import charge as charge_image
                 charge_image(self, self._opening_errors, sid, opened, present)
-            from SentenceLooks import WordForecast, Looks
-            word_forecast = WordForecast(self)
-            forecast_paths = []
+            from SentenceLooks import Looks
             self.languageSpace._compose_primed_bank = self._sentence_primed_bank
             pool = self._concept_owner().mtm
             self.languageSpace._free_transient_ids[:pool.capacity].copy_(torch.where(pool.transient_used,-1,pool.transient_ids).to(stm[0].device))
@@ -22048,17 +22023,12 @@ class BasicModel(BaseModel):
                         lanes=None if field is None else field.slot_lanes().clamp(0, 1))
                     observe_compounds(current_stm, payload[7].reshape(B))
                     return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
-                path_forecast = word_forecast.begin_path(reading_walk)
-                forecast_paths.append(path_forecast)
                 def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches):
                     from ModelAttention import forecast_percept, observe_percept
                     from SentenceAttention import masked_payload
                     ar = torch.arange(B, device=words.device)
                     safe = word.clamp(0, W - 1)
                     index = safe
-                    lanes = (reading.poles[ar, safe] if reading is not None else
-                             torch.stack((rows, torch.zeros_like(rows)), -1).to(words))
-                    path_forecast.arrive(safe, rows, lanes)
                     if native_path is None:
                         forecast = forecast_percept(self, rows)
                     else:
@@ -22093,9 +22063,6 @@ class BasicModel(BaseModel):
                         sub, sym, path, latches = packed_arrival(word, rows, reading, fragment, sub, sym, path, latches)
                         return
                     index = word_slots[word]
-                    lanes = (reading.poles[:,word] if reading is not None else
-                             torch.stack((rows,torch.zeros_like(rows)),-1).to(words))
-                    path_forecast.arrive(word, rows, lanes)
                     old = cached.get(word)
                     fresh = rows if old is None else rows & ~old[3]
                     if old is None or torch.compiler.is_compiling() or bool(fresh.any()):
@@ -22323,8 +22290,6 @@ class BasicModel(BaseModel):
                                 native_paths.append(native_paths[0])
                                 native_carries.append(native_carries[0])
                                 native_paths[0].publish(self)
-                            forecast_paths.append(forecast_paths[0])
-                            forecast_paths[0].publish()
                             attention_trials.append(attention_trials[0])
                             field_trials.append(field_trials[0])
                             look_trials.append(look_trials[0])
@@ -22345,7 +22310,6 @@ class BasicModel(BaseModel):
                 else:
                     active_winners = torch.where(present, selected, -1).tolist()
                     winner_indices = [max(0, index) for index in active_winners]
-                WordForecast.keep(forecast_paths, selected)
                 # The unit delay keeps the winning path's looks (plan §9.5).
                 Looks.keep(look_trials, selected)
                 if speculative:
@@ -25004,8 +24968,6 @@ class BasicModel(BaseModel):
             spaces=[s for s in spaces if s['id'] != ga.SPACE_SYMBOL]
             spaces.append(dict(id=ga.SPACE_SYMBOL,keys=bank.codes.detach(),
                                valid=bank.valid,boosts=bank.weights.detach()))
-        column=getattr(self.conceptualSpace,'_word_column',None)
-        if torch.is_tensor(column):concept_q=column.detach().mean(1)
         stm=getattr(self.conceptualSpace,'stm',None)
         symbol_q=BracketKeys._pool(stm.snapshot(detach=True) if stm is not None else None)
         from RowTime import compared, how_far_back

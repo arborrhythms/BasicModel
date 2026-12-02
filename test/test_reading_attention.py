@@ -1,8 +1,4 @@
-"""6.8 §7 ports: word distribution supervision.
-
-The prior producer's learned next-word objective belongs to expectation;
-which word is read belongs to the looks (test_item17_looks).
-"""
+"""Reading attention and explicitly requested word distributions (6.8 §7)."""
 import os
 from pathlib import Path
 import pytest
@@ -103,6 +99,8 @@ def test_forward_is_finite_and_deterministic(monkeypatch):
 @pytest.mark.slow
 def test_train_forward_then_backward_is_finite():
     model=_build('MM_reading.xml');model.train();model(_batch(model))
+    from ModelAttention import stage_expectation
+    stage_expectation(model)
     out=model._word_expectation
     assert torch.isfinite(out.loss).all();out.loss.mean().backward()
     assert all(torch.isfinite(p.grad).all() for p in model.symbolSpace.expectation.parameters() if p.grad is not None)
@@ -111,12 +109,17 @@ def test_train_forward_then_backward_is_finite():
 @pytest.mark.slow
 def test_reading_takes_looks_and_registers_loss():
     model=_build('MM_reading.xml');model.train();model(_batch(model))
-    assert model._attention_words.looks.any() and model._word_expectation.loss.requires_grad
+    assert model._attention_words.looks.any()
+    assert model._word_expectation is None
+    stages = model._concept_owner()._expectation_stages
+    assert torch.isfinite(stages['concepts']) and torch.isfinite(stages['percepts'])
 
 
 @pytest.mark.slow
-def test_registered_loss_backprops_to_producer():
+def test_explicit_word_read_backprops_to_producer():
     model=_build('MM_reading.xml');model.train();model(_batch(model))
+    from ModelAttention import stage_expectation
+    stage_expectation(model)
     model.zero_grad(set_to_none=True);model._word_expectation.loss.mean().backward()
     assert any(p.grad is not None and p.grad.abs().sum()>0 for p in model.symbolSpace.expectation.word_predictor.parameters())
 

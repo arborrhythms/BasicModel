@@ -17,7 +17,7 @@ def prepared_model(monkeypatch, *, sentence):
             _word_active_mask=torch.ones(1, 2, dtype=torch.bool),
             _ar_word_part_offsets=torch.tensor([[[0, 3], [4, 7]]]),
             _packed_sentence_ids=torch.zeros(1, 2, dtype=torch.long)),
-        conceptualSpace=SimpleNamespace(_word_column=torch.ones(1, 2, 2)),
+        conceptualSpace=SimpleNamespace(),
         perceptualSpace=SimpleNamespace(_forward_input={'word_texts': [['red', 'cat']],
             'word_intervals': [[(0, 3), (4, 7)]]}),
         languageSpace=torch.nn.Module(),
@@ -38,7 +38,6 @@ def test_sentence_preparation_does_not_read_or_publish_admission(monkeypatch):
     assert model._attention_words is None
     assert model._attention_greedy is None
     assert model._word_expectation is None
-    assert model.conceptualSpace._word_column is None
     assert model._attention_meters[0].spent == 0
     walk = model._attention_open(sentence=0)
     assert walk.taken == 0 and not walk.accepted.any()

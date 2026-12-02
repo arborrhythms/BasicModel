@@ -991,7 +991,6 @@
       <xs:element name="certainty" type="xs:boolean" minOccurs="0"/>
       <!-- Local activation-prediction objectives at word and sentence boundaries. -->
       <xs:element name="wordExpectation" type="xs:boolean" minOccurs="0"/>
-      <xs:element name="wordExpectationLossWeight" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="sentenceExpectation" type="xs:boolean" minOccurs="0"/>
       <xs:element name="expectationPrime" type="xs:boolean" minOccurs="0"/>
       <xs:element name="independenceWeight" type="nonNegativeFloat" minOccurs="0"/>

@@ -101,7 +101,7 @@ def test_enable_after_disabled_construction_joins_optimizer_and_off_keeps_input_
         ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
         ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
         ("<symbolFieldLossWeight>0.0</symbolFieldLossWeight>", "<symbolFieldLossWeight>0.1</symbolFieldLossWeight>"),
-        ("<training>", "<training><wordExpectation>false</wordExpectation><wordExpectationLossWeight>0</wordExpectationLossWeight>"),
+        ("<training>", "<training><wordExpectation>false</wordExpectation>"),
     ])
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None

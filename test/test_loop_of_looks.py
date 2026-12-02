@@ -284,71 +284,33 @@ def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_r
     assert int(reading.looks.sum()) == 0
 
 
-def test_explorations_score_their_own_prefix_and_keep_winning_gradients(monkeypatch):
+def test_explorations_keep_the_winning_fields_and_both_forecast_gradients():
     from types import SimpleNamespace
-    from Layers import SymbolExpectation
-    from SentenceLooks import WordForecast
-    from WordExpectation import WordArrivals
-    import ModelAttention
+    from CandidateGrowth import GrowthTrial
+    from Memory import ModelState
 
-    torch.manual_seed(307)
-    owner = SymbolExpectation(n_symbols=4, max_depth=4, n_dim=4, concept_dim=4)
-    codes = torch.eye(4)[None].expand(2, -1, -1)
-    ids = torch.arange(4)[None].expand(2, -1)
-    active = torch.ones_like(ids, dtype=torch.bool)
-    owner.set_symbol_bank(codes[0])
-    owner.enabled_levels = ('word',)
-    model = SimpleNamespace(inputSpace=SimpleNamespace(), conceptualSpace=SimpleNamespace(),
-        symbolSpace=SimpleNamespace(expectation=owner), _attention_forms=(None, ids, codes, active),
-        word_expectation_gain=1., expectation_epsilon=1e-6, expectation_saturation='clip')
-    monkeypatch.setattr(ModelAttention, 'stage_symbol_bank', lambda *_: None)
-    opening = WordForecast(model)
-    lanes = torch.tensor([[1., 0.], [0., 1.]])
-    paths, costs = [], []
-    for sequence in ([0, 1, 2], [1, 0, 2], [2, 1, 0]):
-        path = opening.begin_path()
-        isolated = WordArrivals(owner, codes, active)
-        losses = []
-        for slot in sequence:
-            path.arrive(slot, active[:, slot], lanes)
-            expected = isolated.step(codes[:, slot], ids[:, slot], lanes=lanes)
-            torch.testing.assert_close(model._word_expectation.activation[:, slot], expected.activation[:, 0])
-            losses.append(expected.loss[:, 0])
-        costs.append(torch.stack(losses).sum(0))
-        paths.append(path)
-    assert not torch.equal(paths[0].expected.activation[:, 1], paths[1].expected.activation[:, 1])
+    streams, concepts = 2, 3
+    active = torch.ones(streams, dtype=torch.bool)
+    owner = SimpleNamespace(_expected_knowing=torch.zeros(streams, concepts, 2))
+    stm = ModelState()
+    model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(model_state=stm)))
+    trials, losses = [], []
+    for _ in range(3):
+        trial = object.__new__(GrowthTrial)
+        trial.owner = owner
+        trial.expected = torch.rand_like(owner._expected_knowing)
+        loss = torch.rand(2, streams, requires_grad=True)
+        trial.costs = loss, active
+        trials.append(trial)
+        losses.append(loss)
     winners = torch.tensor([2, 0])
-    WordForecast.keep(paths, winners)
-    assert model._word_expectation_mask.tolist() == [[True, True, True, False]] * 2
-    parameters = tuple(owner.word_predictor.parameters())
-    actual = torch.autograd.grad(model._word_expectation.loss.sum(), parameters, allow_unused=True)
-    reference = torch.autograd.grad(costs[2][0] + costs[0][1], parameters, allow_unused=True)
-    for left, right in zip(actual, reference, strict=True):
-        if right is None:
-            assert left is None
-        else:
-            torch.testing.assert_close(left, right)
-
-    # At each look the two pages reach different source slots. Splitting
-    # callback delivery by slot still needs only one batch of predictions.
-    walk = SimpleNamespace(taken=0)
-    grouped = opening.begin_path(walk)
-    serial = opening.begin_path()
-    calls = []
-    handle = owner.word_predictor.register_forward_hook(lambda *_: calls.append(1))
-    try:
-        for turn in range(2):
-            walk.taken = turn
-            for row in range(2):
-                grouped.arrive((row + turn) % 2, torch.arange(2) == row, lanes)
-    finally:
-        handle.remove()
-    assert len(calls) == 2
-    for turn in range(2):
-        for row in range(2):
-            serial.arrive((row + turn) % 2, torch.arange(2) == row, lanes)
-    torch.testing.assert_close(grouped.expected.activation, serial.expected.activation)
-    g = torch.autograd.grad(grouped.expected.loss.sum(), parameters, allow_unused=True)
-    s = torch.autograd.grad(serial.expected.loss.sum(), parameters, allow_unused=True)
-    for left, right in zip(g, s, strict=True):
-        torch.testing.assert_close(left, right)
+    GrowthTrial.keep_forecasts(model, trials, winners)
+    expected = torch.stack((trials[2].expected[0], trials[0].expected[1]))
+    torch.testing.assert_close(owner._expected_knowing, expected, rtol=0, atol=0)
+    cost, seen = stm.look_costs
+    assert seen.all()
+    torch.testing.assert_close(cost, torch.stack((losses[2][:, 0], losses[0][:, 1]), 1))
+    cost.sum().backward()
+    assert losses[1].grad is None
+    torch.testing.assert_close(losses[2].grad, torch.tensor([[1., 0.], [1., 0.]]))
+    torch.testing.assert_close(losses[0].grad, torch.tensor([[0., 1.], [0., 1.]]))

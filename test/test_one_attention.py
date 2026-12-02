@@ -90,7 +90,7 @@ def test_word_forecast_conditions_on_observed_prefix_without_reading_future():
     assert not torch.equal(a.probabilities[:,2],c.probabilities[:,2])
 
 
-def test_normal_model_opens_reads_and_scores_word_expectation(tmp_path, monkeypatch, eager_reading):
+def test_explicit_word_read_after_composition(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from reading_fixtures import read_in_source_order
     model = _tiny_canonical_model(tmp_path,monkeypatch,batch_size=4)
@@ -98,11 +98,20 @@ def test_normal_model_opens_reads_and_scores_word_expectation(tmp_path, monkeypa
     read_in_source_order(model,monkeypatch)
     model.train()
     value=model.inputSpace.prepInput(['hello world','hello there','loving world','loving there'])
-    model.forward(value)
+    from WordExpectation import WordArrivals
+    def unexpected_word_read(*args, **kwargs):
+        raise AssertionError("a look invoked the word predictor")
+    with monkeypatch.context() as patch:
+        patch.setattr(WordArrivals, 'read', unexpected_word_read)
+        model.forward(value)
     reading=model._attention_words
     assert reading.actions.shape[1] == model.attention_budget
     assert (reading.looks <= model.attention_budget).all()
     assert model._open_read is not None and not model._open_read.requires_grad
+    assert model._word_expectation is None
+    assert model._word_expectation_mask is None
+    from ModelAttention import stage_expectation
+    stage_expectation(model)
     expected=model._word_expectation
     assert expected.probabilities.shape[:2] == model._attention_words.accepted.shape
     active = model._word_expectation_mask
