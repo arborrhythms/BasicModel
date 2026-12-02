@@ -164,13 +164,15 @@ The operator `not` of a sentence or a thought is separate: it swaps the lanes
 of what it is put on (`FieldLogic.reduce`), can be put on any symbol, and
 needs no omission to teach it.
 
-A concept's value is one signed number in $[-1, 1]$, stored as two unsigned
-lanes, its positive part on the lane for and its negative part on the lane
-against; one reading of one concept is never both ("The
-concept remains a signed fuzzy keen on certainty, but we can represent
-"both" with two concepts"). Both is two concepts, one for presence and one
-for absence, or, at the percepts, a basic percept whose two lanes are both
-above zero.
+A concept accumulates evidence for it in $F$ and against it in $A$.
+With the Not disabled, its lanes carry $\tanh(F)$ and $\tanh(A)$.
+For example, a concept that counts white pixels for and observed black
+pixels against can read both at the bracket of one mixed image.
+With the Not enabled, the model computes the signed difference from the
+sums and stores its positive and negative parts on the two lanes. Equal
+amounts of evidence then give zero on both. The nonlinear chart gives
+$\tanh(F-A)$, and the configured linear order-zero chart clips $F-A$ to
+$[-1,1]$. A basic percept supplies evidence for its own presence.
 
 On true, neither and false the layers and the grammar's field operators
 agree. On graded readings they are two things at two levels and are not

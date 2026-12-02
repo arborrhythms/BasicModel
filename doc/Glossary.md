@@ -108,6 +108,8 @@ no symbols.
 **Concept.** What bears meaning. Each reading has a for lane and an
 against lane. Both can carry evidence when the Not is off. With the Not on
 they hold the positive and negative parts of a single signed value.
+With the Not off, refinement measures the evidence held on both lanes at a
+reading by their minimum, including for a concept of order zero.
 Its meaning is a point of *conceptual space*. A concept is a kind of objects:
 it "is created implicitly by Sigma or when nominated by MTM when recognizing
 that the objects form a kind". What its Sigma reads are

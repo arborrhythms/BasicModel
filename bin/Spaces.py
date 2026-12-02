@@ -15169,14 +15169,12 @@ class ConceptualSpace(Space):
         return _zero_frozen_rows(sigma, grad)
 
     def order_zero_field(self, lanes, inputs, rows):
-        """The order-zero concepts of ``rows`` (``-1`` reads nothing) from
-        the values ``lanes`` ``[P, B, E, 2]`` of the basic percepts
-        ``inputs`` (``[P]``): the Sigma over each row's presence, its for
-        lane, from 0 to 1, each read by its value or its not-value (the
-        Not), every weight at or above zero. A concept of
-        order zero is signed, -1 to 1, as at every order, and is held as its
-        two unsigned lanes (:func:`Layers.signed_lanes`):
-        ``[len(rows), B, E, 2]``, the field's shape at every order."""
+        """Return both lanes of the requested order-zero concepts, [row, B, E, 2].
+
+        Each basic percept supplies its presence. The sign of its Sigma
+        coefficient counts that presence for or against the concept. The
+        global Not setting determines whether the two sums are reduced.
+        """
         sigma = self.install_order_zero()
         stream_rows = torch.is_tensor(rows) and rows.ndim == 2
         return sigma.read_lanes(lanes, inputs, rows, stream_rows=stream_rows, presence=True)
@@ -15783,21 +15781,15 @@ class ConceptualSpace(Space):
 
     @torch.no_grad()
     def refinement_field(self, perception):
-        """The field the mereology's refinement reads, ``[S, B, E, 2]``: how
-        far each concept is read both, on each lane.
+        """The degree of simultaneous evidence at each concept and reading.
 
-        Both is a concept's and never a percept's (item 1.4; Alec,
-        2026-11-26: "that is a conceptual thing, it is not a perceptual
-        thing, so you can move the test up an order"). A concept of order
-        zero is one signed value on its two lanes, so it is never both. A
-        concept above order zero is both across the concepts it reads,
-        where one is read for and another against (:meth:`both_above`),
-        read from the order-zero field as the orders compose it. A concept
-        is one signed value, never both, so both is a measure and not two
-        lanes. The selections of the concepts' own field are left as they
-        were. ``perception`` is the percept field the order-zero field was
-        read from."""
-        measure = self.both_above(self.refinement_content(perception))
+        With both lanes present, their lesser degree is the evidence they
+        share. After reduction, the established measure reads the witnesses
+        for and against a concept across its entries one order below.
+        """
+        content = self.refinement_content(perception)
+        sigma = getattr(self, 'order_zero', None)
+        measure = content.amin(-1) if sigma is not None and not sigma.negation.scale else self.both_above(content)
         return torch.stack((measure, measure), -1).detach()
 
     @torch.no_grad()

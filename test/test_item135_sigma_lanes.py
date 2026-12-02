@@ -51,6 +51,13 @@ def test_order_zero_keeps_both_piles_and_the_next_order_can_read_the_contrary(mo
     result = cs.order_zero_field(observed, [p, q], torch.tensor([row]))
     expected = torch.tensor([.5, .75]).tanh()
     torch.testing.assert_close(result.flatten(), expected)
+    from types import SimpleNamespace
+    extent = torch.tensor([[[0, 2]]])
+    perception = SimpleNamespace(values=observed, keys=(('bp', p), ('bp', q)), where=extent, when=extent)
+    cs.cs_read_percept_field(perception)
+    seats = cs._field_inventory_rows().reshape(-1)
+    refinement = cs.refinement_field(perception)
+    torch.testing.assert_close(refinement[seats == row].flatten(), expected.min().expand(2))
     upper = SelectedSigma(2, 1, 2)
     upper.select([0], torch.tensor([[0, 3]]))
     with torch.no_grad():
