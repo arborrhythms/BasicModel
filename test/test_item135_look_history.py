@@ -178,3 +178,64 @@ def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_pat
         assert len(captured) >= 2 and len(captured[-1][1]) == 8
     finally:
         model.End()
+
+
+def test_packed_word_arrivals_carry_their_own_places_and_stack_support(monkeypatch):
+    from types import SimpleNamespace
+
+    import Language
+    from SentenceAttention import Arrivals, SentenceField
+    from WhereRegistry import WhereRegistry
+
+    batch, width = 2, 5
+    active = torch.ones(batch, width, dtype=torch.bool)
+    sentence = torch.tensor([[0, 0, 0, 1, 1]]).expand_as(active)
+    registry = WhereRegistry([('text', width)])
+    positions = torch.arange(width).expand(batch, -1)
+    poles = torch.rand(batch, width, 2)
+    source = SimpleNamespace(_ar_word_symbol_where=registry.encode('text', positions),
+                             _ar_word_symbol_when=torch.zeros(batch, width, 4),
+                             _ar_embedded_N=torch.zeros(batch, width, 2), _word_active_mask=active)
+    model = SimpleNamespace(inputSpace=source, conceptualSpace=SimpleNamespace(stm=SimpleNamespace(capacity=2)),
+                            where_registry=registry, when_encoding=registry.encoding,
+                            _attention_words=SimpleNamespace(poles=poles), het_tolerance=1.)
+    field = SentenceField(model, active, sentence, 1)
+    words = torch.tensor([[4, 3], [3, 4]])
+    live = torch.tensor([[True, True], [True, False]])
+    rules = torch.zeros(batch, 3 * width, dtype=torch.long)
+    language = (None, rules, rules, rules.bool())
+    initial = Arrivals(*(getattr(field, name) for name in Arrivals._fields))
+
+    def step(turn, window, *columns):
+        word = words.index_select(0, turn.reshape(1))[0]
+        rows = live.index_select(0, turn.reshape(1))[0]
+        identity = word + 100
+        evidence = field.arrival_evidence(word, (None, None, identity, None, identity), (), rows)
+        state = Arrivals(*columns).record(*evidence, rows)
+        return (turn + 1, field.move_support(window, word, rows, language), *state)
+
+    count, window, *columns = torch.while_loop(lambda turn, *rest: turn < 2, step,
+        (words.new_zeros(()), field.support_window, *initial))
+    placed = Arrivals(*columns)
+    assert int(count) == 2
+    assert placed.iterations.tolist() == [2, 1]
+    assert placed.arrival_turn.tolist() == [[1, 0], [0, -1]]
+    field.arrival_turn = placed.arrival_turn
+    assert field.source_columns().tolist() == [[4, 3], [3, -1]]
+    assert placed.where.tolist() == [[[3, 4], [4, 5]], [[3, 4], [0, 0]]]
+    assert placed.identities.tolist() == [[103, 104], [103, -1]]
+    assert window.tolist() == [[[1, 0], [0, 1]], [[1, 0], [0, 0]]]
+    torch.testing.assert_close(placed.support[0, :, 0], poles[0, 3:])
+    torch.testing.assert_close(placed.support[1, 0, 0], poles[1, 3])
+
+    # The final close uses group zero, an earlier word its own close group.
+    rules = [SimpleNamespace(method_name=name) for name in ('compose', 'swap')]
+    monkeypatch.setattr(Language, 'TheGrammar', SimpleNamespace(rules=rules))
+    columns = torch.zeros(batch, 3 * width + 4 * width, dtype=torch.long)
+    actions = torch.zeros_like(columns)
+    actions[0, 3 * width] = actions[1, 3 * width + 4 * 4] = 2
+    columns[1, 3 * width + 4 * 4] = 1
+    import Models
+    monkeypatch.setattr(Models, '_reconstruction_while_loop', torch.while_loop)
+    closed = field.move_support(window, words[0], live[0], (None, columns, actions, actions.bool()), closing=True)
+    assert closed.tolist() == [[[1, 1], [0, 0]], [[0, 0], [1, 0]]]

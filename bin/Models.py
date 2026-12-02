@@ -13249,7 +13249,7 @@ class BasicModel(BaseModel):
         if not torch.is_tensor(leaves):
             leaves = active
         field = getattr(self, '_sentence_field', None)
-        if field is not None and hasattr(field, 'reads'):
+        if field is not None and hasattr(field, 'source_columns'):
             order = field.source_columns()
         else:
             source = ([field.source_order(b) for b in range(B)] if field is not None

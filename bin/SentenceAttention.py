@@ -1,8 +1,29 @@
 """Sentence-local record of the words grammar has interpreted."""
 from functools import cached_property, partial
+from typing import NamedTuple
 
 import torch
 from AttentionObjective import tolerate_heterogeneity
+
+
+class Arrivals(NamedTuple):
+    """Sentence-local evidence for words interpreted by the grammar."""
+    where: torch.Tensor
+    support: torch.Tensor
+    identities: torch.Tensor
+    admission: torch.Tensor
+    valid: torch.Tensor
+    iterations: torch.Tensor
+    arrival_turn: torch.Tensor
+    turn: torch.Tensor
+
+    def record(self, at, extent, support, identity, rows):
+        return Arrivals(torch.where(at[..., None], extent[:, None].to(self.where), self.where),
+                        torch.where(at[..., None, None], support[:, None], self.support),
+                        torch.where(at, identity[:, None], self.identities),
+                        torch.where(at, 1., self.admission), self.valid | at,
+                        self.iterations + rows.long(), torch.where(at, self.turn, self.arrival_turn),
+                        self.turn + 1)
 
 
 class SentenceField:
@@ -23,7 +44,9 @@ class SentenceField:
         self.valid = torch.zeros_like(live)
         self.iterations = torch.zeros(B,device=active.device,dtype=torch.long)
         self.support_window = like.new_zeros(B, model.conceptualSpace.stm.capacity, W)
-        self.reads = []
+        self.arrival_turn = torch.full_like(self.identities, -1)
+        self.turn = self.iterations.new_zeros(())
+        self._support_width = None
         self.parts = self.wholes = None
 
     @cached_property
@@ -32,32 +55,44 @@ class SentenceField:
 
     def arrive(self, index, payload, native, rows):
         """Retain only the interpreted occurrence's own evidence and address."""
+        at, extent, support, identity = self.arrival_evidence(index, payload, native, rows)
+        if native:
+            for name, carrier in zip(('parts', 'wholes'), native[:2]):
+                value = torch.where(rows[:, None, None], carrier[:, -1], 0.)
+                prior = getattr(self, name)
+                setattr(self, name, value if prior is None else prior + value)
+        if self._support_width is None:
+            self._support_width = support.shape[1]
+            if self.support.shape[2] != self._support_width:
+                self.support = support.new_zeros(len(rows), len(self.positions), self._support_width, 2)
+        elif self._support_width != support.shape[1]:
+            raise ValueError('an arrival changed the native support width')
+        state = Arrivals(*(getattr(self, name) for name in Arrivals._fields))
+        (self.where, self.support, self.identities, self.admission, self.valid,
+         self.iterations, self.arrival_turn, self.turn) = state.record(at, extent, support, identity, rows)
+
+    def arrival_evidence(self, index, payload, native, rows):
+        """Read each stream's selected word at its absolute page address."""
         B = self.scope.shape[0]
-        per_batch = torch.is_tensor(index) and index.ndim > 0
-        if per_batch:
-            ar = torch.arange(B, device=rows.device)
-            safe = index.clamp(0, len(self.positions) - 1)
-            column = (self.positions[None] == index[:, None]).long().argmax(1)
-        else:
-            column = (self.positions == index).long().argmax()
+        # The index addresses the whole packed page. Only the destination
+        # evidence table is compacted to this sentence's positions.
+        source = torch.as_tensor(index, device=rows.device).expand(B)
+        ar = torch.arange(B, device=rows.device)
+        safe = source.clamp(0, self.scope.shape[1] - 1)
         identity = torch.where(payload[2] >= 0,payload[2],payload[4])
         registry = self.model.where_registry
         # A symbol has no address. An identified occurrence is placed where
         # it stands in the text, the address its word step was given.
         from PrependedSymbols import word_view
         all_band = word_view(self.model.inputSpace, 'symbol_where')
-        band = all_band[ar, safe] if per_batch else all_band[:, index]
+        band = all_band[ar, safe]
         start = registry.decode(band).to(torch.long)
         known = torch.where((identity >= 0)[:, None] & band.ne(0).any(-1, keepdim=True),
                             torch.stack((start, start + 1), -1), -1)
         poles = self.model._attention_words.poles
-        pair = poles[ar, safe] if per_batch else poles[:, index]
+        pair = poles[ar, safe]
         if native:
-            parts, wholes, codes, roles, evidence, mask = native
-            for name, carrier in (('parts', parts), ('wholes', wholes)):
-                value = torch.where(rows[:, None, None], carrier[:, -1], 0.)
-                prior = getattr(self, name)
-                setattr(self, name, value if prior is None else prior + value)
+            _, _, codes, roles, evidence, mask = native
             address = codes + torch.where(roles == 0,registry._ranges['parts'][0],
                 int(self.model.wholeSpace.subspace.what.where_offset))
             address = address[:,None].expand_as(evidence)
@@ -71,19 +106,8 @@ class SentenceField:
         else:
             extent,support = known,pair[:,None]
         support = tolerate_heterogeneity(support,self.model.het_tolerance)
-        if self.support.shape[2] != support.shape[1]:
-            if self.reads:
-                raise ValueError('an arrival changed the native support width')
-            self.support = support.new_zeros(B,len(self.positions),support.shape[1],2)
-        col_match = (torch.arange(len(self.positions),device=rows.device)[None] == (column[:, None] if per_batch else column))
-        at = col_match & rows[:,None]
-        self.support = torch.where(at[...,None,None],support[:,None],self.support)
-        self.where = torch.where(at[...,None],extent[:,None].to(self.where),self.where)
-        self.identities = torch.where(at,identity[:,None],self.identities)
-        self.valid |= at
-        self.admission = torch.where(at,1.,self.admission)
-        self.iterations += rows.long()
-        self.reads.append(dict(index=index,rows=rows.clone()))
+        at = (self.positions[None] == source[:, None]) & rows[:, None]
+        return at, extent, support, identity
 
     def remember(self, index, rows, language, *, closing=False):
         """Provenance of the existing STM slots, without a second content store.
@@ -92,48 +116,50 @@ class SentenceField:
         slots. A composed whole retains the witnesses of both operands.
         Native STM remains the sole owner of the composed numerical value.
         """
-        window = self.support_window
-        B, K, W = window.shape
-        per_batch = torch.is_tensor(index) and index.ndim > 0
+        self.support_window = self.move_support(self.support_window, index, rows, language, closing=closing)
+
+    def move_support(self, window, index, rows, language, *, closing=False):
+        """Carry the source words with their STM slots through the recorded grammar actions."""
+        B, K, _ = window.shape
+        word = torch.as_tensor(index, device=rows.device).expand(B).clamp(0, self.scope.shape[1] - 1)
         if not closing:
-            if per_batch:
-                column = (self.positions[None] == index[:, None]).long().argmax(1)
-                head = torch.nn.functional.one_hot(column, W).to(window)
-                columns = [3 * index + r for r in range(3)]
-            else:
-                column = (self.positions == index).long().argmax()
-                head = torch.nn.functional.one_hot(column, W).to(window)[None].expand(B, -1)
-                columns = range(3 * int(index), 3 * int(index) + 3)
+            head = (self.positions[None] == word[:, None]).to(window)
+            start, count = 3 * word, 3
             window = torch.where(rows[:, None, None], torch.cat((head[:, None], window[:, :-1]), 1), window)
         else:
             width = self.scope.shape[1]
             all_last = torch.where(self.model.inputSpace._word_active_mask,
                 torch.arange(width, device=rows.device)[None], -1).amax(-1)
-            if per_batch:
-                group = torch.where(index < width - 1, index + 1, 0)
-            else:
-                group = int(index) + 1 if int(index) < width - 1 else 0
+            group = torch.where(word < width - 1, word + 1, 0)
             # The final sentence uses group zero even in a padded bucket.
-            groups = torch.where(all_last == index, 0, group)
-            columns = [3 * width + groups * (2 * K) + r for r in range(2 * K)]
+            groups = torch.where(all_last == word, 0, group)
+            start, count = 3 * width + groups * (2 * K), 2 * K
+        if K < 2:
+            return window
         from Language import TheGrammar, GRAMMAR_LAYER_CLASSES
+        from Models import _reconstruction_while_loop
         pairs = torch.tensor([bool(getattr(GRAMMAR_LAYER_CLASSES.get(rule.method_name), 'preserves_pair', False))
                               for rule in TheGrammar.rules], device=rows.device)
-        for column in columns:
-            at = (torch.full((B, 1), column, device=rows.device, dtype=torch.long)
-                  if isinstance(column, int) else column[:, None])
-            rule_ids = language[1].gather(1, at).squeeze(1)
-            pair = pairs[rule_ids.clamp(0,len(pairs)-1)] if pairs.numel() else torch.zeros_like(rows)
-            binary = rows & language[3].gather(1, at).squeeze(1) & (language[2].gather(1, at).squeeze(1) == 2)
-            transpose = binary & pair
-            binary &= ~pair
-            if K > 1:
-                merged = torch.maximum(window[:, 0], window[:, 1])
-                folded = torch.cat((merged[:, None], window[:, 2:], torch.zeros_like(window[:, :1])), 1)
-                window = torch.where(binary[:, None, None], folded, window)
-                swapped = torch.cat((window[:,1:2], window[:,:1], window[:,2:]),1)
-                window = torch.where(transpose[:,None,None], swapped, window)
-        self.support_window = window
+        offsets = torch.arange(count, device=rows.device)
+        columns = start[:, None] + offsets
+        rule_ids = language[1].gather(1, columns)
+        binary = rows[:, None] & language[3].gather(1, columns) & (language[2].gather(1, columns) == 2)
+        pair = pairs[rule_ids.clamp(0, len(pairs) - 1)] if pairs.numel() else torch.zeros_like(binary)
+        folds, swaps = binary & ~pair, binary & pair
+        end = torch.where(binary.any(0), offsets + 1, 0).amax()
+
+        def step(turn, slots):
+            column = turn.reshape(1)
+            fold = folds.index_select(1, column)
+            swap = swaps.index_select(1, column)
+            merged = torch.maximum(slots[:, :1], slots[:, 1:2])
+            folded = torch.cat((merged, slots[:, 2:], torch.zeros_like(merged)), 1)
+            swapped = torch.cat((slots[:, 1:2], slots[:, :1], slots[:, 2:]), 1)
+            return turn + 1, torch.where(fold[..., None], folded, torch.where(swap[..., None], swapped, slots))
+
+        _, result = _reconstruction_while_loop(lambda turn, slots: turn < end, step,
+                                               (word.new_zeros(()), window))
+        return result
 
     def placements(self):
         """Read the stamps and lanes carried by the occupied STM slots.
@@ -148,23 +174,21 @@ class SentenceField:
 
     def source_positions(self, row, *, valid=None):
         """Source columns of the accepted arrivals in this stream's read order."""
-        if not self.reads:
-            return self.positions.new_empty(0)
-        columns = torch.stack([entry['index'][row] if (torch.is_tensor(entry['index']) and entry['index'].ndim > 0)
-                               else entry['index'] for entry in self.reads])
-        accepted = torch.stack([entry['rows'][row] for entry in self.reads])
+        columns = self.source_columns()[row]
+        accepted = columns >= 0
         if valid is not None:
-            accepted = accepted & valid[columns]
+            if not valid.numel():
+                return columns[:0]
+            accepted = accepted & valid[columns.clamp_min(0)]
         return columns[accepted]
 
     def source_columns(self):
-        """All streams' interpreted arrivals, padded where a stream did not read."""
-        if not self.reads:
+        """The interpreted source columns of each stream in arrival order, then padding."""
+        if not len(self.positions):
             return self.positions.new_full((len(self.scope), 1), -1)
-        columns = torch.stack([entry['index'] if (torch.is_tensor(entry['index']) and entry['index'].ndim > 0)
-                               else entry['index'].expand(len(self.scope)) for entry in self.reads], dim=1)
-        accepted = torch.stack([entry['rows'] for entry in self.reads], dim=1)
-        return torch.where(accepted, columns, -1)
+        turns = self.arrival_turn
+        order = torch.where(turns >= 0, turns, torch.iinfo(turns.dtype).max).argsort(1)
+        return torch.where(turns.gather(1, order) >= 0, self.positions[order], -1)
 
     def source_order(self, row):
         return self.source_positions(row).tolist()
@@ -195,7 +219,7 @@ class SentenceField:
         evidence = dict(iterations=self.iterations.detach(), admission=self.admission.detach(),
             eligible=self.valid.detach(), where=self.where.detach(), support=self.support.detach(),
             positions=self.positions.detach(), identities=self.identities.detach(),
-            reads=[{key: value.detach() for key, value in entry.items()} for entry in self.reads],
+            arrival_turn=self.arrival_turn.detach(),
             slot_support=self.support_window.detach())
         return partial(trial_report, evidence, self._time_intervals)
 
@@ -232,7 +256,14 @@ def slot_placements(where, when, window, support):
 def trial_report(evidence, time_intervals):
     when = time_intervals()
     stamps = slot_placements(evidence['where'], when, evidence['slot_support'], evidence['support'])
-    return dict(evidence, when=when, slot_stamps=stamps)
+    report = dict(evidence)
+    turns = report.pop('arrival_turn')
+    reads = []
+    for turn in torch.unique(turns[turns >= 0], sorted=True):
+        at = turns == turn
+        for col in at.any(0).nonzero().flatten():
+            reads.append(dict(index=evidence['positions'][col], rows=at[:, col]))
+    return dict(report, when=when, slot_stamps=stamps, reads=reads)
 
 
 def report_trials(snapshots, wins, selected, iterations):
