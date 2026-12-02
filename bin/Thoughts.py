@@ -6,7 +6,7 @@ the one chronological history, and ``_thought_held``, each row's progress
 there is no second planner stack. ConceptualMeaning remains the semantic value.
 """
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 import collections
 from collections.abc import Mapping
 import math
@@ -320,6 +320,151 @@ def settled(progress):
     ):
         raise ValueError("exhausted thought history is missing its cutoff event")
     return progress
+
+
+def _meaning_checkpoint(meaning):
+    """A meaning as a checkpoint holds it: detached cpu tensors beside its
+    tensor-free metadata; ``ConceptualMeaning(**value)`` rebuilds it."""
+    return {
+        "roles": meaning.roles.detach().cpu().clone(),
+        "role_mask": meaning.role_mask.detach().cpu().clone(),
+        **meaning.metadata(),
+    }
+
+
+def _held_checkpoint(records, progress):
+    """Row progress as a checkpoint holds it beside the row's records.
+
+    The state's scalars are saved as they are. A context's ``initial`` and
+    ``meaning`` are saved as ``{"record": id}`` when the meaning is the one
+    a record of the row holds, otherwise as ``{"meaning": value}``; its
+    results are saved as record ids."""
+    owners, meanings = {}, {}
+    for record in records:
+        if isinstance(record, ThoughtRecord):
+            owners[id(record)] = record.id
+            if record.meaning is not None:
+                meanings.setdefault(id(record.meaning), record.id)
+    def meaning(value):
+        if id(value) in meanings:
+            return {"record": meanings[id(value)]}
+        return {"meaning": _meaning_checkpoint(value)}
+    def result(record):
+        if id(record) not in owners:
+            raise ValueError("held thought result is not a record of its row")
+        return owners[id(record)]
+    state = progress.state
+    if state is not None:
+        saved = {name.name: getattr(state, name.name) for name in fields(ThoughtState)
+                 if name.name != "contexts"}
+        saved["pressure"] = float(saved["pressure"])
+        saved["contexts"] = [
+            {"initial": meaning(context.initial), "meaning": meaning(context.meaning),
+             "results": [result(record) for record in context.results]}
+            for context in state.contexts]
+        state = saved
+    return {
+        "state": state,
+        "previous": progress.previous,
+        "implicit": {key: tuple(float(x) for x in pair)
+                     for key, pair in progress.implicit.items()},
+    }
+
+
+def _is_count(value):
+    return type(value) is int and value >= 0
+
+
+def _is_degree(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _held_from_checkpoint(saved, records):
+    """The row progress ``saved`` describes, its contexts reading the loaded
+    ``records``. Checks the saved progress's own shape and types, and that
+    each record it names by id is a record of the row; nothing is derived
+    from the records' order. Refuses (``ValueError``) anything else."""
+    thought = [record for record in records if isinstance(record, ThoughtRecord)]
+    by_id = {record.id: record for record in thought}
+    if not isinstance(saved, dict) or set(saved) != {"state", "previous", "implicit"}:
+        raise ValueError("invalid held thought progress")
+    previous = saved["previous"]
+    if type(previous) is not int or previous != (thought[-1].id if thought else -1):
+        raise ValueError("held thought progress does not end at the row's last record")
+    implicit = saved["implicit"]
+    if not isinstance(implicit, dict):
+        raise ValueError("invalid held pervasion pairs")
+    for key, pair in implicit.items():
+        if (not isinstance(key, tuple) or not isinstance(pair, (tuple, list))
+                or len(pair) != 2 or not all(_is_degree(x) for x in pair)):
+            raise ValueError("invalid held pervasion pair")
+    implicit = {key: tuple(float(x) for x in pair) for key, pair in implicit.items()}
+    raw = saved["state"]
+    if raw is None:
+        if thought or implicit:
+            raise ValueError("held thought progress has no state for its records")
+        return ThoughtProgress(None, previous, implicit)
+    names = {name.name for name in fields(ThoughtState)}
+    if not isinstance(raw, dict) or set(raw) != names:
+        raise ValueError("invalid held thought state")
+    def record(identifier):
+        if type(identifier) is not int or identifier not in by_id:
+            raise ValueError("held thought state names a record outside its row")
+        return by_id[identifier]
+    def meaning(value):
+        if not isinstance(value, dict) or len(value) != 1:
+            raise ValueError("invalid held thought meaning")
+        if "record" in value:
+            found = record(value["record"]).meaning
+            if found is None:
+                raise ValueError("held thought meaning names a record without one")
+            return found
+        if not isinstance(value.get("meaning"), dict):
+            raise ValueError("invalid held thought meaning")
+        return ConceptualMeaning(**value["meaning"]).detached()
+    def result(identifier):
+        found = record(identifier)
+        if found.kind != "return":
+            raise ValueError("held thought result names a record that is not a return")
+        return found
+    contexts = raw["contexts"]
+    if not isinstance(contexts, list) or not contexts:
+        raise ValueError("invalid held thought contexts")
+    views = []
+    for context in contexts:
+        if (not isinstance(context, dict) or set(context) != {"initial", "meaning", "results"}
+                or not isinstance(context["results"], list)):
+            raise ValueError("invalid held thought context")
+        views.append(ThoughtContextView(
+            meaning(context["initial"]), meaning(context["meaning"]),
+            tuple(result(identifier) for identifier in context["results"])))
+    shape = views[0].initial.roles.shape
+    if any(view.initial.roles.shape != shape or view.meaning.roles.shape != shape
+           for view in views):
+        raise ValueError("held thought contexts differ in conceptual width")
+    level = len(views) - 1
+    budget, spent, pressure = raw["work_budget"], raw["work_spent"], raw["pressure"]
+    if not (_is_count(budget) and _is_count(spent) and spent <= budget
+            and type(pressure) is float
+            and abs(pressure - spent / max(1, budget)) <= 1e-9):
+        raise ValueError("invalid held thought work")
+    finished, cutoff, drain = raw["finished"], raw["cutoff_depth"], raw["drain_count"]
+    if type(finished) is not bool or (finished and level):
+        raise ValueError("invalid held thought finish")
+    if cutoff is not None and not (_is_count(cutoff) and level <= cutoff <= level + drain):
+        raise ValueError("invalid held thought cutoff depth")
+    if not _is_count(drain) or drain > (0 if cutoff is None else cutoff + 1):
+        raise ValueError("invalid held thought drain count")
+    when = raw["focus_when"]
+    if when is not None and not (isinstance(when, tuple) and len(when) == 4
+                                 and all(type(x) is float and math.isfinite(x) for x in when)):
+        raise ValueError("invalid held thought focus address")
+    if record(raw["episode"]).kind != "begin":
+        raise ValueError("held thought episode does not name its begin record")
+    state = ThoughtState(raw["episode"], tuple(views), budget, spent, pressure,
+                         finished=finished, cutoff_depth=cutoff, drain_count=drain,
+                         focus_when=when)
+    return settled(ThoughtProgress(state, previous, implicit))
 
 
 def _thought_references(value, namespace):
@@ -730,7 +875,9 @@ class LevelledThoughtHistory:
         )
 
     def thought_extras(self):
-        """Detached versioned snapshot; the existing owner remains authoritative."""
+        """Detached versioned snapshot: each row's records in ``rows`` and,
+        at the same index of ``held``, the progress the row holds after
+        them (:func:`_held_checkpoint`)."""
         rows = []
         for row in self._what_slots:
             _legacy_prefix_pressure(row)
@@ -755,38 +902,39 @@ class LevelledThoughtHistory:
                 meaning = value.pop("meaning")
                 result = value.pop("result")
                 value["meaning"] = (
-                    None
-                    if meaning is None
-                    else {
-                        "roles": meaning.roles.detach().cpu().clone(),
-                        "role_mask": meaning.role_mask.detach().cpu().clone(),
-                        **meaning.metadata(),
-                    }
+                    None if meaning is None else _meaning_checkpoint(meaning)
                 )
                 value["result"] = (
                     None if result is None else result.checkpoint()
                 )
                 values.append(value)
             rows.append(values)
+        held = [_held_checkpoint(row, progress)
+                for row, progress in zip(self._what_slots, self._thought_held)]
         return {
-            "version": 6,
+            "version": 7,
             "namespace": self._thought_namespace,
             "next_id": self._thought_next_id,
             "batch": self.batch,
             "rows": rows,
+            "held": held,
         }
 
     def load_thought_extras(self, extras):
-        """Validate every row before restoring history; its progress is read from its records."""
-        if not isinstance(extras, dict) or extras.get("version") != 6:
+        """Validate every row before restoring history; each row's progress
+        is the saved progress beside its records."""
+        if not isinstance(extras, dict) or extras.get("version") != 7:
             raise ValueError("unsupported thought history checkpoint")
         rows = extras.get("rows")
+        saved_held = extras.get("held")
         batch = extras.get("batch")
         if (
             type(batch) is not int
             or batch < 1
             or not isinstance(rows, list)
             or len(rows) != batch
+            or not isinstance(saved_held, list)
+            or len(saved_held) != batch
         ):
             raise ValueError("invalid thought history rows")
         namespace = extras.get('namespace')
@@ -799,7 +947,7 @@ class LevelledThoughtHistory:
         held = []
         legacy_pressure = []
         identifiers = set()
-        for row in rows:
+        for row, saved in zip(rows, saved_held):
             records = []
             for raw in row:
                 value = dict(raw)
@@ -831,14 +979,10 @@ class LevelledThoughtHistory:
                 identifiers.add(record.id)
                 records.append(record)
             legacy_pressure.append(_legacy_prefix_pressure(records))
-            # A checkpoint holds the records. The row's progress is read from
-            # them on loading, each record checked as when it was stored, so a
-            # malformed history is refused before anything is restored.
-            progress = ThoughtProgress()
-            for record in records:
-                if isinstance(record, ThoughtRecord):
-                    progress = advance(progress, record)
-            state = settled(progress).state
+            # The row's progress is the saved one, its contexts reading the
+            # loaded records; every check precedes any owner mutation.
+            progress = _held_from_checkpoint(saved, records)
+            state = progress.state
             reserve = (
                 0
                 if state is None or state.finished

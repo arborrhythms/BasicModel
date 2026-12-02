@@ -112,7 +112,7 @@ def test_typed_result_checkpoint_rehydrates_nested_meaning_evidence(tmp_path):
     memory.finish_thought(
         request, result=result, evidence_kind="retrieval")
     memory.end_what_episode()
-    assert memory.thought_extras()["version"] == 6
+    assert memory.thought_extras()["version"] == 7
 
     source = _model(memory)
     path = tmp_path / "nested-result.ckpt"
@@ -172,7 +172,7 @@ def test_v2_thought_history_checkpoint_is_rejected_even_with_a_typed_result():
         evidence_kind="taxonomy")
     memory.end_what_episode()
     legacy = memory.thought_extras()
-    assert legacy["version"] == 6
+    assert legacy["version"] == 7
     legacy["version"] = 2
     legacy["namespace"] = "0123456789abcdef0123456789abcdef"
     for row in legacy["rows"]:
@@ -215,23 +215,150 @@ def test_nested_meaning_cannot_silently_change_concept_width():
     assert memory.thought_history() == before
 
 
-@pytest.mark.parametrize("corruption", ["skip_level", "duplicate_id", "extra_budget", "bad_namespace"])
+def _returned_memory():
+    """Row 0 mid-episode: descended, a result returned, descended again.
+    Row 1 finished after a budget cutoff and its bounded drain."""
+    memory = WhatInteractionMemory(batch=2, capacity=32, detach_mode="episode")
+    memory.begin_thought_episode(_meaning(), work_budget=12)
+    memory.descend_thought(_meaning(2))
+    memory.commit_thought(_meaning(3), operation="refine")
+    memory.return_thought(_meaning(4), support_true=0.5)
+    memory.descend_thought(_meaning(5))
+    memory.begin_thought_episode(_meaning(6), b=1, work_budget=2)
+    memory.descend_thought(_meaning(7), b=1)
+    memory.commit_thought(_meaning(8), b=1, operation="refine")
+    memory.return_thought(_meaning(9), b=1)
+    memory.finish_thought(_meaning(10), b=1)
+    memory.end_what_episode(b=1)
+    return memory
+
+
+def _held(memory, b):
+    return memory._thought_held[b]
+
+
+@pytest.mark.parametrize("corruption", [
+    "duplicate_id", "bad_namespace", "result_outside_row", "result_not_return",
+    "meaning_outside_row", "spent_as_text", "episode_not_begin", "previous_moved",
+    "missing_held"])
 def test_malformed_history_load_is_atomic(corruption):
-    source = _memory()
+    source = _returned_memory()
     saved = source.thought_extras()
-    if corruption == "skip_level":
-        saved["rows"][0][1]["level"] = 3
-    elif corruption == "duplicate_id":
+    held = saved["held"][0]["state"]
+    if corruption == "duplicate_id":
         saved["rows"][0][1]["id"] = saved["rows"][0][0]["id"]
-    elif corruption == "extra_budget":
-        saved["rows"][0][1]["budget"] = 50
-    else:
+    elif corruption == "bad_namespace":
         saved["namespace"] = "z" * 32
+    elif corruption == "result_outside_row":
+        held["contexts"][0]["results"] = [saved["rows"][1][0]["id"]]
+    elif corruption == "result_not_return":
+        held["contexts"][0]["results"] = [saved["rows"][0][0]["id"]]
+    elif corruption == "meaning_outside_row":
+        held["contexts"][-1]["meaning"] = {"record": saved["rows"][1][0]["id"]}
+    elif corruption == "spent_as_text":
+        held["work_spent"] = str(held["work_spent"])
+    elif corruption == "episode_not_begin":
+        held["episode"] = saved["rows"][0][1]["id"]
+    elif corruption == "previous_moved":
+        saved["held"][0]["previous"] -= 1
+    else:
+        saved.pop("held")
     target = _memory()
-    before = target.thought_history()
+    before, held_before = target.thought_history(), list(target._thought_held)
     with pytest.raises(ValueError):
         target.load_thought_extras(saved)
     assert target.thought_history() == before
+    assert all(a is b for a, b in zip(target._thought_held, held_before))
+    assert target.in_episode() and target.batch == 2
+
+
+def test_version_6_thought_history_is_refused():
+    saved = _returned_memory().thought_extras()
+    saved["version"] = 6
+    saved.pop("held")
+    target = WhatInteractionMemory(batch=2, capacity=32, detach_mode="episode")
+    with pytest.raises(ValueError, match="checkpoint"):
+        target.load_thought_extras(saved)
+    assert target.thought_state() is None and not target.in_episode()
+
+
+def _same_meaning(left, right):
+    assert left.metadata() == right.metadata()
+    assert torch.equal(left.roles.detach(), right.roles.detach())
+    assert torch.equal(left.role_mask, right.role_mask)
+
+
+def _same_record(left, right):
+    for name in ("id", "episode", "kind", "level", "operation", "cost", "budget",
+                 "pressure", "forced", "support_true", "support_false",
+                 "evidence_kind", "reason", "address"):
+        assert getattr(left, name) == getattr(right, name), name
+    assert left.semantic_delta == pytest.approx(right.semantic_delta, abs=0)
+    assert (left.meaning is None) == (right.meaning is None)
+    if left.meaning is not None:
+        _same_meaning(left.meaning, right.meaning)
+
+
+def _same_progress(left, right):
+    assert (left.previous, dict(left.implicit)) == (right.previous, dict(right.implicit))
+    a, b = left.state, right.state
+    for name in ("episode", "work_budget", "work_spent", "pressure", "finished",
+                 "cutoff_depth", "drain_count", "focus_when", "level"):
+        assert getattr(a, name) == getattr(b, name), name
+    assert len(a.contexts) == len(b.contexts)
+    for old, new in zip(a.contexts, b.contexts):
+        _same_meaning(old.initial, new.initial)
+        _same_meaning(old.meaning, new.meaning)
+        assert len(old.results) == len(new.results)
+        for x, y in zip(old.results, new.results):
+            _same_record(x, y)
+
+
+def test_a_held_meaning_no_record_holds_is_saved_by_value():
+    source = _returned_memory()
+    saved = source.thought_extras()
+    assert saved["held"][0]["state"]["contexts"][-1]["meaning"] == {
+        "record": saved["rows"][0][-1]["id"]}
+    saved["held"][0]["state"]["contexts"][-1]["meaning"] = {
+        "meaning": saved["rows"][0][-1]["meaning"]}
+    target = WhatInteractionMemory(batch=2, capacity=32, detach_mode="episode")
+    target.load_thought_extras(saved)
+    restored = target.thought_state().contexts[-1].meaning
+    assert restored is not target.thought_history()[-1].meaning
+    _same_progress(_held(source, 0), _held(target, 0))
+
+
+def test_saved_progress_restores_the_held_state_and_the_next_step():
+    source = _returned_memory()
+    target = WhatInteractionMemory(batch=2, capacity=32, detach_mode="episode")
+    target.load_thought_extras(source.thought_extras())
+    for b in (0, 1):
+        _same_progress(_held(source, b), _held(target, b))
+    state = target.thought_state()
+    assert state.level == 1 and len(state.contexts[0].results) == 1
+    # The restored contexts read the loaded records, not copies of them.
+    history = target.thought_history()
+    assert state.contexts[0].results[0] is history[3]
+    assert state.contexts[-1].meaning is history[4].meaning
+    assert state.contexts[0].initial is history[0].meaning
+    finished = target.thought_state(b=1)
+    assert finished.finished and finished.cutoff_depth == 1 and finished.drain_count == 2
+    assert target.in_episode(b=0) and not target.in_episode(b=1)
+    # Mid-episode row: the same next steps give the same records and state.
+    for memory in (source, target):
+        memory.commit_thought(_meaning(11), operation="refine")
+        memory.return_thought(_meaning(12))
+        memory.finish_thought(_meaning(13))
+    for left, right in zip(source.thought_history()[-3:], target.thought_history()[-3:]):
+        _same_record(left, right)
+    _same_progress(_held(source, 0), _held(target, 0))
+    # Finished row: no further thought is accepted on either.
+    for memory in (source, target):
+        with pytest.raises(RuntimeError, match="absent or finished"):
+            memory.commit_thought(_meaning(14), b=1, operation="refine")
+        with pytest.raises(RuntimeError, match="absent or finished"):
+            memory.finish_thought(_meaning(14), b=1)
+    _same_progress(_held(source, 1), _held(target, 1))
 
 
 def test_occurrence_reads_are_row_local_and_keep_live_payloads():
