@@ -6096,10 +6096,14 @@ class SparsePiLDU(SparseLDULayer):
         self.lane_sources[entry] = self.lane_sources[last].clone()
         super()._remove_entry(entry)
 
+    def member_routes(self, entries):
+        """Input lane for each product lane. A ladder passes both through."""
+        return torch.where(entries[..., None] >= 0, self.lane_sources[entries.clamp_min(0)],
+                           torch.arange(2, device=entries.device))
+
     def operands(self, operands, entries):
         """Gather each member's selected lane for each lane of the product."""
-        routes = torch.where(entries[..., None] >= 0, self.lane_sources[entries.clamp_min(0)],
-                             torch.arange(2, device=entries.device)).to(operands.device)
+        routes = self.member_routes(entries).to(operands.device)
         routes = routes.reshape(*entries.shape, *([1] * (operands.ndim - entries.ndim - 1)), 2)
         return operands.gather(-1, routes.expand_as(operands))
 
@@ -9680,6 +9684,22 @@ def sigma_transpose(matrix, request, *, observed=None, start=0, end=None):
     return result.scatter_reduce(0, index, lanes, reduce='amax', include_self=True)
 
 
+def _member_requests(request, seats, routes):
+    """Return each product request to the input lanes used by that member."""
+    source = request[:, None].expand(-1, seats.shape[1], -1, -1)
+    if routes is None:
+        return source
+    index = routes[:, :, None].expand_as(source)
+    return torch.zeros_like(source).scatter_reduce(-1, index, source, reduce='amax', include_self=False)
+
+
+def _member_routes(view):
+    table = getattr(view, '_symbol_table', None)
+    if table is not None and table.covered:
+        return table.pi.member_routes(view._thing_entries)
+    return None
+
+
 def seat_lanes(view, things, size):
     """The lanes of a bound view's things (``[T, N, 2]``, or with the bias
     after them) carried to the seats, ``[size, N, 2]``: each symbol's two
@@ -9690,8 +9710,7 @@ def seat_lanes(view, things, size):
         return things.new_zeros(size, *things.shape[1:])
     # Padded entries reduce to a discarded seat. They never share a tie
     # (or its derivative) with a real seat, even when all evidence is zero.
-    T, members = seats.shape
-    source = things[:T, None].expand(T, members, *things.shape[1:]).flatten(0, 1)
+    source = _member_requests(things[:len(seats)], seats, _member_routes(view)).flatten(0, 1)
     target = torch.where(seats >= 0, seats, size).reshape(-1, *([1] * (source.ndim - 1)))
     result = things.new_zeros(size + 1, *things.shape[1:])
     return result.scatter_reduce(0, target.expand_as(source), source, reduce='amax', include_self=True)[:size]
@@ -9709,6 +9728,10 @@ def observed_case_closure(view, field, observed_things, higher):
     # The final column is the bias. It has no member seat to receive a request.
     by_thing = torch.cat((seats, seats.new_full((1, seats.shape[1]), -1)))
     targets = by_thing.index_select(0, cols)
+    routes = _member_routes(view)
+    if routes is not None:
+        bias = torch.arange(2, device=cols.device).expand(1, seats.shape[1], 2)
+        routes = torch.cat((routes, bias)).index_select(0, cols)
     weights = view.values.detach().to(field)
     live = (weights != 0) & ~view._missing_sources
     targets = torch.where(live[:, None] & (targets >= 0), targets, size)
@@ -9723,7 +9746,7 @@ def observed_case_closure(view, field, observed_things, higher):
     for _ in range(rounds):
         request = (result * higher[:, None, None]).index_select(0, rows)
         request = torch.minimum(NotLayer.exchange(request, sign), source)
-        lanes = request[:, None].expand(-1, targets.shape[1], -1, -1).flatten(0, 1)
+        lanes = _member_requests(request, targets, routes).flatten(0, 1)
         index = targets.reshape(-1, 1, 1).expand_as(lanes)
         result = torch.cat((result.clamp_min(0), sink)).scatter_reduce(
             0, index, lanes, reduce='amax', include_self=True)[:size]

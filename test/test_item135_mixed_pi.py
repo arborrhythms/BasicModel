@@ -56,3 +56,25 @@ def test_a_ladder_passes_its_lanes_in_a_store_with_a_mixed_symbol():
     expected = field[rung]
     torch.testing.assert_close(store.column_lanes(field)[rung], expected)
     torch.testing.assert_close(thing_lanes(view, field[seats])[view._things.index(('sym', rung))], expected)
+
+
+def test_reverse_attribution_uses_the_lane_read_by_each_product():
+    from Layers import observed_case_closure, seat_lanes, sigma_transpose
+    from test_item17_symbols import _small_space, weigh
+
+    owner, store, ids, rows = _small_space()
+    _, cats, dogs, green, _ = rows
+    weigh(owner, owner.add_concept_edge(green, cats), 1.)
+    seats = [cats, dogs, green]
+    request = torch.tensor([[[0., 0.]], [[0., 0.]], [[.7, .2]]])
+    for route, expected in [((1, 0), [.2, .7]), ((1, 1), [0., .7])]:
+        store.symbol_table.weigh(cats, ids[2], 1., lanes=route)
+        view = store.bind(seats)
+        observed = torch.ones(len(view._things) + 1, 1, 2)
+        demanded = sigma_transpose(view, request, observed=observed, start=2, end=3)
+        attributed = seat_lanes(view, demanded, len(seats))
+        torch.testing.assert_close(attributed[1, 0], torch.tensor(expected))
+        torch.testing.assert_close(attributed[0], request[2])
+        inferred = observed_case_closure(view, request[:, :, None], observed,
+                                         torch.tensor([False, False, True]))
+        torch.testing.assert_close(inferred[:2, :, 0], attributed[:2])

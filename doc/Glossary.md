@@ -10,10 +10,10 @@ rests on a decision, the decision is quoted.*
 **Pi.** A matrix whose rows are products. A row's value in a reading is the
 product of its members' values, each a number from 0 to 1, so a row is present
 only as far as every member is. Its entries are zero or above; it has no
-negative entry. A Pi over symbols *selects for and against* ("Pi should
-select both strong for and strong against"): a row has members whose presence
-tells for it, and members whose presence tells against it, and any one of the
-second kind is enough. The first Pi, over percepts, reads for alone. A row is a hypercone of the space beneath it: the Pi is
+negative entry. The symbols' Pi reads two lanes per concept. Each product selects
+a lane from each member, so one symbol can join a cat's for lane with a
+dog's against lane. A request for that product goes back to the selected
+lanes. The first Pi, over percepts, reads presence. A row is a hypercone of the space beneath it: the Pi is
 "identity/generalization on a hypercone", and what falls
 inside the cone is the same thing. A Pi makes what needs all of its members: the *basic
 percepts* at order zero, and the *symbols* above it. Nothing is one to one: a
@@ -49,16 +49,13 @@ vector lies among the others, and its training. It is trained from the activatio
 and not from the surface context, so that concepts that are active together
 come to lie together.
 
-**Sigma.** A matrix whose columns are weighted sums, squashed (`tanh`). Its
-weights are held at zero or above and it has no bias. A column reads up to
-`sigmaInputs` inputs, chosen by the wiring; each input is a thing's value or
-its not-value, as the *Not* gives them, and a column may read both of one
-thing. Its value lies from -1 to 1 at every order; a weight above zero on a
-not-value is a *denial*. At order zero the things are basic percepts, whose
-presences run from 0 to 1, so an absent percept contributes nothing and a
-basic concept is below zero only where something present is read by its
-not-value. Above order zero the things are symbols, whose values run from -1
-to 1. A Sigma makes *concepts*: what any one of its members can be
+**Sigma.** A selected matrix of weighted sums. Its learned weights are held
+at zero or above. The wiring chooses up to `sigmaInputs` reads per concept.
+The effective signed coefficient of a symbol determines how its evidence
+is counted. A positive coefficient counts its for lane toward F and its
+against lane toward A. A negative coefficient exchanges those destinations.
+At order zero a basic percept contributes only its presence, from 0 to 1.
+The *Not* determines how the two sums become the concept's output lanes. A Sigma makes *concepts*: what any one of its members can be
 enough for. A column divides the space beneath it by a hyperplane: the Sigma
 is "set creation / bifurcation on a hyperplane", and what lies on one side
 is the set. In the source: `SelectedSigma`.
@@ -75,18 +72,12 @@ is *epistemic levels* as opposed to orders (which are half as many)"). Every
 many orders as epistemic levels. The source calls the matrix of a level a
 layer (`PiLayer3`, `SigmaLayer3`); a layer is never an order.
 
-**Pi, Not, Sigma.** The one structure that is repeated at every order,
-order zero included: "Pi reads perceptual space, its two lanes get passed to
-Not, and those are combined into on signed lane for processing by sigma
-(which may process an arbitrary number of those signed values)". The Pi and
-the Sigma are its two *epistemic levels*; the Not between them has no learned
-number. What each takes and gives: the Pi has unsigned weights and cannot
-change a sign, so above order zero it reads each signed concept as two
-unsigned lanes and gives a thing on two unsigned lanes, whose value is for
-less against; at order zero the first Pi gives a basic percept's presence,
-from 0 to 1. The Not gives each thing's value and its not-value. The Sigma
-has unsigned weights on those values and not-values and gives a concept's one
-signed value.
+**Pi, Not, Sigma.** The structure at every order. The Pi produces a basic
+percept at order zero or a symbol above it. The Sigma counts the evidence
+for and against a concept. The parameter-free Not reduces the result when
+enabled for the model. For a classical read, applying the signed Sigma to
+the difference of the input lanes gives the same signed sum and preserves
+the submitted model's floating-point evaluation order.
 
 **Entry.** One place of a matrix: a member of a row of a Pi, or a weight of a
 Sigma on one input.
@@ -111,10 +102,9 @@ a kind of words, such as noun, collects those symbols. The *basic level* is the 
 percepts and the concepts of order zero. A mind with the basic level alone reads
 no symbols.
 
-**Concept.** What bears meaning. In a reading a concept is one signed value:
-positive for present, negative for absent, and its size is its certainty
-("The concept remains a signed fuzzy keen on certainty").
-A concept of order zero is a presence, from 0 to 1.
+**Concept.** What bears meaning. Each reading has a for lane and an
+against lane. Both can carry evidence when the Not is off. With the Not on
+they hold the positive and negative parts of a single signed value.
 Its meaning is a point of *conceptual space*. A concept is a kind of objects:
 it "is created implicitly by Sigma or when nominated by MTM when recognizing
 that the objects form a kind". What its Sigma reads are
