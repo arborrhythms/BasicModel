@@ -281,9 +281,13 @@ Standing rules:
      dichotomizes them ([Mereology](doc/Mereology.md#from-the-ignoto)) ("working up from atoms and down from the universe"); no property is
      given over atoms beforehand ("we cannot presume what things are there a priori"), so the
      nine property rows given at construction go and properties come from dividing the ignoto.
-     Open, for him: the tree as built fixes a divided property's mean and centroid at its
-     division, and the finding of parts "does mandate that the codebook vectors in the tree
-     are not fixed".
+     The atoms of intensity, for the Whole, are the intervals between neighbouring admitted
+     levels (the one interval between the anchors is the ignoto; a level admitted splits the
+     interval it falls in; the halves inherit its code, its place in the tree and its
+     memberships), and an interval is split "when its containers N (its accumulated count of
+     categorizations) 'far exceeds' the other counts". To choose when built: how far "far
+     exceeds" is, and where the interval is cut. The tree's centroids are running means that
+     keep moving after a division (built in `MemberCut`).
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
      to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of
