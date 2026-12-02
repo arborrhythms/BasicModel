@@ -1,4 +1,4 @@
-"""A code per member percept, and per property two centroids that divide its members.
+"""A code per member percept, and a binary tree of properties that divide their members.
 
 Each property row divides its members in two by two centroids that compete
 for the points of the units it holds: at each unit, the centroid nearer the
@@ -14,10 +14,26 @@ step is the online form of L1-norm principal components (Kwak 2008); for two
 clusters the k-means solution relaxes to the first principal component
 (Ding and He 2004).
 
+The properties form a binary tree. A divided property is the whole, and its
+two children are the parts of its members: one child for the stored
+centroid's side of the plane and one for its reflection's. At the division
+the parent's mean and centroid stop moving, so its plane is the fixed cut
+that gives each of its members to one child, once, when the member has been
+read in enough units for its code to have a side. The parent keeps its
+members and may gain more; a member that joins it later goes down the same
+fixed cut. The children have centroids of their own and may divide in turn.
+
+Members begin unadmitted: until a member is met, the ignoto holds it, and
+it has a slot and a code drawn at random that nothing moves. A member is
+admitted when it first occurs in an observed unit, or when its owner admits
+it by a rule of its own; only then does use move its code, and only an
+admitted member is given to a child. So one module serves any alphabet whose
+members are met over time (bytes, levels of intensity, ...).
+
 The owner is the space whose codebook divides: it supplies, per observed
 unit, the count of each member percept in the unit, the property rows that
-hold the unit, the unit's code and the rows' weights. Nothing here knows
-what the members are (bytes, levels of intensity, ...).
+hold the unit, the unit's code and the rows' weights, and it teaches the
+children their members. Nothing here knows what the members are.
 """
 import torch
 from torch import nn
@@ -46,16 +62,23 @@ _TINY = 2. ** -10
 
 
 class MemberCut(nn.Module):
-    """Codes of member percepts, and per property row a centroid that divides them.
+    """Codes of member percepts, per property row a centroid that divides
+    them, and the binary tree of the divided rows.
 
-    Held, all float32 (kept so by ``.half()``) and saved with the model:
+    Held and saved with the model; the floating ones are float32 (kept so by
+    ``.half()``):
 
-    ``codes`` (members, D): each member percept's code, drawn at random
-    (normal, scale 2**-4) and moved by use. At each observed unit the members
-    present draw toward the unit's mean code by ``code_rate``, then each moves
-    away from one member drawn at random by ``code_rate / 4`` along the
-    unit-length difference, and a code longer than 1 is shortened to 1. A
-    member's count in the unit weights the unit's mean, and moves it once.
+    ``admitted`` (members,) bool: the members met. All are unadmitted at the
+    start; a member is admitted the first time it occurs in an observed unit,
+    or when its owner admits it (``admit``).
+    ``codes`` (members, D): each member's code, drawn at random for its slot
+    (normal, scale 2**-4) and moved by use once admitted. At each observed
+    unit the members present draw toward the unit's mean code by
+    ``code_rate``, then each moves away from one admitted member drawn at
+    random by ``code_rate / 4`` along the unit-length difference, and a code
+    longer than 1 is shortened to 1. A member's count in the unit weights the
+    unit's mean, and moves it once. An unadmitted member's code does not move
+    and is never the member moved away from.
 
     Per property row, over the units it holds (a unit's point ``x`` is the
     count-weighted mean of its members' codes after they moved), with one
@@ -78,14 +101,34 @@ class MemberCut(nn.Module):
     own width. Each side decays at the units on that side, by the count's
     law, so ``side_sums / side_tally`` is their decayed mean.
     ``first`` (rows,) and ``clock`` (): the clock at a row's first observation
-    since it last started, so that rows are offered in that order.
+    since it started, so that rows are offered in that order.
+
+    The tree, int64:
+
+    ``parent`` (rows,): the row a row was divided from, -1 for a row with none.
+    ``child`` (rows, 2): the two rows a row divided into, -1 until it
+    divides; index 0 is the stored centroid's side, 1 its reflection's (the
+    name is singular because ``children()`` is a method of every module). A
+    divided row is not updated by ``observe`` and not offered by ``pending``:
+    its mean and centroid are the fixed plane that gives members to its
+    children.
+
+    Per member, int64:
+
+    ``uses`` (members,): the count of units the member has been read in since
+    it was admitted, one per unit it occurs in whatever its count there. An exact integer count:
+    int64 neither rounds nor overflows below 2**63 units, which at 2**30
+    units a second is about 270 years of reading. A member is placed, and
+    can be given to a child, once it is admitted and its ``uses`` is at least
+    ``min_uses``.
     """
 
-    def __init__(self, members, rows, width, *, dimension, decay, code_rate, device=None):
+    def __init__(self, members, rows, width, *, dimension, decay, code_rate, min_uses, device=None):
         super().__init__()
         self.decay = float(decay)
         self.keep = 1. - self.decay
         self.code_rate = float(code_rate)
+        self.min_uses = int(min_uses)
         members, rows, width, dimension = int(members), int(rows), int(width), int(dimension)
 
         def held(name, value):
@@ -102,6 +145,10 @@ class MemberCut(nn.Module):
         held('side_tally', torch.zeros(2, rows, device=device))
         held('first', torch.zeros(rows, dtype=torch.long, device=device))
         held('clock', torch.zeros((), dtype=torch.long, device=device))
+        held('parent', torch.full((rows,), -1, dtype=torch.long, device=device))
+        held('child', torch.full((rows, 2), -1, dtype=torch.long, device=device))
+        held('uses', torch.zeros(members, dtype=torch.long, device=device))
+        held('admitted', torch.zeros(members, dtype=torch.bool, device=device))
 
     def _generator(self, device):
         """The generator of the draws on ``device``, seeded once from entropy."""
@@ -132,23 +179,36 @@ class MemberCut(nn.Module):
     def observe(self, held, unit_codes, weights, counts):
         """Observe units in reading order, on the device, with no read to the host.
 
-        ``held`` (units, rows) bool: the rows that hold each unit.
+        ``held`` (units, rows) bool: the rows that hold each unit; a divided
+        row is left as it is.
         ``unit_codes`` (units, width'): each unit's code, compared with
         ``weights`` (rows, width'') on their common width.
-        ``counts`` (units, members): each member's count in each unit.
+        ``counts`` (units, members): each member's count in each unit. A
+        member is admitted at the first unit it occurs in.
         """
         units, rows = held.shape
         if not units or not rows:
             return
         device = self.codes.device
-        held = held.to(device)
+        held = held.to(device) & (self.child[:, 0] < 0)
         counts = counts.to(device=device, dtype=torch.float32)
         total = counts.sum(-1, keepdim=True)
         present = counts > 0
-        members = self.codes.shape[0]
-        # One other member per member and unit, drawn by this module's generator on the device.
-        others = torch.randint(0, members, (units, members), device=device,
-                               generator=self._generator(device))
+        self.uses.add_(present.sum(0))
+        # The members admitted at each unit: those admitted before, and those
+        # met at this unit or an earlier one.
+        met = (present.cumsum(0) > 0) | self.admitted
+        self.admitted.copy_(met[-1])
+        # One other member per member and unit, drawn by this module's
+        # generator on the device among the members admitted at that unit:
+        # the admitted ones come first in ``order``, and a uniform draw picks
+        # one of the first ``count``. A member present is admitted, so
+        # ``count`` is at least 1 where the draw is used; with one admitted
+        # member the other is the member itself, and it does not move away.
+        order = torch.argsort((~met).to(torch.int32), dim=-1, stable=True)
+        count = met.sum(-1, keepdim=True)
+        pick = (torch.rand(met.shape, device=device, generator=self._generator(device)) * count).long()
+        others = order.gather(-1, pick.clamp_max(met.shape[-1] - 1))
         codes, mean, centroid, n = self.codes, self.mean, self.centroid, self.tally
         # A fixed step, not 1 / n: 1 / n falls toward decay as the count grows
         # (and to zero with no decay), and a centroid that stops moving cannot
@@ -210,9 +270,11 @@ class MemberCut(nn.Module):
         return self.centroid.square().sum(-1)
 
     def pending(self, minimum, threshold):
-        """Rows whose tally is at least ``minimum`` and centroid's squared
-        length above ``threshold``, in the order they were first observed."""
-        live = (self.tally >= minimum) & (self.separation() > threshold)
+        """Rows not divided whose tally is at least ``minimum`` and centroid's
+        squared length above ``threshold``, in the order they were first
+        observed."""
+        live = ((self.tally >= minimum) & (self.separation() > threshold)
+                & (self.child[:, 0] < 0))
         ordered = torch.argsort(self.first, stable=True)
         return ordered[live[ordered]].tolist()
 
@@ -230,18 +292,44 @@ class MemberCut(nn.Module):
             return None
         return gap / norm
 
-    def cut(self, row):
-        """Per member, whether its code less the row's mean lies on the
-        negative side of the plane through the origin normal to the row's
-        centroid, the side its reflection wins."""
-        return (self.codes - self.mean[row]) @ self.centroid[row] < 0
+    @torch.no_grad()
+    def admit(self, members):
+        """Admit ``members`` (indices or a mask) by the owner's own rule;
+        admitting a member twice changes nothing."""
+        self.admitted[torch.as_tensor(members, device=self.admitted.device)] = True
+
+    def place(self, row):
+        """Which child each member would be given by ``row``'s plane, and
+        which members are placed.
+
+        ``row`` is one row or a tensor of rows. Returns ``side`` (members,),
+        or (rows, members) for a tensor of rows, int64: 1 where the member's
+        code less the row's mean lies on the negative side of the plane
+        through the origin normal to the row's centroid, the side its
+        reflection wins, else 0; and ``placed`` (members,) bool: the members
+        admitted and read in at least ``min_uses`` units since."""
+        rows = torch.as_tensor(row, device=self.codes.device, dtype=torch.long)
+        offset = self.codes - self.mean[rows].unsqueeze(-2)
+        side = (offset * self.centroid[rows].unsqueeze(-2)).sum(-1) < 0
+        return side.long(), self.admitted & (self.uses >= self.min_uses)
+
+    def divided(self):
+        """The divided rows, (k,) int64, k at most (rows - 1) // 2: each
+        division takes two rows that had no parent."""
+        return (self.child[:, 0] >= 0).nonzero().flatten()
 
     @torch.no_grad()
-    def reset_row(self, row):
-        """Start ``row`` again: its mean, tally and side sums go to zero and
-        its centroid is drawn again. The codes are the members' own."""
-        self.mean[row].zero_()
-        self.tally[row] = 0
-        self.side_sums[:, row].zero_()
-        self.side_tally[:, row] = 0
-        self.centroid[row] = self._centroids(1, self.centroid.shape[-1])[0].to(self.centroid.device)
+    def divide(self, row, a, b):
+        """Record ``row`` as divided into ``a`` (its stored centroid's side)
+        and ``b`` (its reflection's), and start ``a`` and ``b``: mean, tally
+        and side sums zero, a centroid drawn again. ``row``'s mean and
+        centroid are kept as they are, as its fixed plane."""
+        self.child[row, 0], self.child[row, 1] = int(a), int(b)
+        self.parent[[int(a), int(b)]] = int(row)
+        for child in (int(a), int(b)):
+            self.mean[child].zero_()
+            self.tally[child] = 0
+            self.side_sums[:, child].zero_()
+            self.side_tally[:, child] = 0
+            self.first[child] = 0
+            self.centroid[child] = self._centroids(1, self.centroid.shape[-1])[0].to(self.centroid.device)

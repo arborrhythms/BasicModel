@@ -294,34 +294,37 @@ permanent conceptual location.
 ### Automatic analysis: dividing wholes {#lbg-division}
 
 Wholes are divided by dividing property rows on WholeSpace
-(`observe_property_units`, `maybe_split_property_row`), with the state held in
-`MemberCut` (`bin/MemberCut.py`), which knows nothing of bytes and serves any
-codebook whose properties have member percepts. Each member percept holds a
-code in a small space (`codeDimension`, 8). A code starts at random and is
-moved by use: at each unit read, the unit's members draw toward their mean by
-`codeRate`, and each moves a quarter as far away from one member drawn at
-random. A unit's point is the mean of its members' codes. This space is
-apart from the mereological space, where the codebook's weights and the
-units' codes live.
+(`observe_property_units`, `maybe_split_property_row`, `give_to_children`),
+with the state held in `MemberCut` (`bin/MemberCut.py`), which knows nothing
+of bytes and serves any codebook whose properties have member percepts.
 
-The division is one step of a binary hierarchical decomposition by two
-centroids of which one is stored, a potentially novel algorithm: its parts are known, and
-no published statement of the whole was found. Each property row holds the
-decayed count and the decayed mean of the points of the units it held, and
-one centroid `c` in the space of codes. Taking the mean from each point
-centres the points on the origin, so the row's second centroid is the
-reflection `−c` and need not be stored. At every observation, with
-`z = x − mean`, the nearer of the two centroids wins (`c` when `c · z ≥ 0`,
-`−c` otherwise) and the winner is drawn toward the point with decay:
-`c += step · (s·z − c)`, `s` the winner's sign and `step` four times
-`propertyPullDecay`. The hyperplane between the two centroids passes through
-the origin, normal to `c`. The squared length of `c` measures how far apart
-the two groups are: a single settled group leaves it near zero. The count
-and the mean decay at `propertyPullDecay`: each observation multiplies the
-count by `1 − rate` and adds one. Nothing earlier than the previous step is
-kept. One division adds one row for the members on the reflection's side;
-the divided row keeps all its members, and no row records which row it
-came from.
+**Members and their codes.** The member slots are allocated once, and a
+member is admitted when it is first met in a unit (or by its owner,
+`admit`); until then it belongs to the ignoto, its code does not move and it
+is given to no child. Each admitted member holds a code in a small space
+(`codeDimension`, 8), apart from the mereological space where the codebook's
+weights and the units' codes live. A code starts at random and is moved by
+use: at each unit read, the unit's members draw toward their mean by
+`codeRate`, and each moves a quarter as far away from one admitted member
+drawn at random. A unit's point is the mean of its members' codes, and each
+member counts the units it has been read in (`uses`).
+
+**Two centroids, one stored.** The division is a binary hierarchical
+decomposition by two centroids of which one is stored, a potentially novel
+algorithm: its parts are known, and no published statement of the whole was
+found. Each property row holds the decayed count and the decayed mean of the
+points of the units it held, and one centroid `c` in the space of codes.
+Taking the mean from each point centres the points on the origin, so the
+row's second centroid is the reflection `−c` and need not be stored. At
+every observation, with `z = x − mean`, the nearer of the two centroids wins
+(`c` when `c · z ≥ 0`, `−c` otherwise) and the winner is drawn toward the
+point with decay: `c += step · (s·z − c)`, `s` the winner's sign and `step`
+four times `propertyPullDecay`. The hyperplane between the two centroids
+passes through the origin, normal to `c`. The squared length of `c` measures
+how far apart the two groups are: a single settled group leaves it near
+zero. The count and the mean decay at `propertyPullDecay`: each observation
+multiplies the count by `1 − rate` and adds one. Nothing earlier than the
+previous step is kept.
 
 Its relatives: two centroids with the winner drawn toward each input is
 online k-means with two centres; for two clusters the k-means solution
@@ -329,21 +332,32 @@ relaxes to the first principal component (Ding and He, 2004); and the batch
 step `w ← Σ sign(w · xᵢ) xᵢ`, normalised, is L1-norm principal component
 analysis (Kwak, 2008), of which this is the online form with decay.
 
-At the sentence boundary a row whose count is at least `lbgMinCount` and
-whose centroid's squared length is above `lbgThreshold` divides. A fresh row
-takes as its **analyzer predicate** those members of the old row whose own
-code, less the row's mean, lies on the reflection's side of the hyperplane,
-so the predicate is read from the parts rather than declared; the old row
-keeps its members. The row also holds the decayed mean displacement (unit
-code less the row's weight) of the units on each side; the old row's weight
-moves `lbgEpsilon` toward the stored centroid's side's and the fresh row's
-weight the same distance toward the other's. A row with no unit on one side
-does not divide. The codes and the rows' state are saved with the model. The new row becomes a column of the
-boundary learner at once (`begins` / `ends` / atom level start off). That is
-how a whole such as "vowels" comes to exist without being defined: the letter
-row's members separate in code, the row splits, the new row's predicate is
-the vowel set, and whether "vowel begins" ever bounds anything is the utility
-learner's decision.
+**The tree.** At the sentence boundary a row divides when its count is at
+least `lbgMinCount`, its centroid's squared length is above `lbgThreshold`,
+each side has held a unit, it has not divided before, and two rows are free.
+The divided row stays as the whole, with its members and its weight, and
+two fresh rows become its children, one for each side of the hyperplane,
+each recording its parent. The children's weights sit `lbgEpsilon` either
+side of the parent's, along the direction between the mean displacements
+(unit code less the row's weight) of the units on the two sides. The
+children start with fresh centroids and may divide in turn, so the
+properties form a binary tree, saved with the model.
+
+What is fixed at a division is the cut; the membership is free to grow. The
+divided row's mean and centroid stop moving and it does not divide again. A
+member of the parent is given to a child once, as that child's **analyzer
+predicate** is read from the parts rather than declared: when it has been
+admitted and read in at least `codeMinUses` units, it goes to the child on
+the side of its own code along the parent's fixed hyperplane. A member in
+either child is never given to the other. At every sentence boundary each
+divided row gives the members that have since reached the bar, which is how
+a member met late, or one that joins the parent later, comes down the tree.
+
+Each child is a column of the boundary learner at once (`begins` / `ends` /
+atom level start off). That is how a whole such as "vowels" comes to exist
+without being defined: the letter row's members separate in code, the row
+divides, one child's predicate is the vowel set, and whether "vowel begins"
+ever bounds anything is the utility learner's decision.
 
 **The boundaries themselves.** The
 unit tiling is cut from a bool signature slab over the atomic wholes

@@ -19919,8 +19919,9 @@ class WholeSpace(Space):
 
 
     def _build_member_cut(self):
-        """The codes of the bytes, the members of the property rows, and each
-        row's dividing centroid (``MemberCut``), held with the model."""
+        """The codes of the bytes, each property row's dividing centroid, and
+        the binary tree of the divided rows (``MemberCut``), held with the
+        model."""
         from MemberCut import MemberCut
         weights = getattr(getattr(self.subspace, 'what', None), 'getW', lambda: None)()
         if weights is None:
@@ -19932,6 +19933,7 @@ class WholeSpace(Space):
             dimension=int(TheXMLConfig.space(section, 'codeDimension')),
             decay=float(TheXMLConfig.space(section, 'propertyPullDecay')),
             code_rate=float(TheXMLConfig.space(section, 'codeRate')),
+            min_uses=int(TheXMLConfig.space(section, 'codeMinUses')),
             device=weights.device)
 
     def observe_property_units(self, surface, spans, codes):
@@ -19972,23 +19974,33 @@ class WholeSpace(Space):
         cut.observe(held, codes.detach().to(weights), weights.detach(), counts.to(weights.device))
 
     def maybe_split_property_row(self, row):
-        """Divide a property row (Mereology.md, "Automatic analysis:
-        dividing wholes") when its decayed count is at least ``lbgMinCount``
-        and its centroid's squared length above ``lbgThreshold``. With ``d``
-        the unit-length difference of the mean displacements of the units
-        the positive and the negative centroid won, the row moves to
-        ``old + lbgEpsilon * d`` and a free row is placed at
-        ``old - lbgEpsilon * d``. The new row is taught the old row's
-        members: those whose code lies on the negative side as members, the
-        rest as not; a byte that is not a member of the old row is not
-        taught. Returns the new row, or None when no division happens (too
-        few observations or centroids too close, a side that has held no unit,
-        or no free row)."""
+        """Divide a property row into two children (Mereology.md, "Automatic
+        analysis: dividing wholes").
+
+        A row divides when its decayed count is at least ``lbgMinCount``, its
+        centroid's squared length above ``lbgThreshold``, each side has held
+        a unit, it has not divided, and two free rows are left. The two
+        lowest free rows ``a`` and ``b`` become its children, ``a`` for the
+        stored centroid's side and ``b`` for its reflection's. With ``d`` the
+        unit-length difference of the mean displacements of the units the
+        positive and the negative centroid won, ``a``'s weight is the row's
+        weight + ``lbgEpsilon * d`` and ``b``'s the row's weight -
+        ``lbgEpsilon * d``; the row's weight stays. The row's mean and
+        centroid are fixed from then on, as the plane that gives its members
+        to the children; the row keeps its members. Its placed members are
+        given to the children at once (``give_to_children``), and the rest
+        at a later boundary.
+
+        Returns ``(a, b)``, or None when no division happens. ``Reset``
+        does not use what it returns; a caller that divides a row by hand
+        reads the children's rows from it."""
         cut = getattr(self, 'member_cut', None)
         if cut is None or not 0 <= int(row) < cut.tally.numel():
             return None
+        row = int(row)
         section = 'WholeSpace'
-        if (float(cut.tally[row]) < float(TheXMLConfig.space(section, 'lbgMinCount'))
+        if (int(cut.child[row, 0]) >= 0
+                or float(cut.tally[row]) < float(TheXMLConfig.space(section, 'lbgMinCount'))
                 or not float(cut.separation()[row]) > float(TheXMLConfig.space(section, 'lbgThreshold'))):
             return None
         direction = cut.direction(row)
@@ -19996,33 +20008,63 @@ class WholeSpace(Space):
             return None
         cb = getattr(getattr(self, "subspace", None), "what", None)
         W = cb.W
-        n_rows = int(W.shape[0])
         used = self.__dict__.setdefault("_property_rows_used", set(getattr(self, "_predicate_rows", {}).keys()))
-        defined = cb.primitive_properties.coefficients().detach().any(-1).cpu()
-        free = [r for r in range(n_rows) if r not in used and not bool(defined[r])]
-        if not free:
+        open_rows = ((cb.primitive_properties.coefficients().detach() == 0).all(-1)
+                     & (cut.parent < 0) & (cut.child[:, 0] < 0)).cpu()
+        open_rows[row] = False
+        free = [r for r in open_rows.nonzero().flatten().tolist() if r not in used][:2]
+        if len(free) < 2:
             return None
-        new_row = int(free[0]); used.add(new_row)
+        a, b = free
+        used.update(free)
         d = min(int(direction.shape[0]), int(W.shape[1]))
-        eps = float(TheXMLConfig.space('WholeSpace', 'lbgEpsilon'))
+        eps = float(TheXMLConfig.space(section, 'lbgEpsilon'))
         if not hasattr(cb, '_property_identity_width'):
             with torch.no_grad():
                 step = eps * direction[:d].to(W.device, W.dtype)
-                old = W[int(row), :d].detach().clone()
-                W.data[int(row), :d].copy_(old + step)
-                W.data[new_row, :d].copy_(old - step)
-        # Teaching the new row writes the new row's coefficients alone: the
-        # old row keeps every member it had, on both sides.
-        primitive = cb.primitive_properties
-        members = primitive.coefficients()[int(row)].detach() > 0
-        ids = members.nonzero().flatten()
-        if ids.numel():
-            target = cut.cut(int(row)).to(W.device)[ids].to(torch.float32)
-            primitive.teach(new_row, ids, target)
+                whole = W[row, :d].detach().clone()
+                W.data[a, :d].copy_(whole + step)
+                W.data[b, :d].copy_(whole - step)
+        cut.divide(row, a, b)
+        self.give_to_children(torch.tensor([row], device=cut.child.device))
         self.__dict__["_predicate_byte_lut"] = None
         self._prime_predicate_masks()
-        cut.reset_row(row)
-        return new_row
+        return a, b
+
+    def give_to_children(self, rows=None):
+        """Give the members of divided rows to their children by each row's
+        fixed plane: a member of the row that is placed and that neither
+        child holds (coefficient above zero) is taught as a member (1) of the
+        child on its side and as not (0) of the other. A member a child holds
+        is not taught here, so it is not turned off and not moved.
+
+        ``rows`` (k,) int64: the divided rows; every divided row when None.
+        One tensor pass over the k rows and one ``teach``. Reads back to the
+        host the divided rows (when not given) and the members given.
+        Returns the count of members given."""
+        cut = getattr(self, 'member_cut', None)
+        if cut is None:
+            return 0
+        rows = cut.divided() if rows is None else rows
+        if not rows.numel():
+            return 0
+        primitive = self.subspace.what.primitive_properties
+        with torch.no_grad():
+            coefficients = primitive.coefficients().detach()
+            children = cut.child[rows].to(coefficients.device)
+            held = coefficients[children] > 0
+            side, placed = cut.place(rows)
+            side, placed = side.to(coefficients.device), placed.to(coefficients.device)
+            give = (coefficients[rows.to(coefficients.device)] > 0) & placed & ~held.any(1)
+            which, ids = give.nonzero().unbind(-1)
+        if not ids.numel():
+            return 0
+        own = side[which, ids]
+        taught = torch.cat((children[which, own], children[which, 1 - own]))
+        targets = torch.cat((torch.ones_like(ids), torch.zeros_like(ids))).to(coefficients.dtype)
+        primitive.teach(taught, torch.cat((ids, ids)), targets)
+        self.__dict__["_predicate_byte_lut"] = None
+        return int(ids.numel())
 
     def _prime_predicate_masks(self):
         """Refresh the host masks after the predicate weights changed."""
@@ -20030,8 +20072,9 @@ class WholeSpace(Space):
 
     def Reset(self, batch=None, hard=True):
         """Sentence / document boundary: commit the boundary learner's score
-        update and any pending property splits (fold-ladder plan) before
-        the base reset; nothing is learned while online learning is frozen."""
+        update, divide each pending property row, and give the placed members
+        of every divided row to its children, before the base reset; nothing
+        is learned while online learning is frozen."""
         if hard and not getattr(self, "_online_learning_frozen", False):
             self._update_boundary_predicates()
             self._prime_predicate_masks()
@@ -20041,6 +20084,8 @@ class WholeSpace(Space):
                 for row in cut.pending(float(TheXMLConfig.space(section, 'lbgMinCount')),
                                        float(TheXMLConfig.space(section, 'lbgThreshold'))):
                     self.maybe_split_property_row(row)
+                if self.give_to_children():
+                    self._prime_predicate_masks()
         super().Reset(batch=batch, hard=hard)
 
     def _build_boundary_predicates(self):

@@ -817,11 +817,16 @@
          unit's point, and the plane between them divides the row's bytes. -->
     <codeDimension>8</codeDimension>
     <codeRate>0.0625</codeRate>
+    <!-- A byte is placed, and a divided row can give it to a child, once
+         it has been read in codeMinUses units: 128, the first power of two
+         above the 112 uses per byte at which two kinds of bytes divide
+         exactly on 16 of 16 starts. -->
+    <codeMinUses>128</codeMinUses>
     <!-- A property row divides at reset when its decayed count is at least
          lbgMinCount and its centroid's squared length above lbgThreshold:
          one settled group of bytes reads about 2^-9, two groups about 1.
-         The row's weight moves by lbgEpsilon one way and the new row's the
-         other. -->
+         It divides into two children whose weights lie lbgEpsilon either
+         side of its own; its own weight stays. -->
     <lbgMinCount>8</lbgMinCount>
     <lbgThreshold>0.125</lbgThreshold>
     <lbgEpsilon>0.125</lbgEpsilon>
