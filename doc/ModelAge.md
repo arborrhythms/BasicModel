@@ -188,8 +188,11 @@ In the complete generate grammar, choosing `output` emits the terminal
 at the top of the stack. When another operand remains, the chooser runs
 again and can emit the next terminal. The two choices appear separately
 in the action trace.
-Passing 1.50 opens interpretation, 1.75 opens binding, and 2.75 opens
-addition for counting. The assessment reports which flags it raised.
+Passing 1.50 opens interpretation and naming. For an object reference,
+`name` looks up its witnessed word. Choosing it replaces the reference
+on the stack with that word and keeps the concept activation. A subsequent
+`output` emits the word. An object with no unique spelling supplies no
+naming action. Passing 1.75 opens binding, and 2.75 opens addition for counting. The assessment reports which flags it raised.
 
 The complete grammar declares sixteen delimiter roles. When a look lands on
 a single byte that the learned cut treats as a delimiter, its learned

@@ -2,7 +2,7 @@
   {"age": 0.7, "measure": "one word", "early_lesson": "one word"},
   {"age": 0.75, "measure": "recognise a form", "early_lesson": "recognise a form"},
   {"age": 1.0, "measure": "test_echo_a_word_with_its_own_look", "opens": ["output", "surface"], "corpus": "words"},
-  {"age": 1.5, "measure": "Felix", "opens": ["interpret"], "corpus": "first_ten", "cases": [{"text": "This is Felix.", "answer": "Felix", "prompt": "What is this?"}]},
+  {"age": 1.5, "measure": "Felix", "opens": ["interpret", "name"], "corpus": "first_ten", "cases": [{"text": "This is Felix.", "answer": "Felix", "prompt": "What is this?"}]},
   {"age": 1.7, "measure": "twenty words", "corpus": "words", "cases": ["cat"]},
   {"age": 1.75, "measure": "test_echo_a_sentence_of_two_words", "opens": ["bind"], "corpus": "two"},
   {"age": 2.0, "measure": "Felix ran", "cases": [{"text": "Felix ran", "answer": "Felix", "prompt": "Who ran?"}, {"text": "Ciao ran", "answer": "Ciao", "prompt": "Who ran?"}]},

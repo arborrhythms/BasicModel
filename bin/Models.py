@@ -9937,13 +9937,19 @@ class BasicModel(BaseModel):
                     reference_table.append(reference)
         stack_references = self._walk_operand(reference_ids[..., None],
             infix_rows=infix_rows, occupied=occupied)[..., 0]
-        # The compiled walk's shape follows the stack it is given, padded to
-        # the STM capacity. The number of offered slots and of named operands
-        # varies per reading; every reference index is below the stack's size.
-        reference_orders = reference_ids.new_zeros(1 + stack_references.numel())
+        # Each initial operand has at most one new word reference. Pad the
+        # lookup tables to that capacity independently of how many words exist.
+        capacity = stack_references.numel()
+        reference_names = None
+        owner = self._concept_owner()
+        if getattr(self.languageSpace, 'name_action', None) is not None:
+            from OutputOccurrences import naming_references
+            capacity *= 2
+            names = naming_references(owner, reference_table, reference_ids)
+            reference_names = F.pad(names, (0, 1 + capacity - len(names)))
+        reference_orders = reference_ids.new_zeros(1 + capacity)
         reference_orders[1:len(reference_table)] = reference_ids.new_tensor([
-            max(0, self._concept_owner()._concept_source_order(reference))
-            for reference in reference_table[1:]])
+            max(0, owner._concept_source_order(ref)) for ref in reference_table[1:]])
         walk = (
             self._compiled_output_walk()(
                 self._walk_operand(idea, infix_rows=infix_rows, occupied=occupied), budget, False,
@@ -9958,7 +9964,7 @@ class BasicModel(BaseModel):
                 verb_groups=None if bank is None else bank.verb_groups,
                 initial_depth=occupied.long().sum(-1),
                 initial_references=stack_references, return_references=True,
-                reference_orders=reference_orders,
+                reference_orders=reference_orders, reference_names=reference_names,
                 require_symbols=(not self._aligned_serial_word_mode()
                     or (bank is not None and bank.meaning_start is not None
                         and bank.meaning_start < bank.codes.shape[-1])),
@@ -13599,7 +13605,7 @@ class BasicModel(BaseModel):
                               initial_references=None, return_references=False, reference_orders=None,
                               constituents=None, constituent_valid=None, constituent_families=None,
                               terminal_valid=None, whole_bank=None, structural_context=False,verb_groups=None,
-                              forecast_bank=None):
+                              forecast_bank=None, reference_names=None):
         """The shared conceptual decoder. No compose actions enter this walk.
 
         Hard generate choices determine the stack topology. Reconstruction
@@ -13625,6 +13631,7 @@ class BasicModel(BaseModel):
         T = int(budget)
         R2, R1 = len(language._generate_binary_ops), len(language._generate_unary_ops)
         stop = R2 + R1
+        name_action = getattr(language, 'name_action', None)
         ar = torch.arange(B, device=event.device)
         n_live0 = (event.abs().amax(-1).ne(0).sum(-1)
                    if initial_depth is None else initial_depth)
@@ -13739,7 +13746,8 @@ class BasicModel(BaseModel):
                 if expected_arguments is not None:
                     menu = menu._replace(occupation=occupation_features(language, parent,
                         menu.left, menu.right, expected=expected_arguments))
-                named = stack_refs[ar, pos] > 0
+                reference = stack_refs[ar, pos]
+                named = reference > 0
                 if 'output' in getattr(language, 'generate_operators', ()):
                     named = named & language.runs('output')
                 # A supplied identity already names this terminal. It needs
@@ -13754,6 +13762,19 @@ class BasicModel(BaseModel):
                         torch.where(named, 0., menu.form_residual[:, -1])[:, None]), 1),
                     meaning_residual=torch.cat((menu.meaning_residual[:, :-1],
                         torch.where(named[:, None], 0., menu.meaning_residual[:, -1])[:, None]), 1))
+                if reference_names is not None and name_action is not None:
+                    word = reference_names[reference]
+                    actions_at = torch.arange(stop + 1, device=event.device)
+                    naming = actions_at == name_action
+                    output = actions_at == stop
+                    can_name = ((word > 0) & language.runs('name'))[:, None]
+                    direct = ~output | (word == 0)[:, None]
+                    menu = menu._replace(
+                        left=torch.where(naming[:, None], parent[:, None], menu.left),
+                        admissible=torch.where(naming, can_name, menu.admissible & direct),
+                        exact=torch.where(naming, can_name, menu.exact & direct),
+                        form_residual=torch.where(naming, 0., menu.form_residual),
+                        meaning_residual=torch.where(naming[..., None], 0., menu.meaning_residual))
                 options,others,legal=menu.left,menu.right,menu.admissible
                 # A row not searched has no menu: nothing on it is legal.
                 legal = legal & ~followed[:, None]
@@ -13813,6 +13834,8 @@ class BasicModel(BaseModel):
                 left = torch.where((choice == stop)[:, None] | ~on_menu, left, chosen_left)
                 right = torch.where(on_menu, chosen_right, right)
             left = torch.where(((choice == stop) & menu.exact[:, stop])[:, None], parent, left)
+            if name_action is not None:
+                left = torch.where((choice == name_action)[:, None], parent, left)
             if kept_operands is not None:
                 left = torch.where(followed[:, None], given[:, 0], left)
                 right = torch.where(followed[:, None], given[:, 1], right)
@@ -13865,6 +13888,9 @@ class BasicModel(BaseModel):
             # An inverse consumes the whole's identity. Its newly derived
             # children do not inherit that identity from equal coordinates.
             stack_refs1[ar, pos] = torch.where(used, 0, stack_refs[ar, pos])
+            if reference_names is not None and name_action is not None:
+                stack_refs1[ar, pos] = torch.where(unary & (choice == name_action),
+                    reference_names[reference].clamp_min(0), stack_refs1[ar, pos])
             stack_refs1[ar, above] = torch.where(binary, 0, stack_refs1[ar, above])
             actions1 = actions.scatter(1, t.reshape(1, 1).expand(B, 1),
                 torch.where(t >= starts, torch.where(live & (ready | taken), choice, -1),

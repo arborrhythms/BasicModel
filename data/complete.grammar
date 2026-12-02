@@ -232,6 +232,7 @@
 
     <generate>
       <operator>output</operator>
+      <operator>name</operator>
       <rule>interpret_argin1 = interpret.reverse(interpret_argout1)</rule>
       <!-- §27.1: <rule>sign_argin1 = sign.reverse(sign_argout1)</rule> -->
       <!-- Reverse rules: output -> inputs. -->

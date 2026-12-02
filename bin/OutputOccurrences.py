@@ -70,6 +70,28 @@ def object_identity(owner, reference):
     return None
 
 
+def naming_references(owner, references, like):
+    """Index the witnessed word for each object. Direct references keep zero,
+    and an object without a unique word has no naming action."""
+    words = [0] * len(references)
+    addresses = {ref: i for i, ref in enumerate(references)}
+    for index, ref in enumerate(tuple(references)[1:], 1):
+        obj = object_identity(owner, ref)
+        if obj is None or obj in owner.definitions.word_ids or owner.interpret.no_object(obj):
+            continue
+        word = owner.word_concept_of_object(obj)
+        if word is None:
+            words[index] = -1
+            continue
+        spelling = ('sym', word)
+        if spelling not in addresses:
+            addresses[spelling] = len(references)
+            references.append(spelling)
+            words.append(0)
+        words[index] = addresses[spelling]
+    return like.new_tensor(words)
+
+
 def generated(model, words, counts, truncated, bank, trace, *, when=None, references=(), depths=None,
               places=None, delimiters=None):
     """The walk's leaves ``words`` ``[B, W, D]`` as a field of terminals.

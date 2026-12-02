@@ -1265,7 +1265,7 @@ class Grammar:
         """Terminal actions offered by this generate grammar."""
         declared = section_dict.get('operator', ()) if isinstance(section_dict, dict) else ()
         names = (declared,) if isinstance(declared, str) else tuple(declared)
-        if any(name != 'output' for name in names):
+        if any(name not in ('name', 'output') for name in names):
             raise ValueError(f'unknown generate terminal operator in {names}')
         self.generate_operators = names
 
@@ -4428,6 +4428,29 @@ def _legacy_dispatch_method_name_for_rule(rule):
     if getattr(rule, 'query', False) and method == 'isPart':
         return 'queryPart'
     return method
+
+
+class NameReference:
+    """Naming replaces the stack reference with its word and carries the idea unchanged."""
+
+    @staticmethod
+    def generate(parent):
+        return parent
+
+    compose = generate
+
+    @staticmethod
+    def compose_extend(word, *, context):
+        from Extension import interpreted, stored
+        return stored(context.owner, interpreted(context.owner, word, stream=context.stream))
+
+    @staticmethod
+    def generate_extend(parent, word, *, context):
+        return (word,)
+
+    @staticmethod
+    def compose_blocks(kernel, operand, **kwargs):
+        return operand
 
 
 class NullLayer(GrammarLayer):
@@ -11319,6 +11342,10 @@ class LanguageSpace(nn.Module):
         # only the learned walk chooser is gated by outputInLoop.
         for offset, rule in enumerate(TheGrammar.rules_downward if width else ()):
             arity = len(str(rule.lhs).split(','))
+            if rule.method_name == 'interpret' and 'name' in TheGrammar.generate_operators:
+                naming = rule._replace(method_name='name', surface_name='name')
+                catalog[1].append((rule.space_role, offset, naming, NameReference()))
+                continue
             if arity not in catalog or not rule.method_name or getattr(rule, 'mandatory', False):
                 # Lexicalization is the mandatory leaf inverse, not a chooser.
                 continue
@@ -11377,6 +11404,8 @@ class LanguageSpace(nn.Module):
             setattr(self, f"_generate_{label}_names",
                     tuple(entry[2].method_name for entry in entries))
             setattr(self, f"_generate_{label}_rules", tuple(entry[2] for entry in entries))
+        self.name_action = next((len(catalog[2]) + i for i, entry in enumerate(catalog[1])
+                                 if isinstance(entry[3], NameReference)), None)
         keys = [self._generate_rule_key(entry[2], arity)
                 for arity in (2, 1) for entry in catalog[arity]] + [0]
         self._host_generate_rule_keys = tuple(self._generate_rule_key(entry[2], arity, surface=False)
@@ -11444,7 +11473,7 @@ class LanguageSpace(nn.Module):
         if delimiters and operations is not None:
             self.delimiter_binding = nn.Embedding(256, len(delimiters))
             self.delimiter_effect = nn.Parameter(torch.zeros(len(delimiters), operations.d_model))
-        names = tuple(dict.fromkeys((*(rule.method_name for rules in groups for rule in rules),
+        names = tuple(dict.fromkeys((*(rule.method_name for rules in groups for rule in rules if rule.method_name != 'name'),
                                      *self.LOOK_OPERATORS, 'interpret',
                                      *(name for name in thoughts if isinstance(name, str)),
                                      *(name for name, _ in fragments), *delimiters, *self.generate_operators)))

@@ -13,6 +13,6 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         assert open_assessed_operators(language, 1.) == expected
         assert open_assessed_operators(language, 1.) == ()
         assert not language.runs('interpret')
-        assert open_assessed_operators(language, 1.5) == ('interpret',)
+        assert open_assessed_operators(language, 1.5) == ('interpret', 'name')
     finally:
         model.End()
