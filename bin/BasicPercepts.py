@@ -1308,8 +1308,11 @@ class BasicPercepts(nn.Module):
             # A row with no whole (no property half) lies under nothing.
             upper = torch.stack([self.felt_of(w[0]) if w else level.new_tensor(float('inf'))
                                  for w in wholes]).to(part)
-            part[value] = (level[None] >= lower[:, None, None]).to(part)
-            whole[value] = (level[None] <= upper[:, None, None]).to(part)
+            # An ignoto occurrence can only support what its bounds say.
+            # The raw observation is kept for admission and reconstruction.
+            known = bank.table[..., :self.identity_width].ne(0).any(-1)
+            part[value] = torch.where(known, (level[None] >= lower[:, None, None]).to(part), part[value])
+            whole[value] = torch.where(known, (level[None] <= upper[:, None, None]).to(part), whole[value])
         at = bank.activity[None].to(part) * self.parthood(bank)
         return self.thing_events(bank, torch.stack((part * whole * at, torch.zeros_like(at)), -1), at)
 
