@@ -860,11 +860,11 @@ class Looks:
             prediction = forecasts.forecast(extent, rows, observations=observations)
             from ConceptSpread import write_look
             write_look(forecasts.owner, forecasts.inventory_rows(), prediction)
+            if model.training:
+                costs = forecasts.stage_costs(look_field, perceived, extent, rows, observations=observations)
             surprise, _, observations = forecasts.after_look(
                 look_field, inventory_rows, extent, prediction, rows, observations,
                 _core_fn=regions['look_forecast_observe'] if regions else None)
-            if model.training:
-                costs = forecasts.stage_costs(look_field, perceived, extent, rows, observations=observations)
         # MTM reads only kind rows. These are views of this look's
         # forecast and stay valid while other paths run.
         kind_forecast = None if prediction is None else (

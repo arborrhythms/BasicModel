@@ -79,3 +79,46 @@ def test_glance_predicts_each_stream_in_one_batch(tmp_path, monkeypatch):
     finally:
         model.End()
         model.symbolSpace.soft_reset()
+
+
+def test_percept_and_concept_targets_cover_the_same_place(tmp_path, monkeypatch):
+    from LookForecast import LookForecast
+    from PerceptField import PerceptField
+    from test_item18_expect import lesson, read
+    import ConceptSpread
+
+    model = lesson(tmp_path, monkeypatch)
+    try:
+        read(model, 'alpha gamma')
+        owner = model._concept_owner()
+        opened = model._sentence_open_fields[0]
+        places = torch.tensor([[[0, 1], [1, 2]]])
+        field = replace(opened, where=places, when=places,
+                        evidence=opened.evidence[:, :, :1].expand(-1, -1, 2, -1))
+        forecast = LookForecast(owner, field, places)
+        extent = torch.tensor([[True, False]])
+        # The same percept is illuminated to different degrees at two places.
+        values = torch.tensor([[[[.375, .25], [1., .875]]]])
+        percept = PerceptField((('bp', 0),), values, values, places, places, places)
+
+        def capture(stage, targets):
+            original = getattr(ConceptSpread, stage)
+            def score(owner, before, arrived):
+                targets.append(arrived.clone())
+                return original(owner, before, arrived)
+            monkeypatch.setattr(ConceptSpread, stage, score)
+        concept_targets, percept_targets = [], []
+        capture('look_cost', concept_targets)
+        capture('percept_cost', percept_targets)
+        first = forecast.stage_costs(field, percept, extent)
+        changed = replace(field, evidence=torch.cat((field.evidence[:, :, :1],
+                                                     1 - field.evidence[:, :, 1:]), dim=2))
+        elsewhere = replace(percept, values=torch.tensor([[[[.375, .25], [0., 0.]]]]))
+        second = forecast.stage_costs(changed, elsewhere, extent)
+        torch.testing.assert_close(concept_targets[0], concept_targets[1], rtol=0, atol=0)
+        for target in percept_targets:
+            torch.testing.assert_close(target, torch.tensor([[[.375, .25]]]), rtol=0, atol=0)
+        for earlier, later in zip(first, second, strict=True):
+            torch.testing.assert_close(earlier, later, rtol=0, atol=0)
+    finally:
+        model.End()

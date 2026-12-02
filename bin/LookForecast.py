@@ -109,6 +109,13 @@ class LookForecast:
         # The observed knowing is the greatest reading on each lane.
         return torch.where(mask[..., None, None], values[:, None], 0.).amax(2)
 
+    @classmethod
+    def _in_extent(cls, readings, extent):
+        """Pool each row's two lanes only at the readings covered by this look."""
+        width = readings.shape[1]
+        extent = F.pad(extent, (0, max(0, width - extent.shape[1])))[:, :width]
+        return cls._pool(readings, extent[:, None])[:, 0]
+
     def _outside(self, extent, looked=None, *, compact=True, observations=None):
         """Read the observations outside the extent of each active look."""
         observations = self.observations if observations is None else observations
@@ -169,7 +176,8 @@ class LookForecast:
             key[1]: i for i, key in enumerate(perception.keys) if key[0] == 'bp'}
         if not held:
             return concepts, empty
-        values = perception.values.detach().amax(2)
+        readings = perception.values.detach().permute(1, 2, 0, 3)
+        values = self._in_extent(readings, extent).transpose(0, 1)
         rows, sources = torch.tensor(list(held.items()), device=values.device, dtype=torch.long).T
         observed = values.new_zeros(len(inputs), max(held) + 1, 2)
         selected = values.index_select(0, sources)
@@ -185,9 +193,7 @@ class LookForecast:
     def read(self, evidence, extent):
         """Both lanes over the readings of each stream's ``extent``, at the
         same addresses as a forecast, ``[B, width, 2]``."""
-        width = evidence.shape[1]
-        extent = F.pad(extent, (0, max(0, width - extent.shape[1])))[:, :width]
-        values = self._pool(evidence, extent[:, None])[:, 0]
+        values = self._in_extent(evidence, extent)
         result = values.new_zeros(values.shape[0], self.width, 2)
         result[:, self.address] = values
         return result

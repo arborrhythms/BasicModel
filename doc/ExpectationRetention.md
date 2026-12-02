@@ -223,7 +223,10 @@ sum of its words' latest pairs. `attend` reads the pairs through two columns
 of its context projection that start at zero (`AttentionContext.project`), so
 an untaught `attend` asks as it would without them. The comparison is reported and is
 not a cost: expectation is taught stage by stage at each look, by what the
-look brings at each order.
+look brings at each order. The concept and basic percept targets both pool the
+for and against lanes within the same looked-at extent. Both stages use the
+observations held before the current look. An interpreted word may subsequently
+be scored by symbol expectation.
 
 ## The observation and its surprise
 
