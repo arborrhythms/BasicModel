@@ -11532,7 +11532,8 @@ class LanguageSpace(nn.Module):
             object.__setattr__(operations, '_rule_owner', self)
 
     def get_extra_state(self):
-        return self.rule_names
+        from IndependentComponents import _pack_state
+        return _pack_state(self.rule_names)
 
     def set_extra_state(self, state):
         # The checkpoint's names address its flags below. The constructed
@@ -11542,7 +11543,8 @@ class LanguageSpace(nn.Module):
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
         names_key = prefix + '_extra_state'
-        order = state_dict.get(names_key)
+        from IndependentComponents import _unpack_state
+        order = _unpack_state(state_dict.get(names_key))
         if order is None:
             order = (self._post_delimiter_rules if prefix + 'delimiter_effect' in state_dict
                      else self._pre_delimiter_rules)
