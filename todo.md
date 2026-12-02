@@ -244,6 +244,25 @@ Standing rules:
      back. Not built in item 1.4; the shared `extend()` and the operators' forward and inverse
      actions on points may settle how a verb's operation is performed, so the two are designed
      together.
+   - **Perception from the ignoto, for characters as for intensities** (Alec, 2026-12-02: "Please
+     make characters added starting with ignoto, as is done with intensities, and change this
+     build to accommodate; otherwise it would not be portable, which is what I asked (I.e. to
+     share code between intensity and characters)"; then "I think we should integrate 1.35 before
+     perception-from-ignoto is coded; you can at least add that to the 1.3 item in todo.md").
+     It waits on item 1.35's integration. As it stands: the alphabet of intensity is preallocated
+     and a level is admitted when it is first met, reading until then as the ignoto, with no
+     parts and all properties (`BasicPercepts.intensity_what`, `level_seats`); every byte of text
+     is present from the start, with property rows over the bytes given at construction; and
+     `MemberCut` (`bin/MemberCut.py`), which divides a property's members by two centroids of
+     which one is stored, holds a code for each member of either kind
+     ([Mereology](doc/Mereology.md#lbg-division)). To build: a byte is admitted when it is first
+     met and reads until then as the ignoto; one implementation of "a preallocated slot,
+     unadmitted until met" serves both alphabets, and both feed `MemberCut`, so that intensity's
+     properties divide by the same rule. To settle before it is coded: what becomes of the
+     property rows given over bytes at the start, since an unmet byte that belongs to all
+     properties and a byte that belongs to given ones cannot both hold; and where a division
+     takes place when members arrive one at a time (the plan's paragraph "The division as a
+     tree", [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18).
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
      to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of
