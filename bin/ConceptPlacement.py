@@ -64,21 +64,22 @@ def embed_opening(owner, activity, present):
         if negatives and repel:
             eligible = weights == 0
             has_peer = (weights > 0).any(-1) & eligible.any(-1)
-            eligible = eligible[has_peer]
-            if len(eligible):
-                sampled = torch.multinomial(eligible.to(table), negatives, replacement=True).reshape(-1)
-                target = -normalize(context[has_peer], dim=-1).repeat_interleave(negatives, dim=0)
-                delta.index_add_(0, sampled, repel * target)
-                mass.index_add_(0, sampled, mass.new_full(sampled.shape, repel))
+            samples = has_peer.nonzero().flatten()
+            sampled = torch.multinomial(eligible.index_select(0, samples).to(table),
+                                        negatives, replacement=True).flatten()
+            target = -normalize(context.index_select(0, samples), dim=-1).repeat_interleave(negatives, dim=0)
+            delta.index_add_(0, sampled, repel * target)
+            mass.index_add_(0, sampled, mass.new_full(sampled.shape, repel))
         writable = torch.tensor([row not in frozen for row in rows], device=table.device)
         move = (mass > 0) & writable
-        changed = at[move]
         # Preserve the trusted radius. Only the unit direction is trained.
-        moved = normalize(direction[move] + rate * delta[move] / mass[move, None], dim=-1)
-        table.index_copy_(0, changed, moved * table[changed].norm(dim=-1, keepdim=True))
+        original = table.index_select(0, at)
+        divisor = torch.where(move, mass, 1.)
+        moved = normalize(direction + rate * delta / divisor[:, None], dim=-1)
+        table.index_copy_(0, at, torch.where(move[:, None], moved * original.norm(dim=-1, keepdim=True), original))
         if derived is not None:
-            derived.placement_dirty[changed] = True
-            derived.placement_witnesses[changed] += 1
+            derived.placement_dirty[at] |= move
+            derived.placement_witnesses[at] += move.to(derived.placement_witnesses)
 
 
 @torch.no_grad()
