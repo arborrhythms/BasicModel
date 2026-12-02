@@ -1102,6 +1102,30 @@ wets. In the model the true relative is a definition the percepts keep
 bearing out, and the false relative is one they do not, the imagined among
 them.
 
+### The soccer ball: a predicate may partly pervade its subject (Alec, 2026-12-01)
+
+Is a soccer ball white or black? "It is both; in logic, the subject of a
+predicate is always atomic, singular. In the logic we are developing, the
+subject of a concept is mereological and composite (non-singular): so the
+predicate may partially pervade its object." A logic whose subjects have no
+parts must answer one or the other, and calls the two answers a
+contradiction. A subject with parts can be white in some and black in
+others, and both answers are true of it together.
+
+This is what two contraries on one concept are for. A concept has a
+positive pole and a contrary pole, each with its own evidence, and neither
+is the negation of the other: "the negation of one is not the other (or at
+least, the logic is richer if we allow that)". An exact complement is not
+wanted, "becuase an exact complement would binarize the domain into evidence
+for and evidence against." The operator Not() is a limitation that may be
+applied to the two: "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the
+other would give us a less expressive logic that refuses to see things in
+different ways." Applied, each channel is the other's complement and the
+ball must be one colour or an even doubt; unapplied, it is both. The mind
+with Not() is Basis and the mind without it is Erasmus
+([Personalities](Personalities.md)). This is to be settled and built in item
+1.35; the model as built holds one signed value for a concept.
+
 ### Silence, and speech without negation (Alec, 2026-11-30)
 
 Two disciplines refrain from the imagined in different ways. One refrains

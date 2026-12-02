@@ -191,10 +191,24 @@ Standing rules:
    - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
      settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
      percepts; the links between neighbouring levels are its part structure.
-   - *To settle, then build if it holds* (Alec, 2026-12-01: "this is a conversation for 1.35";
-     plan §9.17.5.18, "quaternary, in the positive orthant"): a concept as two unsigned lanes
-     at every order, the Not as an exchange of lanes with no sign change, no weight or
-     activation below zero, and where for less against is read, if anywhere.
+   - *To settle, then build* (Alec, 2026-12-01: "this is a conversation for 1.35"; his words
+     in plan §9.17.5.18, from "quaternary, in the positive orthant" on, and in
+     [Philosophy](doc/Philosophy.md#the-soccer-ball-a-predicate-may-partly-pervade-its-subject-alec-2026-12-01)):
+     a concept as two contraries, a positive and a contrary pole, each unsigned, neither the
+     negation of the other and with no complement concept; Not() as a limitation applied to
+     the two, "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the other". Basis is the mind
+     with Not; Erasmus the mind without it; Animus the mind without it at order zero alone
+     ([Personalities](doc/Personalities.md)).
+   - *The test case of what a mind without Not cannot do* (Alec: "Im not convinced we need to
+     make the decision when we act, please create the test case to illustrate what we cannot
+     do"): `test/test_item135_negative_patterning.py`, a toy of two unsigned poles on negative
+     patterning (A alone and B alone are followed by the outcome, the two together are not).
+     It certifies three things from any start: answering on the positive pole alone cannot
+     learn it; the two poles do hold the two cues together as both; and with Not() applied
+     where the answer is read, the answer on the two together falls below the answer on one
+     by a half at most, so the error stays at a sixth or more. The last is because each pole
+     is squashed before the two are compared; the model as built compares inside the sum and
+     learns exclusive-or exactly. To settle: where the comparison is made, and on what.
    - Not in this item: what states an entry by rule at the moment of a statement, and
      `SentenceLooks.where_match`, stay as they are until item 1.3 removes them.
 - **1.3. A shared `extend()`** ([the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three

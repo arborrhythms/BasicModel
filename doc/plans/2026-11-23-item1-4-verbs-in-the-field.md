@@ -4780,6 +4780,26 @@ both poles lit and neither lit both become a half on each channel; with
 exactly one pole fully lit it gives one and nothing, the two-valued case.
 Not built.
 
+**Alec, 2026-12-01: the soccer ball; which mind each personality has; for
+item 1.35.** "Im not convinced we need to make the decision when we act,
+please create the test case to illustrate what we cannot do as a part of
+1.35". "It is difficult to understand; I would add to the doc my example of
+the soccer ball, and the question of whether it is white or black. It is
+both; in logic, the subject of a predicate is always atomic, singular. In
+the logic we are developing, the subject of a concept is mereological and
+composite (non-singular): so the predicate may partially pervade its
+object." "I would like to have Basis use the mind with Not. Erasmus would
+use the mind without not, permitting him to use heterogenous reasoning,
+which is perhaps closer to the wisdom that realizes emptiness. Animus will
+use a mind without not, but with only zero-order concepts. that needs to go
+in the personalities doc." Done: the example is in Philosophy, the three
+minds in Personalities, the test case in
+`test/test_item135_negative_patterning.py`. What the test found (editor):
+with each pole squashed to 0..1 before Not() compares them, negative
+patterning is not learned exactly even with Not() at the answer, the error
+staying at a sixth or more; the model as built compares inside the sum,
+before the one squash, and learns it exactly.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

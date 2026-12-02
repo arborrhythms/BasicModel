@@ -8,6 +8,19 @@ the philosophy in [Philosophy](Philosophy.md#silence-and-speech-without-negation
 
 ## The four, and how each is made
 
+**Which mind each has (Alec, 2026-12-01).** "I would like to have Basis use
+the mind with Not. Erasmus would use the mind without not, permitting him to
+use heterogenous reasoning, which is perhaps closer to the wisdom that
+realizes emptiness. Animus will use a mind without not, but with only
+zero-order concepts." The mind without Not holds two contraries on each
+concept, a positive pole and a contrary one, and can find both in one thing;
+the mind with Not brings the two to one value and its complement
+([Philosophy](Philosophy.md#the-soccer-ball-a-predicate-may-partly-pervade-its-subject-alec-2026-12-01)).
+To be built in item 1.35; the constructions below are of the model as it
+stands, and where they differ from this paragraph it is the later word. Open:
+how Animus, with no Not, shows the negative patterning animals show
+(`test/test_item135_negative_patterning.py` holds the case).
+
 Three models are to be trained on the same corpus and compared, "Basis,
 Animus, and Augustine", and a fourth, Basho, differs only in its speech.
 The third is named Erasmus here (Alec, 2026-11-30: "Check out if Augustine
