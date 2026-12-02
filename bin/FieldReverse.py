@@ -408,9 +408,12 @@ def answer_pyramid_cost(radix, amounts, emitted, text):
     """Compare the realized and requested percepts at their native byte places."""
     from Layers import Error
     target = emitted.new_tensor(list(text.encode('utf8')), dtype=torch.long)[None]
-    width = max(amounts.shape[1], emitted.shape[1], target.shape[1], 1)
-    target_places = torch.arange(width, device=emitted.device)[None] < target.shape[1]
-    target = F.pad(target, (0, width - target.shape[1]))
+    start = getattr(text, 'place', 0)
+    stop = start + target.shape[1]
+    width = max(amounts.shape[1], emitted.shape[1], stop, 1)
+    positions = torch.arange(width, device=emitted.device)[None]
+    target_places = (positions >= start) & (positions < stop)
+    target = F.pad(target, (start, width - stop))
     emitted = F.pad(emitted.long(), (0, width - emitted.shape[1]))
     rows, forms = forms_in(radix, torch.cat((emitted, target)),
                            torch.cat((emitted != 0, target_places)))

@@ -495,7 +495,9 @@ def _text_row(model, cases):
     # Each case restores it in finally, so later cases cannot observe it.
     state = _State(model) if cases else None
     for index, case in enumerate(cases):
-        record = dict(input=case.text, prompt=case.prompt, context=case.context, expected=case.answer)
+        place = getattr(case.answer, 'place', 0)
+        expected = '\0' * place + case.answer if place else case.answer
+        record = dict(input=case.text, prompt=case.prompt, context=case.context, expected=expected)
         try:
             record['returned'] = _answer(model, case, index, answers, inputs, state)
         except SentenceTooLong as error:

@@ -2,7 +2,7 @@
  "schema": 1,
  "lesson": "echo among words",
  "measure": "test_echo_a_word_with_its_own_look",
- "note": "Plan 9.15, 4: one-word answers. Each word of the age chart's 1.00 row is the answer; the input is that word among two others of the same row, at place 0, 1 and 2 in turn. The two others are the words 1 + place and 7 + place after it in the row's order. The wide look gives the word only with the others; a look on it gives it alone.",
+ "note": "Plan 9.15, 4: one-word answers. Each word of the age chart's 1.00 row is the answer; the input is that word among two others of the same row, at place 0, 1 and 2 in turn. The requested output starts at that word's byte position in the input. The two others are the words 1 + place and 7 + place after it in the row's order. The wide look gives the word only with the others; a look on it gives it alone.",
  "words": [
   "This",
   "is",

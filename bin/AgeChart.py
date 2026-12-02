@@ -28,7 +28,16 @@ def echo_lesson():
     others of that row, at each place in turn, the answer that word alone
     (``data/lessons/echo-among-words.json``). Its measure is the 1.00 row."""
     held = json.loads((DATA / 'lessons/echo-among-words.json').read_text())
-    return tuple(Question(case['text'], case['answer']) for case in held['cases'])
+    from What import PlacedText
+    cases = []
+    for case in held['cases']:
+        words = case['text'].split(' ')
+        at = case['place']
+        if words[at] != case['answer']:
+            raise ValueError('the echo lesson must name the word at its marked place')
+        start = sum(len(word.encode('utf8')) + 1 for word in words[:at])
+        cases.append(Question(case['text'], PlacedText(case['answer'], start)))
+    return tuple(cases)
 
 
 def early_lessons(split, *, source=DATA / 'lessons/early-age.json'):

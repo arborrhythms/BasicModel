@@ -10172,9 +10172,10 @@ class BasicModel(BaseModel):
                 costs.append(torch.zeros((), device=actual.device))
             elif isinstance(value,str) and single:
                 # The single output is the reconstruction's own reversal, so
-                # it is charged as the reconstruction is, at place zero.
+                # it is charged as the reconstruction is, at the requested byte place.
                 from SentenceField import answer_charge
-                costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value).squeeze(0))
+                costs.append(answer_charge(self, construction.byte_amounts[row:row+1], value,
+                                           place=getattr(value, 'place', 0)).squeeze(0))
             elif isinstance(value,str):
                 from FieldReverse import answer_pyramid_cost
                 costs.append(answer_pyramid_cost(self.perceptualSpace.percept_store,

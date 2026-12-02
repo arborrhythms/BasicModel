@@ -124,6 +124,20 @@ class WhatQuestion:
 What = WhatQuestion
 
 
+class PlacedText(str):
+    """Supervised text whose first UTF-8 byte belongs at a given output place."""
+
+    def __new__(cls, text, place):
+        if not isinstance(place, int) or place < 0:
+            raise ValueError('a text answer needs a nonnegative byte position')
+        value = super().__new__(cls, text)
+        value.place = place
+        return value
+
+    def __getnewargs__(self):
+        return str(self), self.place
+
+
 class ReferentTarget(str):
     """A supplied label naming a referent, rather than a sentence to emit."""
 
