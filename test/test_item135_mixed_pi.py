@@ -35,3 +35,24 @@ def test_dense_and_seated_fields_read_the_same_mixed_symbol():
     view = store.bind(seats)
     at = view._things.index(('sym', cats))
     torch.testing.assert_close(thing_lanes(view, field[seats])[at], expected)
+    from FieldProjection import close
+    closed = close(owner, seats, field[seats, :, None])
+    torch.testing.assert_close(closed[2, :, 0], expected.tanh())
+
+
+def test_a_ladder_passes_its_lanes_in_a_store_with_a_mixed_symbol():
+    from Layers import thing_lanes
+    from test_item14_wiring import _square, _concept
+    store = _square()
+    member = _concept(store, 0, 100)
+    other = _concept(store, 0, 101)
+    reader = _concept(store, 2, 200)
+    store.symbol_table.weigh(other, 100, .5, lanes=(1, 0))
+    store.state(reader, store.column_of_row(member))
+    rung = store.ladder_rows_of(member)[1]
+    field = torch.rand(store.nOutput, 2, 2)
+    seats = [member, rung, reader]
+    view = store.bind(seats)
+    expected = field[rung]
+    torch.testing.assert_close(store.column_lanes(field)[rung], expected)
+    torch.testing.assert_close(thing_lanes(view, field[seats])[view._things.index(('sym', rung))], expected)

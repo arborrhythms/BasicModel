@@ -6098,7 +6098,8 @@ class SparsePiLDU(SparseLDULayer):
 
     def operands(self, operands, entries):
         """Gather each member's selected lane for each lane of the product."""
-        routes = self.lane_sources[entries.clamp_min(0)].to(operands.device)
+        routes = torch.where(entries[..., None] >= 0, self.lane_sources[entries.clamp_min(0)],
+                             torch.arange(2, device=entries.device)).to(operands.device)
         routes = routes.reshape(*entries.shape, *([1] * (operands.ndim - entries.ndim - 1)), 2)
         return operands.gather(-1, routes.expand_as(operands))
 
@@ -9589,7 +9590,7 @@ def thing_lanes(view, seat_values):
         index = torch.where(seats >= 0, seats, S).reshape(-1)
         operands = padded.index_select(0, index).reshape(T, K, N, 2)
         operands = table.pi.operands(operands, entries)
-        operands = torch.where((entries >= 0)[:, :, None, None], operands, 1.)
+        operands = torch.where(((entries >= 0) | (seats >= 0))[:, :, None, None], operands, 1.)
         lanes = operands.pow(power[:, :, None, None]).prod(1)
     elif K == 1:
         lanes = seat_values.index_select(0, seats[:, 0].clamp_min(0))

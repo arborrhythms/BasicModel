@@ -155,9 +155,9 @@ def _close(owner, rows, evidence, percepts=None):
                         # Each raised to its weight in the symbol's Pi.
                         held = [done.get(source, torch.zeros_like(value)) for source in sources]
                         at_pi = torch.tensor(table.entries_on(sources[0], sources), device=pi_weights.device)
-                        power = pi_weights[at_pi.clamp_min(0)].to(value)
-                        operands = table.pi.operands(torch.stack(held), at_pi)
-                        item = operands.pow(power.reshape(-1, *([1] * value.ndim))).prod(0)
+                        power = torch.where(at_pi >= 0, pi_weights[at_pi.clamp_min(0)], 1.).to(value)
+                        members = table.pi.operands(torch.stack(held), at_pi)
+                        item = members.pow(power.reshape(-1, *([1] * value.ndim))).prod(0)
                     operands.append(item)
                 if delayed[row]:
                     # A concept one step back: its kept lanes in each stream.
