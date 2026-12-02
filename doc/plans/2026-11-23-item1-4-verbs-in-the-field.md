@@ -4842,6 +4842,29 @@ the two.
 
 **The XOR fit uses Adam (Alec, 2026-12-01).** His words: "Adam, please. Advising not LBGFS, please". Measured before the change, with LBFGS in `test/numeric_xor.py`: the fit without a conjunction percept failed about one time in sixteen, by weights grown past about 10 and nearly dependent (float32 rounding on the way back above 1e-6) or by a start that stuck near an error of 0.1; a line search made it worse (12 of 48). With Adam at a constant step of 2**-6, a boundary every 64 steps and the stop at 2**-22: 0 failures of 48 without a conjunction, 0 of 24 with one (`XOR_exact.xml`), 0 of 16 on `MM_xor.xml`; about 310 steps, largest weight about 2. (My reading: his word covers the test's fit; it says nothing of the model's own training.)
 
+**Two lanes always, and the Not as the reduction (Alec, 2026-12-01; for item 1.35).** His words, in order:
+
+> "With respect to pole comparison, I do not understand the difference between 'compare by each reader' vs 'only at the answer'. I think we need to look for inverse correlations, which is where negation comes in, and Im not sure we will be able to do that with only positive values."
+
+> "The two-pole design is good: it is what we need for heterogenous input. That said, it is not implementable as written. Negation within that model is not worked out, and it may be that we should accept signed concepts that produce two lanes for every concept, and produce twice as many unsigned percepts as a result. Suppose that we allow negative evidence as a positive pole, and then combine those in a signed sigma. The weights of the sigma are counted as positive and negative evidence. Coming out of the sigma are then two values instead of one, the positive and the negative. The standard move is to sum those to a signed value, which is a hypersphere. we plan to keep those separate and represent them both as positive values at symbols, so we will need twice as many. But because one set was produced by negative values, we can represent negative correlations. In terms of the vectors in the Sigma, they will be positive and negative orthant, but none of them will be mixed vectors."
+
+> "so compared to what we have, we could continue to pass value x into the unsigned Sigma for the evidence for, and another -x into a different unsigned sigma for the evidence against and negate the result, and that would presumably give us both lanes."
+
+> "But I am asking how we can produce the 4-value logic and then reduce it cleanly to the 3-value logic."
+
+> "We will have more channels than we need." Then: "OK, one layout is fine. I guess my formula tried to avoid the zero that we are going to get with 'v splits into (max(0, v), max(0, −v))'".
+
+What is settled (my wording of it):
+
+- *Four values.* A concept has two sums over its inputs, F of those counted for it and A of those counted against it; the sign of a Sigma weight names the pile and subtracts nothing, and no input is on both piles of one concept. The concept gives two unsigned lanes, `f = tanh(F)` and `a = tanh(A)`: for, against, neither `(0, 0)`, both.
+- *Three values, by the Not.* `v = (f - a) / (1 - f a)`, the subtraction rule of tanh, so `v = tanh(F - A)` exactly: the value the model submitted for item 1.4 computes. The reduced pair is `(max(0, v), max(0, -v))`, at most one lane above zero. The Not has no learned number. At `f = a = 1` it is 0/0 (certainty both ways has no three-valued reading), and near 1 it loses digits in float32, so where F and A are at hand `tanh(F - A)` is computed from them.
+- *The Pi* reads every lane as a member of one space, so a symbol may join one thing's for with another's against; it gives one value.
+- *One Sigma* reads both lanes of each thing; each weight's sign picks the pile. A reader may so read a thing's for or its against, onto its own for or its own against (four uses; "A speaks against R" is the inverse correlation).
+- *The switch* is for the whole model. On: the classical mind (Basis), equal to the model as submitted. Off: both lanes travel upward unreduced (the heterogeneous mind).
+- *One layout* for both minds; with the Not on, one of a concept's two lanes is empty.
+
+Measured in a toy (two unsigned poles, unsigned weights, four concepts in the middle, twelve starts, solved = every answer within 0.05; `poles_toy.py` in the session's scratchpad): with his first formula `(1+(x1-x2))/2`, readers reading only its two channels, 0 of 12 on each of inverse, conditioned inhibition, negative patterning with an AB percept, and exclusive-or with no conjunction percept; two lanes compared only at the answer, 12 of 12 on conditioned inhibition and on negative patterning with an AB percept, 0 of 12 on the inverse and on exclusive-or with no conjunction percept. The identity `v = tanh(F - A)` is checked by hand on one case and not yet run in the model. Not settled: a model that has the Not on at some orders and off at others.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

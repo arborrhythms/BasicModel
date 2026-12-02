@@ -198,7 +198,17 @@ Standing rules:
      [Philosophy](doc/Philosophy.md#the-soccer-ball-a-predicate-may-partly-pervade-its-subject-alec-2026-12-01)):
      a concept as two contraries, a positive and a contrary pole, each unsigned, neither the
      negation of the other and with no complement concept; Not() as a limitation applied to
-     the two, "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the other". Basis is the mind
+     the two. Settled 2026-12-01 (plan §9.17.5.18, "Two lanes always, and the Not as the
+     reduction"): every concept gives two unsigned lanes, `f = tanh(F)` for and `a = tanh(A)`
+     against, where F and A are the sums of the inputs whose weights are counted for and
+     against (the Sigma's sign names the pile and subtracts nothing); the Pi reads all lanes as
+     one space; one Sigma reads both lanes of each thing onto either pile. The Not is the
+     reduction `v = (f - a) / (1 - f a)`, which is `tanh(F - A)` exactly, split again as
+     `(max(0, v), max(0, -v))`; it has no learned number and is on or off for the whole model.
+     On, the model is the one item 1.4 was submitted with, value for value; off, both lanes
+     travel upward. One layout for both minds (Alec: "OK, one layout is fine"). His first
+     formula, "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the other", is set aside: a toy
+     found its half on an absent thing cannot be cancelled by unsigned weights. Basis is the mind
      with Not; Erasmus the mind without it; Animus the mind without it at order zero alone
      ([Personalities](doc/Personalities.md)).
    - *The test case of what a mind without Not cannot do* (Alec: "Im not convinced we need to
@@ -210,7 +220,8 @@ Standing rules:
      where the answer is read, the answer on the two together falls below the answer on one
      by a half at most, so the error stays at a sixth or more. The last is because each pole
      is squashed before the two are compared; the model as built compares inside the sum and
-     learns exclusive-or exactly. To settle: where the comparison is made, and on what.
+     learns exclusive-or exactly. Settled: the reduction above makes the comparison of the
+     sums from the two squashed lanes, at every order, so the bound does not apply to it.
    - Not in this item: what states an entry by rule at the moment of a statement, and
      `SentenceLooks.where_match`, stay as they are until item 1.3 removes them.
 - **1.3. A shared `extend()`** ([the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
