@@ -49,6 +49,8 @@ Standing rules:
    plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md); §9 to §9.9 hold Alec's decisions of
    2026-11-27 in his words, §15 the meta-concept, §16 the defects fixed). On `main` since
    2026-11-27 (`bd766c1596`), merged with item 1.5 and its compiler work (`4664cd0563`).
+   Submitted complete on 2026-12-02 (Alec: "please complete and submit 1.4"); what is left of
+   it is item 1.35's.
    - **Built.**
      - Evidence at order zero is positive: the first Pi reads "for" only, there is no Not at order
        zero, and what tells against a concept is an entry below zero on another row at the same
@@ -150,16 +152,27 @@ Standing rules:
      parts. Still open: `OrderZero.read_word` reads a signed match. Closed: the trace's decay is
      exponential, as built.
    - **Tests.** Failing and left so, each with Alec's written ok in `test/failures_ok.txt`:
-     `test_32_a_known_word_is_not_read_inside_a_longer_known_word` (how a look uses a link below
-     zero), `test_81_expectation_restores_the_omitted_native_word` and
-     `test_the_answer_depends_on_the_spoken_request` (with the meta-concept). Failing with no ok
-     yet: the meta-concept stages B and C. Marked `intermittent`: `test_partition_isolation`,
-     `test_n7_the_corpus`, `test_84`, the MPS timing. `slow`: the compiled lesson step
-     (unmeasured) and the gate over several looks. Last complete `make test`, 2026-11-27 on `77be043b5f`
-     (`output/tests/20261127-154424-d145ef`): 7,864 cases, 6 failed: those five and
-     `test_checkpoint_certifies_sampled_and_evaluation_reading` (sampled reading 112 of 122 in
-     the sweep; passes alone). The log was written from a separate checkout, and the commits
-     after it are not covered.
+     `test_81_expectation_restores_the_omitted_native_word` and
+     `test_the_answer_depends_on_the_spoken_request` (with the meta-concept). Marked as expected
+     failures on his word (2026-12-02): `test_32a` and `test_32b` of `test_item17_looks` (moved
+     to item 1.35) and the native packing after training in `test_one_backward_standing` (a
+     sentence read in a packed batch after training differs from the same sentence read alone;
+     it fails with a signed Sigma too; cause not found). Failing with no ok yet: the
+     meta-concept stages B and C; `test_refine_raise::test_context_observer` (the test feeds a
+     field that holds only the "both" measure, never set at order zero); four cases of
+     `test_item17_symbols` (causes not found). Marked `intermittent`:
+     `test_partition_isolation`, `test_n7_the_corpus`, `test_84`, the MPS timing;
+     `test_form_subspaces::test_native_lesson_certificate` also fails now and then and is not
+     marked. `slow`: the compiled lesson step (unmeasured) and the gate over several looks. Last
+     complete `make test`, 2026-11-27 on `77be043b5f`
+     (`output/tests/20261127-154424-d145ef`): 7,864 cases, 6 failed. The commits after it are
+     covered by tests of the files near each change and by no complete run.
+   - **Closed at submission (Alec, 2026-12-02).** A growth trial's promoted entry starts at a
+     random size ("start the entry at a random size"), by the start rule of the Sigma it would
+     enter; the entry kept when a trial is accepted is drawn again by the store. Still as
+     built, with no ruling: each concept's own weight, the number with which it reads the
+     symbol it holds (the Sigma's diagonal), is held at one or above, where its other weights
+     are held at zero or above.
    - **Waiting on this item:** the XOR of intensities, the name formed by MTM, the order of two
      words through grammar training ([item 1.6
      plan](doc/plans/2026-11-18-item1-6-felt-math-world.md), §44).
@@ -177,6 +190,21 @@ Standing rules:
    before it is combined. The design and Alec's words are in the
    [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md), §9.9 to §9.17.5.18; the
    terms are in the [Glossary](doc/Glossary.md).
+   - *A short word read inside a longer one* (moved from item 1.4; Alec, 2026-12-02: "if reading
+     a unit involves a grammar operation, it should figure into the loss. If it is not, we
+     should not be able to call it repeatedly", then "Mark expected failures, move to 1.35").
+     `test_32a` and `test_32b` of `test/test_item17_looks.py` are expected failures. What was
+     found: the reading is made within one look, a token is taken at most once in a sentence,
+     and a look pays no cost (`Language.choose_look`); a cost on looks charges the short word's
+     own token and its place inside the longer word the same, one look each, so it cannot make
+     teaching prefer either. What decides the reading is the where match, which adds up every
+     known form nested in a reading (`SentenceLooks.where_match`), so a longer word holding a
+     short one counts about twice; he has ruled that the where match is not a score and left
+     its normalisation open. Whether a short word lights a longer one at all is fixed by codes
+     read without a gradient (`is` does not light `This`, `the` lights `there`; not traced).
+     `test_32b` teaches in sentences that hold none of the longer words, so no loss can charge
+     the reading inside one. Proposed, not ruled: charge the reading taken by the gap between
+     what was asked and what came back, with the longer words in the teaching sentences.
    - *The embedding* (plan §9.17.5.18, "embedding, tied concepts, ladders"): the topography of
      conceptual space trained from the activation over concepts, "such that concepts that fire
      together, collocate", in the open pass after the priming and before the expectation round;
@@ -261,6 +289,51 @@ Standing rules:
      back. Not built in item 1.4; the shared `extend()` and the operators' forward and inverse
      actions on points may settle how a verb's operation is performed, so the two are designed
      together.
+   - **Perception from the ignoto, for characters as for intensities** (Alec, 2026-12-02: "Please
+     make characters added starting with ignoto, as is done with intensities, and change this
+     build to accommodate; otherwise it would not be portable, which is what I asked (I.e. to
+     share code between intensity and characters)"; then "I think we should integrate 1.35 before
+     perception-from-ignoto is coded; you can at least add that to the 1.3 item in todo.md").
+     It waits on item 1.35's integration. As it stands: the alphabet of intensity is preallocated
+     and a level is admitted when it is first met, reading until then as the ignoto, with no
+     parts and all properties (`BasicPercepts.intensity_what`, `level_seats`); every byte of text
+     is present from the start, with property rows over the bytes given at construction; and
+     `MemberCut` (`bin/MemberCut.py`), which divides a property's members by two centroids of
+     which one is stored, holds a code for each member of either kind
+     ([Mereology](doc/Mereology.md#lbg-division)). To build: a byte is admitted when it is first
+     met and reads until then as the ignoto; one implementation of "a preallocated slot,
+     unadmitted until met" serves both alphabets, and both feed `MemberCut`, so that intensity's
+     properties divide by the same rule. What a reading of the source found (2026-12-02, not yet
+     checked by running): a byte is already seated when it is first delivered
+     (`PartSpace.seat_bytes`, on the host, before the sentence is read), so the place where a
+     byte is admitted exists; what makes every byte known from the start is that the nine
+     property rows given at construction are taught over all 256 bytes
+     (`_CANONICAL_PROPERTY_ROWS`, `set_property_kind`); in the code "all properties" for an
+     unmet thing means that no property is known to hold it, so that its bound is the top, not
+     that every property holds it; the two readers compiled as whole graphs
+     (`synthesize_word_parts`, `compute_word_property_event`) cannot admit but can read a mask
+     of what is admitted; and intensity's admission reads the host, only its read of the ignoto
+     is on the device. Settled (Alec, 2026-12-02, his words in the
+     [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18, "The atoms
+     are not given"; the spec is [Mereology](doc/Mereology.md#why-this-design), "Open above and
+     below"): a perceptual codebook, of characters as of intensities, begins with three codes,
+     the lower anchor, the ignoto and the upper anchor, and nothing else is initialised ("There
+     might be intensities or characters that we never see, and we should not initialize them");
+     an atom, a byte or a value, is discovered in the input and inserted by the
+     rule that finds parts; characters are an unordered set with no sort, intensities are
+     ordered and their codes take part in the sort; attention partitions the ignoto, the
+     attended is known by one feature, and every atom is at the top level of the tree that
+     dichotomizes them ([Mereology](doc/Mereology.md#from-the-ignoto)) ("working up from atoms and down from the universe"); no property is
+     given over atoms beforehand ("we cannot presume what things are there a priori"), so the
+     nine property rows given at construction go and properties come from dividing the ignoto.
+     The atoms of intensity, for the Whole, are the intervals between neighbouring admitted
+     levels (the one interval between the anchors is the ignoto; a level admitted splits the
+     interval it falls in; the halves inherit its code, its place in the tree and its
+     memberships), and an interval is split "when its containers N (its accumulated count of
+     categorizations) 'far exceeds' the other counts". "Far exceeds" is a power of two times the others'
+     count (a default in `data/model.xml`, the power chosen by a toy), and the interval is cut
+     at the running mean of the values that fell in it. The tree's centroids are running means that
+     keep moving after a division (built in `MemberCut`).
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
      to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of

@@ -806,13 +806,40 @@
     <!-- Enable VQ-VAE-style quantization rather than EMA codebook. -->
     <invertible>false</invertible>
     <butterfly>false</butterfly>
-    <lbgThreshold>0.5</lbgThreshold>
+    <!-- Each byte holds a code in a small space (codeDimension wide),
+         drawn at random and moved by use: at each unit its bytes draw
+         toward their mean by codeRate and away from one byte drawn at
+         random by codeRate / 4; a code's length is at most 1. Each property
+         row holds one of two centroids of the mean codes of the units it
+         holds, less their decayed mean; the other is its reflection through
+         that mean. At each unit the nearer of the two wins the unit's point;
+         the stored one is the running mean of the points it won and of the
+         negated points its reflection won, the first taken whole and the
+         n-th weighted 1 / n. The plane between them divides the row's bytes,
+         and it goes on moving after the row has divided. -->
+    <codeDimension>8</codeDimension>
+    <codeRate>0.0625</codeRate>
+    <!-- A byte is placed, and a divided row can give it to a child, once
+         it has been read in codeMinUses units: 128, the first power of two
+         above the 81 uses per byte from which the plane between two kinds
+         of bytes is exact on 16 of 16 starts. -->
+    <codeMinUses>128</codeMinUses>
+    <!-- A property row divides at reset when its decayed count is at least
+         lbgMinCount and its centroid's squared length above lbgThreshold:
+         one settled group of bytes reads about 2^-10; two groups pass 2^-3
+         at 147 to 184 uses per byte and grow toward 1 (about 0.6 at 512).
+         It divides into two children whose weights lie lbgEpsilon either
+         side of its own; its own weight stays. -->
+    <lbgMinCount>8</lbgMinCount>
+    <lbgThreshold>0.125</lbgThreshold>
+    <lbgEpsilon>0.125</lbgEpsilon>
     <!-- Each observation of a property row multiplies that row's past by
-         (1 - propertyPullDecay) before adding its own: its count of
-         observations, the mean and variance of its displacements, and its
-         per-byte displacement sums. An observation's share after n later
-         ones is (1 - propertyPullDecay)^n, and the count tends to
-         1 / propertyPullDecay. 2^-9: about 512 observations. 0: no decay. -->
+         (1 - propertyPullDecay) before adding its own: its decayed count of
+         observations, its mean, and the mean displacements of the units on
+         each side of its centroids. The count tends to 1 / propertyPullDecay.
+         The centroid does not decay: it is a running mean, 1 / n, over the
+         row's plain count of observations.
+         2^-9: about 512 observations. -->
     <propertyPullDecay>0.001953125</propertyPullDecay>
     <divideWithinWhole>true</divideWithinWhole>
     <boundaryTypes>none</boundaryTypes>

@@ -663,7 +663,13 @@ presentation.
 | `demuxed` (InputSpace) | `Models.py` (`_make_perceptual_space`) | `false` | Routes what/where/when through the demuxed `ModalSpace` composite instead of the muxed PartSpace. Not in the schema. |
 | `lrScale` (OutputSpace) | `Models.py` (`getOptimizer`) | `1.0` | Puts OutputSpace params in their own Adam group at `learningRate * lrScale`. |
 | `definitionFreeSize` (ConceptualSpace) | `Spaces.py` (CS init) | `2` | Symbols a concept's definition may use for free (genus + differentia); the rank-ordered soft-L0 penalizes only surplus ranks. |
-| `lbgThreshold` (WholeSpace) | `Spaces.py` (CS init) | `0.5` | Read only as the default of `admissionRadius`, `sqrt(lbgThreshold)`. Not in the schema. |
+| `lbgThreshold` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`; CS init) | `0.125` | A property row divides when the squared length of its stored centroid is above this. Also the default of `admissionRadius`, `sqrt(lbgThreshold)`. |
+| `lbgMinCount` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`) | `8` | The decayed count of observations a property row needs before it may divide. |
+| `lbgEpsilon` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`) | `0.125` | How far each child's weight sits from its parent's at a division. |
+| `propertyPullDecay` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `0.001953125` | The rate at which a property row's count, mean and side sums decay per observation. `0` keeps plain sums. The stored centroid is a running mean over the plain count and does not use it. |
+| `codeDimension` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `8` | Dimensions of the space of member percepts' codes (`MemberCut`). |
+| `codeRate` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `0.0625` | How far a unit's members move toward their mean at each read; they move a quarter as far from a member drawn at random. |
+| `codeMinUses` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `128` | Units a member is read in before a divided property gives it to one of its two children. |
 | `divideWithinWhole` (WholeSpace) | `Spaces.py` (WS init + tiling site) | `true` | Divides unattested type-runs into attested concepts by greedy longest-match tiling; explicit `false` keeps the undivided span. |
 | `digitWholes` (WholeSpace) | `Spaces.py` (WS init + `stage_analysis_spans`) | `false` | Every digit byte is a whole by itself at the analysis cut (`12` -> `1`, `2`, each with its own `.where`), so the multi-digit numeral is a whole over digit parts rather than one type-run. Default off, byte-identical. |
 | `boundaryTypes` (WholeSpace) | `Spaces.py` (WS init; `_build_boundary_predicates`) | `canonical` | Initialisation of the learned boundary weights over the atomic wholes (one column per byte value) and the property rows: `canonical` turns on the begins / ends of the whitespace, punctuation and pad rows and, under `digitWholes`, the digit row's atom level; `none` starts every weight off (the cold start is the atomic tiling). The weights are parameters (`begins_weight`, `ends_weight`, `atom_level`, logits thresholded at 0.5 in the cut). |
@@ -893,7 +899,7 @@ concepts and have no codebook of their own), `attentionFloor` (attention dims
 and does not cut), `identityLengthDim`, `conceptReadoutL1` (no readout
 follows the order-zero Sigma), `reconstruct`, `truthCriterion`, `readout`,
 `categoryCodebook`, `detachedReverse`, `ideaDecode`, `overlapWhereTiling`,
-`wordStore`, `gradientMode`, `useStackRouter`, `lbgMinCount`, `lbgEpsilon`,
+`wordStore`, `gradientMode`, `useStackRouter`,
 `intraLossWeight`, `reconstructionReferenceWeight`, `verbTeacherWeight`,
 `modalTeacherWeight`, `architecture.learning`, `exploreTemperature`,
 `stmReduceTau`, `rowExpectationGain`, `documentExpectationGain` and

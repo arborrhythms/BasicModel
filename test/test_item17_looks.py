@@ -832,6 +832,12 @@ def _short_and_long_model(tmp_path, monkeypatch):
                             cut=taught_cut())
 
 
+# Alec, 2026-12-02: "Mark expected failures, move to 1.35". The reading of a
+# short word inside a longer one is made within one look, and a look pays no
+# cost; a cost on looks would charge both readings the same. What decides
+# the reading is the where match adding up every known form nested in it.
+# todo.md, item 1.35.
+@pytest.mark.xfail(reason='is does not light This, nor here There: fixed codes decide which longer word a short one lights (Alec, 2026-12-02; item 1.35)')
 def test_32a_untaught_a_request_for_a_short_word_lights_the_longer_run(tmp_path, monkeypatch):
     """Untaught (the weights as the lesson leaves them, nothing written by
     hand), which reading of a run of letters is the unit is not yet known:
@@ -854,6 +860,12 @@ def test_32a_untaught_a_request_for_a_short_word_lights_the_longer_run(tmp_path,
         model.End()
 
 
+# Alec, 2026-12-02: "Mark expected failures, move to 1.35". The reading of a
+# short word inside a longer one is made within one look, and a look pays no
+# cost; a cost on looks would charge both readings the same. What decides
+# the reading is the where match adding up every known form nested in it.
+# todo.md, item 1.35.
+@pytest.mark.xfail(reason='the teaching sentences hold none of the longer words, so no loss can charge the reading inside one (Alec, 2026-12-02; item 1.35)')
 def test_32b_taught_as_a_unit_a_short_word_is_returned_at_its_own_token(tmp_path, monkeypatch):
     """Taught: each short word presented as a unit in several companies,
     through the model's ordinary training pass (``read(..., training=True)``),

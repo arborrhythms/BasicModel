@@ -291,25 +291,120 @@ concept's word bindings. Such bindings do not by themselves establish an
 object kind. Retained brackets belong to the attentive field, never to a
 permanent conceptual location.
 
-### Automatic analysis: dividing wholes by LBG splitting {#lbg-division}
+### Making things out of the ignoto {#from-the-ignoto}
 
-Wholes are divided by splitting property rows on WholeSpace
-(`record_property_pull`, `maybe_split_property_row`). After the ladder stem,
-each unit's rung-0 code (the max over its atoms) pulls on every property row
-its bytes hold, with each byte occurrence voting on the side of its unit. The stem passes
-the observed byte tensor and its disjoint spans to WholeSpace. WholeSpace
-keeps lifetime displacement sums and the most recent 512 pulls per property
-in device tensors. At the sentence boundary a row whose
-pulls' largest per-coordinate variance exceeds a fixed threshold (0.5) after
-at least eight pulls splits along its mean pull, the fresh row taking as its
-**analyzer predicate** the bytes whose pulls fell on its side, so the
-predicate is read from the parts rather than declared. `lbgThreshold` is
-read only for the admission radius. The new row becomes a column of the
-boundary learner at once (`begins` / `ends` / atom level start off). That is
-how a whole such as "vowels" comes to exist without being defined: the letter
-row's members separate in code, the row splits, the new row's predicate is
-the vowel set, and whether "vowel begins" ever bounds anything is the utility
-learner's decision.
+A perceptual codebook begins with three codes: a lower anchor, an upper
+anchor, and between them the ignoto, the unknown. Nothing else is written
+beforehand. Which atoms there will be is not known in advance, and a
+character or an intensity that is never met never has a code.
+
+**Attention makes the partition.** Attention divides what is given into an
+attended and an unattended. The attended becomes known through repeated
+presentation, and in becoming known it defines the unattended as what is
+left. The attended is not known in its entirety. Only one feature of it is
+known, and that is enough to tell it from the unknown.
+
+**Up from parts.** The least such feature is one value at one place. That
+happens to be an atom, though anything that separates would do. A letter in
+the codebook of atoms over one place is a differentiator with two uses. Of a
+particle it asks: is this character that atom? Of a part it asks: does this
+span consist only of that atom? So the one code serves both to chunk parts
+and to divide wholes.
+
+**Down from wholes.** The top level, everything, is the OR of the parts made
+out so far and the unknown. A whole could be divided by taking one atom away
+at a time, but it is better to dichotomize the codebook of atoms that forms
+the top, because then the runs that each half holds divide the whole about
+equally. With one atom the two come to the same thing. With many, the
+dichotomies make a tree, in fact a forest, that divides the whole well, and
+every atom of the one-place codebook is at its top level. That tree is the
+one [below](#lbg-division): its root is the property that holds every atom
+met, and each division is a dichotomy of a property's atoms.
+
+**Characters and intensities.** Both are found the same way: a character (a
+byte) or an intensity (a value) is discovered in the input and inserted into
+its codebook. They differ in one respect. Characters form an unordered set:
+they have no sort, and no character's code is greater or less than
+another's. Intensities are ordered by less-than, which is parthood, a lesser
+value being a part of a greater, and their codes take part in the sort.
+Atoms within a scalar are chunked into larger parts, which are codes.
+
+As built: the alphabet of intensity begins as its two endpoints and the
+ignoto and admits a level when it is met (`BasicPercepts.intensity_what`,
+`level_seat`); the members of the tree are admitted when met (`MemberCut`).
+Text is not yet built this way: every byte is present from construction and
+nine properties over the bytes are given (`_CANONICAL_PROPERTY_ROWS`), and
+the division of an ignoto by attention is not built.
+
+### Automatic analysis: dividing wholes {#lbg-division}
+
+Wholes are divided by dividing property rows on WholeSpace
+(`observe_property_units`, `maybe_split_property_row`, `give_to_children`),
+with the state held in `MemberCut` (`bin/MemberCut.py`), which knows nothing
+of bytes and serves any codebook whose properties have member percepts.
+
+**Members and their codes.** The member slots are allocated once, and a
+member is admitted when it is first met in a unit (or by its owner,
+`admit`); until then it belongs to the ignoto, its code does not move and it
+is given to no child. Each admitted member holds a code in a small space
+(`codeDimension`, 8), apart from the mereological space where the codebook's
+weights and the units' codes live. A code starts at random and is moved by
+use: at each unit read, the unit's members draw toward their mean by
+`codeRate`, and each moves a quarter as far away from one admitted member
+drawn at random. A unit's point is the mean of its members' codes, and each
+member counts the units it has been read in (`uses`).
+
+**Two centroids, one stored.** The division is a binary hierarchical
+decomposition by two centroids of which one is stored, a potentially novel
+algorithm: its parts are known, and no published statement of the whole was
+found. Each property row holds the decayed count and the decayed mean of the
+points of the units it held, and one centroid `c` in the space of codes.
+Taking the mean from each point centres the points on the origin, so the
+row's second centroid is the reflection `−c` and need not be stored. At
+every observation, with `z = x − mean`, the nearer of the two centroids wins
+(`c` when `c · z ≥ 0`, `−c` otherwise) and takes the point into its running
+mean: `c += (s·z − c) / n`, `s` the winner's sign and `n` the number of the
+row's observations so far, so the first point is taken whole and each later
+one counts for less. The hyperplane between the two centroids
+passes through the origin, normal to `c`. The squared length of `c` measures
+how far apart the two groups are: a single settled group leaves it near
+zero. The count and the mean decay at `propertyPullDecay`: each observation
+multiplies the count by `1 − rate` and adds one. Nothing earlier than the
+previous step is kept.
+
+Its relatives: two centroids with the winner drawn toward each input is
+online k-means with two centres; for two clusters the k-means solution
+relaxes to the first principal component (Ding and He, 2004); and the batch
+step `w ← Σ sign(w · xᵢ) xᵢ`, normalised, is L1-norm principal component
+analysis (Kwak, 2008), of which this is the online form with decay.
+
+**The tree.** At the sentence boundary a row divides when its count is at
+least `lbgMinCount`, its centroid's squared length is above `lbgThreshold`,
+each side has held a unit, it has not divided before, and two rows are free.
+The divided row stays as the whole, with its members and its weight, and
+two fresh rows become its children, one for each side of the hyperplane,
+each recording its parent. The children's weights sit `lbgEpsilon` either
+side of the parent's, along the direction between the mean displacements
+(unit code less the row's weight) of the units on the two sides. The
+children start with fresh centroids and may divide in turn, so the
+properties form a binary tree, saved with the model.
+
+A divided row does not divide again, and its mean and centroid go on moving
+as running means; what keeps the tree stable is that the centroid's step
+shrinks as `1/n` and that a member, once given, stays where it was given. A
+member of the parent is given to a child once, as that child's **analyzer
+predicate** is read from the parts rather than declared: when it has been
+admitted and read in at least `codeMinUses` units, it goes to the child on
+the side of its own code along the parent's hyperplane as it stands then. A member in
+either child is never given to the other. At every sentence boundary each
+divided row gives the members that have since reached the bar, which is how
+a member met late, or one that joins the parent later, comes down the tree.
+
+Each child is a column of the boundary learner at once (`begins` / `ends` /
+atom level start off). That is how a whole such as "vowels" comes to exist
+without being defined: the letter row's members separate in code, the row
+divides, one child's predicate is the vowel set, and whether "vowel begins"
+ever bounds anything is the utility learner's decision.
 
 **The boundaries themselves.** The
 unit tiling is cut from a bool signature slab over the atomic wholes

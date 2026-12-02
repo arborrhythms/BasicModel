@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import types
@@ -55,14 +56,25 @@ def test_wholespace_W_is_fixed_and_its_property_members_are_optimizer_visible():
     assert all(param is not W for group in optimizer.param_groups for param in group['params'])
 
 
-def _pending_split(ws):
-    W = ws.subspace.what.W
-    width = W.shape[-1]
-    mean = torch.ones(width)
-    sums = torch.zeros(256, width)
-    sums[ord('a')], sums[ord('b')] = mean, -mean
-    ws._property_lbg = {0: dict(n=8, mean=mean, var=mean * 2, bytes=sums)}
-    ws._lbg_threshold, ws._lbg_min_count = .5, 8
+def _pending_split(ws, row=0, axis=0):
+    """Row ``row`` ready to divide: enough observations, a centroid along
+    ``axis`` whose squared length is above the threshold, a unit on each side
+    (the side means apart along the weights' coordinate ``axis``), and 'a'
+    and 'b' admitted, placed, and on either side of the plane normal to the
+    centroid."""
+    cut = ws.member_cut
+    cut.tally[row] = 8
+    cut.samples[row] = 8
+    cut.side_tally[:, row] = 1
+    cut.side_sums[:, row] = 0
+    cut.side_sums[0, row, axis], cut.side_sums[1, row, axis] = 1, -1
+    cut.mean[row] = 0
+    cut.centroid[row] = 0
+    cut.centroid[row, axis] = 1
+    for byte, sign in ((ord('a'), 1), (ord('b'), -1)):
+        cut.codes[byte, axis] = .5 * sign
+        cut.uses[byte] = cut.min_uses
+    cut.admit(torch.tensor([ord('a'), ord('b')]))
 
 
 def test_wholespace_capacity_exhaustion_is_atomic_and_actionable():
@@ -112,12 +124,12 @@ def test_property_split_uses_an_unused_row_without_replacing_parameters():
     primitives = cb.primitive_properties.members
     initial = cb.active_row_count()
     _pending_split(ws)
-    row = ws.maybe_split_property_row(0)
-    assert row is not None and row > 0
+    rows = ws.maybe_split_property_row(0)
+    assert rows is not None and min(rows) > 0 and rows[0] != rows[1]
     assert cb.W is W
     assert cb.primitive_properties.members is primitives
     assert cb.active_row_count() == initial == 64
-    assert cb.primitive_properties.members[row, ord('b')] > 0
+    assert cb.primitive_properties.members[rows[1], ord('b')] > 0
 
 
 def test_empty_wholespace_inventory_has_no_parameter_identity_to_freeze():
@@ -133,447 +145,671 @@ def test_empty_wholespace_inventory_has_no_parameter_identity_to_freeze():
     assert ws.getParameters() == []
 
 
-def _quarters(generator, *shape):
-    """Multiples of a quarter: their float sums are exact in any order."""
-    return torch.randint(-8, 9, shape, generator=generator).float() / 4
 
 
-def _hand_sums(observations, rows, width, keep=1.):
-    """Per row and byte, the sum of (the unit's count of the byte) times
-    (the unit's displacement from the row) over the units the row holds,
-    taken one unit at a time: each unit of a row first multiplies that
-    row's sums by ``keep``."""
-    sums = torch.zeros(rows, 256, width)
-    for held, codes, weights, letters in observations:
-        for i, row in held.nonzero().tolist():
-            sums[row] = sums[row] * keep + letters[i].float()[:, None] * (codes[i] - weights[row])[None]
-    return sums
+def _whole_space():
+    from Spaces import WholeSpace
+    from util import init_config
+    init_config(path=_CONFIG, defaults_path=_DEFAULTS)
+    return WholeSpace([8, 14], [64, 14], [8, 14])
 
 
-def test_property_pulls_without_decay_hold_the_plain_sums_of_displacement_by_byte():
-    from PropertyPulls import PropertyPulls, byte_counts
+def _spread(ws, row=0, axis=0):
+    """Every member of ``row`` admitted, placed, and given a code at +-1/2
+    along ``axis`` at random; returns their side of the plane (1 negative)."""
+    cut = ws.member_cut
+    members = ws.subspace.what.primitive_properties.coefficients()[row].detach() > 0
+    sign = torch.where(torch.rand(members.shape) < .5, 1., -1.)
+    cut.codes[members, axis] = .5 * sign[members]
+    cut.uses[members] = cut.min_uses
+    cut.admit(members)
+    return members, (sign < 0).long()
 
-    weights = torch.tensor([[0.25, -0.5], [-0.75, 1.5]])
-    pulls = PropertyPulls(weights, 0)
-    assert pulls.byte_pulls.shape == (2, 256, 2) and pulls.byte_pulls.dtype == torch.int32
+
+def _members(ws, row):
+    return ws.subspace.what.primitive_properties.coefficients()[row].detach() > 0
+
+
+def _tree_agrees(cut):
+    """Each divided row is the parent of its two children, and each row
+    with a parent is one of its parent's children."""
+    for row in range(cut.parent.numel()):
+        a, b = cut.child[row].tolist()
+        assert (a < 0) == (b < 0)
+        if a >= 0:
+            assert cut.parent[a] == cut.parent[b] == row and a != b
+        if cut.parent[row] >= 0:
+            assert row in cut.child[int(cut.parent[row])].tolist()
+
+
+def test_a_division_makes_two_children_each_member_in_one_by_its_side():
+    ws = _whole_space()
+    cb, W = ws.subspace.what, ws.subspace.what.W
+    primitive = cb.primitive_properties
+    _pending_split(ws, row=0)
+    members, side = _spread(ws, row=0)
+    cut = ws.member_cut
+    # A byte that is no letter lies on the negative side: it is given to neither child.
+    cut.codes[ord('1')] = cut.codes[ord('b')]
+    cut.uses[ord('1')] = cut.min_uses
+    cut.admit(torch.tensor([ord('1')]))
+    old_members = primitive.coefficients()[0].detach().clone()
+    old_W = W.detach().clone()
+    codes = cut.codes.clone()
+    a, b = ws.maybe_split_property_row(0)
+    assert cut.child[0].tolist() == [a, b] and cut.parent[a] == cut.parent[b] == 0
+    assert cut.parent[0] == -1 and (cut.child[[a, b]] == -1).all()
+    _tree_agrees(cut)
+    # The parent keeps its members; each member is in exactly one child, by the sign rule.
+    assert torch.equal(primitive.coefficients()[0].detach(), old_members)
+    assert torch.equal(_members(ws, a), members & (side == 0))
+    assert torch.equal(_members(ws, b), members & (side == 1))
+    assert not _members(ws, a)[ord('1')] and not _members(ws, b)[ord('1')]
+    # Each child witnesses the other's members as not its own.
+    assert torch.equal(primitive.observed[a], members) and torch.equal(primitive.observed[b], members)
+    # The children lie lbgEpsilon either side of the parent, which does not move.
+    eps = _setting('lbgEpsilon')
+    direction = torch.zeros(W.shape[1])
+    direction[0] = 1
+    assert torch.equal(W[0].detach(), old_W[0])
+    torch.testing.assert_close(W[a].detach(), old_W[0] + eps * direction)
+    torch.testing.assert_close(W[b].detach(), old_W[0] - eps * direction)
+    # The children start from zero; the parent's state is kept.
+    assert not cut.tally[[a, b]].any() and not cut.mean[[a, b]].any()
+    assert not cut.centroid[[a, b]].any() and not cut.samples[[a, b]].any()
+    assert not cut.side_sums[:, [a, b]].any() and not cut.side_tally[:, [a, b]].any()
+    assert cut.centroid[0, 0] == 1 and float(cut.tally[0]) == 8 and int(cut.samples[0]) == 8
+    assert torch.equal(cut.codes, codes)
+
+
+def _one_unit(ws, byte):
+    """Observe one unit of ``byte`` that no row holds."""
+    cut = ws.member_cut
+    counts = torch.zeros(1, 256, dtype=torch.int32)
+    counts[0, byte] = 1
+    rows = cut.tally.numel()
+    cut.observe(torch.zeros(1, rows, dtype=torch.bool), torch.zeros(1, 2), torch.zeros(rows, 2), counts)
+
+
+def test_a_member_too_little_used_comes_down_at_the_first_boundary_after_the_bar():
+    ws = _whole_space()
+    _pending_split(ws, row=0)
+    cut = ws.member_cut
+    q = ord('q')
+    cut.codes[q] = 0
+    cut.codes[q, 0] = -.5
+    cut.admit(torch.tensor([q]))
+    cut.uses[q] = cut.min_uses - 2
+    a, b = ws.maybe_split_property_row(0)
+    assert not _members(ws, a)[q] and not _members(ws, b)[q]
+    _one_unit(ws, q)
+    ws.Reset()
+    assert int(cut.uses[q]) == cut.min_uses - 1
+    assert not _members(ws, a)[q] and not _members(ws, b)[q]
+    _one_unit(ws, q)
+    assert int(cut.uses[q]) == cut.min_uses
+    ws.Reset()
+    assert _members(ws, b)[q] and not _members(ws, a)[q]
+
+
+def test_a_member_in_a_child_stays_when_its_code_moves_to_the_other_side():
+    ws = _whole_space()
+    _pending_split(ws, row=0)
+    cut = ws.member_cut
+    a, b = ws.maybe_split_property_row(0)
+    assert _members(ws, a)[ord('a')] and _members(ws, b)[ord('b')]
+    before = ws.subspace.what.primitive_properties.members.detach().clone()
+    cut.codes[ord('a'), 0], cut.codes[ord('b'), 0] = -.5, .5
+    ws.Reset()
+    assert torch.equal(ws.subspace.what.primitive_properties.members.detach(), before)
+    assert _members(ws, a)[ord('a')] and not _members(ws, b)[ord('a')]
+    assert _members(ws, b)[ord('b')] and not _members(ws, a)[ord('b')]
+
+
+def test_a_member_taught_into_the_parent_after_the_division_comes_down_once_placed():
+    ws = _whole_space()
+    primitive = ws.subspace.what.primitive_properties
+    _pending_split(ws, row=0)
+    cut = ws.member_cut
+    a, b = ws.maybe_split_property_row(0)
+    z = ord('3')
+    assert not _members(ws, 0)[z]
+    primitive.teach(0, torch.tensor([z]), torch.ones(1))
+    cut.codes[z] = 0
+    cut.codes[z, 0] = -.5
+    ws.Reset()
+    # Not yet met: the ignoto holds it, and it is in neither child.
+    assert not cut.admitted[z] and not _members(ws, a)[z] and not _members(ws, b)[z]
+    cut.admit(torch.tensor([z]))
+    cut.uses[z] = cut.min_uses
+    ws.Reset()
+    assert _members(ws, b)[z] and not _members(ws, a)[z] and _members(ws, 0)[z]
+
+
+def test_a_divided_row_goes_on_moving_by_the_laws_and_is_never_pending_again():
+    """Codes held still (codeRate 0 on this cut): after the division the
+    row's mean, centroid, tally, samples and side sums take each further
+    unit by the laws, and the row is not offered and does not divide again."""
+    ws = _whole_space()
+    _pending_split(ws, row=0)
+    cut = ws.member_cut
+    cut.code_rate = 0
+    ws.maybe_split_property_row(0)
+    centroid = cut.centroid[0].clone()
+    held, counts, unit_codes = _units(16, 256, cut.tally.numel(), 14)
+    held[:, 0] = True
+    W = ws.subspace.what.W.detach()
+    hand = _hand(cut, held, counts, unit_codes, W)
+    cut.observe(held, unit_codes, W, counts)
+    for name, value in hand.items():
+        torch.testing.assert_close(getattr(cut, name), value.to(getattr(cut, name).dtype))
+    assert int(cut.samples[0]) == 8 + 16
+    assert not torch.equal(cut.centroid[0], centroid)
+    cut.centroid[0] = _of_squared_length(1., cut.centroid.shape[-1])
+    assert 0 not in cut.pending(_setting('lbgMinCount'), _setting('lbgThreshold'))
+    assert ws.maybe_split_property_row(0) is None
+
+
+def test_a_member_in_a_child_stays_when_the_parents_plane_moves_across_it():
+    """After the division the parent's centroid moves by observation until
+    member 'a' lies on its reflection's side; 'a' stays in the child it was
+    given to."""
+    ws = _whole_space()
+    _pending_split(ws, row=0)
+    cut = ws.member_cut
+    cut.code_rate = 0
+    cut.codes[ord('a')] = 0
+    cut.codes[ord('a'), :2] = torch.tensor([.25, -.5])
+    a, b = ws.maybe_split_property_row(0)
+    assert _members(ws, a)[ord('a')] and int(cut.place(0)[0][ord('a')]) == 0
+    before = ws.subspace.what.primitive_properties.members.detach().clone()
+    # Units of p and q alternately, at +-(1/16, 1/2): each is won with the
+    # point's sign along axis 0, so the centroid turns toward (1/16, 1/2).
+    p, q = ord('%'), ord('&')
+    cut.codes[[p, q]] = 0
+    cut.codes[p, :2] = torch.tensor([2. ** -4, .5])
+    cut.codes[q, :2] = -cut.codes[p, :2]
+    counts = torch.zeros(64, 256, dtype=torch.int32)
+    counts[0::2, p] = 1
+    counts[1::2, q] = 1
+    held = torch.zeros(64, cut.tally.numel(), dtype=torch.bool)
+    held[:, 0] = True
+    cut.observe(held, torch.zeros(64, 2), torch.zeros(cut.tally.numel(), 2), counts)
+    assert int(cut.place(0)[0][ord('a')]) == 1
+    ws.Reset()
+    assert torch.equal(ws.subspace.what.primitive_properties.members.detach(), before)
+    assert _members(ws, a)[ord('a')] and not _members(ws, b)[ord('a')]
+
+
+def test_a_child_divides_in_turn():
+    ws = _whole_space()
+    _pending_split(ws, row=0)
+    members, side = _spread(ws, row=0)
+    cut = ws.member_cut
+    a, b = ws.maybe_split_property_row(0)
+    _pending_split(ws, row=a, axis=1)
+    inner, inner_side = _spread(ws, row=a, axis=1)
+    assert torch.equal(inner, members & (side == 0))
+    c, d = ws.maybe_split_property_row(a)
+    assert cut.child[a].tolist() == [c, d] and cut.parent[c] == cut.parent[d] == a
+    assert cut.parent[a] == 0 and len({0, a, b, c, d}) == 5
+    _tree_agrees(cut)
+    assert torch.equal(_members(ws, c), inner & (inner_side == 0))
+    assert torch.equal(_members(ws, d), inner & (inner_side == 1))
+    assert torch.equal(_members(ws, c) | _members(ws, d), _members(ws, a))
+    # Three levels: the grandchildren are children of a child of row 0.
+    assert cut.parent[int(cut.parent[c])] == 0
+
+
+def test_no_division_when_fewer_than_two_rows_are_free():
+    ws = _whole_space()
+    cb, W = ws.subspace.what, ws.subspace.what.W
+    cap = int(cb.nVectors)
+    ws._property_rows_used = set(range(cap)) - {cap - 1}
+    _pending_split(ws)
+    before = W.detach().clone(), cb.primitive_properties.members.detach().clone()
+    assert ws.maybe_split_property_row(0) is None
+    assert (ws.member_cut.child == -1).all() and (ws.member_cut.parent == -1).all()
+    assert torch.equal(W, before[0]) and torch.equal(cb.primitive_properties.members, before[1])
+    assert ws._property_rows_used == set(range(cap)) - {cap - 1}
+
+
+def _of_squared_length(square, dimension):
+    """A centroid whose squared length is exactly ``square``, a power of two:
+    one coordinate for an even power, two equal ones for an odd power."""
+    power = math.log2(square)
+    assert power == int(power)
+    centroid = torch.zeros(dimension)
+    if int(power) % 2:
+        centroid[:2] = 2. ** ((power - 1) / 2)
+    else:
+        centroid[0] = 2. ** (power / 2)
+    return centroid
+
+
+@pytest.mark.parametrize('tally, square, sides, divides', (
+    (0., 1., (1., 1.), True),          # tally lbgMinCount, squared length 1
+    (-2. ** -4, 1., (1., 1.), False),  # tally below lbgMinCount
+    (0., 0., (1., 1.), False),         # squared length lbgThreshold: not above it
+    (0., 1., (1., 0.), False),         # no unit on the negative side
+))
+def test_a_row_divides_with_enough_observations_separation_and_a_unit_on_each_side(tally, square, sides, divides):
+    """The tally is given as its excess over lbgMinCount; a squared length of
+    0 is the threshold itself."""
+    ws = _whole_space()
+    _pending_split(ws, row=5)
+    cut = ws.member_cut
+    minimum, threshold = _setting('lbgMinCount'), _setting('lbgThreshold')
+    cut.tally[5] = minimum + tally
+    cut.centroid[5] = _of_squared_length(square or threshold, cut.centroid.shape[-1])
+    assert float(cut.separation()[5]) == (square or threshold)
+    cut.side_tally[:, 5] = torch.tensor(sides)
+    pending = cut.pending(minimum, threshold)
+    assert (pending == [5]) is (divides or sides[1] == 0)
+    rows = ws.maybe_split_property_row(5)
+    assert (rows is not None) is divides
+
+
+def test_byte_counts_count_each_byte_in_each_unit():
+    from MemberCut import byte_counts
     raw = torch.tensor([[0, 7, 7, 255, 0, 23]])
     units = torch.tensor([[[0, 2], [2, 5], [0, 0]]])
     hist = byte_counts(raw, units)[0]
     assert hist[0, 0] == hist[0, 7] == 1
     assert hist[1, 7] == hist[1, 255] == hist[1, 0] == 1
     assert not hist[2].any() and hist.sum() == 5
-    generator = torch.Generator().manual_seed(447)
-    observations = []
-    for n in (7, 518, 13):
-        codes = _quarters(generator, n, 2)
-        held = torch.stack((torch.arange(n) % 3 != 0, torch.ones(n, dtype=torch.bool)), -1)
-        bytes_ = torch.randint(0, 64, (n, 3), generator=generator)
-        # The second copy of each spelling counts each byte twice.
-        letters = torch.zeros(n, 256, dtype=torch.int32).scatter_add_(
-            1, bytes_, torch.full_like(bytes_, 2, dtype=torch.int32))
-        pulls.observe(held, codes, weights, letters)
-        observations.append((held, codes, weights, letters))
-    # With no decay every observation counts in full, all 538 of them.
-    sums = _hand_sums(observations, 2, 2)
-    assert torch.equal(pulls.byte_pulls.view(torch.float32), sums)
-    assert pulls.pending(1) == [1, 0]
-    direction = torch.tensor([0.5, -1.75])
-    for row in range(2):
-        assert pulls.count[row] == sum(int(h[:, row].sum()) for h, *_ in observations)
-        side = pulls.split_bytes(row, direction)
-        assert torch.equal(side, sums[row] @ direction < 0)
-        # A byte never seen has a zero sum and is not on the negative side.
-        assert not side[64:].any()
-    pulls.reset_row(1)
-    assert pulls.pending(1) == [0]
-    assert not pulls.byte_pulls[1].any() and not pulls.split_bytes(1, direction).any()
-    moments, count = pulls.moments.clone(), pulls.count.clone()
-    pulls.half()
-    assert torch.equal(pulls.moments, moments) and torch.equal(pulls.count, count)
-    assert pulls.count.dtype == torch.float32
-    assert torch.equal(pulls.byte_pulls.view(torch.float32)[0], sums[0])
 
 
-def test_property_byte_sums_decay_once_per_observation_of_their_row():
-    """Each unit of a row multiplies the row's byte sums by (1 - decay)
-    before adding its own; a presentation of several units equals their
-    observation one at a time, in order."""
-    from PropertyPulls import PropertyPulls
-    generator = torch.Generator().manual_seed(29)
-    weights = _quarters(generator, 3, 2)
-    # A decay of a half keeps every sum here exact in float32.
-    batch, single = PropertyPulls(weights, 2 ** -1), PropertyPulls(weights, 2 ** -1)
-    observations = []
-    for n in (3, 5, 4):
-        held = torch.rand(n, 3, generator=generator) < .6
-        held[:, 2] = False
-        codes = _quarters(generator, n, 2)
-        bytes_ = torch.randint(0, 64, (n, 3), generator=generator)
-        letters = torch.zeros(n, 256, dtype=torch.int32).scatter_add_(
-            1, bytes_, torch.ones_like(bytes_, dtype=torch.int32))
-        batch.observe(held, codes, weights, letters)
+def _hand(cut, held, counts, unit_codes, weights):
+    """The laws of ``MemberCut`` one unit at a time, by hand in float64."""
+    keep, rate = cut.keep, cut.code_rate
+    assert rate == 0
+    codes = cut.codes.double()
+    mean, centroid = cut.mean.double().clone(), cut.centroid.double().clone()
+    n, samples = cut.tally.double().clone(), cut.samples.clone()
+    sums, tally = cut.side_sums.double().clone(), cut.side_tally.double().clone()
+    for u in range(len(held)):
+        x = counts[u].double() @ codes / counts[u].sum()
+        for r in held[u].nonzero().flatten().tolist():
+            n[r] = n[r] * keep + 1
+            a = 1 / n[r]
+            mean[r] = mean[r] + a * (x - mean[r])
+            off = x - mean[r]
+            sign = 1. if float(off @ centroid[r]) >= 0 else -1.
+            samples[r] += 1
+            centroid[r] = centroid[r] + (sign * off - centroid[r]) / int(samples[r])
+            s = int(sign < 0)
+            sums[s, r] = keep * sums[s, r] + (unit_codes[u].double() - weights[r].double())
+            tally[s, r] = keep * tally[s, r] + 1
+    return dict(mean=mean, centroid=centroid, tally=n, samples=samples, side_sums=sums, side_tally=tally)
+
+
+def _units(n, members, rows, width, generator=None):
+    held = torch.rand(n, rows, generator=generator) < .6
+    held[:, -1] = False
+    counts = torch.randint(0, 3, (n, members), generator=generator)
+    counts[:, 0] += 1
+    return held, counts, torch.randn(n, width, generator=generator)
+
+
+def test_the_mean_centroid_tally_and_side_means_are_the_laws_by_hand():
+    """Codes held still (codeRate 0): each row's state after a short sequence
+    equals the laws applied one unit at a time; one presentation of the units
+    equals presenting them one at a time; the row no unit holds is unchanged."""
+    from MemberCut import MemberCut
+    cut = MemberCut(5, 4, 3, dimension=2, decay=2. ** -2, code_rate=0, min_uses=128)
+    single = MemberCut(5, 4, 3, dimension=2, decay=2. ** -2, code_rate=0, min_uses=128)
+    single.load_state_dict(cut.state_dict())
+    weights = torch.randn(4, 3)
+    before = {k: v.clone() for k, v in cut.state_dict().items()}
+    expected = None
+    for n in (3, 6):
+        held, counts, unit_codes = _units(n, 5, 4, 3)
+        hand = _hand(cut, held, counts, unit_codes, weights)
+        cut.observe(held, unit_codes, weights, counts)
         for u in range(n):
-            single.observe(held[u:u + 1], codes[u:u + 1], weights, letters[u:u + 1])
-        observations.append((held, codes, weights, letters))
-    assert batch.count[:2].min() > 1
-    assert torch.equal(batch.byte_pulls.view(torch.float32), _hand_sums(observations, 3, 2, keep=.5))
-    assert torch.equal(batch.byte_pulls, single.byte_pulls)
-    assert torch.equal(batch.moments, single.moments) and torch.equal(batch.count, single.count)
+            single.observe(held[u:u + 1], unit_codes[u:u + 1], weights, counts[u:u + 1])
+        for name, value in hand.items():
+            # The state is float32: it is compared at float32's precision.
+            torch.testing.assert_close(getattr(cut, name), value.to(getattr(cut, name).dtype))
+        expected = hand
+    assert (cut.tally[:3] > 1).all()
+    for name in expected:
+        torch.testing.assert_close(getattr(cut, name), getattr(single, name))
+    for name in ('mean', 'centroid', 'tally', 'samples', 'first'):
+        assert torch.equal(getattr(cut, name)[3], before[name][3])
+    assert torch.equal(cut.side_sums[:, 3], before['side_sums'][:, 3])
+    assert torch.equal(cut.side_tally[:, 3], before['side_tally'][:, 3])
+    # With codeRate 0 no code moves.
+    assert torch.equal(cut.codes, before['codes'])
+    # The side means are the side sums over the side tallies.
+    for row in range(3):
+        if (cut.side_tally[:, row] > 0).all():
+            means = cut.side_sums[:, row] / cut.side_tally[:, row, None]
+            torch.testing.assert_close(cut.direction(row), (means[0] - means[1]) / (means[0] - means[1]).norm())
 
 
-def test_an_observation_keeps_a_share_of_its_sum_to_the_power_of_later_observations():
-    from PropertyPulls import PropertyPulls
-    decay = 2 ** -9
-    keep = torch.tensor(1 - decay)
-    weights = torch.zeros(3, 2)
-    one, many = PropertyPulls(weights, decay), PropertyPulls(weights, decay)
-    first = torch.zeros(2, 256, dtype=torch.int32)
-    first[0, ord('q')] = first[1, ord('q')] = 1
-    held = torch.tensor([[True, False, False], [False, False, True]])
-    old = torch.tensor([[1.5, -2.], [.75, .25]])
-    for pulls in (one, many):
-        pulls.observe(held, old, weights, first)
-    rows_kept = one.byte_pulls[2].clone()
-    later = torch.zeros(1, 256, dtype=torch.int32)
-    later[0, ord('z')] = 1
-    n = 37
-    for _ in range(n):
-        one.observe(held[:1], torch.tensor([[1., 1.]]), weights, later)
-    many.observe(held[:1].expand(n, 3), torch.ones(n, 2), weights, later.expand(n, 256))
-    # Observed one at a time, the old share is multiplied by (1 - decay) n times;
-    # in one presentation, by (1 - decay)**n.
-    share = old[0]
-    for _ in range(n):
-        share = share * keep
-    assert torch.equal(one.byte_pulls.view(torch.float32)[0, ord('q')], share)
-    assert torch.equal(many.byte_pulls.view(torch.float32)[0, ord('q')], old[0] * keep ** n)
-    # A row not observed does not decay: not its byte sums, its count, its
-    # mean or its variance.
-    assert torch.equal(one.byte_pulls[2], rows_kept) and torch.equal(many.byte_pulls[2], rows_kept)
-    for pulls in (one, many):
-        assert float(pulls.count[2]) == 1 and torch.equal(pulls.mean(2), old[1])
-        assert not pulls.variance()[2].any()
-    # One presentation of the n units is their observation one at a time.
-    assert torch.equal(one.moments, many.moments) and torch.equal(one.count, many.count)
-    assert torch.equal(rows_kept.view(torch.float32)[ord('q')], old[1])
+def test_the_first_observation_takes_the_point_whole_and_the_second_weighs_it_one_half():
+    """At a row's first observation the mean becomes the point, so the point
+    less the mean is zero and the centroid, zero at the start, stays zero (the
+    tie is won by the stored centroid). At the second, with ``n = keep + 1``,
+    the mean moves ``1 / n`` of the way and the centroid becomes half the
+    point less the mean."""
+    from MemberCut import MemberCut
+    decay = 2. ** -3
+    cut = MemberCut(2, 1, 2, dimension=3, decay=decay, code_rate=0, min_uses=128)
+    assert not cut.centroid.any() and not cut.samples.any()
+    cut.codes.copy_(torch.tensor([[.5, -.25, 0.], [-.25, .5, .125]]))
+    held = torch.ones(1, 1, dtype=torch.bool)
+    cut.observe(held, torch.zeros(1, 2), torch.zeros(1, 2), torch.tensor([[1, 0]]))
+    x1 = cut.codes[0]
+    assert torch.equal(cut.mean[0], x1) and not cut.centroid.any()
+    assert int(cut.samples[0]) == 1 and float(cut.tally[0]) == 1 and float(cut.side_tally[0, 0]) == 1
+    cut.observe(held, torch.zeros(1, 2), torch.zeros(1, 2), torch.tensor([[0, 1]]))
+    x2 = cut.codes[1]
+    n = (1 - decay) + 1
+    mean = x1 + (x2 - x1) / n
+    torch.testing.assert_close(cut.mean[0], mean)
+    torch.testing.assert_close(cut.centroid[0], (x2 - mean) / 2)
+    assert int(cut.samples[0]) == 2 and float(cut.tally[0]) == n
 
 
-def test_a_division_sends_a_byte_by_the_sign_of_its_summed_displacement():
-    """One unit with a small displacement along the direction and one with a
-    large displacement against it: the byte both hold goes to the negative
-    side, by the sum, though one unit lies on each side."""
-    from PropertyPulls import PropertyPulls
-    weights = torch.zeros(3, 2)
-    pulls = PropertyPulls(weights, 0)
-    held = torch.tensor([[True, False, False], [True, False, False]])
-    codes = torch.tensor([[0.25, 0.], [-4., 0.]])
-    letters = torch.zeros(2, 256, dtype=torch.int32)
-    letters[0, ord('x')] = letters[1, ord('x')] = 1
-    letters[0, ord('p')] = letters[1, ord('n')] = 1
-    pulls.observe(held, codes, weights, letters)
-    side = pulls.split_bytes(0, torch.tensor([1., 0.]))
-    assert side.nonzero().flatten().tolist() == sorted((ord('x'), ord('n')))
-    # A row never observed votes for no byte.
-    assert not pulls.split_bytes(1, torch.tensor([1., 0.])).any()
+@pytest.mark.parametrize('sign', (1., -1.))
+def test_the_nth_observation_weighs_the_winners_point_one_over_n(sign):
+    """The stored centroid wins a point on its side and its reflection the
+    point on the other; the stored centroid moves ``1 / samples`` of the way
+    to the winner's sign times the point less the mean, and the unit is
+    counted on the winner's side."""
+    from MemberCut import MemberCut
+    decay = 2. ** -3
+    cut = MemberCut(3, 1, 2, dimension=3, decay=decay, code_rate=0, min_uses=128)
+    cut.codes.copy_(torch.tensor([[.5, 0., 0.], [0., .25, -.5], [0., 0., 0.]]))
+    start = torch.tensor([.125, -.25, 0.])
+    stored = sign * torch.tensor([.25, .5, 0.])
+    cut.mean[0] = start
+    cut.centroid[0] = stored
+    cut.tally[0] = 4
+    cut.samples[0] = 5
+    counts = torch.tensor([[1, 3, 0]])
+    cut.observe(torch.ones(1, 1, dtype=torch.bool), torch.zeros(1, 2), torch.zeros(1, 2), counts)
+    # The unit's point: one of member 0 and three of member 1.
+    x = torch.tensor([.5, .75, -1.5]) / 4
+    n = 4 * (1 - decay) + 1
+    mean = start + (x - start) / n
+    z = x - mean
+    assert float(z @ torch.tensor([.25, .5, 0.])) > 0
+    s = 1. if float(z @ stored) >= 0 else -1.
+    assert s == sign
+    torch.testing.assert_close(cut.mean[0], mean)
+    torch.testing.assert_close(cut.centroid[0], stored + (s * z - stored) / 6)
+    assert float(cut.tally[0]) == n and int(cut.samples[0]) == 6
+    assert float(cut.side_tally[0, 0]) == (sign > 0) and float(cut.side_tally[1, 0]) == (sign < 0)
 
 
-def _no_host_reads(monkeypatch, allowed=()):
-    """Every read of a tensor's value back to the host raises, except the
-    named ones, which are counted."""
-    counts = {}
+def test_with_no_decay_the_tally_is_the_samples_and_the_mean_the_plain_mean():
+    """With decay 0 nothing is forgotten: the tally counts as samples does,
+    the mean is the plain mean of the points, and the centroid still moves,
+    by the same law."""
+    from MemberCut import MemberCut
+    cut = MemberCut(4, 1, 2, dimension=3, decay=0, code_rate=0, min_uses=128)
+    counts = torch.randint(1, 3, (5, 4))
+    held = torch.ones(5, 1, dtype=torch.bool)
+    hand = _hand(cut, held, counts, torch.zeros(5, 2), torch.zeros(1, 2))
+    cut.observe(held, torch.zeros(5, 2), torch.zeros(1, 2), counts)
+    assert float(cut.tally[0]) == int(cut.samples[0]) == 5
+    points = counts.double() @ cut.codes.double() / counts.sum(-1, keepdim=True)
+    torch.testing.assert_close(cut.mean[0], points.mean(0).to(torch.float32))
+    torch.testing.assert_close(cut.centroid, hand['centroid'].to(torch.float32))
+    assert cut.centroid.any()
 
+
+def test_codes_move_by_use_and_stay_within_length_one():
+    from MemberCut import MemberCut
+    cut = MemberCut(16, 2, 2, dimension=4, decay=2. ** -9, code_rate=2. ** -1, min_uses=128)
+    before = cut.codes.clone()
+    counts = torch.zeros(64, 16, dtype=torch.int32)
+    counts[:, :4] = 1
+    cut.observe(torch.zeros(64, 2, dtype=torch.bool), torch.zeros(64, 2), torch.zeros(2, 2), counts)
+    # The members used moved; the others did not; no code is longer than 1.
+    assert not torch.equal(cut.codes[:4], before[:4])
+    assert torch.equal(cut.codes[4:], before[4:])
+    assert (cut.codes.norm(dim=-1) <= 1 + 2 ** -20).all()
+    # No row holds a unit: no row's state changed.
+    assert not cut.tally.any() and not cut.mean.any() and not cut.side_tally.any()
+
+
+# The centroid first passes lbgThreshold at 147 to 184 uses per member (16
+# starts); 32 of 32 starts are exact and pending from 192.
+_UNITS_PER_MEMBER = 224
+
+
+def _two_kinds(cut, units_per_member, kinds=2, row=0, size=4, chunk=256):
+    """Units of ``size`` members drawn from one hidden kind each (two kinds,
+    each member's kind drawn at random), all held by ``row``."""
+    members, rows = cut.codes.shape[0], cut.tally.shape[0]
+    kind = torch.rand(members) < .5
+    pools = [kind.nonzero().flatten(), (~kind).nonzero().flatten()] if kinds == 2 else [torch.arange(members)]
+    total = units_per_member * members // size
+    for start in range(0, total, chunk):
+        n = min(chunk, total - start)
+        which = torch.randint(0, len(pools), (n,))
+        counts = torch.zeros(n, members, dtype=torch.int32)
+        for u in range(n):
+            pool = pools[int(which[u])]
+            counts[u].index_add_(0, pool[torch.randint(0, len(pool), (size,))], torch.ones(size, dtype=torch.int32))
+        held = torch.zeros(n, rows, dtype=torch.bool)
+        held[:, row] = True
+        cut.observe(held, torch.zeros(n, 2), torch.zeros(rows, 2), counts)
+    return kind
+
+
+def _setting(name):
+    from util import TheXMLConfig, init_config
+    init_config(path=_CONFIG, defaults_path=_DEFAULTS)
+    return float(TheXMLConfig.space('WholeSpace', name))
+
+
+def _model_cut(members=256, rows=1):
+    from MemberCut import MemberCut
+    return MemberCut(members, rows, 2, dimension=int(_setting('codeDimension')),
+                     decay=_setting('propertyPullDecay'), code_rate=_setting('codeRate'),
+                     min_uses=int(_setting('codeMinUses')))
+
+
+def test_two_hidden_kinds_are_divided_exactly_on_every_start():
+    threshold = _setting('lbgThreshold')
+    for start in range(16):
+        cut = _model_cut()
+        kind = _two_kinds(cut, _UNITS_PER_MEMBER)
+        side = cut.place(0)[0].bool()
+        assert torch.equal(side, kind) or torch.equal(side, ~kind), start
+        assert cut.pending(_setting('lbgMinCount'), threshold) == [0]
+
+
+def test_one_kind_alone_does_not_pass_the_threshold():
+    cut = _model_cut()
+    _two_kinds(cut, _UNITS_PER_MEMBER, kinds=1)
+    assert float(cut.separation()[0]) < _setting('lbgThreshold')
+    assert cut.pending(_setting('lbgMinCount'), _setting('lbgThreshold')) == []
+
+
+# Uses per member, per admission schedule: on 32 starts the children hold
+# the two kinds exactly from 212 met at once and from 252 met gradually,
+# where the bytes met last reach codeMinUses last.
+_TREE_USES_PER_MEMBER = {False: 256, True: 320}
+
+
+@pytest.mark.parametrize('gradually', (False, True))
+def test_two_kinds_of_bytes_end_as_the_two_childrens_members_on_every_start(gradually):
+    """A row whose members are all 256 bytes, read in units of one hidden kind
+    each, with a boundary after every 256 units, divides into two children
+    whose members are the two kinds exactly, on 16 starts. Met gradually,
+    each kind's bytes are first met 8 at a time, 8 more after each boundary."""
+    for start in range(16):
+        ws = _whole_space()
+        primitive = ws.subspace.what.primitive_properties
+        primitive.teach(20, torch.arange(256), torch.ones(256))
+        W = ws.subspace.what.W.detach().clone()
+        cut = ws.member_cut
+        assert not cut.admitted.any()
+        kind = torch.rand(256) < .5
+        pools = [kind.nonzero().flatten(), (~kind).nonzero().flatten()]
+        pools = [pool[torch.randperm(len(pool))] for pool in pools]
+        total = _TREE_USES_PER_MEMBER[gradually] * 256 // 4
+        for boundary, first in enumerate(range(0, total, 256)):
+            met = [min(len(pool), 8 * (boundary + 1)) if gradually else len(pool) for pool in pools]
+            rows, codes, spellings = [], [], []
+            for u in range(min(256, total - first)):
+                k = int(torch.rand(()) < .5)
+                pool = pools[k][:met[k]]
+                spellings.append(pool[torch.randint(0, len(pool), (4,))].tolist())
+                rows.append([20])
+                shift = torch.zeros(W.shape[1])
+                shift[0] = 1. if k else -1.
+                codes.append(W[20] + shift)
+            ws.observe_listed_units(rows, torch.stack(codes), spellings)
+            ws.Reset()
+        a, b = cut.child[20].tolist()
+        assert a >= 0, start
+        children = _members(ws, a), _members(ws, b)
+        assert (
+            torch.equal(children[0], kind) and torch.equal(children[1], ~kind)) or (
+            torch.equal(children[0], ~kind) and torch.equal(children[1], kind)), start
+        # Each child lies toward the displacement of the units of its kind.
+        toward = -1. if torch.equal(children[0], kind) else 1.
+        assert float(ws.subspace.what.W.detach()[a, 0] - W[20, 0]) * toward > 0
+        assert _members(ws, 20).all() and torch.equal(ws.subspace.what.W.detach()[20], W[20])
+
+
+def test_member_cut_state_survives_half_and_saves_and_loads(tmp_path):
+    ws = _whole_space()
+    cut = ws.member_cut
+    held, counts, unit_codes = _units(9, 256, cut.tally.shape[0], 14)
+    counts[:, 128:] = 0
+    cut.observe(held, unit_codes, ws.subspace.what.W.detach(), counts)
+    _pending_split(ws, row=0)
+    assert ws.maybe_split_property_row(0) is not None
+    state = {k: v.clone() for k, v in cut.state_dict().items()}
+    assert set(state) == {'codes', 'mean', 'centroid', 'tally', 'samples', 'side_sums', 'side_tally',
+                          'first', 'clock', 'parent', 'child', 'uses', 'admitted'}
+    assert cut.uses.any() and cut.samples.any() and cut.admitted.any() and not cut.admitted.all()
+    assert (cut.parent >= 0).any() and (cut.child >= 0).any()
+    cut.half()
+    for name, value in state.items():
+        assert getattr(cut, name).dtype == value.dtype
+        assert torch.equal(getattr(cut, name), value), name
+    path = tmp_path / 'whole.pt'
+    torch.save(ws.state_dict(), path)
+    loaded = _whole_space()
+    assert not torch.equal(loaded.member_cut.codes, cut.codes)
+    loaded.load_state_dict(torch.load(path), strict=True)
+    for name, value in state.items():
+        assert torch.equal(getattr(loaded.member_cut, name), value), name
+
+
+def test_rows_are_offered_in_the_order_they_were_first_observed():
+    from MemberCut import MemberCut
+    cut = MemberCut(4, 3, 2, dimension=2, decay=2. ** -9, code_rate=0, min_uses=128)
+    counts = torch.ones(1, 4, dtype=torch.int32)
+    for row in (2, 0, 1):
+        held = torch.zeros(1, 3, dtype=torch.bool)
+        held[0, row] = True
+        cut.observe(held, torch.zeros(1, 2), torch.zeros(3, 2), counts)
+    cut.centroid.fill_(1)
+    assert cut.pending(1, .5) == [2, 0, 1]
+    cut.divide(2, 0, 1)
+    assert cut.pending(0, .5) == []
+
+
+def _no_host_reads(monkeypatch):
+    """Every read of a tensor's value back to the host raises."""
     def guard(name):
-        original = getattr(torch.Tensor, name)
-
         def guarded(self, *args, **kwargs):
-            if name not in allowed:
-                raise AssertionError(f'a tensor was read back to the host by {name}')
-            counts[name] = counts.get(name, 0) + 1
-            return original(self, *args, **kwargs)
+            raise AssertionError(f'a tensor was read back to the host by {name}')
         monkeypatch.setattr(torch.Tensor, name, guarded)
     for name in ('nonzero', 'item', 'tolist', '__int__', '__bool__', '__float__', '__index__'):
         guard(name)
-    return counts
 
 
-def _observation(generator, n, rows, held_rows):
-    codes = _quarters(generator, n, 2)
-    held = torch.zeros(n, rows, dtype=torch.bool)
-    held[:, held_rows] = True
-    bytes_ = torch.randint(0, 256, (n, 3), generator=generator)
-    letters = torch.zeros(n, 256, dtype=torch.int32).scatter_add_(
-        1, bytes_, torch.ones_like(bytes_, dtype=torch.int32))
-    return held, codes, letters
-
-
-def test_an_observation_where_every_row_is_seated_reads_nothing_back_to_the_host(monkeypatch):
-    from PropertyPulls import PropertyPulls
-    weights = torch.randn(6, 2, generator=torch.Generator().manual_seed(3))
-    pulls = PropertyPulls(weights, 2 ** -9)
-    assert pulls.row_of is None
-    observation = _observation(torch.Generator().manual_seed(5), 9, 6, [1, 4])
+def test_an_observation_reads_nothing_back_to_the_host(monkeypatch):
+    from MemberCut import MemberCut
+    cut = MemberCut(256, 6, 2, dimension=8, decay=2. ** -9, code_rate=2. ** -4, min_uses=128)
+    held, counts, unit_codes = _units(9, 256, 6, 2)
+    before = torch.get_rng_state()
     with monkeypatch.context() as patch:
         _no_host_reads(patch)
-        pulls.observe(observation[0], observation[1], weights, observation[2])
-    # Nine observations at a decay of 2**-9: n -> n * (1 - 2**-9) + 1 nine times.
-    n = torch.zeros((), dtype=torch.float32)
-    for _ in range(9):
-        n = n * (1 - 2 ** -9) + 1
-    assert pulls.count.tolist() == [0, n, 0, 0, n, 0]
+        cut.observe(held, unit_codes, torch.zeros(6, 2), counts)
+    assert (cut.tally[:5] > 0).any()
+    # Its draws take its own generator: the rest of the model's draws stand.
+    assert torch.equal(torch.get_rng_state(), before)
 
 
-def test_wide_byte_sums_take_the_seat_observed_longest_ago(monkeypatch):
-    """With more rows than seats, a row takes a seat when it is observed.
-    When none is free, the row observed longest ago gives up its seat and
-    starts again; a row taking a seat starts from zero, and the rows that
-    keep their seats hold the sums they would with a seat for every row."""
-    from PropertyPulls import PropertyPulls
-
-    class Narrow(PropertyPulls):
-        SEATS = 2
-
-    generator = torch.Generator().manual_seed(11)
-    weights = _quarters(generator, 5, 2)
-    # A decay of a half keeps every sum here exact in float32.
-    wide, dense = Narrow(weights, 2 ** -1), PropertyPulls(weights, 2 ** -1)
-    assert wide.row_of is not None and wide.byte_pulls.shape == (2, 256, 2) and dense.row_of is None
-    direction = torch.tensor([0.5, -1.75])
-
-    def observe(n, rows):
-        observation = _observation(generator, n, 5, rows)
-        with monkeypatch.context() as patch:
-            counts = _no_host_reads(patch, allowed=('nonzero',))
-            wide.observe(observation[0], observation[1], weights, observation[2])
-        # One read of how many rows are held, and no other.
-        assert counts == {'nonzero': 1}
-        dense.observe(observation[0], observation[1], weights, observation[2])
-        return observation[0], observation[1], weights, observation[2]
-
-    def sums(row):
-        return wide.byte_pulls.view(torch.float32)[int(wide.seat_of[row])]
-
-    def same_as_dense(row):
-        assert torch.equal(wide.count[row], dense.count[row])
-        assert torch.equal(wide.moments[:, row], dense.moments[:, row])
-        assert torch.equal(sums(row), dense.byte_pulls.view(torch.float32)[row])
-        assert torch.equal(wide.split_bytes(row, direction), dense.split_bytes(row, direction))
-
-    observe(4, [3])
-    observe(3, [0])
-    observe(5, [3])                      # row 3 again: row 0 is now the longest unobserved
-    assert sorted(wide.row_of.tolist()) == [0, 3]
-    same_as_dense(0), same_as_dense(3)
-    observe(6, [4])                      # no seat is free: row 0 gives up its seat
-    assert sorted(wide.row_of.tolist()) == [3, 4]
-    assert int(wide.seat_of[0]) == -1 and int(wide.count[0]) == 0 and not wide.moments[:, 0].any()
-    assert not wide.split_bytes(0, direction).any()
-    same_as_dense(3), same_as_dense(4)
-    last = observe(2, [0])               # row 0 comes back and starts again, on row 3's seat
-    assert sorted(wide.row_of.tolist()) == [0, 4]
-    # Two observations at a decay of a half: 1, then 1 / 2 + 1.
-    assert float(wide.count[0]) == 1.5 and float(wide.count[3]) == 0 and int(wide.seat_of[3]) == -1
-    # Row 0 starts from zero: its sums are those of this observation alone.
-    assert torch.equal(sums(0), _hand_sums([last], 5, 2, keep=.5)[0])
-    same_as_dense(4)
-    # More rows held at once than there are seats: the first two are observed.
-    observe(1, [1, 2, 4])
-    assert sorted(wide.row_of.tolist()) == [1, 2]
-    assert wide.count.tolist() == [0, 1, 1, 0, 0]
-    same_as_dense(1), same_as_dense(2)
+def test_members_begin_unadmitted_and_a_unit_admits_exactly_its_members():
+    from MemberCut import MemberCut
+    cut = MemberCut(16, 2, 2, dimension=4, decay=2. ** -9, code_rate=2. ** -2, min_uses=4)
+    assert not cut.admitted.any() and not cut.uses.any()
+    counts = torch.zeros(3, 16, dtype=torch.int32)
+    counts[0, [1, 2]] = 1
+    counts[1, 2] = 3
+    counts[2, [5, 1]] = 2
+    cut.observe(torch.zeros(3, 2, dtype=torch.bool), torch.zeros(3, 2), torch.zeros(2, 2), counts)
+    assert cut.admitted.nonzero().flatten().tolist() == [1, 2, 5]
+    # One use per unit a member occurs in, whatever its count there.
+    assert cut.uses[[1, 2, 5]].tolist() == [2, 2, 1] and not cut.uses[[0, 3, 4]].any()
 
 
-# A float32 rounding moves a value by at most this times itself.
-_U = 2. ** -24
+def test_an_unadmitted_member_does_not_move_and_is_never_the_other():
+    """Codes of members 0 and 1 only move toward each other and away from an
+    admitted member; the 14 unadmitted codes stay bit for bit. With members
+    0 and 1 at one point, a move away from either is a move of length 0, so
+    a move away from an unadmitted member would show as a change."""
+    from MemberCut import MemberCut
+    cut = MemberCut(16, 1, 2, dimension=4, decay=2. ** -9, code_rate=2. ** -2, min_uses=4)
+    cut.codes[1] = cut.codes[0]
+    before = cut.codes.clone()
+    counts = torch.zeros(64, 16, dtype=torch.int32)
+    counts[:, [0, 1]] = 1
+    cut.observe(torch.zeros(64, 1, dtype=torch.bool), torch.zeros(64, 2), torch.zeros(1, 2), counts)
+    assert torch.equal(cut.codes[2:], before[2:])
+    assert torch.equal(cut.codes[:2], before[:2])
+    assert cut.admitted.nonzero().flatten().tolist() == [0, 1]
+    # A third member met moves away from the admitted ones.
+    counts[:, 2] = 1
+    cut.observe(torch.zeros(64, 1, dtype=torch.bool), torch.zeros(64, 2), torch.zeros(1, 2), counts)
+    assert not torch.equal(cut.codes[:3], before[:3]) and torch.equal(cut.codes[3:], before[3:])
 
 
-def _weighted(x, rate):
-    """By hand, in float64, for one row's displacements ``x`` (one
-    coordinate, in observation order): the count, mean and variance under
-    the weights ``(1 - rate)**k`` of the observations ``k`` back, and how far
-    the float32 law may read from each.
-
-    The bounds are to first order in ``_U`` and hold where, as in the data
-    here, the displacements and the means all lie within a factor of two of
-    each other (so ``x - mean`` is exact) and the mean's exponent is above
-    the step's (so its remainder is exact). ``N`` is the count, ``M`` the
-    mean, ``D`` the range of ``x``, ``X`` the largest ``|x - M|`` and ``W``
-    half the range of ``(x - M)**2``.
-
-    Count: each observation rounds ``n * keep`` and ``n * keep + 1``, each
-    by at most ``_U * N``, and the error decays by ``keep``, so
-    ``|n - N| <= 2 _U N**2``; at rate 0 the count is an integer, exact.
-
-    Weights: ``a = 1 / n`` is then off by a fraction ``alpha <= _U (1 + 2N)``
-    (``_U`` at rate 0). The law with these ``a`` gives the exact mean and
-    variance under weights ``omega`` that sum to one, each ``omega_i / w_i``
-    off by ``alpha (1 + sum_{j>i} a_j / (1 - a_j))``, whose ``w``-weighted
-    sum is ``2 alpha``. So their mean is within ``2 alpha X`` of ``M``, and
-    since ``sum (omega - w) = 0`` lets any constant come off ``(x - M)**2``,
-    their variance is within ``2 alpha W + (2 alpha X)**2`` of the variance.
-
-    Rounding: per observation the gap ``x - mean - rest`` and the mean's
-    step are rounded twice each, ``2 _U a |gap|`` each, and errors decay by
-    ``1 - a``: the held mean (float and remainder) is off by at most
-    ``4 _U D``, and its read rounds their sum once, ``_U |M|``. The variance step
-    rounds ``1 - a``, the sum and the product (``3 _U v``, with
-    ``v <= D**2 / 4``) and ``a gap**2`` (``2 _U a gap**2``), and the gap's
-    error enters as ``2 a |gap| (|mean error| + 2 _U |gap|)``. Decaying by
-    ``1 - a``, the ``3 _U v`` terms sum to ``3 _U S D**2 / 4`` with
-    ``S = sum_k prod_{j>k} (1 - a_j) = sum_k keep**(t-k) N_k / N_t``, and the
-    terms with a factor ``a`` to at most their largest,
-    ``(2 + 4 + 8) _U D**2``.
-    """
-    x = x.double()
-    t = len(x)
-    keep = 1. - rate
-    w = keep ** torch.arange(t - 1, -1, -1, dtype=torch.float64)
-    n = w.sum()
-    mean = (w * x).sum() / n
-    square = (x - mean).square()
-    var = (w * square).sum() / n
-    counts = (keep ** torch.arange(t, dtype=torch.float64)).cumsum(0)
-    S = (w[1:] * counts[1:]).sum() / n
-    D, X = x.max() - x.min(), (x - mean).abs().max()
-    W = (square.max() - square.min()) / 2
-    alpha = _U * (1 + 2 * n) if rate else _U
-    bounds = dict(count=2 * _U * n * n if rate else 0.,
-                  mean=4 * _U * D + _U * mean.abs() + 2 * alpha * X,
-                  var=_U * (3 * S * D * D / 4 + 14 * D * D) + 2 * alpha * W + (2 * alpha * X) ** 2)
-    return dict(count=n, mean=mean, var=var), bounds
+def test_admit_is_idempotent_and_an_unadmitted_member_is_never_placed():
+    from MemberCut import MemberCut
+    cut = MemberCut(8, 1, 2, dimension=2, decay=2. ** -9, code_rate=0, min_uses=4)
+    cut.uses.fill_(4)
+    assert not cut.place(0)[1].any()
+    cut.admit(torch.tensor([3, 5]))
+    once = cut.admitted.clone()
+    cut.admit(torch.tensor([3, 5]))
+    cut.admit(torch.tensor([5]))
+    assert torch.equal(cut.admitted, once) and once.nonzero().flatten().tolist() == [3, 5]
+    assert cut.place(0)[1].nonzero().flatten().tolist() == [3, 5]
+    assert not cut.uses.ne(4).any()
 
 
-def _check_row(pulls, row, x, rate):
-    """Every coordinate of ``row`` reads within the bounds of ``_weighted``."""
-    for k in range(x.shape[1]):
-        value, bound = _weighted(x[:, k], rate)
-        read = dict(count=pulls.count[row], mean=pulls.mean(row)[k], var=pulls.variance()[row, k])
-        for name in value:
-            assert abs(float(read[name]) - float(value[name])) <= float(bound[name]), (name, row, k)
-
-
-@pytest.mark.parametrize('rate', (0., 2. ** -2))
-def test_property_moments_are_the_weighted_count_mean_and_variance(rate):
-    """At rate 0 the count is the plain count and the mean and variance the
-    plain mean and population variance; with decay they are the weighted
-    ones. A presentation equals observing its units one at a time, and a
-    row not held keeps what it holds."""
-    from PropertyPulls import PropertyPulls
-    generator = torch.Generator().manual_seed(53)
-    # Sixteenths, so every displacement is exact; all lie in [5.5, 10.5].
-    weights = _quarters(generator, 4, 3) / 4
-    batch, single = PropertyPulls(weights, rate), PropertyPulls(weights, rate)
-    seen = [[] for _ in range(4)]
-    for n in (5, 11, 7):
-        held = torch.rand(n, 4, generator=generator) < .7
-        held[:, 3] = False
-        codes = 8 + _quarters(generator, n, 3)
-        letters = torch.zeros(n, 256, dtype=torch.int32)
-        batch.observe(held, codes, weights, letters)
-        for u in range(n):
-            single.observe(held[u:u + 1], codes[u:u + 1], weights, letters[u:u + 1])
-        for u, row in held.nonzero().tolist():
-            seen[row].append(codes[u] - weights[row])
-        if n == 11:
-            # Row 0 is not held by the last presentation: it keeps its bits.
-            kept = batch.moments[:, 0].clone(), batch.count[0].clone()
-    assert torch.equal(batch.moments, single.moments) and torch.equal(batch.count, single.count)
-    for row in range(3):
-        x = torch.stack(seen[row])
-        assert len(x) > 2
-        _check_row(batch, row, x, rate)
-        if not rate:
-            assert float(batch.count[row]) == len(x)
-    assert not batch.count[3] and not batch.moments[:, 3].any()
-
-
-def test_property_variance_keeps_its_digits_when_the_mean_is_large():
-    """Mean 1000, spread a quarter, in float32: 100,000 observations at a
-    decay of 2**-9 read the weighted variance, about 1/16, within the bound
-    of ``_weighted`` (about 2**-17 here), and the count tends to 2**9. The
-    variance as the mean square less the squared mean would lose about
-    1000**2 * 2**-24 of it at once."""
-    from PropertyPulls import PropertyPulls
-    rate, total, chunk = 2. ** -9, 100_000, 2 ** 12
-    generator = torch.Generator().manual_seed(61)
-    signs = torch.randint(0, 2, (total, 4), generator=generator).float() * 2 - 1
-    x = 1000 + signs / 4
-    weights = torch.zeros(1, 4)
-    pulls = PropertyPulls(weights, rate)
-    for start in range(0, total, chunk):
-        codes = x[start:start + chunk]
-        held = torch.ones(len(codes), 1, dtype=torch.bool)
-        pulls.observe(held, codes, weights, torch.zeros(len(codes), 256, dtype=torch.int32))
-    _check_row(pulls, 0, x, rate)
-    # The count tends to 1 / rate: N_t = (1 - keep**t) / rate.
-    limit = 1 / rate
-    assert abs(float(pulls.count[0]) - limit) <= 2 * _U * limit ** 2 + limit * (1 - rate) ** total
-
-
-def _divisible(ws, row, spread, units):
-    """Observe ``units`` units of ``row`` whose displacement is ``spread``
-    and ``-spread`` in turn on the first coordinate and a quarter on the
-    second, so their mean is not zero."""
-    W = ws.subspace.what.W.detach()
-    shift = torch.zeros(units, W.shape[1])
-    shift[:, 0] = spread * (1 - 2 * (torch.arange(units) % 2))
-    shift[:, 1] = .25
-    ws.record_property_pulls([[row]] * units, W[row] + shift, [b'ab'] * units)
-
-
-@pytest.mark.parametrize('spread, units, divides', (
-    (1., 9, True),        # variance about 1, decayed count about 8.93
-    (1., 8, False),       # decayed count about 7.95: below lbgMinCount
-    (.5, 64, False),      # variance about 1/4: below lbgThreshold
-))
-def test_a_row_divides_at_the_threshold_with_enough_decayed_observations(spread, units, divides):
-    from Spaces import WholeSpace
-    from util import init_config
-    init_config(path=_CONFIG, defaults_path=_DEFAULTS)
-    ws = WholeSpace([8, 14], [64, 14], [8, 14])
-    _divisible(ws, 5, spread, units)
-    pulls = ws.property_pulls
-    minimum, threshold = 8, .5
-    assert (pulls.pending(minimum, threshold) == [5]) is divides
-    assert (float(pulls.count[5]) >= minimum) is (units > 8)
-    assert (float(pulls.variance()[5].max()) > threshold) is (spread > .5)
-    row = ws.maybe_split_property_row(5)
-    assert (row is not None) is divides
-    if divides:
-        # The row starts again; the new row holds the bytes on the negative side.
-        assert not pulls.count[5] and not pulls.moments[:, 5].any()
-
-
-def test_restored_row_records_keep_their_sums_when_they_take_a_seat():
-    from PropertyPulls import PropertyPulls
-
-    class Narrow(PropertyPulls):
-        SEATS = 2
-
-    weights = torch.zeros(5, 2)
-    pulls = Narrow(weights, 2 ** -9)
-    delta = torch.tensor([1., -2.])
-    byte_sums = torch.zeros(256, 2)
-    byte_sums[ord('a')] = byte_sums[ord('b')] = 3 * delta
-    record = dict(n=3, mean=delta, var=delta.square() / 4, bytes=byte_sums)
-    pulls.restore_records({4: record})
-    assert float(pulls.count[4]) == 3 and int(pulls.seat_of[4]) >= 0
-    assert torch.equal(pulls.moments.view(torch.float32)[:, 4],
-                       torch.stack((delta, torch.zeros(2), delta.square() / 4)))
-    assert torch.equal(pulls.mean(4), delta) and torch.equal(pulls.variance()[4], delta.square() / 4)
-    assert torch.equal(pulls.byte_pulls.view(torch.float32)[int(pulls.seat_of[4])], byte_sums)
-    votes = pulls.split_bytes(4, torch.tensor([-1., 0.]))
-    assert votes[ord('a')] and votes[ord('b')] and int(votes.sum()) == 2
-
-
-@pytest.mark.parametrize('form', ('sums', 'no bytes', 'more'))
-def test_a_row_record_in_another_form_is_refused(form):
-    from PropertyPulls import PropertyPulls
-    pulls = PropertyPulls(torch.zeros(5, 2), 2 ** -9)
-    delta = torch.tensor([1., -2.])
-    record = {'sums': dict(n=3, sum=3 * delta, sq=3 * delta.square(), bytes=torch.zeros(256, 2)),
-              'no bytes': dict(n=3, mean=delta, var=delta.square()),
-              'more': dict(n=3, mean=delta, var=delta.square(), bytes=torch.zeros(256, 2),
-                           sum=3 * delta)}[form]
-    with pytest.raises(ValueError, match='a record holds n, mean, var and bytes'):
-        pulls.restore_records({4: record})
-    assert not pulls.count.any() and not pulls.moments.any()
+def test_an_unadmitted_member_of_a_divided_row_comes_down_once_met_and_used():
+    ws = _whole_space()
+    _pending_split(ws, row=0)
+    cut = ws.member_cut
+    q = ord('q')
+    cut.codes[q] = 0
+    cut.codes[q, 0] = -.5
+    cut.uses[q] = cut.min_uses
+    assert not cut.admitted[q]
+    a, b = ws.maybe_split_property_row(0)
+    assert not _members(ws, a)[q] and not _members(ws, b)[q]
+    ws.Reset()
+    assert not _members(ws, a)[q] and not _members(ws, b)[q]
+    # Met: it is admitted, and its uses count from then.
+    cut.uses[q] = 0
+    for _ in range(cut.min_uses):
+        _one_unit(ws, q)
+    assert cut.admitted[q] and int(cut.uses[q]) == cut.min_uses
+    ws.Reset()
+    assert _members(ws, b)[q] and not _members(ws, a)[q]

@@ -385,21 +385,27 @@ class PrimitiveProperties(nn.Module):
 
     @torch.no_grad()
     def teach(self, row, byte_ids, targets, *, steps=32, rate=.5):
-        """Fit observed primitive memberships by the squared-error delta rule."""
+        """Fit observed primitive memberships by the squared-error delta rule.
+
+        ``row`` is one row, or one row per byte id (a tensor shaped like
+        ``byte_ids``). Each (row, byte) pair taught is marked observed and its
+        coefficient moves to its target, 0 as well as 1; pairs not given are
+        left as they are."""
         ids = torch.as_tensor(byte_ids, device=self.members.device, dtype=torch.long)
         targets = torch.as_tensor(targets, device=self.members.device, dtype=self.members.dtype)
         if ids.ndim != 1 or targets.shape != ids.shape:
             raise ValueError('property teaching requires paired byte observations and memberships')
-        if ids.unique().numel() != ids.numel():
+        rows = torch.as_tensor(row, device=self.members.device, dtype=torch.long).expand_as(ids)
+        if (rows * self.members.shape[1] + ids).unique().numel() != ids.numel():
             raise ValueError('aggregate repeated primitive observations before teaching')
         with self._declaring():
-            self.observed[row, ids] = True
-            before = (self.members[row, ids] - targets).square().mean()
+            self.observed[rows, ids] = True
+            before = (self.members[rows, ids] - targets).square().mean()
             for _ in range(int(steps)):
-                self.members[row, ids] += float(rate) * (targets - self.members[row, ids])
+                self.members[rows, ids] += float(rate) * (targets - self.members[rows, ids])
             self.project()
             self.regroup()
-        after = (self.members[row, ids] - targets).square().mean()
+        after = (self.members[rows, ids] - targets).square().mean()
         return float(before), float(after)
 
     @torch.no_grad()
