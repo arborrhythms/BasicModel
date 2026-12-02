@@ -134,6 +134,12 @@ class GrowthTrial:
             for turn in range(turns):
                 events = [(batch, trial.looks[turn].events[batch]) for batch, trial in enumerate(winners)
                           if active[turn][batch] and batch in trial.looks[turn].events]
+                if together:
+                    # Wide captured readings are padded until sentence close.
+                    # Discard empty seats before constructing the pair grid.
+                    events = [(batch, (compact_reading(present, pool.binding_width),
+                                       compact_reading(sentence, pool.binding_width), forecast))
+                              for batch, (present, sentence, forecast) in events]
                 offers = retained_pair_offers(owner, pool, events) if together else {}
                 things = retained_things(owner, events) if together else {}
                 if offers or things:
@@ -165,7 +171,7 @@ class GrowthTrial:
                 # forecasts are already fixed. Later offers in the replay
                 # still see each earlier promotion in the device slab.
                 promoted = releases[:written].flatten(0, 1)
-                count, number = torch.stack((pool.count, (promoted[:, 0] >= 0).sum())).tolist()
+                count, number = torch.stack((pool.count, (promoted[:, 0] != -1).sum())).tolist()
                 pool._remember_count(count)
                 pool.append_pairs(promoted, number)
 
@@ -198,16 +204,36 @@ def matrices(owner):
     return held
 
 
+def concept_names(lanes):
+    """Decode MTM lane references. For uses the concept ID, against uses -2-ID, and -1 is empty."""
+    return torch.where(lanes < -1, -2 - lanes, lanes)
+
+
+class NominationField(NamedTuple):
+    concept_ids: torch.Tensor
+    levels: torch.Tensor
+
+    @classmethod
+    def read(cls, field, independent=False):
+        if isinstance(field, cls):
+            return field
+        lanes = field.evidence.detach().amax(2)
+        ids = field.concept_ids
+        if independent:
+            # Keep both lanes at their original position in the observation order.
+            names = torch.stack((ids, -2 - ids), 1).flatten(0, 1)
+            return cls(names, lanes.transpose(1, 2).flatten(0, 1))
+        return cls(ids, (lanes[..., 0] - lanes[..., 1]).clamp_min(0))
+
+
 def presences(field):
     """Stage one sparse batch of positive readings for the host candidate tables."""
-    ids = field.concept_ids
+    ids, values = NominationField.read(field)
     if ids.ndim == 1:
-        ids = ids[:, None].expand(-1, field.evidence.shape[1])
-    lanes = field.evidence.detach().amax(2)
-    values = (lanes[..., 0] - lanes[..., 1]).clamp_min(0)
-    row, batch = ((ids >= 0) & (values > 0)).nonzero(as_tuple=True)
+        ids = ids[:, None].expand_as(values)
+    row, batch = ((ids != -1) & (values > 0)).nonzero(as_tuple=True)
     places = torch.stack((batch, ids[row, batch]), -1).tolist()
-    result = [{} for _ in range(field.evidence.shape[1])]
+    result = [{} for _ in range(values.shape[1])]
     for (b, cid), value in zip(places, values[row, batch].tolist(), strict=True):
         result[b][cid] = value
     return result
@@ -215,20 +241,21 @@ def presences(field):
 
 def field_levels(concepts, evidence, ids, active):
     """Gather each named concept's last positive observation and its first location."""
-    if concepts.ndim == 1:
-        concepts = concepts[:, None].expand(-1, evidence.shape[1])
     lanes = evidence.detach().amax(2)
-    levels = (lanes[..., 0] - lanes[..., 1]).clamp_min(0).T
-    return named_levels(concepts, levels, ids, active)
+    return named_levels(concepts, (lanes[..., 0] - lanes[..., 1]).clamp_min(0).T, ids, active)
 
 
 def named_levels(concepts, levels, ids, active):
-    """Gather positive levels by name, retaining the first and last witness."""
+    """Gather positive levels by lane name, retaining the first and last witness."""
     B, R = levels.shape
+    if concepts.ndim == 1:
+        concepts = concepts[:, None].expand(-1, B)
+    if not len(ids):
+        return levels[:, :0], ids.expand(B, 0)
     keys = concepts.T.contiguous()
     index = torch.searchsorted(ids, keys)
     valid = (index < len(ids)) & (ids[index.clamp_max(len(ids) - 1)] == keys)
-    valid &= (levels > 0) & active[:, None]
+    valid &= (keys != -1) & (levels > 0) & active[:, None]
     index = torch.where(valid, index, len(ids))
     place = torch.arange(R, device=ids.device).expand(B, R)
     earliest = ids.new_full((B, len(ids) + 1), R).scatter_reduce(1, index, place, 'amin')[:, :-1]
@@ -242,7 +269,7 @@ def binding_names(ids, width):
     """The bound concepts ``ids`` (``-1`` for none), each once in ascending
     order, padded to ``width`` with the largest id."""
     top = torch.iinfo(ids.dtype).max
-    flat = torch.where(ids >= 0, ids, top).reshape(-1).sort().values
+    flat = torch.where(ids != -1, ids, top).reshape(-1).sort().values
     first = torch.ones_like(flat, dtype=torch.bool)
     first[1:] = flat[1:] != flat[:-1]
     first &= flat != top
@@ -267,9 +294,17 @@ def field_readings(owner, field, active, binding):
     else:
         names = binding_names(field.concept_ids, max(1, len(binding)))
     if active is None:
-        active = torch.ones(field.evidence.shape[1], dtype=torch.bool, device=names.device)
-    values, ranks = field_levels(field.concept_ids, field.evidence, names, active)
+        active = torch.ones(field.levels.shape[1], dtype=torch.bool, device=names.device)
+    values, ranks = named_levels(field.concept_ids, field.levels.T, names, active)
     return [(names, row, rank, len(binding)) for row, rank in zip(values.unbind(), ranks.unbind(), strict=True)]
+
+
+def compact_reading(reading, width):
+    if not isinstance(reading, tuple) or len(reading[0]) <= width:
+        return reading
+    names, values, ranks, _ = reading
+    present = (values > 0).nonzero().flatten()
+    return names[present], values[present], ranks[present], len(present)
 
 
 def dict_readings(held, present, *, places=False):
@@ -286,7 +321,7 @@ def dict_readings(held, present, *, places=False):
 
 def presence(owner, field, batch):
     """The positive readings of one stream, for callers outside the look loop."""
-    return presences(field)[batch]
+    return presences(NominationField.read(field, not owner._concept_allocator.layer(0).negation.scale))[batch]
 
 
 def unpromoted_offers(offers, prior):
@@ -305,8 +340,8 @@ def unpromoted_offers(offers, prior):
 def seat_of(names, keys):
     """Each of ``keys``' place in ``names`` (ascending), ``len(names)`` where
     it is not there."""
-    place = torch.searchsorted(names, keys.clamp_min(0))
-    return torch.where((keys >= 0) & (F.pad(names, (0, 1), value=-1)[place] == keys), place, len(names))
+    place = torch.searchsorted(names, keys.contiguous())
+    return torch.where((keys != -1) & (F.pad(names, (0, 1), value=-1)[place] == keys), place, len(names))
 
 
 def pair_layout(owner, held, names):
@@ -320,8 +355,9 @@ def pair_layout(owner, held, names):
     store = alloc.layer(0)
     width = len(names)
     seats = torch.triu_indices(width, width, 1, device=names.device).T
-    ends = store.concept_rows(names)
-    order = torch.where((ends >= 0) & (names > 0), symbols.orders[ends.clamp_min(0)], -1)
+    ids = concept_names(names)
+    ends = store.concept_rows(ids)
+    order = torch.where((ends >= 0) & (ids > 0), symbols.orders[ends.clamp_min(0)], -1)
     blocked = torch.zeros(width + 1, width + 1, dtype=torch.bool, device=names.device)
     member = seat_of(names, symbols.members[:len(alloc.symbol_table())])
     blocked[member[:, :, None].expand(-1, -1, member.shape[1]),
@@ -401,7 +437,7 @@ def pair_rows(owner):
 def present_things(names, values, ranks, members, capacity):
     """Read the things at each look. First member orders offers, last member supplies presence."""
     padded, placed = F.pad(values, (0, 1)), F.pad(ranks, (0, 1))
-    valid = members >= 0
+    valid = members != -1
     seats = seat_of(names, members)
     named = valid.any(-1) & ((seats < len(names)) | ~valid).all(-1)
     seen = named & ((padded[..., seats] >= PRESENT) | ~valid).all(-1)
@@ -529,16 +565,14 @@ def withheld_names(owner, targets, extent):
 
 def omitted_field_readings(field, withheld, active, limit):
     """Read visible evidence for Sigma and restore withheld names at one for Pi."""
-    evidence = field.evidence
-    batch = evidence.shape[1]
+    concepts, observed = NominationField.read(field)
+    batch = observed.shape[1]
     if active is None:
-        active = torch.ones(batch, dtype=torch.bool, device=evidence.device)
-    concepts = field.concept_ids
+        active = torch.ones(batch, dtype=torch.bool, device=observed.device)
     if concepts.ndim == 1:
-        concepts = concepts[:, None].expand(-1, batch)
-    lanes = evidence.detach().amax(2)
-    levels = (lanes[..., 0] - lanes[..., 1]).clamp_min(0).T
-    positive = (levels.T > 0) & active[None, :] & (concepts >= 0)
+        concepts = concepts[:, None].expand_as(observed)
+    levels = observed.T
+    positive = (levels.T > 0) & active[None, :] & (concepts != -1)
     missing = (withheld >= 0) & active[:, None]
     names = torch.cat((concepts[positive], withheld[missing])).unique(sorted=True)
     if len(names) > limit:
@@ -614,34 +648,38 @@ def at_opening(model, field, extent, active, prior=None):
 
 def _compiled_readings(owner, field, active, binding, withheld, limit):
     """Fixed-width device readings without host conversions or data-dependent branches."""
-    evidence = field.evidence
-    B = evidence.shape[1]
-    active_mask = torch.ones(B, dtype=torch.bool, device=evidence.device) if active is None else active.bool()
-    concepts = field.concept_ids
+    concepts, observed = field
+    B = observed.shape[1]
+    active_mask = torch.ones(B, dtype=torch.bool, device=observed.device) if active is None else active.bool()
     if concepts.ndim == 1:
-        concepts = concepts[:, None].expand(-1, B)
-    lanes = evidence.detach().amax(2)
-    levels = (lanes[..., 0] - lanes[..., 1]).clamp_min(0).T
+        concepts = concepts[:, None].expand_as(observed)
+    levels = observed.T
+    def readings(names, ids, levels, live, hidden):
+        if hidden is None:
+            values, ranks = named_levels(ids, levels, names, live)
+            sentence = values
+        else:
+            values, ranks, sentence = omitted_levels(ids, levels, names, live, hidden)
+        return [((names, value, rank, len(names)), (names, whole, rank, len(names)))
+                for value, rank, whole in zip(values.unbind(), ranks.unbind(), sentence.unbind(), strict=True)]
+
     if withheld is None and torch.is_tensor(binding) and 0 < len(binding) <= limit:
-        names = binding
+        events = readings(binding, concepts, levels, active_mask, None)
     else:
-        positive = (levels.T > 0) & active_mask[None, :] & (concepts >= 0)
-        pos_ids = torch.where(positive, concepts, -1).reshape(-1)
+        positive = (observed > 0) & active_mask[None, :] & (concepts != -1)
+        pages = torch.where(positive, concepts, -1).T
         if withheld is not None:
-            missing = (withheld >= 0) & active_mask[:, None]
-            pos_ids = torch.cat((pos_ids, torch.where(missing, withheld, -1).reshape(-1)))
-        width = min(max(1, int(limit)), max(1, int(pos_ids.shape[0])))
-        names = binding_names(pos_ids, width)
-    if withheld is not None:
-        values, ranks, sentence = omitted_levels(
-            concepts, levels, names, active_mask,
-            torch.where(active_mask[:, None] & (withheld >= 0), withheld, -1))
-    else:
-        values, ranks = named_levels(concepts, levels, names, active_mask)
-        sentence = values
-    count = int(len(names))
-    return [(page, (names, values[page], ranks[page], count), (names, sentence[page], ranks[page], count))
-            for page in range(B)]
+            withheld = torch.where(active_mask[:, None] & (withheld >= 0), withheld, -1)
+            pages = torch.cat((pages, withheld), 1)
+        # Each stream can witness every seat in its field. The tally capacity
+        # limits retained candidates, not the lane names allowed to nominate.
+        events = []
+        for page, keys in enumerate(pages.unbind()):
+            names = binding_names(keys, max(1, len(keys)))
+            here = slice(page, page + 1)
+            events.extend(readings(names, concepts[:, here], levels[here], active_mask[here],
+                                   None if withheld is None else withheld[here]))
+    return [(page, present, sentence) for page, (present, sentence) in enumerate(events)]
 
 
 def at_look(model, field, extent=None, active=None, *, forecast=None):
@@ -652,6 +690,7 @@ def at_look(model, field, extent=None, active=None, *, forecast=None):
     owner = model._concept_owner()
     if getattr(owner, 'mtm', None) is None:
         return
+    field = NominationField.read(field, not owner._concept_allocator.layer(0).negation.scale)
     omission = getattr(model, '_omission_targets', None)
     trial = _current_trial
     if forecast is None:
@@ -673,9 +712,9 @@ def at_look(model, field, extent=None, active=None, *, forecast=None):
     if pool is not None:
         ids = field.concept_ids
         if not torch.compiler.is_compiling():
-            binding = ids[ids >= 0].unique()
-        elif len(ids) <= pool.binding_width:
-            binding = binding_names(ids, max(1, len(ids)))
+            binding = ids[ids != -1].unique()
+        elif ids.numel() <= pool.binding_width:
+            binding = binding_names(ids, max(1, ids.numel()))
     withheld = withheld_names(owner, omission, extent)
     has_withheld = withheld is not None and (torch.compiler.is_compiling() or bool((withheld >= 0).any()))
     if torch.compiler.is_compiling():
@@ -708,6 +747,6 @@ def at_look(model, field, extent=None, active=None, *, forecast=None):
             forecast = (kind_rows, forecast)
         events[batch] = (present, sentence, forecast)
     if trial is not None:
-        live = active if active is not None else field.evidence.new_ones(field.evidence.shape[1], dtype=torch.bool)
+        live = active if active is not None else field.levels.new_ones(field.levels.shape[1], dtype=torch.bool)
         trial.looks.append(CandidateLook(live.detach().clone(), events))
     return events

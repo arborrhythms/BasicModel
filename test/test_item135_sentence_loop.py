@@ -136,3 +136,112 @@ def test_captured_compose_graph_contains_the_complete_reading(tmp_path, monkeypa
         assert any(node.target == torch.ops.higher_order.while_loop for node in graph.graph.nodes)
     finally:
         model.End()
+
+
+def test_capture_padding_contributes_no_symbol_loss_or_gradient():
+    from SymbolField import SymbolField
+
+    def objective(costs, rows):
+        field = SymbolField(None, strength=1., epsilon=1e-7, saturation=1.)
+        for cost, active in zip(costs.unbind(), rows.unbind(), strict=True):
+            field.record_costs([cost], active)
+        return field.loss()
+
+    value = torch.rand(32, 2, requires_grad=True)
+    rows = torch.zeros(32, 2, dtype=torch.bool)
+    rows[1, 0] = rows[5, 1] = True
+    padded = torch.compile(objective, backend='eager', fullgraph=True)(
+        torch.where(rows, value, 0.), rows)
+    expected = objective(torch.where(rows, value, 0.)[[1, 5]], rows[[1, 5]])
+    torch.testing.assert_close(padded, expected)
+    torch.testing.assert_close(torch.autograd.grad(padded.sum(), value)[0],
+                               torch.autograd.grad(expected.sum(), value)[0])
+
+
+def test_look_publication_preserves_a_closed_streams_entire_forecast():
+    from types import SimpleNamespace
+    from ConceptSpread import write_look
+
+    opening = torch.rand(3, 4, 2)
+    owner = SimpleNamespace(_expected_knowing=opening.clone())
+    seats = torch.tensor([0, 2])
+    first, second = torch.rand(2, 3, 2, 2)
+    write_look(owner, seats, first, active=torch.tensor([False, True, True]))
+    write_look(owner, seats, second, active=torch.tensor([False, False, True]))
+    torch.testing.assert_close(owner._expected_knowing[0], opening[0])
+    torch.testing.assert_close(owner._expected_knowing[1, seats], first[1])
+    torch.testing.assert_close(owner._expected_knowing[2, seats], second[2])
+    assert owner._expected_knowing[1:, [1, 3]].eq(0).all()
+
+
+def test_native_history_reserves_only_reachable_seats_at_production_capacity():
+    from types import SimpleNamespace as NS
+    from Spaces import ConceptualSpace
+    from SentenceLooks import Looks
+    from Memory import STMLookHistory
+
+    first, second = 65536, 98304
+    # Percept 11 lights row 3, 12 lights row 4. The second order also has a
+    # delayed and a standing definition. The unreachable cycle stays out.
+    entries = {(first, 3), (first + 1, 4), (second, first), (second + 1, -2),
+               (second + 2, -1), (second + 3, second + 4), (second + 4, second + 3)}
+    store = NS(_index=entries, column_rows=lambda col: (col,), bias_column=lambda: -1)
+    owner = NS(_concept_allocator=NS(layer=lambda: store), _symbolic_order=2, outputShape=(8,),
+               _order_caps=lambda: (65536, 32768, 16384), _behind_of=lambda _: lambda col: 3 if col == -2 else None,
+               order_zero=NS(entry_pairs=lambda: [(3, 11), (4, 12)]))
+    caps = ConceptualSpace._look_field_caps(owner, [11])
+    assert caps == (8, 1, 3)
+    with torch.device('meta'):
+        ids = torch.empty(28, 64, dtype=torch.long)
+        walk = NS(known=ids, spans=ids, keys=ids.float(), history=NS(actions=ids[:, :32]))
+        state = NS(bank=NS(where=ids, surface_width=64), read=NS(rows=65536), forecasts=None, fragments=False)
+        path = NS(_native_field_caps=caps, _walk_state=state, walk=walk, present=ids[:, 0].bool(),
+                  model=NS(training=False), look_credit=None, supplied=True)
+        history = STMLookHistory.empty(walk.keys, path.present)
+        columns = Looks._reserve_look_history(path, NS(history=history)).observations
+        assert columns['evidence'].shape == (32, 12, 28, 64, 2)
+        assert columns['evidence'].nbytes == 5505024
+
+
+def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypatch, taught_models):
+    from LookForecast import LookForecast
+    from SentenceLooks import Looks
+    from reading_fixtures import SourceOrder
+    from test_item18_expect import lesson
+    import util
+
+    model = lesson(tmp_path, monkeypatch)
+    model.eval()
+    model._attention_supplied_reading = SourceOrder()
+    original, forecast = Looks.run, LookForecast.forecast
+    finished = []
+
+    def identifiable(self, extent, looked=None, **kwargs):
+        value = forecast(self, extent, looked, **kwargs)
+        if looked is None:
+            return value
+        # Keep live and inactive forecasts distinguishable even before training.
+        return torch.where(looked[:, None, None], (1. + value) / 2., 0.)
+
+    def capture(path, arrive, **options):
+        with monkeypatch.context() as patch:
+            patch.setattr(util, 'TheCompileBackend', 'eager')
+            result = original(path, arrive, **options)
+        activity = path._look_inputs.history.observations['active']
+        assert 0 < activity[:, 0].sum() < activity[:, 1].sum()
+        owner = model._concept_owner()
+        prediction = owner._expected_knowing[:2, path.open_forecast.inventory_rows()]
+        assert (prediction >= .5).all()
+        finished.append(path)
+        return result
+
+    monkeypatch.setattr(LookForecast, 'forecast', identifiable)
+    monkeypatch.setattr(Looks, 'run', capture)
+    try:
+        with torch.no_grad():
+            source = model.inputSpace.prepInput(['cat dog', 'cat dog cat'])
+            model.runBatch(train=False, optimizer=model.getOptimizer(lr=.003), batchSize=2,
+                           batch_override=(source, torch.empty(2, 0)))
+        assert len(finished) == 1
+    finally:
+        model.End()

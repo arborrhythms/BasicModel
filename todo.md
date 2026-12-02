@@ -220,7 +220,10 @@ Standing rules:
      stream's grammar choices through `done`, including the probabilities used for training.
      Narrowed looks use their own inventory rows. MTM takes the candidate IDs from the field
      it observes. STM holds the returned percepts in chunks, the look and interpretation
-     records in tensor columns, and the two forecast error totals per stream.
+     records in tensor columns, and the two forecast error totals per stream. A native
+     sentence reserves observation seats for its bank’s percept readers, reachable definitions,
+     standing rows and unit-delay targets. Each stream keeps its last look forecast through
+     `done`. Only turns with an interpretation count toward the mean symbol loss.
      A look forecasts the percept and concept illumination inside its extent.
      The canonical sentence executor with a compiled backend runs each reading through
      `done` in the outer `torch.while_loop` during training and evaluation. Each look
@@ -251,7 +254,9 @@ Standing rules:
      reduction `v = (f - a) / (1 - f a)`, which is `tanh(F - A)` exactly, split again as
      `(max(0, v), max(0, -v))`; it has no learned number and is on or off for the whole model.
      On, the model is the one item 1.4 was submitted with, value for value; off, both lanes
-     travel upward. One layout for both minds (Alec: "OK, one layout is fine"). His first
+     travel upward. Look forecasts follow each Sigma coefficient and each Pi member’s selected
+     lane in both directions. Without the reduction, MTM can nominate separate Pi products
+     for the for and against lanes it observed. One layout for both minds (Alec: "OK, one layout is fine"). His first
      formula, "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the other", is set aside: a toy
      found its half on an absent thing cannot be cancelled by unsigned weights. Basis is the mind
      with Not; Erasmus the mind without it; Animus the mind without it that has concepts of order zero only

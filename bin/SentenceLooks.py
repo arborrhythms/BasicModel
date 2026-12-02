@@ -22,21 +22,21 @@ from BasicPercepts import reading_scope
 from RequestRead import at_rows, spread_once
 
 
-def bound_content(owner, percepts, previous=None):
+def bound_content(owner, percepts, previous=None, field_caps=None):
     """Read the conceptual field from the percepts at this look's inventory rows."""
     rows, active = owner._active_order_zero_rows(percepts)
-    binding = owner._bind_attended_concepts(active, rows, opening=False, previous=previous)
+    binding = owner._bind_attended_concepts(active, rows, opening=False, previous=previous, live_caps=field_caps)
     caps, inventory, _ = binding
     zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False)
     knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True, previous=previous)
     return knowing, binding, zero.detach(), acts, selected
 
 
-def read_look(owner, activity, bank, fixation=None, previous=None):
+def read_look(owner, activity, bank, fixation=None, previous=None, field_caps=None):
     """Read the percepts and concepts of this fixation at its own inventory seats."""
     from Understanding import ConceptualField
     percepts = owner.basic_percepts.read_bank(bank, activity, fixation=fixation)
-    knowing, binding, zero, acts, selected = bound_content(owner, percepts, previous)
+    knowing, binding, zero, acts, selected = bound_content(owner, percepts, previous, field_caps)
     names = binding[2]
     wires = owner._reading_wires(bank, fixation)
     field = ConceptualField(names, knowing, percepts.where, percepts.when, None, wires)
@@ -87,7 +87,7 @@ def lit_rows(perception):
         perception.events.new_zeros(perception.events.shape[:2]))
 
 
-def mapped_look(model, bank, request, own, field=None, *, open=False, previous=None):
+def mapped_look(model, bank, request, own, field=None, *, open=False, previous=None, field_caps=None):
     """One look of ``request`` ``[V, B, 2]`` over ``bank`` with the occurrences'
     own activity ``own`` ``[B, occurrences]`` at the current field
     ``field`` ``[V, B, readings, 2]``: the returned field, the look's
@@ -107,7 +107,7 @@ def mapped_look(model, bank, request, own, field=None, *, open=False, previous=N
         return reading[0], own, lit_rows(reading[1]), reading
     share = salience(owner, bank, request, field=field, previous=previous).events
     activity = bounded(share, own)
-    reading = read_look(owner, activity, bank, previous=previous)
+    reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps)
     concepts = reading[0]
     match = where_match(bank, share, activity, concepts.evidence.shape[2])
     return concepts.scaled_at_locations(match.to(concepts.evidence)), activity, lit_rows(reading[1]), reading
@@ -154,7 +154,7 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
     return torch.where(found, word, unknown)
 
 
-def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None):
+def narrow(model, bank, request, own, concepts, known, eligible, field=None, previous=None, field_caps=None):
     """Read the requested field at the current field ``field`` and score the
     still eligible occurrences on it; with them, the look's activity over
     the occurrences and each row's value under its map."""
@@ -168,8 +168,10 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     # returned whole's content evidence. Apply the spatial weight once.
     # Feeding it through the percept detector as well could hide a real
     # occurrence before its evidence is compared to the expectation.
-    field, activity, lit, reading = mapped_look(
-        model, bank, request[:rows], own, field, **({} if previous is None else dict(previous=previous)))
+    options = {} if previous is None else dict(previous=previous)
+    if field_caps is not None:
+        options['field_caps'] = field_caps
+    field, activity, lit, reading = mapped_look(model, bank, request[:rows], own, field, **options)
     extent = extent_of(bank, activity, concepts.shape[1]) & eligible.any(-1, keepdim=True)
     evidence = word_activity(field, concepts, known, extent, own, bank, general)
     scores = (prior + evidence).masked_fill(~eligible, -torch.inf)
@@ -503,6 +505,7 @@ class Looks:
             if self._walk_state is not None:
                 import util
                 if self.compose_state is not None and (self._walk_state.compiling or util.TheCompileBackend != 'none'):
+                    self._native_field_caps = self._walk_state.owner._look_field_caps(self._walk_state.bank.rows)
                     self._run_compose_loop()
                 elif self._walk_state.compiling:
                     for _ in range(max(1, int(model.attention_budget))):
@@ -520,7 +523,7 @@ class Looks:
         s, walk = self._walk_state, self.walk
         budget = walk.history.actions.shape[1]
         batch, words = walk.known.shape
-        width = sum(s.owner._order_caps()[:max(2, int(s.owner._symbolic_order)) + 1])
+        width = sum(self._native_field_caps)
         ids, score, flag = walk.spans, walk.keys, self.present
         observations = dict(ids=ids.new_full((budget, width, batch), -1),
             evidence=score.new_zeros(budget, width, batch, s.bank.where.shape[1], 2),
@@ -583,7 +586,7 @@ class Looks:
             return rounds[3].any()
 
         def body(*tensors):
-            scheduled, inputs, reading, grammar, receipts, _ = unpack(tensors)
+            scheduled, inputs, reading, grammar, receipts, previous_prediction = unpack(tensors)
             rounds, left, kind, rows = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
@@ -593,6 +596,8 @@ class Looks:
             turn = state.taken.reshape(1)
             _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows))
             _, fragment, percepts, activity, place, rows, interpreted, word, prediction = result
+            if prediction is not None:
+                prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
             advanced, receipt = arrive(word, interpreted, state, fragment, *grammar)
             # A delimiter or an abstention has no grammar arrival. Preserve
             # its incoming latches and the shared predictor's admitted domain.
@@ -624,10 +629,8 @@ class Looks:
         if prediction is not None:
             from ConceptSpread import write_look
             rows = s.forecasts.inventory_rows()
-            if capturing:
-                write_look(s.owner, rows, prediction, active=walk.history.turn > 0)
-            else:
-                write_look(s.owner, rows, prediction)
+            looked = self._look_inputs.history.observations['active'].any(0)
+            write_look(s.owner, rows, prediction, active=looked)
         columns = self._look_inputs.history.observations
         if self.model.training and self.model._sentence_training:
             from CandidateGrowth import at_look
@@ -887,6 +890,7 @@ class Looks:
         narrow_field = narrow if scheduled is not None else s.narrow_fn
         look_field, extent, words, looked, lit, perceived, inventory_rows = narrow_field(
             model, bank, request, own, concepts, state.known, unread, current,
+            **({} if scheduled is None else dict(field_caps=self._native_field_caps)),
             **({} if scheduled is None or observed is None else dict(previous=observed.transpose(0, 1))))
         next_field = at_rows(inventory_rows, look_field, int(owner.nVectors), len(rows))
         percepts, kept, place, where = self._seen(observation, bank, lit, looked, where, rows)
@@ -896,7 +900,7 @@ class Looks:
             prediction = forecasts.forecast(extent, rows, observations=observations)
             from ConceptSpread import write_look
             if scheduled is None:
-                write_look(forecasts.owner, forecasts.inventory_rows(), prediction)
+                write_look(forecasts.owner, forecasts.inventory_rows(), prediction, active=rows)
             if model.training:
                 if scheduled is None:
                     costs = forecasts.stage_costs(look_field, perceived, extent, rows, observations=observations)

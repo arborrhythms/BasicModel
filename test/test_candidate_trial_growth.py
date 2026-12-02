@@ -445,3 +445,46 @@ def test_bound_field_uses_first_location_and_last_positive_observation_per_strea
         assert first[0].tolist() == [1, 0, 4]
         assert torch.equal(values[1], torch.tensor([.75, .8, 0.]) * active[1])
         assert first[1].tolist() == ([0, 1, 4] if active[1] else [4, 4, 4])
+
+
+def test_both_lanes_nominate_distinct_pi_products_at_sentence_close():
+    from ConceptSpread import stage_values
+    from test_item17_symbols import _small_space
+
+    owner, store, ids, rows = _small_space()
+    store.negation.scale = 0
+    _, cats, dogs, _, _ = ids
+    model = SimpleNamespace(training=True, _concept_owner=lambda: owner)
+    evidence = torch.tensor([[[[.8, .8]]], [[[.9, 0.]]]])
+    field = SimpleNamespace(concept_ids=torch.tensor([cats, dogs]), evidence=evidence)
+    held = growth.matrices(owner)['pi']
+    trial = growth.GrowthTrial(owner)
+    with trial.active():
+        for _ in range(held.hold + 1):
+            growth.at_look(model, field)
+        assert growth.pair_rows(owner) == []
+    growth.GrowthTrial.commit([trial], [0])
+    pairs = growth.pair_rows(owner)
+    assert (cats, dogs) in pairs and (-2 - cats, dogs) in pairs
+    observed = evidence.new_zeros(owner.nVectors, 1, 2)
+    observed[rows[1], 0] = torch.tensor([.1, .8])
+    observed[rows[2], 0] = torch.tensor([.9, 0.])
+    products = stage_values(owner, observed)['symbols'][-len(pairs):]
+    torch.testing.assert_close(products[pairs.index((-2 - cats, dogs)), 0], torch.tensor([.72, 0.]))
+    torch.testing.assert_close(products[pairs.index((cats, dogs)), 0], torch.tensor([.09, 0.]))
+
+
+def test_wide_captured_look_keeps_each_streams_positive_and_contrary_nominations():
+    def read(ids, evidence):
+        field = growth.NominationField.read(SimpleNamespace(concept_ids=ids, evidence=evidence), independent=True)
+        return growth._compiled_readings(None, field, None, None, None, 2)
+
+    ids = torch.tensor([[2, 5], [3, 7], [4, 11]])
+    levels = torch.rand(3, 2, 1, 2) * .4 + .6
+    captured = torch.compile(read, backend='eager', fullgraph=True)(ids, levels)
+    for page, present, _ in captured:
+        names, values, _, _ = growth.compact_reading(present, 2)
+        expected = {int(cid): level[0, 0] for cid, level in zip(ids[:, page], levels[:, page], strict=True)}
+        expected.update({-2 - int(cid): level[0, 1] for cid, level in zip(ids[:, page], levels[:, page], strict=True)})
+        assert names.tolist() == sorted(expected)
+        torch.testing.assert_close(values, torch.stack([expected[key] for key in sorted(expected)]))

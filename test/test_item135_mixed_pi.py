@@ -78,3 +78,34 @@ def test_reverse_attribution_uses_the_lane_read_by_each_product():
         inferred = observed_case_closure(view, request[:, :, None], observed,
                                          torch.tensor([False, False, True]))
         torch.testing.assert_close(inferred[:2, :, 0], attributed[:2])
+
+
+def test_forecast_follows_each_learned_lane_in_both_directions():
+    from ConceptSpread import spread, stage_values
+    from test_item17_symbols import _small_space, weigh
+
+    owner, store, ids, rows = _small_space()
+    _, cats, dogs, green, _ = rows
+    position = owner.add_concept_edge(green, cats)
+    weigh(owner, position, 1.)
+    sigma, place = store.entry_place(position)
+    observed = torch.zeros(owner.nVectors, 1, 2)
+    observed[cats, 0, 1] = .7
+
+    def target():
+        return spread(owner, observed)[0][green, 0]
+
+    torch.testing.assert_close(target(), torch.tensor([0., .7]))
+    with torch.no_grad():
+        sigma.contrary[place, 0] = 3.
+    torch.testing.assert_close(target(), torch.tensor([.7, 0.]))
+    store.symbol_table.weigh(cats, ids[2], .5, lanes=(1, 1))
+    observed.zero_()
+    observed[green, 0, 0] = .8
+    down, graph = spread(owner, observed)
+    assert down[dogs, 0, 0] == 0 and down[dogs, 0, 1] > 0
+    observed.zero_()
+    observed[cats, 0] = torch.tensor([.6, .2])
+    observed[dogs, 0] = torch.tensor([.1, .25])
+    stage = stage_values(owner, observed, structure_=graph)
+    torch.testing.assert_close(stage['symbols'][0, 0], torch.tensor([.3, .1]))

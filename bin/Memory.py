@@ -3745,7 +3745,7 @@ class MTM1(LTM1):
         ``members``: each symbol's member concepts (symbol r is row r)."""
         alloc = owner._concept_allocator
         store, table = alloc.layer(0), alloc.symbol_table()
-        stamp = (table.revision, len(store._tensor_row_keys))
+        stamp = (table.revision, len(store._tensor_row_keys), bool(store.negation.scale))
         if self._symbols_read == stamp:
             return
         kinds = torch.full(self.kinds.shape, -1, dtype=torch.long)
@@ -3761,12 +3761,14 @@ class MTM1(LTM1):
                 kinds[row] = concept
         members = torch.full(self.members.shape, -1, dtype=torch.long)
         # Each concept row's symbol: its principal, then what it covers.
+        lanes = table.pi.lane_sources[:table.pi.nnz, 0].tolist() if table.covered and not store.negation.scale else ()
         for symbol in table.made():
             held = table.members(symbol)
             if len(held) > members.shape[1]:
                 raise ValueError('a symbol holds more members than its Pi row allows')
             for index, concept in enumerate(held):
-                members[symbol, index] = concept
+                entry = table.pi.find(symbol, table.symbol_of[concept]) if lanes else None
+                members[symbol, index] = -2 - concept if entry is not None and lanes[entry] else concept
         self.kinds.copy_(kinds)
         self.orders.copy_(orders)
         self.members.copy_(members)
@@ -3813,7 +3815,7 @@ class MTM1(LTM1):
 
     def publish(self, promoted):
         """Return new edges and record the remaining extent in the same transfer."""
-        live = promoted[:, 0] >= 0
+        live = promoted[:, 0] != -1
         count, n_promo = torch.stack((self.count.reshape(()), live.sum())).tolist()
         self._remember_count(count)
         if not n_promo:
@@ -3858,13 +3860,13 @@ class MTM1(LTM1):
         if not torch.compiler.is_compiling() and len(offers) > self.capacity:
             # The field pads rejected nominations with -1. In eager mode keep
             # just the real offers before comparing each against every seat.
-            offers = offers[offers[:, 0] >= 0]
+            offers = offers[offers[:, 0] != -1]
         if not len(offers):
             return
         refs = self.refs[1:]
         used = self.ref_kinds[1:, 0] != 0
         matches = (offers[:, None] == refs).all(-1) & used
-        absent = (offers[:, 0] >= 0) & ~matches.any(-1)
+        absent = (offers[:, 0] != -1) & ~matches.any(-1)
         weight, steps, age = self.offer_magnitudes(), self.read_count[1:], self.entered_at[1:]
         weakest = weight == weight.amin()
         weakest &= steps == steps.masked_fill(~weakest, torch.iinfo(steps.dtype).max).amin()
@@ -4026,7 +4028,7 @@ class MTMPairRows(MTM1):
             return
         start = self.pair_count
         self._reserve_promoted_pairs(start + number)
-        valid = promoted[:, 0] >= 0
+        valid = promoted[:, 0] != -1
         first = (~valid).to(torch.uint8).argsort(stable=True)[:number]
         self.pair_rows[start:start + number] = promoted.index_select(0, first)
         self.pair_count = start + number

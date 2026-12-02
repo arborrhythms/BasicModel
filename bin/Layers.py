@@ -5194,6 +5194,11 @@ class NotLayer(Layer):
         return (1. + n) * .5 * lanes + (1. - n) * .5 * lanes.flip(-1)
 
 
+def lane_coefficients(value, adjustment):
+    """Signed coefficients of the for and against inputs to one Sigma entry."""
+    return torch.stack((value, adjustment - value), -1)
+
+
 def counted_lanes(lanes, weights):
     """Assign each scalar lane to the pile named by its own coefficient."""
     positive = weights >= 0
@@ -7140,9 +7145,9 @@ class SelectedSigma(Layer):
                            factors[lower] * self._slot_d(factors)[diagonal] * factors[upper]))
         zero = factors.new_zeros(len(pairs))
         positive = zero.index_add(0, group, terms)
-        contrary = zero.index_add(0, group[:len(direct)], self.contrary_adjustment()[direct]) - positive
+        adjustment = zero.index_add(0, group[:len(direct)], self.contrary_adjustment()[direct])
         read = symbols.index_select(0, pairs[:, 0])
-        weights = torch.stack((positive, contrary), -1).to(read)
+        weights = lane_coefficients(positive, adjustment).to(read)
         weights = weights.reshape(len(pairs), *([1] * (read.ndim - 2)), 2)
         return symbols.new_zeros(self.nOutput, *symbols.shape[1:]).index_add(
             0, pairs[:, 1], counted_lanes(read, weights))
@@ -9358,7 +9363,8 @@ class ConceptStore(Layer):
             members = flat % width
             live = F.pad(complete, (0, 1))[sources].nonzero().flatten()
             result = (count, size + columns, seats[columns, members], edges.index_select(0, live),
-                      rows.index_select(0, live), size + sources.index_select(0, live))
+                      rows.index_select(0, live), size + sources.index_select(0, live),
+                      self._inventory_entries[1][columns, members])
             cached = self.__dict__['_spread_indices'] = topology[0], result
         return cached[1]
 
@@ -9736,8 +9742,7 @@ def sigma_read(matrix, values, start=0, end=None):
 def _reader_weights(matrix):
     positive = matrix.values.detach()
     adjustment = getattr(matrix, 'contrary_adjustments', None)
-    against = -positive if adjustment is None else adjustment.detach() - positive
-    return torch.stack((positive, against), -1)
+    return lane_coefficients(positive, 0. if adjustment is None else adjustment.detach())
 
 
 def _requested_inputs(request, weights):

@@ -95,7 +95,7 @@ def close(owner, rows, evidence, percepts=None):
     """Read each definition once in dependency order. A signed entry
     routes its source lanes onto the concept's for and against piles.
     A basic percept contributes presence on its for lane alone."""
-    from Layers import NotLayer, counted_lanes, sigma_sums, signed_lanes
+    from Layers import NotLayer, counted_lanes, lane_coefficients, sigma_sums, signed_lanes
     store = owner._concept_allocator.layer(0)
     positions = {int(row): i for i, row in enumerate(rows)}
     values = store.values
@@ -178,8 +178,7 @@ def close(owner, rows, evidence, percepts=None):
                         total = total + (shift * pairs[..., 1]).sum(0)
                     else:
                         w = weight.reshape_as(shift)
-                        contrary = shift - w
-                        total = counted_lanes(pairs, torch.stack((w, contrary), -1)).sum(0)
+                        total = counted_lanes(pairs, lane_coefficients(w, shift)).sum(0)
                 if bound:
                     indices = torch.tensor([i for i, _ in bound], device=percepts[0].device)
                     presence = percepts[0].index_select(0, indices)[..., 0].to(value)

@@ -59,6 +59,7 @@ class SymbolField:
         self.strength, self.epsilon, self.saturation = strength, epsilon, saturation
         self._regions = _regions
         self.losses, self.reports = [], []
+        self.loss_turns = []
         self.pending = None
         self.source_lanes = None
         self.before = None
@@ -102,7 +103,7 @@ class SymbolField:
             self.owner._bank_addresses, self.owner._bank_orders,
             self.strength, self.epsilon, self.saturation)
         self.source_lanes = source_lanes
-        self.losses.append(loss)
+        self.record_costs([loss], rows)
         # Content is read through SymbolRead at the consumer. The STM holds
         # raw identities and original projection coefficients, so repeated
         # reads cannot compound a gain or re-identify dimmed coordinates.
@@ -126,6 +127,14 @@ class SymbolField:
         return SymbolRead(keys, expected, self.strength,
                           self.epsilon, self.saturation, addresses, actual, known, self.owner._bank_orders)
 
+    def record_costs(self, costs, rows):
+        """Count a turn once when any stream interpreted, including in a padded trace."""
+        self.losses.extend(costs)
+        self.loss_turns.extend([rows.any()] * len(costs))
 
     def loss(self):
-        return None if not self.losses else torch.stack(self.losses).mean(0)
+        if not self.losses:
+            return None
+        active = torch.stack(self.loss_turns)
+        losses = torch.stack(self.losses)
+        return torch.where(active[:, None], losses, 0.).sum(0) / active.sum().clamp_min(1)

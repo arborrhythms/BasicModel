@@ -15537,7 +15537,40 @@ class ConceptualSpace(Space):
         seats = torch.where((inputs >= 0) & (inputs < width), inputs, width)
         return rows, live[seats].any(1)
 
-    def _bind_attended_concepts(self, active, rows_t, *, opening=True, previous=None):
+    def _look_field_caps(self, percepts):
+        """Bound this bank's native field by its percept readers and their reachable definitions."""
+        store = _concept_alloc_of(self).layer()
+        orders = max(2, int(self._symbolic_order)) + 1
+        blocks = self._order_caps()[:orders]
+        inputs = set(percepts)
+        sigma = getattr(self, 'order_zero', None)
+        rows = {row for row, source in sigma.entry_pairs() if source in inputs} if sigma is not None else set()
+        parents = {}
+        behind = self._behind_of(store)
+        for target, column in store._index:
+            # Standing definitions and the opening's unit delay can supply
+            # a row even when none of the bank's percepts is its input.
+            if column == store.bias_column() or (behind is not None and behind(column) is not None):
+                rows.add(target)
+            else:
+                for child in store.column_rows(column):
+                    parents.setdefault(child, []).append(target)
+        pending = list(rows)
+        while pending:
+            child = pending.pop()
+            for target in parents.get(child, ()):
+                if target not in rows:
+                    rows.add(target)
+                    pending.append(target)
+        start, caps = 0, []
+        for order, width in enumerate(blocks):
+            end = start + width
+            minimum = min(width, int(self.outputShape[0])) if order == 0 else 0
+            caps.append(max(minimum, sum(start <= row < end for row in rows)))
+            start = end
+        return tuple(caps) + (0,) * (orders - len(caps))
+
+    def _bind_attended_concepts(self, active, rows_t, *, opening=True, previous=None, live_caps=None):
         """Gather every definition reachable from active native percept poles.
 
         ``active[k]`` marks the streams reading a percept of ``rows_t[k]``
@@ -15609,9 +15642,7 @@ class ConceptualSpace(Space):
         reached[sum(blocks):] = False
         rows, caps = field_seats(
             reached, blocks, min(blocks[0], int(self.outputShape[0])),
-            live_caps=(tuple(max(min(blocks[0], int(self.outputShape[0])) if i == 0 else 0, width)
-                             for i, width in enumerate(blocks))
-                       if torch.compiler.is_compiling() else None))
+            live_caps=(blocks if live_caps is None else live_caps) if torch.compiler.is_compiling() else None)
         ids = names[torch.where(rows >= 0, rows, S)]
         # The symbols' members, read by every order's way up, made on the
         # host before a forward compiled whole reads them.

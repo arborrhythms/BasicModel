@@ -6,14 +6,13 @@ parameter, writes only the expected field, and is never evidence.
 
 The structure read, as edges from a row to what it reads (its inputs):
 
-* a concept of order zero reads basic percepts (``order_zero``, a signed
-  Sigma), each entry by the size of its weight, one below zero passing to
-  the other lane (the sign on two lanes);
+* a concept of order zero reads the percept lanes through its Sigma;
 * a basic percept reads its parts (the first Pi's for entries), each at
   its weight;
-* a symbol reads the concepts it holds (the symbols' Pi), each at one;
-* a kind reads symbols (the store's Sigma), each entry by the size of its
-  weight, through its sign (:meth:`Layers.NotLayer.exchange`).
+* each output lane of a symbol reads the member lanes selected by its Pi,
+  at their exponents;
+* each input lane of a kind's Sigma contributes to the pile selected by
+  that lane's coefficient, in proportion to its magnitude.
 
 Up: a node's value is split among the rows that read it, each by its
 weight's share of all the weights it is read with (its fan). Down: a row's
@@ -23,6 +22,7 @@ complements, one less the product of one less each share: it stays below
 one and in order, more rows that give, a higher value.
 """
 from dataclasses import dataclass
+from typing import NamedTuple
 import torch
 
 
@@ -34,14 +34,45 @@ class Prediction:
     target: torch.Tensor | None = None
 
 
+class LaneEdges(NamedTuple):
+    """Addresses in the flattened (node, lane) space and each connection's magnitude."""
+    parent: torch.Tensor
+    child: torch.Tensor
+    weight: torch.Tensor
+
+
+def _lane_edges(parent, child, parent_lane, child_lane, weight):
+    return LaneEdges((2 * parent[:, None] + parent_lane).flatten(),
+                     (2 * child[:, None] + child_lane).flatten(), weight.expand(-1, 2).flatten())
+
+
+def _sigma_edge(parent, child, value, adjustment):
+    from Layers import lane_coefficients, weight_signs
+    coefficients = lane_coefficients(value, adjustment)
+    lanes = torch.arange(2, device=value.device)
+    routes = _lane_edges(parent, child, (coefficients < 0).long(), lanes, coefficients.abs())
+    return parent, child, value.abs(), weight_signs(value), routes
+
+
+def _product_edge(parent, child, weight, inputs=None):
+    lanes = torch.arange(2, device=weight.device)
+    routes = _lane_edges(parent, child, lanes, lanes if inputs is None else inputs, weight[:, None])
+    return parent, child, weight, torch.ones_like(weight), routes
+
+
+def _join_routes(routes):
+    return LaneEdges(*(torch.cat(parts) for parts in zip(*routes, strict=True)))
+
+
 @dataclass(frozen=True)
 class Structure:
     """The structure as edges ``parent reads child`` over one node space:
     the concepts at their inventory rows ``[0, V)``, the symbols
     ``[V, V + T)``, the basic percepts ``[V + T, V + T + R)`` and the
-    parts of the first Pi ``[V + T + R, N)``. ``swap`` is each edge's
-    number in -1 to 1 by which its two lanes pass (one as they are, minus
-    one exchanged)."""
+    parts of the first Pi ``[V + T + R, N)``. The parent/child columns
+    describe membership for structural queries. The lane edges give the
+    routes used by the spread. A signed edge alone defines opposite routes
+    of equal magnitude."""
     parent: torch.Tensor
     child: torch.Tensor
     weight: torch.Tensor
@@ -52,6 +83,14 @@ class Structure:
     parts: int
     part_keys: tuple
     upper_depth: int | None = None
+    routes: LaneEdges | None = None
+
+    def lane_edges(self):
+        if self.routes is not None:
+            return self.routes
+        lanes = torch.arange(2, device=self.weight.device)
+        targets = torch.where(self.swap[:, None] < 0, 1 - lanes, lanes)
+        return _lane_edges(self.parent, self.child, targets, lanes, self.weight[:, None])
 
     @property
     def size(self):
@@ -110,18 +149,15 @@ def _store_edges(owner, V, device):
     edges = []
     T, height = 0, 0
     if getattr(store, '_thing_columns', False) and store.values is not None and (store.values.numel() if torch.compiler.is_compiling() else store.nnz):
-        T, symbol, member, positions, targets, sources = store.spread_indices(V, device)
+        T, symbol, member, positions, targets, sources, entries = store.spread_indices(V, device)
         if T:
-            edges.append((symbol, member, torch.ones(len(member), device=device),
-                          torch.ones(len(member), device=device)))
-            from Layers import weight_signs
+            table = store.symbol_table
+            weights = table.weights().to(device)
+            power = torch.where(entries >= 0, weights[entries.clamp_min(0)], 1.)
+            edges.append(_product_edge(symbol, member, power, table.pi.member_routes(entries)))
             value = store.values.to(device).index_select(0, positions)
-            degree = weight_signs(value)
-            value = value.abs()
-            # The structural seats are fixed; a zero weight carries no share.
-            # Compacting them by live weight creates a device-sized output
-            # and synchronizes every forecast after an optimizer update.
-            edges.append((targets, sources, value, degree))
+            adjustment = store.contrary_adjustments.to(device).index_select(0, positions)
+            edges.append(_sigma_edge(targets, sources, value, adjustment))
             height = definition_depth(store, V, store.inventory_indices(V, device))
     pairs = _pair_edges(owner, V + T, edges, device)
     return T + pairs, edges, None if height is None else height + int(bool(pairs))
@@ -130,15 +166,17 @@ def _store_edges(owner, V, device):
 def _pair_edges(owner, start, edges, device):
     """The rows of the pairs the candidate matrices promoted, as symbols
     from ``start``, each reading its two concepts at one."""
-    from CandidateGrowth import visible_pairs
+    from CandidateGrowth import concept_names, visible_pairs
     pairs = visible_pairs(owner)
     if pairs is None or not len(pairs):
         return 0
     # A promoted pair's two concepts were read at a look, so each has a row.
-    member = owner._concept_allocator.layer(0).concept_rows(pairs.reshape(-1)).to(device)
+    names = pairs.flatten().to(device)
+    member = owner._concept_allocator.layer(0).concept_rows(concept_names(names))
+    lanes = torch.arange(2, device=device)
+    routes = torch.where(names[:, None] < -1, 1 - lanes, lanes)
     parent = start + torch.arange(len(pairs), device=device).repeat_interleave(2)
-    edges.append((parent, member, torch.ones(len(member), device=device),
-                  torch.ones(len(member), device=device)))
+    edges.append(_product_edge(parent, member, torch.ones(len(member), device=device), routes))
     return len(pairs)
 
 
@@ -161,7 +199,9 @@ def structure(owner, device=None):
         value = torch.where(live, value, 0.)
         rows = rows.clamp(0, max(0, V - 1))
         inputs = inputs.clamp(0, max(0, R - 1))
-        edges.append((rows, V + T + inputs, value.abs(), torch.where(value < 0, -1., 1.).to(value)))
+        adjustment = (torch.where(live, sigma.contrary_adjustment().to(value), 0.)
+                      if hasattr(sigma, 'contrary_adjustment') else torch.zeros_like(value))
+        edges.append(_sigma_edge(rows, V + T + inputs, value, adjustment))
         pi = getattr(basic, 'pi', None)
         if pi is not None and pi.n_rows:
             keys = tuple(pi.keys)
@@ -176,16 +216,18 @@ def structure(owner, device=None):
             # Give muted seats an in-range source even with an empty catalog;
             # their value and their pullback are both exactly zero.
             source = torch.where(keep, V + T + R + col, 0)
-            edges.append((V + T + row_of, source, torch.where(keep, weight, 0.),
-                          torch.ones_like(weight)))
+            edges.append(_product_edge(V + T + row_of, source, torch.where(keep, weight, 0.)))
     if edges:
-        parent, child, weight, swap = (torch.cat(part) for part in zip(*edges))
+        parents, children, weights, signs, routes = zip(*edges, strict=True)
+        parent, child, weight, swap = map(torch.cat, (parents, children, weights, signs))
+        routes = _join_routes(routes)
         swap = swap.to(weight)
     else:
         parent = child = torch.zeros(0, dtype=torch.long, device=device)
         weight = torch.zeros(0, device=device)
         swap = torch.zeros(0, device=device)
-    return Structure(parent, child, weight, swap, V, T, R, P, keys, height)
+        routes = LaneEdges(parent, child, weight)
+    return Structure(parent, child, weight, swap, V, T, R, P, keys, height, routes)
 
 
 def union(*values):
@@ -194,6 +236,14 @@ def union(*values):
     for value in values[1:]:
         rest = rest * (1. - value)
     return 1. - rest
+
+
+def _carry_lanes(values, source, target, share):
+    """Fan each scalar lane onto its wired destinations and join incoming shares."""
+    flat = values.transpose(1, 2).flatten(0, 1)
+    carried = flat.index_select(0, source) * share[:, None]
+    rest = torch.ones_like(flat).scatter_reduce(0, target[:, None].expand_as(carried), 1. - carried, 'prod')
+    return (1. - rest).unflatten(0, (-1, 2)).transpose(1, 2)
 
 
 def _carry(values, source, target, share, swap, size):
@@ -225,13 +275,13 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
     up, down = torch.zeros_like(source), torch.zeros_like(source)
     if not len(graph.parent):
         return source, up, down, None, None
-    weight = graph.weight.detach().to(observed)
-    swap = graph.swap.detach().to(observed)
+    parent, child, weights = graph.lane_edges()
+    weight = weights.detach().to(observed)
     tiny = torch.finfo(weight.dtype).tiny
-    fan = weight.new_zeros(N).index_add(0, graph.child, weight).clamp_min(tiny)
-    row = weight.new_zeros(N).index_add(0, graph.parent, weight).clamp_min(tiny)
-    up_share = weight / fan.index_select(0, graph.child)
-    down_share = weight / row.index_select(0, graph.parent)
+    fan = weight.new_zeros(2 * N).index_add(0, child, weight).clamp_min(tiny)
+    row = weight.new_zeros(2 * N).index_add(0, parent, weight).clamp_min(tiny)
+    up_share = weight / fan.index_select(0, child)
+    down_share = weight / row.index_select(0, parent)
     # After the longest path, each node already sees its final inputs.
     # Concept-only sources need no upward passes through parts or percepts.
     # An unbounded or externally supplied graph retains the full depth.
@@ -242,10 +292,10 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
         up_rounds = down_rounds if percepts is not None else min(depth, upper)
     for _ in range(up_rounds):
         risen = union(source, up) if rise is None else rise(source, up)
-        up = _carry(risen, graph.child, graph.parent, up_share, swap, N)
+        up = _carry_lanes(risen, child, parent, up_share)
     for _ in range(down_rounds):
         held = union(source, up, down) if rise is None else union(rise(source, up), down)
-        down = _carry(held, graph.parent, graph.child, down_share, swap, N)
+        down = _carry_lanes(held, parent, child, down_share)
         if mask is not None:
             down = down * mask
     return source, up, down, fan, row
@@ -283,12 +333,14 @@ def prime(owner, concepts):
     delayed = _delayed_edges(owner, concepts.device)
     if delayed is not None:
         graph = structure(owner, concepts.device)
-        rows, sources, value, degree = delayed
+        rows, sources, value, adjustment = delayed
         start = graph.size
+        _, _, weight, degree, routes = _sigma_edge(rows, start + sources, value, adjustment)
         graph = replace(graph,
+                        routes=_join_routes((graph.lane_edges(), routes)),
                         parent=torch.cat((graph.parent, rows)),
                         child=torch.cat((graph.child, start + sources)),
-                        weight=torch.cat((graph.weight, value.to(graph.weight))),
+                        weight=torch.cat((graph.weight, weight.to(graph.weight))),
                         swap=torch.cat((graph.swap, degree.to(graph.swap))),
                         parts=graph.parts + V,
                         upper_depth=None if graph.upper_depth is None else graph.upper_depth + 1)
@@ -303,7 +355,7 @@ def prime(owner, concepts):
 
 def _delayed_edges(owner, device):
     """The store's entries on concepts one step back, ``(rows, sources,
-    sizes of the weights, their signs)``, or ``None`` where there are none."""
+    for-lane coefficients, contrary adjustments)``, or ``None`` where there are none."""
     from Spaces import _concept_alloc_of
     if getattr(owner, '_concept_allocator', None) is None:
         return None
@@ -313,9 +365,8 @@ def _delayed_edges(owner, device):
     rows, sources, positions = store.delayed_entries(device)
     if not torch.compiler.is_compiling() and not len(rows):
         return None
-    from Layers import weight_signs
     value = store.values.to(device).index_select(0, positions)
-    return rows, sources, value.abs(), weight_signs(value)
+    return rows, sources, value, store.contrary_adjustments.to(device).index_select(0, positions)
 
 
 def _staged(owner, observed, percepts, stage):
@@ -332,8 +383,9 @@ def _read_stage(graph, flow, stage):
         return union(up, down)[lo:hi]
     # Each parent reduces its incoming edges independently. Slicing the
     # destination stage keeps exactly its local pullback with fixed-size edges.
-    share = graph.weight.to(source) / fan.index_select(0, graph.child)
-    reading = _carry(union(source, up), graph.child, graph.parent, share, graph.swap, graph.size)
+    parent, child, weights = graph.lane_edges()
+    share = weights.to(source) / fan.index_select(0, child)
+    reading = _carry_lanes(union(source, up), child, parent, share)
     return union(reading[lo:hi], down[lo:hi])
 
 
@@ -364,12 +416,15 @@ def stage_values(owner, observed, *, percepts=None, structure_=None):
     concepts = observed[:V].detach()
     symbols = concepts.new_zeros(T, *concepts.shape[1:])
     if T and V:
-        held = (graph.parent >= V) & (graph.parent < V + T)
-        children = torch.where(held, graph.child, 0)
-        parents = torch.where(held, graph.parent - V, 0)
-        logs = concepts.index_select(0, children).clamp_min(1e-30).log()
-        products = symbols.index_add(0, parents, torch.where(held[:, None, None], logs, 0.)).exp()
-        symbols = torch.where(held.any(), products, 0.)
+        parent, child, powers = graph.lane_edges()
+        held = (parent >= 2 * V) & (parent < 2 * (V + T))
+        children = torch.where(held, child, 0)
+        parents = torch.where(held, parent - 2 * V, 2 * T)
+        operands = concepts.transpose(1, 2).flatten(0, 1).index_select(0, children)
+        factors = torch.where(held[:, None], operands, 1.).pow(powers[:, None])
+        products = concepts.new_zeros(2 * T + 1, concepts.shape[1]).scatter_reduce(
+            0, parents[:, None].expand_as(factors), factors, 'prod', include_self=False)
+        symbols = products[:-1].unflatten(0, (T, 2)).transpose(1, 2)
     return dict(concepts=concepts, symbols=symbols)
 
 
@@ -420,8 +475,8 @@ def look_cost(owner, before, arrived, *, stages=None):
     what the earlier looks left, ``arrived`` ``[B, V, 2]`` what the look
     brought. The concepts' stage: what each concept expected, with the
     gradient of its own entries alone, against what arrived, ``[B]``. The
-    symbols' stage is measured (``_expectation_stages``); the symbols' Pi
-    has no learned weight."""
+    symbols' stage measures the forecast against the symbol Pi products
+    of the arriving concepts (``_expectation_stages``)."""
     V = int(owner.nVectors)
     B = before.shape[0]
     observed = before.new_zeros(V, B, 2)
@@ -471,7 +526,7 @@ def open_prediction(model, present, *, sid=None):
 
 def write_look(owner, rows, value, *, active=None):
     """Write what is expected at a look, ``value`` ``[B, W, 2]`` at inventory
-    rows ``rows`` ``[W]``, anew: nothing earlier is kept."""
+    rows ``rows`` ``[W]``. Each active stream replaces its forecast."""
     with torch.no_grad():
         B = value.shape[0]
         stored = owner._expected_knowing[:B]
@@ -480,7 +535,7 @@ def write_look(owner, rows, value, *, active=None):
             stored[:, rows] = value.detach()
         else:
             updated = torch.zeros_like(stored).index_copy(1, rows, value.detach())
-            stored.copy_(torch.where(active, updated, stored))
+            stored.copy_(torch.where(active.reshape(-1, 1, 1), updated, stored))
 
 
 def loss(model):

@@ -8750,6 +8750,7 @@ class BasicModel(BaseModel):
                 # The products of L and U at a place's pair, found on the
                 # host before a forward compiled whole reads them.
                 _oz._products_at(device)
+                _oz.entry_pairs()
             wiring = getattr(_space, 'order_zero_wiring', None)
             if wiring is not None:
                 wiring._compiled_stated = wiring._stated()
@@ -22117,7 +22118,7 @@ class BasicModel(BaseModel):
 
                 def record_arrival(turn, rows, result):
                     receipt, costs, reports = result
-                    symbol_field.losses.extend(costs)
+                    symbol_field.record_costs(costs, rows)
                     symbol_field.reports.extend(reports)
                     if native_path is None:
                         owner = self.percept_expectation
