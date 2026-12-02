@@ -458,17 +458,102 @@ def read(model, bank, concepts):
                 vars(owner).pop(name, None)
 
 
+def _memory_looks(model, bank, opened, content, surface, capacity, episode_width, credit):
+    """Choose and read successive fixations. The returned columns are in arrival order."""
+    from Attention import occurrence_probabilities, select_occurrence
+    from BasicPercepts import extent_members
+    from ConceptSpread import structure
+    from EpisodicMemory import select
+    from LookForecast import _occurrence_observe_core
+    from Models import _carries_with_grad, _reconstruction_while_loop
+    from RequestRead import at_rows, spread_once
+    from SentenceLooks import attend, read_look, request_occurrences, round_key
+    owner, reader = model._concept_owner(), model.request_read
+    chooser = model._stm_reducer()
+    observation = model.conceptualSpace.stm.model_state
+    batch = torch.arange(len(opened), device=opened.device)
+    budget = min(capacity, model.attention_budget)
+    left = bank.activity > 0
+    own = bank.activity.clone()
+    key = round_key(chooser, None, opened)
+    context = torch.zeros_like(key)
+
+    def can_look(context, left, allowed):
+        can = left.any(-1) & allowed
+        return can & chooser.choose_look(key, can, fragments=fragments, delimiter_context=context)['looks']
+
+    memory = torch.zeros_like(opened)
+    indices = bank.span.new_full((budget, len(opened)), -1)
+    trust = opened.new_zeros(indices.shape)
+    wires = opened.new_zeros((*indices.shape, WHERE_WIRES))
+    ids = indices.new_full((*indices.shape, episode_width), -1)
+    values = opened.new_zeros(ids.shape)
+    grade = (torch.zeros_like(trust), torch.zeros_like(trust), torch.zeros_like(indices, dtype=torch.bool)
+             ) if credit is not None and bank.surface_width and credit.observed.shape[-1] else ()
+    if not budget:
+        return indices.new_zeros(()), (indices, trust, wires, ids, values, *grade)
+    owner._open_read()
+    graph = structure(owner, opened.device)
+    fragments = chooser.fragments_running()
+    active = can_look(context, left, torch.ones_like(left[:, 0]))
+    initial = (indices.new_zeros(()), active, left, own, opened.clone(), memory,
+               observation.last_where.clone(), context, indices, trust, wires, ids, values, *grade)
+
+    def running(turn, active, *state):
+        return (turn < budget) & active.any()
+
+    def step(turn, active, left, own, looked, memory, where, context, *history):
+        slot = turn.reshape(1)
+        state = observation.request_state(model.where_registry, where)
+        units = reader.units(reader.given(opened, memory, active), state)
+        request = attend(model, units)
+        previous = looked.transpose(0, 1)[:, :, None]
+        scores, activity = request_occurrences(model, bank, request, own, left & active[:, None], previous)
+        index = select_occurrence(occurrence_probabilities(scores), sample=model.training)
+        index = torch.where(active, index, -1)
+        found = index >= 0
+        if torch.compiler.is_compiling():
+            where = observation.where_after(bank.span, index, where)
+        else:
+            observation.observe(bank.span, index)
+            where = observation.last_where
+        field, _, binding, _, _, _ = read_look(owner, activity, bank, fixation=index)
+        seats = index.clamp_min(0)
+        episode = select(field, episode_width, found)
+        record = (index, scores[batch, seats].detach().clamp(0, 1), field.wires[:, 0], *episode)
+        if grade:
+            anticipated = credit.forecast(request, previous)
+            record = (*record, *_occurrence_observe_core(credit.observed, bank.span, bank.activity,
+                       bank.surface_width, anticipated, torch.where(found[:, None], where, -1)))
+        saved = tuple(column.index_copy(0, slot, value[None].to(column))
+                      for column, value in zip(history, record, strict=True))
+        seen, _ = extent_members(bank.span, field.where)
+        left = left & ~seen[:, 0]
+        current = at_rows(binding[1], field, reader.rows, len(active))
+        memory = torch.where(found[:, None, None], spread_once(owner, current, graph), memory)
+        looked = torch.where(found[:, None, None], current, looked)
+        if model.languageSpace.delimiter_names:
+            start = bank.span[batch, seats, 0].clamp(0, surface.shape[1] - 1)
+            context = model.languageSpace.read_delimiter(context, surface[batch, start], found & ~content[batch, seats])
+        else:
+            context = context.clone()
+        active = can_look(context, left, active & found.any() & (turn + 1 < budget))
+        return (turn + 1, active, left, torch.where(left, own, 0.), looked, memory,
+                where, context, *saved)
+
+    count, _, _, _, _, _, where, _, *history = _reconstruction_while_loop(running, step, _carries_with_grad(initial))
+    observation.last_where = where
+    return count, history
+
+
 def _read(model, bank, concepts):
     """One round at a time, by the compose loop's rule (``Looks.step``):
     ``attend`` (one look) or ``done`` is taken in each row, until every row
     has taken ``done``, the store is full or nothing is found."""
-    from Attention import occurrence_probabilities, select_occurrence
     from LookForecast import OccurrenceCredit
-    from SentenceLooks import attend, perceive, request_occurrences, round_key
-    from BasicPercepts import extent_members, what_of, when_of
-    from EpisodicMemory import select
+    from BasicPercepts import what_of, when_of
     from SentenceField import inventory
-    from RequestRead import at_rows, spread_once
+    from RequestRead import at_rows, prepare_place_axes
     owner, reader = model._concept_owner(), model.request_read
     B = len(concepts)
     strata = model.conceptualSpace.stm.strata
@@ -479,12 +564,11 @@ def _read(model, bank, concepts):
         store.to(bank.table)
     if not bank.span.shape[1]:
         return tuple(heads)
+    prepare_place_axes(bank)
     current = owner._cs_open_field
     def located(field, index=None):
         return at_rows(inventory(owner, field), field, reader.rows, B, index)
     opened = located(current)
-    looked = opened.transpose(0, 1)[:, :, None]
-    memory, own = torch.zeros_like(opened), bank.activity.clone()
     left = bank.activity > 0
     from WordSurfaces import delimiter_runs, delimiter_spans, grammar_leaves, unheld
     surface = model._staged_concepts_in
@@ -506,49 +590,24 @@ def _read(model, bank, concepts):
     observation = model.conceptualSpace.stm.model_state
     observation.begin_looks(bank.span, left.any(-1))
     credit = OccurrenceCredit(owner, bank) if model.training and torch.is_grad_enabled() else None
-    chooser = model._stm_reducer()
-    closed = torch.zeros_like(left[:, 0])
-    delimiter_context = round_key(chooser, None, opened)
-    for taken in range(model.conceptualSpace.stm.capacity):
-        # attend can be taken while a word is left within the work budget.
-        can = left.any(-1) & ~closed & (taken < model.attention_budget)
-        units = reader.units(reader.given(opened, memory, can),
-                             observation.request_state(model.where_registry))
-        operator = chooser.choose_look(delimiter_context, can)
-        active = can & operator['looks']
-        closed = closed | ~active
-        if not active.any():
-            break
-        request = attend(model, units)
-        # The map and its forecast are made at the field of the look before.
-        if credit is not None:
-            anticipated = credit.forecast(request, looked)
-        scores, activity = request_occurrences(model, bank, request, own, left & active[:, None], looked)
-        probabilities = occurrence_probabilities(scores)
-        index = select_occurrence(probabilities, sample=model.training)
-        index = torch.where(active, index, -1)
-        observation.observe(bank.span, index)
+    count, history = _memory_looks(model, bank, opened, content, surface,
+                                   model.conceptualSpace.stm.capacity, stores[0].episodic_capacity, credit)
+    indices, trust_history, wires, episode_ids, episode_values, *grades = history
+    batch = torch.arange(B, device=concepts.device)
+    for turn in range(int(count)):
+        index = indices[turn]
         found = index >= 0
-        if not found.any():
-            break
-        if credit is not None:
-            credit.observe(anticipated, torch.where(found[:, None], observation.last_where, -1))
-        batch = torch.arange(B, device=index.device)
-        field = perceive(model, activity, bank, fixation=index)
-        episode = select(field, stores[0].episodic_capacity, found)
-        # The row writers still take native names. Gather the selected
-        # metadata once per look before writing each stream's own store.
+        if not bool(found.any()):
+            continue
+        if grades and bool(grades[2][turn].any()):
+            credit.terms.append(tuple(column[turn] for column in grades))
         seats = index.clamp_min(0)
         names = names_at[batch, seats].tolist()
-        trust = scores[batch, seats].detach().clamp(0, 1).tolist()
+        trust = trust_history[turn].tolist()
         # A separator is a real fixation and updates the next request's
         # location. The existing grammar leaf rule excludes it from the head.
         leaves = torch.where(content[batch, seats], index, -1)
         start = looked_at[batch, seats, 0]
-        if model.languageSpace.delimiter_names:
-            byte = surface[batch, start.clamp(0, surface.shape[1] - 1)]
-            delimiter_context = model.languageSpace.read_delimiter(
-                delimiter_context, byte, found & ~content[batch, seats])
         between, beyond = runs(ends[:, None], start[:, None])
         held = torch.cat((between[:, 0], beyond), 1).tolist()
         unheld(sum(row.pop() for row in held))
@@ -564,17 +623,12 @@ def _read(model, bank, concepts):
                 row = owner._concept_row_of(cid)
                 code = owner.similarity_codebook.lookup_rows(index.new_tensor([row]), stream=b)[0]
             point = store._fit(code).clone()
-            point[store.when_start-WHERE_WIRES:store.when_start] = field.wires[b, 0]
+            point[store.when_start-WHERE_WIRES:store.when_start] = wires[turn, b]
             point[store.when_start:store.when_start+4] = when_of(bank.table[b, w], bank.width)[:, 0]
             row = store.append_idea(point, referent=None if cid < 0 else ('sym', cid),
-                trust=trust[b], entry=(episode[0][b], episode[1][b]))
+                trust=trust[b], entry=(episode_ids[turn, b], episode_values[turn, b]))
             heads[b] = store.parts.append_occurrence(heads[b], store.row_name(row),
                                                      [r for r in held[b] if r >= 0])
-        seen, _ = extent_members(bank.span, field.where)
-        left = left & ~seen[:, 0]
-        memory = torch.where(found[:, None, None], spread_once(owner, located(field)), memory)
-        looked = torch.where(found[None, :, None, None], located(field).transpose(0, 1)[:, :, None], looked)
-        own = torch.where(left, own, 0.)
     # The sentence's own: before its first leaf and after its last.
     last = surface.new_full((B,), surface.shape[-1])
     edges, beyond = runs(torch.stack((first.new_zeros(B), ends), 1), torch.stack((first, last), 1))

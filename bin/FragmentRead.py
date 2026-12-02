@@ -284,7 +284,7 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
             if r is None:
                 continue
             # Which fragment is taught whether or not the fragments run yet.
-            scores = walked.rounds[r]['scores'][b, 2:]
+            scores = walked.round_column('scores')[b, r, 2:]
             kind_error[b].append(-torch.log_softmax(scores, -1)[k])
     for name, errors, category, baseline in (
             ('expectation.fragment', idea_error, 'expectation', 1.),

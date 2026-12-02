@@ -6781,7 +6781,7 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
-    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, fragments=None):
+    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, fragments=None, delimiter_context=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -6813,7 +6813,10 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         K = len(self.fragment_kinds)
         fragments_run = (can_attend.new_ones(K) if owner is None else owner.available_fragments())
-        key = key.detach()[:, None]
+        # The grammar sees the observed stack as given. Its learned
+        # delimiter context receives credit from the following choice.
+        key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
+        key = key[:, None]
         rows = self._look_operator_rows
         _, scores = self.chooser.score_unary(key, key[:, :, None].expand(-1, -1, len(rows), -1),
                                              op_indices=rows)
@@ -11471,12 +11474,17 @@ class LanguageSpace(nn.Module):
         self.generate_operators = TheGrammar.generate_operators
         self.delimiter_names = delimiters
         if delimiters and operations is not None:
-            self.delimiter_binding = nn.Embedding(256, len(delimiters))
+            with torch.random.fork_rng(devices=[]):
+                self.delimiter_binding = nn.Embedding(256, len(delimiters))
             self.delimiter_effect = nn.Parameter(torch.zeros(len(delimiters), operations.d_model))
-        names = tuple(dict.fromkeys((*(rule.method_name for rules in groups for rule in rules if rule.method_name != 'name'),
-                                     *self.LOOK_OPERATORS, 'interpret',
-                                     *(name for name in thoughts if isinstance(name, str)),
-                                     *(name for name, _ in fragments), *delimiters, *self.generate_operators)))
+        grammar_names = tuple(rule.method_name for rules in groups for rule in rules)
+        common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
+        kinds = tuple(name for name, _ in fragments)
+        base = tuple(n for n in grammar_names if n != 'name') + common
+        names = tuple(dict.fromkeys((*base, *delimiters, *self.generate_operators, *kinds)))
+        # Positional checkpoints from before operator names were saved.
+        self._pre_delimiter_rules = tuple(dict.fromkeys((*base, *kinds)))
+        self._post_delimiter_rules = tuple(dict.fromkeys((*base, *kinds, *delimiters, *self.generate_operators)))
         self.rule_names = names
         self.register_buffer('_delimiter_indices', torch.tensor([names.index(name) for name in delimiters],
                              dtype=torch.long), persistent=False)
@@ -11523,20 +11531,36 @@ class LanguageSpace(nn.Module):
             # space's alone in the state dict.
             object.__setattr__(operations, '_rule_owner', self)
 
+    def get_extra_state(self):
+        return self.rule_names
+
+    def set_extra_state(self, state):
+        # The checkpoint's names address its flags below. The constructed
+        # grammar owns the operator inventory of the running model.
+        pass
+
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
-        # Flags saved before the fragment operators are the leading names;
-        # each later one keeps the flag the model was built with
-        # (``rulesAvailable``).
+        names_key = prefix + '_extra_state'
+        order = state_dict.get(names_key)
+        if order is None:
+            order = (self._post_delimiter_rules if prefix + 'delimiter_effect' in state_dict
+                     else self._pre_delimiter_rules)
+            state_dict[names_key] = order
+        key = prefix + 'rule_available'
+        saved = state_dict.get(key)
+        if (torch.is_tensor(saved) and saved.ndim == 1 and len(saved) <= len(order)
+                and (order != self.rule_names or len(saved) != len(self.rule_names))):
+            flags = self.rule_available.clone()
+            slots = {name: i for i, name in enumerate(self.rule_names)}
+            for i, name in enumerate(order[:len(saved)]):
+                if name in slots:
+                    flags[slots[name]] = saved[i]
+            state_dict[key] = flags
         if hasattr(self, 'delimiter_binding'):
             for name, value in (('delimiter_binding.weight', self.delimiter_binding.weight),
                                 ('delimiter_effect', self.delimiter_effect)):
                 state_dict.setdefault(prefix + name, value.detach().clone())
-        key = prefix + 'rule_available'
-        saved = state_dict.get(key)
-        if torch.is_tensor(saved) and saved.ndim == 1 and len(saved) < len(self.rule_available):
-            state_dict[key] = torch.cat((saved.to(self.rule_available),
-                                         self.rule_available[len(saved):]))
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
 

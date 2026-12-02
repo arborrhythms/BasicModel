@@ -604,14 +604,18 @@ class ModelState(torch.nn.Module):
         else:
             self.last_where = torch.where(present[:, None], empty, self.last_where.to(empty))
 
-    def observe(self, spans, index):
+    @staticmethod
+    def where_after(spans, index, previous):
         stream = torch.arange(len(index), device=index.device)
         selected = spans[stream, index.clamp_min(0)]
-        self.last_where = torch.where(index[:, None] >= 0, selected, self.last_where)
+        return torch.where(index[:, None] >= 0, selected, previous)
 
-    def request_state(self, registry):
+    def observe(self, spans, index):
+        self.last_where = self.where_after(spans, index, self.last_where)
+
+    def request_state(self, registry, where=None):
         # The two occupied endpoints locate even a multi-byte percept.
-        start, end = self.last_where.unbind(-1)
+        start, end = (self.last_where if where is None else where).unbind(-1)
         endpoints = torch.stack((start, end - 1), -1)
         location = registry.band(endpoints).detach().flatten(1)
         return torch.cat((location, self.when_code.expand(len(start), -1).to(location)), -1)

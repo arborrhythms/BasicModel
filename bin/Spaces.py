@@ -14852,9 +14852,10 @@ class ConceptualSpace(Space):
         wiring = OrderZeroWiring(sigma, self._order_zero_admitted, self._order_zero_rows)
         self.order_zero_wiring = wiring.to(self.similarity_codebook.W.device)
         # A frozen concept is read as a reference and never by perception.
-        self.params.append(sigma.value)
+        for parameter in (sigma.value, sigma.contrary):
+            self.params.append(parameter)
+            parameter.register_hook(_owner_hook(type(self)._zero_frozen_entries, self))
         self.params.extend(wiring.wiring.parameters())
-        sigma.value.register_hook(_owner_hook(type(self)._zero_frozen_entries, self))
         return sigma
 
     def _order_zero_admitted(self):
@@ -15153,12 +15154,8 @@ class ConceptualSpace(Space):
         frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
         sigma = self.order_zero
         sigma.frozen_rows = frozenset(frozen)
-        if not frozen:
-            return grad
-        # Place k of concept c is at c * K + k: a frozen concept's row of places.
-        held = torch.zeros(sigma.nOutput, dtype=torch.bool, device=grad.device)
-        held[torch.tensor(frozen, device=grad.device)] = True
-        return grad.view(sigma.nOutput, sigma.K).masked_fill(held[:, None], 0.).reshape(-1)
+        from Layers import _zero_frozen_rows
+        return _zero_frozen_rows(sigma, grad)
 
     def order_zero_field(self, lanes, inputs, rows):
         """The order-zero concepts of ``rows`` (``-1`` reads nothing) from
@@ -15507,11 +15504,35 @@ class ConceptualSpace(Space):
         back = held.to(device).index_select(0, sources.clamp(0, N - 1)).amax(-1) > 0
         return targets.to(device), back & (sources < N)[:, None]
 
-    def _bind_attended_concepts(self, required, rows_t, *, opening=True):
+    def _active_order_zero_rows(self, perception):
+        """The named rows reading any basic percept present on this page, on either lane."""
+        values = perception.values
+        sigma = getattr(self, 'order_zero', None)
+        width = len(self.basic_percepts.index)
+        keyed = () if sigma is None else tuple(row for row in self._order_zero_rows()
+                                               if self.concept_id_at_row(row) is not None)
+        rows = values.new_tensor(keyed, dtype=torch.long)
+        batch = values.shape[1]
+        if not keyed or not width or not values.shape[2]:
+            return rows, values.new_zeros((len(rows), batch), dtype=torch.bool)
+        # The final seat is silent. Empty list slots, a delayed input and
+        # a percept absent from this reading all reach it.
+        live = values.new_zeros((width + 1, batch), dtype=torch.bool)
+        sources = {key[1]: i for i, key in enumerate(perception.keys)
+                   if key[0] == 'bp' and 0 <= key[1] < width}
+        if sources:
+            percepts = rows.new_tensor(tuple(sources))
+            places = rows.new_tensor(tuple(sources.values()))
+            live = live.index_copy(0, percepts, values.index_select(0, places).amax((2, 3)) > 0)
+        inputs = sigma.owner_table().to(rows.device).index_select(0, rows)
+        seats = torch.where((inputs >= 0) & (inputs < width), inputs, width)
+        return rows, live[seats].any(1)
+
+    def _bind_attended_concepts(self, active, rows_t, *, opening=True):
         """Gather every definition reachable from active native percept poles.
 
-        ``required[k]`` is the reading of the order-zero Sigma's entry whose
-        concept is ``rows_t[k]`` (:meth:`order_zero_reads`). A kind is reached through
+        ``active[k]`` marks the streams reading a percept of ``rows_t[k]``
+        (:meth:`_active_order_zero_rows`). A kind is reached through
         the concepts its symbols hold. Their physical blocks determine the
         field width and seat ordering on each page.
 
@@ -15526,10 +15547,8 @@ class ConceptualSpace(Space):
         from CandidateGrowth import read_streams, visible_store
         store = _concept_alloc_of(self).layer()
         S = int(store.nOutput)
-        device = required.device
-        active = (required.amax((2, 3)) > 0 if required.shape[2] else
-                  required.new_zeros(required.shape[:2], dtype=torch.bool))
-        B = int(required.shape[1])
+        device = active.device
+        B = int(active.shape[1])
         rows_t = rows_t.to(device)
 
         def closure():
@@ -15601,6 +15620,10 @@ class ConceptualSpace(Space):
         parent = visible_store(store)
         if not torch.compiler.is_compiling() and getattr(parent, '_thing_columns', False):
             parent._symbol_members(device)
+        return tuple(caps), rows, ids, nomination_ids
+
+    def _publish_binding(self, binding):
+        caps, rows, ids, nomination_ids = binding
         object.__setattr__(self, '_cs_field_caps', tuple(caps))
         object.__setattr__(self, '_cs_field_rows', rows)
         object.__setattr__(self, '_cs_field_concept_ids', ids)
@@ -15652,17 +15675,19 @@ class ConceptualSpace(Space):
             percepts = self.basic_percepts.read_bank(bank, activity)
         field = self.cs_read_percept_field(percepts, publish=publish, keep=keep)
         if publish:
-            # Each reading's own .where wires, from its percept's muxed row.
-            from Places import readings
-            if fixation is None:
-                wires = readings(bank)[0]
-            else:
-                from BasicPercepts import where_of
-                page = torch.arange(len(fixation), device=fixation.device)
-                wires = where_of(bank.table[page, fixation.clamp_min(0)], bank.width)[..., 0]
-                wires = torch.where(fixation[:, None] >= 0, wires, 0.)[:, None]
-            object.__setattr__(self, '_cs_field_wires', wires)
+            object.__setattr__(self, '_cs_field_wires', self._reading_wires(bank, fixation))
         return field
+
+    @staticmethod
+    def _reading_wires(bank, fixation):
+        """Each reading's own where wires, from its percept's muxed row."""
+        from Places import readings
+        if fixation is None:
+            return readings(bank)[0]
+        from BasicPercepts import where_of
+        page = torch.arange(len(fixation), device=fixation.device)
+        wires = where_of(bank.table[page, fixation.clamp_min(0)], bank.width)[..., 0]
+        return torch.where(fixation[:, None] >= 0, wires, 0.)[:, None]
 
     def cs_read_bank(self, bank, activity=None, *, publish=True, fixation=None, keep=True):
         """The order-zero concepts of a bank's readings, each event present
@@ -15714,32 +15739,27 @@ class ConceptualSpace(Space):
         its members reads a member it reads by its not-value on its other
         lane.
         """
-        members = tuple((row, percept, weight < 0) for row, percept, weight in self.order_zero_reads())
         self._open_read()
         if publish:
             object.__setattr__(self, '_percept_field', perception)
             object.__setattr__(self, '_cs_field_where', perception.where)
             object.__setattr__(self, '_cs_field_when', perception.when)
             object.__setattr__(self, '_cs_field_wires', None)
-            # A recorded member that this read does not hold is absent.
-            read = set(perception.keys)
-            held = [i for i, (_, percept, _) in enumerate(members) if ('bp', percept) in read]
-            membership = perception.values.new_zeros(len(members), *perception.values.shape[1:])
-            if held:
-                keys = [('bp', members[i][1]) for i in held]
-                membership[held] = perception.values.index_select(0, perception.selected(keys))
-            negated = torch.tensor([n for _, _, n in members], device=membership.device, dtype=torch.bool)
-            required = torch.where(negated[:, None, None, None], membership.flip(-1), membership)
-            self._bind_attended_concepts(required, torch.tensor(
-                [row for row, _, _ in members], dtype=torch.long), opening=keep)
+            rows, active = self._active_order_zero_rows(perception)
+            self._publish_binding(self._bind_attended_concepts(active, rows, opening=keep))
+        n0 = self._field_caps()[0] if publish else self._order_caps()[0]
+        addresses = (self._field_inventory_rows() if publish else
+                     torch.arange(self.nVectors, device=perception.values.device))
+        field = self._read_percept_rows(perception, addresses[:n0], publish=publish, keep=keep)
+        if publish:
+            object.__setattr__(self, '_cs_order0_raw', field.detach())
+        return field
+
+    def _read_percept_rows(self, perception, rows, *, publish, keep):
         values = perception.values
         inputs = [key[1] for key in perception.keys]
         if self.percept_delay:
             values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep)
-        n0 = self._field_caps()[0] if publish else self._order_caps()[0]
-        addresses = (self._field_inventory_rows() if publish else
-                     torch.arange(self.nVectors, device=values.device))
-        rows = addresses[:n0]
         if torch.is_grad_enabled() and values.shape[1] > 1:
             # The shared LDU weights accumulate gradients in stream order.
             # A single batched reduction changes optimizer momentum by roundoff.
@@ -15748,8 +15768,6 @@ class ConceptualSpace(Space):
                                for b in range(values.shape[1])], 1)
         else:
             field = self.order_zero_field(values, inputs, rows)
-        if publish:
-            object.__setattr__(self, '_cs_order0_raw', field.detach())
         return field
 
     @torch.no_grad()
@@ -16082,13 +16100,29 @@ class ConceptualSpace(Space):
         (:meth:`keep_concept_activations`) and as this opening's field
         (:meth:`_step_concepts_at_opening`).
         """
-        from ConceptEvidence import symbols
-        from Layers import thing_priorities
         if a_0.ndim != 4 or a_0.shape[-1] != 2:
             raise ValueError('snap requires [concept, batch, occurrence, 2]')
         if publish and self.percept_delay:
             self._step_concepts_at_opening(int(a_0.shape[1]), a_0.device)
-        caps = self._field_caps()
+        inventory = self._field_inventory_rows(a_0.device)
+        field, acts, selected = self._compose_at_rows(a_0, self._field_caps(), inventory,
+                                                      packed=hasattr(self, '_cs_field_caps'))
+        self._publish_levels(acts, selected)
+        if publish and self.percept_delay:
+            self.keep_concept_activations(field, inventory)
+            with torch.no_grad():
+                self._concept_delay_opening.copy_(self._concept_delay_current)
+        return field
+
+    def _publish_levels(self, acts, selected):
+        object.__setattr__(self, '_cs_level_act_tensor', acts)
+        object.__setattr__(self, '_cs_level_rows', list(selected))
+        object.__setattr__(self, '_cs_wave_qe', None)
+
+    def _compose_at_rows(self, a_0, caps, inventory, *, packed):
+        """Read each higher order at the seats selected for this look."""
+        from ConceptEvidence import symbols
+        from Layers import thing_priorities
         ly = _concept_alloc_of(self).layer(0)
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
         n0 = int(a_0.shape[0])
@@ -16099,7 +16133,7 @@ class ConceptualSpace(Space):
         p_rel = None
         if torch.is_tensor(priority):
             priority = priority if priority.ndim == 2 else priority[:, None]
-            addresses = self._field_inventory_rows(priority.device)
+            addresses = inventory.to(priority.device)
             if addresses.ndim == 2:
                 columns = torch.arange(B, device=addresses.device) if priority.shape[1] > 1 else 0
                 p_rel = priority[addresses.clamp_min(0), columns] * (addresses >= 0)
@@ -16109,9 +16143,8 @@ class ConceptualSpace(Space):
         # The way up reaches every order the structure holds: an order with
         # no row reads nothing.
         for k in range(1, len(caps)):
-            start, stop = self._field_order_slice(k)
-            count = stop - start
-            if not hasattr(self, '_cs_field_caps'):
+            start, count = sum(caps[:k]), caps[k]
+            if not packed:
                 inventory_start, _ = self.order_slice(k)
                 count = min(count, int(ly._row_next.get(inventory_start, 0)))
             if count <= 0:
@@ -16120,19 +16153,18 @@ class ConceptualSpace(Space):
             end = start + count
             rows = torch.arange(start, end, device=field.device)
             from CandidateGrowth import read_streams, row_scope
-            raw = read_streams(self, lambda: self._concept_rung_presence(field, start, end), axis=1)
-            addresses = self._field_inventory_rows(field.device)[start:end]
+            raw = read_streams(self, lambda: self._concept_rung_presence(field, start, end, inventory_rows=inventory), axis=1)
+            addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)
             valid = addresses >= 0
-            safe = addresses.clamp_min(0)
             ready = valid.to(field)
             candidate = raw * ready[:, :, None, None]
             rank = symbols(candidate).amax(-1)
             score = None
             if p_rel is not None:
                 with torch.no_grad():
-                    addresses = self._field_inventory_rows()
+                    addresses = inventory
                     hops = []
                     for b in range(B):
                         with row_scope(self, b):
@@ -16152,14 +16184,7 @@ class ConceptualSpace(Space):
                 p_rel = p_rel.index_copy(0, rows, score * mask)
             level_acts.append(field[start:end].detach().amax())
             sel_rows.append(rows[topi])
-        object.__setattr__(self, '_cs_level_act_tensor', torch.stack(level_acts))
-        object.__setattr__(self, '_cs_level_rows', [r.detach() for r in sel_rows])
-        object.__setattr__(self, '_cs_wave_qe', None)
-        if publish and self.percept_delay:
-            self.keep_concept_activations(field, self._field_inventory_rows(field.device))
-            with torch.no_grad():
-                self._concept_delay_opening.copy_(self._concept_delay_current)
-        return field
+        return field, torch.stack(level_acts), tuple(r.detach() for r in sel_rows)
 
     @torch.no_grad()
     def _step_concepts_at_opening(self, B, device):

@@ -51,3 +51,130 @@ def test_lesson_order_remains_fixed_as_streams_finish_at_different_rounds():
     assert path._supplied(state).tolist() == [0, -1]
     state.accepted[0, 0] = True
     assert path._supplied(state).tolist() == [-1, -1]
+
+
+def test_compose_round_history_records_the_grammar_choice_through_done():
+    from Attention import RoundHistory
+    from Language import OperationSelectionLayer
+
+    chooser = OperationSelectionLayer(d_model=4, fragments=(('nounFragment', 'noun'),))
+    keys = torch.randn(2, chooser.d_model)
+    history = RoundHistory.empty(keys, 2, 3)
+    # The second row closes immediately. The first takes a fragment, then
+    # attends, then runs out of budget and can only close.
+    replay = torch.tensor([[2, 1], [0, 1], [1, 1]])
+    initial = (replay.new_zeros(()), torch.zeros(2, dtype=torch.bool), *history)
+
+    def step(turn, closed, *columns):
+        choice = chooser.choose_look(keys, ~closed & (turn < 2),
+                                     replay_action=replay.index_select(0, turn.reshape(1))[0],
+                                     fragments=True)
+        saved = RoundHistory(*columns).record(turn, choice)
+        return turn + 1, closed | ~choice['looks'], *saved
+
+    def running(turn, closed, *columns):
+        return ~closed.all() & (turn < replay.shape[0])
+
+    with torch.no_grad():
+        count, closed, *columns = torch.while_loop(running, step, initial)
+    assert int(count) == 3 and closed.all()
+    saved = RoundHistory(*columns)
+    assert torch.equal(saved.action, replay)
+    assert saved.choice(0)['fragment'].tolist() == [0, -1]
+    assert saved.choice(1)['attend'].tolist() == [True, False]
+    assert saved.choice(2)['looks'].tolist() == [False, False]
+    assert saved.eligible.tolist() == [[True, True], [True, False], [False, False]]
+    for t in range(3):
+        expected = chooser.choose_look(keys, saved.action[:t].ne(1).all(0) & (t < 2),
+                                       replay_action=replay[t], fragments=True)
+        for name, value in expected.items():
+            torch.testing.assert_close(saved.choice(t)[name], value)
+    # A later write must preserve the earlier chooser's gradient for credit.
+    first = chooser.choose_look(keys, ~initial[1], replay_action=replay[0], fragments=True)
+    journal = history.record(initial[0], first).record(initial[0] + 1, expected)
+    actual = torch.autograd.grad(journal.probability[0].sum(), first['scores'], retain_graph=True)
+    direct = torch.autograd.grad(first['probability'].sum(), first['scores'])
+    torch.testing.assert_close(actual[0], direct[0])
+
+
+def test_a_tensor_loop_reads_two_fixations_at_their_own_concept_rows(tmp_path, monkeypatch):
+    from RequestRead import at_rows
+    from SentenceLooks import read_look
+    from test_item14_unmuxed_read import model_with, opened_bank
+
+    model = model_with(tmp_path, monkeypatch, ('cat', 'dog', 'cat dog'))
+    try:
+        bank = opened_bank(model, monkeypatch, 'cat dog')
+        owner = model._concept_owner()
+        owner._prepare_closure_plan_host(bank.activity.device)
+        with torch.no_grad():
+            fixations = torch.stack((bank.span[..., 0].argmin(1),
+                                     bank.span[..., 1].argmax(1)))
+            width = int(owner.nVectors)
+            expected = []
+            for index in fixations:
+                zero = owner.cs_read_bank(bank, bank.activity, keep=False, fixation=index)
+                evidence = owner.cs_forward_content(zero)
+                from Understanding import ConceptualField
+                field = ConceptualField(owner._cs_field_concept_ids, evidence, owner._cs_field_where,
+                                        owner._cs_field_when, None)
+                expected.append(at_rows(owner._cs_field_rows, field, width, len(index)))
+
+            def step(turn, history):
+                slot = turn.reshape(1)
+                index = fixations.index_select(0, slot)[0]
+                field, _, binding, _, _, _ = read_look(owner, bank.activity, bank, index)
+                lanes = at_rows(binding[1], field, width, len(index))
+                return turn + 1, history.index_copy(0, slot, lanes[None])
+
+            expected = torch.stack(expected)
+            count, history = torch.while_loop(lambda turn, history: turn < 2, step,
+                (fixations.new_zeros(()), torch.zeros_like(expected)))
+        assert int(count) == 2
+        assert expected.any()
+        torch.testing.assert_close(history, expected)
+    finally:
+        model.End()
+
+
+def test_memory_reader_commits_the_words_selected_inside_the_tensor_loop(tmp_path, monkeypatch):
+    import Models
+    import ReadingMemory
+    from test_item17_one_reconstruction import _grammar_free_text_model
+    from test_item17_places import nominate
+    from test_item18_expect import read
+
+    from reading_fixtures import use_eager_reading
+    native_loop = torch.while_loop
+    use_eager_reading(monkeypatch)
+    model = _grammar_free_text_model(tmp_path, monkeypatch)
+    try:
+        nominate(model, ('cat', 'dog', 'cat dog'))
+        captured = []
+        scan = ReadingMemory._memory_looks
+
+        def capture(*args):
+            with monkeypatch.context() as patch:
+                patch.setattr(Models, '_reconstruction_while_loop', native_loop)
+                result = scan(*args)
+            if args[-1] is not None:
+                errors = result[1][5]
+                first = errors[0].sum()
+                gradient, = torch.autograd.grad(first, model.request_read.where.bias, retain_graph=True)
+                assert gradient.isfinite().all() and gradient.abs().sum() > 0
+            captured.append(result)
+            return result
+
+        monkeypatch.setattr(ReadingMemory, '_memory_looks', capture)
+        with torch.no_grad():
+            read(model, 'cat dog')
+        assert len(captured) == 1
+        count, history = captured[0]
+        assert count >= 2 and (history[0][:count] >= 0).all()
+        head, = model._reading_heads
+        store = model.symbolSpace.ltm_store
+        assert len(tuple(store.parts.leaves(head))) == 2
+        read(model, 'cat dog', training=True)
+        assert len(captured) >= 2 and len(captured[-1][1]) == 8
+    finally:
+        model.End()

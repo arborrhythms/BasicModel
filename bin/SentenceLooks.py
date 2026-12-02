@@ -20,20 +20,32 @@ from BasicPercepts import reading_scope
 from RequestRead import at_rows, spread_once
 
 
-def perceive(model, activity, bank, *, fixation=None):
-    """A look's read of the sentence's bank with each occurrence present to
-    the degree of ``activity`` ``[B, occurrences]``: no lookup and no read
-    on the host. The unit delay on basic percepts does not keep a look's
-    read: they step from opening to opening (plan §9.5)."""
-    owner = model._concept_owner()
-    evidence = (owner.cs_read_bank(bank, activity, keep=False) if fixation is None
-                else owner.cs_read_bank(bank, activity, fixation=fixation, keep=False))
-    owner._cs_last_a0 = evidence.detach()
-    knowing = owner.cs_forward_content(evidence)
+def read_look(owner, activity, bank, fixation=None):
+    """Read the percepts and concepts of this fixation at its own inventory seats."""
     from Understanding import ConceptualField
-    return ConceptualField(owner._cs_field_concept_ids,
-        F.pad(knowing, (0, 0, 0, 0, 0, 0, 0, sum(owner._field_caps())-len(knowing))),
-        owner._cs_field_where, owner._cs_field_when, None, getattr(owner, '_cs_field_wires', None))
+    percepts = owner.basic_percepts.read_bank(bank, activity, fixation=fixation)
+    rows, active = owner._active_order_zero_rows(percepts)
+    binding = owner._bind_attended_concepts(active, rows, opening=False)
+    caps, inventory, names, _ = binding
+    zero = owner._read_percept_rows(percepts, inventory[:caps[0]], publish=False, keep=False)
+    knowing, acts, selected = owner._compose_at_rows(zero, caps, inventory, packed=True)
+    wires = owner._reading_wires(bank, fixation)
+    field = ConceptualField(names, knowing, percepts.where, percepts.when, None, wires)
+    return field, percepts, binding, zero.detach(), acts, selected
+
+
+def perceive(model, activity, bank, *, fixation=None):
+    """Publish a look's read. The basic percept delay advances at the opening."""
+    owner = model._concept_owner()
+    owner._open_read()
+    field, percepts, binding, zero, acts, selected = read_look(owner, activity, bank, fixation)
+    owner._publish_binding(binding)
+    owner._publish_levels(acts, selected)
+    owner._cs_last_a0 = owner._cs_order0_raw = zero
+    owner._percept_field = percepts
+    owner._cs_field_where, owner._cs_field_when = field.where, field.when
+    owner._cs_field_wires = field.wires
+    return field
 
 
 def where_match(bank, band_share, activity, readings):
@@ -367,7 +379,8 @@ class Looks:
         self.prior, self.draw, self.kept = prior, draw, kept
         # One choice of the compose loop at each round (attend or done),
         # and one decision at each look taken.
-        self.decisions, self.fields, self.rounds = [], [], []
+        self.decisions, self.fields = [], []
+        self._round_history, self._round_count = None, 0
         self._turn_slots = []
         self.look_credit = None
         self.open_forecast = None
@@ -516,15 +529,24 @@ class Looks:
                     break
         return self.end()
 
+    def round_column(self, name):
+        """The chosen rounds as [stream, round, ...], in the layout used for credit."""
+        return getattr(self._round_history, name)[:self._round_count].transpose(0, 1)
+
+    @property
+    def rounds(self):
+        """The recorded operators in path order, including the closing choice."""
+        return tuple(self._round_history.choice(i) for i in range(self._round_count))
+
     def _round_options(self, turn):
         """What this round's choice replays of the path it departs from
         (``self.prior``): on the kept path every round; on an explored path
         every round up to the departure, the round of a departure at this
         round masked (the other operator taken)."""
-        r = len(self.rounds)
-        if self.prior is None or r >= len(self.prior.rounds):
+        r = turn
+        if self.prior is None or r >= self.prior._round_count:
             return {}
-        old = self.prior.rounds[r]['action']
+        old = self.prior._round_history.action[r]
         if self.kept is not None:
             return dict(replay_action=torch.where(self.present, old, -1))
         none = torch.full_like(old, -1)
@@ -573,6 +595,11 @@ class Looks:
         self.fields.append(dict(field=field, extent=extent.clone(), active=rows.clone(), surprise=surprise))
         if bank is None:
             return
+        from RequestRead import prepare_place_axes
+        prepare_place_axes(bank)
+        from Attention import RoundHistory
+        self._round_history = RoundHistory.empty(state.keys, state.history.actions.shape[1],
+                                                 2 + len(state.chooser.fragment_kinds))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -656,9 +683,10 @@ class Looks:
         x = read.given(held, memory, left)
         units = read.units(x, observation.request_state(model.where_registry), held_stack)
         chooser = state.chooser
-        operator = chooser.choose_look(round_key(chooser, held_stack, held) + s.delimiter_context, left,
+        operator = chooser.choose_look(round_key(chooser, held_stack, held), left, delimiter_context=s.delimiter_context,
                                        fragments=s.fragments, **self._round_options(turn))
-        self.rounds.append(operator)
+        self._round_history = self._round_history.record(state.history.turn, operator)
+        self._round_count = turn + 1
         # A row looks where attend is taken; where done is, its walk ends.
         rows = left & operator['looks']
         s.closed = s.closed | ~rows
@@ -750,7 +778,7 @@ class Looks:
             start = state.spans[stream, slot, 0].clamp(0, surface.shape[1] - 1)
             s.delimiter_context = model.languageSpace.read_delimiter(
                 s.delimiter_context, surface[stream, start], seen)
-        choice['round'] = len(self.rounds) - 1
+        choice['round'] = turn
         s.own, s.memory, s.primed = own, memory, primed
         if primed is not None:
             self.final = (before, primed[0], primed[1])

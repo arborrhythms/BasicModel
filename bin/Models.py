@@ -22272,11 +22272,11 @@ class BasicModel(BaseModel):
                 # be taken (attend, done, a fragment). With neither done nor a
                 # fragment running none can be, and a reading with no look
                 # offers no round.
-                rounds = () if not look_trials or look_trials[0] is None else look_trials[0].rounds
+                walked = look_trials[0] if look_trials else None
                 language = self.languageSpace
-                closings = (None if not rounds or (interpretations is None and not bool(language.runs('done'))
-                                                   and not language.fragments_run()) else
-                    torch.stack([choice['eligible'] for choice in rounds], -1))
+                closings = (None if walked is None or not walked._round_count or (interpretations is None
+                    and not bool(language.runs('done')) and not language.fragments_run()) else
+                    walked.round_column('eligible'))
                 return eligible, dict(interpretations=interpretations, closings=closings,
                     binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),
                     output=None if path.output_trace is None else path.output_trace[1])
@@ -22390,16 +22390,15 @@ class BasicModel(BaseModel):
                             from ObjectiveOwnership import policy_objective
                             candidate.registry.add('output.interpret_score_function',policy,
                                 category='output',objective=policy_objective(self,'compose','chooser'),side='A')
-                        if looks is not None and looks.rounds and credit.get('close', False):
+                        if looks is not None and looks._round_count and credit.get('close', False):
                             # The compose loop's choice of attend or done at
                             # the departing round, by the same score function.
                             from SentenceCredit import score_function
                             from ObjectiveOwnership import policy_objective
-                            rounds = looks.rounds
-                            probabilities = torch.stack([entry['probability'] for entry in rounds],-1)
-                            corrections = torch.stack([entry['proposal'] for entry in rounds],-1)
+                            probabilities = looks.round_column('probability')
+                            corrections = looks.round_column('proposal')
                             at = draw.get('close_round', torch.full_like(draw['interpret_round'], -1))
-                            chosen = torch.arange(len(rounds),device=words.device)[None] == at[:,None]
+                            chosen = torch.arange(probabilities.shape[1],device=words.device)[None] == at[:,None]
                             policy,_ = score_function(probabilities,
                                 corrections*(draw['walk_count']*draw['walk_rounds'])[:,None],chosen,pair)
                             candidate.registry.add('output.close_score_function',policy,

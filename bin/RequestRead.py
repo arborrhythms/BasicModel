@@ -131,12 +131,17 @@ def place_axes(bank):
     return observed, readings
 
 
+def prepare_place_axes(bank):
+    """Hold the sentence's request-independent position and extent axes before its first round."""
+    if bank.place_axes is None:
+        object.__setattr__(bank, 'place_axes', place_axes(bank))
+
+
 def spatial_match(bank, direction, *, readings=None, choose_extent=True):
     """Apply the request to observed parts, or to the first requested reading spans."""
     axes = bank.place_axes
-    if axes is None and bank.registry is not None and bank.span.shape[1]:
+    if axes is None:
         axes = place_axes(bank)
-        object.__setattr__(bank, 'place_axes', axes)
     if axes is None:
         return direction.new_zeros((len(direction), bank.span.shape[1] if readings is None else readings))
     start, end = axes[0 if readings is None else 1]
@@ -164,18 +169,18 @@ def at_rows(rows, field, V, B, index=None):
     return held.transpose(0, 1)
 
 
-def spread_once(owner, held):
+def spread_once(owner, held, graph=None):
     from CandidateGrowth import read_streams
-    return read_streams(owner, lambda: _spread_once(owner, held), axis=0)
+    return read_streams(owner, lambda: _spread_once(owner, held, graph), axis=0)
 
 
-def _spread_once(owner, held):
+def _spread_once(owner, held, graph):
     """The last look's field ``[B, V, 2]`` spread once (up then down on the
     structure, :func:`ConceptSpread.spread`), joined with what it held as
     the product on complements; detached."""
     from ConceptSpread import spread, union
     observed = held.transpose(0, 1)
-    value, _ = spread(owner, observed)
+    value, _ = spread(owner, observed, structure_=graph)
     return union(observed, value[:len(observed)]).transpose(0, 1).detach()
 
 

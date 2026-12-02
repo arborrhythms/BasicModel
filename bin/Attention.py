@@ -46,6 +46,34 @@ class LookHistory(NamedTuple):
             self.proposals.to(proposal).scatter(1, column, proposal[:, None]))
 
 
+class RoundHistory(NamedTuple):
+    """One row per grammar round, including the done after the final budgeted look."""
+    action: torch.Tensor
+    eligible: torch.Tensor
+    probability: torch.Tensor
+    proposal: torch.Tensor
+    logits: torch.Tensor
+    scores: torch.Tensor
+
+    @classmethod
+    def empty(cls, keys, budget, operators):
+        rows = (budget + 1, len(keys))
+        return cls(keys.new_full(rows, -1, dtype=torch.long), keys.new_zeros(rows, dtype=torch.bool),
+                   keys.new_zeros(rows), keys.new_zeros(rows),
+                   keys.new_zeros((*rows, operators)), keys.new_zeros((*rows, operators)))
+
+    def record(self, turn, choice):
+        index = turn.reshape(1)
+        return RoundHistory(*(column.to(choice[name]).index_copy(0, index, choice[name].unsqueeze(0))
+                              for name, column in zip(self._fields, self)))
+
+    def choice(self, turn):
+        values = {name: column[turn] for name, column in zip(self._fields, self)}
+        action = values['action']
+        return dict(values, attend=action == 0, looks=action != 1,
+                    fragment=torch.where(action >= 2, action - 2, -1))
+
+
 class SentenceReading:
     """One path's reading of a sentence, advanced look by look."""
     def __init__(self, chooser, keys, spans, known, poles, limit, width, history, *,

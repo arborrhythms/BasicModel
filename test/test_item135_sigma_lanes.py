@@ -126,3 +126,19 @@ def test_gradient_can_move_the_against_lane_to_the_for_pile():
         sigma.negation.scale = setting
         torch.testing.assert_close(sigma.read_lanes(only_against, [0], [0]),
                                    torch.tensor([[1., 0.]]).tanh())
+
+
+def test_order_zero_owns_both_lane_weights_and_freezes_both_on_the_same_row():
+    from test_cs_sparse_weights import _cs, _mint_row
+
+    owner = _cs(nS=16, order=1)
+    frozen = _mint_row(owner, 0, 301)
+    live = _mint_row(owner, 0, 302)
+    sigma = owner.install_order_zero()
+    owner.freeze_concept(301)
+    parameters = owner.getParameters()
+    for value in (sigma.value, sigma.contrary):
+        assert sum(parameter is value for parameter in parameters) == 1
+        gradient, = torch.autograd.grad(value.sum(), value)
+        assert gradient[sigma.entry_row == frozen].eq(0).all()
+        assert gradient[sigma.entry_row == live].eq(1).all()

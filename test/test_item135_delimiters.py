@@ -17,11 +17,35 @@ def test_sixteen_unbound_delimiters_receive_grammar_credit(tmp_path, monkeypatch
         byte = torch.tensor([41, 65, 63])
         after = language.read_delimiter(previous, byte, seen)
         assert torch.equal(after[1], previous[1])
-        after.sum().backward()
+        chooser = model._stm_reducer()
+        choice = chooser.choose_look(torch.zeros_like(previous), torch.ones_like(seen),
+                                     delimiter_context=after)
+        choice['scores'].sum().backward()
         for role, enabled in enumerate((True,) + (False,) * 14 + (True,)):
             assert bool(language.delimiter_effect.grad[role].abs().sum()) == enabled
         grad = language.delimiter_binding.weight.grad
         assert grad[41].abs().sum() > 0 and grad[63].abs().sum() > 0
         assert grad[65].eq(0).all()
+    finally:
+        model.End()
+
+
+def test_positional_checkpoints_restore_the_flags_of_the_named_operators(tmp_path, monkeypatch):
+    model = running(tmp_path, monkeypatch, 'attend Delimiter2')
+    try:
+        language = model.languageSpace
+        assert language.rule_names[-len(language._fragment_kinds):] == tuple(n for n, _ in language._fragment_kinds)
+        for names, has_delimiters in ((language._pre_delimiter_rules, False),
+                                       (language._post_delimiter_rules, True)):
+            saved = language.state_dict()
+            del saved['_extra_state']
+            if not has_delimiters:
+                del saved['delimiter_binding.weight'], saved['delimiter_effect']
+            chosen = {'done', 'lowerFragment', 'Delimiter3', 'name'}
+            saved['rule_available'] = torch.tensor([n in chosen for n in names])
+            before = dict(zip(language.rule_names, language.rule_available.tolist()))
+            language.load_state_dict(saved)
+            for name in language.rule_names:
+                assert bool(language.runs(name)) == (name in chosen if name in names else before[name])
     finally:
         model.End()

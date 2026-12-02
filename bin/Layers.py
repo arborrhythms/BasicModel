@@ -6369,9 +6369,7 @@ class SelectedSigma(Layer):
         # The concept of each place of the table, flat.
         self.register_buffer('entry_row', torch.arange(self.nOutput).repeat_interleave(K), persistent=False)
         long = dict(dtype=torch.long)
-        # Each input's first place among the inputs given to a read, the
-        # last a place for those outside the inputs.
-        self.register_buffer('_lookup', torch.zeros(self.nInput + 1, **long), persistent=False)
+        # Input positions shared by fixed-width reads.
         self.register_buffer('_places', torch.arange(self.nInput), persistent=False)
         # The slots, written by :meth:`_place`: the concept holding each
         # symbol (``-1``: none) and each symbol's slot; each place's role
@@ -7064,16 +7062,14 @@ class SelectedSigma(Layer):
     def _inputs_dense(self, value, inputs):
         """Each input's value ``[nInput, ...]`` from the values ``value``
         ``[P, ...]`` of ``inputs`` ``[P]``: its first place's; nothing for an
-        input not given. The places are found in the layer's lookup."""
+        input not given."""
         P = value.shape[0]
-        lookup = self._lookup
-        if P > self._places.numel():
-            self._places = torch.arange(P, device=lookup.device)
-        inputs = inputs.to(lookup.device)
+        inputs = inputs.to(value.device)
+        places = (self._places[:P].to(value.device) if P <= self._places.numel()
+                  else torch.arange(P, device=value.device))
         at = torch.where((inputs >= 0) & (inputs < self.nInput), inputs, self.nInput)
-        lookup.fill_(P)
-        lookup.scatter_reduce_(0, at, self._places[:P], 'amin')
-        found = lookup[:self.nInput].to(value.device)
+        lookup = inputs.new_full((self.nInput + 1,), P)
+        found = lookup.scatter_reduce(0, at, places, 'amin')[:self.nInput]
         x = value.index_select(0, found.clamp(max=P - 1))
         return torch.where((found < P).reshape(-1, *([1] * (value.ndim - 1))), x, x.new_zeros(()))
 

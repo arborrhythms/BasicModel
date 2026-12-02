@@ -240,6 +240,12 @@ def field_share(lanes, entries):
     times the lane, summed, ``[R, B, A]``: ``sum lane . [lane <= entry] /
     sum entry``; nothing where a row's entries sum to nothing."""
     total = entries.sum((-1, -2))
+    if torch.compiler.is_compiling():
+        present = total > 0
+        denominator = torch.where(present, total, 1.)[:, None, None]
+        x = lanes[None]
+        shared = (x * (x <= entries[:, None, None]).to(x)).sum((-1, -2))
+        return torch.where(present[:, None, None], shared / denominator, 0.).to(lanes)
     out = lanes.new_zeros(entries.shape[0], *lanes.shape[:2])
     live = (total > 0).nonzero().flatten()
     if len(live):
