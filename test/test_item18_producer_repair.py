@@ -80,7 +80,8 @@ def signed_layer(value,*,anchor=False):
     # row 2 of order one: each order reads the order just below.
     from symbol_fixtures import store_columns,write_entry
     layer=ConceptStore.square(3,blocks=(2,1))
-    write_entry(layer,2,store_columns(layer,0)[0],value)
+    # Below zero: the weight's size on the column's not-value.
+    write_entry(layer,2,store_columns(layer,0)[0],abs(value),negated=value<0)
     if anchor:write_entry(layer,2,store_columns(layer,1)[0],1.)
     return layer
 
@@ -98,8 +99,8 @@ def by_column(layer,rows):
 
 
 def read(layer,rows,**kw):
-    from Layers import TernaryLayer,sigma_read
-    return sigma_read(layer,TernaryLayer.difference(by_column(layer,rows)),**kw)
+    from Layers import NotLayer,sigma_read
+    return sigma_read(layer,NotLayer.difference(by_column(layer,rows)),**kw)
 
 
 @pytest.mark.parametrize('value,expected',[(1.,[math.tanh(1.),0.]),(-.5,[0.,math.tanh(.5)]),(0.,[0.,0.])])
@@ -191,14 +192,14 @@ def test_05_percept_attribution_reads_the_same_signed_feature(negated,expected):
 
 
 def test_pairing_survives_binding_and_range_cache_growth():
-    from Layers import TernaryLayer,sigma_read
+    from Layers import NotLayer,sigma_read
     layer=signed_layer(.9)
     from symbol_fixtures import store_columns,write_entry
     view=layer.bind([2,0])
     # The view's input: the one thing read (row 0's symbol) and the bias.
     u=torch.tensor([[[1.,0.]],[[1.,0.]]])
-    assert sigma_read(view,TernaryLayer.difference(u),start=0,end=1).item()==pytest.approx(math.tanh(.9))
+    assert sigma_read(view,NotLayer.difference(u),start=0,end=1).item()==pytest.approx(math.tanh(.9))
     write_entry(layer,2,store_columns(layer,1)[0],.2)
     # Two things whose concepts are not seated are both missing.
     view=layer.bind([2])
-    assert sigma_read(view,TernaryLayer.difference(torch.zeros(view.nInput,1,2))).item()==0.
+    assert sigma_read(view,NotLayer.difference(torch.zeros(view.nInput,1,2))).item()==0.

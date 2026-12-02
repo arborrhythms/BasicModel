@@ -55,7 +55,7 @@ def test_scattered_percepts_match_single_grouped_negative_and_retained_rows():
     with torch.no_grad():
         # Every entry's size scaled, its sign kept.
         for row, percept, weight in owner.order_zero_reads():
-            set_order_zero_weight(owner, row, percept, .75 * weight)
+            set_order_zero_weight(owner, row, percept, .75 * abs(weight), negated=weight < 0)
         native.W[4, 1] += .25
     check()
     alloc.individuals.add(owner.concept_id_at_row(a))

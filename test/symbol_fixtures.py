@@ -81,8 +81,10 @@ def write_place(sigma, row, input, weight, *, negated=False):
     side asked, where the row has one; else the first place reads this one (:meth:`Layers.SelectedSigma.twin`), unless it
     is the row's diagonal, which reads the value: then the not-value is read
     beside it (:meth:`Layers.SelectedSigma.add_read`): the diagonal is
-    written at one, its floor, and the not-value at ``weight`` plus one, so
-    that the input is read at ``-weight`` in all."""
+    written at nothing (below the floor learning holds it at) and the
+    not-value at ``weight``, so that the input is read at ``-weight``, the
+    slot's ``d`` (which the not-value of its own symbol joins) at
+    ``-weight``."""
     negated = bool(negated)
     # The first place of the row's list that reads the input (a stated one
     # comes first), on the side asked.
@@ -95,8 +97,8 @@ def write_place(sigma, row, input, weight, *, negated=False):
         if sigma.place_kind[other] == sigma.DIAGONAL:
             symbol = int(flat[other])
             entry = int(row) * sigma.K + int(same[0]) if len(same) else sigma.add_read(row, symbol + sigma.nSymbols)
-            sigma.set_w(other, 1.)
-            return sigma.set_w(entry, float(weight) + 1.)
+            sigma.set_w(other, 0.)
+            return sigma.set_w(entry, float(weight))
         entry = int(row) * sigma.K + int(same[0]) if len(same) else sigma.twin(other)
     if entry is None:
         raise ValueError(f'output {row} does not read input {input}')

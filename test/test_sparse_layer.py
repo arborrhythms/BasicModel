@@ -29,10 +29,10 @@ def test_add_edge_idempotent_and_grows_values():
 
 
 def test_membership_fold_uses_the_input_dtype_and_growth_keeps_parameter_precision():
-    from Layers import TernaryLayer, sigma_read
+    from Layers import NotLayer, sigma_read
     layer = SparseLayer(2, 1)
     layer.add_edge(0, 0, weight=.5)
-    field = TernaryLayer.difference(torch.tensor([[[.25, 0.]], [[.75, 0.]]], dtype=torch.float64))
+    field = NotLayer.difference(torch.tensor([[[.25, 0.]], [[.75, 0.]]], dtype=torch.float64))
     value = sigma_read(layer, field)
     assert value.dtype == field.dtype
     gradient, = torch.autograd.grad(value.sum(), layer.values)
@@ -159,16 +159,16 @@ def test_conceptual_attention_union_uses_presence_chart():
     write_entry(ly, 2, column, .5)
     u = torch.zeros(5, 1, 2)
     u[column, 0, 0] = .75
-    from Layers import TernaryLayer
-    out = ly(TernaryLayer.difference(u))
+    from Layers import NotLayer
+    out = ly(NotLayer.difference(u))
     torch.testing.assert_close(out[2], torch.tanh(torch.tensor([.5 * .75])))
     assert not out[:2].any()
 
 
 def test_conceptual_attention_empty_union_is_absent():
-    from Layers import TernaryLayer
+    from Layers import NotLayer
     ly = ConceptStore.square(3)
-    assert not ly(TernaryLayer.difference(torch.rand(4, 2, 2))).any()
+    assert not ly(NotLayer.difference(torch.rand(4, 2, 2))).any()
 
 
 # -- concept relation store (on ConceptStore, not SparseLayer)
