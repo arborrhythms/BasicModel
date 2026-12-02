@@ -18652,7 +18652,7 @@ class BasicModel(BaseModel):
     def _observe_property_units(self, ws):
         """After the ladder stem: each unit's bytes and rung-0 code are
         observed by every property row its bytes hold (``MemberCut``): the
-        bytes' codes move by use, and each row's direction, spread and side
+        bytes' codes move by use, and each row's mean, centroid and side
         displacements take the unit.  Eager, bounded by the number of units;
         no-op off the canonical path."""
         ps = getattr(self, "perceptualSpace", None)

@@ -667,7 +667,7 @@ presentation.
 | `lbgThreshold` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`; CS init) | `0.125` | A property row divides when the squared length of its stored centroid is above this. Also the default of `admissionRadius`, `sqrt(lbgThreshold)`. |
 | `lbgMinCount` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`, `Reset`) | `8` | The decayed count of observations a property row needs before it may divide. |
 | `lbgEpsilon` (WholeSpace) | `Spaces.py` (`maybe_split_property_row`) | `0.125` | How far each child's weight sits from its parent's at a division. |
-| `propertyPullDecay` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `0.001953125` | The rate at which a property row's count and mean decay per observation, and a quarter of the step by which its stored centroid is drawn toward a point. `0` keeps plain sums and holds the centroid still. |
+| `propertyPullDecay` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `0.001953125` | The rate at which a property row's count, mean and side sums decay per observation. `0` keeps plain sums. The stored centroid is a running mean over the plain count and does not use it. |
 | `codeDimension` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `8` | Dimensions of the space of member percepts' codes (`MemberCut`). |
 | `codeRate` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `0.0625` | How far a unit's members move toward their mean at each read; they move a quarter as far from a member drawn at random. |
 | `codeMinUses` (WholeSpace) | `Spaces.py` (`_build_member_cut`) | `128` | Units a member is read in before a divided property gives it to one of its two children. |

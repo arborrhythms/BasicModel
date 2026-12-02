@@ -1353,8 +1353,9 @@
       <xs:element name="lbgEpsilon" type="nonNegativeFloat" minOccurs="0"/>
       <!-- Per-observation decay of a property row's count, mean and side
            displacements: each observation of the row multiplies its past by
-           (1 - propertyPullDecay) before adding its own; its centroid steps
-           by 4 * propertyPullDecay. -->
+           (1 - propertyPullDecay) before adding its own. The row's centroid
+           does not decay: it is the running mean, 1 / n, of the points it
+           has won. -->
       <xs:element name="propertyPullDecay" type="nonNegativeFloat" minOccurs="0"/>
       <!-- Phase 4b (analysis/synthesis dual-input plan, rev. 2026-06-09):
            WholeSpace owns the top-down ANALYSIS knobs.

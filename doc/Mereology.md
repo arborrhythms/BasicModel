@@ -362,9 +362,10 @@ points of the units it held, and one centroid `c` in the space of codes.
 Taking the mean from each point centres the points on the origin, so the
 row's second centroid is the reflection `−c` and need not be stored. At
 every observation, with `z = x − mean`, the nearer of the two centroids wins
-(`c` when `c · z ≥ 0`, `−c` otherwise) and the winner is drawn toward the
-point with decay: `c += step · (s·z − c)`, `s` the winner's sign and `step`
-four times `propertyPullDecay`. The hyperplane between the two centroids
+(`c` when `c · z ≥ 0`, `−c` otherwise) and takes the point into its running
+mean: `c += (s·z − c) / n`, `s` the winner's sign and `n` the number of the
+row's observations so far, so the first point is taken whole and each later
+one counts for less. The hyperplane between the two centroids
 passes through the origin, normal to `c`. The squared length of `c` measures
 how far apart the two groups are: a single settled group leaves it near
 zero. The count and the mean decay at `propertyPullDecay`: each observation
@@ -388,12 +389,13 @@ side of the parent's, along the direction between the mean displacements
 children start with fresh centroids and may divide in turn, so the
 properties form a binary tree, saved with the model.
 
-What is fixed at a division is the cut; the membership is free to grow. The
-divided row's mean and centroid stop moving and it does not divide again. A
+A divided row does not divide again, and its mean and centroid go on moving
+as running means; what keeps the tree stable is that the centroid's step
+shrinks as `1/n` and that a member, once given, stays where it was given. A
 member of the parent is given to a child once, as that child's **analyzer
 predicate** is read from the parts rather than declared: when it has been
 admitted and read in at least `codeMinUses` units, it goes to the child on
-the side of its own code along the parent's fixed hyperplane. A member in
+the side of its own code along the parent's hyperplane as it stands then. A member in
 either child is never given to the other. At every sentence boundary each
 divided row gives the members that have since reached the bar, which is how
 a member met late, or one that joins the parent later, comes down the tree.

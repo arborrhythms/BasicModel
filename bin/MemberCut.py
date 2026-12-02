@@ -3,9 +3,12 @@
 Each property row divides its members in two by two centroids that compete
 for the points of the units it holds: at each unit, the centroid nearer the
 point takes it and is drawn toward it. The points are taken less the row's
-running mean, so the two centroids are reflections of each other through
+decayed mean, so the two centroids are reflections of each other through
 the origin; one is stored and the other is its negative, and the plane that
 separates their points passes through the origin, normal to the stored one.
+The stored centroid is the running mean of the points it has won (a point
+the reflection wins counts negated): the first point is taken whole and the
+n-th is weighted 1 / n, so its step shrinks as the row's observations grow.
 One division is one step of a binary hierarchical decomposition, and
 potentially a novel algorithm, in that its parts are known and no published statement of
 the whole was found. Its relatives: two centroids with the winner drawn
@@ -16,12 +19,14 @@ clusters the k-means solution relaxes to the first principal component
 
 The properties form a binary tree. A divided property is the whole, and its
 two children are the parts of its members: one child for the stored
-centroid's side of the plane and one for its reflection's. At the division
-the parent's mean and centroid stop moving, so its plane is the fixed cut
-that gives each of its members to one child, once, when the member has been
-read in enough units for its code to have a side. The parent keeps its
-members and may gain more; a member that joins it later goes down the same
-fixed cut. The children have centroids of their own and may divide in turn.
+centroid's side of the plane and one for its reflection's. The parent's
+mean and centroid go on moving after the division, and its plane, as it
+stands at a boundary, gives each of its members to one child, once, when the
+member has been read in enough units for its code to have a side; a member
+given to a child stays there, whatever side of the plane it lies on later.
+The parent keeps its members and may gain more; a member that joins it later
+goes down the plane as it stands then. The parent never divides again. The
+children have centroids of their own and may divide in turn.
 
 Members begin unadmitted: until a member is met, the ignoto holds it, and
 it has a slot and a code drawn at random that nothing moves. A member is
@@ -81,20 +86,25 @@ class MemberCut(nn.Module):
     and is never the member moved away from.
 
     Per property row, over the units it holds (a unit's point ``x`` is the
-    count-weighted mean of its members' codes after they moved), with one
-    rate ``decay``:
+    count-weighted mean of its members' codes after they moved); the
+    tally, the mean and the side sums decay at one rate ``decay``, and the
+    centroid does not decay:
 
     ``tally`` (rows,): the decayed count, ``n <- n * (1 - decay) + 1``.
     ``mean`` (rows, D): ``mean += (x - mean) / n``, with the new ``n``.
+    ``samples`` (rows,) int64: the plain count of the row's observations,
+    with no decay. An exact integer: int64 neither rounds nor overflows below
+    2**63, where a float32 count would stop counting at 2**24.
     ``centroid`` (rows, D): one of the row's two centroids in the space less
-    the mean; the other is ``-centroid``. Drawn at random (normal, scale
-    2**-5). With ``z = x - mean``, the winner is ``s * centroid`` with
-    ``s = +1`` when ``centroid . z >= 0`` and ``-1`` otherwise, and it is
-    drawn toward the point: ``centroid += 4 * decay * (s * z - centroid)``.
-    The step is fixed: ``1 / n`` falls to ``decay`` as the count grows and to
-    zero with no decay, and a centroid that stops moving cannot follow
-    members whose codes are still moving. Its squared length measures the
-    row's separation: the two centroids are ``2 * |centroid|`` apart.
+    the mean; the other is ``-centroid``. Zero at the start. With
+    ``z = x - mean``, the winner is ``s * centroid`` with ``s = +1`` when
+    ``centroid . z >= 0`` and ``-1`` otherwise, and the stored centroid is
+    the running mean of the ``s * z``: ``samples += 1``, then
+    ``centroid += (s * z - centroid) / samples``. At a row's first
+    observation the mean becomes the point, so ``z`` is zero and the
+    centroid stays zero; at the second it becomes half that point's ``z``.
+    Its squared length measures the row's separation: the two centroids are
+    ``2 * |centroid|`` apart.
     ``side_sums`` (2, rows, width) and ``side_tally`` (2, rows): for the units
     the positive (0) and the negative (1) centroid won, the decayed sum and
     count of the unit's displacement from the row's weight, in the weights'
@@ -109,9 +119,8 @@ class MemberCut(nn.Module):
     ``child`` (rows, 2): the two rows a row divided into, -1 until it
     divides; index 0 is the stored centroid's side, 1 its reflection's (the
     name is singular because ``children()`` is a method of every module). A
-    divided row is not updated by ``observe`` and not offered by ``pending``:
-    its mean and centroid are the fixed plane that gives members to its
-    children.
+    divided row goes on being observed like any other, and is not offered by
+    ``pending``.
 
     Per member, int64:
 
@@ -139,8 +148,9 @@ class MemberCut(nn.Module):
         codes = torch.randn(members, dimension, generator=self._generator(torch.device('cpu'))).to(device) * 2. ** -4
         held('codes', codes / codes.norm(dim=-1, keepdim=True).clamp_min(1.))
         held('mean', torch.zeros(rows, dimension, device=device))
-        held('centroid', self._centroids(rows, dimension).to(device))
+        held('centroid', torch.zeros(rows, dimension, device=device))
         held('tally', torch.zeros(rows, device=device))
+        held('samples', torch.zeros(rows, dtype=torch.long, device=device))
         held('side_sums', torch.zeros(2, rows, width, device=device))
         held('side_tally', torch.zeros(2, rows, device=device))
         held('first', torch.zeros(rows, dtype=torch.long, device=device))
@@ -160,12 +170,6 @@ class MemberCut(nn.Module):
             self._generators[key] = generator
         return self._generators[key]
 
-    def _centroids(self, rows, dimension):
-        # Scale 2**-5: in 8 dimensions the squared length is about 2**-7, and
-        # a draw long enough to pass the division threshold before the row
-        # has seen a unit is too rare to arise.
-        return torch.randn(rows, dimension, generator=self._generator(torch.device('cpu'))) * 2. ** -5
-
     def _apply(self, fn, recurse=True):
         # A float32 buffer passes through ``fn`` as its bits, so ``.half()``
         # and other dtype changes leave it float32 while a device move moves it.
@@ -179,8 +183,7 @@ class MemberCut(nn.Module):
     def observe(self, held, unit_codes, weights, counts):
         """Observe units in reading order, on the device, with no read to the host.
 
-        ``held`` (units, rows) bool: the rows that hold each unit; a divided
-        row is left as it is.
+        ``held`` (units, rows) bool: the rows that hold each unit.
         ``unit_codes`` (units, width'): each unit's code, compared with
         ``weights`` (rows, width'') on their common width.
         ``counts`` (units, members): each member's count in each unit. A
@@ -190,7 +193,7 @@ class MemberCut(nn.Module):
         if not units or not rows:
             return
         device = self.codes.device
-        held = held.to(device) & (self.child[:, 0] < 0)
+        held = held.to(device)
         counts = counts.to(device=device, dtype=torch.float32)
         total = counts.sum(-1, keepdim=True)
         present = counts > 0
@@ -210,10 +213,7 @@ class MemberCut(nn.Module):
         pick = (torch.rand(met.shape, device=device, generator=self._generator(device)) * count).long()
         others = order.gather(-1, pick.clamp_max(met.shape[-1] - 1))
         codes, mean, centroid, n = self.codes, self.mean, self.centroid, self.tally
-        # A fixed step, not 1 / n: 1 / n falls toward decay as the count grows
-        # (and to zero with no decay), and a centroid that stops moving cannot
-        # follow members whose codes are still moving.
-        step = 4. * self.decay
+        samples = self.samples
         sides = []
         unit = torch.arange(units, device=device)
         first = torch.where(held, unit[:, None], units).amin(0)
@@ -236,9 +236,13 @@ class MemberCut(nn.Module):
             mean = torch.where(on, mean + a[:, None] * (x - mean), mean)
             offset = x - mean
             negative = (offset * centroid).sum(-1) < 0
-            # The winner, the stored centroid or its reflection, drawn toward the point.
+            # The winner, the stored centroid or its reflection: the stored
+            # one is the running mean of the points it won and of the
+            # negated points its reflection won.
             sign = 1. - 2. * negative.to(torch.float32)
-            drawn = centroid + step * (sign[:, None] * offset - centroid)
+            samples = samples + mask
+            step = samples.clamp_min(1).to(torch.float32).reciprocal()
+            drawn = centroid + step[:, None] * (sign[:, None] * offset - centroid)
             centroid = torch.where(on, drawn, centroid)
             n = torch.where(mask, grown, n)
             sides.append(negative)
@@ -246,6 +250,7 @@ class MemberCut(nn.Module):
         self.mean.copy_(mean)
         self.centroid.copy_(centroid)
         self.tally.copy_(n)
+        self.samples.copy_(samples)
         # The side sums, as if the units came one at a time: a side holding
         # k units of a row in this presentation multiplies its sum by keep**k,
         # and its j-th unit enters times keep**(k - 1 - j). One matrix product
@@ -321,9 +326,9 @@ class MemberCut(nn.Module):
     @torch.no_grad()
     def divide(self, row, a, b):
         """Record ``row`` as divided into ``a`` (its stored centroid's side)
-        and ``b`` (its reflection's), and start ``a`` and ``b``: mean, tally
-        and side sums zero, a centroid drawn again. ``row``'s mean and
-        centroid are kept as they are, as its fixed plane."""
+        and ``b`` (its reflection's), and start ``a`` and ``b``: mean,
+        centroid, tally, samples and side sums zero. ``row``'s state is kept
+        and goes on moving."""
         self.child[row, 0], self.child[row, 1] = int(a), int(b)
         self.parent[[int(a), int(b)]] = int(row)
         for child in (int(a), int(b)):
@@ -332,4 +337,5 @@ class MemberCut(nn.Module):
             self.side_sums[:, child].zero_()
             self.side_tally[:, child] = 0
             self.first[child] = 0
-            self.centroid[child] = self._centroids(1, self.centroid.shape[-1])[0].to(self.centroid.device)
+            self.centroid[child].zero_()
+            self.samples[child] = 0

@@ -19985,11 +19985,11 @@ class WholeSpace(Space):
         unit-length difference of the mean displacements of the units the
         positive and the negative centroid won, ``a``'s weight is the row's
         weight + ``lbgEpsilon * d`` and ``b``'s the row's weight -
-        ``lbgEpsilon * d``; the row's weight stays. The row's mean and
-        centroid are fixed from then on, as the plane that gives its members
-        to the children; the row keeps its members. Its placed members are
-        given to the children at once (``give_to_children``), and the rest
-        at a later boundary.
+        ``lbgEpsilon * d``; the row's weight stays. The row keeps its members
+        and its mean and centroid go on moving; it never divides again. Its
+        placed members are given to the children at once by its plane as it
+        stands (``give_to_children``), and the rest at a later boundary by
+        the plane as it stands then.
 
         Returns ``(a, b)``, or None when no division happens. ``Reset``
         does not use what it returns; a caller that divides a row by hand
@@ -20033,10 +20033,11 @@ class WholeSpace(Space):
 
     def give_to_children(self, rows=None):
         """Give the members of divided rows to their children by each row's
-        fixed plane: a member of the row that is placed and that neither
-        child holds (coefficient above zero) is taught as a member (1) of the
-        child on its side and as not (0) of the other. A member a child holds
-        is not taught here, so it is not turned off and not moved.
+        plane as it stands now: a member of the row that is placed and that
+        neither child holds (coefficient above zero) is taught as a member (1)
+        of the child on its side and as not (0) of the other. A member a child
+        holds is not taught here, so it stays in that child when the plane
+        later moves across it.
 
         ``rows`` (k,) int64: the divided rows; every divided row when None.
         One tensor pass over the k rows and one ``teach``. Reads back to the
