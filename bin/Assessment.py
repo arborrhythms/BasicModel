@@ -542,6 +542,19 @@ def begin_echo_lesson(model):
     return raised
 
 
+def open_assessed_operators(language, earned):
+    """Open declared operators for the next lesson after its prerequisite age."""
+    from AgeChart import measured_rows
+    raised = []
+    for row in measured_rows():
+        if row['age'] <= earned:
+            for name in row.get('opens', ()):
+                if name in language.rule_names and not bool(language.runs(name)):
+                    language.make_available(name)
+                    raised.append(name)
+    return tuple(raised)
+
+
 def _attained_age(rows):
     """Award complete, consecutive age groups in the measured chart."""
     if not rows:
@@ -582,7 +595,8 @@ def assess_age(model, *, all_rows=True):
     earned = _attained_age(rows)
     with torch.no_grad():
         model.age.fill_(earned)
-    return dict(age=earned, rows=rows)
+    raised = open_assessed_operators(model.languageSpace, earned) if text_model else ()
+    return dict(age=earned, rows=rows, operators_raised=raised)
 
 
 def qualification(age, years):

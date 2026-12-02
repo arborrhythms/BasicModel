@@ -181,8 +181,11 @@ number of presentations.
 5. *Singing* (age 3.50): a counted sequence with a number left out is said
    whole. It is still to be talked through.
 
-The grammar is taught with reading, one rule at a time: a rule is available
-to the model only once it has been taught.
+After scoring the chart, the assessment enables the operators listed in
+the earned rows of `data/lessons/age-chart.json` that the model's grammar
+declares. Passing 1.00 opens output and the surface rule for sequences.
+Passing 1.50 opens interpretation, 1.75 opens binding, and 2.75 opens
+addition for counting. The assessment reports which flags it raised.
 
 Counting needs internal representations: what is said is not in the input, so
 it has to be something the model holds. The echo test is the first place
