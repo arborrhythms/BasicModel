@@ -19861,7 +19861,8 @@ class WholeSpace(Space):
         from PropertyPulls import PropertyPulls
         pulls = getattr(self, 'property_pulls', None)
         if pulls is None:
-            pulls = self.property_pulls = PropertyPulls(weights)
+            pulls = self.property_pulls = PropertyPulls(
+                weights, float(TheXMLConfig.space('WholeSpace', 'propertyPullDecay')))
         previous = self.__dict__.pop('_property_lbg', None)
         if previous:
             pulls.restore_records(previous)
@@ -19911,8 +19912,8 @@ class WholeSpace(Space):
         exceeds ``lbgThreshold`` after at least ``lbgMinCount`` pulls, the
         row moves to ``old + eps*d``, a fresh row is admitted at
         ``old - eps*d`` (``d`` the unit mean displacement) and acquires as
-        its predicate the bytes of the pulls on that side; returns the new
-        row or None."""
+        its predicate the bytes whose summed displacement, projected on
+        ``d``, is below zero; returns the new row or None."""
         if self.__dict__.get('_property_lbg'):
             self._prepare_property_pulls(self.subspace.what.getW())
         pulls = getattr(self, 'property_pulls', None)
@@ -19947,7 +19948,7 @@ class WholeSpace(Space):
                 W.data[int(row), :d].copy_(old + eps * direction.to(W.device, W.dtype))
                 W.data[new_row, :d].copy_(old - eps * direction.to(W.device, W.dtype))
         ids = torch.arange(256, device=W.device)
-        target = pulls.split_bytes(row, n, direction).to(device=W.device, dtype=torch.float32)
+        target = pulls.split_bytes(row, direction).to(device=W.device, dtype=torch.float32)
         cb.primitive_properties.teach(new_row, ids, target)
         self.__dict__["_predicate_byte_lut"] = None
         self._prime_predicate_masks()

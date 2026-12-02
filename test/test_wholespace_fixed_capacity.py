@@ -59,8 +59,9 @@ def _pending_split(ws):
     W = ws.subspace.what.W
     width = W.shape[-1]
     mean = torch.ones(width)
-    ws._property_lbg = {0: dict(n=8, sum=mean * 8, sq=mean * 24,
-        pulls=[(mean, b'a'), (-mean, b'b')])}
+    sums = torch.zeros(256, width)
+    sums[ord('a')], sums[ord('b')] = mean, -mean
+    ws._property_lbg = {0: dict(n=8, sum=mean * 8, sq=mean * 24, bytes=sums)}
     ws._lbg_threshold, ws._lbg_min_count = .5, 8
 
 
@@ -132,11 +133,29 @@ def test_empty_wholespace_inventory_has_no_parameter_identity_to_freeze():
     assert ws.getParameters() == []
 
 
-def test_property_pull_history_wrap_preserves_lifetime_moments_and_repeated_byte_votes():
+def _quarters(generator, *shape):
+    """Multiples of a quarter: their float sums are exact in any order."""
+    return torch.randint(-8, 9, shape, generator=generator).float() / 4
+
+
+def _hand_sums(observations, rows, width, keep=1.):
+    """Per row and byte, the sum of (the unit's count of the byte) times
+    (the unit's displacement from the row) over the units the row holds,
+    taken one unit at a time: each unit of a row first multiplies that
+    row's sums by ``keep``."""
+    sums = torch.zeros(rows, 256, width)
+    for held, codes, weights, letters in observations:
+        for i, row in held.nonzero().tolist():
+            sums[row] = sums[row] * keep + letters[i].float()[:, None] * (codes[i] - weights[row])[None]
+    return sums
+
+
+def test_property_pulls_without_decay_hold_the_plain_sums_of_displacement_by_byte():
     from PropertyPulls import PropertyPulls, byte_counts
 
     weights = torch.tensor([[0.25, -0.5], [-0.75, 1.5]])
-    pulls = PropertyPulls(weights)
+    pulls = PropertyPulls(weights, 0)
+    assert pulls.byte_pulls.shape == (2, 256, 2) and pulls.byte_pulls.dtype == torch.int32
     raw = torch.tensor([[0, 7, 7, 255, 0, 23]])
     units = torch.tensor([[[0, 2], [2, 5], [0, 0]]])
     hist = byte_counts(raw, units)[0]
@@ -144,34 +163,115 @@ def test_property_pull_history_wrap_preserves_lifetime_moments_and_repeated_byte
     assert hist[1, 7] == hist[1, 255] == hist[1, 0] == 1
     assert not hist[2].any() and hist.sum() == 5
     generator = torch.Generator().manual_seed(447)
-    records = [[], []]
-    total = torch.zeros_like(weights)
-    squared = torch.zeros_like(weights)
+    observations, total, squared = [], torch.zeros_like(weights), torch.zeros_like(weights)
     for n in (7, 518, 13):
-        codes = torch.randn(n, 2, generator=generator)
+        codes = _quarters(generator, n, 2)
         held = torch.stack((torch.arange(n) % 3 != 0, torch.ones(n, dtype=torch.bool)), -1)
-        bytes_ = torch.randint(0, 256, (n, 3), generator=generator)
-        # The second copy of each spelling gives repeated bytes two votes.
+        bytes_ = torch.randint(0, 64, (n, 3), generator=generator)
+        # The second copy of each spelling counts each byte twice.
         letters = torch.zeros(n, 256, dtype=torch.int32).scatter_add_(
             1, bytes_, torch.full_like(bytes_, 2, dtype=torch.int32))
         pulls.observe(held, codes, weights, letters)
+        observations.append((held, codes, weights, letters))
         for i, row in held.nonzero().tolist():
             delta = codes[i] - weights[row]
             total[row] += delta
             squared[row] += delta.square()
-            records[row].append((delta, letters[i]))
     assert torch.equal(pulls.moments.view(torch.float32), torch.stack((total, squared)))
+    # With no decay every observation counts in full, all 538 of them.
+    sums = _hand_sums(observations, 2, 2)
+    assert torch.equal(pulls.byte_pulls.view(torch.float32), sums)
     assert pulls.pending(1) == [1, 0]
-    for row, recent in enumerate(records):
-        assert pulls.count[row] == len(recent)
-        direction = torch.tensor([0.5, -1.75])
-        votes = sum((bits if (delta * direction).sum() >= 0 else -bits)
-                    for delta, bits in recent[-512:])
-        assert torch.equal(pulls.split_bytes(row, len(recent), direction), votes < 0)
+    direction = torch.tensor([0.5, -1.75])
+    for row in range(2):
+        assert pulls.count[row] == sum(int(h[:, row].sum()) for h, *_ in observations)
+        side = pulls.split_bytes(row, direction)
+        assert torch.equal(side, sums[row] @ direction < 0)
+        # A byte never seen has a zero sum and is not on the negative side.
+        assert not side[64:].any()
     pulls.reset_row(1)
     assert pulls.pending(1) == [0]
+    assert not pulls.byte_pulls[1].any() and not pulls.split_bytes(1, direction).any()
     pulls.half()
     assert torch.equal(pulls.moments.view(torch.float32)[0, 0], total[0])
+    assert torch.equal(pulls.byte_pulls.view(torch.float32)[0], sums[0])
+
+
+def test_property_byte_sums_decay_once_per_observation_of_their_row():
+    """Each unit of a row multiplies the row's byte sums by (1 - decay)
+    before adding its own; a presentation of several units equals their
+    observation one at a time, in order."""
+    from PropertyPulls import PropertyPulls
+    generator = torch.Generator().manual_seed(29)
+    weights = _quarters(generator, 3, 2)
+    # A decay of a half keeps every sum here exact in float32.
+    batch, single = PropertyPulls(weights, 2 ** -1), PropertyPulls(weights, 2 ** -1)
+    observations = []
+    for n in (3, 5, 4):
+        held = torch.rand(n, 3, generator=generator) < .6
+        held[:, 2] = False
+        codes = _quarters(generator, n, 2)
+        bytes_ = torch.randint(0, 64, (n, 3), generator=generator)
+        letters = torch.zeros(n, 256, dtype=torch.int32).scatter_add_(
+            1, bytes_, torch.ones_like(bytes_, dtype=torch.int32))
+        batch.observe(held, codes, weights, letters)
+        for u in range(n):
+            single.observe(held[u:u + 1], codes[u:u + 1], weights, letters[u:u + 1])
+        observations.append((held, codes, weights, letters))
+    assert batch.count[:2].min() > 1
+    assert torch.equal(batch.byte_pulls.view(torch.float32), _hand_sums(observations, 3, 2, keep=.5))
+    assert torch.equal(batch.byte_pulls, single.byte_pulls)
+    assert torch.equal(batch.moments, single.moments) and torch.equal(batch.count, single.count)
+
+
+def test_an_observation_keeps_a_share_of_its_sum_to_the_power_of_later_observations():
+    from PropertyPulls import PropertyPulls
+    decay = 2 ** -9
+    keep = torch.tensor(1 - decay)
+    weights = torch.zeros(3, 2)
+    one, many = PropertyPulls(weights, decay), PropertyPulls(weights, decay)
+    first = torch.zeros(2, 256, dtype=torch.int32)
+    first[0, ord('q')] = first[1, ord('q')] = 1
+    held = torch.tensor([[True, False, False], [False, False, True]])
+    old = torch.tensor([[1.5, -2.], [.75, .25]])
+    for pulls in (one, many):
+        pulls.observe(held, old, weights, first)
+    rows_kept = one.byte_pulls[2].clone()
+    later = torch.zeros(1, 256, dtype=torch.int32)
+    later[0, ord('z')] = 1
+    n = 37
+    for _ in range(n):
+        one.observe(held[:1], torch.tensor([[1., 1.]]), weights, later)
+    many.observe(held[:1].expand(n, 3), torch.ones(n, 2), weights, later.expand(n, 256))
+    # Observed one at a time, the old share is multiplied by (1 - decay) n times;
+    # in one presentation, by (1 - decay)**n.
+    share = old[0]
+    for _ in range(n):
+        share = share * keep
+    assert torch.equal(one.byte_pulls.view(torch.float32)[0, ord('q')], share)
+    assert torch.equal(many.byte_pulls.view(torch.float32)[0, ord('q')], old[0] * keep ** n)
+    # A row not observed does not decay.
+    assert torch.equal(one.byte_pulls[2], rows_kept) and torch.equal(many.byte_pulls[2], rows_kept)
+    assert torch.equal(rows_kept.view(torch.float32)[ord('q')], old[1])
+
+
+def test_a_division_sends_a_byte_by_the_sign_of_its_summed_displacement():
+    """One unit with a small displacement along the direction and one with a
+    large displacement against it: the byte both hold goes to the negative
+    side, by the sum, though one unit lies on each side."""
+    from PropertyPulls import PropertyPulls
+    weights = torch.zeros(3, 2)
+    pulls = PropertyPulls(weights, 0)
+    held = torch.tensor([[True, False, False], [True, False, False]])
+    codes = torch.tensor([[0.25, 0.], [-4., 0.]])
+    letters = torch.zeros(2, 256, dtype=torch.int32)
+    letters[0, ord('x')] = letters[1, ord('x')] = 1
+    letters[0, ord('p')] = letters[1, ord('n')] = 1
+    pulls.observe(held, codes, weights, letters)
+    side = pulls.split_bytes(0, torch.tensor([1., 0.]))
+    assert side.nonzero().flatten().tolist() == sorted((ord('x'), ord('n')))
+    # A row never observed votes for no byte.
+    assert not pulls.split_bytes(1, torch.tensor([1., 0.])).any()
 
 
 def _no_host_reads(monkeypatch, allowed=()):
@@ -194,7 +294,7 @@ def _no_host_reads(monkeypatch, allowed=()):
 
 
 def _observation(generator, n, rows, held_rows):
-    codes = torch.randn(n, 2, generator=generator)
+    codes = _quarters(generator, n, 2)
     held = torch.zeros(n, rows, dtype=torch.bool)
     held[:, held_rows] = True
     bytes_ = torch.randint(0, 256, (n, 3), generator=generator)
@@ -206,7 +306,7 @@ def _observation(generator, n, rows, held_rows):
 def test_an_observation_where_every_row_is_seated_reads_nothing_back_to_the_host(monkeypatch):
     from PropertyPulls import PropertyPulls
     weights = torch.randn(6, 2, generator=torch.Generator().manual_seed(3))
-    pulls = PropertyPulls(weights)
+    pulls = PropertyPulls(weights, 2 ** -9)
     assert pulls.row_of is None
     observation = _observation(torch.Generator().manual_seed(5), 9, 6, [1, 4])
     with monkeypatch.context() as patch:
@@ -215,20 +315,21 @@ def test_an_observation_where_every_row_is_seated_reads_nothing_back_to_the_host
     assert pulls.count.tolist() == [0, 9, 0, 0, 9, 0]
 
 
-def test_wide_pull_histories_take_the_seat_observed_longest_ago(monkeypatch):
+def test_wide_byte_sums_take_the_seat_observed_longest_ago(monkeypatch):
     """With more rows than seats, a row takes a seat when it is observed.
     When none is free, the row observed longest ago gives up its seat and
-    starts again; the rows that keep their seats read as they would with a
-    seat for every row."""
+    starts again; a row taking a seat starts from zero, and the rows that
+    keep their seats hold the sums they would with a seat for every row."""
     from PropertyPulls import PropertyPulls
 
     class Narrow(PropertyPulls):
         SEATS = 2
 
     generator = torch.Generator().manual_seed(11)
-    weights = torch.randn(5, 2, generator=generator)
-    wide, dense = Narrow(weights), PropertyPulls(weights)
-    assert wide.row_of is not None and wide.deltas.shape[0] == 2 and dense.row_of is None
+    weights = _quarters(generator, 5, 2)
+    # A decay of a half keeps every sum here exact in float32.
+    wide, dense = Narrow(weights, 2 ** -1), PropertyPulls(weights, 2 ** -1)
+    assert wide.row_of is not None and wide.byte_pulls.shape == (2, 256, 2) and dense.row_of is None
     direction = torch.tensor([0.5, -1.75])
 
     def observe(n, rows):
@@ -239,12 +340,17 @@ def test_wide_pull_histories_take_the_seat_observed_longest_ago(monkeypatch):
         # One read of how many rows are held, and no other.
         assert counts == {'nonzero': 1}
         dense.observe(observation[0], observation[1], weights, observation[2])
+        return observation[0], observation[1], weights, observation[2]
+
+    def sums(row):
+        return wide.byte_pulls.view(torch.float32)[int(wide.seat_of[row])]
 
     def same_as_dense(row):
         n = int(dense.count[row])
         assert int(wide.count[row]) == n
         assert torch.equal(wide.moments[:, row], dense.moments[:, row])
-        assert torch.equal(wide.split_bytes(row, n, direction), dense.split_bytes(row, n, direction))
+        assert torch.equal(sums(row), dense.byte_pulls.view(torch.float32)[row])
+        assert torch.equal(wide.split_bytes(row, direction), dense.split_bytes(row, direction))
 
     observe(4, [3])
     observe(3, [0])
@@ -254,30 +360,45 @@ def test_wide_pull_histories_take_the_seat_observed_longest_ago(monkeypatch):
     observe(6, [4])                      # no seat is free: row 0 gives up its seat
     assert sorted(wide.row_of.tolist()) == [3, 4]
     assert int(wide.seat_of[0]) == -1 and int(wide.count[0]) == 0 and not wide.moments[:, 0].any()
-    assert not wide.split_bytes(0, 3, direction).any()
+    assert not wide.split_bytes(0, direction).any()
     same_as_dense(3), same_as_dense(4)
-    observe(2, [0])                      # row 0 comes back and starts again, on row 3's seat
+    last = observe(2, [0])               # row 0 comes back and starts again, on row 3's seat
     assert sorted(wide.row_of.tolist()) == [0, 4]
     assert int(wide.count[0]) == 2 and int(wide.count[3]) == 0 and int(wide.seat_of[3]) == -1
+    # Row 0 starts from zero: its sums are those of this observation alone.
+    assert torch.equal(sums(0), _hand_sums([last], 5, 2, keep=.5)[0])
     same_as_dense(4)
     # More rows held at once than there are seats: the first two are observed.
     observe(1, [1, 2, 4])
     assert sorted(wide.row_of.tolist()) == [1, 2]
     assert wide.count.tolist() == [0, 1, 1, 0, 0]
+    same_as_dense(1), same_as_dense(2)
 
 
-def test_restored_pull_records_keep_their_statistics_when_they_take_a_seat():
+def test_restored_row_records_keep_their_sums_when_they_take_a_seat():
     from PropertyPulls import PropertyPulls
 
     class Narrow(PropertyPulls):
         SEATS = 2
 
     weights = torch.zeros(5, 2)
-    pulls = Narrow(weights)
+    pulls = Narrow(weights, 2 ** -9)
     delta = torch.tensor([1., -2.])
-    record = dict(n=3, sum=3 * delta, sq=3 * delta.square(), pulls=[(delta, b'ab')] * 3)
+    byte_sums = torch.zeros(256, 2)
+    byte_sums[ord('a')] = byte_sums[ord('b')] = 3 * delta
+    record = dict(n=3, sum=3 * delta, sq=3 * delta.square(), bytes=byte_sums)
     pulls.restore_records({4: record})
     assert int(pulls.count[4]) == 3 and int(pulls.seat_of[4]) >= 0
     assert torch.equal(pulls.moments.view(torch.float32)[:, 4], torch.stack((3 * delta, 3 * delta.square())))
-    votes = pulls.split_bytes(4, 3, torch.tensor([-1., 0.]))
+    assert torch.equal(pulls.byte_pulls.view(torch.float32)[int(pulls.seat_of[4])], byte_sums)
+    votes = pulls.split_bytes(4, torch.tensor([-1., 0.]))
     assert votes[ord('a')] and votes[ord('b')] and int(votes.sum()) == 2
+
+
+def test_a_row_record_without_byte_sums_is_refused():
+    from PropertyPulls import PropertyPulls
+    pulls = PropertyPulls(torch.zeros(5, 2), 2 ** -9)
+    delta = torch.tensor([1., -2.])
+    record = dict(n=3, sum=3 * delta, sq=3 * delta.square(), pulls=[(delta, b'ab')] * 3)
+    with pytest.raises(ValueError, match='holds no byte sums'):
+        pulls.restore_records({4: record})
