@@ -399,7 +399,10 @@ Standing rules:
      and LTM have no place.
    - **The Pi as `L D U`, inverted in the same way** (Alec, 2026-12-03: "PI should be LDU
      also, inverted in the same way"; [the Sigma4 spec](doc/plans/2026-12-02-item1-3-sigma4.md)
-     section 3.2a). The Pi over the symbols is factored in the log domain with a pivot
+     section 3.2a; and of the symbols' Pi, which is sparse, 2026-12-03: "the solution is the
+     same as for Concepts: put a square wiring matrix in front, all allow the LUD of the PI to
+     do an inversion"). The symbols' Pi has no wiring in front of it: a symbol reads the
+     concepts its entries name. The Pi over the symbols is factored in the log domain with a pivot
      (`SparsePiLDU`); the first Pi over the basic percepts is not factored
      (`OrderZero.SparsePiLayer3`). With it, the value put back at a place of an image: where
      a pixel's row and a thing's row both give one back the lesser is kept today
