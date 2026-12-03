@@ -58,6 +58,11 @@ def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
     from util import TheXMLConfig
     from What import What
     data = model.inputSpace.data
+    # The data is shared by every model of the process: what the lesson
+    # sets is put back when it ends.
+    names = ('has_supervised_outputs', 'text_answers', 'grammar_lessons', 'train_input', 'train_output')
+    saved = {name: getattr(data, name) for name in names}
+    saved_addresses = data.source_addresses.get('train')
     data.has_supervised_outputs = True
     data.text_answers = {'train': list(words)}
     data.grammar_lessons = {'train': [dict(text=word, tree=0, generation=dict(
@@ -66,15 +71,23 @@ def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
     data.train_output = [torch.zeros(1) for _ in words]
     data.source_addresses['train'] = [dict(split='train', document=i, external_id=f'naming-{i}', sentence=0)
                                       for i in range(len(words))]
-    optimizer = model.getOptimizer(lr=float(TheXMLConfig.get('architecture.training.learningRate')))
-    for _ in range(rounds):
-        for index, word in enumerate(words):
-            model.train()
-            model.runBatch(train=True, batchNum=index, batchSize=1, split='train', optimizer=optimizer,
-                           batch_override=(model.inputSpace.prepInput([word]), torch.zeros(1, 1)),
-                           source_rows=[index], questions=(What.supervised(index, prompt=word),))
-            model.End()
-    model.eval()
+    try:
+        optimizer = model.getOptimizer(lr=float(TheXMLConfig.get('architecture.training.learningRate')))
+        for _ in range(rounds):
+            for index, word in enumerate(words):
+                model.train()
+                model.runBatch(train=True, batchNum=index, batchSize=1, split='train', optimizer=optimizer,
+                               batch_override=(model.inputSpace.prepInput([word]), torch.zeros(1, 1)),
+                               source_rows=[index], questions=(What.supervised(index, prompt=word),))
+                model.End()
+        model.eval()
+    finally:
+        for name, value in saved.items():
+            setattr(data, name, value)
+        if saved_addresses is None:
+            data.source_addresses.pop('train', None)
+        else:
+            data.source_addresses['train'] = saved_addresses
 
 
 def name_then_output(model):

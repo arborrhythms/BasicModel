@@ -151,22 +151,65 @@ Standing rules:
      between neighbouring levels are its part structure, and a lookup adjusts the neighbouring
      parts. Still open: `OrderZero.read_word` reads a signed match. Closed: the trace's decay is
      exponential, as built.
-   - **Tests.** Failing and left so, each with Alec's written ok in `test/failures_ok.txt`:
-     `test_81_expectation_restores_the_omitted_native_word` and
-     `test_the_answer_depends_on_the_spoken_request` (with the meta-concept). Marked as expected
-     failures on his word (2026-12-02): `test_32a` and `test_32b` of `test_item17_looks` (moved
-     to item 1.35) and the native packing after training in `test_one_backward_standing` (a
-     sentence read in a packed batch after training differs from the same sentence read alone;
-     it fails with a signed Sigma too; cause not found). Failing with no ok yet: the
-     meta-concept stages B and C; `test_refine_raise::test_context_observer` (the test feeds a
-     field that holds only the "both" measure, never set at order zero); four cases of
-     `test_item17_symbols` (causes not found). Marked `intermittent`:
-     `test_partition_isolation`, `test_n7_the_corpus`, `test_84`, the MPS timing;
-     `test_form_subspaces::test_native_lesson_certificate` also fails now and then and is not
-     marked. `slow`: the compiled lesson step (unmeasured) and the gate over several looks. Last
-     complete `make test`, 2026-11-27 on `77be043b5f`
-     (`output/tests/20261127-154424-d145ef`): 7,864 cases, 6 failed. The commits after it are
-     covered by tests of the files near each change and by no complete run.
+   - **Tests.** Last complete `make test`: 2026-12-03 on `fbd6652c87`
+     (`output/tests/20261203-004054-d01ee5`), 8,029 cases, 39 failed, none stopped on memory.
+     Two of the 39 were repaired after it and pass when their files are run
+     (`test_interpret_bias`, which now teaches its words, and `test_item18_idea_read`, which a
+     lesson helper had left data for); the 37 left, by cause, each case diagnosed unless it
+     says otherwise ([the plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md)
+     §9.17.5.18 holds Alec's answers of 2026-12-02 in his words):
+     - *With Alec's written ok* (`test/failures_ok.txt`):
+       `test_81_expectation_restores_the_omitted_native_word`,
+       `test_the_answer_depends_on_the_spoken_request`.
+     - *Waiting on Sigma4* (item 1.3): `test_order0_unions_alternative_percept_conjunctions`
+       (2; two concepts that deny each other's members give one a weight of two);
+       `test_percept_answer_keeps_live_meaning…` (an idea held equally for and against comes
+       back as nothing); `test_intervals_generalize…`, `test_point_and_native_read…` and
+       `test_bind_percept_collection…` (2) (a stated member starts on a side drawn at even
+       odds).
+     - *Waiting on the traced reading loop* (item 1.3):
+       `test_xor_weights_change_after_one_epoch`, `test_objective_ownership` (which also
+       waits on which error moves the order-zero Sigma).
+     - *Waiting on the put-back by graded presence* (Alec: "take the centroid of the closest
+       parts and wholes"; not yet specified): `test_e7_put_back…` (2), `test_f1_an_image_out`
+       and `test_62_33b_what_is_where` (a request for one concept reaches other rows through
+       entries at their random starts, and the lesser of two values given back is kept);
+       `test_v2_input_in_0_to_1` (a silent field gives back up to 0.08, the share of the
+       inputs one step back being taken out where nothing is read); `test_c4_put_back`
+       (2 of 8 images off by about 3e-4) and `test_c3_in_the_field`, neither traced.
+     - *Open with Alec, each with its options in the plan or the notes of 2026-12-02*:
+       `test_51` (2) and `test_52` (an exact proof needs a match of exactly one and a taught
+       object matches its own row at about 0.995); `test_forward_discard` and
+       `test_forced_not_and_or_descend…` (a word's place band is stored scaled down and
+       decodes to the wrong place; teaching does not mend it; the line that scales it is not
+       found); `test_50c`, `test_50d` (a determiner drops out of a taught close, more with
+       more teaching); `test_view_and_serve_surface…` (its fixture, shared by seven tests by
+       row number, is untaught); `test_looks_extend_one_head…` (a leaf with no named word
+       over its span is stored with no referent); `test_native_typed_slots…` (the eager
+       forward drops the property graph at `Start`, so the test cannot hold it);
+       `test_missing_surface_snapshot…` (a word with no object still spells itself and stays
+       a candidate); `test_omission_target_one…` (`MemberCut` draws from its own generator,
+       so two builds never hold the same codes); `test_live_grammar_uses_sparse_index…` (a
+       word's code is no longer its identity form after training);
+       `test_native_lesson_certificate` (`FeatureTable.forms` averages the wiring's
+       neighbours with a concept's own members; fails about one run in two).
+     - *Waiting on item 1.3's alternation*: `test_item14_meta_concept` stage B.
+     - *Not diagnosed*: `test_item55_mechanisms::test_surface_inverses` (the stack holds two
+       units where three are expected; failing since before `a9df7c9a21`);
+       `test_checkpoint_certifies_sampled_and_evaluation_reading` (the reader takes the units
+       in reverse order and never the first); `test_the_leaf_filled_by_its_concepts_inverse`
+       (another word is read back, nine runs in ten).
+     - *A timing bound under load*:
+       `test_soft_superposition_training_update_convergence_and_timing` (0.026 s against
+       0.02 in the full run; passes alone).
+     Marked as expected failures on his word (2026-12-02): `test_32a` and `test_32b` of
+     `test_item17_looks` (item 1.35) and the native packing after training in
+     `test_one_backward_standing`. Marked `intermittent`: `test_partition_isolation`,
+     `test_n7_the_corpus`, `test_84`, the MPS timing. `slow`: the compiled lesson step
+     (unmeasured) and the gate over several looks. Cases marked `large_memory` run one to a
+     worker under a cap of 32 GiB or the whole allowance (Alec: "Raise the cap"); the
+     largest, `test_one_whole_inventory_on_every_configuration[BasicModel.xml]`, measures
+     8.4 GiB.
    - **Closed at submission (Alec, 2026-12-02).** A promoted entry starts at a random size
      ("start the entry at a random size"), by the start rule of the Sigma it enters
      (`sigmaStartScale`). Promotion is between sentences, through `kind_entry`; a growth trial

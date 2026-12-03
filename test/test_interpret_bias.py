@@ -23,6 +23,10 @@ def test_fresh_reader_interprets_each_word_once(monkeypatch, eager_reading):
     # (sigma-pi §21, rule 20): the words exist before the reading observed.
     from nomination_fixtures import nominated_forms
     nominated_forms(model, [text])
+    # A model is taught its words before its reading is tested (Alec,
+    # 2026-12-02): an untaught word may read against and be passed over.
+    from taught_cut import present
+    present(model, [text] * 32, model.getOptimizer(lr=1e-3))
     model.eval()
     bricks, words, offers, calls = [], [], [], []
     observe, remember, run = ModelAttention.observe_percept, SentenceField.remember, Looks.run
