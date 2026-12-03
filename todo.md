@@ -363,6 +363,14 @@ Standing rules:
      transposed factors, trained toward the pseudoinverse by the reconstruction error. As
      built, the way back solves square factors through a pivot for each concept and gives
      each input the mean of the four symbols that point at it.
+   - **The Pi as `L D U`, inverted in the same way** (Alec, 2026-12-03: "PI should be LDU
+     also, inverted in the same way"; [the Sigma4 spec](doc/plans/2026-12-02-item1-3-sigma4.md)
+     section 3.2a). The Pi over the symbols is factored in the log domain with a pivot
+     (`SparsePiLDU`); the first Pi over the basic percepts is not factored
+     (`OrderZero.SparsePiLayer3`). With it, the value put back at a place of an image: where
+     a pixel's row and a thing's row both give one back the lesser is kept today
+     (`bin/NumericPercepts.py`, `bin/ImagePercepts.py`), and seven tests fail on it; his
+     words, "Can we weight the reconstruction, so that experience teaches it?".
    - **No Python in the traced reading loop** (Alec, 2026-12-02: "compiling always doesnt sound
      like a bad idea", then "please add the removal of the python to item 1.3").
      `torch.while_loop` traces the reading loop's body whenever a compile backend is set, also
