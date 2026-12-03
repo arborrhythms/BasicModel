@@ -1053,8 +1053,10 @@ def test_a_checkpoint_keeps_the_ladders():
     for key, row in rows.items():
         again._tensor_rows[key] = row
         again._tensor_row_keys[row] = key
-        if key[0] == 'concept':
-            again.symbol_table.principal(row, key[1])
+    # Every row's symbol is made again from the rows, the rungs' and the
+    # tied concept's included.
+    again.symbol_table.restore(store.symbol_table.state(), again.symbol_rows())
+    assert again.symbol_table.made() == store.symbol_table.made() == sorted(rows.values())
     again.load_orders_state(saved)
     assert again.ladders() == store.ladders() and again.tied(A) == store.tied(A)
     assert again.tied_pairs() == store.tied_pairs()
