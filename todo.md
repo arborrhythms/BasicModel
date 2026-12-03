@@ -318,7 +318,7 @@ Standing rules:
      sums from the two squashed lanes, at every order, so the bound does not apply to it.
    - Not in this item: what states an entry by rule at the moment of a statement, and
      `SentenceLooks.where_match`, stay as they are until item 1.3 removes them.
-- **1.3. A shared `extend()`** ([the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
+- **1.3. A shared `extend()`** (built after item 1.2; [the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
    major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
    compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
    Every grammatical operator has its forward and inverse action on points, and the conceptual
@@ -495,7 +495,8 @@ Standing rules:
      simple forgetting are this item's too, and it is likely to be split in two for two LLMs
      (Alec, 2026-12-01). To specify.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
-   the measurement. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
+   the measurement. It is built before item 1.3 (Alec, 2026-12-03: "I think it makes most
+   sense to do 1.2 before 1.3"), and leaves alone the code that item 1.3 removes. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
    and learned and the Sigma to be made sparse with admission, neither yet timed; the levers and
    hot spots listed under item 1.

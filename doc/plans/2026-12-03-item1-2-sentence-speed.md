@@ -234,6 +234,10 @@ alike.
 - Every new default goes in `data/model.xml` and `data/model.xsd`. A constant set by hand is
   a power of two.
 - Reconstruction runs on every sentence (§2).
+- Item 1.2 is built before item 1.3. Do not rework code that item 1.3 removes: a host read
+  inside a function that [the Sigma4 spec](2026-12-02-item1-3-sigma4.md) lists for removal
+  (its section 5, step 1) is left as it is, unless the step 0 profile shows it among the
+  largest costs of a sentence.
 - Docs describe what exists, in plain terms, with no history.
 - Commit locally after each step, with a clear message. Do not push.
 - The complete `make test` runs once, at the end. Do not change `bin/`, `test/` or `data/`
@@ -278,5 +282,7 @@ Then, one at a time, each committed locally with its targeted tests passing:
 
 Do not run reconstruction less often. No skip, xfail, seed pinning or loosened tolerance.
 No second code path or switch. Defaults in data/model.xml and data/model.xsd, powers of two.
+Leave host reads in functions that doc/plans/2026-12-02-item1-3-sigma4.md removes, unless
+the profile shows them among the largest costs.
 Do not push. Questions on design go to Alec with options.
 ~~~
