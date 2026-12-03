@@ -3707,9 +3707,6 @@ class MTM1(LTM1):
     concept rows, ``kinds`` and ``orders``, and over the symbols,
     ``members``; a look reads its offers from them for what is present.
     """
-    trial_columns = ('refs', 'ref_kinds', 'activity', 'entered_at', 'read_count', 'held',
-                     'gathered', 'gathered_low', 'totals')
-
     def __init__(self, capacity, *, strength, hold=3, inventory=0, things=0):
         # As in STM1, zero is reserved. The two ordered coordinates are
         # a kind and an entry in its symbol table.
@@ -3733,11 +3730,6 @@ class MTM1(LTM1):
         self._symbols_read = None
         # The most things present at one look whose offers are read.
         self.thing_width = int(things)
-
-    def fork(self):
-        other = type(self)(self.capacity - 1, strength=self.strength, hold=self.hold).to(self.activity)
-        other.reset_from(self)
-        return other
 
     def read_symbols(self, owner):
         """``kinds``: the concept on each row able to be a kind (order one
@@ -3773,45 +3765,6 @@ class MTM1(LTM1):
         self.orders.copy_(orders)
         self.members.copy_(members)
         self._symbols_read = stamp
-
-    def pack_trial_columns(self):
-        """Make the mutable columns views into one transfer per storage dtype."""
-        groups = {}
-        for name in self.trial_columns:
-            groups.setdefault(self._buffers[name].dtype, []).append(name)
-        slabs = []
-        for names in groups.values():
-            columns = [self._buffers[name] for name in names]
-            slab = torch.cat([column.reshape(-1) for column in columns])
-            views = slab.split([column.numel() for column in columns])
-            for name, view, column in zip(names, views, columns, strict=True):
-                self._buffers[name] = view.view_as(column)
-            slabs.append(slab)
-        self._trial_slabs = tuple(slabs)
-
-    def _apply(self, fn, recurse=True):
-        # A dtype/device move replaces registered buffers independently.
-        # Rebind them to their new device before the next fork.
-        packed = self.__dict__.pop('_trial_slabs', None)
-        super()._apply(fn, recurse)
-        if packed is not None:
-            self.pack_trial_columns()
-        return self
-
-    def reset_from(self, source):
-        target = getattr(self, '_trial_slabs', None)
-        origin = getattr(source, '_trial_slabs', None)
-        if target is not None and origin is not None:
-            for destination, column in zip(target, origin, strict=True):
-                destination.copy_(column)
-        else:
-            for name in self.trial_columns:
-                getattr(self, name).copy_(getattr(source, name))
-        # Its independent version counter describes only occupancy changes.
-        self.count.copy_(source.count)
-        occupied = source._known_count()
-        if occupied is not None:
-            self._remember_count(occupied)
 
     def publish(self, promoted):
         """Return new edges and record the remaining extent in the same transfer."""
@@ -3978,9 +3931,6 @@ class MTMPairRows(MTM1):
     ``pair_rows[:pair_count]``: the pairs promoted, in promotion order; the
     spread reads them as symbols (:func:`ConceptSpread.structure`).
     """
-    trial_columns = (*MTM1.trial_columns, 'tally_refs', 'tally_time', 'tally_clock',
-                     'mass_bits', 'gradient_bits', 'value_bits')
-
     def __init__(self, capacity, *, strength, hold=3):
         super().__init__(capacity, strength=strength, hold=hold)
         room = 16 * capacity
@@ -4006,12 +3956,6 @@ class MTMPairRows(MTM1):
         if len(self._retained_pairs) < observations:
             self._retained_pairs = self.refs.new_empty(observations, self.capacity - 1, 2)
         return self._retained_pairs[:observations]
-
-    def reset_from(self, source):
-        super().reset_from(source)
-        self._reserve_promoted_pairs(source.pair_count)
-        self.pair_rows[:source.pair_count].copy_(source.promoted_pairs())
-        self.pair_count = source.pair_count
 
     def _reserve_promoted_pairs(self, count):
         # The candidate tallies bound a single look. Its accepted pairs also

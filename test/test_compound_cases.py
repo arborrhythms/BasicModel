@@ -106,7 +106,7 @@ def test_observed_reverse_closure_matches_signed_sparse_descent_under_fullgraph(
         # The gradient-bearing reader is the sparse reference with exact
         # convergence and its original tie pullback.
         expected = cs.cs_reverse_presence(field.clone().requires_grad_(), observed=observed,
-                                          inventory_rows=addresses, stream_batch=False)
+                                          inventory_rows=addresses)
         source = thing_lanes(view, observed.reshape(4, 4, 2))
         bias = source.new_zeros(1, 4, 2)
         bias[..., 0] = 1

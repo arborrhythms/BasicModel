@@ -167,9 +167,10 @@ Standing rules:
      complete `make test`, 2026-11-27 on `77be043b5f`
      (`output/tests/20261127-154424-d145ef`): 7,864 cases, 6 failed. The commits after it are
      covered by tests of the files near each change and by no complete run.
-   - **Closed at submission (Alec, 2026-12-02).** A growth trial's promoted entry starts at a
-     random size ("start the entry at a random size"), by the start rule of the Sigma it would
-     enter; the entry kept when a trial is accepted is drawn again by the store. Still as
+   - **Closed at submission (Alec, 2026-12-02).** A promoted entry starts at a random size
+     ("start the entry at a random size"), by the start rule of the Sigma it enters
+     (`sigmaStartScale`). Promotion is between sentences, through `kind_entry`; a growth trial
+     holds no entry of its own. Still as
      built, with no ruling: each concept's own weight, the number with which it reads the
      symbol it holds (the Sigma's diagonal), is held at one or above, where its other weights
      are held at zero or above.

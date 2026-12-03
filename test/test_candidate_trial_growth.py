@@ -92,7 +92,9 @@ def test_published_pairs_cannot_be_renominated_by_later_winning_reads(native):
     oracle = growth.matrices(baseline)['pi']
     actual = growth.matrices(owner)['pi']
     assert actual.counts() == oracle.counts()
-    for name in actual.trial_columns:
+    for name in ('refs', 'ref_kinds', 'activity', 'entered_at', 'read_count', 'held', 'gathered',
+                 'gathered_low', 'totals', 'tally_refs', 'tally_time', 'tally_clock', 'mass_bits',
+                 'gradient_bits', 'value_bits'):
         assert torch.equal(getattr(actual, name), getattr(oracle, name)), name
 
 
@@ -284,9 +286,6 @@ def test_mtm_relation_slots_match_ordered_admission_eviction_and_promotion():
         assert [tuple(pair) for pair in result.tolist() if pair[0] >= 0] == promoted
         assert native.counts() == _counts(reference)
         assert native.diagnostic_entries() == {str(k): v for k, v in reference['entries'].items()}
-    private = native.fork()
-    private.activity.fill_(.8)
-    assert not torch.equal(native.activity, private.activity)
 
 
 @pytest.mark.parametrize('strength', [.2, .125])
@@ -308,7 +307,8 @@ def test_distinct_observed_nominations_match_serial_eviction():
     from Memory import MTM1
     rng = random.Random(108)
     reference = MTM1(4, strength=.2).double()
-    batched = reference.fork()
+    from copy import deepcopy
+    batched = deepcopy(reference)
     kinds = torch.arange(3)
     symbols = torch.arange(5)
     for _ in range(100):
@@ -375,63 +375,19 @@ def test_native_pair_candidates_preserve_lru_tallies_and_admission_order():
                 assert state[str(key)] == pytest.approx(entry, abs=1e-7)
 
 
-def test_retained_pair_history_outgrows_one_look_and_isolates_forks():
-    from Memory import MTMPairRows
-    pool = MTMPairRows(2, strength=.2)
-    pool.pack_trial_columns()
-    room = len(pool.tally_refs)
-    expected = [[i, i + 1] for i in range(room + 2)]
-    for pair in expected:
-        pool.append_pairs(torch.tensor([[-1, -1], pair]), 1)
-    assert len(pool.tally_refs) == room
-    assert pool.promoted_pairs().tolist() == expected
-    trial = pool.fork()
-    trial.pack_trial_columns()
-    trial.append_pairs(torch.tensor([[40, 41]]), 1)
-    assert trial.promoted_pairs().tolist() == expected + [[40, 41]]
-    assert pool.promoted_pairs().tolist() == expected
-    trial.reset_from(pool)
-    assert trial.promoted_pairs().tolist() == expected
-
-
 def test_eager_padding_removal_preserves_dense_nomination_and_eviction_order(monkeypatch):
     from Memory import MTM1
     pool = MTM1(2, strength=.2)
-    dense = pool.fork()
+    from copy import deepcopy
+    dense = deepcopy(pool)
     for real in ([[1, 2], [2, 3]], [[3, 4], [1, 2], [4, 5]], []):
         offers = torch.tensor([[-1, -1], *real, [-1, -1], [-1, -1]])
         pool.offer_read_pairs(offers)
         with monkeypatch.context() as scoped:
             scoped.setattr(torch.compiler, 'is_compiling', lambda: True)
             dense.offer_read_pairs(offers)
-        for column in pool.trial_columns:
-            assert torch.equal(getattr(pool, column), getattr(dense, column)), column
-
-
-def test_private_mtm_columns_remain_views_when_moved_and_reset():
-    from copy import deepcopy
-    from Memory import MTMPairRows
-    source = MTMPairRows(3, strength=.2)
-    private = source.fork()
-    for pool in (source, private):
-        pool.pack_trial_columns()
-    source._write_count(1)
-    for device in ('cpu', 'mps') if torch.backends.mps.is_available() else ('cpu',):
-        dtype = torch.float64 if device == 'cpu' else torch.float32
-        source.to(device=device, dtype=dtype)
-        private.to(device=device, dtype=dtype)
-        for index, name in enumerate(source.trial_columns, start=1):
-            getattr(source, name).fill_(index)
-        base = private.refs.data_ptr()
-        private.reset_from(source)
-        assert private.refs.data_ptr() == base and int(private.count) == 1
-        clone = deepcopy(private)
-        for index, name in enumerate(private.trial_columns, start=1):
-            assert torch.equal(getattr(source, name), getattr(private, name))
-            getattr(private, name).zero_()
-            assert (getattr(source, name) == index).all()
-        private.reset_from(clone)
-        assert all(torch.equal(getattr(private, name), getattr(source, name)) for name in source.trial_columns)
+        for column, value in pool.named_buffers():
+            assert torch.equal(value, dense.get_buffer(column)), column
 
 
 def test_bound_field_uses_first_location_and_last_positive_observation_per_stream():

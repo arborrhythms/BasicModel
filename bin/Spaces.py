@@ -16209,9 +16209,7 @@ class ConceptualSpace(Space):
         previous.copy_(self._concept_delay_opening)
         current.zero_()
 
-    def cs_reverse_presence(self, field, *, observed=None, inventory_rows=None, stream_batch=True):
-        if not stream_batch:
-            return self._reverse_presence(field, observed, inventory_rows)
+    def cs_reverse_presence(self, field, *, observed=None, inventory_rows=None):
         return self._reverse_presence(field, observed, inventory_rows)
 
     def _reverse_presence(self, field, observed, inventory_rows, bound_store=None):
