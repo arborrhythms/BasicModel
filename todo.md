@@ -387,7 +387,16 @@ Standing rules:
      origin may hold no number below zero (`WhereRegistry`, "a box has a place of whole
      numbers for its origin"), text is at (i, 0, 0), and a scene's box begins on x after the
      ranges of parts, wholes and concepts; so the registry is to take a row below the image's
-     for text, and the image's box is to begin at the origin of x.
+     for text, and the image's box is to begin at the origin of x. Then the whole space
+     (2026-12-03), superseding the subtitle at y = -1: "The location of percepts, concepts,
+     symbols, STM, MTM, and LTM in a common 3D .where space is currently underspecified." and
+     "In a human there is a body at the origin, percepts on the outside, everything else on the
+     inside. Lets arbitrarily define the body as the signed unit cube. Intensities can occur
+     anywhere; best if they are kept outside the body, because otherwise we will confuse our
+     will with the will of others. Letters... for our purposes we are always looking at images
+     in a book at Y=2". As built every range is a line or box of whole numbers on x at y = 0,
+     the part rows, the whole rows and the STM slots among them, and symbols, concepts, MTM
+     and LTM have no place.
    - **The Pi as `L D U`, inverted in the same way** (Alec, 2026-12-03: "PI should be LDU
      also, inverted in the same way"; [the Sigma4 spec](doc/plans/2026-12-02-item1-3-sigma4.md)
      section 3.2a). The Pi over the symbols is factored in the log domain with a pivot
