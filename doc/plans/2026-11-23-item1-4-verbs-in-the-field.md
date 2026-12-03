@@ -4788,7 +4788,7 @@ the soccer ball, and the question of whether it is white or black. It is
 both; in logic, the subject of a predicate is always atomic, singular. In
 the logic we are developing, the subject of a concept is mereological and
 composite (non-singular): so the predicate may partially pervade its
-object." "I would like to have Basis use the mind with Not. Erasmus would
+object." "I would like to have [Basic] use the mind with Not. Erasmus would
 use the mind without not, permitting him to use heterogenous reasoning,
 which is perhaps closer to the wisdom that realizes emptiness. Animus will
 use a mind without not, but with only zero-order concepts. that needs to go
@@ -4860,7 +4860,7 @@ What is settled (my wording of it):
 - *Three values, by the Not.* `v = (f - a) / (1 - f a)`, the subtraction rule of tanh, so `v = tanh(F - A)` exactly: the value the model submitted for item 1.4 computes. The reduced pair is `(max(0, v), max(0, -v))`, at most one lane above zero. The Not has no learned number. At `f = a = 1` it is 0/0 (certainty both ways has no three-valued reading), and near 1 it loses digits in float32, so where F and A are at hand `tanh(F - A)` is computed from them.
 - *The Pi* reads every lane as a member of one space, so a symbol may join one thing's for with another's against; it gives one value.
 - *One Sigma* reads both lanes of each thing; each weight's sign picks the pile. A reader may so read a thing's for or its against, onto its own for or its own against (four uses; "A speaks against R" is the inverse correlation).
-- *The switch* is for the whole model. On: the classical mind (Basis), equal to the model as submitted. Off: both lanes travel upward unreduced (the heterogeneous mind).
+- *The switch* is for the whole model. On: the classical mind (Basic), equal to the model as submitted. Off: both lanes travel upward unreduced (the heterogeneous mind).
 - *One layout* for both minds; with the Not on, one of a concept's two lanes is empty.
 
 Measured in a toy (two unsigned poles, unsigned weights, four concepts in the middle, twelve starts, solved = every answer within 0.05; `poles_toy.py` in the session's scratchpad): with his first formula `(1+(x1-x2))/2`, readers reading only its two channels, 0 of 12 on each of inverse, conditioned inhibition, negative patterning with an AB percept, and exclusive-or with no conjunction percept; two lanes compared only at the answer, 12 of 12 on conditioned inhibition and on negative patterning with an AB percept, 0 of 12 on the inverse and on exclusive-or with no conjunction percept. The identity `v = tanh(F - A)` holds on 100,000 random pairs of sums from 0 to 4: the largest difference is 7e-14 in float64, and in float32 it is 3e-5 (7e-7 where both sums are below 2), so the model computes `tanh(F - A)` from the sums wherever it has them. It is not yet run in the model. Not settled: a model that has the Not on at some orders and off at others.

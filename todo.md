@@ -258,7 +258,7 @@ Standing rules:
      lane in both directions. Without the reduction, MTM can nominate separate Pi products
      for the for and against lanes it observed. One layout for both minds (Alec: "OK, one layout is fine"). His first
      formula, "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the other", is set aside: a toy
-     found its half on an absent thing cannot be cancelled by unsigned weights. Basis is the mind
+     found its half on an absent thing cannot be cancelled by unsigned weights. Basic is the mind
      with Not; Erasmus the mind without it; Animus the mind without it that has concepts of order zero only
      ([Personalities](doc/Personalities.md)).
    - *The test case of what a mind without Not cannot do* (Alec: "Im not convinced we need to
@@ -343,7 +343,7 @@ Standing rules:
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
      to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of
      the grammar, which this item's operators work on. To build: Erasmus with For and Against exchanged on a contrary read and the two sums
-     retained independently at every order, alongside Basis with For minus Against; Animus as order zero alone;
+     retained independently at every order, alongside Basic with For minus Against; Animus as order zero alone;
      Basho as a grammar whose sentences reduce to order zero; one way to select a personality, in
      place of the Shamatha Speech switch.
    - **A math corpus for each hypothesis.** The graded math corpus (`data/math`, item 1.1's
