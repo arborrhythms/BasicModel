@@ -57,6 +57,28 @@ train (`Models.py` near line 14873). A second hook, near `Models.py` line 5981, 
 tensor saved while the chooser's thought logits are computed. Neither hook is for
 debugging. Their cost has not been measured.
 
+**A row has no single unit.** A row holds text and, where it has one, an image, each sized
+by its own setting:
+
+| What | Its unit | Capacity | Setting |
+| --- | --- | --- | --- |
+| Text | a unit of the learned cut: a word, a space or a mark | 256 per row | `serialWordCapacity` |
+| Text, underneath | bytes | 8,192 per row; 64 per word | `InputSpace.nOutput`, `wordSurfaceCapacity` |
+| Intensity | a pixel of the row's image, or the one value beside the words | the declared box, plus 1 | `sceneShape` |
+
+The image is not on the column axis. It is read once at the sentence's opening, beside the
+text, and joined with it before the order-zero read (`ImagePercepts.read`). Looks are
+counted apart, 32 per sentence (`attentionBudget`). In the math corpus (5,918 sentences) a
+sentence is 10 units at the median and 11 at most, 21 to 31 bytes, so a row of 256 units is
+about 25 times wider than a sentence.
+
+**Rows hold several sentences.** With `packSentences` true, each row is filled with
+consecutive whole sentences of its stream, up to 256 units. The first sentence of every row
+is read together, then the second of every row, and so on, so the later passes hold only
+the rows that still have a sentence. A row's stream continues into the next brick with a
+soft reset. Sentences are never split, and nothing saves a part-read sentence: its percepts,
+field and looks are built from the whole sentence at once.
+
 ## 2. Alec's rulings (2026-12-03)
 
 On scoring the candidate paths as one batch: "my guess is that the different paths caused
@@ -73,7 +95,7 @@ continues to fit well with the architecture". (It fits. The perceptual space own
 `BasicPercepts`, whose read the bank is. The bank is kept on the model today.)
 
 On the hooks on saved tensors: "we can eliminate this by combining optimizer steps. Let's
-discuss." (See §5.)
+discuss." (Settled below: one sentence per row, and the hook goes.)
 
 On Python in the traced reading loop: "schedule it". (It is step 1 below. It moves here from
 item 1.3.)
@@ -83,6 +105,27 @@ it's pretty important, so let's not do this." Reconstruction runs on every sente
 
 On the batch: "We can set the batch based on memory size. that setting should be
 determined at runtime, based on an approximation of the memory footprint."
+
+On combining the optimizer steps: "For explore/exploit, we should have a single sentence
+running both on the GPU at once. they should share a single input-percepts step on the GPU."
+And: "For batch processing, conceptually: every batch is a row. We used to have multiple
+sentences over columns, because we aligned e.g. two short sentences on one batch (stream)
+with a long sentence in another batch (stream). But that happened when words were processed
+one at a time, and that is not possible with the current architecture, so we probably want
+just one sentence per row (the penalty there being that short sentences will have to wait
+for long sentences: I don't see a way around that, unless we can save partial sentence
+state across batches, in which case we fill the brick of computation except for the last
+sentences of the round where the brick becomes ragged again)." Settled: one sentence per
+row. The optimizer then steps once per brick, which is once per sentence position, and no
+weight changes inside a forward. A part-read sentence is not saved across bricks; the
+padding to the longest sentence is accepted.
+
+On the columns of the brick: "you mention 256 'units'. That used to correspond to words, but
+now we have intensity coupled with sentences in some cases, so lets explore what that is and
+should be." I gave three options: one occurrence of any modality; text units with the image
+beside them, as now; input places, bytes and pixels. His words: "Yes, occurrences". Settled:
+a column of the brick is one occurrence, a percept at a place, of a word unit or of a pixel
+alike.
 
 ## 3. The steps
 
@@ -110,10 +153,6 @@ determined at runtime, based on an approximation of the memory footprint."
      `bin/Models.py`); read why before writing it again. Then
      `test_basicmodel::test_xor_weights_change_after_one_epoch` and
      `test_objective_ownership` pass.
-   - The loop over packed slots: with the reads gone, its body is run as a
-     `torch.while_loop`, or as a compiled body with a fixed slot count, as the word loops
-     already are.
-
    Done when a sentence's forward and backward compile with no graph break and no host read
    between its first byte and its end.
 
@@ -134,12 +173,37 @@ determined at runtime, based on an approximation of the memory footprint."
      describes. The opening and the greedy prefix are computed once and shared, and only the
      winner's rows are committed. Do the same for `WholePaths`.
 
-4. **The optimizer steps combined.** This step waits for Alec's ruling on §5.
+4. **One sentence per row.** A row of the brick holds one sentence of its stream, and the next
+   brick takes the stream's next sentence. Remove what several sentences in a row needed:
+   - `packSentences` and the packed cursor's filling of a row with several sentences;
+   - the loop over sentence positions (`Models.py` near line 21744) and the per-position
+     masks (`_packed_sentence_slot_mask`, `_packed_sentence_ids` and their kin);
+   - `SentenceCompose.saved_sentence_values`, since the optimizer now steps once per brick
+     and no weight changes inside a forward.
 
-5. **The batch from the memory footprint, at runtime.** Before training, estimate the bytes a
+   A row's memory carries from its sentence in one brick to its sentence in the next, as it
+   carried between the sentences of a row. Read the second hook, on the chooser's thought
+   logits (`Models.py` near line 5981), and say whether anything still changes a tensor it
+   guards; remove it if nothing does. This step changes training results: a sentence is no
+   longer read by weights that an earlier sentence of the same brick has just taught.
+   [Architecture](../Architecture.md#training-loop) keeps "stepped once per sentence".
+
+5. **A column is one occurrence.** The width of a brick is the number of occurrences in its
+   longest row: the sentence's percepts at their places, of word units and of pixels alike.
+   - The image's occurrences join the sentence's bank, in place of a separate image bank
+     read beside it (`ImagePercepts.image_bank`, `joined`). This is the bank that step 2
+     puts in the perceptual space, and the one bank of every occurrence that item 1.3's one
+     path of attention reads; build it once, with whichever item comes first.
+   - One capacity, in occurrences per sentence, takes the place of `serialWordCapacity` as
+     the bound on a row. It is a power of two in `data/model.xml` and `data/model.xsd`; a
+     sentence with more is refused, as an overlong one is today.
+   - A brick is as wide as its longest row at runtime, not as wide as the capacity.
+
+6. **The batch from the memory footprint, at runtime.** Before training, estimate the bytes a
    batch needs:
    - a fixed part: the parameters, the optimizer state and the preallocated stores;
-   - a part per row: what one row's sentence holds, forward and backward.
+   - a part per row and per occurrence: what one row's sentence holds, forward and backward,
+     at the brick's width.
 
    Take the per-row part from a short measured brick at two batch sizes, rather than from a
    formula that would need upkeep. Then choose the largest batch whose estimate fits within
@@ -152,8 +216,9 @@ determined at runtime, based on an approximation of the memory footprint."
 
 - One change at a time, each followed by the step 0 measurement and the targeted tests of
   the files it touches. Training results equal the current path's, to float tolerance, on a
-  fixed corpus and seed. Step 4 changes results by design; its comparison is set when Alec
-  rules. Report a difference with its cause; do not adjust the test.
+  fixed corpus and seed. Step 4 changes results by design: compare it by the loss and the
+  reconstruction error after the same number of sentences, and report both runs. Report a
+  difference with its cause; do not adjust the test.
 - No skip, no xfail, no seed pinning, no loosened tolerance.
 - No second code path and no setting that chooses between the old way and the new. The old
   way is removed in the same change.
@@ -165,41 +230,11 @@ determined at runtime, based on an approximation of the memory footprint."
 - The complete `make test` runs once, at the end. Do not change `bin/`, `test/` or `data/`
   while it runs.
 
-## 5. Open with Alec: combining the optimizer steps
+## 5. Open with Alec
 
-Today a brick of packed sentences shares one perception forward and takes one optimizer step
-per sentence. Hence the frozen copies. Combining the steps means the brick's sentences add
-their losses, and the optimizer steps once per brick. No weight then changes inside a
-forward, and `saved_sentence_values` goes. What it changes:
-
-- **Learning within a brick.** Today the second sentence in a row is read by weights that
-  the first sentence has already taught. Combined, every sentence of a brick is read by the
-  same weights, and what the brick teaches arrives at its end. Memory is not affected: STM
-  and MTM still carry from one sentence to the next within the row. Only the weights wait.
-- **Fewer, larger steps.** With S sentences per row, there are S times fewer steps. Each
-  step's gradient is the sum (or mean) over S sentences and all rows. The learning rate,
-  and the proximal regularizer that `_sentence_train_step` applies at each step, may need
-  re-tuning so that a sentence teaches about as much as before.
-- **What else runs per step.** `paramUpdate` (ergodic), `_project_sentence_parameters`,
-  `ActionLearning.record` and `_advance_codebook_parameter_versions` run once per brick
-  instead of once per sentence. Any of them that a sentence's reading depends on must be
-  checked.
-- **The docs.** [Architecture](../Architecture.md#training-loop) says the optimizer "is
-  stepped once per sentence". It would say once per brick.
-- **The second hook** (the chooser's thought logits) is about tensors changed within a
-  thought, not about the optimizer. Combining steps may not remove it; that is to be read in
-  the code.
-
-The options:
-
-1. **One step per brick** (Alec's proposal). It is the simplest and the fastest, with no
-   frozen copies, and the GPU sees one backward per brick.
-2. **One step per sentence slot across the rows.** Each slot's sentences in all rows step
-   once together, without sharing the perception forward across slots. There are no frozen
-   copies, and a later sentence still reads what the earlier one taught. The cost is a
-   perception forward per slot.
-3. **Keep the per-sentence steps and the hook**, made cheaper. This changes no results but
-   keeps the cost.
+Nothing is open. Saving a part-read sentence across bricks, so that a brick is filled
+except at a round's end, is not in this plan; it is a build of its own if the padding proves
+costly.
 
 ## 6. Text for the implementer
 
@@ -218,16 +253,18 @@ the saved-tensor hooks). Repeat the measurement after every step and add its row
 Then, one at a time, each committed locally with its targeted tests passing:
 1. a whole sentence on the GPU without breaks (the immediate requirement): no host read
    inside a sentence, decisions kept on the device as masks; _closure_plan prepared whenever
-   a backend is set and used in eager runs too; the loop over packed sentence slots
-   (bin/Models.py, `for sid in range(slots.shape[1])`) as a while_loop or a compiled body;
+   a backend is set and used in eager runs too;
 2. the sentence's PerceptBank held by the perceptual space for the whole sentence, and every
    lookup_rows inside a sentence reading it;
 3. every write a path makes during a sentence to a shared structure moved to that path's own
    rows, so that shared structures change only between sentences; then the greedy and
    explore paths run in parallel as rows of the batch, per doc/plans/2026-11-14-item1-5.md
    "The explore paths as rows of the batch";
-4. (waits for Alec's ruling, section 5) the optimizer steps combined;
-5. the batch chosen at runtime from an estimate of the memory footprint, within a share of
+4. one sentence per row: packSentences, the loop over sentence positions and
+   saved_sentence_values removed, the optimizer stepping once per brick;
+5. a column of the brick is one occurrence of any modality: the image's occurrences in the
+   sentence's bank, one capacity in occurrences, the brick as wide as its longest row;
+6. the batch chosen at runtime from an estimate of the memory footprint, within a share of
    memory set in data/model.xml.
 
 Do not run reconstruction less often. No skip, xfail, seed pinning or loosened tolerance.

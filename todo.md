@@ -512,8 +512,12 @@ Standing rules:
      2. percepts looked up once and held by the perceptual space for the sentence;
      3. the shared structures changed only between sentences, then the explore and exploit
         paths run in parallel;
-     4. the optimizer steps combined, once he rules (the plan's §5);
-     5. the batch chosen at runtime from an estimate of the memory footprint.
+     4. one sentence per row ("we probably want just one sentence per row"): `packSentences`,
+        the loop over sentence positions and the frozen copies of weights go, and the
+        optimizer steps once per brick;
+     5. a column of the brick as one occurrence of any modality ("Yes, occurrences"), a word
+        unit or a pixel alike, with the image's occurrences in the sentence's bank;
+     6. the batch chosen at runtime from an estimate of the memory footprint.
 
      Reconstruction still runs on every sentence ("it's pretty important, so let's not do
      this").
