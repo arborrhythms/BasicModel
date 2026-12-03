@@ -111,4 +111,30 @@ target_d, target_s = torch.tensor([[1., -1.], [-1., 1.]]), torch.tensor([[1., 1.
 check('the exact contrary is singular in both channels',
       abs(float(torch.linalg.det(target_d))) < 1e-12 and abs(float(torch.linalg.det(target_s))) < 1e-12)
 n = n_saved
+# 7. Belnap. A thing's value is a pair (told true, told false), each 0 or 1.
+#    With weights 0 or 1 and a sum kept to one, the tied Sigma of two things,
+#    the second read negated, is Belnap's join in the order of information
+#    ("accept everything told") of A and not-D, for all sixteen inputs.
+import itertools
+four = [(0., 0.), (1., 0.), (0., 1.), (1., 1.)]           # neither, true, false, both
+agree = True
+for A, D in itertools.product(four, four):
+    for_pile = min(1., 1. * A[0] + 1. * D[1])             # p on A, q on D
+    against_pile = min(1., 1. * A[1] + 1. * D[0])
+    not_D = (D[1], D[0])                                  # Belnap's negation
+    belnap = (max(A[0], not_D[0]), max(A[1], not_D[1]))   # join in the information order
+    agree &= (for_pile, against_pile) == belnap
+check('binary tied Sigma = Belnap information join of A and not-D (16 cases)', agree)
+# Belnap's "and" is told true when all are (a product: the Pi) and told false
+# when any is (a sum of the against lanes: the Sigma's same-lane number).
+agree = True
+for A, D in itertools.product(four, four):
+    told_true = A[0] * D[0]                               # Pi over the for lanes
+    told_false = min(1., A[1] + D[1])                     # Sigma, same lane, onto against
+    agree &= (told_true, told_false) == (min(A[0], D[0]), max(A[1], D[1]))
+check('Pi for the for lane + Sigma for the against lane = Belnap "and" (16 cases)', agree)
+# The chart: tanh of a sum of atanh's is the Einstein sum (a + b) / (1 + a b).
+a_, b_ = torch.rand(8) * .9, torch.rand(8) * .9
+check('graded: tanh(atanh a + atanh b) = (a + b) / (1 + a b)',
+      torch.allclose(torch.tanh(torch.atanh(a_) + torch.atanh(b_)), (a_ + b_) / (1 + a_ * b_)))
 print('all checks passed')
