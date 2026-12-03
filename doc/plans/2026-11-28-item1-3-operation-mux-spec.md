@@ -161,6 +161,16 @@ Once Item 1.4's verbs are built, Item 1.3 collapses the four-form operator contr
 2. How `affordance_stage`'s negative lane (`fish + run -> AGAINST`) weighs in the chooser's parse score versus MTM/LTM truth and imagination lanes.
 3. Whether [ExtendedRecall.py](../../bin/ExtendedRecall.py) cuts over from `generate_extend` to `generate` + shared `extend()` in one commit or via a staged migration after Item 1.4 lands.
 
+### Production discussion after the 1.35 merge (2026-12-02)
+
+Consider *the horned horse slowly chased the cat*. The adjective acts on the horse. The determiner selects a referent in MTM. The manner adverb acts on the pursuit before the clause binds the horse and the cat. Descent should recover whose motion is pursuit and whose is evasion. Reversing the two noun phrases should move the horn evidence to the patient. A generated description should be able to recover both participants from the structured idea even when several events have similar basic fields.
+
+The first design question is what a verb generalizes. For *run*, current and one-step-back readings of the same individual can teach which features change. For *remains still*, those readings can support a state that persists. For *resembles*, the relation can hold between two participants in one time slice. Should the learned verb class select the evidence it needs from the current and delayed readings? This would let grammatical role determine which operands to bind while the learned predicate determines their phenomenal consequences. The S and T notation would describe those readings while leaving their physical arrangement in the store open.
+
+Production already carries information needed for generation. `VerbLayer` takes its object's basis when building a VP, and its inverse requires an operand witness. `Extension.reading` walks the kept operands, while `Extension.generate` uses each operand's evidence to select its share of the parent's field. A replacement must carry the corresponding role and operand tensors through STM, MTM, LTM and the cognition graph. For determiners and other selections that discard alternatives, specify which operand must be retained for generation. A bare selected member can belong to many kinds.
+
+Two prototype paths answer different timing questions. `SuperposedOperatorField.open_pass` builds one activation from a noun and `select` reads it with learned verb gates. `PiNotSigmaMux.mux_superposed` shares the spatial descent, then evaluates temporal and affordance calculations over a candidate axis. Measure the former against separate composition and descent. Record the first evaluation meeting the common accuracy and error thresholds for each arm, as well as complete update time. The prototype's stage explicitly takes a lane difference. The production experiment must exercise the model-wide Not setting, including a case where simultaneous evidence for and against survives with reduction disabled.
+
 ### Production landing gates (exit criteria for Item 1.3)
 
 - Zero-shot `NP + VP`, `ADJ(NP)`, `ADV(VP)`, and joint `ADJ(NP) + ADV(VP)` held-out accuracy with persistent-trait retention, decisively beating nearest-row lookup.
