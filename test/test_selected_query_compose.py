@@ -41,6 +41,7 @@ def test_language_owns_rule_meaning_for_each_local_compose_action(monkeypatch):
     assert binary and unary
     monkeypatch.setattr(Language, "TheGrammar", grammar)
     operations=SimpleNamespace(argument_inputs=torch.empty(0, 2, dtype=torch.long),
+        d_model=8,  # the layer's feature width, as configured above
         ops=tuple(SimpleNamespace() for _ in binary),
         unary_ops=tuple(SimpleNamespace() for _ in unary))
     operations.configure_arguments=MethodType(Language.OperationSelectionLayer.configure_arguments,operations)

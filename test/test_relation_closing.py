@@ -133,8 +133,15 @@ def test_mixing_relation_keeps_admitted_object_ids_without_duplicate_seats(monke
     from PartClosing import PartClosing
     from reading_fixtures import capture_readings
     from configuration_fixtures import order_allocation
-    # Four words and their four supplied objects use the eight free seats.
-    with order_allocation('MM_grammar.xml', (8, 0, 0)) as path:
+    # Four words and their four supplied objects use the eight free seats
+    # of order zero. A definition raises each of its two concepts above the
+    # other (Interpret.define, a rung at order one each): eight more seats.
+    import xml.etree.ElementTree as ET
+    with order_allocation('MM_grammar.xml', (8, 8, 0)) as path:
+        tree = ET.parse(path)
+        size = tree.find('ConceptualSpace/nVectors')
+        size.text = str(int(size.text) + 8)
+        tree.write(path, encoding='unicode')
         model, _, _ = _fresh_model(path)
     # The evaluation's objects are compared with the words in source order,
     # so the words are read in source order.

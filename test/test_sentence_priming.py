@@ -3,6 +3,14 @@ import torch
 from test_priming_energy import _chain_cs
 
 
+def _entry(cs, row, source):
+    """The weight of ``row``'s one entry, the one on ``source``'s column."""
+    store = cs._concept_allocator.layer(0)
+    entries = [(column, index) for (at, column), index in store._index.items() if at == row]
+    assert len(entries) == 1 and store.column_rows(entries[0][0]) == (source,)
+    return store.values[entries[0][1]].detach()
+
+
 def test_serial_reading_keeps_prediction_separate_from_placed_rows(monkeypatch):
     cs, first, _ = _chain_cs()
     monkeypatch.setattr(cs, '_sparse_active', lambda: False)
@@ -15,9 +23,9 @@ def test_serial_reading_keeps_prediction_separate_from_placed_rows(monkeypatch):
     assert not cs.placement_context(0).any()
     cs._observed_knowing[0,3,0] = 1.
     # The observed row holds; its whole reads it through the store's
-    # Sigma, tanh of one entry of weight one.
+    # Sigma, tanh of its one entry (which starts at a random size).
     assert cs.placement_context(0)[3] == 1.
-    assert cs.placement_context(0)[first] == torch.tanh(torch.tensor(1.))
+    assert cs.placement_context(0)[first] == torch.tanh(_entry(cs, first, 3))
 
 
 def test_batch_rows_never_prime_each_other():
@@ -35,7 +43,7 @@ def test_batch_rows_never_prime_each_other():
     cs._observed_knowing[1,6,0] = 1.
     assert cs.placement_context(0)[3]==1 and cs.placement_context(0)[6]==0
     assert cs.placement_context(1)[6]==1 and cs.placement_context(1)[3]==0
-    assert cs.placement_context(0)[first]==torch.tanh(torch.tensor(1.))
+    assert cs.placement_context(0)[first]==torch.tanh(_entry(cs, first, 3))
 
 
 def test_part_graph_uses_the_constructed_relation_capacity(monkeypatch):

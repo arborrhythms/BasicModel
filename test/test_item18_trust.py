@@ -63,8 +63,15 @@ def test_52_resubmission_appends_without_changing_trust_or_summing_existence(tru
     entries = [dict(content='hello', trust=.3)]
     model.store_truths(entries)
     before = store.trust[:len(store)].clone()
-    first = existence(store, matches(store, meanings[-1].extension))[0]
-    assert tuple(first) == pytest.approx((.3 * model._fixture_read_pairs[-1][0], 0.))
+    found = matches(store, meanings[-1].extension)
+    first = existence(store, found)[0]
+    # The row's match scores are what its concepts hold on their two lanes
+    # (entries begin at a random start, a side drawn at even odds: the for
+    # score near one, the against score small), weighed by the trust once.
+    (score, against), = found.values.tolist()
+    assert score == pytest.approx(1., abs=2 ** -10) and against < score
+    trust = .3 * model._fixture_read_pairs[-1][0]
+    assert tuple(first) == pytest.approx((trust * score, trust * against))
     model.store_truths(entries)
     assert len(store) == 2 * len(before)
     torch.testing.assert_close(store.trust[:len(before)], before, rtol=0, atol=0)

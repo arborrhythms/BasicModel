@@ -53,7 +53,10 @@ def test_bind_percept_collection_reads_membership_not_coordinate_overlap(named_s
             assert 'output' in model.grammatical_thoughts.executable_operation_ids
             assert model.reverseOutput(understood,answer).texts==('',)
             # Given to the writer as an emission gives it, the bound member
-            # is said by its name.
+            # is said by its name: a witnessed object reference is named
+            # before it is output.
+            from test_item18_finish import name_then_output
+            name_then_output(model)
             meaning=result['meaning']
             emitted=replace(answer,conceptual_answer=meaning.roles[None],answer_meanings=((meaning,),))
             assert model.reverseOutput(understood,emitted).texts==('gamma',)

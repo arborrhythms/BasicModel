@@ -72,7 +72,9 @@ def test_packed_sentence_boundary_cuts_prior_writes_and_retains_perception(tmp_p
     invert = SentenceField.reconstruction
     opening_evidence = []
     def observe_open(owner, field):
-        opening_evidence.append(field.evidence)
+        # The reconstruction goes down from the field's values after priming
+        # (ConceptualField.primed); its evidence is gathered from them.
+        opening_evidence.append(field.primed)
         return invert(owner, field)
     monkeypatch.setattr(SentenceField, 'reconstruction', observe_open)
 

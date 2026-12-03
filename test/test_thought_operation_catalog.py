@@ -210,7 +210,9 @@ def test_tiny_concept_inventory_keeps_thought_families_structural_not_partial():
     # IDs start at one, so quantize and what do not fit a two-row inventory.
     # Part and the equality formula are grammar predicates, not inventory rows.
     # The underlying fixture basis stays intact; this owns only the allocator's
-    # physical-capacity boundary used by setup preflight.
+    # physical-capacity boundary used by setup preflight. The concept store
+    # is built over the constructed inventory before the boundary shrinks.
+    space._concept_allocator.layer(0)
     space.nVectors = 2
     grammar = Grammar()
     grammar.configure({"compose": {"rule": [

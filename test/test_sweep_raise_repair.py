@@ -24,7 +24,8 @@ def test_unlike_order_equality_keeps_evidence_without_a_partial_raise(mismatch_f
     assert float(alloc.parts.truth_minus[edge]) == pytest.approx(1.)
     assert not alloc.raised
     assert alloc.singleton_members[word][0] == (OCCURRENCE, first)
-    assert cs.interpret.forward(word) == word
+    # Before the raise the word has no object: it stands for itself.
+    assert cs.interpret.forward(word) is None
     equal_close(cs, store, second, word)
     assert not alloc.raised
     third = event(cs, store, 4)

@@ -554,14 +554,62 @@
     },
     {
       "file": "bin/SentenceLooks.py",
-      "function": "perceive",
+      "function": "read_look",
       "attributes": [
-        "_cs_field_when"
+        "when"
       ],
       "role": "attention field read",
       "previous_absolute_time": false,
-      "now": "Transports the conceptual field when bands into the look's field; the look forecast reads evidence and where only.",
-      "line": 7,
+      "now": "Transports the read percepts' when bands into the look's conceptual field; the look forecast reads evidence and where only.",
+      "line": 35,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceLooks.py",
+      "function": "publish_look",
+      "attributes": [
+        "when"
+      ],
+      "role": "attention field read",
+      "previous_absolute_time": false,
+      "now": "Publishes the look's field when bands on the conceptual space; no learned scorer receives the band.",
+      "line": 53,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceLooks.py",
+      "function": "LookFields.mapped",
+      "attributes": [
+        "when"
+      ],
+      "role": "attention field read",
+      "previous_absolute_time": false,
+      "now": "Applies the sentence boundary's change (detaching) to the held looks' when bands; no learned scorer receives the band.",
+      "line": 90,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceLooks.py",
+      "function": "LookFields.__getitem__",
+      "attributes": [
+        "when"
+      ],
+      "role": "attention field read",
+      "previous_absolute_time": false,
+      "now": "Transports the path's when bands into each held look's conceptual field read from STM; no learned scorer receives the band.",
+      "line": 300,
+      "reads": "absolute"
+    },
+    {
+      "file": "bin/SentenceLooks.py",
+      "function": "Looks.fields",
+      "attributes": [
+        "when"
+      ],
+      "role": "attention field read",
+      "previous_absolute_time": false,
+      "now": "Passes the walk bank's when bands to the path's held look fields; no learned scorer receives the band.",
+      "line": 365,
       "reads": "absolute"
     },
     {

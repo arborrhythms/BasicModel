@@ -124,7 +124,10 @@ def test_cleared_journal_cannot_change_the_free_reconstruction(tmp_path):
 
 
 @pytest.mark.usefixtures('eager_reading')
+@pytest.mark.usefixtures('taught_models')
 def test_reconstruction_uses_held_word_support_after_attention_changes(tmp_path, monkeypatch):
+    # Its subject is held word support: an untaught cut reads "12 plus 1" as
+    # one unit, put back exactly at no cost.
     from test_output_walk import _stop
     m = _traversal_model(tmp_path)
     m.eval()

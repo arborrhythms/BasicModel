@@ -190,7 +190,12 @@ def test_prepared_concept_handoff_cuts_answer_state_gradient(tmp_path, monkeypat
                 understanding, (What.supervised(0), What.supervised(1)))
         # The gradient boundary consumes a given answer. An untrained input
         # derivation can erase its root, so supply a readable concluded idea.
-        source = torch.full_like(resolved.conceptual_answer, .2).requires_grad_()
+        # The idea is held for, not against: a meaning equal on both lanes
+        # puts back nothing by the signed way back.
+        source = torch.full_like(resolved.conceptual_answer, .2)
+        form = model._concept_owner().similarity_codebook.mereology.percept_event_width
+        source[..., form + (source.shape[-1] - form) // 2:] = 0
+        source.requires_grad_()
         understanding = _with_identity_bank(model, understanding, source[:, :1].detach())
         held = _given_idea(resolved, source)
         construction = model.reverseOutput(understanding, held)

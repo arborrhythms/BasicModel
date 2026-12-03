@@ -246,6 +246,16 @@ def test_kept_word_views_use_written_content_and_for_radius_only():
     reading = SimpleNamespace(word_ids=torch.tensor([word]), leaves=content[None], symbol_where=None)
     bank.mereology.place_rows([row], torch.zeros(len(bank.W)), b'word-views')
     lengths = []
+    # Each view's agreement is how much of the word's basic percept code its
+    # kept content covers. The kept content is the word's form, the mean of
+    # its members' codes by their Sigma weights, which start at a random size.
+    from IdentityRows import carrier, meet_ratios
+    from torch.nn.functional import pad
+    basic = owner.basic_percepts
+    code = basic.code(basic.words[word])
+    code = carrier(owner, pad(code, (0, bank.W.shape[-1]-code.numel())))
+    assert bank.trust.known[row]
+    coverage = float(meet_ratios(code, bank.trust.content[row])[1])
     store = owner._closed_clause_store()
     roots = [store.append_idea(content, ) for i in range(3)]
     for i in range(3):
@@ -254,10 +264,10 @@ def test_kept_word_views_use_written_content_and_for_radius_only():
         lengths.append(bank.lookup_rows(row)[3:7].norm().item())
         assert not bank.lookup_rows(row)[7:].any()
         assert bank.trust.lengths[row,1] == 0.
-    assert lengths == pytest.approx([-math.expm1(-n/3) for n in (1,2,3)])
+    assert lengths == pytest.approx([coverage*-math.expm1(-n/3) for n in (1,2,3)])
     torch.testing.assert_close(bank.lookup_rows(row)[:3], content[:3])
     assert bank.trust.views[row] == 3
-    assert bank.trust.agreement[row] == pytest.approx(3.)
+    assert bank.trust.agreement[row] == pytest.approx(3.*coverage)
     assert len(owner._fixture_occurrences) == len(roots)
     assert len(owner._concept_allocator.parts) == 0
     agreement = bank.trust.agreement.clone()

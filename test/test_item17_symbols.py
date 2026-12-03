@@ -1195,6 +1195,10 @@ def test_two_concepts_of_one_order_contain_each_other_one_step_back(monkeypatch)
     assert cs.things_reading(rows['a'], rows['b']) == (('delayed', rows['b']),)
     weigh(cs, cs.add_concept_edge(rows['a'], rows['b']), 1.)
     weigh(cs, cs.add_concept_edge(rows['b'], rows['a']), 1.)
+    # The wiring fills each list past its stated inputs with the nearest
+    # admitted ones at the random start (b reads x so); these read the
+    # stated entries alone.
+    only_stated(store, rows['a'], rows['b'])
     assert (rows['a'], store.delayed_column(rows['b'])) in store._index
     assert (rows['b'], store.delayed_column(rows['a'])) in store._index
     alloc = cs._concept_allocator
