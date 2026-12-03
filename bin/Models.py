@@ -1567,6 +1567,7 @@ class BaseModel(Mereology, nn.Module):
     word_brackets = False
     concept_order_limit = 0
     reconstruction_basis_limit = 16
+    primed_seen_capacity = 512
     word_expectation_gain = 0.0
     expectation_prime_enabled = True
     expectation_omission_threshold = 0.5
@@ -2413,6 +2414,11 @@ class BaseModel(Mereology, nn.Module):
             TheXMLConfig.training("reconstructionBasisLimit"))
         if self.reconstruction_basis_limit < 1:
             raise ValueError("reconstructionBasisLimit must be positive")
+        self.primed_seen_capacity = int(
+            TheXMLConfig.training("primedSeenCapacity"))
+        if (self.primed_seen_capacity < 1
+                or (self.primed_seen_capacity & (self.primed_seen_capacity - 1)) != 0):
+            raise ValueError("primedSeenCapacity must be a positive power of two")
         self.action_rate_ratio = float(TheXMLConfig.training('actionRateRatio', 1.))
         if not math.isfinite(self.action_rate_ratio) or not 0 < self.action_rate_ratio <= 1:
             raise ValueError('actionRateRatio must be finite and in (0, 1]')
@@ -6909,13 +6915,14 @@ class BasicModel(BaseModel):
         from ConceptSpread import open_prediction
         from FamiliarTier import open_sentence
         self._definition_fold_field = None
-        activated = open_sentence(self, sid, present, device_rows=True)
+        activated_out = open_sentence(self, sid, present, device_rows=True, return_evidence=True)
+        activated, activated_scores = (None, None) if activated_out is None else activated_out
         open_prediction(self, present, sid=sid)
         from DefinitionFold import prepare as prepare_definitions
         self._definition_fold_staged = (None if self._definition_fold_field is None else
             prepare_definitions(owner, self._definition_fold_field))
         # Repeated occurrences of one word prime its row once per sentence.
-        from SentenceUnderstanding import unique_seen_rows, primed_selection
+        from SentenceUnderstanding import bounded_seen_rows, unique_seen_rows, primed_selection
         registered = owner._sentence_seen_rows
         if own_rows.shape[0] > registered.shape[0]:
             raise RuntimeError('registered sentence exceeds constructed seen capacity')
@@ -6931,7 +6938,10 @@ class BasicModel(BaseModel):
         if heat is None:
             raise RuntimeError('a reconstruction bank requires its concept priming surface')
         limit = int(self.reconstruction_basis_limit)
-        selected, own = primed_selection(seen, heat, registered.shape[1], limit)
+        bank_cap = min(int(getattr(self, "primed_seen_capacity", BasicModel.primed_seen_capacity)),
+                       int(registered.shape[1]))
+        bank_seen = bounded_seen_rows(own_rows, activated, activated_scores, bank_cap, int(heat.shape[1]))
+        selected, own = primed_selection(bank_seen, heat, bank_cap, limit)
         valid = selected >= 0
         # An object's composed code and the word naming it have different
         # owners. Reconstruct the exact form through its native definition
@@ -18552,7 +18562,7 @@ class BasicModel(BaseModel):
                                    getattr(_cut_cs, '_cs_field_' + name, None))
             if _acts is not None:
                 object.__setattr__(last_cs, '_concept_codes',
-                                   _cut_cs._field_codes(_cut_cs.similarity_codebook.getW()).detach())
+                                   _cut_cs._field_codes().detach())
             if _acts is not None:
                 from Understanding import ConceptualField
                 from IntuitionField import open_field
@@ -18566,7 +18576,7 @@ class BasicModel(BaseModel):
                                  "conceptual_similarity_scale", 0.0)
                          or 0.0) > 0.0:
                     from ConceptEvidence import symbols
-                    codes = _cut_cs._field_codes(_cut_cs.similarity_codebook.getW())
+                    codes = _cut_cs._field_codes()
                     slabs = []
                     for order in range(len(_cut_cs._field_caps())):
                         start, stop = _cut_cs._field_order_slice(order)
@@ -22807,6 +22817,13 @@ class BasicModel(BaseModel):
                     self._percept_arrival_loss = self._percept_arrival_loss.detach()
                     self._last_sentence_understanding = self._last_sentence_understanding.detached()
                     self._sentence_understandings[sid] = self._last_sentence_understanding
+                    if self.training:
+                        for _store_name in ('_sentence_understandings', '_sentence_open_fields',
+                                            '_sentence_done_fields', '_sentence_look_fields'):
+                            _store = getattr(self, _store_name, None)
+                            if isinstance(_store, dict) and len(_store) > 1:
+                                for _old_sid in [k for k in _store if k != sid]:
+                                    _store.pop(_old_sid, None)
             finally:
                 self._sentence_close_errors = previous_close_errors
                 if single:
@@ -23891,48 +23908,66 @@ class BasicModel(BaseModel):
                     if working_log is None:
                         _reset = (fork.selected if (fork is not None and fork.explore) else None)
                         working_log = self._init_round_log(left_rows, right_rows, current_cs_lang[30], reset_mask=_reset)
-                def _fork_state_legacy(working_stm, working_active, working_log):
-                    log_or_slabs = (
-                        (trace_state, left_rows, right_rows, position_slab, action_slab, attempted_slab, current_cs_lang[30])
-                        if working_log is None else working_log)
-                    return (
-                        (current_cs_lang[4], current_cs_lang[5], current_cs_lang[6],
-                         current_cs_lang[10], current_cs_lang[11], current_cs_lang[19],
-                         current_cs_lang[21], current_cs_lang[26], current_cs_lang[27],
-                         current_cs_lang[28], current_cs_lang[29], *current_cs_lang[case_start:]),
-                        working_stm, working_active, wholes, chunk_slab, chunk_count, log_or_slabs,
-                        clause_state, closing_events, operation_values, operation_refs,
-                        reference_relations, unary_history, explorable_slab, log_probability_slab,
-                        post_op, unary_op, post_valid, unary_valid, next_symbol_activations,
-                        row_gate, commit, intermediate_end, occupation_words, case_state)
-                def _unpack_fork_legacy(resumed):
-                    nonlocal current_cs_lang, wholes, chunk_slab, chunk_count, working_log
-                    nonlocal trace_state, left_rows, right_rows, position_slab, action_slab, attempted_slab
-                    nonlocal clause_state, closing_events, operation_values, operation_refs
-                    nonlocal reference_relations, unary_history, explorable_slab, log_probability_slab
-                    nonlocal post_op, unary_op, post_valid, unary_valid, next_symbol_activations
-                    nonlocal row_gate, commit, intermediate_end, occupation_words, case_state
-                    (lang_carry, resumed_stm, resumed_active, wholes, chunk_slab, chunk_count,
-                     log_or_slabs, clause_state, closing_events, operation_values, operation_refs,
-                     reference_relations, unary_history, explorable_slab, log_probability_slab,
-                     post_op, unary_op, post_valid, unary_valid, next_symbol_activations,
-                     row_gate, commit, intermediate_end, occupation_words, case_state) = resumed
-                    depth_slab = current_cs_lang[30]
-                    if round_log is not None:
-                        working_log = log_or_slabs
-                    else:
-                        (trace_state, left_rows, right_rows, position_slab,
-                         action_slab, attempted_slab, depth_slab) = log_or_slabs
-                    current_cs_lang = (
-                        next_symbol_activations, trace_state[0], trace_state[1], trace_state[2],
-                        lang_carry[0], lang_carry[1], lang_carry[2],
-                        wholes, chunk_slab, chunk_count, lang_carry[3], lang_carry[4],
-                        left_rows, right_rows, position_slab, action_slab, attempted_slab,
-                        clause_state, closing_events, lang_carry[5], operation_refs, lang_carry[6],
-                        unary_history, explorable_slab, log_probability_slab, occupation_words,
-                        lang_carry[7], lang_carry[8], lang_carry[9], lang_carry[10], depth_slab,
-                        *lang_carry[11:])
-                    return resumed_stm, resumed_active
+                if round_log is None:
+                    def _fork_state_legacy(working_stm, working_active, working_log):
+                        return (
+                            current_cs_lang, working_stm, working_active, wholes,
+                            chunk_slab, chunk_count, trace_state, left_rows, right_rows,
+                            position_slab, action_slab, attempted_slab, clause_state,
+                            closing_events, operation_values, operation_refs,
+                            reference_relations, unary_history, explorable_slab,
+                            log_probability_slab, post_op, unary_op, post_valid,
+                            unary_valid, next_symbol_activations,
+                            row_gate, commit, intermediate_end, occupation_words, case_state)
+                    def _unpack_fork_legacy(resumed):
+                        nonlocal current_cs_lang, wholes, chunk_slab, chunk_count
+                        nonlocal trace_state, left_rows, right_rows, position_slab, action_slab, attempted_slab
+                        nonlocal clause_state, closing_events, operation_values, operation_refs
+                        nonlocal reference_relations, unary_history, explorable_slab, log_probability_slab
+                        nonlocal post_op, unary_op, post_valid, unary_valid, next_symbol_activations
+                        nonlocal row_gate, commit, intermediate_end, occupation_words, case_state
+                        (current_cs_lang, resumed_stm, resumed_active, wholes, chunk_slab,
+                         chunk_count, trace_state, left_rows, right_rows, position_slab,
+                         action_slab, attempted_slab, clause_state, closing_events,
+                         operation_values, operation_refs, reference_relations,
+                         unary_history, explorable_slab, log_probability_slab, post_op,
+                         unary_op, post_valid, unary_valid, next_symbol_activations,
+                         row_gate, commit, intermediate_end, occupation_words, case_state) = resumed
+                        return resumed_stm, resumed_active
+                else:
+                    def _fork_state_legacy(working_stm, working_active, working_log):
+                        return (
+                            (current_cs_lang[4], current_cs_lang[5], current_cs_lang[6],
+                             current_cs_lang[10], current_cs_lang[11], current_cs_lang[19],
+                             current_cs_lang[21], current_cs_lang[26], current_cs_lang[27],
+                             current_cs_lang[28], current_cs_lang[29], *current_cs_lang[case_start:]),
+                            working_stm, working_active, wholes, chunk_slab, chunk_count, working_log,
+                            clause_state, closing_events, operation_values, operation_refs,
+                            reference_relations, unary_history, explorable_slab, log_probability_slab,
+                            post_op, unary_op, post_valid, unary_valid, next_symbol_activations,
+                            row_gate, commit, intermediate_end, occupation_words, case_state)
+                    def _unpack_fork_legacy(resumed):
+                        nonlocal current_cs_lang, wholes, chunk_slab, chunk_count, working_log
+                        nonlocal clause_state, closing_events, operation_values, operation_refs
+                        nonlocal reference_relations, unary_history, explorable_slab, log_probability_slab
+                        nonlocal post_op, unary_op, post_valid, unary_valid, next_symbol_activations
+                        nonlocal row_gate, commit, intermediate_end, occupation_words, case_state
+                        (lang_carry, resumed_stm, resumed_active, wholes, chunk_slab, chunk_count,
+                         working_log, clause_state, closing_events, operation_values, operation_refs,
+                         reference_relations, unary_history, explorable_slab, log_probability_slab,
+                         post_op, unary_op, post_valid, unary_valid, next_symbol_activations,
+                         row_gate, commit, intermediate_end, occupation_words, case_state) = resumed
+                        depth_slab = current_cs_lang[30]
+                        current_cs_lang = (
+                            next_symbol_activations, trace_state[0], trace_state[1], trace_state[2],
+                            lang_carry[0], lang_carry[1], lang_carry[2],
+                            wholes, chunk_slab, chunk_count, lang_carry[3], lang_carry[4],
+                            left_rows, right_rows, position_slab, action_slab, attempted_slab,
+                            clause_state, closing_events, lang_carry[5], operation_refs, lang_carry[6],
+                            unary_history, explorable_slab, log_probability_slab, occupation_words,
+                            lang_carry[7], lang_carry[8], lang_carry[9], lang_carry[10], depth_slab,
+                            *lang_carry[11:])
+                        return resumed_stm, resumed_active
                 word_visits = None
                 if plan_fork and at_close is not True:
                     slots = (3 * index + torch.arange(3, device=index.device)).expand(B, -1)

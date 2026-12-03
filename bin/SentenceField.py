@@ -19,7 +19,7 @@ def publish(model, field):
     carrier._concept_inventory_rows = addresses
     carrier._concept_where, carrier._concept_when = field.where, field.when
     carrier._concept_code_owner = next(i for i, space in enumerate(model.conceptualSpaces) if space is owner)
-    carrier._concept_codes = owner._field_codes(owner.similarity_codebook.getW(), addresses).detach()
+    carrier._concept_codes = owner._field_codes(None, addresses).detach()
 
 
 def descended(model, field):

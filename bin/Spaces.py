@@ -15578,9 +15578,13 @@ class ConceptualSpace(Space):
         start = sum(caps[:order])
         return start, start + caps[order]
 
-    def _field_codes(self, dictionary, rows=None):
-        rows = self._field_inventory_rows(dictionary.device) if rows is None else rows.to(dictionary.device)
-        codes = dictionary[rows.clamp_min(0)].clone() * (rows >= 0)[..., None]
+    def _field_codes(self, dictionary=None, rows=None):
+        device = self.similarity_codebook.W.device if dictionary is None else dictionary.device
+        rows = self._field_inventory_rows(device) if rows is None else rows.to(device)
+        if dictionary is None:
+            codes = self.similarity_codebook.lookup_rows(rows.clamp_min(0), streams=True) * (rows >= 0)[..., None]
+        else:
+            codes = dictionary[rows.clamp_min(0)].clone() * (rows >= 0)[..., None]
         return codes.permute(1, 0, 2) if rows.ndim == 2 else codes
 
     def _concept_field_store(self, inventory_rows=None):

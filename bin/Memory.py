@@ -3562,8 +3562,10 @@ class LTM1(_CountedRows, nn.Module):
             weights = torch.maximum(self.effective_plus[children], self.effective_minus[children])
             weights = torch.where(kinds == RELATION, weights, 1.)
             if trust is not None and len(trust.lengths):
-                address = concepts.clamp_min(0)
-                weights = torch.where((concepts >= 0) & trust.allocated[address],
+                tdev = trust.allocated.device
+                address = concepts.clamp_min(0).to(tdev)
+                allocated = trust.allocated[address].to(weights.device)
+                weights = torch.where((concepts >= 0) & allocated,
                                       trust.lengths[address, 0].to(weights), weights)
             scale = weights.amin(-1)
             self.effective_plus[rows] = self.truth_plus[rows] * scale

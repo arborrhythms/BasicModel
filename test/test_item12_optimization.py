@@ -927,3 +927,47 @@ def test_suspend_default_device_reentrant_and_optimizer_safe():
         util.init_device(dev_str)
         util.init_compile_backend(backend)
         util.init_compile_mode(mode)
+
+
+def test_bounded_seen_rows_keeps_sentence_words_and_top_evidence():
+    from SentenceUnderstanding import bounded_seen_rows, primed_selection
+
+    own_rows = torch.tensor([[10, 12, 10, -1], [5, -1, -1, -1]], dtype=torch.long)
+    activated = torch.tensor(
+        [
+            [0, 1, 2, 10, 3, 4, 12, 6, 7, 8],
+            [20, 21, 5, 22, 23, 24, 25, -1, -1, -1],
+        ],
+        dtype=torch.long,
+    )
+    scores = torch.tensor(
+        [
+            [0.2, 0.9, 0.4, 9.9, 0.85, 0.1, 8.8, 0.75, 0.3, 0.6],
+            [0.5, 0.95, 5.0, 0.2, 0.8, 0.4, 0.7, -torch.inf, -torch.inf, -torch.inf],
+        ],
+        dtype=torch.float32,
+    )
+    capacity = 4
+    n_rows = 32
+    seen = bounded_seen_rows(own_rows, activated, scores, capacity, n_rows)
+    assert seen.shape == (2, capacity)
+    # Row 0: own distinct rows [10, 12] plus top-2 remaining opened rows by score: 1 (0.9), 3 (0.85).
+    assert seen[0].tolist() == [10, 12, 1, 3]
+    # Row 1: own row [5] plus top-3 opened rows by score: 21 (0.95), 23 (0.8), 25 (0.7).
+    assert seen[1].tolist() == [5, 21, 23, 25]
+
+    heat = torch.zeros((2, n_rows), dtype=torch.float32)
+    heat[0, 15] = 4.0
+    selected, own = primed_selection(seen, heat, capacity, limit=2)
+    assert selected.shape == (2, capacity + 2)
+    assert own.shape == (2, capacity + 2)
+    assert selected[0, :capacity].tolist() == [10, 12, 1, 3]
+    assert selected[0, capacity].item() == 15
+    assert selected[0, capacity + 1].item() == -1
+    assert own[0].tolist() == [True, True, True, True, False, False]
+
+    # When activated is None or empty, exact fixed width is still returned with -1 padding.
+    empty_seen = bounded_seen_rows(own_rows, None, None, capacity, n_rows)
+    assert empty_seen.shape == (2, capacity)
+    assert empty_seen[0].tolist() == [10, 12, -1, -1]
+    assert empty_seen[1].tolist() == [5, -1, -1, -1]
