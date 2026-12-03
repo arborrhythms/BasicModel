@@ -29,7 +29,7 @@ import uuid
 MIB, GIB = 1024**2, 1024**3
 RESERVED_MACHINE_BYTES = 8 * GIB
 DEFAULT_WORKER_MEMORY_BYTES = 8 * GIB
-LARGE_WORKER_MEMORY_BYTES = 16 * GIB
+LARGE_WORKER_MEMORY_BYTES = 32 * GIB
 WORKER_SHARE_BYTES = 8 * GIB
 HERE = Path(__file__).resolve().parent
 LOCK = Path.home() / ".cache" / "basicmodel" / "tests.lock"
