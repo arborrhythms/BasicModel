@@ -5,8 +5,30 @@ import math
 import pytest
 import torch
 
-# The readings of the lesson of the tests' word (about 6 s on CPU).
+# The readings of one pass of the lesson of the tests' word (about 6 s on
+# CPU), and the passes read before the lesson is said to have failed.
 LESSON_READINGS = 32
+LESSON_PASSES = 8
+
+
+def _reads_and_closes(model, word):
+    """One reading of ``word`` out of training: whether the look found it
+    and the sentence closed on a tree (no row is silent)."""
+    from What import What
+    data = model.inputSpace.data
+    supervised = data.has_supervised_outputs
+    try:
+        with torch.no_grad(), data.runtime_batch([word]):
+            data.has_supervised_outputs = False
+            source = model.inputSpace.prepInput([word])
+            model.runBatch(train=False, batchSize=1, split='runtime',
+                           questions=(What.present(0, split='runtime'),),
+                           batch_override=(source, torch.empty(1, 0, device=source.device)))
+        return not bool(model._sentence_silence.any())
+    finally:
+        data.has_supervised_outputs = supervised
+        model.End()
+        model.dispatch_per_row_reset([True])
 
 
 @pytest.fixture
@@ -18,10 +40,17 @@ def truth_model(eager_reading, monkeypatch):
     model._fixture_read_pairs = []
     store = model.symbolSpace.ltm_store
     # A model is taught before it is tested: the lesson reads the word these
-    # tests use, in training, until its concept reads for it at the look. Its
-    # episodes stay in LTM (concepts it formed read them); the tests count
-    # the rows written after them.
-    present(model, ['hello'] * LESSON_READINGS, model.getOptimizer(lr=1e-3))
+    # tests use, in training, until out of training its look finds the word
+    # and the sentence closes. Its episodes stay in LTM (concepts it formed
+    # read them); the tests count the rows written after them.
+    optimizer = model.getOptimizer(lr=1e-3)
+    for _ in range(LESSON_PASSES):
+        present(model, ['hello'] * LESSON_READINGS, optimizer)
+        if _reads_and_closes(model, 'hello'):
+            break
+    else:
+        raise AssertionError(f"the lesson did not teach 'hello' in {LESSON_PASSES} passes: "
+                             "out of training its look finds no word or its sentence is silent")
     model._lesson_rows = len(store)
     write = store.write_clause
     def record_read(clause, **kwargs):
