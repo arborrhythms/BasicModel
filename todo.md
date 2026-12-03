@@ -206,6 +206,19 @@ Standing rules:
      `test_32b` teaches in sentences that hold none of the longer words, so no loss can charge
      the reading inside one. Proposed, not ruled: charge the reading taken by the gap between
      what was asked and what came back, with the longer words in the teaching sentences.
+   - *A Sigma of two lanes, Sigma4* (Alec, 2026-12-02: "Instead of an unsigned W for sigma, we
+     need a signed sigma where the positive and negative terms are kept apart. So we need a
+     Sigma4 version with two lanes build in"; and "we dont want the factoring to admit only a
+     subset of the logical possibilities, ever, and that should apply to all computations
+     involving 4-logic"; plan §9.17.5.18). An entry is admitted with both lanes or with
+     neither; a statement is written through the product of the factors, so that the weight
+     read is the weight stated; a contrary is the other lane of one concept. As built, two
+     concepts of order zero that deny each other's members give one of them a weight of two on
+     its own percept (`test_order0_unions_alternative_percept_conjunctions`).
+   - *To consider: the Sigma and its wiring inverted as one matrix* (Alec, 2026-12-02: "It
+     would be even better if the matrix W included that matrix before its attempted inversion,
+     so that the inverse was a pseudoinverse"; plan §9.17.5.18), with the reconstruction error
+     added to the answer's on the concept side and applied once on the way up.
    - *The embedding* (plan §9.17.5.18, "embedding, tied concepts, ladders"): the topography of
      conceptual space trained from the activation over concepts, "such that concepts that fire
      together, collocate", in the open pass after the priming and before the expectation round;
