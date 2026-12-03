@@ -342,8 +342,8 @@ Standing rules:
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
      to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of
-     the grammar, which this item's operators work on. To build: the setting that holds every
-     weight above order zero at or above zero, as Erasmus; Animus as order zero alone;
+     the grammar, which this item's operators work on. To build: Erasmus with For and Against exchanged on a contrary read and the two sums
+     retained independently at every order, alongside Basis with For minus Against; Animus as order zero alone;
      Basho as a grammar whose sentences reduce to order zero; one way to select a personality, in
      place of the Shamatha Speech switch.
    - **A math corpus for each hypothesis.** The graded math corpus (`data/math`, item 1.1's

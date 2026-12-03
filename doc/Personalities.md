@@ -32,9 +32,10 @@ of good, is still his, and is cited as his. Erasmus's own record is disputed
 in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
 
 - **Basis** is the basic model as it is, with symbols and the higher-order
-  logic they allow. It uses the mind with the Not: `architecture.notScale`
-  at 1, so that between each Pi and its Sigma the Not gives each thing's
-  value and its not-value, and a concept may be lowered by a present thing.
+  logic they allow. Basis uses the model-wide Not reduction
+  (`architecture.notScale` equal to 1). After reads have contributed to the
+  two sums, it subtracts Against from For, charts the difference, and carries
+  its magnitude on the corresponding lane.
 - **Animus** is the model after the grammatical change that makes it
   "resemble animal cognition (cognition without negation or symbols)". It
   has order zero and nothing above (Alec, 2026-11-30: "order one is
@@ -67,30 +68,15 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   model to see how it differs".
 - **Erasmus** (in Alec's first naming, Augustine) is "the basic model which learns as usual and then stops
   using its higher-order logic (and possibly continues learning)". It differs
-  from Animus in having once had symbols: what it learned with them is still
-  in its weights and its memory when the higher orders are turned off.
-  It has no denial above order zero (Alec, 2026-11-24: "Add also the
-  removal of NOT at all orders to Augustine"; the NOT he names is, in
-  current terms, the Not between each Pi and its Sigma). A denial is a
-  Sigma's weight above zero on a thing's not-value, so in Erasmus no
-  not-value is read, `notScale` at 0, at every order, order zero included
-  (Alec, 2026-12-01: "Yes"), and no reading falls below zero: no concept
-  tells against another, so every concept it has is a positive one, with a
-  positive meaning and no negation, and it speaks only of what is
-  ([Logic](Logic.md): "the removal of the NOT is exactly what is necessary
-  to speak only of the good in Augustine's sense"). It need not be all or
-  nothing: "by modulating the amount of negation, we can control to what
-  degree the model operates in terms of counterfactuals. This can apply to
-  speech analysis as well as synthesis" (Alec, 2026-11-24). A single
-  scale on the not-values, `architecture.notScale`, from 0 to 1, sets how
-  far the model thinks in what is not the case, in what it understands of
-  speech as in what it says. The Sigma's weights are unsigned and the Not is
-  a layer of its own (`NotLayer`), as he asked: "I still want to do this with
-  negation and an unsigned Sigma, which would make that work easier. There
-  ought to be an easy way to do that, STE and gradient manipulation need not
-  be involved: we are just treating signed input weights as a sign and
-  magnitude. It would be nice to modularize the negation" (Alec,
-  2026-12-01).
+  from Animus in retaining the higher-order symbols it has learned.
+  Erasmus uses the model-wide independent-lane setting
+  (`architecture.notScale` equal to 0) at every order. On a contrary
+  reading, For contributes to Against and Against to For. Each resulting
+  sum is charted independently, so simultaneous evidence on both lanes
+  survives. The swap describes the action of Not on a pair. Individual
+  Sigma inputs can learn different weights for the two contributions.
+  How this changes understanding and speech is a question for the
+  personality comparisons.
 - **Basho** is "the basic model that only speaks using basic level
   grammar": it "writes without using any relations, only ideas". "I think
   that is still permitting higher-order and thus negation, but the grammar
@@ -175,7 +161,7 @@ they are built.
 | --- | --- | --- | --- |
 | **Basis** | every order, with denial | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
 | **Animus** | order zero alone: basic concepts from -1 to 1, below zero only where something present tells against them; no symbol | what is present | bound to the present: approaches and avoids, is held back by a warning sign, says nothing abstract, denies no idea, and cannot deceive |
-| **Erasmus** | every order, with no Not (`notScale` 0): no not-value read | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
+| **Erasmus** | every order, with lane exchange on a contrary read and independent sums (`notScale` 0) | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
 | **Basho** | every order, with denial | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
 
 Basho's difference is in its grammar and nowhere else (Alec, 2026-11-30:
