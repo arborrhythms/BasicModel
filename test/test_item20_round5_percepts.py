@@ -262,16 +262,32 @@ def test_native_typed_slots_and_composed_whole_keep_the_basic_member_pullback(tm
     try:
         # The forms are words, nominated by MTM before this reading.
         nominated_forms(model, ('a b',))
-        model.forward(model.inputSpace.prepPackedInput([['a b']]))
+        # The model drops the sentence's graph at its end, so the test takes
+        # both pullbacks inside the sentence, once the typed slots are staged
+        # (retaining the graph the rest of the reading goes on to use).
         member = model.wholeSpace.subspace.what.primitive_properties.members
-        slots = model.inputSpace._ar_whole_reference_vectors
-        slot_gradient, = torch.autograd.grad(slots.sum(), member, retain_graph=True)
-        bank = stage(model.wholeSpace, basic=model._concept_owner().basic_percepts,
-                     word_rows=model.inputSpace._ar_basic_percept_ids)
+        held = {}
+        native = model._stage_serial_concept_rows
+        def staged():
+            result = native()
+            slots = model.inputSpace._ar_whole_reference_vectors
+            if 'slot' not in held and torch.is_tensor(slots):
+                held['slot'], = torch.autograd.grad(slots.sum(), member, retain_graph=True)
+                bank = stage(model.wholeSpace, basic=model._concept_owner().basic_percepts,
+                             word_rows=model.inputSpace._ar_basic_percept_ids)
+                held['bank'] = bank
+                if isinstance(bank, BasicSpanWholes):
+                    whole = bank.read_presence(torch.tensor([[[0, 2]]]))
+                    direction = torch.linspace(.1, .9, whole.carrier.shape[-1])[None, None]
+                    held['compose'], = torch.autograd.grad((whole.carrier*direction).sum(), member,
+                                                           retain_graph=True)
+                    held['whole'] = whole
+            return result
+        monkeypatch.setattr(model, '_stage_serial_concept_rows', staged)
+        model.forward(model.inputSpace.prepPackedInput([['a b']]))
+        bank = held.get('bank')
         assert isinstance(bank, BasicSpanWholes)
-        whole = bank.read_presence(torch.tensor([[[0, 2]]]))
-        direction = torch.linspace(.1, .9, whole.carrier.shape[-1])[None, None]
-        gradient, = torch.autograd.grad((whole.carrier*direction).sum(), member)
+        slot_gradient, gradient, whole = held['slot'], held['compose'], held['whole']
         for value in (slot_gradient, gradient):
             assert torch.isfinite(value).all() and bool(value.abs().any())
         receipt('basic-native-pullbacks', dict(typed_slot_norm=float(slot_gradient.norm()),

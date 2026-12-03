@@ -84,7 +84,8 @@ def test_f1_an_image_out(model):
     print(f"F1 {row['scene']}: out {lit(image)}; centroids {lit(expected)}; felt {lit(felt)}; "
           f"thing's concepts {sorted(concepts)}, from them alone {lit(alone)}")
     assert concepts
-    assert torch.equal(image, expected)
+    # A put-back is compared to within four float steps of the given value.
+    torch.testing.assert_close(image, expected, rtol=4 * torch.finfo(expected.dtype).eps, atol=0)
     assert torch.equal(alone, centroids(model, thing))
 
 

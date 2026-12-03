@@ -511,14 +511,22 @@ def test_40_thought_negation_transforms_its_existing_extension():
     assert restored.role_refs == original.role_refs
 
 
-@pytest.mark.parametrize('allowance', [0,1,3])
+# Naming an object is an expense: each referenced object takes a naming and
+# an output, two steps of the shared allowance.
+STEPS_PER_OBJECT = 2
+RECALLED = ('alpha','beta','gamma')
+
+
+@pytest.mark.parametrize('allowance', [0,1,STEPS_PER_OBJECT*len(RECALLED)])
 def test_39_recalled_generation_obeys_the_shared_allowance_before_walking(named_scalar_model, monkeypatch, allowance):
     from Meaning import ConceptualMeaning
     from ExtendedRecall import forest
     from QueryWork import QueryWorkBudget, QueryWorkExhausted
+    from test_item18_finish import name_then_output
     model,objects=named_scalar_model
+    name_then_output(model)
     owner=model._concept_owner()
-    ids=tuple(objects[name] for name in ('alpha','beta','gamma'))
+    ids=tuple(objects[name] for name in RECALLED)
     roles=owner.similarity_codebook.lookup_rows([owner._concept_row_of(cid) for cid in ids]).detach()
     meaning=ConceptualMeaning(roles,torch.ones(3,dtype=torch.bool),
         sentence_kind='idea',role_refs=tuple(('sym',cid) for cid in ids))
@@ -530,7 +538,7 @@ def test_39_recalled_generation_obeys_the_shared_allowance_before_walking(named_
     monkeypatch.setattr(model,'_compiled_output_walk',lambda:tracked)
     meter=QueryWorkBudget(allowance)
     with torch.no_grad():
-        if allowance < 3:
+        if allowance < STEPS_PER_OBJECT*len(ids):
             with pytest.raises(QueryWorkExhausted):
                 forest(owner,meaning,work=meter)
         else:

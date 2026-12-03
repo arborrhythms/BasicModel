@@ -55,15 +55,29 @@ def test_depth_d_sigma_path_completes_in_one_pass():
     a0[:4, 0] = torch.tensor([.25, .5, .75, 1.])
     what = torch.randn(64, _D)
     a = cs.cs_forward_content(_evidence(a0))
-    # Each order's Sigma sums its members' values and squashes.
-    first, second = math.tanh(.25 + .5), math.tanh(.75 + 1.)
-    third = math.tanh(first + second)
-    torch.testing.assert_close(a[rows, 0, 0, 0], torch.tensor([first, second, third, math.tanh(third)]))
-    # Removing both first-rung alternatives removes the only path upward.
+    # Each order's Sigma sums its members' values and squashes. Stating a
+    # row also gives it reads at their random start, so the expectation is
+    # computed from the weights each Sigma holds (``sigma.w()``, signed), in
+    # one pass up the orders.
     layer = _layer(cs)
-    for (row, _), index in list(layer._index.items()):
-        if row in rows[:2]:
-            weigh(cs, index, 0.)
+    value = {source: float(a0[source, 0]) for source in range(4)}
+    for row in rows:
+        total = 0.
+        for (at, source), index in layer._index.items():
+            if at == row:
+                sigma, place = layer.entry_place(index)
+                total += float(sigma.w()[place]) * value[source]
+        value[row] = math.tanh(total)
+    torch.testing.assert_close(a[rows, 0, 0, 0], torch.tensor([value[row] for row in rows]))
+    # Removing both first-rung alternatives removes the only path upward.
+    # A row's diagonal scales its other places, so they are written off
+    # before it.
+    def diagonal(index):
+        sigma, place = layer.entry_place(index)
+        return place == sigma.diagonal(int(sigma.entry_row[place]))
+    first_rung = [index for (row, _), index in layer._index.items() if row in rows[:2]]
+    for index in sorted(first_rung, key=diagonal):
+        weigh(cs, index, 0.)
     absent = cs.cs_forward_content(_evidence(a0))
     assert absent[rows[-1]].count_nonzero() == 0
 

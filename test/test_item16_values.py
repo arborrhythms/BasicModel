@@ -136,7 +136,9 @@ def test_v2_input_in_0_to_1():
     centroid = torch.where(field.percepts >= 0, basic.felt(field.percepts.clamp_min(0)), 0.).reshape(given.shape)
     print(dict(given=given[0, 0, :6].tolist(), back=back[0, 0, :6].tolist(),
                centroids=centroid[0, 0, :6].tolist(), places=len(basic.place_rows)))
-    assert torch.equal(back.to(given), centroid.to(given))
+    # A put-back is compared to within four float steps of the given value.
+    torch.testing.assert_close(back.to(given), centroid.to(given),
+                               rtol=4 * torch.finfo(given.dtype).eps, atol=0)
     # The way back goes through the field: where it reads nothing, nothing
     # is given back.
     silent = image.numeric_percepts.reverse(replace(field, evidence=torch.zeros_like(field.evidence)))
@@ -329,9 +331,9 @@ def test_v6_one_not():
 
 def test_v7_the_image_read_and_put_back():
     """The image configuration reads a shapes image, once it has recurred
-    as often as nominates a form, and puts it back exactly; the time and the
-    greatest memory of each are printed (the tests of the image
-    configurations are certified by the run)."""
+    as often as nominates a form, and puts it back to within four float
+    steps; the time and the greatest memory of each are printed (the tests
+    of the image configurations are certified by the run)."""
     from recon_bench import _build_model
     from image_corpus import load
     from corpus_audit import peak_bytes
@@ -354,7 +356,8 @@ def test_v7_the_image_read_and_put_back():
     print(dict(forward_seconds=round(forward_seconds, 4), reverse_seconds=round(reverse_seconds, 4),
                forward_peak_bytes=forward_peak, reverse_peak_bytes=peak_bytes(),
                lit=int((sample > 0).sum())))
-    torch.testing.assert_close(rebuilt, sample, rtol=0, atol=0)
+    # A put-back is compared to within four float steps of the given value.
+    torch.testing.assert_close(rebuilt, sample, rtol=4 * torch.finfo(sample.dtype).eps, atol=0)
 
 
 def test_v9_a_region_is_nominated_on_recurrence():

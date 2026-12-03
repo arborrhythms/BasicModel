@@ -13,11 +13,13 @@ from test_concept_memberships import binary_features
 from symbol_fixtures import store_parameters, weigh
 
 
-def field_case(raw, patience=2):
+def field_case(raw, patience=2, second=False):
     """Concept 100 (order zero) reads where property 0 holds and concept 110
     (order zero) where property 1 holds; the individual 101 (order one)
     reads 100 plain and 110 through a Not at -1, so that it is both where
-    each is found: a concept of order zero is never both."""
+    each is found: a concept of order zero is never both. ``second``: a
+    second individual 103 (order one), both the other way about (100
+    through a Not, 110 plain), whose row the case also returns."""
     from PerceptProperties import PrimitiveProperties
     cs = with_property_half(_cs(nS=128, order=2))
     cs._mereology_raise = True
@@ -44,6 +46,10 @@ def field_case(raw, patience=2):
                 write_place(zero, row, read, 0.)
     weigh(cs, cs.add_concept_edge(individual, 0), 1.)
     weigh(cs, cs.add_concept_edge(individual, other), 1., negated=True)
+    if second:
+        second = _mint_row(cs, 1, 103)
+        weigh(cs, cs.add_concept_edge(second, 0), 1., negated=True)
+        weigh(cs, cs.add_concept_edge(second, other), 1.)
     raw = torch.tensor([raw])
     b, length = raw.shape
     ix = torch.arange(length)
@@ -52,6 +58,8 @@ def field_case(raw, patience=2):
     cs.cs_read_memberships((raw, spans, primitive, raw, spans), extents)
     field = cs.refinement_field(cs._percept_field)
     cs._refinement_field = field
+    if second:
+        return cs, individual, second, field
     return cs, individual, field
 
 
@@ -124,19 +132,23 @@ def test_pure_or_unknown_scattered_reading_never_requests_a_raise():
 
 
 def test_context_observer_cannot_bypass_refinement_before_assigning_a_kind():
-    cs, focal, field = field_case([49, 65, 48])
+    # The refinement field holds the both measure, which is read one order
+    # up: the context is a second individual of order one that is both (one
+    # of its parts satisfies and one falsifies), not a concept of order zero.
+    cs, focal, context, field = field_case([49, 65, 48], second=True)
+    assert all(float(field[row].amax()) > cs.concept_use_floor for row in (focal, context))
     alternative = _mint_row(cs, 1, 102)
     cs._promotion_enabled = True
     store = Spaces._concept_alloc_of(cs).layer()
-    store.witnessed[[focal, alternative]] = True
+    store.witnessed[[focal, context, alternative]] = True
     from FamiliarTier import observe_candidate
-    key = observe_candidate(cs, 1, {0: 1.}, focal=alternative)
+    key = observe_candidate(cs, 1, {context: 1.}, focal=alternative)
     for step in range(3):
         cs._model._training_step_count = step
         cs.observe_open_field(field.detach())
         assigned = [entry for entry in cs.mtm.entries.values() if entry.order == 2]
         assert len(assigned) == (1 if step == 2 else 0)
-    assert {focal, alternative, 0} <= set(assigned[0].support)
+    assert {focal, alternative, context} <= set(assigned[0].support)
 
 
 def test_releasing_one_batch_row_preserves_the_other_fields():

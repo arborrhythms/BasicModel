@@ -106,9 +106,13 @@ def test_g1_the_width():
                 assert "whereAxes" not in fh.read(), path
     before = _before()
     configs = sorted(os.path.basename(p) for p in glob.glob(os.path.join(_DATA, "*.xml")))
-    assert sorted(before["declared"]) == configs
+    # The education curriculum's configuration came after item 1.6
+    # (671f3c4895); every other was there before, and is compared with it.
+    added = ("MM_education.xml",)
+    assert set(added) <= set(configs)
+    assert sorted(before["declared"]) == sorted(set(configs) - set(added))
     grown = 0
-    for name in configs:
+    for name in sorted(before["declared"]):
         now, then = _declared(os.path.join(_DATA, name)), before["declared"][name]
         assert sorted(now) == sorted(then), name
         for section, values in then.items():

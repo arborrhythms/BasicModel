@@ -228,11 +228,11 @@ def test_ladder_stem_units_are_the_staged_wholes_and_atoms_are_bytes(taught_ladd
     m = taught_ladder
     assert m.perceptualSpace._meronomy
     units, atoms, ids, mask, offsets = _stage(m, ["12 + 1", "hi, a"], byte_witness=True)
-    # The units are the cut the lesson taught: the delimiter it learned
-    # stands alone, and what lies between delimiters is one unit, a number
-    # and a word with its mark included; the atoms are the bytes.
+    # The units are the cut: all content is parsed and returned, a space and
+    # a mark each a unit of their own, and what lies between them is one
+    # unit (a number, a word); the atoms are the bytes.
     assert units[0] == ["12", " ", "+", " ", "1"]
-    assert units[1] == ["hi,", " ", "a"]
+    assert units[1] == ["hi", ",", " ", "a"]
     assert atoms[0] == [[b"1", b"2"], [b" "], [b"+"], [b" "], [b"1"]]
     assert offsets[0, :5, 0].tolist() == [0, 2, 3, 4, 5]   # unit starts in bytes
 

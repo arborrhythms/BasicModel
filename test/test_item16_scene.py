@@ -24,6 +24,12 @@ _DATA = os.path.join(_PROJECT, "data")
 _SCENE = os.path.join("scene", "BasicModel_scene.xml")
 # The configuration the scene's was copied from.
 _SOURCE = "BasicModel.xml"
+# The configuration added after item 1.6 besides the scene's: the education
+# curriculum's (671f3c4895).
+_ADDED = ("MM_education.xml",)
+# The configurations that declare the box an image is laid in: the scene's,
+# and the curriculum's two (464c9e95ff, 671f3c4895).
+_DECLARING = ("MM_corpus_lessons.xml", "MM_education.xml", _SCENE)
 # Every configuration's ranges on the source before the scene's box, each
 # with its addresses, its box and a digest of its wires
 # (tmp/item1-6/scene_ranges.py, run on the frozen copy).
@@ -134,28 +140,33 @@ def scene_model(models):
 # -- S1: the box ------------------------------------------------------------------
 
 def test_s1_the_key():
-    """The key's default declares no box; the scene's configuration alone
-    declares one, and differs from the configuration it was copied from in
-    that, in its weights' path and in ``attentionPromotion`` alone."""
+    """The key's default declares no box; the scene's configuration and the
+    curriculum's two declare one, the same; the scene's differs from the
+    configuration it was copied from in that, in its weights' path and in
+    ``attentionPromotion`` alone."""
     defaults = _flat(os.path.join(_DATA, "model.xml"))
     assert defaults["/architecture/sceneShape"] == ""
     declaring = [n for n in _configurations()
                  if "/architecture/sceneShape" in _flat(os.path.join(_DATA, n))]
-    assert declaring == [_SCENE]
+    assert sorted(declaring) == sorted(_DECLARING)
+    assert {_flat(os.path.join(_DATA, n))["/architecture/sceneShape"] for n in declaring} == {"8 8 8"}
     scene, source = _flat(os.path.join(_DATA, _SCENE)), _flat(os.path.join(_DATA, _SOURCE))
     differ = sorted(k for k in set(scene) | set(source) if scene.get(k) != source.get(k))
     assert differ == ["/architecture/attentionPromotion", "/architecture/sceneShape", "/architecture/weightsPath"]
     assert scene["/architecture/sceneShape"] == "8 8 8"
-    print(f"S1 sceneShape: default empty; declared by {declaring} alone, as "
+    print(f"S1 sceneShape: default empty; declared by {declaring}, as "
           f"{scene['/architecture/sceneShape']!r}; it differs from {_SOURCE} in {differ}")
 
 
 def test_s1_the_configurations_are_those_of_before():
-    """Every configuration under data/ but the scene's was there before."""
+    """Every configuration under data/ but the scene's and those added after
+    item 1.6 was there before."""
     before = _before()
     now = _configurations()
-    assert sorted(set(now) - {_SCENE}) == sorted(before), sorted(set(now) ^ set(before))
-    print(f"S1 {len(before)} configurations before; {len(now)} now, the one added {_SCENE}")
+    added = {_SCENE, *_ADDED}
+    assert added <= set(now)
+    assert sorted(set(now) - added) == sorted(before), sorted(set(now) ^ set(before))
+    print(f"S1 {len(before)} configurations before; {len(now)} now, those added {sorted(added)}")
 
 
 @pytest.mark.parametrize("name", _BUILT)
