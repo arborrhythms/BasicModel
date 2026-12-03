@@ -381,9 +381,13 @@ Standing rules:
      (`BasicPercepts.value_pi`). A requested concept lights salience over the where, but only
      the sentence's words are in the bank a look reads. To build: one bank of every
      occurrence, of words and of pixels; a look's place encoded through the occurrence's own
-     range; the same look, Pi and way back down to the percepts for both; where a sentence's
-     words lie with respect to an image is to be asked of him first, text lying today on the
-     first axis alone in a box that shares no place with the image's.
+     range; the same look, Pi and way back down to the percepts for both. Where the words
+     lie, his words (2026-12-03): "Lets put the image in the positive orthant of space.
+     therefore, text will appear as a subtitle at y=-1, z=0, varying over x". As built a box's
+     origin may hold no number below zero (`WhereRegistry`, "a box has a place of whole
+     numbers for its origin"), text is at (i, 0, 0), and a scene's box begins on x after the
+     ranges of parts, wholes and concepts; so the registry is to take a row below the image's
+     for text, and the image's box is to begin at the origin of x.
    - **The Pi as `L D U`, inverted in the same way** (Alec, 2026-12-03: "PI should be LDU
      also, inverted in the same way"; [the Sigma4 spec](doc/plans/2026-12-02-item1-3-sigma4.md)
      section 3.2a). The Pi over the symbols is factored in the log domain with a pivot
