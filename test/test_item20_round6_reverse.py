@@ -93,7 +93,11 @@ def leaf_model(radix, raw, nWhat, extent):
     before its bytes (item 1.5, commit 99c970b1af); this percept is a plain
     form with no learned parts."""
     from WhereRegistry import WhereRegistry
-    sigma = NS(nOutput=1, reverse=lambda y, rows: y[:len(rows)])
+    from Layers import NotLayer
+    # The order-zero Sigma is the identity: its way back gives each row
+    # what its one concept is asked, through the model's own unchart.
+    sigma = NS(nOutput=1, negation=NotLayer(1), nonlinear=True,
+               back_rows=lambda y, rows, known=None: y[:len(rows)])
     basic = NS(index={0: 0}, revision=0, place_rows={}, conjunctions={}, is_value=lambda _row: False,
                form_of=lambda _row: raw, runs={}, form_root=lambda _row: None,
                native=NS(), value_codes=torch.empty(0),
@@ -101,7 +105,7 @@ def leaf_model(radix, raw, nWhat, extent):
     order_zero = NS(concept_rows=lambda ids: torch.where(ids == 41, 0, -1))
     cs = NS(install_order_zero=lambda: sigma, _concept_row_of=lambda cid: 0 if cid == 41 else None,
             _concept_allocator=NS(layer=lambda order: order_zero if order == 0 else None),
-            basic_percepts=basic)
+            basic_percepts=basic, nVectors=1, order_zero=sigma)
     ps = NS(percept_store=radix, subspace=NS(nWhat=nWhat, nWhere=0, nWhen=0), _radix_where_indices=[])
     registry = WhereRegistry((('text', extent),))
     return NS(_concept_owner=lambda: cs, perceptualSpace=ps, where_registry=registry), registry
@@ -193,6 +197,9 @@ def test_native_word_and_observed_promoted_part_have_the_same_byte_events():
         registry.encode('text', torch.tensor([[0]])).detach())
     activity = reverse(model, NS(carrier_like=NS), field)._radix_activity
     expected = radix._basis.lookup_rows(torch.tensor([letters]))
-    # The leaf is present as its row is, through the chart: tanh(1).
-    torch.testing.assert_close(activity.percepts[:, :3], expected * torch.tanh(torch.tensor(1.)), atol=1e-4, rtol=1e-4)
+    # The leaf is present as its row is: the chart that gave its value 1
+    # undone (the order-zero Not's unchart), then charted again.
+    from Layers import NotLayer
+    present = torch.tanh(NotLayer(1).unchart(torch.tensor([1., 0.])))
+    torch.testing.assert_close(activity.percepts[:, :3], expected * present, atol=1e-4, rtol=1e-4)
     assert radix.decode_activity(activity)[:, :3].tolist() == [[97, 98, 99]]

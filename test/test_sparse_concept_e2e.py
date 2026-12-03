@@ -72,11 +72,12 @@ def _build(name):
 
 def test_interpreted_object_keeps_the_native_features_in_one_row():
     cs = _cs_active()
-    A, B = recurrent_interpretation(cs, [1, 2], WORD, key="cat")
-    # A reads native features. B's standing bounds are no perceptual
-    # definition: only testimony can give the object its membership.
+    A, obj = recurrent_interpretation(cs, [1, 2], WORD, key="cat")
+    # A reads native features. With no object, the word stands for itself:
+    # only testimony can give it an object.
+    assert obj is None
     assert cs._concept_source_order(A) == 0
-    a_row = cs._concept_row_of(B)
+    a_row = cs._concept_row_of(A)
     assert a_row is not None
     assert cs.concept_weights(a_row) == []          # no edges at order 0
     assert set(cs.concept_parts(A)) == {1, 2}       # the reference store
@@ -86,8 +87,8 @@ def test_interpreted_object_keeps_the_native_features_in_one_row():
     percept = cs.basic_percepts.words[A]
     assert {p for row, p, _ in cs.order_zero_reads() if row == a_row} == {percept}
     assert cs.basic_percepts.occurrences[percept] == ((1, 2), (int(WORD),))
-    b_row = cs._csw_concept_row(0, B)
-    assert A == B and b_row == a_row == cs._concept_row_of(A)
+    b_row = cs._csw_concept_row(0, A)
+    assert b_row == a_row == cs._concept_row_of(A)
     assert not cs.definitions.objects(A), "native form features do not invent an object"
 
 

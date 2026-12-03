@@ -86,7 +86,8 @@ def test_no_self_edge_via_populate():
 
 def test_relate_x_x_merges_to_one_edge():
     cs = _cs(nS=16, order=2)
-    _word, A = recurrent_interpretation(cs, [1], 2, key="w")
+    A, obj = recurrent_interpretation(cs, [1], 2, key="w")   # the word stands for itself
+    assert obj is None
     sx = class_over(cs, [('sym', A)])                     # the unit set {A}
     C = cs._concept_allocator.parts.add(sx, sx, truth_plus=1.)                     # part- AND whole-leg on sx
     parts = Spaces._concept_alloc_of(cs).parts

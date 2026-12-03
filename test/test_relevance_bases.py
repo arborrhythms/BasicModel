@@ -190,11 +190,12 @@ def test_symbol_history_projection():
     """Heat follows a genuine sigma reference; DEF is not a part edge."""
     from test_cs_symbol_table import _cs_sparse_active
     cs = _cs_sparse_active()
-    _, obj = recurrent_interpretation(cs, [1], 2, key="w1")
-    parent = class_over(cs, [('sym', obj)])
+    word, obj = recurrent_interpretation(cs, [1], 2, key="w1")
+    assert obj is None                       # the word stands for itself
+    parent = class_over(cs, [('sym', word)])
     row_object = cs._concept_row_of(parent)
     assert row_object is not None
-    p = cs.symbol_history_priority({int(obj): 5.0})
+    p = cs.symbol_history_priority({int(word): 5.0})
     assert p is not None and float(p[row_object]) >= 5.0
     assert cs.symbol_history_priority({}) is None
     assert cs.symbol_history_priority(None) is None

@@ -6385,6 +6385,9 @@ class SelectedSigma(Layer):
         for name in ('place_kind', 'place_source', 'place_target'):
             self.register_buffer(name, torch.zeros(E, **long), persistent=False)
         self.place_kind.fill_(self.NONE)
+        # The places of U's entries and of L's, for the way back's solves.
+        for name in ('upper_places', 'lower_places'):
+            self.register_buffer(name, torch.zeros(0, **long), persistent=False)
         #: The longest chains of U's and of L's entries: the steps of the way back.
         self.depth_upper = self.depth_lower = 0
         # The products of L and U at a place's pair (``(l, u, slot, place)``).
@@ -6478,6 +6481,8 @@ class SelectedSigma(Layer):
         self._twins = bool((kind == self.TWIN).any())
         self.place_source = torch.where(kind == self.NONE, 0, source).reshape(-1)
         self.place_target = torch.where(kind == self.NONE, 0, target).reshape(-1)
+        self.upper_places = (self.place_kind == self.UPPER).nonzero().flatten()
+        self.lower_places = (self.place_kind == self.LOWER).nonzero().flatten()
         self.slot_diagonal = torch.where(diagonal[:, 0], rows * K, -1)
         self.depth_upper = self._depth(self.UPPER)
         self.depth_lower = self._depth(self.LOWER)
@@ -7189,14 +7194,17 @@ class SelectedSigma(Layer):
         (nothing where ``d`` is nothing), L undone. A symbol no slot holds
         for a concept comes back at nothing."""
         v = self._factors().to(a)
-        kind = self.place_kind.to(a.device)
         source, target = self.place_source.to(a.device), self.place_target.to(a.device)
         y = torch.cat((a.new_zeros(self.nSymbols, a.shape[1]), a))
-        z = unit_solve(y, source, target, torch.where(kind == self.UPPER, v, v.new_zeros(())), self.depth_upper)
+        # Each solve reads only its own triangle's places, so each step's
+        # products are as many as that triangle's entries.
+        upper = self.upper_places.to(a.device)
+        z = unit_solve(y, source[upper], target[upper], v[upper], self.depth_upper)
         d = self._slot_d(v)[:, None]
         z = torch.where(d != 0, z / torch.where(d != 0, d, 1.), 0.)
         if self.depth_lower:
-            z = unit_solve(z, source, target, torch.where(kind == self.LOWER, v, v.new_zeros(())), self.depth_lower)
+            lower = self.lower_places.to(a.device)
+            z = unit_solve(z, source[lower], target[lower], v[lower], self.depth_lower)
         return z.index_select(0, self.symbol_slot.to(a.device))
 
     def to_inputs(self, s):

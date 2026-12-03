@@ -189,9 +189,19 @@ def test_boundary_rebuilds_truth_and_preserves_predictor_tensors(monkeypatch):
 def test_taxonomy_and_definitions_share_part_retention_not_ltm1_row_ownership():
     from test_word_interpretation import _operator
     from ClauseRow import Clause, attach_clause_index
+    from order_fixtures import force_order
     cs, interpret = _operator()
-    left = interpret.forward(recurrent_word(interpret, [7], [1], form='cat'))
-    right = interpret.forward(recurrent_word(interpret, [8], [1], form='animal'))
+
+    def named(parts, form):
+        """A word given an object of order zero, read through to that object."""
+        word = recurrent_word(interpret, parts, [1], form=form)
+        obj = cs.new_concept()
+        force_order(cs, obj, 0)
+        cs._csw_concept_row(0, obj)
+        assert interpret.define(word, obj)
+        return interpret.forward(word)
+
+    left, right = named([7], 'cat'), named([8], 'animal')
     store = LTM0(cs.nDim, capacity=4)
     attach_clause_index(SimpleNamespace(), store, cs)
     with torch.no_grad():

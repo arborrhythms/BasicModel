@@ -4430,6 +4430,17 @@ def _legacy_dispatch_method_name_for_rule(rule):
     return method
 
 
+def is_naming_rule(grammar, rule):
+    """True for the generate rule that the ``name`` operator runs.
+
+    Naming replaces a reference on the stack with the word that names it
+    and carries the idea unchanged. It fires no host layer, so it never
+    stands between a grammar and its default-only dispatch."""
+    return (rule.method_name == 'interpret'
+            and 'name' in grammar.generate_operators
+            and rule in grammar.rules_downward)
+
+
 class NameReference:
     """Naming replaces the stack reference with its word and carries the idea unchanged."""
 
@@ -8663,10 +8674,12 @@ class SymbolSubSpace(SubSpace):
         # substrates (see ``_attach_per_space_syntactic_layer``), so
         # both old and new grammar names qualify for the bypass.
         # Implicit non-operational rules (epsilon, X -> X passthrough
-        # whose method_name is None) don't disqualify the bypass.
+        # whose method_name is None) and the naming rule (which replaces a
+        # reference with its word and fires no host layer) don't disqualify
+        # the bypass.
         self._grammar_is_default_only = all(
             r.method_name is None or 'field' in r.operand_kinds or (
-                r.substrate and r.arity == 1)
+                r.substrate and r.arity == 1) or is_naming_rule(grammar, r)
             for r in grammar.rules
         )
 
@@ -11346,7 +11359,9 @@ class LanguageSpace(nn.Module):
         # only the learned walk chooser is gated by outputInLoop.
         for offset, rule in enumerate(TheGrammar.rules_downward if width else ()):
             arity = len(str(rule.lhs).split(','))
-            if rule.method_name == 'interpret' and 'name' in TheGrammar.generate_operators:
+            if is_naming_rule(TheGrammar, rule):
+                # Naming puts the referenced word on the output in place of
+                # the reference; the idea it carries passes on unchanged.
                 naming = rule._replace(method_name='name', surface_name='name')
                 catalog[1].append((rule.space_role, offset, naming, NameReference()))
                 continue
