@@ -407,24 +407,6 @@ Standing rules:
      words, "Can we weight the reconstruction, so that experience teaches it?", then "yes, the
      value that is put back should come from the pseudoinverse": the first Pi's own
      transposed pass, with no rule that chooses between the two.
-   - **No Python in the traced reading loop** (Alec, 2026-12-02: "compiling always doesnt sound
-     like a bad idea", then "please add the removal of the python to item 1.3").
-     `torch.while_loop` traces the reading loop's body whenever a compile backend is set, also
-     where the forward is not compiled. One step of the body is host code: `closure()` in
-     `ConceptualSpace._bind_attended_concepts`, which is traceable only with a plan
-     (`_closure_plan`) that `_refresh_compiled_host_stage` prepares for a compiled forward
-     alone. To build: the plan prepared whenever a backend is set (a patch that does so was
-     tried and set aside, 27 lines in `bin/Models.py`). Failing until then:
-     `test_basicmodel::test_xor_weights_change_after_one_epoch` and
-     `test_objective_ownership`. It is step 5 of the speed plan below.
-   - **Twenty sentences a second** (Alec, 2026-12-03; to be completed by Gemini). Training runs
-     at about 2 sentences a second on this machine, and the time goes to host code, not
-     arithmetic. The steps are a fresh profile, then: no host read inside a sentence, percepts
-     read from the sentence's bank, the candidate paths as rows of the batch, the saved-tensor
-     hooks made cheaper, and the loop over packed sentences compiled. Reconstruction still runs
-     on every sentence ("it's pretty important, so let's not do this"). The measurements, his
-     words and the text for the implementer are in
-     [the speed plan](doc/plans/2026-12-03-item1-3-sentence-speed.md).
    - **Perception from the ignoto, for characters as for intensities** (Alec, 2026-12-02: "Please
      make characters added starting with ignoto, as is done with intensities, and change this
      build to accommodate; otherwise it would not be portable, which is what I asked (I.e. to
@@ -517,6 +499,24 @@ Standing rules:
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
    and learned and the Sigma to be made sparse with admission, neither yet timed; the levers and
    hot spots listed under item 1.
+   - **Twenty sentences a second** (Alec, 2026-12-03; to be completed by Gemini;
+     [the speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md)). Training runs at about
+     2 sentences a second on this machine, and the time goes to host code, not arithmetic.
+     After a fresh profile, the steps are:
+     1. a whole sentence on the GPU without breaks, the immediate requirement ("we are working
+        on sentence compilation on gpu without breaks"). This includes the removal of Python
+        from the traced reading loop ("schedule it"): `closure()` in
+        `ConceptualSpace._bind_attended_concepts` uses `_closure_plan` in eager runs too, and
+        `test_basicmodel::test_xor_weights_change_after_one_epoch` and
+        `test_objective_ownership` fail until it does;
+     2. percepts looked up once and held by the perceptual space for the sentence;
+     3. the shared structures changed only between sentences, then the explore and exploit
+        paths run in parallel;
+     4. the optimizer steps combined, once he rules (the plan's §5);
+     5. the batch chosen at runtime from an estimate of the memory footprint.
+
+     Reconstruction still runs on every sentence ("it's pretty important, so let's not do
+     this").
    - **Moved from item 1.5** (Alec, 2026-11-28), computation by wiring, then lookups as one
      matmul, whole/part folds as scatters, the percept pass per sentence
      ([plan](doc/plans/2026-11-14-item1-5.md)); before item 1, which compiles what this builds.
