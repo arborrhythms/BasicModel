@@ -794,9 +794,10 @@ class Looks:
         ``attend`` or ``done`` (:meth:`Language.choose_look`), and where
         ``attend`` is taken, one look: the request, the narrowed field, the
         forecast, the occurrence taken, its interpretation, and the word
-        handed to ``arrive``. False where the walk ends here (``done`` taken
-        in every row, or nothing is found) or :meth:`begin` left nothing to
-        look at; True otherwise, and always while compiling."""
+        handed to ``arrive``. A look that finds nothing spends its round.
+        False where the walk ends here (``done`` taken in every row, no word
+        left, or the budget spent) or :meth:`begin` left nothing to look at;
+        True otherwise, and always while compiling."""
         if self._walk_state is None or self._round_count > self.walk.taken:
             return False
         return self._advance_round(arrive, stack)
@@ -811,11 +812,13 @@ class Looks:
         self._walk_state.observation.look_history = self._look_inputs.history
         choice, fragment, percepts, kept, place, rows, interpreted, index = result
         self._field_count += 1
-        if choice is not None:
-            self._decision_count += 1
-            self._arrive(arrive, self.walk, fragment, index, interpreted)
+        self._decision_count += 1
+        self._arrive(arrive, self.walk, fragment, index, interpreted)
         self._keep_look(percepts, kept, place, rows, interpreted, index)
-        return choice is not None
+        # A look that found nothing spends its round and the walk goes on:
+        # the next round's choice ends it where no word is left, the budget
+        # is spent, or done is taken.
+        return True
 
     def _step_round(self, state, rounds, inputs, held_stack, scheduled=None):
         turn = inputs.history.occurrences.turn
@@ -953,10 +956,10 @@ class Looks:
         inputs = inputs._replace(history=history)
         state.history = occurrences
         state.taken = state.taken + 1
+        # A look that finds no word is interpreted like any other: its
+        # decision is written at its round, uninterpreted, so the decision
+        # columns stay one row per look.
         found = index >= 0
-        if not compiling and not bool(found.any()):
-            inputs = inputs._replace(current=next_field, where=where, observations=observations)
-            return rounds, inputs, (entry, None, costs, None, percepts, kept, place, rows, torch.zeros_like(rows), index)
         if scheduled is not None and anticipated is not None:
             term = self.look_credit.measure(anticipated, torch.where(found[:, None], where, -1))
             if term is not None:
