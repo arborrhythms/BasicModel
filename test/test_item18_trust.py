@@ -5,14 +5,24 @@ import math
 import pytest
 import torch
 
+# The readings of the lesson of the tests' word (about 6 s on CPU).
+LESSON_READINGS = 32
+
 
 @pytest.fixture
 def truth_model(eager_reading, monkeypatch):
     from test_ltm_consolidation import _make_model, _SERIAL_CONFIG
+    from taught_cut import present
     model = _make_model(_SERIAL_CONFIG, identified_input=False)
     model._ltm_provisioned = True
     model._fixture_read_pairs = []
     store = model.symbolSpace.ltm_store
+    # A model is taught before it is tested: the lesson reads the word these
+    # tests use, in training, until its concept reads for it at the look. Its
+    # episodes stay in LTM (concepts it formed read them); the tests count
+    # the rows written after them.
+    present(model, ['hello'] * LESSON_READINGS, model.getOptimizer(lr=1e-3))
+    model._lesson_rows = len(store)
     write = store.write_clause
     def record_read(clause, **kwargs):
         if store.__dict__.get('_clause_assertion') is not None:
@@ -43,11 +53,12 @@ def test_50_source_weights_the_parsed_evidence_independently_of_model_trust(trut
             dict(truth=[dict(text='hello', trust=value) for value in values])
             if key == 'architecture.truthSet' else get(key, *args, **kwargs))
         assert model.provision_ltm() == len(values)
-    assert len(store) == len(values)
+    lesson = model._lesson_rows
+    assert len(store) == lesson + len(values)
     assert all(0 < support < 1 and against == 0 for support, against in model._fixture_read_pairs)
     expected = [weight * pair[0] for weight, pair in zip(values, model._fixture_read_pairs, strict=True)]
-    assert [store.row(index)['trust'] for index in range(len(store))] == pytest.approx(expected)
-    assert all(bool(store.episodic_values[index].any()) for index in range(len(store)))
+    assert [store.row(index)['trust'] for index in range(lesson, len(store))] == pytest.approx(expected)
+    assert all(bool(store.episodic_values[index].any()) for index in range(lesson, len(store)))
 
 
 def test_52_resubmission_appends_without_changing_trust_or_summing_existence(truth_model, monkeypatch):
@@ -63,7 +74,8 @@ def test_52_resubmission_appends_without_changing_trust_or_summing_existence(tru
     entries = [dict(content='hello', trust=.3)]
     model.store_truths(entries)
     before = store.trust[:len(store)].clone()
-    found = matches(store, meanings[-1].extension)
+    lesson = model._lesson_rows
+    found = matches(store, meanings[-1].extension, start=lesson)
     first = existence(store, found)[0]
     # The row's match scores are what its concepts hold on their two lanes
     # (entries begin at a random start, a side drawn at even odds: the for
@@ -73,9 +85,9 @@ def test_52_resubmission_appends_without_changing_trust_or_summing_existence(tru
     trust = .3 * model._fixture_read_pairs[-1][0]
     assert tuple(first) == pytest.approx((trust * score, trust * against))
     model.store_truths(entries)
-    assert len(store) == 2 * len(before)
+    assert len(store) - lesson == 2 * (len(before) - lesson)
     torch.testing.assert_close(store.trust[:len(before)], before, rtol=0, atol=0)
-    torch.testing.assert_close(existence(store, matches(store, meanings[-1].extension))[0], first)
+    torch.testing.assert_close(existence(store, matches(store, meanings[-1].extension, start=lesson))[0], first)
     assert all(not hasattr(store, name) for name in
         ('set_trust', 'set_evidence', 'clear_origin', 'withdraw_origin'))
 
@@ -122,7 +134,8 @@ def test_54_truth_view_reads_nonzero_trust_and_reports_without_saved_sources(tru
     selected = store.trust[:len(store)].ne(0).nonzero().flatten().tolist()[-truth.max_truths:]
     assert truth._sources == [store.occurrence_of(row) for row in selected]
     first, second = model._fixture_read_pairs
-    assert truth._trusts == pytest.approx([.8 * first[0], -.6 * second[0]])
+    assert truth._trusts == pytest.approx(store.trust[selected].tolist())
+    assert store.trust[conversation-2:conversation].tolist() == pytest.approx([.8 * first[0], -.6 * second[0]])
     score, contradictions = truth.consistency(return_report=True)
     assert contradictions and float(score) < 1
     assert truth.suggest_clarifications()
@@ -135,7 +148,7 @@ def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(tr
     model = truth_model
     store = model.symbolSpace.ltm_store
     config = ForgettingConfig.from_xml()
-    count = math.ceil(config.high_water * store.capacity)
+    count = math.ceil(config.high_water * store.capacity) - len(store)
     for _ in range(count):
         store.append_idea(torch.zeros(store.nDim), trust=0.)
     before = int(store.forget_passes)
@@ -184,11 +197,12 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
             model.runBatch(train=True, optimizer=model.getOptimizer(lr=.001), batchSize=1,
                 split='runtime', batch_override=(inputs, torch.empty(1, 0)), source_rows=[0],
                 questions=(What.present(0, split='runtime'),))
-    assert len(store) == 1 and len(closed) == 1
+    row = model._lesson_rows
+    assert len(store) == row + 1 and len(closed) == 1
     clause = closed[0]
     certainty = max(clause.evidence)
     assert certainty > 0
-    assert store.row(0)['trust'] == pytest.approx(0. if conversation else certainty)
+    assert store.row(row)['trust'] == pytest.approx(0. if conversation else certainty)
     reader = ThoughtLTMCapability(store=lambda: store, equal=lambda a,b: 0., tau_id=.5)
     complete = reader.best_match(clause.meaning, max_records=8, work=QueryWorkBudget(128))
     assert (complete['support_true'], complete['support_false']) == pytest.approx(
@@ -206,20 +220,20 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     # Recall brings the matched row into STM; System 1 produces no operand.
     # The question is on top of STM's stack, and is the query's key
     # (sigma-pi §21, rule 60); the row is pushed above it.
-    assert not store.meaning_of(0).extension
+    assert not store.meaning_of(row).extension
     from ThoughtChunks import put
     put(owner.stm, question, row=0, pin=True)
     opened = reader.query(question, max_records=8, work=QueryWorkBudget(128))
     assert opened['value'] is None and opened['pushed']
     from ThoughtChunks import read
-    chunk = read(owner.stm, tuple(store.entry_time(0).tolist()), 0)
+    chunk = read(owner.stm, tuple(store.entry_time(row).tolist()), 0)
     from Extension import ConceptSet
-    ids, values = store.episodic_concepts[0], store.episodic_values[0]
+    ids, values = store.episodic_concepts[row], store.episodic_values[row]
     valid = ids >= 0
     expected = ConceptSet(ids[valid], torch.stack((values[valid].clamp_min(0), (-values[valid]).clamp_min(0)), -1))
     actual = chunk.extension[0].field
     torch.testing.assert_close(actual.aligned(expected.ids), expected.values)
     assert int(actual.values.any(-1).sum()) > 1
-    assert opened['witnesses'] == (store.occurrence_of(0),)
+    assert opened['witnesses'] == (store.occurrence_of(row),)
     assert dict(chunk.bindings)['_evidence_pair'] == pytest.approx(
         (0., 0.) if conversation else (certainty, 0.))

@@ -11,7 +11,8 @@ def named_scalar_model(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from ScalarPercepts import code, observe
     from test_output_walk import _stop
-    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
+    from taught_cut import present
+    model =_tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
     model._tensor_peer_while_eager = True
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     objects = {}
@@ -21,6 +22,9 @@ def named_scalar_model(tmp_path, monkeypatch, eager_reading):
         for view in range(6):
             row = store.append_idea(code(owner, number), trust=1.)
             objects[form] = observe(owner, word, number, store.occurrence_of(row), stream=0)
+    # The model is taught the word its answers read before it is tested
+    # (16 readings in training).
+    present(model, ['alpha'] * 16, model.getOptimizer(lr=1e-3))
     model.eval()
     _stop(model)
     try:
@@ -44,10 +48,41 @@ def scalar_answer(model, point, reference):
         return model.reverseOutput(understood, held)
 
 
-def name_then_output(model):
+def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
     """A witnessed object reference is named before it is output (the
-    ``name`` generate operator): the walk prefers naming as much as output,
-    so at a given object reference it names, then outputs."""
+    ``name`` generate operator). The model is taught that by its own
+    training: each word, read alone, is a lesson whose answer is the
+    word's object named and then output (a concept generation lesson,
+    ``roots=[['name', 0]]``, scored by the generate choice of the output
+    objective), as the scalar question curriculum teaches its answers."""
+    from util import TheXMLConfig
+    from What import What
+    data = model.inputSpace.data
+    data.has_supervised_outputs = True
+    data.text_answers = {'train': list(words)}
+    data.grammar_lessons = {'train': [dict(text=word, tree=0, generation=dict(
+        form='concept', text=word, roots=[['name', 0]])) for word in words]}
+    data.train_input = list(words)
+    data.train_output = [torch.zeros(1) for _ in words]
+    data.source_addresses['train'] = [dict(split='train', document=i, external_id=f'naming-{i}', sentence=0)
+                                      for i in range(len(words))]
+    optimizer = model.getOptimizer(lr=float(TheXMLConfig.get('architecture.training.learningRate')))
+    for _ in range(rounds):
+        for index, word in enumerate(words):
+            model.train()
+            model.runBatch(train=True, batchNum=index, batchSize=1, split='train', optimizer=optimizer,
+                           batch_override=(model.inputSpace.prepInput([word]), torch.zeros(1, 1)),
+                           source_rows=[index], questions=(What.supervised(index, prompt=word),))
+            model.End()
+    model.eval()
+
+
+def name_then_output(model):
+    """The naming operator's bias raised by hand to the STOP bias. Kept only
+    for the test of a reference without semantic support: taught naming
+    (:func:`teach_naming`) also trains ``answer_attention.consume_gate``,
+    so the zero point then reaches the walk with attention's content added
+    (an open question for Alec, group-L.md)."""
     name = model.languageSpace.name_action
     if name is not None:
         with torch.no_grad():
@@ -56,7 +91,7 @@ def name_then_output(model):
 
 def test_equal_codes_are_said_by_their_given_object_references(named_scalar_model):
     model, objects = named_scalar_model
-    name_then_output(model)
+    teach_naming(model)
     owner = model._concept_owner()
     values = [owner.similarity_codebook.W[owner._concept_row_of(objects[name])].detach()
               for name in ('alpha', 'beta')]

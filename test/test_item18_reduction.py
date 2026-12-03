@@ -392,12 +392,17 @@ def test_43_kept_sentence_field_retains_its_occurrence_reference(tmp_path, monke
     from test_compiled_word_chunk import _tiny_canonical_model
     from test_definition_rows import admit
     from reading_fixtures import force_absolute_reading
+    from taught_cut import present
     from Occurrence import operand_time
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
         word_buckets='8', input_width=32, concept_rows=32)
     try:
         admit(model, 'alpha')
         force_absolute_reading(model)
+        # The model is taught its word before it is tested (16 readings in
+        # training); the lesson's episodes are forgotten, its weights kept.
+        present(model, ['alpha'] * 16, model.getOptimizer(lr=1e-3))
+        model.symbolSpace.ltm_store.reset()
         inputs = model.inputSpace.prepPackedInput([['alpha']])
         model.runBatch(train=False, batchSize=1, split='runtime',
                        batch_override=(inputs, torch.zeros(1, 1, 0)))
