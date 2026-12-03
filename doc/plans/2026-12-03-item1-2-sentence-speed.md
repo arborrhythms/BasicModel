@@ -120,6 +120,13 @@ row. The optimizer then steps once per brick, which is once per sentence positio
 weight changes inside a forward. A part-read sentence is not saved across bricks; the
 padding to the longest sentence is accepted.
 
+On a sentence no longer being read by weights that an earlier sentence of its brick has
+just taught: "is OK because weights change slowly, as long as the memories (STM/MTM/LTM)
+have updated between sentences/images (columns, which are now time updates)." Settled: the
+weights may wait for the brick's end; the memories may not. My reading, marked as mine: with
+one sentence per row, a row's successive sentences or images are its steps in time, one to
+a brick, and STM, MTM and LTM are updated at each step, before the row's next one is read.
+
 On the columns of the brick: "you mention 256 'units'. That used to correspond to words, but
 now we have intensity coupled with sentences in some cases, so lets explore what that is and
 should be." I gave three options: one occurrence of any modality; text units with the image
@@ -182,7 +189,9 @@ alike.
      and no weight changes inside a forward.
 
    A row's memory carries from its sentence in one brick to its sentence in the next, as it
-   carried between the sentences of a row. Read the second hook, on the chooser's thought
+   carried between the sentences of a row. STM, MTM and LTM are updated at the end of every
+   brick, before the next is read (§2). Show it with a test: a row whose second sentence
+   refers to its first reads the first from memory when the two are in successive bricks. Read the second hook, on the chooser's thought
    logits (`Models.py` near line 5981), and say whether anything still changes a tensor it
    guards; remove it if nothing does. This step changes training results: a sentence is no
    longer read by weights that an earlier sentence of the same brick has just taught.
