@@ -285,6 +285,15 @@ class LookFields(Sequence):
         self.opening, self.columns, self.count = opening, history.observations, count
         self.where, self.when, self.wires = where, when, wires
 
+    def mapped(self, change):
+        """These fields with ``change`` applied to each tensor holder: how
+        the sentence boundary takes the graph from what a path's looks keep
+        (:func:`SentenceBoundary.detached`)."""
+        other = object.__new__(LookFields)
+        other.opening, other.columns, other.count = change(self.opening), change(self.columns), self.count
+        other.where, other.when, other.wires = change(self.where), change(self.when), change(self.wires)
+        return other
+
     def __len__(self):
         return 1 + self.count
 
