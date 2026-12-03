@@ -519,7 +519,11 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
     grid = registry.grid.to(value.device).float()
     wires = field.wires.to(value.device).float()
     q = where_match(wires, grid, registry.axes, float(TheXMLConfig.get('architecture.reconstructionWhereSharpness')))
-    q = (q[..., t0:t1] * wires.ne(0).any(-1)[..., None]).to(value)          # [B, E, A]
+    # A reading is put back as text only where its place is a place of text:
+    # an intensity lies near the text axis, not on it.
+    nearest = q.argmax(-1)
+    of_text = wires.ne(0).any(-1) & (nearest >= t0) & (nearest < t1)
+    q = (q[..., t0:t1] * of_text[..., None]).to(value)                      # [B, E, A]
     place = drawn(q.detach(), noise=rand_where)
     A = t1 - t0
     # Paste: byte i of a leaf's percept at its place plus i.

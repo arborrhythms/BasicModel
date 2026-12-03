@@ -4488,7 +4488,8 @@ def _decode_where_offset(positions, batch_idx, vector_idx, subspace=None):
     # A byte's place is on text's axis: its other axes decode to zero.
     if bool(where_encoding.decode_place(band.float())[1:].ne(0).any()):
         return None
-    return round(float(where_encoding.decode(band.float())))
+    from WhereRegistry import TEXT_ORIGIN
+    return round(float(where_encoding.decode(band.float()))) - TEXT_ORIGIN[0]
 
 
 def _blind_active_slots(mags, ratio_guard=1.8, abs_floor=0.25):

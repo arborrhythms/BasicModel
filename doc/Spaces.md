@@ -595,13 +595,28 @@ for dim 3."
   the four wires of the one multiphasic code (`WhereEncoding`) for each
   axis. One code serves the three axes, so a step along any axis moves
   a place's code by the same amount.
+- **The body is at the origin** ("In a human there is a body at the
+  origin, percepts on the outside, everything else on the inside"). Text
+  is the positive x axis: the byte at address i of the text range is at
+  (1 + i, 0, 0) ("lets make text the positive x axis"). What is the
+  model's own, the part rows, the whole rows and the live conceptual
+  slots, is the positive z axis, one range after another from z = 1
+  ("Lets make subjectivity the positive z axis"). Intensities, the
+  numeric input, the scalar beside the words and a scene, are boxes at x,
+  y and z of one or more, one after another along y ("If intensities are
+  situated in 3-space, percepts and concepts based on that will happen
+  without need for management").
+- **The blind spot.** No intensity lies on either axis, so a feeling is
+  never at the place of a letter or of the model's own ("The human mind
+  solves this by creating a blind spot of feeling in the brain, so that
+  there is no ambiguity"). It is kept by the registry, which refuses two
+  boxes that share a place.
 - **A range is a box.** Each range of the registry (`WhereRegistry`) has a
-  shape on the three axes and an origin. A range given by a count is a
-  line on the first axis that begins at x = its first address, so for it x
-  is the address. A numeric input of h rows of w numbers is a box, with x
-  its column and y its row. No two boxes share a place, and the registry
-  refuses a layout in which two would: the places of two modalities do
-  not overlap. No axis indexes the modality.
+  shape on the three axes and an origin. A range given by a count and no
+  origin is a line on the first axis that begins at x = its first
+  address. A numeric input of h rows of w numbers is a box, with x its
+  column and y its row. No two boxes share a place: the places of two
+  modalities do not overlap. No axis indexes the modality.
 - **An address stays.** Every place keeps a whole-number address in its
   range, row by row within a box: row 3, column 5 of a 28 by 28 image is
   address 3 * 28 + 5 = 89 within the image's range, at the place (5, 3, 0)
@@ -610,22 +625,22 @@ for dim 3."
   an address (`decode`). What keys a percept by its place uses the
   address.
 
-  | Modality | Lies on | Places |
+  | Range | Lies | Places |
   |---|---|---|
-  | the scalar beside the words | one place | one address |
-  | text | the first axis | positions in a sentence |
-  | XOR | the first axis | two positions |
-  | an image | two axes | 28 by 28; parts and wholes are boxes |
-  | a scene beside the words | three axes | 8 by 8 by 8, an image at z = 0 |
+  | text | the positive x axis, from x = 1 | positions in a sentence |
+  | parts, wholes, conceptual slots | the positive z axis, from z = 1 | one place a row or slot |
+  | the numeric input | a box at x, y, z of one or more | XOR two places; an image 28 by 28 |
+  | the scalar beside the words | one place off both axes | one address |
+  | a scene beside the words | a box off both axes | 8 by 8 by 8, an image in its first plane |
 
 - **A scene's box.** A text model that declares `architecture.sceneShape`
   has a range `scene` of that shape, given after every other range, so
-  that its stretch of the first axis begins where theirs end and no other
-  range moves. A row of input may then carry a `scene` beside its `text`:
+  that its addresses follow theirs; it lies with the other intensities,
+  beyond them on y. A row of input may then carry a `scene` beside its `text`:
   pixels `[x, y, z, steps]`, each kept as its place and its value, the
   steps over 255. No image (`null`) and an image with nothing in it (an
   empty list) are kept apart (`InputSpace._scenes`). A two-dimensional
-  tensor supplies a dense raster at z = 0. Each pixel is an observed
+  tensor supplies a dense raster in the box's first plane. Each pixel is an observed
   intensity in [0, 1]. An observed zero has its own percept and can supply
   evidence against a concept such as “composed of ones.” A missing pixel
   supplies no evidence.

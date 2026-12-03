@@ -149,21 +149,27 @@ def test_g1_built_widths_are_as_before(name):
     model.End()
 
 
-def test_g2_the_first_axis_is_todays(xor_model):
+def test_g2_each_address_has_the_code_of_its_place(xor_model):
+    """The grid's row for an address is the code of the address's place, on
+    the three axes; for text the first axis is the one-axis ladder at the
+    byte's x (its address plus text's origin) and the other two the code of
+    zero (Alec, 2026-12-03: "lets make text the positive x axis")."""
+    from WhereRegistry import TEXT_ORIGIN
     registry = xor_model.where_registry
-    old = _one_axis(registry.capacity)
     addresses = torch.arange(registry.capacity)
     grid = registry.grid.detach().cpu()
-    first = old.encode(addresses).float().cpu()
+    torch.testing.assert_close(grid, registry.encoding.encode_place(registry.place(addresses)).float().cpu(),
+                               rtol=0, atol=0)
+    lo, hi = registry.slices["text"]
+    old = _one_axis(registry.capacity)
     zero = registry.encoding.encode(torch.tensor(0)).float().cpu()
-    torch.testing.assert_close(grid[:, :4], first, rtol=0, atol=0)
-    torch.testing.assert_close(grid[:, 4:8], zero.expand(len(addresses), -1), rtol=0, atol=0)
-    torch.testing.assert_close(grid[:, 8:], zero.expand(len(addresses), -1), rtol=0, atol=0)
+    text = torch.arange(lo, hi)
+    torch.testing.assert_close(grid[lo:hi, :4], old.encode(text - lo + TEXT_ORIGIN[0]).float().cpu(), rtol=0, atol=0)
+    torch.testing.assert_close(grid[lo:hi, 4:], zero.repeat(1, 2).expand(len(text), -1), rtol=0, atol=0)
     assert isinstance(registry.grid, torch.nn.Parameter) and registry.grid.requires_grad
     assert not any(p is registry.grid for p in xor_model.parameters())
-    assert not hasattr(registry, "code")
-    print(f"G2 {registry.capacity} addresses of MM_xor: first four wires equal the one-axis "
-          "ladder exactly; the other eight are the code of zero")
+    print(f"G2 {registry.capacity} addresses of MM_xor: each row is its place's code; text on x from "
+          f"{TEXT_ORIGIN[0]}")
 
 
 def _round_trip(registry, addresses):
@@ -244,14 +250,26 @@ def test_g5_the_match_on_two_axes():
           f"are equally far: {float(steps.min()):.6f} to {float(steps.max()):.6f}")
 
 
-def test_g6_text_lies_on_the_first_axis(xor_model):
+def test_g6_the_body_text_subjectivity_and_intensities(xor_model):
+    """The body is at the origin; text is the positive x axis, the model's
+    own stores the positive z axis, and every intensity lies off both axes,
+    so that none is felt where a letter or the model's own lies (Alec,
+    2026-12-03)."""
+    from WhereRegistry import TEXT_ORIGIN
     registry = xor_model.where_registry
     lo, hi = registry.slices["text"]
     place = registry.place(torch.arange(lo, hi))
-    assert (place[:, 0] == torch.arange(lo, hi, device=place.device)).all()
-    assert (place[:, 1:] == 0).all()
-    print("G6 text is a line on x with y = z = 0; the echo, reading and reconstruction "
-          "tests are run in step 8")
+    assert (place[:, 0] == torch.arange(lo, hi, device=place.device) - lo + TEXT_ORIGIN[0]).all()
+    assert (place[:, 1:] == 0).all() and int(place[:, 0].min()) >= 1
+    for name in ("parts", "wholes", "conceptual"):
+        a, b = registry.slices[name]
+        own = registry.place(torch.arange(a, b))
+        assert (own[:, :2] == 0).all() and bool((own[:, 2] >= 1).all()), name
+    for name in ("numeric", "scalar"):
+        a, b = registry.slices[name]
+        felt = registry.place(torch.arange(a, b))
+        assert bool((felt >= 1).all()), name
+    print("G6 text on x from 1; parts, wholes and slots on z from 1; intensities at x, y, z of one or more")
 
 
 def test_g7_the_gates_differ_in_declared_widths_alone():

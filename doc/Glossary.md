@@ -502,9 +502,12 @@ percept there, beside the percept's `.what` and `.when`; on the way back the
 percept's `.where` is separated and matched against it, which gives the place
 of what the `.what` selected in the percept codebook. It is fixed: nothing of
 it is learned. It has three axes. A place is three whole numbers, and its
-code is twelve wires, the four wires of one ladder for each axis. Text lies on
-the first axis, with zero on the other two, and an image lies on two. Each
-range of places is a box of the space, and no two boxes share a place; no axis
-indexes the modality. It is named for the grid cells of the entorhinal
+code is twelve wires, the four wires of one ladder for each axis. The body is
+at the origin: text lies on the positive x axis, the model's own stores (part
+rows, whole rows, conceptual slots) on the positive z axis, and intensities in
+boxes off both axes, the blind spot that keeps a feeling from the place of a
+letter or of the model's own ([Spaces](Spaces.md)). Each range of places is a
+box of the space, and no two boxes share a place; no axis indexes the
+modality. It is named for the grid cells of the entorhinal
 cortex, which code place periodically at several scales. In the source it is
 `WhereRegistry.grid`.

@@ -172,13 +172,24 @@ def test_s1_the_configurations_are_those_of_before():
 @pytest.mark.parametrize("name", _BUILT)
 def test_s1_every_range_is_where_it_was(name):
     """A configuration that does not declare the box has no range ``scene``,
-    and each of its ranges has the addresses, the box and the wires it had."""
+    and each of its ranges has the addresses it had, the capacity and the
+    period; its boxes are those of the body at the origin (Alec,
+    2026-12-03): text on the positive x axis, the model's own on the
+    positive z axis, intensities off both."""
     then, now = _before()[name], _ranges(name)
     assert "error" not in now, (name, now)
     assert "scene" not in now["ranges"]
-    assert now == then, name
+    assert now["capacity"] == then["capacity"] and now["period"] == then["period"], name
+    assert {k: v["addresses"] for k, v in now["ranges"].items()} == \
+        {k: v["addresses"] for k, v in then["ranges"].items()}, name
+    boxes = now["ranges"]
+    assert boxes["text"]["origin"] == [1, 0, 0]
+    for own in ("parts", "wholes", "conceptual"):
+        assert boxes[own]["origin"][:2] == [0, 0] and boxes[own]["origin"][2] >= 1, own
+    for felt in ("numeric", "scalar"):
+        assert min(boxes[felt]["origin"]) >= 1, felt
     print(f"S1 {name}: {len(now['ranges'])} ranges, capacity {now['capacity']}, "
-          f"period {now['period']}: addresses, boxes and wires as before")
+          f"period {now['period']}: addresses as before; boxes about the body")
 
 
 def test_s1_the_scene_has_its_box(models):
@@ -204,11 +215,10 @@ def test_s1_the_scene_has_its_box(models):
     # The registry refuses two boxes that share a place; this one is made
     # again from its own boxes.
     WhereRegistry(tuple((n, scene.boxes[n][1], scene.boxes[n][0]) for n in scene.slices))
-    reach = max(o[0] + sh[0] for n, (o, sh) in scene.boxes.items() if n != "scene" and min(sh) > 0)
-    assert origin[0] >= reach and origin[1:] == (0, 0)
+    # An intensity: off the text axis and the axis of the model's own.
+    assert min(origin) >= 1
     print(f"S1 the echo's text model with sceneShape {_declared_shape()!r}: scene at addresses "
-          f"{lo}..{hi}, origin {origin}, shape {shape}; the first axis of the other ranges ends "
-          f"at {reach}; capacity {plain.capacity} -> {scene.capacity}, period "
+          f"{lo}..{hi}, origin {origin}, shape {shape}, off both axes; capacity {plain.capacity} -> {scene.capacity}, period "
           f"{plain.encoding.maxVal} -> {scene.encoding.maxVal}; {', '.join(plain.slices)}: "
           "addresses, boxes and wires as without it")
 

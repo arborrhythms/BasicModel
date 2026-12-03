@@ -8,6 +8,11 @@ from types import MappingProxyType
 import torch
 from torch.nn import functional as F
 
+#: The place of the first byte of text. The origin is the body; text lies
+#: along the positive x axis, the model's own stores along the positive z
+#: axis, and intensities off both axes (:func:`install_where_registry`).
+TEXT_ORIGIN = (1, 0, 0)
+
 
 class WhereRegistry:
     """Named ranges of addresses, each a box of places in the space of the
@@ -202,22 +207,32 @@ def install_where_registry(model):
         rows, *columns = (int(n) for n in model.inputSpace.inputShape)
         width = columns[0] if columns else 1
         numeric_extent = (width, rows) if width > 1 else rows
-    ranges = [
-        ('text', input_extent),
-        ('numeric', numeric_extent),
-        ('scalar', 1),
-        ('parts', capacity(parts)),
-        ('wholes', capacity(whole)),
-        # The current conceptual eight-space has locations of its own.
-        # The C stages use the same slot geometry, independently of which
-        # codebook rows or composed ideas currently occupy those slots.
-        ('conceptual', max(int(space.stm.capacity) for space in model.conceptualSpaces)),
-    ]
+    # The body is at the origin. Text is the positive x axis; what is the
+    # model's own (the part rows, the whole rows, the live conceptual slots)
+    # is the positive z axis, subjectivity; intensities are boxes off both
+    # axes, at x, y and z of one or more. No two boxes share a place, so no
+    # intensity is felt on either axis: that is the blind spot that keeps a
+    # feeling from being taken for a letter or for the model's own.
+    def line_on_z(n, z):
+        return (1, 1, max(0, n)), (0, 0, z)
+
+    conceptual = max(int(space.stm.capacity) for space in model.conceptualSpaces)
+    own, z = [], 1
+    for name, n in (('parts', capacity(parts)), ('wholes', capacity(whole)), ('conceptual', conceptual)):
+        shape, origin = line_on_z(n, z)
+        own.append((name, shape, origin))
+        z += max(0, n)
+    felt, y = [], 1
+    for name, extent in (('numeric', numeric_extent), ('scalar', 1)):
+        shape = tuple(extent) if isinstance(extent, (tuple, list)) else (int(extent),)
+        felt.append((name, shape, (1, y, 1)))
+        y += shape[1] if len(shape) > 1 else (1 if shape[0] else 0)
+    ranges = [('text', input_extent, TEXT_ORIGIN), felt[0], felt[1], *own]
     # A scene's box, where the model declares one, comes after every other
-    # range: its addresses follow theirs and its stretch of the first axis
-    # begins at its first address, so no other range moves.
+    # range, so its addresses follow theirs; it lies with the other
+    # intensities, beyond them on y.
     if model.inputSpace.scene_shape:
-        ranges.append(('scene', model.inputSpace.scene_shape))
+        ranges.append(('scene', model.inputSpace.scene_shape, (1, y, 1)))
     registry = WhereRegistry(ranges)
     registry.grid  # Built here, so a captured reader meets a plain attribute.
     parts.where_offset = registry.slices['parts'][0]
