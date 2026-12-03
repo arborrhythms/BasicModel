@@ -363,6 +363,27 @@ Standing rules:
      transposed factors, trained toward the pseudoinverse by the reconstruction error. As
      built, the way back solves square factors through a pivot for each concept and gives
      each input the mean of the four symbols that point at it.
+   - **One path of attention for words and for an image** (Alec, 2026-12-03: "please do include
+     attention to the image: It should work identically all the way down to percepts, so I
+     have concerns that it does not fall out automatically. why are there two codepaths for
+     this?"; before it, "we attend to space, and whatever the different modalities offer us
+     within that attended space (possibly nothing, as the case for sound from behind us which
+     has no visual component)"; the check of the code is in [the item 1.4
+     plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md) §9.17.5.18). Beside
+     "Perception from the ignoto" below, which shares the alphabets; this shares the reading.
+     As built there are three ways in, each made at its own time: the numeric stem, which
+     goes round the staging of words (`bin/NumericPercepts.py`, 2026-11-13); the loop of
+     looks over a sentence's words, whose window is a span of bytes and whose place is
+     encoded through the text range by name (`bin/SentenceLooks.py`, 2026-11-18;
+     `extent_members`, `look_place`, `RequestRead.spatial_match`); and an image beside a
+     sentence, read once at the opening and set beside the sentence's readings
+     (`bin/ImagePercepts.py`, 2026-11-24), its values through a Pi of their own
+     (`BasicPercepts.value_pi`). A requested concept lights salience over the where, but only
+     the sentence's words are in the bank a look reads. To build: one bank of every
+     occurrence, of words and of pixels; a look's place encoded through the occurrence's own
+     range; the same look, Pi and way back down to the percepts for both; where a sentence's
+     words lie with respect to an image is to be asked of him first, text lying today on the
+     first axis alone in a box that shares no place with the image's.
    - **The Pi as `L D U`, inverted in the same way** (Alec, 2026-12-03: "PI should be LDU
      also, inverted in the same way"; [the Sigma4 spec](doc/plans/2026-12-02-item1-3-sigma4.md)
      section 3.2a). The Pi over the symbols is factored in the log domain with a pivot
@@ -370,7 +391,9 @@ Standing rules:
      (`OrderZero.SparsePiLayer3`). With it, the value put back at a place of an image: where
      a pixel's row and a thing's row both give one back the lesser is kept today
      (`bin/NumericPercepts.py`, `bin/ImagePercepts.py`), and seven tests fail on it; his
-     words, "Can we weight the reconstruction, so that experience teaches it?".
+     words, "Can we weight the reconstruction, so that experience teaches it?", then "yes, the
+     value that is put back should come from the pseudoinverse": the first Pi's own
+     transposed pass, with no rule that chooses between the two.
    - **No Python in the traced reading loop** (Alec, 2026-12-02: "compiling always doesnt sound
      like a bad idea", then "please add the removal of the python to item 1.3").
      `torch.while_loop` traces the reading loop's body whenever a compile backend is set, also
