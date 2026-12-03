@@ -95,6 +95,21 @@ class PerceptBank:
     # replace(bank, ...) deliberately drops these: another table is another read.
     read_basis: tuple = field(default=None, init=False, repr=False, compare=False)
     place_axes: tuple = field(default=None, init=False, repr=False, compare=False)
+    row_keys: tuple = field(default=(), init=False, repr=False, compare=False)
+    row_ids: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
+    where_meta: tuple = field(default=None, init=False, repr=False, compare=False)
+    rows_read_meta: tuple = field(default=None, init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, 'scope', None)
+        object.__setattr__(self, 'read_basis', None)
+        object.__setattr__(self, 'place_axes', None)
+        object.__setattr__(self, 'row_keys', tuple(('bp', row) for row in self.rows))
+        object.__setattr__(self, 'row_ids',
+                           torch.tensor(self.rows, dtype=torch.long, device=self.table.device)
+                           if self.rows else self.table.new_empty(0, dtype=torch.long))
+        object.__setattr__(self, 'where_meta', None)
+        object.__setattr__(self, 'rows_read_meta', None)
 
 
 @dataclass(frozen=True)
@@ -1423,13 +1438,16 @@ class BasicPercepts(nn.Module):
         wholes = (torch.arange(self.width, device=index.device) >= self.identity_width).to(held)
         return torch.where(where, wholes, held)
 
-    def field_weights(self, rows):
+    def field_weights(self, rows, *, indexed=False):
         """Each where row's weights over the where field ``[R, seats]``
         (``basicFullMatrices``), read within 0 to 1 and on the places'
         columns alone."""
         entries = self.entries.field_entries
-        index = torch.tensor([self.where_seats[int(row)] for row in rows], dtype=torch.long,
-                             device=entries.device)
+        if indexed:
+            index = rows.to(device=entries.device, dtype=torch.long)
+        else:
+            index = torch.tensor([self.where_seats[int(row)] for row in rows], dtype=torch.long,
+                                 device=entries.device)
         held = held_within(entries.index_select(0, index))
         return held * self.place_field.to(held)
 
@@ -1440,7 +1458,16 @@ class BasicPercepts(nn.Module):
         places = [n for n in where if int(rows[n]) in self.place_rows]
         return where, places, [self.where_seats[int(rows[n])] for n in places]
 
-    def read_where(self, lanes, rows):
+    def _prepare_where_meta(self, rows, device):
+        where, places, seats = self._where_columns(rows)
+        if not where:
+            return ()
+        return (torch.tensor(where, dtype=torch.long, device=device),
+                torch.tensor(places, dtype=torch.long, device=device),
+                torch.tensor(seats, dtype=torch.long, device=device),
+                torch.tensor([self.where_seats[int(rows[n])] for n in where], dtype=torch.long, device=device))
+
+    def read_where(self, lanes, rows, *, where_meta=None):
         """``lanes`` ``[R, B, X, 2]`` of ``rows`` with each where row's
         replaced by its read over the where field (``basicFullMatrices``).
         The field is the places' own reads among ``lanes``, a column at each
@@ -1452,6 +1479,19 @@ class BasicPercepts(nn.Module):
         the product of both."""
         if not self.full:
             return lanes
+        if where_meta is not None:
+            if not where_meta:
+                return lanes
+            where_t, places_t, seat, field_seats_t = where_meta
+            device = lanes.device
+            seat = seat.to(device)
+            weights = self.field_weights(field_seats_t, indexed=True).to(lanes)
+            held = torch.zeros(weights.shape[1], dtype=torch.bool, device=device).index_fill(0, seat, True)
+            outside = torch.where(held, 1., 1 - weights).prod(-1)
+            field = lanes.index_select(0, places_t.to(device))[..., 0]
+            w = weights.index_select(1, seat).reshape(*weights.shape[:1], seat.shape[0], *([1] * (field.ndim - 1)))
+            value = ((1 - w) + w * field[None]).prod(1) * outside.reshape(-1, *([1] * (field.ndim - 1)))
+            return lanes.index_copy(0, where_t.to(device), torch.stack((value, torch.zeros_like(value)), -1))
         where, places, seats = self._where_columns(rows)
         if not where:
             return lanes
@@ -1467,13 +1507,23 @@ class BasicPercepts(nn.Module):
         return lanes.index_copy(0, torch.tensor(where, dtype=torch.long, device=device),
                                 torch.stack((value, torch.zeros_like(value)), -1))
 
-    def where_back(self, read, rows):
+    def where_back(self, read, rows, *, where_meta=None):
         """``read`` ``[R, B, O]`` of ``rows`` with each where row's replaced
         by the way back of its weights over the where field
         (``basicFullMatrices``): the sum over the places among ``rows`` of
         its weight on each times that place's own ``read``."""
         if not self.full:
             return read
+        if where_meta is not None:
+            if not where_meta:
+                return read
+            where_t, places_t, seat, field_seats_t = where_meta
+            device = read.device
+            seat = seat.to(device)
+            weights = self.field_weights(field_seats_t, indexed=True).to(read)
+            own = read.index_select(0, places_t.to(device))
+            back = torch.einsum('wp,pbo->wbo', weights.index_select(1, seat), own)
+            return read.index_copy(0, where_t.to(device), back)
         where, places, seats = self._where_columns(rows)
         if not where:
             return read
@@ -2217,6 +2267,17 @@ class BasicPercepts(nn.Module):
                 attended(bank).table, bank.rows))
             basis = (*held_at(bank, bank.table), live, stored)
             object.__setattr__(bank, 'read_basis', basis)
+            object.__setattr__(bank, 'where_meta', self._prepare_where_meta(bank.rows, bank.table.device))
+            through = not getattr(self, 'full', False)
+            places = getattr(self, 'place_rows', ())
+            keep_mask = (torch.tensor([not (row in self.conjunctions) for row in bank.rows],
+                                      dtype=torch.bool, device=bank.table.device)
+                         if through else None)
+            place_idx = [n for n, row in enumerate(bank.rows) if row in places]
+            place_t = (torch.tensor(place_idx, dtype=torch.long, device=bank.table.device)
+                       if place_idx else None)
+            place_rows = tuple(bank.rows[n] for n in place_idx)
+            object.__setattr__(bank, 'rows_read_meta', (keep_mask, place_t, place_rows, through))
         return bank
 
     @staticmethod
@@ -2277,23 +2338,25 @@ class BasicPercepts(nn.Module):
             out = x.new_zeros(x.shape[0], x.shape[1], K + 1, 2)
             return out.scatter_reduce(2, slot[None, ..., None].expand_as(x), x, 'amax')[:, :, :K]
         B, A = presence.shape
-        if rows:
+        if basis is not None or rows:
             if basis is None:
                 part, whole = held_at(bank, look.table)
                 factor = self.place_factor(look.table, rows)
             else:
                 part, whole, factor = (
-                    value.gather(2, look.index[None].expand(len(rows), -1, -1)) for value in basis[:3])
+                    value.gather(2, look.index[None].expand(value.shape[0], -1, -1)) for value in basis[:3])
             at = presence[None] * factor
             # Evidence at order zero is for (item 1.4, §10.2): a row is read
             # where its parts are found under its wholes, and nothing is read
             # against it. What tells against a concept is another row found
             # at the place, by a weight its Sigma learns.
-            lanes = list(torch.stack((part * whole * at, torch.zeros_like(at)), -1))
+            own = torch.stack((part * whole * at, torch.zeros_like(at)), -1)
             if self.full:
-                own = torch.stack(lanes)
-                events, values = self.read_where(own, rows), self.read_where(by_reading(own), rows)
+                where_meta = getattr(bank, 'where_meta', None)
+                events = self.read_where(own, rows, where_meta=where_meta)
+                values = self.read_where(by_reading(own), rows, where_meta=where_meta)
             else:
+                lanes = list(own)
                 # Members come before the conjunctions over them.
                 members = [('bp', r) for r in rows]
                 for n, row in enumerate(rows):
@@ -2307,7 +2370,8 @@ class BasicPercepts(nn.Module):
             events = look.table.new_zeros(0, B, A, 2)
             values = look.table.new_zeros(0, B, K, 2)
             boundaries = values.new_zeros(2, *values.shape)
-        return PerceptField(tuple(('bp', row) for row in rows), values, events, look.span,
+        row_keys = getattr(bank, 'row_keys', None) or tuple(('bp', row) for row in rows)
+        return PerceptField(row_keys, values, events, look.span,
             where, when, None, band, boundaries, None, token, look.index, scope is not None)
 
     def intensity_what(self, values):

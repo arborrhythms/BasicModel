@@ -46,40 +46,42 @@ def embed_opening(owner, activity, present):
     occupied = sorted(store._tensor_row_keys)
     frozen = owner._frozen_rows()
     derived = getattr(owner.similarity_codebook, 'mereology', None)
-    strength = activity.detach().amax(-1) * present[None, :, None].to(activity)
-    start = 0
-    for width in owner._order_caps():
-        rows = [row for row in occupied if start <= row < start + width]
-        start += width
-        if len(rows) < 2:
-            continue
-        at = torch.tensor(rows, device=table.device)
-        weights = strength.index_select(0, at).reshape(len(rows), -1).T.to(table)
-        direction = normalize(table.index_select(0, at), dim=-1)
-        context = weights @ direction
-        # O(readings * rows), without a matrix of every pair of concepts.
-        peers = weights.sum(-1, keepdim=True) - weights
-        delta = weights.T @ context - weights.square().sum(0)[:, None] * direction
-        mass = (weights * peers).sum(0)
-        if negatives and repel:
-            eligible = weights == 0
-            has_peer = (weights > 0).any(-1) & eligible.any(-1)
-            samples = has_peer.nonzero().flatten()
-            sampled = torch.multinomial(eligible.index_select(0, samples).to(table),
-                                        negatives, replacement=True).flatten()
-            target = -normalize(context.index_select(0, samples), dim=-1).repeat_interleave(negatives, dim=0)
-            delta.index_add_(0, sampled, repel * target)
-            mass.index_add_(0, sampled, mass.new_full(sampled.shape, repel))
-        writable = torch.tensor([row not in frozen for row in rows], device=table.device)
-        move = (mass > 0) & writable
-        # Preserve the trusted radius. Only the unit direction is trained.
-        original = table.index_select(0, at)
-        divisor = torch.where(move, mass, 1.)
-        moved = normalize(direction + rate * delta / divisor[:, None], dim=-1)
-        table.index_copy_(0, at, torch.where(move[:, None], moved * original.norm(dim=-1, keepdim=True), original))
-        if derived is not None:
-            derived.placement_dirty[at] |= move
-            derived.placement_witnesses[at] += move.to(derived.placement_witnesses)
+    # In-place unit-direction geometric update must stay float32 under AMP autocast.
+    with torch.autocast(device_type=table.device.type, enabled=False):
+        strength = activity.detach().to(table.dtype).amax(-1) * present[None, :, None].to(table)
+        start = 0
+        for width in owner._order_caps():
+            rows = [row for row in occupied if start <= row < start + width]
+            start += width
+            if len(rows) < 2:
+                continue
+            at = torch.tensor(rows, device=table.device)
+            weights = strength.index_select(0, at).reshape(len(rows), -1).T.to(table)
+            direction = normalize(table.index_select(0, at), dim=-1)
+            context = weights @ direction
+            # O(readings * rows), without a matrix of every pair of concepts.
+            peers = weights.sum(-1, keepdim=True) - weights
+            delta = weights.T @ context - weights.square().sum(0)[:, None] * direction
+            mass = (weights * peers).sum(0)
+            if negatives and repel:
+                eligible = weights == 0
+                has_peer = (weights > 0).any(-1) & eligible.any(-1)
+                samples = has_peer.nonzero().flatten()
+                sampled = torch.multinomial(eligible.index_select(0, samples).to(table),
+                                            negatives, replacement=True).flatten()
+                target = -normalize(context.index_select(0, samples), dim=-1).repeat_interleave(negatives, dim=0)
+                delta.index_add_(0, sampled, repel * target.to(delta.dtype))
+                mass.index_add_(0, sampled, mass.new_full(sampled.shape, repel))
+            writable = torch.tensor([row not in frozen for row in rows], device=table.device)
+            move = (mass > 0) & writable
+            # Preserve the trusted radius. Only the unit direction is trained.
+            original = table.index_select(0, at)
+            divisor = torch.where(move, mass, 1.)
+            moved = normalize(direction + rate * delta / divisor[:, None], dim=-1)
+            table.index_copy_(0, at, torch.where(move[:, None], moved * original.norm(dim=-1, keepdim=True), original))
+            if derived is not None:
+                derived.placement_dirty[at] |= move
+                derived.placement_witnesses[at] += move.to(derived.placement_witnesses)
 
 
 @torch.no_grad()

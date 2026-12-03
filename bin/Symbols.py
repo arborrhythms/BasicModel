@@ -110,6 +110,8 @@ class SymbolTable:
         symbol = int(symbol)
         if not 0 <= symbol < self.capacity or self.brought[symbol] < 0:
             return []
+        if not self.covered or len(self.pi._rows.of(symbol)) <= 1:
+            return [self.brought[symbol]]
         weighed = [(i, w) for i, w, _ in self.pi.entries(symbol) if i != symbol]
         return [self.brought[symbol]] + [self.brought[i] for i, w in weighed if w > 0]
 

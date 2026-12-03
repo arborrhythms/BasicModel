@@ -519,7 +519,12 @@ def open_sentence(model, sid, present, *, device_rows=False):
     regions = getattr(model, '_compiled_sentence_regions', None)
     open_fn = (regions['sentence_open_field']
                if regions and not torch.compiler.is_compiling() else open_field)
-    opened = open_fn(model, sid, acts)
+    if open_fn is open_field:
+        opened = open_fn(model, sid, acts)
+    else:
+        from ConceptSpread import prepare_prime
+        prepared = prepare_prime(owner, int(owner.nVectors), int(acts.shape[1]), acts.device)
+        opened = open_fn(model, sid, acts, prepared)
     if model.training and getattr(model, "train_embedding", None) not in (None, "NONE"):
         from ConceptPlacement import embed_opening
         embed_opening(owner, opened.primed, present)
@@ -531,8 +536,9 @@ def open_sentence(model, sid, present, *, device_rows=False):
     seen = torch.where(present[None] & (readings[..., 0] > 0), rows, -1).T
     if model.training:
         owner.observe_open_field(acts, active_streams=present)
-    model._last_open_attention = dict(sentence=int(sid), brackets=brackets.detach().clone(),
-        field_rows=addresses.detach().clone(), seen=seen)
+    if getattr(model, '_diagnostics_enabled', True):
+        model._last_open_attention = dict(sentence=int(sid), brackets=brackets.detach().clone(),
+            field_rows=addresses.detach().clone(), seen=seen)
     return seen if device_rows else observed_row_lists(seen)
 
 

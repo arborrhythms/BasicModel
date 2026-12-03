@@ -145,7 +145,7 @@ class MemberCut(nn.Module):
         # The draws take a generator of their own, started from fresh entropy,
         # so that they leave the draws of the rest of the model as they are.
         self._generators = {}
-        codes = torch.randn(members, dimension, generator=self._generator(torch.device('cpu'))).to(device) * 2. ** -4
+        codes = torch.randn(members, dimension, device='cpu', generator=self._generator(torch.device('cpu'))).to(device) * 2. ** -4
         held('codes', codes / codes.norm(dim=-1, keepdim=True).clamp_min(1.))
         held('mean', torch.zeros(rows, dimension, device=device))
         held('centroid', torch.zeros(rows, dimension, device=device))

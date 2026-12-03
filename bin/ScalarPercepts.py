@@ -153,7 +153,7 @@ def decode(owner, field, percepts=()):
 
 
 def join(model, sid, field):
-    model._scalar_present = {}
+    model.__dict__.pop('_scalar_present', None)
     values = getattr(model.inputSpace, '_scalar_values', None)
     if values is None or sid != 0 or all(value is None for value in values):
         return field
@@ -161,6 +161,7 @@ def join(model, sid, field):
     B = field.evidence.shape[1]
     points = owner.similarity_codebook.W.new_zeros(B, 1, owner.similarity_codebook.W.shape[-1])
     pool = owner.mtm
+    present = None
     for batch, value in enumerate(values):
         percept = None if value is None else perceive(owner, value)
         if percept is None:
@@ -173,7 +174,9 @@ def join(model, sid, field):
         pool.entries[key] = replace(entry, transient=None, refinement=dict(entry.refinement,
             members=((reference, reference),), promoted_percept=percept))
         pool.record_link(key, reference, batch, kind='percept', order=-1)
-        model._scalar_present[batch] = dict(candidate=key, occurrence=reference, percept=percept, point=point)
+        if present is None:
+            present = model._scalar_present = {}
+        present[batch] = dict(candidate=key, occurrence=reference, percept=percept, point=point)
         points[batch, 0] = point
     scalar = reading(owner, points)
     # The modalities share concept identities, but retain separate readings.

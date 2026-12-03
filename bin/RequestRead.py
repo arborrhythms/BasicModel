@@ -175,12 +175,12 @@ def spread_once(owner, held, graph=None):
     the product on complements; detached."""
     from ConceptSpread import spread, union
     observed = held.transpose(0, 1)
-    value, _ = spread(owner, observed, structure_=graph)
+    value, _ = spread(owner, observed, structure_=graph, native=True)
     return union(observed, value[:len(observed)]).transpose(0, 1).detach()
 
 
 
-def prime(model, owner, observed, before=None, rows=None, asked=None):
+def prime(model, owner, observed, before=None, rows=None, asked=None, *, graph=None):
     """The cycle of one look (Alec, 2026-11-27; plan §9.5): "it is modified
     by expect() on the way up, and modified by attend() on the way down
     (unless attention is fully open, since attention is a mask). Then
@@ -225,7 +225,7 @@ def prime(model, owner, observed, before=None, rows=None, asked=None):
         new = union(source, up)
         head = gain_field(new[:V], delayed, strength=strength, epsilon=epsilon, saturation=saturation)
         return torch.cat((union(delayed, head.content), new[V:]))
-    graph = structure(owner, field.device)
+    graph = structure(owner, field.device) if graph is None else graph
     mask = None
     if asked is not None:
         mask = field.new_ones(graph.size, field.shape[1], 1)

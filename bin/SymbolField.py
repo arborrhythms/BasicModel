@@ -109,7 +109,7 @@ class SymbolField:
         # reads cannot compound a gain or re-identify dimmed coordinates.
         self.reports.append(dict(observed=observed.detach(), expected=expected.detach(),
                                 excess=excess.detach(), omission=omission.detach(),
-                                orders=self.owner._bank_orders.detach().clone(),
+                                orders=self.owner._bank_orders.detach(),
                                 content=content.detach(), gain=gain.detach()))
         return state
 

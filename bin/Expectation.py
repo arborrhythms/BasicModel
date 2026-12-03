@@ -56,6 +56,8 @@ class OrderPrime:
 
 
 def unit(value, name):
+    if torch.compiler.is_compiling():
+        return value
     value = float(value)
     if not math.isfinite(value) or not 0. <= value <= 1.:
         raise ValueError(f'{name} must be finite and in [0, 1]')
@@ -63,6 +65,8 @@ def unit(value, name):
 
 
 def positive(value, name):
+    if torch.compiler.is_compiling():
+        return value
     value = float(value)
     if not math.isfinite(value) or value <= 0.:
         raise ValueError(f'{name} must be finite and positive')
