@@ -1404,9 +1404,11 @@ class TestOutputSpaceTextReconstruction(unittest.TestCase):
         words = ["hello", "world"]
         rows = [vocabulary.insert(word.encode()) for word in words]
         vectors = torch.zeros(1, 2, psp.muxedSize)
+        # Text lies on the positive x axis from TEXT_ORIGIN: byte offset k is at x = k + 1.
+        from WhereRegistry import TEXT_ORIGIN
         for slot, row in enumerate(rows):
             vectors[0, slot, :vocabulary.dim] = vocabulary.vector_for(row).detach()
-            psp.subspace.whereEncoding.stamp(vectors, 0, slot, slot * 6)
+            psp.subspace.whereEncoding.stamp(vectors, 0, slot, slot * 6 + TEXT_ORIGIN[0])
         object.__setattr__(psp, '_recovered_input', None)
         object.__setattr__(psp, '_recovered_input_thunk',
                            ('radix', vocabulary, vectors, psp.subspace))

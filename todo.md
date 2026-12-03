@@ -328,7 +328,7 @@ Standing rules:
      sums from the two squashed lanes, at every order, so the bound does not apply to it.
    - Not in this item: what states an entry by rule at the moment of a statement, and
      `SentenceLooks.where_match`, stay as they are until item 1.3 removes them.
-- **1.3. A shared `extend()`** ([the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
+- **1.3. A shared `extend()`** (built after item 1.2; [the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
    major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
    compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
    Every grammatical operator has its forward and inverse action on points, and the conceptual
@@ -417,18 +417,6 @@ Standing rules:
      words, "Can we weight the reconstruction, so that experience teaches it?", then "yes, the
      value that is put back should come from the pseudoinverse": the first Pi's own
      transposed pass, with no rule that chooses between the two.
-   - **No Python in the traced reading loop** (Alec, 2026-12-02: "compiling always doesnt sound
-     like a bad idea", then "please add the removal of the python to item 1.3").
-     `torch.while_loop` traces the reading loop's body whenever a compile backend is set, also
-     where the forward is not compiled. Two steps of the body are host code: `closure()` in
-     `ConceptualSpace._bind_attended_concepts`, which is traceable only with a plan
-     (`_closure_plan`) that `_refresh_compiled_host_stage` prepares for a compiled forward
-     alone; and `SymbolicSigma.bind`, which for a store with symbol columns reads lists and
-     builds a dictionary of seats, with no tensor form. To build: the plan prepared whenever a
-     backend is set (a patch that does so was tried and set aside, 27 lines in
-     `bin/Models.py`), and a tensor form of `bind` with its seat table staged on the host.
-     Failing until then: `test_basicmodel::test_xor_weights_change_after_one_epoch` and
-     `test_objective_ownership`.
    - **Perception from the ignoto, for characters as for intensities** (Alec, 2026-12-02: "Please
      make characters added starting with ignoto, as is done with intensities, and change this
      build to accommodate; otherwise it would not be portable, which is what I asked (I.e. to
@@ -517,10 +505,33 @@ Standing rules:
      simple forgetting are this item's too, and it is likely to be split in two for two LLMs
      (Alec, 2026-12-01). To specify.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
-   the measurement. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
+   the measurement. It is built before item 1.3 (Alec, 2026-12-03: "I think it makes most
+   sense to do 1.2 before 1.3"), and leaves alone the code that item 1.3 removes. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
    and learned and the Sigma to be made sparse with admission, neither yet timed; the levers and
    hot spots listed under item 1.
+   - **Twenty sentences a second** (Alec, 2026-12-03; to be completed by Gemini;
+     [the speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md)). Training runs at about
+     2 sentences a second on this machine, and the time goes to host code, not arithmetic.
+     After a fresh profile, the steps are:
+     1. a whole sentence on the GPU without breaks, the immediate requirement ("we are working
+        on sentence compilation on gpu without breaks"). This includes the removal of Python
+        from the traced reading loop ("schedule it"): `closure()` in
+        `ConceptualSpace._bind_attended_concepts` uses `_closure_plan` in eager runs too, and
+        `test_basicmodel::test_xor_weights_change_after_one_epoch` and
+        `test_objective_ownership` fail until it does;
+     2. percepts looked up once and held by the perceptual space for the sentence;
+     3. the shared structures changed only between sentences, then the explore and exploit
+        paths run in parallel;
+     4. one sentence per row ("we probably want just one sentence per row"): `packSentences`,
+        the loop over sentence positions and the frozen copies of weights go, and the
+        optimizer steps once per brick;
+     5. a column of the brick as one occurrence of any modality ("Yes, occurrences"), a word
+        unit or a pixel alike, with the image's occurrences in the sentence's bank;
+     6. the batch chosen at runtime from an estimate of the memory footprint.
+
+     Reconstruction still runs on every sentence ("it's pretty important, so let's not do
+     this").
    - **Moved from item 1.5** (Alec, 2026-11-28), computation by wiring, then lookups as one
      matmul, whole/part folds as scatters, the percept pass per sentence
      ([plan](doc/plans/2026-11-14-item1-5.md)); before item 1, which compiles what this builds.
