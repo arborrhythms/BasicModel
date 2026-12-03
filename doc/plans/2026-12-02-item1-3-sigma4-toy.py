@@ -4,7 +4,7 @@ Checks 8 to 11 are the design (plan section 3): the Sigma as an unsigned
 L D U over lanes, a number at or above zero for each of the four routes of a
 place, with Negate and Measure applied outside it. Checks 1 to 7 are the
 case where the two straight routes share one number, p, and the two crossed
-routes another, q (the form first specified, and its relation to Belnap):
+routes another, q (the form first specified, set aside):
 
 Things have two lanes (for, against); a concept has two piles (F, A):
     F = P s+ + Q s-        A = P s- + Q s+
