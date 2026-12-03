@@ -608,12 +608,14 @@ def run_suite(*, root, selectors, run_dir, memory_bytes, timeout=1800, suite_tim
                         ("suite_timeout", suite_timeout), ("batch_size", batch_size),
                         ("max_files", max_files)):
         positive(value, name)
+    given_worker_memory_bytes = worker_memory_bytes
     if worker_memory_bytes is None:
         worker_memory_bytes = min(memory_bytes, DEFAULT_WORKER_MEMORY_BYTES)
     positive(worker_memory_bytes, "per_worker_memory_bytes")
     if worker_memory_bytes > memory_bytes:
         raise ValueError("per-worker memory cap cannot exceed the aggregate reservation")
-    phases = phase_reservations(memory_bytes, workers, worker_memory_bytes)
+    # A cap the caller gives binds both phases; the defaults differ by phase.
+    phases = phase_reservations(memory_bytes, workers, given_worker_memory_bytes)
     for phase in phases:
         positive(phase['per_worker_memory_bytes'], 'phase per-worker memory')
     root, run_dir = Path(root).resolve(), Path(run_dir).resolve()

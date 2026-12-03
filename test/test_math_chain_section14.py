@@ -423,8 +423,8 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         model.End()
 
 
-# Measured alone, 2026-12-02: 14.8 GiB, its 14,549 concept columns holding
-# four floating symbols each.
+# Measured alone, 2026-12-02: 14.8 GiB at the configuration's 4096 rows a
+# space, each concept column holding four floating symbols; 5.7 GiB at 1024.
 @pytest.mark.large_memory
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('reverse', [False, True])
@@ -435,7 +435,7 @@ def test_forced_ordinary_pending_premise_in_both_orders(tmp_path, reverse, eager
     from math_chain_ordinary import ordinary_model, train_documents
     from math_chain_corpus import ChainDocument
     from BindingAnswers import matches
-    model = ordinary_model(tmp_path, budget=0)
+    model = ordinary_model(tmp_path, budget=0, vectors=1024)
     owner = model._concept_owner()
     # The forced premise fixture needs an order-1 referent. Reading now
     # interprets every word, so provision its DEF object instead of putting

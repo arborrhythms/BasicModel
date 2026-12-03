@@ -21,8 +21,14 @@ def episode_observer():
     return module
 
 
-def ordinary_model(folder, budget=32):
+def ordinary_model(folder, budget=32, vectors=None):
+    """The math-chain model; ``vectors``, the rows of each space's store
+    in place of the configuration's 4096."""
     text = (ROOT/'data/MM_math_chain.xml').read_text()
+    if vectors is not None:
+        text = re.sub(r'<nVectors>4096</nVectors>', f'<nVectors>{vectors}</nVectors>', text)
+        text = re.sub(r'<basicPerceptCapacity>4096</basicPerceptCapacity>',
+                      f'<basicPerceptCapacity>{vectors}</basicPerceptCapacity>', text)
     text = re.sub(r'<ltmCapacity>\d+</ltmCapacity>', '<ltmCapacity>8192</ltmCapacity>', text)
     text = re.sub(r'<attentionBudget>\d+</attentionBudget>', f'<attentionBudget>{budget}</attentionBudget>', text)
     config = folder/'ordinary.xml'
