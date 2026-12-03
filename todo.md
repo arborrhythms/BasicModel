@@ -338,16 +338,21 @@ Standing rules:
      back. Not built in item 1.4; the shared `extend()` and the operators' forward and inverse
      actions on points may settle how a verb's operation is performed, so the two are designed
      together.
-   - **A Sigma of two lanes, Sigma4** (Alec, 2026-12-02: "Instead of an unsigned W for sigma, we
-     need a signed sigma where the positive and negative terms are kept apart. So we need a
-     Sigma4 version with two lanes build in"; "please provide the spec and write the doc for
-     sigma4 as something to be completed in partial fulfillment of 1.3"). The design and the
-     text for the implementer are in [the Sigma4
-     spec](doc/plans/2026-12-02-item1-3-sigma4.md). The principle: "we dont want the factoring
-     to admit only a subset of the logical possibilities, ever, and that should apply to all
-     computations involving 4-logic". The fault it mends, as built: two concepts of order zero
-     that deny each other's members give one of them a weight of two on its own percept
-     (`test_order0_unions_alternative_percept_conjunctions`, failing until this is built).
+   - **4-logic in the Sigma and the grammar, Sigma4** (Alec, 2026-12-02: "please provide the
+     spec and write the doc for sigma4 as something to be completed in partial fulfillment of
+     1.3"; settled with him 2026-12-03). The design and the text for the implementer are in
+     [the Sigma4 spec](doc/plans/2026-12-02-item1-3-sigma4.md). The principle, his words: "we
+     are not making a new wiring diagram for System 1: we are correcting the logic of System 2
+     by not taking a Measure()ment until we are done thinking." The Pi and the Sigma hold no
+     negation: the Sigma is an unsigned matrix over a for and an against lane of each thing,
+     with a number at or above zero for each of the four routes of a place; `Negate` (the
+     exchange of a concept's two activations) and `Measure` (the collapse, today's reduction)
+     are unary operators of the grammar; one measure is taken, at a final read. Basis is the
+     same network using `Measure` too early. Open in the spec's section 6: the setting
+     `notScale`, a concept's own weight, and negative perception at order zero. Failing until
+     it is built: `test_order0_unions_alternative_percept_conjunctions`,
+     `test_percept_answer_keeps_live_meaning…`, and the tests of a member's side drawn at
+     even odds.
    - **The wiring inside the factors** (Alec, 2026-12-02: "The wiring matrix should be
      expressible in either L or U. Then we would have better reconstruction"; before it, "It
      would be even better if the matrix W included that matrix before its attempted inversion,

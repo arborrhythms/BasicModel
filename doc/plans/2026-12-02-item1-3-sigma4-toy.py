@@ -1,5 +1,10 @@
-"""Sigma4 on paper: a Sigma whose every place holds two numbers at or above
-zero, p (same lane) and q (cross lane), factored as L D U.
+"""4-logic in the Sigma, on paper.
+
+Checks 8 to 11 are the design (plan section 3): the Sigma as an unsigned
+L D U over lanes, a number at or above zero for each of the four routes of a
+place, with Negate and Measure applied outside it. Checks 1 to 7 are the
+case where the two straight routes share one number, p, and the two crossed
+routes another, q (the form first specified, and its relation to Belnap):
 
 Things have two lanes (for, against); a concept has two piles (F, A):
     F = P s+ + Q s-        A = P s- + Q s+
@@ -137,4 +142,61 @@ check('Pi for the for lane + Sigma for the against lane = Belnap "and" (16 cases
 a_, b_ = torch.rand(8) * .9, torch.rand(8) * .9
 check('graded: tanh(atanh a + atanh b) = (a + b) / (1 + a b)',
       torch.allclose(torch.tanh(torch.atanh(a_) + torch.atanh(b_)), (a_ + b_) / (1 + a_ * b_)))
+# ---------------------------------------------------------------------------
+# 8. The design: an unsigned L D U over 2 m lanes (thing i: lanes 2i, 2i+1).
+m = 5
+lane = 2 * m
+
+
+def lane_factors():
+    block = lambda: torch.rand(2, 2) * .5                       # the four routes of a place
+    L, U = torch.eye(lane), torch.eye(lane)
+    for i in range(m):
+        for j in range(m):
+            if torch.rand(()) < .5 and i != j:
+                (L if i > j else U)[2 * i:2 * i + 2, 2 * j:2 * j + 2] = block()
+    D = torch.diag((1 + torch.rand(m) * .25).repeat_interleave(2))   # a concept's own weight, both lanes
+    return L, D, U
+
+
+L4, D4, U4 = lane_factors()
+W4 = L4 @ D4 @ U4
+acts = torch.rand(lane)
+acts[0:2] = torch.tensor([.2, .2])                              # thing 0 is both
+check('free routes: every weight and every product of two is at or above zero', bool((W4 >= 0).all()))
+check('free routes: both piles at or above zero', bool((W4 @ acts >= 0).all()))
+check('free routes: the way back returns both lanes, a thing that is both among them',
+      torch.allclose(torch.linalg.solve(W4, W4 @ acts), acts))
+
+# 9. Negate and Measure are outside the Sigma.
+negate = lambda pair: pair.flip(-1)
+def measure(pair):
+    f, a = torch.tanh(pair[..., 0]), torch.tanh(pair[..., 1])
+    v = (f - a) / (1 - f * a)
+    return torch.stack((v.clamp_min(0), (-v).clamp_min(0)), -1)
+pair = torch.tensor([2., 1.])
+check('Measure is the reduction as built: tanh(F - A), split by sign',
+      torch.allclose(measure(pair), torch.tensor([float(torch.tanh(torch.tensor(1.))), 0.])))
+check('Negate twice is nothing done', torch.equal(negate(negate(pair)), pair))
+check('after Measure the product of the two activations is nothing', float(measure(pair).prod()) == 0.)
+check('before it, the product is not', float(torch.tanh(pair).prod()) > .7)
+
+# 10. Hot and cold are contraries, not each other's negation. Lanes: hot for,
+#     hot against, cold for, cold against. Two routes are taught.
+R = torch.zeros(4, 4)
+R[1, 2] = 1.                                                    # cold for -> hot against
+R[3, 0] = 1.                                                    # hot for -> cold against
+settle = lambda state: (state + R @ state).clamp_max(1.)
+not_hot = torch.tensor([0., 1., 0., 0.])                        # "it is not hot": Negate on hot
+check('"it is cold" tells against hot', torch.equal(settle(torch.tensor([0., 0., 1., 0.])),
+                                                    torch.tensor([0., 1., 1., 0.])))
+check('"it is not hot" leaves cold told nothing', torch.equal(settle(not_hot), not_hot))
+tied = R + R.flip(0).flip(1)                                    # each route with its exchange
+check('tied to its exchange, "not hot" concludes cold',
+      torch.equal((not_hot + tied @ not_hot).clamp_max(1.), torch.tensor([0., 1., 1., 0.])))
+
+# 11. Order zero: a percept has one lane, so a place has two routes.
+percepts = torch.rand(3)
+routes = torch.rand(2, 3) * .5                                  # row 0 to the for pile, row 1 to the against pile
+check('order zero: two piles at or above zero from percepts of one lane', bool((routes @ percepts >= 0).all()))
 print('all checks passed')
