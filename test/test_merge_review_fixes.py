@@ -17,7 +17,9 @@ def test_a_things_row_holds_no_primitive_property():
     # Row 1 is a thing: its whole is a seat of the table of values, below zero.
     basic = SimpleNamespace(index={i: i for i in range(3)}, things={1: ()},
         occurrences=[((), (0,)), ((), (-70,)), ((), (1,))], is_value=lambda row: False,
-        whole=SimpleNamespace(primitive_properties=SimpleNamespace(on_counts=lambda counts: counts)))
+        whole=SimpleNamespace(primitive_properties=SimpleNamespace(on_counts=lambda counts: counts,
+            # Each property's coefficient on each of the fixture's two bytes.
+            coefficients=lambda rows=None: torch.ones(2, 2))))
     primitive = torch.ones(1, 3, 4, 2)
     rows = torch.tensor([[[0], [1], [2]]])
     result = BasicPercepts.property_presence(basic, primitive, rows, uses_wholes=True)

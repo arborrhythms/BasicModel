@@ -50,7 +50,10 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
                 evidence=local['leaf_evidence'])
             start = model.symbolSpace.ltm_store.when_start
             if start is not None:
-                expected[:, start-4:start+4] = local['symbolic_event'][:, 0, start-4:start+4]
+                # The word keeps the event's .where and .when bands.
+                from architecture import WHERE_WIRES
+                band = max(0, start - WHERE_WIRES)
+                expected[:, band:start+4] = local['symbolic_event'][:, 0, band:start+4]
             live = gate.reshape(-1)
             torch.testing.assert_close(idea[live], expected[live], rtol=0, atol=0)
             torch.testing.assert_close(row.reshape(-1)[live], own_rows[live], rtol=0, atol=0)

@@ -25,7 +25,10 @@ def test_two_words_do_not_create_a_sentence_concept():
     first = recurrent_word(interpret, [10, 11], [], form='ab')
     second = recurrent_word(interpret, [20, 21], [], form='cd')
     objects = interpret.forward(first), interpret.forward(second)
-    assert objects[0] != objects[1]
+    # No concept reads either word back: each stands for itself, and no
+    # concept of the two words together is made to be their object.
+    assert first != second
+    assert objects == (None, None)
     assert not hasattr(cs, '_joint_concepts')
     assert not hasattr(cs, 'conceptualize_chain')
     assert not hasattr(_concept_alloc_of(cs), 'chain_idx')

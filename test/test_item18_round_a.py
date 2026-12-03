@@ -99,9 +99,13 @@ def test_75_concept_orders_are_fixed_contiguous_blocks(truth_model):
     for order, capacity in enumerate(caps):
         assert owner.order_slice(order) == (start, start + capacity)
         start += capacity
-    for row in alloc.layer()._tensor_row_keys:
+    layer = alloc.layer()
+    for row, key in layer._tensor_row_keys.items():
         concept = owner.concept_id_at_row(row)
-        order = alloc.order_of(concept)
+        # A ladder's rung above its first row holds the ladder's concept at
+        # the rung's own order: ``(LADDER, (first row, order))``.
+        rung = isinstance(key, tuple) and key[0] == layer.LADDER
+        order = int(key[1][1]) if rung else alloc.order_of(concept)
         low, high = owner.order_slice(order)
         assert low <= row < high, (concept, order, row, low, high)
 

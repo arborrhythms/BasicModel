@@ -60,8 +60,10 @@ def _make_model(config, *, stateless=None, identified_input=True):
         import xml.etree.ElementTree as ET
         from test_definition_rows import admit
         texts = [node.attrib['text'] for node in ET.parse(config).findall('.//truth')]
-        for form in dict.fromkeys(' '.join(texts + ['hello world loving there']).split()):
-            admit(m, form)
+        # A definition is the word and its object reading each other in the
+        # concept store (Interpret.define), not a row of LTM.
+        m._fixture_objects = tuple(
+            admit(m, form) for form in dict.fromkeys(' '.join(texts + ['hello world loving there']).split()))
         m._fixture_admitted_definitions = tuple(m.symbolSpace.ltm_store.relations('definition').tolist())
         # Storage/provenance fixtures require a completed parse. Exercise
         # real operators with one controlled binary choice and eligible STOP.
@@ -149,9 +151,12 @@ class TestProvisioning(unittest.TestCase):
         # This numerical fixture's grammar composes absolute scenes. XML
         # labels cannot turn its selected scenes into relation assertions.
         asserted = list(range(3))
-        definitions = store.relations('definition').tolist()
         self.assertEqual(len(asserted), 3)
-        self.assertTrue(definitions)  # Objects were explicitly supplied by setup.
+        # Objects were explicitly supplied by setup: each word still has its own.
+        definitions = m._fixture_objects
+        self.assertTrue(definitions)
+        cs = m._concept_owner()
+        self.assertTrue(all(obj in cs.definitions.objects(word) for word, obj in definitions))
         self.assertEqual(len(store), len(asserted))
         self.assertEqual(store.ideas().tolist(), asserted)
         self.assertTrue((store.parts.refs[store.relations()] > 0).all())

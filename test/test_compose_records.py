@@ -36,8 +36,11 @@ def test_retained_trial_reconstructs_every_admitted_leaf(committed):
     field.scope = saved['word_active'] & (saved['sentence_ids'] == context['sentence'])
     field.positions = torch.arange(field.scope.shape[1])
     field.valid = torch.zeros_like(field.scope)
+    # The turn at which each column arrived, -1 where none did.
+    field.arrival_turn = torch.full(field.scope.shape, -1, dtype=torch.long)
     for b, order in enumerate(orders):
         field.valid[b, order] = True
+        field.arrival_turn[b, order] = torch.arange(len(order))
     field.admission = field.valid.float()
     field.support = field.admission[..., None, None]
     field.source_order = lambda b: orders[b]

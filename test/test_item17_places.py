@@ -189,7 +189,7 @@ def test_a_place_is_nominated_by_the_cone_and_brings_a_concept(tmp_path, monkeyp
         basic, concept = places_of(model)
         rows = sorted(basic.place_rows)
         sigma = model._concept_owner().order_zero
-        pairs = list(zip(sigma.entry_row[:sigma.nnz].tolist(), sigma.entry_input[:sigma.nnz].tolist()))
+        pairs = sigma.entry_pairs()
         joined = {row: sorted(p for r, p in pairs if r == concept[row] and p != row
                               and p < len(basic.index) and p not in basic.place_rows) for row in rows}
         print(dict(places=len(rows), whats=joined))
@@ -202,7 +202,7 @@ def test_a_place_is_nominated_by_the_cone_and_brings_a_concept(tmp_path, monkeyp
                 continue
             assert not any(key[0] == 'where' for key in basic.pi.row_members(row))
         sigma = model._concept_owner().order_zero
-        inputs = sigma.entry_input[:sigma.nnz].tolist()
+        inputs = [p for _, p in sigma.entry_pairs()]
         # The order-zero Sigma reads rows: a place's concept reads its row,
         # not a wire.
         assert set(concept) <= set(inputs)

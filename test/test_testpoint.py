@@ -667,8 +667,8 @@ class TestBellSalivate:
             def forecast_extent(self, extent, looked=None, **kwargs):
                 looks.append([None, extent.detach().clone(), None])
                 return forecast(self, extent, looked, **kwargs)
-            def write_kept(owner_, at, value):
-                write(owner_, at, value)
+            def write_kept(owner_, at, value, *, active=None):
+                write(owner_, at, value, active=active)
                 looks[-1][2] = owner_._expected_knowing[0].detach().clone()
             monkeypatch.setattr(LookForecast, 'forecast', forecast_extent)
             monkeypatch.setattr(ConceptSpread, 'write_look', write_kept)

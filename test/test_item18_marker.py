@@ -45,7 +45,8 @@ def test_86_compose_and_generate_choose_each_kernel(tmp_path, monkeypatch):
     language = model.languageSpace
     compose = [op.gl for op in language.language_layer.operation_layer.unary_ops
                if op.gl.rule_name == 'marker']
-    generate = [op for op in language._generate_unary_ops if op.rule_name == 'marker']
+    # Naming (NameReference) is a generate op with no host layer and no rule name.
+    generate = [op for op in language._generate_unary_ops if getattr(op, 'rule_name', None) == 'marker']
     assert len(compose) == len(generate) == 8
     assert [op.kernel_index for op in compose] == list(range(8))
     assert all(first is second for first, second in zip(compose, generate))

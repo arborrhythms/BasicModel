@@ -209,6 +209,22 @@ def model_hashes(model):
             for key, value in model.state_dict().items() if torch.is_tensor(value)}
 
 
+def _assert_same_state(actual,expected):
+    """Packed metadata equal exactly: tensors and numbers by
+    ``assert_close`` at no tolerance, names (strings) by equality, through
+    nested dicts, lists and tuples."""
+    if isinstance(expected,str) or isinstance(actual,str):
+        assert actual==expected,(actual,expected)
+    elif isinstance(expected,dict) and isinstance(actual,dict):
+        assert actual.keys()==expected.keys(),(actual.keys(),expected.keys())
+        for key in expected:_assert_same_state(actual[key],expected[key])
+    elif isinstance(expected,(list,tuple)) and isinstance(actual,(list,tuple)):
+        assert type(actual)==type(expected) and len(actual)==len(expected),(actual,expected)
+        for a,e in zip(actual,expected):_assert_same_state(a,e)
+    else:
+        torch.testing.assert_close(actual,expected,rtol=0,atol=0)
+
+
 def restore_warmup(model, path, restore):
     """Use the native metadata loader, then restore the exact frozen tensors.
 
@@ -283,7 +299,7 @@ def restore_warmup(model, path, restore):
             if key.endswith('nouns._extra_state') and expected.get('pending') == [] and 'pending' not in actual:
                 expected=dict(expected);expected.pop('pending')
                 drift.setdefault(key,{})['retired_empty_pending']=True
-            torch.testing.assert_close(actual,expected,rtol=0,atol=0)
+            _assert_same_state(actual,expected)
             continue
         if not torch.equal(final[key],value):
             raise RuntimeError(f'checkpoint retention differs after restore: {key}')

@@ -65,11 +65,16 @@ def test_order0_unions_alternative_percept_conjunctions(conceptual_pi):
 def test_witnesses_write_alternatives_without_conjoining_their_literals():
     cs = _cs()
     word, A = recurrent_interpretation(cs, [7], [1], key='word')
+    # A word that no concept reads back has no object (it stands for
+    # itself); the concept is the row its first witness brought.
+    assert A is None
     store = Spaces._concept_alloc_of(cs).layer()
-    row = cs._concept_row_of(A)
-    recurrent_interpretation(cs, [8], [2], key='word')
     basic = cs.basic_percepts
-    first, second = basic.index[((7,), (1,))], basic.index[((8,), (2,))]
+    first = basic.index[((7,), (1,))]
+    row = cs.concept_of_basic_percept(first)
+    recurrent_interpretation(cs, [8], [2], key='word')
+    second = basic.index[((8,), (2,))]
+    assert cs.concept_of_basic_percept(second) == row
     # The second witness joins the concept as an alternative, recorded as
     # brought by its row and given no weight: no concept is made for it, no
     # edge, and no conjunction of the two.
@@ -86,7 +91,13 @@ def test_witnesses_write_alternatives_without_conjoining_their_literals():
     assert {p for p, _ in entries if p in (first, second)} == {first, second}
     delayed = [e for e in entries if e[0] in back]
     assert {p for p, _ in delayed} == back
-    assert all(abs(w) < 1. for _, w in entries)
+    # Every entry at the random start: the row's diagonal (its slot's own
+    # symbol) at one plus the start, every other place at the start alone.
+    W, diagonal = sigma.w(), sigma.diagonal(row)
+    places = [int(row) * sigma.K + k for k, i in enumerate(sigma.owner_table()[int(row)].tolist()) if i >= 0]
+    assert len(places) == len(entries)
+    assert diagonal is None or 1. <= float(W[diagonal]) < 2.
+    assert all(abs(float(W[p])) < 1. for p in places if p != diagonal)
     before = (store.nnz, len(cs.order_zero_reads()), Spaces._concept_alloc_of(cs).next_id)
     weights = sigma.value.detach().clone()
     recurrent_interpretation(cs, [8], [2], key='word')
@@ -116,8 +127,11 @@ def test_word_group_becomes_a_recurrent_row_without_changing_its_read(tmp_path):
     assert set(cs.concept_parts(word)) == set(atom_ids)
     fused = identity.word_rows[b'love']
     store = Spaces._concept_alloc_of(cs).layer()
-    row = cs._concept_row_of(A)
+    # The word has no object (no concept reads it back): the concept is the
+    # row its basic percept brought.
+    assert A is None
     bp = cs.basic_percepts.words[word]
+    row = cs.concept_of_basic_percept(bp)
     assert cs.basic_percepts.occurrences[bp][0] == atom_ids
     raw = torch.tensor([[108, 111, 118, 101]])
     parts = torch.tensor([[[0, 1], [1, 2], [2, 3], [3, 4]]])

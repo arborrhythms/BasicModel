@@ -288,7 +288,9 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
     upper = 0 if native and not graph.symbols else graph.upper_depth
     down_rounds = up_rounds = depth
     if upper is not None:
-        down_rounds = min(depth, upper + int(bool(graph.percepts)) + int(bool(graph.parts)))
+        # min(count, 1), not int(bool(count)): a count Dynamo has made
+        # symbolic stays an integer (a SymBool cannot enter torch.while_loop).
+        down_rounds = min(depth, upper + min(graph.percepts, 1) + min(graph.parts, 1))
         up_rounds = down_rounds if percepts is not None else min(depth, upper)
     for _ in range(up_rounds):
         risen = union(source, up) if rise is None else rise(source, up)

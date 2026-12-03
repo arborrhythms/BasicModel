@@ -49,7 +49,10 @@ def test_scalar_object_collects_value_bounded_basic_percepts(named_scalar_model)
     cid = objects['alpha']
     assert owner._concept_allocator.order_of(cid) == 0
     row = owner._concept_row_of(cid)
-    percepts = [percept for target, percept, _ in owner.order_zero_reads() if target == row]
+    # The collection's members: the percepts it stated, of those its row is
+    # wired to; a neighbour its wiring chose is no member.
+    from PerceptCollections import definitions
+    percepts = [percept for percept, _ in definitions(owner)[row]]
     assert percepts
     basic = owner.basic_percepts
     from NumericPercepts import feeling
@@ -186,7 +189,10 @@ def test_percept_reference_promotes_without_an_event_row(named_scalar_model):
     assert identity is not None
     assert owner._concept_allocator.order_of(identity) == 0
     row = owner._concept_row_of(identity)
-    assert percept in owner.concept_percepts(row)
+    # The percept is a member of the collection (it brought no concept by
+    # nomination, so it is not among ``concept_percepts``).
+    from PerceptCollections import definitions
+    assert percept in [member for member, _ in definitions(owner)[row]]
     assert owner._closed_clause_store().location(reference) is None
 
 

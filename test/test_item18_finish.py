@@ -44,8 +44,19 @@ def scalar_answer(model, point, reference):
         return model.reverseOutput(understood, held)
 
 
+def name_then_output(model):
+    """A witnessed object reference is named before it is output (the
+    ``name`` generate operator): the walk prefers naming as much as output,
+    so at a given object reference it names, then outputs."""
+    name = model.languageSpace.name_action
+    if name is not None:
+        with torch.no_grad():
+            model.languageSpace.generate_policy.bias[name] = 5.0
+
+
 def test_equal_codes_are_said_by_their_given_object_references(named_scalar_model):
     model, objects = named_scalar_model
+    name_then_output(model)
     owner = model._concept_owner()
     values = [owner.similarity_codebook.W[owner._concept_row_of(objects[name])].detach()
               for name in ('alpha', 'beta')]
@@ -63,6 +74,7 @@ def test_equal_codes_are_said_by_their_given_object_references(named_scalar_mode
 
 def test_reference_names_the_terminal_even_without_semantic_support(named_scalar_model):
     model, objects = named_scalar_model
+    name_then_output(model)
     owner = model._concept_owner()
     point = torch.zeros_like(owner.similarity_codebook.W[owner._concept_row_of(objects['alpha'])])
     answer = scalar_answer(model, point, ('sym', objects['alpha']))

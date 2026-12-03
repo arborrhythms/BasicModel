@@ -25,11 +25,12 @@ from Layers import (
     GrammarLayer,
     IntersectionLayer,
     NonLayer,
-    NotLayer,
     PiLayer,
     SigmaLayer,
     UnionLayer,
 )
+# The grammar's Not; ``Layers.NotLayer`` is the implicit network's Not.
+from Language import NotLayer
 
 
 class TestUnaryGrammarLayers(unittest.TestCase):

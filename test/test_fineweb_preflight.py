@@ -103,7 +103,10 @@ def test_document_splits_do_not_leak_and_controls_reach_shards(
         data_mod, "iter_documents",
         lambda paths, max_docs=None: iter(docs[:max_docs]))
     d = data_mod.Data()
-    d.loadShards(2, 20, str(tmp_path), random_shards=True, max_tokens=3)
+    # ``max_tokens`` bounds a sentence's bytes; a longer sentence is left
+    # out whole, never clipped: here only "docN second sentence." (21
+    # bytes, N below 10) is kept.
+    d.loadShards(2, 20, str(tmp_path), random_shards=True, max_tokens=21)
 
     assert seen["random"] is True
     split_markers = []
@@ -111,7 +114,8 @@ def test_document_splits_do_not_leak_and_controls_reach_shards(
         markers = {word for row in rows for word in row.split()
                    if word.startswith("doc")}
         split_markers.append(markers)
-        assert all(len(row.split()) <= 3 for row in rows)
+        assert rows and all(len(row.encode()) <= 21 for row in rows)
+        assert not any("alpha" in row for row in rows)
     assert split_markers[0].isdisjoint(split_markers[1])
     assert split_markers[0].isdisjoint(split_markers[2])
     assert split_markers[1].isdisjoint(split_markers[2])

@@ -94,7 +94,8 @@ def test_alias_catalog_reordering_preserves_shared_identity_and_separate_policy(
         languageLayer=SimpleNamespace(operation_layer=SimpleNamespace(ops=(), unary_ops=())), muxedSize=4, _grammar_is_default_only=False,
         _host_layer_registry={("CS", "sum"): source},
         _resolve_rule_layer=lambda role, name: source)
-    grammar = SimpleNamespace(rules_upward=[], rule_table=[], rules_downward=[])
+    grammar = SimpleNamespace(rules_upward=[], rule_table=[], rules_downward=[],
+                              compose_operators=(), generate_operators=())
     monkeypatch.setattr(Language, "TheGrammar", grammar)
     monkeypatch.setattr(util.TheXMLConfig, "training", lambda name, default=None: False)
 
@@ -114,7 +115,7 @@ def test_alias_catalog_reordering_preserves_shared_identity_and_separate_policy(
             'generate_policy.weight','generate_policy.bias',
             'generate_policy.menu_score.0.weight', 'generate_policy.menu_score.0.bias',
             'generate_policy.menu_score.2.weight', 'generate_policy.occupation_score.weight',
-            'parts_of_speech._extra_state', 'rule_available'}
+            'parts_of_speech._extra_state', 'rule_available', '_extra_state'}
         return result
 
     first = catalog(("CS", "SS"))
@@ -133,7 +134,7 @@ def test_default_catalog_does_not_borrow_a_natural_fold_from_another_space(monke
                              canonical=f"{role} -> sigma.reverse({role})",
                              width_min=None, width_max=None) for role in ("P", "S")]
     grammar = SimpleNamespace(rules_upward=[], rules_downward=rules,
-                              rules=rules, rule_table=[])
+                              rules=rules, rule_table=[], compose_operators=(), generate_operators=())
     coordinator = SimpleNamespace(
         languageLayer=SimpleNamespace(operation_layer=SimpleNamespace(ops=(), unary_ops=())), muxedSize=4, _grammar_is_default_only=True,
         _host_layer_registry={("SS", "sigma"): shared},

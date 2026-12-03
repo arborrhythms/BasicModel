@@ -164,6 +164,11 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
             questions=(What.present(0),))
     assert model._fineweb_training_progress['sentences'] == 3
     reset(model, packed=False, final=True, batch=1)
+    # A word has no object of its own, so the reading wrote no part row; the
+    # damaged checkpoint below needs one: a word given an object of order
+    # one, which holds the word's order-zero object as its part.
+    from test_definition_rows import admit
+    assert admit(model, 'a', object_order=1)
     path = tmp_path / 'small-native.ckpt'
     model.save_weights(path)
     model.End()

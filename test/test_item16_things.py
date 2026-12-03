@@ -225,10 +225,15 @@ def test_e6_the_limit():
 # -- E7: put back --------------------------------------------------------------------
 
 def _thing_concepts(owner):
+    """The concepts a thing's basic percept brought. Every order-zero
+    concept's Sigma holds entries, at their random starts, on the percepts
+    present with it, a thing's among them, so a read of a thing does not
+    single out the thing's concept: the percept that brought it does."""
     basic = owner.basic_percepts
-    return {int(owner.concept_id_at_row(concept)) for concept, percept, _
-            in owner.order_zero_reads()
-            if percept in basic.things and owner.concept_id_at_row(concept) is not None}
+    rows = {int(concept) for concept, _, _ in owner.order_zero_reads()}
+    return {int(owner.concept_id_at_row(row)) for row in rows
+            if owner.concept_id_at_row(row) is not None
+            and any(percept in basic.things for percept in owner.concept_percepts(row))}
 
 
 def _only(field, concepts):

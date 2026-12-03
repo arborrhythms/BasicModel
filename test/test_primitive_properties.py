@@ -12,7 +12,10 @@ from order_fixtures import order_zero_reads
 def test_different_positions_in_one_extent_supply_the_two_symbols():
     from test_concept_memberships import binary_features
     from basic_fixtures import with_own_codes
+    from symbol_fixtures import readable
     cs = with_own_codes(_cs(), (48, 49))
+    # Order zero reads only the rows that hold a concept: row 0 holds one.
+    readable(cs, 0)
     native, _ = binary_features(cs, torch.tensor([[49, 48, 49, 49]]))
     extents = torch.tensor([[[0, 2], [2, 4]]])
     read = cs.cs_read_memberships(native, extents)

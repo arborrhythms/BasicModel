@@ -63,7 +63,9 @@ def test_58_the_sparse_sigma_is_the_full_one_on_the_lessons_readings():
         # lesson's rows are its words'.
         places = owner.basic_percepts.place_rows
         own = {row: percept for percept, row in alloc.brought.items() if percept not in places}
-        declared = {(row, percept) for row, percept, _ in owner.order_zero_reads() if percept not in places}
+        held = {(row, percept): float(weight) for row, percept, weight in owner.order_zero_reads()
+                if percept not in places}
+        declared = set(held)
         made = omission_readings(fields, own, declared)
     finally:
         model.End()
@@ -71,6 +73,13 @@ def test_58_the_sparse_sigma_is_the_full_one_on_the_lessons_readings():
     if made is None:
         pytest.fail('the lesson read no reading with two nominated rows')
     S, T, M, start, protected, rows, concepts = made
+    # Every entry of the order-zero Sigma begins at a random size
+    # (sigmaStartScale), so a declared member starts where the model holds
+    # it, in both forms; only a concept's own row starts at one.
+    rpos, cpos = {r: i for i, r in enumerate(rows)}, {c: i for i, c in enumerate(concepts)}
+    for (c, r), weight in held.items():
+        if c in cpos and r in rpos and weight != 0.:
+            start.setdefault((cpos[c], rpos[r]), weight)
     print(f'\nlesson: {len(concepts)} concepts on {len(rows)} rows, {S.shape[0]} readings')
     # A mark is a word (2e73d15cbe), so the lesson's readings hold more rows
     # together: its missing entries need more than the sixteen places the

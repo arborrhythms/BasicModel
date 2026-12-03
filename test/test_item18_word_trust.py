@@ -60,7 +60,14 @@ def test_89_expectation_selects_among_orders_and_is_local_to_the_stream():
     owner._observed_knowing[0, owner._concept_row_of(low), 0] = 1.
     open_prediction(model, torch.tensor([True]))
     assert owner.interpret.denotations(word) == (low, high)
-    assert owner.interpret.referent(word, batch=0) == high
+    # The higher-order object is minted over the first order by entries
+    # admitted at a random size, each on a side drawn at even odds: the
+    # spread reaches its for lane only where an entry is on the for side.
+    # The reader chooses among the positively expected objects the highest
+    # order; where only the observed low object is expected, it.
+    lanes = owner._expected_knowing[0, [owner._concept_row_of(low), owner._concept_row_of(high)], 0]
+    assert lanes[0] > 0
+    assert owner.interpret.referent(word, batch=0) == (high if lanes[1] > 0 else low)
     # A controlled spread (the transport, apart from the structure) gives
     # the observed concept positive expectation. The reader consumes only
     # what open_prediction writes, including its order limit.

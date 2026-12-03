@@ -16,6 +16,7 @@ def model_for_admission(monkeypatch):
     return BaseModel.from_config('data/MM_corpus_lessons.xml', data=TheData)[0]
 
 
+@pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('answer', ['yes', 'omega'])
 def test_supplied_form_is_reported_without_changing_retrieval(answer, monkeypatch):
     from Corpus import admit_training_forms
@@ -49,6 +50,7 @@ def test_supplied_form_is_reported_without_changing_retrieval(answer, monkeypatc
         model.End()
 
 
+@pytest.mark.usefixtures('taught_models')
 def test_lesson_fixture_supplied_forms_reach_every_applicable_bank_without_training(monkeypatch):
     from Corpus import admit_training_forms
     from corpus_lessons import stage_documents
@@ -69,7 +71,11 @@ def test_lesson_fixture_supplied_forms_reach_every_applicable_bank_without_train
                 if not isinstance(target, str):
                     continue
                 raw = text.encode('ascii')
-                words = [raw[a:b] for a, b in percept_spans(raw) if is_lexical_form(raw[a:b])]
+                # The words are the units of the model's own cut, as admission
+                # takes them: a delimiter is admitted to perception and is no word.
+                delimiter = model.wholeSpace.delimiter_values('cpu').tolist()
+                words = [raw[a:b] for a, b in model.wholeSpace.unit_spans_of_bytes(raw)
+                         if b > a and not delimiter[raw[a]] and is_lexical_form(raw[a:b])]
                 rows = [owner._concept_row_of(owner.interpret.word_for_form(word)) for word in words]
                 root = owner.similarity_codebook.lookup_rows(torch.tensor([rows]), streams=True).mean(1)
                 _, report = lexical_candidates(owner, root, limit=model.reconstruction_basis_limit)
