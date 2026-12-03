@@ -353,15 +353,16 @@ Standing rules:
      it is built: `test_order0_unions_alternative_percept_conjunctions`,
      `test_percept_answer_keeps_live_meaning…`, and the tests of a member's side drawn at
      even odds.
-   - **The wiring inside the factors** (Alec, 2026-12-02: "The wiring matrix should be
-     expressible in either L or U. Then we would have better reconstruction"; before it, "It
-     would be even better if the matrix W included that matrix before its attempted inversion,
-     so that the inverse was a pseudoinverse instead of a perfect inverse and a lossy inverse
-     over the wiring matrix"; plan §9.17.5.18 of item 1.4). As built, the way back solves the
-     square factors exactly and then takes, for each input, the mean of the symbols that point
-     at it (`SelectedSigma.to_inputs`); what those symbols disagree by is not read. With it:
-     the reconstruction error added to the answer's on the concept side and applied once on
-     the way up, with no graph through the inverse.
+   - **A Sigma that is not square, a square wiring, and the way back by the transpose** (Alec,
+     2026-12-03: "Sigma and square wiring for sure"; "One product with the transpose is how
+     sigma should work, LDU, it will theoretically result in something close enough to the
+     pseudoinverse after lots of training"; [the Sigma4
+     spec](doc/plans/2026-12-02-item1-3-sigma4.md) section 3.2). One symbol for each column in
+     place of four (`floatingSymbolsPerColumn`); no symbol held by a concept as a pivot, so no
+     weight divided by, every weight from nothing to one; the way back one pass through the
+     transposed factors, trained toward the pseudoinverse by the reconstruction error. As
+     built, the way back solves square factors through a pivot for each concept and gives
+     each input the mean of the four symbols that point at it.
    - **No Python in the traced reading loop** (Alec, 2026-12-02: "compiling always doesnt sound
      like a bad idea", then "please add the removal of the python to item 1.3").
      `torch.while_loop` traces the reading loop's body whenever a compile backend is set, also
