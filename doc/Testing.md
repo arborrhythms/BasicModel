@@ -702,8 +702,8 @@ configuration.
   partitioning, so every selected case belongs to exactly one phase.
 - A case whose measured solo footprint exceeds the ordinary half-cap
   allowance is marked `large_memory`. The second phase runs **one case per
-  fresh worker**, under an **8 GiB** cap, with `aggregate // cap` workers:
-  **2** on the 24 GiB machine. If the aggregate itself is below 8 GiB, it is the ceiling and
+  fresh worker**, under a **16 GiB** cap, with `aggregate // cap` workers:
+  **1** on the 24 GiB machine. If the aggregate itself is below 16 GiB, it is the ceiling and
   only one large worker fits. In both phases workers times cap is at most
   the aggregate. Collection runs alone within the same aggregate.
 - The aggregate stays physical RAM minus **8 GiB**: **16 GiB** on that machine, with

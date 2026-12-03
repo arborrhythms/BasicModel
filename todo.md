@@ -206,19 +206,6 @@ Standing rules:
      `test_32b` teaches in sentences that hold none of the longer words, so no loss can charge
      the reading inside one. Proposed, not ruled: charge the reading taken by the gap between
      what was asked and what came back, with the longer words in the teaching sentences.
-   - *A Sigma of two lanes, Sigma4* (Alec, 2026-12-02: "Instead of an unsigned W for sigma, we
-     need a signed sigma where the positive and negative terms are kept apart. So we need a
-     Sigma4 version with two lanes build in"; and "we dont want the factoring to admit only a
-     subset of the logical possibilities, ever, and that should apply to all computations
-     involving 4-logic"; plan §9.17.5.18). An entry is admitted with both lanes or with
-     neither; a statement is written through the product of the factors, so that the weight
-     read is the weight stated; a contrary is the other lane of one concept. As built, two
-     concepts of order zero that deny each other's members give one of them a weight of two on
-     its own percept (`test_order0_unions_alternative_percept_conjunctions`).
-   - *To consider: the Sigma and its wiring inverted as one matrix* (Alec, 2026-12-02: "It
-     would be even better if the matrix W included that matrix before its attempted inversion,
-     so that the inverse was a pseudoinverse"; plan §9.17.5.18), with the reconstruction error
-     added to the answer's on the concept side and applied once on the way up.
    - *The embedding* (plan §9.17.5.18, "embedding, tied concepts, ladders"): the topography of
      conceptual space trained from the activation over concepts, "such that concepts that fire
      together, collocate", in the open pass after the priming and before the expectation round;
@@ -308,6 +295,37 @@ Standing rules:
      back. Not built in item 1.4; the shared `extend()` and the operators' forward and inverse
      actions on points may settle how a verb's operation is performed, so the two are designed
      together.
+   - **A Sigma of two lanes, Sigma4** (Alec, 2026-12-02: "Instead of an unsigned W for sigma, we
+     need a signed sigma where the positive and negative terms are kept apart. So we need a
+     Sigma4 version with two lanes build in"; "please provide the spec and write the doc for
+     sigma4 as something to be completed in partial fulfillment of 1.3"). The design and the
+     text for the implementer are in [the Sigma4
+     spec](doc/plans/2026-12-02-item1-3-sigma4.md). The principle: "we dont want the factoring
+     to admit only a subset of the logical possibilities, ever, and that should apply to all
+     computations involving 4-logic". The fault it mends, as built: two concepts of order zero
+     that deny each other's members give one of them a weight of two on its own percept
+     (`test_order0_unions_alternative_percept_conjunctions`, failing until this is built).
+   - **The wiring inside the factors** (Alec, 2026-12-02: "The wiring matrix should be
+     expressible in either L or U. Then we would have better reconstruction"; before it, "It
+     would be even better if the matrix W included that matrix before its attempted inversion,
+     so that the inverse was a pseudoinverse instead of a perfect inverse and a lossy inverse
+     over the wiring matrix"; plan §9.17.5.18 of item 1.4). As built, the way back solves the
+     square factors exactly and then takes, for each input, the mean of the symbols that point
+     at it (`SelectedSigma.to_inputs`); what those symbols disagree by is not read. With it:
+     the reconstruction error added to the answer's on the concept side and applied once on
+     the way up, with no graph through the inverse.
+   - **No Python in the traced reading loop** (Alec, 2026-12-02: "compiling always doesnt sound
+     like a bad idea", then "please add the removal of the python to item 1.3").
+     `torch.while_loop` traces the reading loop's body whenever a compile backend is set, also
+     where the forward is not compiled. Two steps of the body are host code: `closure()` in
+     `ConceptualSpace._bind_attended_concepts`, which is traceable only with a plan
+     (`_closure_plan`) that `_refresh_compiled_host_stage` prepares for a compiled forward
+     alone; and `SymbolicSigma.bind`, which for a store with symbol columns reads lists and
+     builds a dictionary of seats, with no tensor form. To build: the plan prepared whenever a
+     backend is set (a patch that does so was tried and set aside, 27 lines in
+     `bin/Models.py`), and a tensor form of `bind` with its seat table staged on the host.
+     Failing until then: `test_basicmodel::test_xor_weights_change_after_one_epoch` and
+     `test_objective_ownership`.
    - **Perception from the ignoto, for characters as for intensities** (Alec, 2026-12-02: "Please
      make characters added starting with ignoto, as is done with intensities, and change this
      build to accommodate; otherwise it would not be portable, which is what I asked (I.e. to

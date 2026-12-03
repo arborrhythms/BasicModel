@@ -380,7 +380,7 @@ def test_both_memory_phases_reserve_at_most_the_aggregate(runner, monkeypatch, m
             assert phase['workers']*phase['per_worker_memory_bytes'] <= aggregate
         assert ordinary['workers']==workers
         assert ordinary['per_worker_memory_bytes']==min(runner.DEFAULT_WORKER_MEMORY_BYTES,aggregate//workers)
-        assert large['per_worker_memory_bytes']==min(runner.DEFAULT_WORKER_MEMORY_BYTES,aggregate)
+        assert large['per_worker_memory_bytes']==min(runner.LARGE_WORKER_MEMORY_BYTES,aggregate)
 
 
 def test_memory_phases_partition_marks_and_compose_the_user_selection(runner,tmp_path):

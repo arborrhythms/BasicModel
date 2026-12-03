@@ -29,6 +29,7 @@ import uuid
 MIB, GIB = 1024**2, 1024**3
 RESERVED_MACHINE_BYTES = 8 * GIB
 DEFAULT_WORKER_MEMORY_BYTES = 8 * GIB
+LARGE_WORKER_MEMORY_BYTES = 16 * GIB
 WORKER_SHARE_BYTES = 8 * GIB
 HERE = Path(__file__).resolve().parent
 LOCK = Path.home() / ".cache" / "basicmodel" / "tests.lock"
@@ -582,10 +583,12 @@ def phase_reservations(memory_bytes, workers, worker_memory_bytes=None):
     """Reserve every possible worker before dispatching either memory phase."""
     ceiling = min(memory_bytes, DEFAULT_WORKER_MEMORY_BYTES if worker_memory_bytes is None
                   else worker_memory_bytes)
+    large = min(memory_bytes, LARGE_WORKER_MEMORY_BYTES if worker_memory_bytes is None
+                else worker_memory_bytes)
     return (dict(name='ordinary', workers=workers,
                  per_worker_memory_bytes=min(ceiling, memory_bytes // workers)),
-            dict(name='large_memory', workers=max(1, memory_bytes // ceiling),
-                 per_worker_memory_bytes=ceiling))
+            dict(name='large_memory', workers=max(1, memory_bytes // large),
+                 per_worker_memory_bytes=large))
 
 
 def run_suite(*, root, selectors, run_dir, memory_bytes, timeout=1800, suite_timeout=10800,

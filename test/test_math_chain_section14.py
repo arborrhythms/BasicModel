@@ -423,6 +423,9 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
         model.End()
 
 
+# Measured alone, 2026-12-02: 14.8 GiB, its 14,549 concept columns holding
+# four floating symbols each.
+@pytest.mark.large_memory
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('reverse', [False, True])
 def test_forced_ordinary_pending_premise_in_both_orders(tmp_path, reverse, eager_reading):
