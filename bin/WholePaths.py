@@ -151,6 +151,14 @@ def output(model, state, observation, sid, active, registry, *, trace=None, depa
                                       _walk_options=dict(options, return_candidates=True),
                                       field=observation.get('done_field'))
     cost = answer_cost(model, construction, observation['thoughts'], questions, active, registry, supplied=bool(supplied))
+    if supplied:
+        # What each stream read implies its answer: links on trial in MTM at
+        # the sentence's end (:meth:`Spaces.ConceptualSpace.observe_implications`).
+        answers = tuple(model.inputSpace.data.what(question) for question in questions)
+        field = observation.get('done_field')
+        model._concept_owner().note_answered(
+            model._kept_field_at_done(sid) if field is None else field,
+            [answer.what if answer.available else None for answer in answers])
     residual(registry, model._last_output_walk_trace, active, 'output')
     model._sentence_answer_cost = cost
     model._sentence_answer_predictions = construction.actual.detach()
