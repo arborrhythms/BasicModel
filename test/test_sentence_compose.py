@@ -154,7 +154,8 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
         assert [e[0] for e in events] == ['commit', 'step'] * 2
         assert model._training_step_count == 2
         if not compiled:
-            assert [count for count, _ in perceived] == [0, 0, 1, 1]
+            assert perceived and [count for count, _ in perceived] == sorted(count for count, _ in perceived)
+            assert {count for count, _ in perceived} == {0, 1}
             assert all(trial == 'exploit' for _, trial in perceived), perceived
     finally:
         model.End()

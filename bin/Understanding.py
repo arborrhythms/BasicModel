@@ -401,6 +401,14 @@ class ConceptualField:
         object.__setattr__(value, 'sums', None)
         return value
 
+    def detached(self):
+        """Detach tensor fields without cloning large primed/evidence slabs."""
+        value = object.__new__(type(self))
+        for name in self.__dataclass_fields__:
+            item = getattr(self, name)
+            object.__setattr__(value, name, item.detach() if torch.is_tensor(item) else item)
+        return value
+
 
 @dataclass(frozen=True)
 class HeldField(ConceptualField):

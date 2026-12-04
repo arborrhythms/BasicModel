@@ -1448,3 +1448,35 @@ def test_step4_no_packed_sentence_or_saved_hooks():
     assert not hasattr(BasicModel, 'dispatch_packed_soft_reset')
     src = inspect.getsource(BasicModel._choose_selected_thought_action)
     assert 'saved_tensors_hooks' not in src
+
+
+def test_step4_sentence_boundary_detached_avoids_conceptual_field_clone():
+    """SentenceBoundary.detached and released must not re-clone ConceptualField tensors."""
+    import SentenceBoundary
+    from Understanding import ConceptualField
+
+    ids = torch.tensor([1, 2])
+    base_evidence = torch.randn(2, 1, 4, 2, requires_grad=True)
+    base_primed = torch.randn(2, 1, 4, 2, requires_grad=True)
+    cf = ConceptualField(
+        ids,
+        base_evidence * 1.0,
+        torch.zeros(1, 2, 2),
+        torch.zeros(1, 2, 2),
+        None,
+        primed=base_primed * 1.0,
+    )
+    assert cf.evidence.grad_fn is not None and cf.primed.grad_fn is not None
+
+    d_cf = SentenceBoundary.detached(cf)
+    assert d_cf.evidence.grad_fn is None and d_cf.primed.grad_fn is None
+    assert d_cf.evidence.data_ptr() == cf.evidence.data_ptr()
+    assert d_cf.primed.data_ptr() == cf.primed.data_ptr()
+
+    r_cf = SentenceBoundary.released(cf)
+    assert r_cf.evidence.grad_fn is None and r_cf.primed.grad_fn is None
+    assert r_cf.evidence.data_ptr() == cf.evidence.data_ptr()
+    assert r_cf.primed.data_ptr() == cf.primed.data_ptr()
+
+    # Already detached ConceptualField is returned unchanged by released().
+    assert SentenceBoundary.released(r_cf) is r_cf

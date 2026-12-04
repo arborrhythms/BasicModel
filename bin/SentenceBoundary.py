@@ -6,8 +6,11 @@ from Meaning import frozen_metadata
 
 
 def detached(value):
+    from Understanding import ConceptualField
     if torch.is_tensor(value):
         return value.detach()
+    if isinstance(value, ConceptualField):
+        return value.detached()
     if hasattr(value, 'mapped'):
         # A view over a path's looks (:class:`SentenceLooks.LookFields`).
         return value.mapped(detached)
@@ -31,8 +34,14 @@ def released(value):
     its detached value. A part that carries no graph is returned as the same
     object; a tuple, list, mapping or dataclass is rebuilt only where a part
     of it changed. Modules are returned as they are."""
+    from Understanding import ConceptualField
     if torch.is_tensor(value):
         return value.detach() if value.grad_fn is not None else value
+    if isinstance(value, ConceptualField):
+        if any(torch.is_tensor(getattr(value, f.name)) and getattr(value, f.name).grad_fn is not None
+               for f in fields(value)):
+            return value.detached()
+        return value
     if hasattr(value, 'mapped'):
         return value.mapped(released)
     if isinstance(value, (dict, MappingProxyType)):

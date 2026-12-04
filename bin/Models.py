@@ -14866,6 +14866,9 @@ class BasicModel(BaseModel):
         self._kept_path_output = None
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
+        self._sentence_look_fields = {}
+        self._sentence_done_fields = {}
+        self._sentence_done_field = None
         if getattr(self, "perceptualSpace", None) is not None:
             self.perceptualSpace.release_sentence_banks()
         self._sentence_episodes = {}
