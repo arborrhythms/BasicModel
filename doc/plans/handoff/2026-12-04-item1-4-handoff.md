@@ -36,7 +36,11 @@ Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item1
    `Looks._choose_round` (`bin/SentenceLooks.py`, about line 910) after the first look on
    both paths; the likely places are the compiled branch of `_read_round` (about line 921)
    and how `body` carries `state.accepted` (about lines 653 and 674).
-2. **The operator write test** (Alec, 2026-12-04; not started): a new
+2. **The operator write test** (Alec, 2026-12-04; begun 2026-12-04: the table
+   `Language.STORES` / `LanguageSpace.writes` and `test/test_item14_operator_writes.py` run every
+   compose rule's kernel and its application to a tree; the thought operators, `attend`, `next`,
+   `done` and the generate rules are checked against their declaration and are run one by one
+   when the loop applies them, items 4 to 7): a new
    `test/test_item14_operator_writes.py` runs each operator on a small state, snapshots the
    STM tree, the conceptual activation and every other store (concept store, LTM, discourse,
    percept store), and asserts that only the declared ones changed. The declared set per
