@@ -240,12 +240,18 @@ def union(*values):
     return 1. - rest
 
 
-def _carry_lanes(values, source, target, share):
-    """Fan each scalar lane onto its wired destinations and join incoming shares."""
+def _carry_lanes(values, source, target, share, start=0, end=None):
+    """Fan each scalar lane onto its wired destinations and join incoming
+    shares, at the nodes from ``start`` to ``end`` alone (every node where
+    not given): an edge into a node outside them is joined at one lane past
+    them, which is not returned."""
     flat = values.transpose(1, 2).flatten(0, 1)
+    first, last = 2 * start, flat.shape[0] if end is None else 2 * end
     carried = flat.index_select(0, source) * share[:, None]
-    rest = torch.ones_like(flat).scatter_reduce(0, target[:, None].expand_as(carried), 1. - carried, 'prod')
-    return (1. - rest).unflatten(0, (-1, 2)).transpose(1, 2)
+    at = torch.where((target >= first) & (target < last), target - first, last - first)
+    rest = flat.new_ones(last - first + 1, flat.shape[1]).scatter_reduce(
+        0, at[:, None].expand_as(carried), 1. - carried, 'prod')
+    return (1. - rest[:-1]).unflatten(0, (-1, 2)).transpose(1, 2)
 
 
 def _carry(values, source, target, share, swap, size):
@@ -407,24 +413,29 @@ def _delayed_edges(owner, device):
     return rows, sources, value, store.contrary_adjustments.to(device).index_select(0, positions)
 
 
-def _staged(owner, observed, percepts, stage):
+def _staged(owner, observed, percepts, stage, count=None):
     graph = structure(owner, observed.device)
     depth = 4 * (len(owner._order_caps()) + 1)
     flow = _flow(graph, observed, percepts, depth, native=True)
-    return _read_stage(graph, flow, stage)
+    return _read_stage(graph, flow, stage, count)
 
 
-def _read_stage(graph, flow, stage):
+def _read_stage(graph, flow, stage, count=None):
+    """A stage's nodes as the spread leaves them, with the gradient of the
+    stage's own edges alone; ``count``: its first ``count`` nodes alone."""
     source, up, down, fan, _ = flow
     lo, hi = ((0, graph.concepts) if stage == 'concepts' else (graph.percept_start, graph.part_start))
+    if count is not None:
+        hi = min(hi, lo + count)
     if fan is None:
         return union(up, down)[lo:hi]
-    # Each parent reduces its incoming edges independently. Slicing the
-    # destination stage keeps exactly its local pullback with fixed-size edges.
+    # Each parent reduces its incoming edges independently, so carrying onto
+    # the destination stage's nodes alone keeps exactly its local pullback
+    # with fixed-size edges.
     parent, child, weights = graph.lane_edges()
     share = weights.to(source) / fan.index_select(0, child)
-    reading = _carry_lanes(union(source, up), child, parent, share)
-    return union(reading[lo:hi], down[lo:hi])
+    reading = _carry_lanes(union(source, up), child, parent, share, lo, hi)
+    return union(reading, down[lo:hi])
 
 
 def staged(owner, observed, *, percepts=None):
@@ -436,13 +447,13 @@ def staged(owner, observed, *, percepts=None):
     return _staged(owner, observed, percepts, 'concepts')
 
 
-def staged_percepts(owner, observed, *, percepts=None):
+def staged_percepts(owner, observed, *, percepts=None, count=None):
     """The expected basic percepts ``[R, B, 2]`` with the gradient of their
     own stage alone: each basic percept's reading of its parts (the first
     Pi's for entries, by their share of the fan), from what the spread left
     at the parts, detached; what reaches it from the concepts above is
-    detached."""
-    return _staged(owner, observed, percepts, 'percepts')
+    detached. ``count``: the first ``count`` basic percepts alone."""
+    return _staged(owner, observed, percepts, 'percepts', count)
 
 
 def stage_values(owner, observed, *, percepts=None, structure_=None):
@@ -495,7 +506,7 @@ def percept_cost(owner, before, arrived, *, stages=None):
     B = before.shape[0]
     observed = before.new_zeros(V, B, 2)
     observed[:before.shape[1]] = before.transpose(0, 1).detach()
-    expected = staged_percepts(owner, observed)
+    expected = staged_percepts(owner, observed, count=arrived.shape[1])
     R = min(arrived.shape[1], len(expected))
     if not R:
         return before.new_zeros(B)

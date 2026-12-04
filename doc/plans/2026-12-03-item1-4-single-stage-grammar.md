@@ -270,6 +270,65 @@ Against `main`, on the same sentences and the same number of them:
    `compose_word`).
 4. The lessons of 3.6, and the measures of 3.7 written to `doc/benchmarks/`.
 
+### 4.1 Step 0: the toy, and what reads `.when` and `STACK`
+
+The toy is `2026-12-03-item1-4-stm-tree-toy.py` beside this file. It holds each row's tree in
+tensors (the vine by links from the head, the end linked to the head, at most eight nodes)
+and checks a hand-written run of two rows: the push and its drop at eight nodes, a binary and
+a unary rule at the end of the vine, swap by content, inorder reading, `next` round the
+circle, the soft and hard resets, and the needs of 3.2 as masks.
+
+A slot's `.when` (`STMChunks.WHEN`, its four time wires) is read at these places. Each reads
+the time as the address of a thought in STM, or copies it into a value's time band; none
+orders slots by it.
+
+| Where | What for |
+| --- | --- |
+| `bin/Memory.py:89` `STMChunks.locate` | with `band=WHEN`: the read slot whose time equals a given time |
+| `bin/ThoughtChunks.py:30` `_index` | counts the slots holding a thought's time; more than one is an error |
+| `bin/ThoughtChunks.py:35` `_index` | finds a thought's slot by its time (`locate`) |
+| `bin/ThoughtChunks.py:50` `held` | a kept thought stands while its slot still holds its time |
+| `bin/ThoughtChunks.py:112` `put` | a thought is refused where a slot already holds its time |
+| `bin/EpisodicMemory.py:187` `stm_key` | the top slot is the recall key while it holds the kept thought's time |
+| `bin/EntryRead.py:141` `push_recalled` | a relation already held gives its time to the point pushed |
+| `bin/ChunkJournal.py:244` `_publish_core` | the slot's time is written into the published value's band |
+| `bin/ChunkJournal.py:363` `_apply_core` | the target slot's time is written into a grammar candidate's band |
+| `bin/Language.py:12116` `selected_stamp` | the target slot's time is written into the chosen candidate |
+| `bin/Models.py:23470` `stage_cs_lang` | where a word gives no band, the slot's time is written into its point |
+| `bin/ReferenceClose.py:1972` `committed_chunks` | a slot off the stack has its time written into its value |
+| `bin/HeldConcepts.py:42` `snapshot` | copied into the held concepts; `publish` writes it into a band |
+
+A slot's `STACK` (its place on the stack: 0 the newest, -1 off the stack) is read at these
+places. Besides the stack's own moves, most read `STACK < 0`: a slot held off the stack.
+
+| Where | What for |
+| --- | --- |
+| `bin/Memory.py:118` `STMChunks.at` | the slot at a stack position; most readers reach `STACK` through it |
+| `bin/Memory.py:126` `stack_indices` | each position's slot, for `stack_view`, `buffer_stack_view`, `request_view` |
+| `bin/Memory.py:208`, `:360` `clear`, `keep_close` | `DEPTH`, the count of slots on the stack |
+| `bin/Memory.py:215` `allocate_chunk` | a push takes a slot off the stack |
+| `bin/Memory.py:264` `deposit` | a push moves each slot on the stack one place down |
+| `bin/Memory.py:302` `hold` | an unread slot off the stack is free for a look |
+| `bin/Memory.py:347` `soft_reset_rows` | the slots on the stack are cleared |
+| `bin/Memory.py:356` `keep_close` | the slots on the stack other than the top are cleared |
+| `bin/Memory.py:369` `identity_sources` | only slots off the stack give an identity or a timeline |
+| `bin/Memory.py:401` `bind_menu` | only slots off the stack with an identity are offered to bind |
+| `bin/Memory.py:443` `apply_choice` | a binary rule moves the places from 2 on one place up |
+| `bin/Memory.py:474` `apply_choice` | swap exchanges places 0 and 1 |
+| `bin/Memory.py:1294` `ShortTermMemory.pop` | a pop moves the rest one place up |
+| `bin/EntryRead.py:134` `push_recalled` | a recalled slot already on the stack is not pushed again |
+| `bin/EntryRead.py:158`, `:161` `push_recalled` | the push moves the stack one place down; `DEPTH` |
+| `bin/HeldConcepts.py:40` `snapshot` | slots off the stack with an identity are the held concepts |
+| `bin/HeldConcepts.py:135` `install` | only slots off the stack take a published value |
+| `bin/STMParse.py:72` `roots` | a rule's operands in stack order, oldest to newest |
+| `bin/ChunkJournal.py:105` `read_identity` | a slot off the stack is preferred for an identity |
+| `bin/ChunkJournal.py:234` `_publish_core` | only slots off the stack are an identity's resident entry |
+| `bin/ChunkJournal.py:592` `capture` | slots off the stack are the resident seats (`publication_sources`) |
+| `bin/EpisodicMemory.py:151` `held_rows` | the store rows held by occurrence slots on the stack |
+| `bin/ReferenceClose.py:1959`, `:1968` `committed_chunks` | a slot on the stack loses its identity alone; one off it is cleared and named again |
+| `bin/PrependedSymbols.py:497`, `:590` `_stage_tensor`, `stage` | only slots off the stack match a prepended identity |
+| `bin/ThoughtChunks.py:156` `release` | the released thought's place; the slots after it move up; `DEPTH` |
+
 ## 5. Rules
 
 - Built on a branch, `item1-4-single-stage`; no switch between the two grammars. It is

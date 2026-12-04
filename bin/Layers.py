@@ -5297,6 +5297,25 @@ def unit_apply(x, source, target, value):
     return x.index_add(0, target, x.index_select(0, source) * value.reshape(shape))
 
 
+def unique_fixed(values, fill, size):
+    """The distinct entries of ``values`` ``[n]`` in ascending order, then
+    ``fill`` (at or above every entry) to ``size`` entries: a fixed shape
+    whatever the count, ``size`` at least the count of distinct entries."""
+    held = values.sort().values
+    first = torch.ones_like(held, dtype=torch.bool)
+    first[1:] = held[1:] != held[:-1]
+    rank = first.cumsum(0) - 1
+    return held.new_full((size,), fill).scatter(0, rank, held)
+
+
+def first_held(mask, size):
+    """The positions of the first ``size`` entries of ``mask`` ``[n]``
+    that hold, in their order, padded by positions that do not, and
+    whether each holds: a fixed count by a stable sort, no host read."""
+    at = torch.argsort((~mask).to(torch.uint8), stable=True)[:size]
+    return at, mask.index_select(0, at)
+
+
 def unit_solve(y, source, target, value, steps):
     """``x`` with ``x @ (I + N) = y``, ``N`` strict (its entries make no
     cycle): ``x <- y - x @ N``, ``steps`` times from ``x = y``. Since
@@ -6311,17 +6330,25 @@ class SelectedSigma(Layer):
     (a callable set by the holder, ``-1``: none); otherwise each symbol is
     its own input.
 
-    *The way up* (:meth:`forward`) is scatters, L, then D, then U, over the
-    slots (:func:`unit_apply`). *The way back* (:meth:`back_rows`) is the LDU's: U undone
+    *The way up* (:meth:`forward`, :meth:`_up_at`) is L, then D, then U (:func:`unit_apply`)
+    over the slots a read of the rows asked for needs, by index
+    (:meth:`_reach`): each row's own slot, the slots its entries of U read
+    and, where L has entries, the slots the entries of L into those read.
+    Each is gathered once from the values given, at its symbol's input
+    (:meth:`_symbol_values_at`); nothing is laid over the whole tables of
+    symbols or slots. Their count is fixed by the rows asked for and the
+    entries the table holds, never by the values. *The way back*
+    (:meth:`back_rows`) is the LDU's over the concepts' slots: U undone
     (:func:`unit_solve`, as many steps as U's longest chain), D divided out
     (nothing through a ``d`` at nothing), L undone, in one pass; each held
     symbol's value is then given to its owner, the owner's value the mean
-    of its held symbols'. Exact where every slot that holds
-    a symbol read has its concept: a symbol held by no concept, or one
-    reached from such a symbol's slot, comes back at nothing.
+    of its held symbols' (:meth:`to_inputs`). Exact where every slot that
+    holds a symbol read has its concept: a symbol held by no concept, or
+    one reached from such a symbol's slot, comes back at nothing.
 
-    The read keeps to tensors of fixed shape held by the layer, written in
-    place when the lists change.
+    The index arrays of the table (each triangle's places, the places
+    between concepts' slots) are built when the lists change
+    (:meth:`_place`), not at a read.
     """
 
     NONE, DIAGONAL, UPPER, LOWER, TWIN = -1, 0, 1, 2, 3
@@ -6374,8 +6401,6 @@ class SelectedSigma(Layer):
         # The concept of each place of the table, flat.
         self.register_buffer('entry_row', torch.arange(self.nOutput).repeat_interleave(K), persistent=False)
         long = dict(dtype=torch.long)
-        # Input positions shared by fixed-width reads.
-        self.register_buffer('_places', torch.arange(self.nInput), persistent=False)
         # The slots, written by :meth:`_place`: the concept holding each
         # symbol (``-1``: none) and each symbol's slot; each place's role
         # and its two slots; each concept's diagonal place (``-1``: none).
@@ -6385,8 +6410,10 @@ class SelectedSigma(Layer):
         for name in ('place_kind', 'place_source', 'place_target'):
             self.register_buffer(name, torch.zeros(E, **long), persistent=False)
         self.place_kind.fill_(self.NONE)
-        # The places of U's entries and of L's, for the way back's solves.
-        for name in ('upper_places', 'lower_places'):
+        # The places of U's entries and of L's; of U's entries from a
+        # concept's slot, for the way back's solves; of every place that
+        # reads a symbol.
+        for name in ('upper_places', 'lower_places', 'upper_between', 'live_places'):
             self.register_buffer(name, torch.zeros(0, **long), persistent=False)
         #: The longest chains of U's and of L's entries: the steps of the way back.
         self.depth_upper = self.depth_lower = 0
@@ -6483,6 +6510,8 @@ class SelectedSigma(Layer):
         self.place_target = torch.where(kind == self.NONE, 0, target).reshape(-1)
         self.upper_places = (self.place_kind == self.UPPER).nonzero().flatten()
         self.lower_places = (self.place_kind == self.LOWER).nonzero().flatten()
+        self.upper_between = self.upper_places[self.place_source.index_select(0, self.upper_places) >= nS]
+        self.live_places = live.reshape(-1).nonzero().flatten()
         self.slot_diagonal = torch.where(diagonal[:, 0], rows * K, -1)
         self.depth_upper = self._depth(self.UPPER)
         self.depth_lower = self._depth(self.LOWER)
@@ -6507,19 +6536,40 @@ class SelectedSigma(Layer):
             level = raised
         return int(level.max())
 
-    def _slot_d(self, v, signed=True):
-        """D over the slots ``[nSlots]``: each concept's diagonal, with what
-        a read of its held symbol's not-value adds at that pair (a TWIN
-        place; ``signed``: ``v`` holds the numbers through the Not's factor,
-        else bare); one where it has none and at every symbol's own slot."""
-        at = self.slot_diagonal.to(v.device)
-        d = torch.where(at >= 0, v.index_select(0, at.clamp_min(0)), v.new_ones(()))
-        kind = self.place_kind.to(v.device)
+    def _concept_d(self, rows, factors, signed=True):
+        """D at the slots of concepts ``rows`` ``[n]`` (``-1``: a slot that is
+        not a concept's, whose D is one, as at every symbol's own slot):
+        each concept's diagonal, with what a read of its held symbol's
+        not-value adds at that pair (a TWIN place), added place by place in
+        the row's order. ``factors(places)`` gives the numbers at
+        ``places`` (``signed``: through the Not's factor, else bare)."""
+        device = rows.device
+        concept = rows >= 0
+        row = rows.clamp_min(0)
+        at = torch.where(concept, self.slot_diagonal.to(device).index_select(0, row), -1)
+        v = factors(at.clamp_min(0))
+        d = torch.where(at >= 0, v, v.new_ones(()))
         if not torch.compiler.is_compiling() and not self._twins:
-            return torch.cat((v.new_ones(self.nSymbols), d))
-        twin = torch.where(kind == self.TWIN, v if signed else -(self.negation.scale or 1.) * v, v.new_zeros(()))
-        d = d.index_add(0, self.entry_row.to(v.device), twin)
-        return torch.cat((v.new_ones(self.nSymbols), d))
+            return d
+        K = self.K
+        places = (row[:, None] * K + torch.arange(K, device=device)).reshape(-1)
+        v = factors(places)
+        twin = (self.place_kind.to(device).index_select(0, places) == self.TWIN) & concept.repeat_interleave(K)
+        twin = torch.where(twin, v if signed else -(self.negation.scale or 1.) * v, v.new_zeros(())).reshape(-1, K)
+        for k in range(K):
+            d = d + twin[:, k]
+        return d
+
+    def _every_d(self, v, signed=True):
+        """D at every concept's slot ``[nOutput]`` from the numbers ``v``
+        ``[nOutput * K]`` of every place."""
+        return self._concept_d(torch.arange(self.nOutput, device=v.device),
+                               functools.partial(torch.index_select, v, 0), signed)
+
+    def _d_at_slots(self, d, slots):
+        """``d`` ``[nOutput]`` at ``slots``: one at a symbol's own slot."""
+        concept = slots >= self.nSymbols
+        return torch.where(concept, d.index_select(0, (slots - self.nSymbols).clamp_min(0)), d.new_ones(()))
 
     def _products_at(self, device):
         """The products of an entry ``l`` of L into slot ``b`` and an entry
@@ -6562,12 +6612,14 @@ class SelectedSigma(Layer):
         """The ``d`` that scales each place's number in W, flat: one at a
         diagonal, at a TWIN place and at a symbol held by no concept, the
         input's slot's at an entry of U, the concept's slot's at an entry of
-        L."""
-        d = self._slot_d(v, signed)
-        kind = self.place_kind.to(v.device)
-        return torch.where(kind == self.UPPER, d.index_select(0, self.place_source.to(v.device)),
-                           torch.where(kind == self.LOWER, d.index_select(0, self.place_target.to(v.device)),
-                                       v.new_ones(())))
+        L; written at the triangles' places alone."""
+        d = self._every_d(v, signed)
+        device = v.device
+        upper, lower = self.upper_places.to(device), self.lower_places.to(device)
+        scales = v.new_ones(v.shape[0]).index_copy(
+            0, upper, self._d_at_slots(d, self.place_source.to(device).index_select(0, upper)))
+        return scales.index_copy(0, lower, d.index_select(0, self.place_target.to(device).index_select(0, lower)
+                                                          - self.nSymbols))
 
     def _changed(self):
         self._topology += 1
@@ -6653,7 +6705,8 @@ class SelectedSigma(Layer):
         products = self._products_at(v.device)
         if products is not None:
             l, u, b, place = products
-            flat = flat.index_add(0, place, v.index_select(0, l) * self._slot_d(v, not unsigned).index_select(0, b)
+            flat = flat.index_add(0, place, v.index_select(0, l)
+                                  * self._every_d(v, not unsigned).index_select(0, b - self.nSymbols)
                                   * v.index_select(0, u))
         flat = torch.where(self.owner_table().reshape(-1).to(v.device) >= 0, flat, flat.new_zeros(()))
         if not occupied_only:
@@ -7071,45 +7124,155 @@ class SelectedSigma(Layer):
 
     # --- the way up and the way back ------------------------------------------
 
-    def _inputs_dense(self, value, inputs):
-        """Each input's value ``[nInput, ...]`` from the values ``value``
-        ``[P, ...]`` of ``inputs`` ``[P]``: its first place's; nothing for an
-        input not given."""
-        P = value.shape[0]
-        inputs = inputs.to(value.device)
-        places = (self._places[:P].to(value.device) if P <= self._places.numel()
-                  else torch.arange(P, device=value.device))
-        at = torch.where((inputs >= 0) & (inputs < self.nInput), inputs, self.nInput)
-        lookup = inputs.new_full((self.nInput + 1,), P)
-        found = lookup.scatter_reduce(0, at, places, 'amin')[:self.nInput]
-        x = value.index_select(0, found.clamp(max=P - 1))
-        return torch.where((found < P).reshape(-1, *([1] * (value.ndim - 1))), x, x.new_zeros(()))
+    def _factors_at(self, places, dtype=None):
+        """:meth:`_factors` at ``places`` alone (``dtype``: converted to it)."""
+        places = places.to(self.value.device)
+        value = self.value.index_select(0, places)
+        floor = ((self.place_kind.to(value.device).index_select(0, places) == self.DIAGONAL).to(value)
+                 if CLAMPS['weights'] == 'forward' else 0.)
+        v = weight_read(value, floor)
+        v = v * self.negation.factor(self.place_negated.index_select(0, places), v)
+        return v if dtype is None else v.to(dtype)
 
-    def symbol_values(self, x):
-        """Each symbol's value ``[nSymbols, ...]`` from each input's ``x``
-        ``[nInput, ...]``: its owner's; nothing for a symbol with no
-        owner."""
-        if self.floating:
-            owners = self.owners().to(x.device)
-            read = x.index_select(0, owners.clamp(0, self.nInput - 1))
-            x = torch.where((owners >= 0).reshape(-1, *([1] * (x.ndim - 1))), read, read.new_zeros(()))
-        return x
+    def _contrary_at(self, places):
+        """:meth:`contrary_adjustment` at ``places`` alone."""
+        coordinates = weight_read(self.contrary.index_select(0, places.to(self.contrary.device)), 0.)
+        return coordinates[:, 0] - coordinates[:, 1]
+
+    def _owners_of(self, symbols):
+        """The input each of ``symbols`` points at (``-1``: none, or no
+        symbol)."""
+        if not self.floating:
+            return torch.where(symbols >= 0, symbols, -1)
+        owners = self.owners().to(symbols.device)
+        read = owners.index_select(0, symbols.clamp(0, self.nSymbols - 1))
+        return torch.where(symbols >= 0, read, -1)
+
+    def _input_places(self, inputs, wanted):
+        """The first place in ``inputs`` ``[P]`` of each of ``wanted``
+        ``[N]``, and whether it is there: a stable sort of the inputs and a
+        search, so that nothing as long as the inputs' range is made. An
+        input outside ``0`` to ``nInput`` is not there."""
+        P = inputs.shape[0]
+        key = torch.where((inputs >= 0) & (inputs < self.nInput), inputs, self.nInput)
+        held, order = torch.sort(key, stable=True)
+        at = torch.searchsorted(held, wanted).clamp(max=P - 1)
+        found = (held.index_select(0, at) == wanted) & (wanted >= 0) & (wanted < self.nInput)
+        return order.index_select(0, at), found
+
+    def _reach(self, rows):
+        """The slots a read of concepts ``rows`` ``[R]`` (each within the
+        table) needs, by index, each once in ascending order and ``nSlots``
+        (none) after them (:func:`unique_fixed`): each row's own slot, the
+        slots its entries of U read and, where L has entries, the slots the
+        entries of L into those read. With the rows, each once (``nOutput``
+        after them), and the slots L's entries reach (``None`` where L has
+        none). The counts are fixed by ``R``, ``K`` and the shapes of the
+        table's index arrays: a slot read is a concept's or one an entry of U
+        reads, and one more stands for none."""
+        nS, nO, K, none = self.nSymbols, self.nOutput, self.K, self.nSlots
+        device = rows.device
+        kind = self.place_kind.to(device).view(nO, K)
+        source = self.place_source.to(device).view(nO, K)
+        bound = nO + len(self.upper_places) + 1
+        unique = unique_fixed(rows, nO, min(len(rows), nO))
+        row = unique.clamp(max=nO - 1)
+        upper = (kind.index_select(0, row) == self.UPPER) & (unique < nO)[:, None]
+        first = torch.cat((torch.where(unique < nO, nS + unique, none),
+                           torch.where(upper, source.index_select(0, row), none).reshape(-1),
+                           unique.new_full((1,), none)))
+        reached = unique_fixed(first, none, min(len(first), bound))
+        if not self.depth_lower:
+            return reached, unique, None
+        concept = (reached >= nS) & (reached < none)
+        at = (reached - nS).clamp(0, nO - 1)
+        lower = (kind.index_select(0, at) == self.LOWER) & concept[:, None]
+        needed = torch.cat((reached, torch.where(lower, source.index_select(0, at), none).reshape(-1)))
+        return unique_fixed(needed, none, min(len(needed), bound)), unique, reached
+
+    def _slot_symbols(self, slots):
+        """The symbol each of ``slots`` holds (``-1``: none)."""
+        nS, nO = self.nSymbols, self.nOutput
+        device = slots.device
+        holder = self.holder.to(device).index_select(0, slots.clamp(max=nS - 1))
+        held = self.held.to(device).index_select(0, (slots - nS).clamp(0, nO - 1))
+        return torch.where(slots < nS, torch.where(holder < 0, slots, -1),
+                           torch.where(slots < self.nSlots, held, -1))
 
     def up(self, s):
-        """``s @ L @ D @ U``: each concept's sum ``[nOutput, F]`` from each
-        symbol's value ``s`` ``[nSymbols, F]``."""
-        v = self._factors().to(s)
-        kind = self.place_kind.to(s.device)
-        source, target = self.place_source.to(s.device), self.place_target.to(s.device)
-        x = s.new_zeros(self.nSlots, s.shape[1]).index_add(0, self.symbol_slot.to(s.device), s)
+        """``s @ L @ D @ U``: every concept's sum ``[nOutput, F]`` from
+        every symbol's value ``s`` ``[nSymbols, F]`` (:meth:`_up_at` at
+        every row)."""
+        rows = torch.arange(self.nOutput, device=s.device)
+        slots, unique, reached = self._reach(rows)
+        symbol = self._slot_symbols(slots)
+        x = torch.where((symbol >= 0)[:, None], s.index_select(0, symbol.clamp_min(0)), s.new_zeros(()))
+        return self._up_at(x, slots, unique, reached).index_select(0, torch.searchsorted(slots, self.nSymbols + rows))
+
+    def _symbol_values_at(self, values, inputs, slots):
+        """The value of the symbol each of ``slots`` ``[N]`` holds,
+        ``[N, ...]``, from the values ``values`` ``[P, ...]`` of inputs
+        ``inputs`` ``[P]``: its input's, at the input's first place; nothing
+        at a slot that holds no symbol, for a symbol that points at nothing,
+        or for an input not given. Gathered in the symbols' order, so that
+        what reaches each value on the way back is summed in the order the
+        symbols run."""
+        nS = self.nSymbols
+        device = values.device
+        inputs = inputs.to(device)
+        symbol = self._slot_symbols(slots)
+        place, found = self._input_places(inputs, self._owners_of(symbol))
+        order = torch.argsort(torch.where(found, symbol, nS), stable=True)
+        x = values.index_select(0, place.index_select(0, order))
+        x = torch.where(found.index_select(0, order).reshape(-1, *([1] * (values.ndim - 1))), x, x.new_zeros(()))
+        back = torch.empty_like(order).scatter_(0, order, torch.arange(len(order), device=device))
+        return x.index_select(0, back)
+
+    def _row_places(self, rows):
+        """The places of each of ``rows`` ``[n]`` (``nOutput`` or more: none),
+        flat ``[n * K]``, and whether each is one of a row."""
+        nO, K = self.nOutput, self.K
+        device = rows.device
+        places = (rows.clamp(max=nO - 1)[:, None] * K + torch.arange(K, device=device)).reshape(-1)
+        return places, (rows < nO).repeat_interleave(K)
+
+    def _up_at(self, s, slots, unique, reached):
+        """``s @ L @ D @ U`` at the slots of a read (:meth:`_reach`): each
+        slot's sum ``[N, F]`` from each slot's symbol's value ``s`` ``[N,
+        F]``, whole at the rows asked for (``unique``): each entry of L into
+        a slot L reaches, then each entry of U into a row asked for, added
+        in the order of its place, as the whole table's scatters add them."""
+        nS, nO, none = self.nSymbols, self.nOutput, self.nSlots
+        device = s.device
+        kind = self.place_kind.to(device)
+        source = self.place_source.to(device)
+        nowhere = torch.searchsorted(slots, slots.new_full((1,), none))
+        factors = functools.partial(self._factors_at, dtype=s.dtype)
+        x = s
         if self.depth_lower:
-            x = unit_apply(x, source, target, torch.where(kind == self.LOWER, v, v.new_zeros(())))
-        x = x * self._slot_d(v)[:, None]
-        x = unit_apply(x, source, target, torch.where(kind == self.UPPER, v, v.new_zeros(())))
-        return x[self.nSymbols:]
+            concept = (reached >= nS) & (reached < none)
+            places, mine = self._row_places(torch.where(concept, reached - nS, nO))
+            lower = (kind.index_select(0, places) == self.LOWER) & mine
+            at, lower = first_held(lower, min(len(lower), len(self.lower_places)))
+            places = places.index_select(0, at)
+            target = torch.searchsorted(slots, reached.repeat_interleave(self.K).index_select(0, at))
+            read = torch.where(lower, torch.searchsorted(slots, source.index_select(0, places)), nowhere)
+            x = unit_apply(x, read, target, torch.where(lower, factors(places), 0.))
+        concept = (slots >= nS) & (slots < none)
+        x = x * self._concept_d(torch.where(concept, slots - nS, -1), factors)[:, None]
+        places, mine = self._row_places(unique)
+        upper = (kind.index_select(0, places) == self.UPPER) & mine
+        at, upper = first_held(upper, min(len(upper), len(self.upper_places)))
+        places = places.index_select(0, at)
+        target = torch.searchsorted(slots, torch.where(unique < nO, nS + unique, none)
+                                    .repeat_interleave(self.K).index_select(0, at))
+        read = torch.where(upper, torch.searchsorted(slots, source.index_select(0, places)), nowhere)
+        return unit_apply(x, read, target, torch.where(upper, factors(places), 0.))
 
     def _pile_layout(self):
-        """Group all LDU terms by (source symbol, output), including fill-in."""
+        """Group all LDU terms by (source symbol, output), including fill-in;
+        with the pairs of each output, in their order (``start``, ``order``),
+        and the most an output has."""
         cached = self._pile_indices
         if cached is not None and cached[0].device == self.value.device:
             return cached
@@ -7136,40 +7299,67 @@ class SelectedSigma(Layer):
         device = self.value.device
         indices = torch.tensor(pairs, device=device, dtype=torch.long).reshape(-1, 2)
         unique, group = indices.unique(dim=0, return_inverse=True) if pairs else (indices, indices[:, 0])
+        order = torch.argsort(unique[:, 1], stable=True)
+        counts = torch.bincount(unique[:, 1], minlength=self.nOutput)
+        start = torch.cat((counts.new_zeros(1), counts.cumsum(0)))
+        most = int(counts.max()) if len(unique) else 0
         self._pile_indices = tuple(torch.tensor(x, device=device, dtype=torch.long)
-                                   for x in (direct, lower, upper, diagonal)) + (unique, group)
+                                   for x in (direct, lower, upper, diagonal)) + (unique, group, start, order, most)
         return self._pile_indices
 
     def contrary_adjustment(self):
         coordinates = weight_read(self.contrary, 0.)
         return coordinates[:, 0] - coordinates[:, 1]
 
-    def _pile_sums(self, symbols):
-        """Group both effective scalar coefficients before assigning their piles."""
-        direct, lower, upper, diagonal, pairs, group = self._pile_layout()
+    def _pile_sums(self, symbols, slots, unique):
+        """Group both effective scalar coefficients before assigning their
+        piles, at the slots of a read: whole at the rows asked for
+        (``unique``), each row's pairs added in their order."""
+        direct, lower, upper, diagonal, pairs, group, start, order, most = self._pile_layout()
+        nS, nO, none = self.nSymbols, self.nOutput, self.nSlots
         factors = self._factors()
         terms = torch.cat(((factors * self._scales(factors))[direct],
-                           factors[lower] * self._slot_d(factors)[diagonal] * factors[upper]))
+                           factors[lower] * self._every_d(factors)[diagonal - nS] * factors[upper]))
         zero = factors.new_zeros(len(pairs))
         positive = zero.index_add(0, group, terms)
         adjustment = zero.index_add(0, group[:len(direct)], self.contrary_adjustment()[direct])
-        read = symbols.index_select(0, pairs[:, 0])
-        weights = lane_coefficients(positive, adjustment).to(read)
-        weights = weights.reshape(len(pairs), *([1] * (read.ndim - 2)), 2)
-        return symbols.new_zeros(self.nOutput, *symbols.shape[1:]).index_add(
-            0, pairs[:, 1], counted_lanes(read, weights))
+        weights = lane_coefficients(positive, adjustment)
+        device = symbols.device
+        row = unique.clamp(max=nO - 1)
+        begin = start.index_select(0, row)
+        count = torch.where(unique < nO, start.index_select(0, row + 1) - begin, 0)
+        step = torch.arange(most, device=device)
+        held = (step < count[:, None]).reshape(-1)
+        pair = order.index_select(0, (begin[:, None] + step).reshape(-1).clamp(max=len(pairs) - 1))
+        slot = torch.where(held, self.symbol_slot.to(device).index_select(0, pairs[:, 0].index_select(0, pair)), none)
+        read = symbols.index_select(0, torch.searchsorted(slots, slot))
+        coefficients = weights.to(read).index_select(0, pair).reshape(len(pair), *([1] * (read.ndim - 2)), 2)
+        target = torch.searchsorted(slots, torch.where(held, nS + unique.repeat_interleave(most), none))
+        return symbols.new_zeros(len(slots), *symbols.shape[1:]).index_add(0, target, counted_lanes(read, coefficients))
 
-    def _reduced_sums(self, symbols):
-        """F-A with the submitted LDU evaluation order for the shared coefficient."""
-        return self._signed_read(NotLayer.difference(symbols), symbols[..., 1])
-
-    def _signed_read(self, signed, against):
-        reduced = self.up(signed.reshape(self.nSymbols, -1)).reshape(self.nOutput, *signed.shape[1:])
-        sources = self.symbol_list().flatten()
-        contrary = against.index_select(0, sources.clamp_min(0))
-        weight = torch.where(sources >= 0, self.contrary_adjustment(), 0.).to(against)
+    def _signed_read(self, signed, against, slots, unique, reached):
+        """Each slot's sum ``[N, ...]`` of a read from the signed values
+        ``signed`` and the contrary values ``against`` at its slots
+        (:meth:`_reach`): the LDU's (:meth:`_up_at`), then, at each row asked
+        for, each place's contrary coefficient times its symbol's against,
+        added in the order of the places."""
+        nS, nO, none = self.nSymbols, self.nOutput, self.nSlots
+        device = signed.device
+        N = signed.shape[0]
+        reduced = self._up_at(signed.reshape(N, -1), slots, unique, reached).reshape(signed.shape)
+        places, mine = self._row_places(unique)
+        table = self.table.to(device).reshape(-1).index_select(0, places)
+        live = (table >= 0) & mine
+        at, live = first_held(live, min(len(live), len(self.live_places)))
+        places = places.index_select(0, at)
+        symbol = table.index_select(0, at).clamp_min(0) % nS
+        slot = torch.where(live, self.symbol_slot.to(device).index_select(0, symbol), none)
+        contrary = against.index_select(0, torch.searchsorted(slots, slot))
+        weight = torch.where(live, self._contrary_at(places).to(device), 0.).to(against)
         change = contrary * weight.reshape(-1, *([1] * (contrary.ndim - 1)))
-        return reduced.index_add(0, self.entry_row, change)
+        target = torch.searchsorted(slots, torch.where(unique < nO, nS + unique, none)
+                                    .repeat_interleave(self.K).index_select(0, at))
+        return reduced.index_add(0, target, change)
 
     def read_lanes(self, lanes, inputs, rows, *, stream_rows=False, presence=False):
         """Read both input lanes and optionally reduce their piles before charting."""
@@ -7177,56 +7367,104 @@ class SelectedSigma(Layer):
             return signed_lanes(self._forward_signed(lanes[..., 0], inputs, rows, stream_rows, presence=True))
         if presence:
             lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
-        found = self._sums(lanes, inputs, rows, stream_rows, piles=not self.negation.scale,
-                           reduce_lanes=bool(self.negation.scale))
-        if found is None:
+        sums = self._sums(lanes, inputs, rows, stream_rows, piles=not self.negation.scale,
+                          reduce_lanes=bool(self.negation.scale))
+        if sums is None:
             return lanes.new_zeros(self._read_shape(lanes, rows, stream_rows))
-        sums, values, symbols = found
+        observe = self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling()
         if self.negation.scale:
-            if self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling():
+            if observe:
+                values, symbols = self._observed(lanes, inputs)
                 self._observer(self, NotLayer.difference(values), NotLayer.difference(symbols), rows, sums)
             return signed_lanes(torch.tanh(sums) if self.nonlinear else clamp_activation(sums, -1., 1.))
-        if self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling():
-            self._observer(self, values, symbols, rows, sums)
+        if observe:
+            self._observer(self, *self._observed(lanes, inputs), rows, sums)
         return self.negation.from_sums(sums, nonlinear=self.nonlinear)
 
     def back(self, a):
-        """The LDU's way back of each concept's sum ``a`` ``[nOutput, F]``
-        to each symbol's value ``[nSymbols, F]``: U undone, D divided out
-        (nothing where ``d`` is nothing), L undone. A symbol no slot holds
-        for a concept comes back at nothing."""
-        v = self._factors().to(a)
-        source, target = self.place_source.to(a.device), self.place_target.to(a.device)
-        y = torch.cat((a.new_zeros(self.nSymbols, a.shape[1]), a))
+        """The LDU's way back of each concept's sum ``a`` ``[nOutput, F]`` to
+        what each concept's slot holds ``[nOutput, F]``: U undone, D divided
+        out (nothing where ``d`` is nothing), L undone. No entry reaches a
+        symbol's own slot, which takes nothing on the way back, so the
+        solves run over the concepts' slots and the entries between them."""
+        nS = self.nSymbols
+        device = a.device
+        source, target = self.place_source.to(device), self.place_target.to(device)
+        factors = functools.partial(self._factors_at, dtype=a.dtype)
         # Each solve reads only its own triangle's places, so each step's
         # products are as many as that triangle's entries.
-        upper = self.upper_places.to(a.device)
-        z = unit_solve(y, source[upper], target[upper], v[upper], self.depth_upper)
-        d = self._slot_d(v)[:, None]
+        upper = self.upper_between.to(device)
+        z = unit_solve(a, source.index_select(0, upper) - nS, target.index_select(0, upper) - nS,
+                       factors(upper), self.depth_upper)
+        d = self._concept_d(torch.arange(self.nOutput, device=device), factors)[:, None]
         z = torch.where(d != 0, z / torch.where(d != 0, d, 1.), 0.)
         if self.depth_lower:
-            lower = self.lower_places.to(a.device)
-            z = unit_solve(z, source[lower], target[lower], v[lower], self.depth_lower)
-        return z.index_select(0, self.symbol_slot.to(a.device))
+            lower = self.lower_places.to(device)
+            z = unit_solve(z, source.index_select(0, lower) - nS, target.index_select(0, lower) - nS,
+                           factors(lower), self.depth_lower)
+        return z
 
-    def to_inputs(self, s):
-        """Each input's value ``[nInput, F]`` from the held symbols' values
-        ``s`` ``[nSymbols, F]``: the mean of the values of the symbols each
-        slot holds that point at it (the least-squares inverse of reading
-        one owner by several symbols); nothing for an input no held symbol
-        points at."""
-        device = s.device
-        owners = self._symbol_owners(device)
-        live = (self.holder.to(device) >= 0) & (owners >= 0)
-        at = torch.where(live, owners, self.nInput)
-        n = live.to(s)
-        num = s.new_zeros(self.nInput + 1, s.shape[1]).index_add(0, at, s * n[:, None])
-        den = s.new_zeros(self.nInput + 1).index_add(0, at, n.square())
-        return torch.where(den[:, None] > 0, num / torch.where(den > 0, den, 1.)[:, None], 0.)[:self.nInput]
+    def to_inputs(self, z, inputs):
+        """Each of ``inputs``' value ``[P, F]`` from what each concept's slot
+        holds ``z`` ``[nOutput, F]``: the mean of the values of the symbols
+        the slots hold that point at it (the least-squares inverse of
+        reading one owner by several symbols); nothing for an input no held
+        symbol points at, or one outside the inputs. The slots are grouped
+        by their symbols' input by a sort over the concepts' slots, each
+        group summed in its symbols' order; nothing as long as the inputs'
+        range is made."""
+        nO, nI = self.nOutput, self.nInput
+        device = z.device
+        held = self.held.to(device)
+        owner = self._owners_of(held)
+        live = owner >= 0
+        key = torch.where(live, owner, nI)
+        order = torch.argsort(key * (self.nSymbols + 1) + torch.where(live, held, self.nSymbols), stable=True)
+        key = key.index_select(0, order)
+        first = torch.ones_like(key, dtype=torch.bool)
+        first[1:] = key[1:] != key[:-1]
+        group = first.cumsum(0) - 1
+        n = live.index_select(0, order).to(z)
+        num = z.new_zeros(nO, z.shape[1]).index_add(0, group, z.index_select(0, order) * n[:, None])
+        den = z.new_zeros(nO).index_add(0, group, n.square())
+        mean = torch.where(den[:, None] > 0, num / torch.where(den > 0, den, 1.)[:, None], 0.)
+        owners = key.new_full((nO,), nI).scatter(0, group, key)
+        at = torch.searchsorted(owners, inputs).clamp(max=nO - 1)
+        there = (inputs >= 0) & (inputs < nI) & (owners.index_select(0, at) == inputs)
+        out = mean.index_select(0, at)
+        return torch.where(there[:, None], out, out.new_zeros(()))
+
+    def _read(self, values, inputs, rows):
+        """The way up's sums ``[R, F]`` at concepts ``rows`` ``[R]`` from the
+        values ``values`` ``[P, F]`` of ``inputs`` ``[P]``."""
+        slots, unique, reached = self._reach(rows)
+        s = self._symbol_values_at(values, inputs, slots)
+        y = self._up_at(s.reshape(len(slots), -1), slots, unique, reached)
+        return y.index_select(0, torch.searchsorted(slots, self.nSymbols + rows))
+
+    @torch.no_grad()
+    def _observed(self, values, inputs):
+        """Each input's value ``[nInput, ...]`` and each symbol's
+        ``[nSymbols, ...]`` of a read, over the whole tables, for the
+        observer, which ranks every input; no gradient is kept."""
+        values = values.detach()
+        device = values.device
+        inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
+        P = values.shape[0]
+        at = torch.where((inputs >= 0) & (inputs < self.nInput), inputs, self.nInput)
+        found = inputs.new_full((self.nInput + 1,), P).scatter_reduce(
+            0, at, torch.arange(P, device=device), 'amin')[:self.nInput]
+        x = values.index_select(0, found.clamp(max=P - 1))
+        x = torch.where((found < P).reshape(-1, *([1] * (values.ndim - 1))), x, x.new_zeros(()))
+        if not self.floating:
+            return x, x
+        owners = self.owners().to(device)
+        s = x.index_select(0, owners.clamp(0, self.nInput - 1))
+        return x, torch.where((owners >= 0).reshape(-1, *([1] * (x.ndim - 1))), s, s.new_zeros(()))
 
     def _sums(self, values, inputs, rows, stream_rows, *, piles=False, reduce_lanes=False, signed_input=False):
-        """``(sums, each input's value, each symbol's value)`` of the way
-        up, or ``None`` where nothing is read."""
+        """The sums of the way up at ``rows``, or ``None`` where nothing is
+        read: each at the slots its read needs alone (:meth:`_reach`)."""
         device = values.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         rows = torch.as_tensor(rows, dtype=torch.long, device=device)
@@ -7237,25 +7475,24 @@ class SelectedSigma(Layer):
             rows = rows.reshape(-1)
         if not rows.shape[0] or not len(inputs):
             return None
-        x = self._inputs_dense(values, inputs)                              # [nInput, *T]
-        s = self.symbol_values(x)                                           # [nSymbols, *T]
-        trailing = x.shape[1:]
-        if reduce_lanes:
-            y = self._reduced_sums(s)
-        elif signed_input:
-            y = self._signed_read(s, (-s).clamp_min(0))
-        elif piles:
-            y = self._pile_sums(s)
-        else:
-            y = self.up(s.reshape(self.nSymbols, -1)).reshape(self.nOutput, *trailing)
         live = (rows >= 0) & (rows < self.nOutput)
         r = rows.clamp(0, self.nOutput - 1)
-        if stream_rows:
-            total = y[r, torch.arange(rows.shape[1], device=device)[None]]
+        slots, unique, reached = self._reach(r.reshape(-1))
+        s = self._symbol_values_at(values, inputs, slots)                   # [N, *T]
+        if reduce_lanes:
+            y = self._signed_read(NotLayer.difference(s), s[..., 1], slots, unique, reached)
+        elif signed_input:
+            y = self._signed_read(s, (-s).clamp_min(0), slots, unique, reached)
+        elif piles:
+            y = self._pile_sums(s, slots, unique)
         else:
-            total = y.index_select(0, r)
-        total = torch.where(live.reshape(*live.shape, *([1] * (total.ndim - live.ndim))), total, total.new_zeros(()))
-        return total, x, s
+            y = self._up_at(s.reshape(len(slots), -1), slots, unique, reached).reshape(s.shape)
+        at = torch.searchsorted(slots, self.nSymbols + r)
+        if stream_rows:
+            total = y[at, torch.arange(rows.shape[1], device=device)[None]]
+        else:
+            total = y.index_select(0, at)
+        return torch.where(live.reshape(*live.shape, *([1] * (total.ndim - live.ndim))), total, total.new_zeros(()))
 
     def forward(self, values, inputs, rows, *, stream_rows=False, paired=False, presence=False):
         """With paired inputs return both output lanes. With scalar inputs return
@@ -7273,12 +7510,11 @@ class SelectedSigma(Layer):
         return self._forward_signed(values, inputs, rows, stream_rows)
 
     def _forward_signed(self, values, inputs, rows, stream_rows, *, presence=False):
-        found = self._sums(values, inputs, rows, stream_rows, signed_input=not presence)
-        if found is None:
+        total = self._sums(values, inputs, rows, stream_rows, signed_input=not presence)
+        if total is None:
             return values.new_zeros(self._read_shape(values, rows, stream_rows))
-        total, x, s = found
         if self._observer is not None and total.requires_grad and not torch.compiler.is_compiling():
-            self._observer(self, x, s, rows, total)
+            self._observer(self, *self._observed(values, inputs), rows, total)
         return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
 
     def sums(self, values, inputs, rows, *, piles=False, reduce_lanes=False, presence=False):
@@ -7288,7 +7524,7 @@ class SelectedSigma(Layer):
         if found is None:
             shape = self._read_shape(values, rows, False)
             return values.new_zeros(shape[:-1] if reduce_lanes else shape)
-        return found[0]
+        return found
 
     def _read_shape(self, values, rows, stream_rows):
         rows = torch.as_tensor(rows)
@@ -7307,22 +7543,17 @@ class SelectedSigma(Layer):
         (:meth:`back`), then each held symbol's value to its owner
         (:meth:`to_inputs`). An input outside the inputs, or one no held
         symbol reads, takes nothing. ``known``, ``(values [Q, ...], inputs
-        [Q])``: inputs whose values are given (order zero's inputs one step
-        back): what they add on the way up is taken out of each sum before
-        the solves, and they are not reconstructed."""
+        [Q])``: inputs whose values are given, each once (order zero's
+        inputs one step back): what they add on the way up is taken out of
+        each sum before the solves, and they are not reconstructed."""
         device = a.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         A = a.reshape(self.nOutput, -1)
         if known is not None:
             values, at = known
             at = torch.as_tensor(at, dtype=torch.long, device=device).reshape(-1)
-            given = A.new_zeros(self.nInput, A.shape[1]).index_add(0, at, values.reshape(len(at), -1).to(A))
-            A = A - self.up(self.symbol_values(given))
-        back = self.to_inputs(self.back(A))
-        inside = (inputs >= 0) & (inputs < self.nInput)
-        out = back.index_select(0, inputs.clamp(0, self.nInput - 1))
-        out = torch.where(inside[:, None], out, out.new_zeros(()))
-        return out.reshape(len(inputs), *a.shape[1:])
+            A = A - self._read(values.reshape(len(at), -1).to(A), at, torch.arange(self.nOutput, device=device))
+        return self.to_inputs(self.back(A), inputs).reshape(len(inputs), *a.shape[1:])
 
 
 class WiringSpace(Layer):
