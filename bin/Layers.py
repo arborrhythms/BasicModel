@@ -7456,18 +7456,28 @@ class WiringSelector:
         symbol_orders = symbol_orders.to(device)
         row_orders = row_orders.to(device)
         k = min(K, S)
-        for lo in range(0, N, self.CHUNK):
-            hi = min(N, lo + self.CHUNK)
+        active_sym = (symbol_orders >= 0).nonzero().flatten()
+        M = int(active_sym.numel())
+        k = min(K, M)
+        if k:
+            active_symbols = symbols.index_select(0, active_sym)
+            active_orders = symbol_orders.index_select(0, active_sym)
+            chunk = max(1, min(self.CHUNK, (1 << 22) // max(1, M)))
+        else:
+            active_symbols = active_orders = None
+            chunk = self.CHUNK
+        for lo in range(0, N, chunk):
+            hi = min(N, lo + chunk)
             held = stated[lo:hi]
             near = torch.full((hi - lo, K), -1, dtype=torch.long, device=device)
             if k:
-                d = torch.cdist(concepts[lo:hi], symbols).square()
-                allowed = (symbol_orders[None] >= 0) & (symbol_orders[None] == row_orders[lo:hi, None] - 1)
+                d = torch.cdist(concepts[lo:hi], active_symbols).square()
+                allowed = active_orders[None] == row_orders[lo:hi, None] - 1
                 taken = torch.zeros(hi - lo, S + 1, dtype=torch.bool, device=device).scatter_(
-                    1, torch.where(held >= 0, held, S), True)[:, :S]
+                    1, torch.where(held >= 0, held, S), True).index_select(1, active_sym)
                 d = torch.where(allowed & ~taken, d, torch.full_like(d, float('inf')))
                 found, at = d.topk(k, dim=1, largest=False)
-                near[:, :k] = torch.where(torch.isfinite(found), at, -1)
+                near[:, :k] = torch.where(torch.isfinite(found), active_sym[at], -1)
             c = count[lo:hi]
             result[lo:hi] = torch.where(places < c, held, near.gather(1, (places - c).clamp(0, K - 1)))
         return result
@@ -7481,15 +7491,17 @@ class WiringSelector:
         S = symbols.shape[0]
         result = torch.full((S, K), -1, dtype=torch.long, device=symbols.device)
         placed = ~torch.isnan(owners).any(-1)
-        k = min(K, int(placed.sum()))
+        placed_idx = placed.nonzero().flatten()
+        k = min(K, int(placed_idx.numel()))
         if not k:
             return result
-        for lo in range(0, S, self.CHUNK):
-            hi = min(S, lo + self.CHUNK)
-            d = torch.cdist(symbols[lo:hi], torch.nan_to_num(owners)).square()
-            d = torch.where(placed[None], d, torch.full_like(d, float('inf')))
+        active_owners = owners.index_select(0, placed_idx)
+        chunk = max(1, min(self.CHUNK, (1 << 22) // max(1, int(placed_idx.numel()))))
+        for lo in range(0, S, chunk):
+            hi = min(S, lo + chunk)
+            d = torch.cdist(symbols[lo:hi], active_owners).square()
             found, at = d.topk(k, dim=1, largest=False)
-            result[lo:hi, :k] = torch.where(torch.isfinite(found), at, -1)
+            result[lo:hi, :k] = torch.where(torch.isfinite(found), placed_idx[at], -1)
         return result
 
     @torch.no_grad()
@@ -9007,8 +9019,16 @@ class ConceptStore(Layer):
         at = torch.where(listed >= 0, listed, self.nSymbols) * B + streams[None, :, None]
         readers.index_add_(0, at.reshape(-1), sizes[..., None].expand(R, B, sigma.K).reshape(-1))
         K = min(sigma.K, self.nSymbols)
-        near = torch.cdist(self.wiring.concepts.detach().index_select(0, (start + local).reshape(-1)),
-                           self.wiring.symbols.detach()).topk(K, dim=1, largest=False).indices.reshape(R, B, K)
+        q = self.wiring.concepts.detach().index_select(0, (start + local).reshape(-1))
+        if q.shape[0] and K:
+            sym = self.wiring.symbols.detach()
+            q_chunk = max(1, (1 << 22) // max(1, self.nSymbols))
+            near = torch.cat([
+                torch.cdist(q[lo:lo + q_chunk], sym).topk(K, dim=1, largest=False).indices
+                for lo in range(0, q.shape[0], q_chunk)
+            ], dim=0).reshape(R, B, K)
+        else:
+            near = torch.empty((R, B, K), dtype=torch.long, device=sizes.device)
         unlisted = ~self._in_lists()
         near = torch.where(unlisted[near], near, self.nSymbols) * B + streams[None, :, None]
         readers.index_add_(0, near.reshape(-1), sizes[..., None].expand(R, B, K).reshape(-1))
