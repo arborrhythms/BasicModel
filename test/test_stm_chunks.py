@@ -1,4 +1,6 @@
 """Fixed shared-working-set mechanisms; vectors and choices are explicit."""
+from types import SimpleNamespace
+
 import pytest
 import torch
 
@@ -69,6 +71,35 @@ def test_menu_offers_the_discourse_and_kept_bind_takes_its_referent():
     assert int(chunks.held(kept).sum()) == 1
     assert kept[chunks.IDENTITY][0,bound] == 101 and kept[chunks.TIMELINE][0,bound] == 2
     torch.testing.assert_close(chunks.stack_view(kept)[0][:,0], torch.full((1,4),.6))
+
+
+def test_bind_reads_what_mtm_reaches_registered_recent_ltm_and_concepts():
+    """The menu offers, through MTM, the identities it holds (the front of
+    the symbol array), the rows of recent LTM (the reference bank) and the
+    concepts the words resolve to (the bank's types), each by its place."""
+    from PrependedSymbols import reachable
+    from ReferenceContext import ReferenceBank, ReferenceTypes
+    state = chunks.empty(1, 8, 4)
+    state, _ = put(state, .4)
+    entries = SimpleNamespace(prepend=2, lookup_atoms=torch.tensor([[[.6]*4, [0.]*4]]),
+                              concept_ids=torch.tensor([[100, -1]]), concept_orders=torch.tensor([[1, -1]]),
+                              timelines=torch.tensor([[2, 0]]))
+    source = SimpleNamespace(symbol_entries=entries)
+    types = ReferenceTypes(torch.tensor([[7]]), torch.tensor([1]), torch.tensor([[[300]]]),
+                           torch.full((1, 1, 1, 4), .6))
+    bank = ReferenceBank(ids=torch.tensor([[200, 201]]), values=torch.full((1, 2, 4), .6),
+                         valid=torch.tensor([[True, False]]), relations=torch.zeros(1, 2, dtype=torch.bool),
+                         query=torch.zeros(1, 4), predicted=torch.zeros(1, dtype=torch.bool),
+                         types=types, orders=torch.tensor([[1, 1]]))
+    like = torch.full((1, 1, 4), .4)
+    values, ids, orders, timelines = reachable(source, bank, like)
+    assert ids.tolist() == [[100, -1, 200, -1, 300]]
+    assert orders.tolist() == [[1, -1, 1, -1, 1]] and timelines.tolist() == [[2, 0, 0, 0, 0]]
+    # The discourse alone without a bank.
+    assert reachable(source, None, like)[1].tolist() == [[100, -1]]
+    points, menu_ids, places, valid = chunks.bind_menu(state, like, discourse=(values, ids, orders, timelines))
+    assert menu_ids[valid].tolist() == [0, 100, 200, 300]
+    assert places[0, 0, :6].tolist() == [-1, 0, 1, 2, 3, 4]
 
 
 def test_close_keeps_one_node_and_fork_does_not_share_mutation():

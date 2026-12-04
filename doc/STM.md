@@ -170,7 +170,7 @@ which takes the identity's value under its own stamp, and a later publication
 writes the value into that node (`ChunkJournal.publish`). A named node stays in
 the tree under the nodes the rules make over it. `refresh` reads a node's
 identity from a named node other than itself, and `bind_menu` offers the named
-nodes after the discourse. A headless binary result and a verb phrase carry no identity ($-1$):
+nodes after what MTM reaches. A headless binary result and a verb phrase carry no identity ($-1$):
 `refresh` reads such a node's own value, `bind_menu` never offers it as an
 antecedent, and it never inherits the left operand's identity
 (`ChunkJournal.apply`).
@@ -201,11 +201,18 @@ an alternative timeline has a second entry carrying that timeline's value,
 and a modal continuation binds to it explicitly. The entries stay in the
 symbol array; none is placed in STM. `bind` is a binary compose operation
 (`BindLayer`): its left operand is the mention at the end of the vine and its
-right an identity of the discourse, the entries MTM holds at the front of the
-symbol array (`PrependedSymbols.discourse`), or a named node of this
-sentence's tree, offered once each beside a dummy that keeps the mention's own
-content (`bind_menu`), at any order. A referent of an earlier sentence is read
-from the discourse alone; STM holds none. It returns the identity's current
+right a referent MTM reaches or a named node of this sentence's tree, offered
+once each beside a dummy that keeps the mention's own content (`bind_menu`), at
+any order, each a column of the menu the one chooser scores. What MTM reaches
+is three groups laid side by side in one table of fixed width, all staged
+before the sentence's loop (`PrependedSymbols.reachable`): the identities MTM
+holds, registered when a sentence published them, at the front of the symbol
+array (`PrependedSymbols.discourse`); recent LTM, the rows of the stream's
+recent situation and their referents (`ReferenceBank` `ids`, `values` and
+`orders`, staged by `BasicModel._sentence_reference_bank`, Section 11); and the
+concepts the sentence's words resolve to at each order, their codebook rows read
+by index (`ReferenceBank.types`, staged by `BasicModel._sentence_reference_types`).
+A referent of an earlier sentence is read from these alone; STM holds none. It returns the identity's current
 value, and the kept close applies the kept binds to MTM once. `bind` is the
 only binder: a determiner is a cue input to it, and its content test is
 containment, not distance
@@ -917,7 +924,9 @@ readers are the word read's context (`WordExpectation`), the candidate frames
 and event cases of the sentence's reference bank
 (`BasicModel._sentence_reference_bank`), thought's accessible individuals
 (`ThoughtLTMCapability.bind_reference`) and the context records of selected
-thought. Composition does not search LTM for an identity. Clearing the
+thought. Composition does not search LTM for an identity: `bind` reads the
+situation's rows as the bank stages them before the loop (Section 1, "MTM in
+the compose window"). Clearing the
 situation removes that cross-sentence carrier. Word provenance remains the
 current sentence's own reconstruction record when its subject refers to an
 earlier occurrence.

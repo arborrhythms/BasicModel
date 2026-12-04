@@ -12271,10 +12271,13 @@ class LanguageSpace(nn.Module):
             route['proposal_inverse'], output_order, route.get('identity'))
         binding = route.get('bind',torch.zeros_like(choice.applied))
         # A bind's referent is a place of its menu (STMChunks.bind_menu): one
-        # of the identities MTM holds at the front of the symbol array (the
-        # discourse), else a named node of this sentence's tree.
-        from PrependedSymbols import discourse
-        _, held_ids, held_orders, held_timelines = discourse(getattr(model, 'inputSpace', None), state[0])
+        # of what MTM reaches (PrependedSymbols.reachable: the identities it
+        # holds, recent LTM, the words' concepts), else a named node of this
+        # sentence's tree. The menu's bank differs from this one only in its
+        # values.
+        from PrependedSymbols import reachable
+        _, held_ids, held_orders, held_timelines = reachable(
+            getattr(model, 'inputSpace', None), getattr(self, '_reference_bank', None), state[0])
         P = held_ids.shape[1]
         bound_place = route.get('chunk', torch.full_like(position, -1))
         bound_chunk = torch.where(bound_place >= P, bound_place - P, -1)

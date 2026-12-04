@@ -37,6 +37,45 @@ def discourse(source, like):
     return (values, entries.concept_ids[:B, :P], entries.concept_orders[:B, :P], entries.timelines[:B, :P])
 
 
+def reachable(source, bank, like):
+    """What MTM reaches for each row, the referents ``bind`` reads
+    (``STMChunks.bind_menu``), in three groups laid side by side, each
+    already staged before the sentence's loop with a fixed width:
+
+    - the identities MTM holds, registered when a sentence published them,
+      at the front of the symbol array (:func:`discourse`);
+    - recent LTM, the rows of the stream's recent situation and their
+      referents (``ReferenceBank.ids``, ``values``, ``orders``, staged by
+      ``BasicModel._sentence_reference_bank``);
+    - the concepts the sentence's words resolve to, at each order, their
+      codebook rows read by index (``ReferenceBank.types``, staged by
+      ``BasicModel._sentence_reference_types``).
+
+    Returns values ``[B, R, D]`` and identities, orders and timelines
+    ``[B, R]`` (identity ``-1`` where none, timeline ``0`` outside the
+    discourse); ``bank`` ``None`` gives the discourse alone."""
+    groups = [discourse(source, like)]
+    B, D = like.shape[0], like.shape[-1]
+
+    def fit(values):
+        values = values.to(like)
+        return values[..., :D] if values.shape[-1] >= D else F.pad(values, (0, D - values.shape[-1]))
+
+    if bank is not None:
+        valid = bank.valid[:B].to(like.device)
+        ids = torch.where(valid, bank.ids[:B].to(like.device), -1)
+        orders = (torch.full_like(ids, -1) if bank.orders is None
+                  else torch.where(valid, bank.orders[:B].to(like.device), -1))
+        groups.append((fit(bank.values[:B]), ids, orders, torch.zeros_like(ids)))
+        types = bank.types
+        if types is not None:
+            ids = types.identities[:B].to(like.device)
+            orders = torch.where(ids >= 0, types.orders.to(like.device).expand_as(ids), -1)
+            groups.append((fit(types.values[:B].flatten(1, 2)), ids.flatten(1), orders.flatten(1),
+                           torch.zeros_like(ids.flatten(1))))
+    return tuple(torch.cat(parts, 1) for parts in zip(*groups))
+
+
 class SymbolEntries(nn.Module):
     def __init__(self, streams, words, prepend, width):
         super().__init__()

@@ -717,8 +717,8 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                 word_source=None if word_sources is None else word_sources.gather(1, newest),
                 inputs=word_inputs, interpreter=word_interpreter or interpreter,
                 chunks=chunk_state, physical=physical)
-            from PrependedSymbols import discourse
-            held = discourse(word_inputs, mention)
+            from PrependedSymbols import reachable
+            held = reachable(word_inputs, bank, mention)
             points, ids, chunks, available = STMChunks.bind_menu(chunk_state,content.value,
                 discourse=held, orders=content.order,
                 exclusions=getattr(bank,'exclusions',None), codebook=codebook)
