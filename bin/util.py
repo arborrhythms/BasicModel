@@ -9,7 +9,7 @@ import sys
 import sysconfig
 import tempfile
 import warnings
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from functools import lru_cache
 
 from mps_memory import apply_mps_allocator_env
@@ -263,16 +263,45 @@ class _DeviceHolder:
 TheDevice = _DeviceHolder(auto_device())
 
 
+_DEFAULT_DEVICE_SUSPENDED = 0
+
+
 def _set_torch_default_device():
     # CPU is already PyTorch's native allocation default. Installing its
     # Python DeviceContext makes Dynamo inline that dispatcher for every
     # tensor operation, including every branch of the bounded inverse walk.
     # Removing that redundant mode keeps CPU allocation identical and leaves
     # accelerator selection explicit when one is requested.
-    torch.set_default_device(None if TheDevice.type == 'cpu' else str(TheDevice.get()))
+    if _DEFAULT_DEVICE_SUSPENDED > 0 or TheDevice.type == 'cpu':
+        torch.set_default_device(None)
+    else:
+        torch.set_default_device(str(TheDevice.get()))
 
 
 _set_torch_default_device()
+
+
+@contextmanager
+def suspend_default_device():
+    """Run runtime tensor execution without PyTorch's Python DeviceContext mode.
+
+    Eliminates ~290k/step Python ``__torch_function__`` dispatches on MPS and
+    CUDA while preserving default-device allocation during model construction.
+    Set ``BASICMODEL_KEEP_DEFAULT_DEVICE=1`` to disable.
+    """
+    if os.environ.get("BASICMODEL_KEEP_DEFAULT_DEVICE", "0").strip().lower() in ("1", "true", "yes", "on"):
+        yield
+        return
+    global _DEFAULT_DEVICE_SUSPENDED
+    _DEFAULT_DEVICE_SUSPENDED += 1
+    if _DEFAULT_DEVICE_SUSPENDED == 1 and TheDevice.type != 'cpu':
+        torch.set_default_device(None)
+    try:
+        yield
+    finally:
+        _DEFAULT_DEVICE_SUSPENDED -= 1
+        if _DEFAULT_DEVICE_SUSPENDED == 0:
+            _set_torch_default_device()
 
 
 def init_device(device=None):
@@ -793,7 +822,7 @@ def configure_metal_fusion(config, log):
              + " (Metal 31-buffer kernel-arg limit)")
 
 
-def compile(model, verbose=True, fullgraph=False, backend=None):
+def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
     """Try to torch.compile the model; return the (possibly compiled) model.
 
     ``fullgraph=True`` is the strict no-graph-break gate: any graph
@@ -838,6 +867,12 @@ def compile(model, verbose=True, fullgraph=False, backend=None):
     _msg(f"Debug checks: {'ON (MODEL_DEBUG)' if MODEL_DEBUG else 'OFF'}"
          f"{'' if __debug__ else ' [asserts stripped by -O]'}")
     _patch_inductor_paths()
+    import torch.utils._sympy.functions as _tsf
+    if not getattr(_tsf.Identity._eval_evalf, "_basicmodel_identity_evalf_patch", False):
+        def _identity_eval_evalf(self, prec):
+            return self.args[0]._eval_evalf(prec)
+        _identity_eval_evalf._basicmodel_identity_evalf_patch = True
+        _tsf.Identity._eval_evalf = _identity_eval_evalf
     if backend in (None, "auto", "inductor"):
         import torch._functorch.config as _aot_config
         _aot_config.donated_buffer = False
@@ -1401,10 +1436,11 @@ def compile(model, verbose=True, fullgraph=False, backend=None):
             f"({TheCompileMode} -> {effective_mode}); "
             "real CUDA targets retain the requested mode")
 
+    compile_kwargs = {} if dynamic is None else {'dynamic': dynamic}
     if backend is not None:
-        return (torch.compile(model, backend=backend, fullgraph=fullgraph)
+        return (torch.compile(model, backend=backend, fullgraph=fullgraph, **compile_kwargs)
                 if callable(backend)
-                else torch.compile(model, mode=effective_mode, backend=backend, fullgraph=fullgraph))
+                else torch.compile(model, mode=effective_mode, backend=backend, fullgraph=fullgraph, **compile_kwargs))
 
     from CompileGuard import guarded_compile
     backends = _COMPILE_BACKENDS if TheCompileBackend == "auto" else (TheCompileBackend,)
@@ -1412,7 +1448,7 @@ def compile(model, verbose=True, fullgraph=False, backend=None):
         try:
             compiled = guarded_compile(
                 model, mode=effective_mode, backend=backend,
-                fullgraph=fullgraph)
+                fullgraph=fullgraph, **compile_kwargs)
             requested = (
                 "" if effective_mode == TheCompileMode
                 else f", requested_mode={TheCompileMode}")

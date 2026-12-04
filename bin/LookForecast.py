@@ -259,7 +259,7 @@ class OccurrenceCredit:
 
     def observe(self, anticipated, span, *, _core_fn=None):
         term = self.measure(anticipated, span, _core_fn=_core_fn)
-        if term is not None and (torch.compiler.is_compiling() or bool(term[2].any())):
+        if term is not None:
             self.terms.append(term)
 
     def for_rows(self, rows):

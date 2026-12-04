@@ -123,5 +123,5 @@ class FeatureTable:
             group = (counts == count).nonzero().flatten()
             take = start[group, None] + torch.arange(count, device=rows.device)
             weight = weights[take]
-            forms[group] = (codes[inverse[take]] * weight[..., None]).sum(1) / weight.sum(1, keepdim=True)
+            forms[group] = ((codes[inverse[take]] * weight[..., None]).sum(1) / weight.sum(1, keepdim=True)).clamp(0, 1)
         return forms

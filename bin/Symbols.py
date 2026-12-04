@@ -128,6 +128,8 @@ class SymbolTable:
         symbol = int(symbol)
         if not self.is_made(symbol):
             return []
+        if not self.covered or len(self.pi._rows.of(symbol)) <= 1:
+            return [symbol]
         weighed = [(i, w) for i, w, _ in self.pi.entries(symbol) if i != symbol]
         return [symbol] + [i for i, w in weighed if w > 0]
 
