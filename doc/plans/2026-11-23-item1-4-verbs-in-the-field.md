@@ -4933,6 +4933,12 @@ Alec, later the same day:
 
 > It may be better to remove all arguments from the signature, and enforce the contract that they touch only certain datastructures by a unit test.
 
+> that would ensure things were not copied around.
+
+Asked whether this means the operators' own call arguments (`forward(left, right)`, `reverse(parent, ...)`), with the operator reading and writing the STM tree and the conceptual activation in place and a unit test pinning what each operator may write, built on the trial branch with the one loop:
+
+> (a) yes, on the trial branch with the one loop
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
