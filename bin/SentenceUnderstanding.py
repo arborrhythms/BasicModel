@@ -20,6 +20,33 @@ def unique_seen_rows(candidates, capacity):
     return rows.masked_fill(rows == pad, -1)
 
 
+def bounded_seen_rows(own_rows, activated, activated_scores, capacity, n_rows):
+    """Retain every distinct sentence word plus the strongest opened concepts up to ``capacity``."""
+    own_unique = unique_seen_rows(own_rows, capacity)
+    if activated is None or activated.shape[1] == 0:
+        return F.pad(own_unique, (0, capacity - own_unique.shape[1]), value=-1)
+    B = own_unique.shape[0]
+    ev = activated_scores.new_full((B, n_rows + 1), -torch.inf)
+    in_bounds = (activated >= 0) & (activated < n_rows)
+    idx = torch.where(in_bounds, activated, n_rows)
+    val = torch.where(in_bounds, activated_scores, -torch.inf)
+    ev.scatter_reduce_(1, idx, val, reduce="amax", include_self=True)
+    own_in_bounds = (own_unique >= 0) & (own_unique < n_rows)
+    ev.scatter_(1, torch.where(own_in_bounds, own_unique, n_rows), -torch.inf)
+    k = min(capacity, n_rows)
+    if k > 0:
+        top_vals, top_rows = ev[:, :n_rows].topk(k, dim=1, sorted=True)
+        top_rows = torch.where(torch.isfinite(top_vals), top_rows, -1)
+        merged = torch.cat((own_unique, top_rows), 1)
+    else:
+        merged = own_unique
+    order = (merged < 0).to(torch.long).argsort(dim=1, stable=True)
+    compacted = merged.gather(1, order)
+    if compacted.shape[1] < capacity:
+        compacted = F.pad(compacted, (0, capacity - compacted.shape[1]), value=-1)
+    return compacted[:, :capacity]
+
+
 def primed_selection(seen, heat, capacity, limit):
     """Append the strongest additional rows after the fixed seats for seen symbols."""
     selected = F.pad(seen, (0, capacity - seen.shape[1]), value=-1)

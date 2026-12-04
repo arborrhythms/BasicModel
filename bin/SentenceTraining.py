@@ -244,5 +244,5 @@ def gradient_receipt(model, *, clear=False):
         model._understanding_epoch = {}
         model._chooser_gradient_moments = {}
         model._projection_epoch = {}
-        model._realized_steps_epoch = {}
+        model.__dict__.pop('_realized_steps_epoch', None)
     return result

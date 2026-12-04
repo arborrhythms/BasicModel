@@ -18,38 +18,51 @@ def push(state, word, gate):
     return tuple(result)
 
 
-def apply(before, after, choice, column, pairs, order, symbols, binary_operators, unary_operators):
+def _apply_core(before, after, applied, kind, local_op, position, stack_arity,
+                column, pairs, order, symbols, binary_operators, unary_operators):
+    """Pure-tensor core of STMParse.apply for whole-region compilation."""
+    active = applied & ((kind == 1) | (kind == 2))
+    bind = (stack_arity == 1) if stack_arity is not None else torch.zeros_like(active)
+    binary = (kind == 1) & ~bind
+    pos = torch.where(kind == 2, position, 0)
+    left_at = STMChunks.at(before, torch.where(binary, 1, pos))
+    right_at = STMChunks.at(before)
+    left = STMChunks.gather(before[STMChunks.HEADS], left_at.clamp_min(0))
+    right = STMChunks.gather(before[STMChunks.HEADS], right_at.clamp_min(0))
+    col = column.expand_as(left_at)
+    # Both catalog reads are legal even when only the other kind applies.
+    def operator(table):
+        if table.numel() == 0:
+            return torch.zeros_like(left_at)
+        return table[local_op.clamp(0, table.numel() - 1)]
+    op = symbols[torch.where(kind == 2, operator(unary_operators), operator(binary_operators))]
+    children = torch.stack((left, right), -2)
+    pairs = STMChunks.write(pairs, 2 * col, children, active & binary)
+    operand = torch.where(binary[:, None], torch.stack((torch.full_like(col, RELATION), 2 * col), -1), left)
+    parent = torch.stack((torch.stack((torch.full_like(op, SYMBOL), op), -1), operand), -2)
+    pairs = STMChunks.write(pairs, 2 * col + 1, parent, active)
+    order = STMChunks.write(order, col, order.amax(-1) + 1, applied)
+    target = STMChunks.at(after, pos)
+    head = torch.stack((torch.full_like(col, RELATION), 2 * col + 1), -1)
+    result = list(after)
+    result[STMChunks.HEADS] = STMChunks.write(after[STMChunks.HEADS], target, head, active)
+    return tuple(result), pairs, order
+
+
+def apply(before, after, choice, column, pairs, order, symbols, binary_operators, unary_operators,
+          *, _regions=None):
     """Write op(L,R) or op(L); transposition only exchanges operand order.
 
     STMChunks.apply_choice has already exchanged stack positions for a
     transpose, and its heads follow those positions. It creates no parse node.
     """
-    active = choice.applied & ((choice.kind == 1) | (choice.kind == 2))
-    bind = torch.zeros_like(active) if choice.stack_arity is None else choice.stack_arity == 1
-    binary = (choice.kind == 1) & ~bind
-    position = torch.where(choice.kind == 2, choice.position, 0)
-    left_at = STMChunks.at(before, torch.where(binary, 1, position))
-    right_at = STMChunks.at(before)
-    left = STMChunks.gather(before[STMChunks.HEADS], left_at.clamp_min(0))
-    right = STMChunks.gather(before[STMChunks.HEADS], right_at.clamp_min(0))
-    column = torch.as_tensor(column, device=pairs.device).expand_as(left_at)
-    # Both catalog reads are legal even when only the other kind applies.
-    def operator(table):
-        if table.numel() == 0:
-            return torch.zeros_like(left_at)
-        return table[choice.local_op.clamp(0, table.numel() - 1)]
-    op = symbols[torch.where(choice.kind == 2, operator(unary_operators), operator(binary_operators))]
-    children = torch.stack((left, right), -2)
-    pairs = STMChunks.write(pairs, 2 * column, children, active & binary)
-    operand = torch.where(binary[:, None], torch.stack((torch.full_like(column, RELATION), 2 * column), -1), left)
-    parent = torch.stack((torch.stack((torch.full_like(op, SYMBOL), op), -1), operand), -2)
-    pairs = STMChunks.write(pairs, 2 * column + 1, parent, active)
-    order = STMChunks.write(order, column, order.amax(-1) + 1, choice.applied)
-    target = STMChunks.at(after, position)
-    head = torch.stack((torch.full_like(column, RELATION), 2 * column + 1), -1)
-    result = list(after)
-    result[STMChunks.HEADS] = STMChunks.write(after[STMChunks.HEADS], target, head, active)
-    return tuple(result), pairs, order
+    col = column if torch.is_tensor(column) and column.device == pairs.device else torch.as_tensor(column, device=pairs.device)
+    fn = (_regions['stm_parse_apply']
+          if _regions is not None and not torch.compiler.is_compiling()
+          else _apply_core)
+    return fn(before, after, choice.applied, choice.kind, choice.local_op,
+              choice.position, choice.stack_arity, col, pairs, order,
+              symbols, binary_operators, unary_operators)
 
 
 def roots(state):

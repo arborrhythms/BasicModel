@@ -131,6 +131,8 @@ class SymbolTable:
         symbol = int(symbol)
         if not self.is_made(symbol):
             return []
+        if not self.covered or len(self.pi._rows.of(symbol)) <= 1:
+            return [symbol]
         return [symbol] + [i for i in self.pi.inputs_read(symbol) if i != symbol]
 
     def members(self, symbol):

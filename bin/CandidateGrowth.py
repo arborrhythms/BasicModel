@@ -196,12 +196,8 @@ def matrices(owner):
     """The candidate matrices of ``owner``'s MTM, made on first use, each
     sized by ``architecture.candidateCapacity``."""
     pool = owner.mtm
-    held = getattr(pool, 'candidates', None)
-    if held is None:
-        pool.reserve_relation_pools(owner.similarity_codebook.W.device)
-        held = dict(pi=pool._candidate_pairs, sigma=pool._candidate_relations)
-        pool.candidates = held
-    return held
+    pool.reserve_relation_pools(owner.similarity_codebook.W.device)
+    return dict(pi=pool._candidate_pairs, sigma=pool._candidate_relations)
 
 
 def concept_names(lanes):

@@ -107,16 +107,23 @@ class ClauseScope(nn.Module):
             updated = torch.where(selected[:, :, None], replacement, updated)
         return updated
 
-    def apply(self, state, choice, slot):
+    @staticmethod
+    def _table(buf, device):
+        return buf if buf.device == device else buf.to(device)
+
+    @classmethod
+    def _apply_core(cls, state, binary_tbl, unary_tbl, binary_det, unary_det,
+                    unary_interp, binary_same_ref, applied, kind, local_op,
+                    position, stack_arity, slot):
         B, K, _ = state.shape
-        binary = choice.kind == 1
-        unary = choice.kind == 2
-        field_bind = binary & (choice.stack_arity == 1) if choice.stack_arity is not None else torch.zeros_like(binary)
+        binary = kind == 1
+        unary = kind == 2
+        field_bind = (binary & (stack_arity == 1)) if stack_arity is not None else torch.zeros_like(binary)
         pair = binary & ~field_bind
-        table_b = self.binary.to(state.device)[choice.local_op.clamp(0, self.binary.shape[0] - 1)]
-        table_u = self.unary.to(state.device)[choice.local_op.clamp(0, self.unary.shape[0] - 1)]
+        table_b = binary_tbl[local_op.clamp(0, binary_tbl.shape[0] - 1)]
+        table_u = unary_tbl[local_op.clamp(0, unary_tbl.shape[0] - 1)]
         rule = torch.where(binary[:, None], table_b, table_u)
-        selected = state.gather(1, choice.position.clamp(
+        selected = state.gather(1, position.clamp(
             0, K - 1)[:, None, None].expand(B, 1, state.shape[-1]))[:, 0]
         left = torch.where(pair[:, None], state[:, min(1, K - 1)], selected)
         right = torch.where(pair[:, None], state[:, 0], selected)
@@ -125,54 +132,66 @@ class ClauseScope(nn.Module):
         inherited = torch.where(headed, head[:, 0], left[:, 0].bitwise_or(right[:, 0]))
         # A headed predicate retains the object's scoped clause even though
         # its numerical value and generic/name status come from the head.
-        relative = (left[:, 0].bitwise_or(right[:, 0]).bitwise_and(self.RELATIVE) != 0) | rule[:, 0].bool()
-        relative |= rule[:, 1].bool() & (left[:, 0].bitwise_and(self.GENERIC) != 0)
+        relative = (left[:, 0].bitwise_or(right[:, 0]).bitwise_and(cls.RELATIVE) != 0) | rule[:, 0].bool()
+        relative |= rule[:, 1].bool() & (left[:, 0].bitwise_and(cls.GENERIC) != 0)
         predicate = rule[:, 2].bool()
         sentence = rule[:, 1].bool() | (binary & relative & ~predicate & ~headed)
-        generic = (headed & (head[:, 0].bitwise_and(self.GENERIC) != 0)) | rule[:, 4].bool()
+        generic = (headed & (head[:, 0].bitwise_and(cls.GENERIC) != 0)) | rule[:, 4].bool()
         generic &= ~rule[:, 5].bool()
-        flags = relative.long() + self.GENERIC * generic.long()
-        flags += self.SENTENCE * sentence.long() + self.PREDICATE * predicate.long()
+        flags = relative.long() + cls.GENERIC * generic.long()
+        flags += cls.SENTENCE * sentence.long() + cls.PREDICATE * predicate.long()
         preserved = headed | unary
         flags = torch.where(preserved & ~sentence & ~predicate,
-                            flags | inherited.bitwise_and(self.SENTENCE), flags)
+                            flags | inherited.bitwise_and(cls.SENTENCE), flags)
         previous_ref = torch.where(headed, head[:, 1], selected[:, 1])
-        already_ended = unary & (selected[:, 0].bitwise_and(self.SENTENCE) != 0)
-        closing = sentence & ~already_ended & choice.applied
-        local_ref = -2 - torch.as_tensor(slot, device=state.device).expand(B)
+        already_ended = unary & (selected[:, 0].bitwise_and(cls.SENTENCE) != 0)
+        closing = sentence & ~already_ended & applied
+        local_ref = -2 - slot.expand(B)
         reference = torch.where(sentence & relative, local_ref, -1)
         retained = preserved & ~closing
         reference = torch.where(retained, previous_ref, reference)
         previous_flags = torch.where(headed, head[:, 0], selected[:, 0])
-        local = torch.where(retained, previous_flags.bitwise_and(self.LOCAL) != 0,
+        local = torch.where(retained, previous_flags.bitwise_and(cls.LOCAL) != 0,
                             sentence & relative)
-        flags = flags | torch.where(local, self.LOCAL, 0)
+        flags = flags | torch.where(local, cls.LOCAL, 0)
         determined = torch.where(binary,
-            self.binary_determined.to(state.device)[choice.local_op.clamp(0, self.binary_determined.numel()-1)],
-            self.unary_determined.to(state.device)[choice.local_op.clamp(0, self.unary_determined.numel()-1)])
-        determined |= retained & (previous_flags.bitwise_and(self.DETERMINED) != 0)
-        flags |= torch.where(determined, self.DETERMINED, 0)
-        interpreted = unary & self.unary_interpret.to(state.device)[
-            choice.local_op.clamp(0, self.unary_interpret.numel()-1)]
-        flags |= torch.where(interpreted, self.INTERPRETED_LEAF, 0)
+            binary_det[local_op.clamp(0, binary_det.numel()-1)],
+            unary_det[local_op.clamp(0, unary_det.numel()-1)])
+        determined |= retained & (previous_flags.bitwise_and(cls.DETERMINED) != 0)
+        flags |= torch.where(determined, cls.DETERMINED, 0)
+        interpreted = unary & unary_interp[local_op.clamp(0, unary_interp.numel()-1)]
+        flags |= torch.where(interpreted, cls.INTERPRETED_LEAF, 0)
         parent = torch.stack((flags, reference), -1)
         if state.shape[-1] > 2:
             parent = torch.cat((parent,torch.where(preserved[:,None],head[:,2:],0)), -1)
-        same_reference = (binary & self.binary_same_reference.to(state.device)[
-            choice.local_op.clamp(0, self.binary_same_reference.shape[0]-1)]
+        same_reference = (binary & binary_same_ref[local_op.clamp(0, binary_same_ref.shape[0]-1)]
             & (left[:, 1] == right[:, 1]) & (left[:, 1] != -1) & (left[:, 1] != 0))
         parent = torch.where(same_reference[:, None], left, parent)
         closing = closing & ~same_reference
-        rewritten = torch.where(((unary | field_bind) & choice.applied)[:, None, None]
-                                & (torch.arange(K, device=state.device)[None, :, None] == choice.position[:, None, None]),
+        rewritten = torch.where(((unary | field_bind) & applied)[:, None, None]
+                                & (torch.arange(K, device=state.device)[None, :, None] == position[:, None, None]),
                                 parent[:, None], state)
         blank = torch.zeros_like(state[:, :1])
         blank[..., 1] = -1
         folded = torch.cat((parent[:, None], state[:, 2:], blank), 1) if K > 1 else state
-        result = torch.where((pair & choice.applied)[:, None, None], folded, rewritten)
-        transpose = choice.applied & (choice.kind == 3)
+        result = torch.where((pair & applied)[:, None, None], folded, rewritten)
+        transpose = applied & (kind == 3)
         if K > 1:
             swapped = torch.cat((state[:,1:2],state[:,:1],state[:,2:]),1)
             result = torch.where(transpose[:,None,None], swapped, result)
         closing &= ~transpose
         return result, torch.where(closing, torch.where(relative, 3, 1), 0)
+
+    def apply(self, state, choice, slot):
+        device = state.device
+        slot_t = slot if torch.is_tensor(slot) and slot.device == device else torch.as_tensor(slot, device=device)
+        return self._apply_core(
+            state,
+            self._table(self.binary, device),
+            self._table(self.unary, device),
+            self._table(self.binary_determined, device),
+            self._table(self.unary_determined, device),
+            self._table(self.unary_interpret, device),
+            self._table(self.binary_same_reference, device),
+            choice.applied, choice.kind, choice.local_op, choice.position,
+            choice.stack_arity, slot_t)

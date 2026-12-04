@@ -484,7 +484,7 @@ def observed_row_lists(rows):
     return {b: [seat for seat in stream if seat >= 0] for b, stream in enumerate(rows.tolist())}
 
 
-def open_sentence(model, sid, present, *, device_rows=False):
+def open_sentence(model, sid, present, *, device_rows=False, return_evidence=False):
     """Every present word bracket, independent of the grammar's attention."""
     owner, isp = model._concept_owner(), model.inputSpace
     owner._field_activated_references = {}
@@ -519,7 +519,12 @@ def open_sentence(model, sid, present, *, device_rows=False):
     regions = getattr(model, '_compiled_sentence_regions', None)
     open_fn = (regions['sentence_open_field']
                if regions and not torch.compiler.is_compiling() else open_field)
-    opened = open_fn(model, sid, acts)
+    if open_fn is open_field:
+        opened = open_fn(model, sid, acts)
+    else:
+        from ConceptSpread import prepare_prime
+        prepared = prepare_prime(owner, int(owner.nVectors), int(acts.shape[1]), acts.device)
+        opened = open_fn(model, sid, acts, prepared)
     if model.training and getattr(model, "train_embedding", None) not in (None, "NONE"):
         from ConceptPlacement import embed_opening
         embed_opening(owner, opened.primed, present)
@@ -528,11 +533,17 @@ def open_sentence(model, sid, present, *, device_rows=False):
     readings = symbols(acts)
     addresses = owner._field_inventory_rows(acts.device)
     rows = addresses[:, None] if addresses.ndim == 1 else addresses
-    seen = torch.where(present[None] & (readings[..., 0] > 0), rows, -1).T
+    evidence_scores = readings[..., 0]
+    positive = present[None] & (evidence_scores > 0)
+    seen = torch.where(positive, rows, -1).T
     if model.training:
         owner.observe_open_field(acts, active_streams=present)
-    model._last_open_attention = dict(sentence=int(sid), brackets=brackets.detach().clone(),
-        field_rows=addresses.detach().clone(), seen=seen)
+    if getattr(model, '_diagnostics_enabled', True):
+        model._last_open_attention = dict(sentence=int(sid), brackets=brackets.detach().clone(),
+            field_rows=addresses.detach().clone(), seen=seen)
+    if device_rows and return_evidence:
+        scores = torch.where(positive, evidence_scores, -torch.inf).T
+        return seen, scores
     return seen if device_rows else observed_row_lists(seen)
 
 

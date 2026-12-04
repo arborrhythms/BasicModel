@@ -177,7 +177,7 @@ class ThoughtTrialState:
             type(self).keep((current, departing), selected)
             return
         if not effects_only:
-            self.model.set_present(self.clock if torch.compiler.is_compiling() else int(self.clock))
+            self.model.set_present(self.clock)
             if self.store_names is not None:
                 store, names = self.store_names
                 store.names_issued.copy_(names)

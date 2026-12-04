@@ -1,5 +1,54 @@
 # Runtime Architecture and Componentization
 
+## Data Ownership and Preallocated Tensor Contract
+
+> **Standing rule (Alec, 2026-12-02).** Keep state consolidated inside a small set of
+> canonical data owners — **memory** (`STM`, `MTM`, `LTM`), **spaces** (`PerceptualSpace`,
+> `ConceptualSpace`, `SymbolicSpace` / `SymbolSpace`), and **`BasicModel`** itself — using
+> **preallocated PyTorch tensors** rather than proliferating loose Python containers or
+> module-local mirrors.
+
+1. **Canonical owners and preallocated tensors.** Model runtime state belongs to `BasicModel`,
+   its three memory stores (`STM`, `MTM`, `LTM`), and its three spaces (`PerceptualSpace`
+   [`PartSpace` / `WholeSpace`], `ConceptualSpace`, `SymbolSpace`). Buffers, slots, and lookup
+   tables are preallocated as PyTorch tensors (fixed capacity, zero hot-path resizes), not
+   unbounded Python `dict`/`list`/`set` state mutated during forward/compile passes.
+2. **Restricted domain contents.**
+   - **Memory (`STM`, `MTM`, `LTM`)** stores relations (`M1` links), ideas (`M0` concepts), and
+     integer indices/references back into perceptual, conceptual, or symbolic spaces.
+   - **Spaces** stay restricted primarily to their own percepts, concepts, or symbols (along with
+     their codebooks and Sigma/Pi layers).
+3. **Subsystem references across space boundaries.** Pass data between spaces only through
+   `SubSpace` / `SubSpaceView` subsystem handles that act as smart references back to the owning
+   states and their codebooks, instead of copying payloads into foreign objects or setting raw
+   cross-space attributes.
+4. **Incremental restoration, Python privacy, and contract testing.**
+   - *Private backing state in Python:* Owning classes can isolate internal storage behind
+     name-mangled attributes (`__buffers` / `__slots__`) and expose read-only `@property`
+     tensors or frozen `SubSpaceView` handles checked by write-epoch and storage-version guards.
+   - *Automated runtime audit:* A post-init / post-step contract test can inspect `__dict__` and
+     `named_buffers(recurse=False)` on the 7 canonical owners (`BasicModel`, `PerceptualSpace`,
+     `ConceptualSpace`, `SymbolSpace`, `STM`, `MTM`, `LTM`) and assert bounded/allowlisted Python
+     containers and zero unapproved cross-space object references.
+   - *Static AST check:* A lint/pytest check can scan `bin/*.py` ASTs and flag direct private
+     attribute writes (`other._attr = ...`) across space/memory boundaries outside `SubSpace`
+     bridges.
+
+### Ownership Audit (`XOR_grammar.xml`, CPU eager, 2 steps: Baseline -> Workstream 3 Hardening)
+
+Measured on `BaseModel.from_config('data/XOR_grammar.xml')` after two training batches + `End()` / `dispatch_per_row_reset` (counts exclude internal PyTorch `nn.Module` hook dictionaries):
+
+| Owner | Class | Registered Buffers (Before -> After) | Unregistered Tensor Attrs (Before -> After) | Mutable Python Containers (Before -> After) | Cross-Owner Refs (Before -> After) | Changes Applied & Remaining Targets |
+|---|---|---:|---:|---:|---:|---|
+| `BasicModel` | `BasicModel` | `1 -> 1` | **`36 -> 5`** | **`43 -> 13`** | `2 -> 2` | Lazy `@property _last_leaf_readings`; `_sentence_target` freed on `End()`; `_level_shapes_list`/`_symbol_shape`/`_per_word_contributions` tuple-ified; unused `_what_*`/`_scalar_present`/`_realized_steps_epoch` made lazy; ended-doc scratch dicts & unregistered tensors cleared in `dispatch_per_row_reset`; opt-in `set_diagnostics(False)` gating |
+| `PerceptualSpace` | `PartSpace` | `7 -> 7` | `10 -> 10` | `8 -> 8` | `1 -> 1` | `doc_spans`, `doc_sources`, `_forward_input`, `symbolSpace` back-ref |
+| `WholeSpace` | `WholeSpace` | `5 -> 5` | `6 -> 6` | `7 -> 7` | `2 -> 2` | `perceptualSpace_ref` + `_model` back-ref |
+| `ConceptualSpace` | `ConceptualSpace` | `22 -> 22` | **`11 -> 9`** | **`11 -> 10`** | **`14 -> 3`** | `_chunk_prop_slab`/`_chunk_prop_count` moved to `STM`; `_mtm_placement_contexts` moved to `MTM`; `CSLang`, `CSsub`, `_subspaceForWS`, `wholeSpace_ref`, `perceptualSpace_ref`, `terminal*Space_ref` converted to `@property` views; `_peer_prev_*`/`_peer_empty_*` replaced with boolean lane latches |
+| `SymbolSpace` | `SymbolSpace` | `0 -> 0` | `1 -> 1` | `1 -> 1` | `0 -> 0` | Cleanest space (`_codebook_structure_versions` only); delegates buffers to `ltm_store` |
+| `STM` | `ShortTermMemory` | **`0 -> 23`** | **`22 -> 1`** | `1 -> 1` | `1 -> 1` | **All 21 `_live_*` tensors + `_chunk_prop_slab`/`_chunk_prop_count` preallocated non-persistent registered buffers** (`PERCEPTS` `int32`, `_live_max_depth_host` int64); `_word_subspace` handle |
+| `MTM` | `MediumTermMemory` | `0 -> 0` | `2 -> 2` (+ tensor maps) | **`7 -> 5`** | `0 -> 0` | `closes` (`_StreamClockTensorMap` w/ O(1) shadow reads) and `accesses` (`_AccessClockTensorMap`) tensor-backed; `candidates` converted to `@property`; `_placement_contexts`, `entries`/`names`/`pending`/`sightings` remain |
+| `LTM` | `LTM0` | `15 -> 15` | `2 -> 2` | `1 -> 1` | `1 -> 1` | Preallocated registered buffers (`15`); holds `parts` (`LTM1`) |
+
 ## Peer-pipelined space execution
 
 Runtime carriers have an ownership boundary. A space owns its mutable

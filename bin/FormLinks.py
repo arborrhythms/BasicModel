@@ -358,7 +358,7 @@ class FormLinks(nn.Module):
         held = self.holder_sum[rows].to(x.dtype) / (n.clamp_min(1).to(x.dtype) * SCALE)
         top = (1 - self.step + m - m.mean(1, keepdim=True)).clamp(0, 1)
         target = torch.where(n > 0, (m + held) / 2, top)
-        moved = torch.where(keep[:, None], x + rate * (target - x), x)
+        moved = torch.where(keep[:, None], (x + rate * (target - x)).clamp(0, 1), x)
         self.code[:, :HALF].index_copy_(0, rows, moved)
         self._register(L, R, torch.where(keep[:, None], self._quantise(moved) - self._quantise(x), 0))
 

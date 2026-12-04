@@ -9,6 +9,7 @@ coupling is carried for a later round.
 """
 from __future__ import annotations
 
+import collections.abc
 import copy
 import hashlib
 import json
@@ -79,7 +80,7 @@ class STMChunks:
                 longs(fill=-1), longs(fill=-1), longs(fill=-1), floats(),
                 longs((2, 2)), longs(fill=-1), longs(), longs(fill=-1), longs(),
                 floats((WHERE_WIRES,)), floats((4,)), floats((2,)), longs((2,)),
-                longs((int(percepts),), fill=-1), floats((int(percepts),)))
+                torch.full((*shape, int(percepts)), -1, dtype=torch.int32, device=device), floats((int(percepts),)))
 
 
     @staticmethod
@@ -128,8 +129,8 @@ class STMChunks:
 
 
     @staticmethod
-    def stack_view(state):
-        """A read-only positional view for grammar and legacy stack consumers."""
+    def stack_view_with_indices(state):
+        """Return ``(stack_view, stack_indices)`` while computing stack indices once."""
         indices = STMChunks.stack_indices(state)
         result = []
         for field, value in enumerate(state[:6]):
@@ -139,7 +140,21 @@ class STMChunks:
             member = STMChunks.gather(value, indices.clamp_min(0))
             mask = (indices >= 0).reshape(*indices.shape, *([1]*(value.ndim-2)))
             result.append(torch.where(mask, member, -1 if field in (STMChunks.ORDERS, STMChunks.GRAMMAR, STMChunks.ROWS) else 0))
-        return tuple(result)
+        return tuple(result), indices
+
+    @staticmethod
+    def buffer_stack_view(state):
+        """A read-only positional view of only ``STMChunks.BUFFER``."""
+        indices = STMChunks.stack_indices(state)
+        value = state[STMChunks.BUFFER]
+        member = STMChunks.gather(value, indices.clamp_min(0))
+        mask = (indices >= 0).reshape(*indices.shape, *([1] * (value.ndim - 2)))
+        return torch.where(mask, member, 0)
+
+    @staticmethod
+    def stack_view(state):
+        """A read-only positional view for grammar and legacy stack consumers."""
+        return STMChunks.stack_view_with_indices(state)[0]
 
 
     @staticmethod
@@ -159,8 +174,7 @@ class STMChunks:
         references (REFS); a position with no entry is all zeros. The
         depth closes it."""
         state = tuple(value.detach() for value in state)
-        view = STMChunks.stack_view(state)
-        indices = STMChunks.stack_indices(state)
+        view, indices = STMChunks.stack_view_with_indices(state)
         present = indices >= 0
         kinds = STMChunks.gather(state[STMChunks.REFS][..., 0], indices.clamp_min(0))      # [B, C, 2]
         kinds = torch.where(present[..., None], kinds, 0)
@@ -745,7 +759,7 @@ class ShortTermMemory(MemoryStore, Layer):
         self._word_subspace = None
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
                 batch, self._init_capacity, concept_dim)):
-            object.__setattr__(self, '_live_'+name, value)
+            self.register_buffer('_live_'+name, value, persistent=False)
         self._live_capacity = self._init_capacity
         self._live_max_depth_host = 0
         # Scope reserves 2 clause flags/references + 12 journal head fields;
@@ -753,11 +767,13 @@ class ShortTermMemory(MemoryStore, Layer):
         # views may expose the legacy widths, never shrink these owners.
         from ChunkJournal import empty_scope
         self._scope_columns, self._whole_columns = 2, 3
-        self._live_clause_state = empty_scope(self._live_buffer)
-        self._live_wholes = torch.full((batch, self._init_capacity, 5), -1, dtype=torch.long)
+        self.register_buffer('_live_clause_state', empty_scope(self._live_buffer), persistent=False)
+        self.register_buffer('_live_wholes', torch.full((batch, self._init_capacity, 5), -1, dtype=torch.long), persistent=False)
         # One unary-history entry per constructed chunk and depth per stream.
-        self._live_last_unary = torch.full((batch, self._init_capacity), -1, dtype=torch.long)
-        self._live_unary_history_depth = torch.zeros(batch,dtype=torch.long)
+        self.register_buffer('_live_last_unary', torch.full((batch, self._init_capacity), -1, dtype=torch.long), persistent=False)
+        self.register_buffer('_live_unary_history_depth', torch.zeros(batch,dtype=torch.long), persistent=False)
+        self.register_buffer('_chunk_prop_slab', None, persistent=False)
+        self.register_buffer('_chunk_prop_count', None, persistent=False)
         self._thought_contents = tuple((None,) * self._init_capacity for _ in range(batch))
         from ThoughtStrata import construct
         object.__setattr__(self, '_thought_stores', construct(batch, self._init_capacity, concept_dim,
@@ -772,17 +788,29 @@ class ShortTermMemory(MemoryStore, Layer):
             raise ValueError('STM requires the complete shared chunk state')
         batch = state[0].shape[0]
         self.ensure_batch(batch)
+        compiling = torch.compiler.is_compiling()
         for name, value in zip(STMChunks.FIELDS, state):
             previous = getattr(self, '_live_'+name)
             if value.shape[1:] != previous.shape[1:]:
                 raise ValueError('STM chunk shape exceeds its construction')
+            if (name == 'chunk_truth' and not compiling
+                    and value.device == previous.device and value.dtype == previous.dtype):
+                with torch.no_grad():
+                    previous[:batch].copy_(value)
+                continue
+            if (not compiling and value.device == previous.device and value.dtype == previous.dtype
+                    and value.storage_offset() == 0
+                    and value.stride() == previous.stride()
+                    and value.grad_fn is previous.grad_fn
+                    and value.untyped_storage()._cdata == previous.untyped_storage()._cdata):
+                continue
             full = value if batch == self._init_batch else torch.cat((value, previous[batch:].to(value)), 0)
             if name == 'chunk_truth' and full.device == previous.device and full.dtype == previous.dtype:
                 with torch.no_grad():
                     previous.copy_(full)
             else:
                 self._assign_live(self, '_live_'+name, full)
-        if not torch.compiler.is_compiling():
+        if not compiling:
             self._live_max_depth_host = state[1].detach().amax()
 
     def attach_word_subspace(self, word_subspace):
@@ -807,7 +835,8 @@ class ShortTermMemory(MemoryStore, Layer):
         Eager execution keeps the plain assignment (the buffer may change
         shape, and a persisted buffer must not be mutated in place).
         """
-        current = owner.__dict__.get(name)
+        current = (owner._buffers[name] if hasattr(owner, '_buffers') and name in owner._buffers
+                   else owner.__dict__.get(name))
         if (torch.compiler.is_compiling() and torch.is_tensor(value)
                 and torch.is_tensor(current)
                 and tuple(current.shape) == tuple(value.shape)
@@ -816,7 +845,10 @@ class ShortTermMemory(MemoryStore, Layer):
                 and current is not value):
             current.copy_(value)
             return
-        object.__setattr__(owner, name, value)
+        if hasattr(owner, '_buffers') and name in owner._buffers:
+            owner._buffers[name] = value
+        else:
+            object.__setattr__(owner, name, value)
 
     def detach_live(self):
         """Cut the autograd history of the live STM state at a brick
@@ -825,6 +857,10 @@ class ShortTermMemory(MemoryStore, Layer):
         an in-place copy on a tensor with a graph chains every brick's
         graph to the previous one (the loop checkpoints of all earlier
         bricks stayed alive: 1-1.5 GiB per brick at B = 8, W = 256)."""
+        for name, value in list(self._buffers.items()):
+            if name.startswith("_live_") and torch.is_tensor(value) \
+                    and value.grad_fn is not None:
+                self._buffers[name] = value.detach()
         for name, value in list(self.__dict__.items()):
             if name.startswith("_live_") and torch.is_tensor(value) \
                     and value.grad_fn is not None:
@@ -1386,6 +1422,304 @@ class Token:
         return replace(self, timelines=(actual, *self.timelines[1:]), **metadata)
 
 
+_MISSING = object()
+
+
+class _StreamClockTensorMap(collections.abc.MutableMapping):
+    """Preallocated tensor-backed map from stream key (None or non-neg int) to close tick."""
+
+    def __init__(self, max_streams=64):
+        size = int(max_streams) + 1
+        self._values = torch.zeros(size, dtype=torch.long, device='cpu')
+        self._present = torch.zeros(size, dtype=torch.bool, device='cpu')
+        self._py_values = [0] * size
+        self._py_present = [False] * size
+        self._count = 0
+
+    def _slot(self, key, *, grow=False):
+        if key is None:
+            return 0
+        if isinstance(key, bool) or not isinstance(key, int) or key < 0:
+            raise KeyError(key)
+        idx = int(key) + 1
+        if idx >= self._values.shape[0]:
+            if not grow:
+                return None
+            old_size = self._values.shape[0]
+            new_size = max(idx + 1, old_size * 2)
+            nv = torch.zeros(new_size, dtype=torch.long, device=self._values.device)
+            np_ = torch.zeros(new_size, dtype=torch.bool, device=self._present.device)
+            nv[:old_size].copy_(self._values)
+            np_[:old_size].copy_(self._present)
+            self._values, self._present = nv, np_
+            extra = new_size - old_size
+            self._py_values.extend([0] * extra)
+            self._py_present.extend([False] * extra)
+        return idx
+
+    def __contains__(self, key):
+        try:
+            idx = self._slot(key)
+        except KeyError:
+            return False
+        return idx is not None and self._py_present[idx]
+
+    def get(self, key, default=None):
+        try:
+            idx = self._slot(key)
+        except KeyError:
+            return default
+        if idx is None or not self._py_present[idx]:
+            return default
+        return self._py_values[idx]
+
+    def __getitem__(self, key):
+        idx = self._slot(key)
+        if idx is None or not self._py_present[idx]:
+            raise KeyError(key)
+        return self._py_values[idx]
+
+    def __setitem__(self, key, value):
+        idx = self._slot(key, grow=True)
+        iv = int(value)
+        if not self._py_present[idx]:
+            self._count += 1
+        self._py_present[idx] = True
+        self._py_values[idx] = iv
+        self._values[idx] = iv
+        self._present[idx] = True
+
+    def __delitem__(self, key):
+        idx = self._slot(key)
+        if idx is None or not self._py_present[idx]:
+            raise KeyError(key)
+        self._count -= 1
+        self._py_present[idx] = False
+        self._py_values[idx] = 0
+        self._present[idx] = False
+        self._values[idx] = 0
+
+    def __iter__(self):
+        for idx, present in enumerate(self._py_present):
+            if present:
+                yield None if idx == 0 else idx - 1
+
+    def __len__(self):
+        return self._count
+
+    def __bool__(self):
+        return self._count > 0
+
+    def replace(self, mapping):
+        self._present.zero_()
+        self._values.zero_()
+        size = len(self._py_present)
+        self._py_present = [False] * size
+        self._py_values = [0] * size
+        self._count = 0
+        if mapping:
+            for k, v in dict(mapping).items():
+                self[k] = v
+
+    def __eq__(self, other):
+        if not isinstance(other, collections.abc.Mapping):
+            return NotImplemented
+        return len(self) == len(other) and all(k in other and self[k] == other[k] for k in self)
+
+    def copy(self):
+        return dict(self.items())
+
+
+class _AccessRowView(collections.abc.MutableMapping):
+    """Row view of stream -> last-access tick backed by `_AccessClockTensorMap` tensors."""
+
+    def __init__(self, parent, row):
+        self._parent = parent
+        self._row = row
+        self._order = []
+        self._py_values = {}
+
+    def __contains__(self, stream):
+        return stream in self._py_values
+
+    def get(self, stream, default=None):
+        return self._py_values.get(stream, default)
+
+    def __getitem__(self, stream):
+        return self._py_values[stream]
+
+    def __setitem__(self, stream, value):
+        col = self._parent._col(stream, grow=True)
+        iv = int(value)
+        if stream not in self._py_values:
+            self._order.append(stream)
+        self._py_values[stream] = iv
+        self._parent._ticks[self._row, col] = iv
+        self._parent._present[self._row, col] = True
+
+    def __delitem__(self, stream):
+        if stream not in self._py_values:
+            raise KeyError(stream)
+        col = self._parent._col(stream)
+        del self._py_values[stream]
+        self._order.remove(stream)
+        if col is not None:
+            self._parent._present[self._row, col] = False
+            self._parent._ticks[self._row, col] = 0
+
+    def __iter__(self):
+        return iter(list(self._order))
+
+    def __reversed__(self):
+        return reversed(self._order)
+
+    def __len__(self):
+        return len(self._py_values)
+
+    def __bool__(self):
+        return bool(self._py_values)
+
+    def clear(self):
+        self._py_values.clear()
+        self._order.clear()
+        self._parent._present[self._row].zero_()
+        self._parent._ticks[self._row].zero_()
+
+    def copy(self):
+        return dict(self._py_values)
+
+    def __eq__(self, other):
+        if not isinstance(other, collections.abc.Mapping):
+            return NotImplemented
+        return self._py_values == other
+
+
+class _AccessClockTensorMap(collections.abc.MutableMapping):
+    """Preallocated tensor-backed map from MTM token key -> {stream: last-access tick}."""
+
+    def __init__(self, capacity=64, max_streams=64):
+        cap = max(1, int(capacity))
+        width = int(max_streams) + 1
+        self._ticks = torch.zeros((cap, width), dtype=torch.long, device='cpu')
+        self._present = torch.zeros((cap, width), dtype=torch.bool, device='cpu')
+        self._key_to_row = {}
+        self._rows = {}
+        self._free_rows = list(range(cap - 1, -1, -1))
+
+    def _col(self, stream, *, grow=False):
+        if stream is None:
+            return 0
+        if isinstance(stream, bool) or not isinstance(stream, int) or stream < 0:
+            raise KeyError(stream)
+        idx = int(stream) + 1
+        old_w = self._ticks.shape[1]
+        if idx >= old_w:
+            if not grow:
+                return None
+            new_w = max(idx + 1, old_w * 2)
+            rows = self._ticks.shape[0]
+            nt = torch.zeros((rows, new_w), dtype=torch.long, device=self._ticks.device)
+            np_ = torch.zeros((rows, new_w), dtype=torch.bool, device=self._present.device)
+            nt[:, :old_w].copy_(self._ticks)
+            np_[:, :old_w].copy_(self._present)
+            self._ticks, self._present = nt, np_
+        return idx
+
+    def _alloc_row(self):
+        if not self._free_rows:
+            old_cap, width = self._ticks.shape
+            new_cap = old_cap * 2
+            nt = torch.zeros((new_cap, width), dtype=torch.long, device=self._ticks.device)
+            np_ = torch.zeros((new_cap, width), dtype=torch.bool, device=self._present.device)
+            nt[:old_cap].copy_(self._ticks)
+            np_[:old_cap].copy_(self._present)
+            self._ticks, self._present = nt, np_
+            self._free_rows.extend(range(new_cap - 1, old_cap - 1, -1))
+        return self._free_rows.pop()
+
+    def __contains__(self, key):
+        return key in self._rows
+
+    def get(self, key, default=None):
+        row = self._rows.get(key)
+        return default if row is None else row
+
+    def __getitem__(self, key):
+        return self._rows[key]
+
+    def __setitem__(self, key, value):
+        if not isinstance(value, collections.abc.Mapping):
+            raise TypeError('MTM accesses entry must be a mapping')
+        view = self._rows.get(key)
+        if view is None:
+            row = self._alloc_row()
+            self._key_to_row[key] = row
+            view = _AccessRowView(self, row)
+            self._rows[key] = view
+        else:
+            view.clear()
+        for stream, tick in value.items():
+            view[stream] = tick
+
+    def setdefault(self, key, default=None):
+        view = self._rows.get(key)
+        if view is not None:
+            return view
+        row = self._alloc_row()
+        self._key_to_row[key] = row
+        view = _AccessRowView(self, row)
+        self._rows[key] = view
+        if default:
+            for stream, tick in default.items():
+                view[stream] = tick
+        return view
+
+    def __delitem__(self, key):
+        row = self._key_to_row.pop(key)
+        del self._rows[key]
+        self._present[row].zero_()
+        self._ticks[row].zero_()
+        self._free_rows.append(row)
+
+    def pop(self, key, default=_MISSING):
+        view = self._rows.get(key)
+        if view is None:
+            if default is _MISSING:
+                raise KeyError(key)
+            return default
+        out = view.copy()
+        del self[key]
+        return out
+
+    def __iter__(self):
+        return iter(list(self._rows))
+
+    def __len__(self):
+        return len(self._rows)
+
+    def __bool__(self):
+        return bool(self._rows)
+
+    def replace(self, mapping):
+        self._key_to_row.clear()
+        self._rows.clear()
+        cap = self._ticks.shape[0]
+        self._free_rows = list(range(cap - 1, -1, -1))
+        self._present.zero_()
+        self._ticks.zero_()
+        if mapping:
+            for key, uses in dict(mapping).items():
+                self[key] = uses
+
+    def __eq__(self, other):
+        if not isinstance(other, collections.abc.Mapping):
+            return NotImplemented
+        return len(self) == len(other) and all(k in other and self[k] == other[k] for k in self)
+
+    def copy(self):
+        return {k: v.copy() for k, v in self._rows.items()}
+
+
 class MediumTermMemory(MemoryStore):
     """References form a path across kept closes; values are computed on read.
 
@@ -1401,11 +1735,13 @@ class MediumTermMemory(MemoryStore):
             raise ValueError('mtmHorizon must be positive')
         self.capacity = int(capacity)
         self.horizon = horizon
-        self.closes, self.accesses = {}, {}
+        self._close_ticks = _StreamClockTensorMap()
+        self._access_clocks = _AccessClockTensorMap(capacity=self.capacity)
         self.entries = {}
         self.names = {}
         self.pending = {}
         self.pending_step = 0
+        self._placement_contexts = {}
         self.field_width = min(256, int(n_vectors)) if field_width is None else int(field_width)
         # The parthood bar (conceptMatchPart) is set by the owner from the
         # model's configuration; a pool without one matches only by the
@@ -1423,6 +1759,39 @@ class MediumTermMemory(MemoryStore):
         # their owner expires or acquires a durable symbol.
         self.transient_ids = torch.arange(int(n_vectors), int(n_vectors)+self.capacity, dtype=torch.long, device='cpu')
         self.transient_used = torch.zeros(self.capacity, dtype=torch.bool, device='cpu')
+
+    @property
+    def closes(self):
+        return self._close_ticks
+
+    @closes.setter
+    def closes(self, value):
+        self._close_ticks.replace(value)
+
+    @property
+    def accesses(self):
+        return self._access_clocks
+
+    @accesses.setter
+    def accesses(self, value):
+        self._access_clocks.replace(value)
+
+    @property
+    def candidates(self):
+        pairs = self.__dict__.get('_candidate_pairs')
+        rels = self.__dict__.get('_candidate_relations')
+        if pairs is None or rels is None:
+            return None
+        return dict(pi=pairs, sigma=rels)
+
+    def placement_contexts(self):
+        return self._placement_contexts
+
+    def record_placement_context(self, batch, context, key):
+        self._placement_contexts[int(batch)] = (context, key)
+
+    def set_placement_contexts(self, value):
+        self._placement_contexts = value
 
     def idea_store(self, address, durable):
         """Resolve a typed idea to its current owner, including old durable events."""
@@ -3193,8 +3562,10 @@ class LTM1(_CountedRows, nn.Module):
             weights = torch.maximum(self.effective_plus[children], self.effective_minus[children])
             weights = torch.where(kinds == RELATION, weights, 1.)
             if trust is not None and len(trust.lengths):
-                address = concepts.clamp_min(0)
-                weights = torch.where((concepts >= 0) & trust.allocated[address],
+                tdev = trust.allocated.device
+                address = concepts.clamp_min(0).to(tdev)
+                allocated = trust.allocated[address].to(weights.device)
+                weights = torch.where((concepts >= 0) & allocated,
                                       trust.lengths[address, 0].to(weights), weights)
             scale = weights.amin(-1)
             self.effective_plus[rows] = self.truth_plus[rows] * scale

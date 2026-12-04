@@ -41,6 +41,13 @@ def unlift_dead_tokens(graph, inputs):
 
 def compile_inductor(graph, inputs):
     from torch._inductor.compile_fx import compile_fx, compile_fx_inner
+    import torch.utils._sympy.functions as _tsf
+
+    if not getattr(_tsf.Identity._eval_evalf, "_basicmodel_identity_evalf_patch", False):
+        def _identity_eval_evalf(self, prec):
+            return self.args[0]._eval_evalf(prec)
+        _identity_eval_evalf._basicmodel_identity_evalf_patch = True
+        _tsf.Identity._eval_evalf = _identity_eval_evalf
 
     def inner(module, arguments, *args, **kwargs):
         unlift_dead_tokens(module, arguments)
