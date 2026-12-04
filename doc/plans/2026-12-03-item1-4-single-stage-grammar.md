@@ -88,6 +88,19 @@ NA after move to tree structure
 So, the change is, stm is a single rooted tree structure, where the stack form as a vine on
 the right side"
 
+And on the readings of those answers:
+
+"1. What is dropped at depth 8: the new node
+2. The bound: eight nodes en toto
+3. `querySTM` Lets drop this querySTM, a run on the vine followed by the head again is a
+circular buffer
+4. Where rules act: at the end of the vine, as long as that is theoretically justified
+5. The budget: a look keeps 0.45–0.7 GiB until the backward pass? thats way too much. If it
+is keeping percepts, it should be limited to keeping a hundred or so (and those should be
+by index, because the single percept encoding happens at the open attention pass).
+6. A word read against: I do not understand this, are you asking if we should we call
+interpret on it? probably not, but I think that is a chooser decision."
+
 ## 3. The design
 
 ### 3.1 One loop, one menu
@@ -100,7 +113,7 @@ chooser gives a score to every operator of `rule_names`, and one is taken:
 - every compose rule, binary and unary;
 - every thought operator;
 - every generate rule, `output` and `name`;
-- `querySTM` and `next` (3.4).
+- `next` (3.4).
 
 The three compose rounds after a word, the closing rounds, the one thought episode at the
 sentence's end and the generate walk go: each is the loop choosing those operators at the
@@ -124,7 +137,7 @@ operators, no deadline.
 | `attend` | an occurrence left in the input |
 | a thought operator | the nodes it reads: one for a unary, two for a binary; `query` one, its key |
 | a generate rule, `output`, `name` | the tree: one node or more |
-| `querySTM` | one node in the tree |
+| `next` | one node in the tree |
 | `done` | nothing |
 
 "Words in STM" is read as nodes of the tree, whatever made them: a word read, a look's
@@ -148,8 +161,9 @@ stack beside it and no slot held off it.
   (M0), the same relation `LTM1` keeps between kept ideas (`ideaTransitions`).
 - **The circle.** The end's link leads back to the head, so the entries are a circular
   list. A walk along the links from any entry passes every entry and comes round.
-- **A push** puts a new node at the end of the vine. The vine holds `stmCapacity` nodes (8).
-  A node that would sit deeper is dropped: it is not placed, and the round is spent.
+- **A push** puts a new node at the end of the vine. The tree holds `stmCapacity` nodes (8)
+  in all, those a rule has made counted with the rest. With eight held, a new node is
+  dropped: it is not placed, and the round is spent.
 - **A binary rule** reads the last two nodes of the vine and leaves one node in their
   place, whose left and right are the two it read. A unary rule replaces the last node by
   one over it. So what a rule makes hangs to the left of the vine, the vine shortens by
@@ -160,7 +174,8 @@ stack beside it and no slot held off it.
 - **The idea.** There is one idea to generate from: the tree, from its root. Generate
   walks it inorder.
 - **Swap** exchanges the left and right of one node made by a binary rule. The node is
-  chosen by content, as `querySTM` chooses (3.4).
+  chosen by content: the chooser's state is matched against each such node and the best
+  match is taken (a score for each node, as `bind_menu` scores slots today).
 - **Resets.** A soft reset at a sentence's end clears the tree, as it clears the stack
   today. A hard reset clears it and the discourse.
 
@@ -169,16 +184,19 @@ made from, and `STACK` is its place on the stack. The change is that the place i
 from the head, the newest is at the end, the end links to the head, and nothing is held off
 the tree.
 
-### 3.4 `querySTM`
+### 3.4 Rehearsal, and where rules act
 
-`querySTM` finds one node by content: the chooser's state at the round is matched against
-each node's content, and the best match is taken (a score for each node, as `bind_menu`
-scores slots today). The node found becomes the place the row is at in the list.
+Rehearsal has no operator of its own. The vine with its link from the end to the head is a circular
+buffer: a run along the vine followed by the head again is the rehearsal loop. `next` (an
+alias of `whole`, one forward step) moves the row's place one link on; at the end it comes
+to the head.
 
-From that place the links are followed: `next` (an alias of `whole`, one forward step)
-moves to the entry the link leads to. Rehearsal is `querySTM` on the start event and then
-`next`, round the circle, for as long as the loop chooses it. Nothing is copied, so no
-entry is lost to rehearsal, and there is no copy to give a `.when`.
+Rules act at the end of the vine. The reason is that the end is the only place where a new
+node can still join what is there: an entry inside the vine already has the entry after it
+on its right, so joining two inside entries would cross a link, and inorder reading would
+no longer give the order read. This is the right frontier of a tree built from left to
+right, and it is where a shift-reduce parser reduces. `next` moves where the row reads
+from, not where it builds.
 
 `.when`: step 0 lists what reads a slot's `.when` today. If nothing does once the vine
 holds the order, the field goes, and before and after are taught as questions the network
@@ -186,7 +204,8 @@ answers from the links.
 
 ### 3.5 Costs and budget
 
-- One budget for the loop (section 6, question 5).
+- One budget for the loop: `attentionBudget` (32) until a look keeps little enough for
+  more (section 6, question 1).
 - Each operator taken pays `operatorCost`; taking none pays `MAX_N`; the answer pays its
   error; what is left on the vine beyond one node at `done` pays `compose.load`. All as built.
 - Reconstruction is taken at every sentence, as built.
@@ -200,7 +219,7 @@ teaches is learned:
 2. two words, both read, both said back in order;
 3. a word and a rule (a binary rule taken where two items are held);
 4. a sentence of the math corpus answered;
-5. rehearsal: a sentence answered about its first word, by `querySTM` and `next`.
+5. rehearsal: a sentence answered about its first word, by `next` round the circle.
 
 Each lesson has a supervised answer, so the answer's error is what rewards reading.
 
@@ -215,13 +234,13 @@ Against `main`, on the same sentences and the same number of them:
 
 ## 4. Steps
 
-0. A toy of the tree: the vine and its circle, the push and its drop at depth 8, a binary
-   and a unary rule, swap, inorder reading, `querySTM` and `next`, the two resets, and the
+0. A toy of the tree: the vine and its circle, the push and its drop at eight nodes, a binary
+   and a unary rule, swap, inorder reading, `next` round the circle, the two resets, and the
    needs of 3.2, on a hand-written run. In `doc/plans/` beside this file. With it, the
    list of what reads `.when` and `STACK` today.
 1. STM as the tree: the vine counted from the head, the link from the end to the head,
-   the push that drops at depth 8, nothing held off the tree; `querySTM`, `next` and swap
-   by content. Tests on each bullet of 3.3 and on both resets.
+   the push that drops the new node at eight, nothing held off the tree; `next`, and swap
+   by content. Tests on each bullet of 3.3 and 3.4 and on both resets.
 2. The menu: every operator scored at every round by the one chooser; the needs of 3.2;
    the generate rows in the chooser. A test for each row of the table.
 3. The loop: the compose rounds, the closing, the thought episode and the generate walk
@@ -243,24 +262,13 @@ Against `main`, on the same sentences and the same number of them:
 
 ## 6. Open with Alec
 
-Each is Claude's reading of the answers of section 2; the first choice is what section 3
-builds.
-
-1. **What is dropped at depth 8.** The new node, as in 3.3 ("new nodes go at the end (and
-   are dropped at depth 8)"), or the head, so that the vine keeps the newest eight?
-2. **The bound.** Eight nodes on the vine, each holding whatever a rule has made of it (the
-   eight slots of today), or a tree eight deep with more nodes than eight?
-3. **`querySTM` copies nothing.** It moves the row's place to the node found, and `next`
-   walks the circle, as in 3.4. Or it still copies the node to the end of the vine, as
-   first asked?
-4. **Where the rules act.** Binary and unary rules act at the end of the vine, as the
-   stack does today, or at the place `querySTM` and `next` have moved to?
-5. **The budget.** A look keeps 0.45 to 0.7 GiB until the backward pass in the test
-   models, so `MAX_O` (1,072) rounds cannot be kept. A budget of `attentionBudget` (32) for
-   the trial, or the looks recomputed in the backward pass first?
-6. **A word read against.** On `main` a word the look reads against stays "left", and an
-   untaught walk repeats the miss to the end of its budget. In the one loop: left as
-   learned (`done` graded at every round), or the word counted as passed over?
+1. **What a look keeps.** A look keeps 0.45 to 0.7 GiB until the backward pass in the test
+   models. Alec: "thats way too much. If it is keeping percepts, it should be limited to
+   keeping a hundred or so (and those should be by index...)". What is kept is being
+   measured; the loop's budget stays at `attentionBudget` until it is repaired.
+2. **A word the look finds nothing in.** Alec: "I think that is a chooser decision." So no
+   rule: the walk goes on or takes `done` as it has learned. What teaches `done` in an
+   untaught model is open (today only the first round's chance of `done` is graded).
 
 ## 7. Text for the implementer
 
