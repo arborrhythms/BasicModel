@@ -7,7 +7,7 @@ def test_a_mixed_product_and_its_inverse_survive_restore():
     table = SymbolTable(2)
     table.principal(0, 40)
     table.principal(1, 41)
-    table.weigh(1, 40, .5, lanes=(1, 0))
+    table.admit(1, 40, .5, lanes=(1, 0))
     inputs = .1 + torch.rand(2, 3, 2, dtype=torch.float64) * .8
     for _ in range(2):
         result = table.read(inputs, (40, 41))
@@ -24,7 +24,7 @@ def test_dense_and_seated_fields_read_the_same_mixed_symbol():
 
     owner, store, ids, rows = _small_space()
     _, cats, dogs, green, _ = rows
-    store.symbol_table.weigh(cats, ids[2], 1., lanes=(1, 0))
+    store.symbol_table.admit(cats, ids[2], 1., lanes=(1, 0))
     weigh(owner, owner.add_concept_edge(green, cats), 1.)
     field = torch.zeros(store.nOutput, 1, 2)
     field[cats, 0, 0] = .8
@@ -47,7 +47,7 @@ def test_a_ladder_passes_its_lanes_in_a_store_with_a_mixed_symbol():
     member = _concept(store, 0, 100)
     other = _concept(store, 0, 101)
     reader = _concept(store, 2, 200)
-    store.symbol_table.weigh(other, 100, .5, lanes=(1, 0))
+    store.symbol_table.admit(other, 100, .5, lanes=(1, 0))
     store.state(reader, store.column_of_row(member))
     rung = store.ladder_rows_of(member)[1]
     field = torch.rand(store.nOutput, 2, 2)
@@ -68,7 +68,7 @@ def test_reverse_attribution_uses_the_lane_read_by_each_product():
     seats = [cats, dogs, green]
     request = torch.tensor([[[0., 0.]], [[0., 0.]], [[.7, .2]]])
     for route, expected in [((1, 0), [.2, .7]), ((1, 1), [0., .7])]:
-        store.symbol_table.weigh(cats, ids[2], 1., lanes=route)
+        store.symbol_table.admit(cats, ids[2], 1., lanes=route)
         view = store.bind(seats)
         observed = torch.ones(len(view._things) + 1, 1, 2)
         demanded = sigma_transpose(view, request, observed=observed, start=2, end=3)
@@ -99,7 +99,7 @@ def test_forecast_follows_each_learned_lane_in_both_directions():
     with torch.no_grad():
         sigma.contrary[place, 0] = 3.
     torch.testing.assert_close(target(), torch.tensor([.7, 0.]))
-    store.symbol_table.weigh(cats, ids[2], .5, lanes=(1, 1))
+    store.symbol_table.admit(cats, ids[2], .5, lanes=(1, 1))
     observed.zero_()
     observed[green, 0, 0] = .8
     down, graph = spread(owner, observed)

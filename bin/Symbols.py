@@ -8,16 +8,18 @@ carries its ladder's concept, already the name of the ladder's first row,
 and a tied concept has none, so the symbol of either is its row alone. A
 symbol has its two lanes, the row's for and against; read one step back
 it is a column of its own (the store's ``delayed_column``). There are no
-other symbols. What a symbol covers is its Pi's weights alone, kept in no
-list beside them: a weight of zero is not in its receptive field and
-counts as a factor of one going up and going down. A symbol's value in a
-reading is the Pi's product of the lanes selected from the rows it weighs,
-each raised to its weight; it holds no code, place or time. A symbol's
-index is a column of the concept store (``ConceptStore``): a kind above
-order zero reads symbols. The concepts a symbol's Pi reads are of one
-order, and its row is a cone over coordinates of that order's conceptual
-space (:mod:`SymbolCone`): a concept falls in it where its code holds what
-the members share and not what their nearest neighbours add.
+other symbols. What a symbol covers is its Pi row's entries, kept in no
+list beside them: an entry is admitted where a member is stated or
+observed, begins at the start of a learned number and is learned; an
+entry learned down to zero is a factor of one going up and going down. A
+symbol's value in a reading is the Pi's product of the lanes selected
+from the rows it reads, each raised to its weight; it holds no code, place
+or time. A symbol's index is a column of the concept store
+(``ConceptStore``): a kind above order zero reads symbols. The concepts a
+symbol's Pi reads are of one order, and its row is a cone over coordinates
+of that order's conceptual space (:mod:`SymbolCone`): a concept falls in
+it where its code holds what the members share and not what their nearest
+neighbours add.
 """
 import torch
 
@@ -32,11 +34,12 @@ class SymbolTable:
     symbols and whose inputs are the rows they read, each by its own
     symbol's index (input ``i`` is row ``i``): a symbol's principal is its
     own row, its slot's diagonal, at one and not learned, so the Pi has a
-    way back (:meth:`back`); any other weight is an entry of U or L,
-    learned. ``brought`` is by symbol: the concept the row names, ``-1``
-    for a row that names none (a ladder's rung, a tied concept, a row not
-    made); ``symbol_of`` is its inverse, each named concept's own row. Room
-    is fixed at construction.
+    way back (:meth:`back`); any other entry is an entry of U or L,
+    learned. ``brought`` is by symbol: the name of its row, the concept the
+    row names, ``-1`` for a row that names none (a ladder's rung, a tied
+    concept, a row not made); ``symbol_of`` is its inverse, each named
+    concept's own row. Neither says what a symbol covers: that is the Pi's
+    entries alone. Room is fixed at construction.
     """
 
     ENTRIES_PER_ROW = 8
@@ -92,8 +95,8 @@ class SymbolTable:
 
     @property
     def covered(self):
-        """Whether any symbol's Pi holds a weight beyond its principal's (a
-        weight learned down to zero is a factor of one, read as such)."""
+        """Whether any symbol's Pi holds an entry beyond its principal's (an
+        entry learned down to zero is a factor of one, read as such)."""
         return self.pi.nnz > self._count
 
     def of(self, concept):
@@ -122,14 +125,13 @@ class SymbolTable:
         return bool(holds(weights, against, codes_of(owner, [concept]))[0])
 
     def member_rows(self, symbol):
-        """The rows the symbol's Pi weighs: its own first, then each other
-        row its weight on is above zero, read off the Pi (input ``i`` is
-        row ``i``)."""
+        """The rows the symbol's Pi has an entry on: its own first, then each
+        other, whatever its weight, read off the Pi (input ``i`` is row
+        ``i``)."""
         symbol = int(symbol)
         if not self.is_made(symbol):
             return []
-        weighed = [(i, w) for i, w, _ in self.pi.entries(symbol) if i != symbol]
-        return [symbol] + [i for i, w in weighed if w > 0]
+        return [symbol] + [i for i in self.pi.inputs_read(symbol) if i != symbol]
 
     def members(self, symbol):
         """The concepts the rows of :meth:`member_rows` name, in that
@@ -138,13 +140,12 @@ class SymbolTable:
         return [self.brought[row] for row in self.member_rows(symbol) if self.brought[row] >= 0]
 
     def reading(self, concept):
-        """The symbols whose Pi weighs ``concept`` above zero (its own symbol
-        always)."""
+        """The symbols whose Pi has an entry on ``concept``'s row (its own
+        symbol always)."""
         member = self.symbol_of.get(int(concept))
         if member is None:
             return []
-        return [row for row in self.pi.rows_reading(member)
-                if row == member or any(i == member and w > 0 for i, w, _ in self.pi.entries(row))]
+        return list(self.pi.rows_reading(member))
 
     def entries_on(self, symbol, rows):
         """The Pi's entry of ``symbol`` on each of ``rows`` (rows of the
@@ -154,8 +155,8 @@ class SymbolTable:
 
     def weights(self):
         """The Pi's weights, ``[entries]``: W at each entry, the principal's
-        one held (it is not learned), an entry of coverage its learned
-        weight at zero or more."""
+        one held (it is not learned), every other entry its learned weight
+        at zero or more."""
         pi = self.pi
         return pi.w(held=pi.entry_kind == pi.DIAGONAL).clamp_min(0)
 
@@ -178,35 +179,41 @@ class SymbolTable:
         empty product's."""
         return self.pi.reverse(lanes, self._inputs(concepts))
 
-    def weigh(self, symbol, concept, weight, *, lanes=(0, 1)):
-        """The weight of ``symbol``'s Pi on ``concept`` set to ``weight``
-        (above zero; at zero the concept is not in the receptive field and
-        no entry is kept). Both have their symbols; ``concept`` is not the
-        principal. ``lanes`` gives the input lane for each of the two output
-        products (0 for, 1 against). Returns the entry, or ``None`` at zero."""
+    def admit(self, symbol, concept, weight=None, *, lanes=(0, 1)):
+        """An entry of ``symbol``'s Pi on ``concept``'s row, where a member is
+        stated or observed: begun at the start of a learned number
+        (:meth:`Layers.Layer.random_start`, at zero or more under the Pi's
+        law) and learned, or at ``weight`` where a statement or a checkpoint
+        gives one. Both have their rows; ``concept`` is not the principal.
+        ``lanes`` gives the input lane for each of the two output products
+        (0 for, 1 against). An entry already there keeps its weight unless
+        ``weight`` is given. Returns the entry."""
         symbol, member = int(symbol), self.symbol_of.get(int(concept))
         if member is None or not self.is_made(symbol):
-            raise ValueError(f'symbol {symbol} cannot weigh concept {concept}: each needs its row')
+            raise ValueError(f'symbol {symbol} cannot read concept {concept}: each needs its row')
         if member == symbol:
-            raise ValueError('a symbol\'s principal is weighed at one')
-        if not float(weight) > 0:
-            return None
+            raise ValueError('a symbol\'s principal is read at one')
+        if weight is not None and not float(weight) >= 0:
+            raise ValueError('a Pi\'s entries other than its diagonal are at zero or more')
         lanes = tuple(lanes)
         if len(lanes) != 2 or any(lane not in (0, 1) for lane in lanes):
             raise ValueError('a Pi member needs one input lane per output lane')
         entry = self.pi.find(symbol, member)
         if entry is None:
             if len(self.pi.inputs_read(symbol)) >= self.ENTRIES_PER_ROW:
-                raise OverflowError(f'symbol {symbol} has no room for another weight')
+                raise OverflowError(f'symbol {symbol} has no room for another entry')
+            if weight is None:
+                from Layers import Layer
+                weight = Layer.random_start((), inputs=self.ENTRIES_PER_ROW).abs()
             entry = self.pi.add(symbol, member, float(weight))
-        else:
+        elif weight is not None:
             self.pi.set_w(entry, float(weight))
         self.pi.lane_sources[entry] = self.pi.lane_sources.new_tensor(lanes)
         self.revision += 1
         return entry
 
     def state(self):
-        """A plain record of the weights above the principals, ``(symbol,
+        """A plain record of the entries beyond the principals, ``(symbol,
         concept, weight, lanes)``; the principals are the store's rows, made again
         from them."""
         pi = self.pi
@@ -232,7 +239,7 @@ class SymbolTable:
             self.principal(row, concept)
         for record in state.get('coverage', ()):
             symbol, concept, weight = record[:3]
-            self.weigh(symbol, concept, weight, lanes=record[3] if len(record) == 4 else (0, 1))
+            self.admit(symbol, concept, weight, lanes=record[3] if len(record) == 4 else (0, 1))
         self.revision += 1
 
     def clear(self):

@@ -163,7 +163,7 @@ def test_the_symbols_pi_is_a_sparse_ldu_with_a_way_back():
         others = torch.randperm(C, generator=g)[:int(torch.randint(0, 3, (1,), generator=g))].tolist()
         concepts = tuple(dict.fromkeys([symbol] + [c for c in others if c < symbol]))
         for other in concepts[1:]:
-            table.weigh(symbol, other, 1.)
+            table.admit(symbol, other, 1.)
         old.append(tuple(('concept', c) for c in concepts))
     assert table.pi.lower_entries == 0
     lanes = .2 + .8 * torch.rand(C, 3, 2, generator=g, dtype=torch.float64)
