@@ -101,6 +101,18 @@ by index, because the single percept encoding happens at the open attention pass
 6. A word read against: I do not understand this, are you asking if we should we call
 interpret on it? probably not, but I think that is a chooser decision."
 
+And on what a look keeps, and a word read against:
+
+"point 5: have the look keep only references to the percepts in the location that it looks.
+That look does not need to be stored: it just sets the activation of cognition (all percepts
+and concepts). That would not incur any extra memory. So on every time step, we are
+constrained to storing state in STM and the cognitive field activation.
+
+point 6: the word read against can be found in the conceptual field, as can all words: so
+there is probably a word read *for* in that field, also, and the chooser can find it (or look
+again). That is part of the reason we maintain heterogenous evidence for a word; even if it
+is told against by a slightly wrong window size, we will be able to infer it."
+
 ## 3. The design
 
 ### 3.1 One loop, one menu
@@ -205,7 +217,7 @@ answers from the links.
 ### 3.5 Costs and budget
 
 - One budget for the loop: `attentionBudget` (32) until a look keeps little enough for
-  more (section 6, question 1).
+  more (section 6).
 - Each operator taken pays `operatorCost`; taking none pays `MAX_N`; the answer pays its
   error; what is left on the vine beyond one node at `done` pays `compose.load`. All as built.
 - Reconstruction is taken at every sentence, as built.
@@ -260,15 +272,25 @@ Against `main`, on the same sentences and the same number of them:
   power of two.
 - No skip, no expected failure, no fixed seed, no loosened tolerance.
 
-## 6. Open with Alec
+## 6. What a step holds
 
-1. **What a look keeps.** A look keeps 0.45 to 0.7 GiB until the backward pass in the test
-   models. Alec: "thats way too much. If it is keeping percepts, it should be limited to
-   keeping a hundred or so (and those should be by index...)". What is kept is being
-   measured; the loop's budget stays at `attentionBudget` until it is repaired.
-2. **A word the look finds nothing in.** Alec: "I think that is a chooser decision." So no
-   rule: the walk goes on or takes `done` as it has learned. What teaches `done` in an
-   untaught model is open (today only the first round's chance of `done` is graded).
+A look refers to the percepts at the place it looks, by index, and sets the activation of
+the cognitive field (every percept and every concept). The look itself is not stored. At
+each step a row holds two things: its STM tree and the field's activation.
+
+Measured on `main` (2026-12-03), a look keeps 240 to 380 MiB for the backward pass: the
+Sigma's values laid over whole tables (524,288 rows of order zero, 58 to 60 thousand
+above it) where the look lit 5 to 12 rows, and index arrays and masks over every slot
+rebuilt at each look. The percepts themselves are about 1 KB of it. This is repaired
+before step 3, and the loop's budget is `attentionBudget` until it is.
+
+A word a look reads against is not marked or passed over. Every word is in the conceptual
+field with its evidence for and against; the chooser finds the word read for there, or
+looks again.
+
+Open with Alec: how far the backward pass reaches. With only the tree and the activation
+held, a decision's gradient reaches its own step and the step before it (T-1), or the
+activation carries its graph through every step of the sentence.
 
 ## 7. Text for the implementer
 
