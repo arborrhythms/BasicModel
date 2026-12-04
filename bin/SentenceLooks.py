@@ -68,8 +68,12 @@ def where_match(bank, band_share, activity, readings):
     held = reading_scope(bank, readings)
     share = torch.where(held, (band_share * activity)[:, None, :], 0.).sum(-1)
     live = held.any(-1)
-    best = torch.where(live, share, -torch.inf).amax(-1, keepdim=True)
-    return torch.where(live, (share - torch.where(torch.isfinite(best), best, 0.)).exp(), 0.)
+    has_live = live.any(-1, keepdim=True)
+    safe_share = torch.where(live, share, 0.)
+    floor = safe_share.detach().amin(-1, keepdim=True) - 1.
+    best = torch.where(live, share, floor).amax(-1, keepdim=True)
+    best_safe = torch.where(has_live, best, 0.)
+    return torch.where(live, (safe_share - best_safe).exp(), 0.)
 
 
 def bounded(share, own):
@@ -142,11 +146,12 @@ def word_activity(field, concepts, known, extent, own, bank, general=False):
     evidence = field.evidence[:, :, :W]                                   # [S, B, W, 2]
     value = (evidence[..., 0] - evidence[..., 1])                         # [S, B, W]
     match = (ids[:, :, None] == concepts[None]) & (concepts[None] >= 0)    # [S, B, W]
-    concept = torch.where(match, value.to(torch.float32), -torch.inf).amax(0)
+    has_match = match.any(0)
+    concept = torch.where(match, value.to(torch.float32), 0.).amax(0)
     presence = torch.where(reading_scope(bank, W), own[:, None], 0.).amax(-1)
     width = min(W, extent.shape[1])
     inside = F.pad(extent[:, :width], (0, W - width))
-    word = torch.where(known & inside & (concept > 0), concept, -torch.inf)
+    word = torch.where(known & inside & has_match & (concept > 0), concept, -torch.inf)
     unknown = torch.where(~known & (presence > 0), presence.to(torch.float32), -torch.inf)
     if general:
         return torch.where(known, word, unknown)
@@ -178,12 +183,25 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     if general:
         # Keep the field under the same spatial constraint for the following
         # look. Eligibility and the production of evidence preceded this cap.
-        supported = prior.masked_fill(~scores.isfinite(), -torch.inf)
-        best = supported.amax(1, keepdim=True)
-        strength = (supported - torch.where(best.isfinite(), best, 0.)).exp()
+        valid_sup = scores.isfinite()
+        has_sup = valid_sup.any(1, keepdim=True)
+        safe_prior = torch.where(valid_sup, prior, 0.)
+        floor = safe_prior.detach().amin(1, keepdim=True) - 1.
+        best = torch.where(valid_sup, prior, floor).amax(1, keepdim=True)
+        best_safe = torch.where(has_sup, best, 0.)
+        strength = torch.where(valid_sup, (safe_prior - best_safe).exp(), 0.)
         strength = F.pad(strength, (0, field.evidence.shape[2] - strength.shape[1]))
         field = field.scaled_at_locations(strength)
-    return field, extent, scores, activity, lit, reading[1], reading[2][1]
+    from dataclasses import replace as _dc_replace
+    percept_out = reading[1]
+    if torch.compiler.is_compiling() or percept_out.values.requires_grad or percept_out.events.requires_grad:
+        percept_out = _dc_replace(
+            percept_out,
+            values=percept_out.values.detach(),
+            events=percept_out.events.detach(),
+            boundaries=None if percept_out.boundaries is None else percept_out.boundaries.detach(),
+        )
+    return field, extent, scores, activity, lit, percept_out, reading[2][1]
 
 
 def lower(own, bank, index, rows):
@@ -424,23 +442,35 @@ class Looks:
         first = unread.long().argmax(1, keepdim=True)
         return torch.where(unread.any(1), order.gather(1, first)[:, 0], -1)
 
-    def _look_interpret_and_spread(self, model, owner, bank, state, where,
-                                   look_field, inventory_rows, extent, words, rows, index, found,
-                                   anticipated, request,
-                                   own, memory, stream, word_slots, turn, primed=None, kind=None):
-        """Interpret the look's word and update what the next request reads
-        of this look: with no unit delay, ``memory``, the field at the
-        reading taken spread once; with it, ``primed``, the path's kept
-        field ``(observed, trace)``: the field observed at the reading taken
-        (the delay) and what the look's cycle leaves, masked on the way down
-        by what ``request`` asked (:func:`RequestRead.prime`); ``memory`` is
-        the trace. Where the round took a fragment, ``kind`` ``[B]`` (``-1``
-        where none), the words the look returned are read as one node
-        (:func:`FragmentRead.take`)."""
-        if anticipated is not None:
-            self.look_credit.observe(
-                anticipated,
-                torch.where(found[:, None], where, -1))
+    @staticmethod
+    def _replay_options(looks, index, turn):
+        if looks.prior is None or not looks.prior._decision_count:
+            return None, None, None
+        previous = looks.prior._look_inputs.history.decisions
+        count = looks.prior._decision_count
+        slot = torch.as_tensor(turn, device=index.device).clamp_max(count - 1).reshape(1)
+        action = previous['action'].index_select(0, slot)[0]
+        bias = previous['biased'].index_select(0, slot)[0]
+        masked_action = None
+        if looks.kept is not None:
+            replay_grammar = looks.present & (turn < count)
+        else:
+            at = looks.draw.get('interpret_round', torch.full_like(index, -1))
+            replay_grammar = ((turn < count)
+                              & ((looks.draw['attention_round'] < 0) | (turn < looks.draw['attention_round']))
+                              & ((at < 0) | (turn < at)))
+            masked_action = torch.where((turn < count) & (at == turn), action, -1)
+        replay_action = torch.where(replay_grammar, action, -1)
+        replay_branch = replay_grammar | (masked_action != -1 if masked_action is not None else False)
+        replay_bias = torch.where(replay_branch, bias.long(), -1)
+        return replay_action, masked_action, replay_bias
+
+    @staticmethod
+    def _look_interpret_and_spread_core(model, owner, bank, state, where,
+                                        look_field, inventory_rows, extent, words, rows, index, found,
+                                        request, own, memory, stream, word_slots, primed=None, kind=None,
+                                        replay_action=None, masked_action=None, replay_bias=None,
+                                        spread_graph=None):
         word = index.clamp_min(0)
         # A delimiter is read at its look and is not offered to interpret.
         stands = found & state.delimiters.gather(1, word[:, None])[:, 0]
@@ -449,23 +479,12 @@ class Looks:
         state.descended = state.descended | ((word_slots == word[:, None])
                                              & (found & ~stands & ~state.known.gather(1, word[:, None])[:, 0])[:, None])
         options = {}
-        if self.prior is not None and self.prior._decision_count:
-            previous = self.prior._look_inputs.history.decisions
-            count = self.prior._decision_count
-            slot = torch.as_tensor(turn, device=index.device).clamp_max(count - 1).reshape(1)
-            action = previous['action'].index_select(0, slot)[0]
-            bias = previous['biased'].index_select(0, slot)[0]
-            if self.kept is not None:
-                replay_grammar = self.present & (turn < count)
-            else:
-                at = self.draw.get('interpret_round', torch.full_like(index, -1))
-                replay_grammar = ((turn < count)
-                                  & ((self.draw['attention_round'] < 0) | (turn < self.draw['attention_round']))
-                                  & ((at < 0) | (turn < at)))
-                options['masked_action'] = torch.where((turn < count) & (at == turn), action, -1)
-            options['replay_action'] = torch.where(replay_grammar, action, -1)
-            replay_branch = replay_grammar | (options.get('masked_action', -1) != -1)
-            options['replay_bias'] = torch.where(replay_branch, bias.long(), -1)
+        if masked_action is not None:
+            options['masked_action'] = masked_action
+        if replay_action is not None:
+            options['replay_action'] = replay_action
+        if replay_bias is not None:
+            options['replay_bias'] = replay_bias
         choice = state.chooser.interpret_at_look(state.keys[stream, word], allowed, **options)
         choice.update(request=request.detach(), scores=words.detach())
         interpreted = choice['interpreted'] & found & ~stands
@@ -493,13 +512,40 @@ class Looks:
         V = int(owner.nVectors)
         observed = at_rows(inventory_rows, look_field, V, len(rows), index)
         if primed is None:
-            memory = torch.where(rows[:, None, None], spread_once(owner, observed), memory)
+            spreaded = (spread_once(owner, observed) if spread_graph is None
+                        else spread_once(owner, observed, spread_graph))
+            memory = torch.where(rows[:, None, None], spreaded, memory)
         else:
             kept, trace = primed
-            trace = Looks._trace(model, owner, observed, trace, rows, request, previous=kept.transpose(0, 1))
+            trace = Looks._trace(model, owner, observed, trace, rows, request,
+                                 previous=kept.transpose(0, 1), graph=spread_graph)
             primed = (torch.where(rows[:, None, None], observed, kept), trace)
             memory = trace
         return choice, interpreted, own, memory, primed, fragment_leaf
+
+    def _look_interpret_and_spread(self, model, owner, bank, state, where,
+                                   look_field, inventory_rows, extent, words, rows, index, found,
+                                   anticipated, request,
+                                   own, memory, stream, word_slots, turn, primed=None, kind=None):
+        """Interpret the look's word and update what the next request reads
+        of this look: with no unit delay, ``memory``, the field at the
+        reading taken spread once; with it, ``primed``, the path's kept
+        field ``(observed, trace)``: the field observed at the reading taken
+        (the delay) and what the look's cycle leaves, masked on the way down
+        by what ``request`` asked (:func:`RequestRead.prime`); ``memory`` is
+        the trace. Where the round took a fragment, ``kind`` ``[B]`` (``-1``
+        where none), the words the look returned are read as one node
+        (:func:`FragmentRead.take`)."""
+        if anticipated is not None:
+            self.look_credit.observe(
+                anticipated,
+                torch.where(found[:, None], where, -1))
+        replay_action, masked_action, replay_bias = Looks._replay_options(self, index, turn)
+        return Looks._look_interpret_and_spread_core(
+            model, owner, bank, state, where,
+            look_field, inventory_rows, extent, words, rows, index, found,
+            request, own, memory, stream, word_slots, primed=primed, kind=kind,
+            replay_action=replay_action, masked_action=masked_action, replay_bias=replay_bias)
 
     def run(self, arrive, stack=None):
         """The path's looks. ``arrive(word, rows, reading, fragment)`` hands a word and its reading to the
@@ -988,13 +1034,33 @@ class Looks:
                 measurements.update(zip(('error', 'mass', 'scored'), term, strict=True))
             anticipated = None
         before = None if primed is None else primed[0]
-        interpret = Looks._look_interpret_and_spread if scheduled is not None else s.look_interpret_fn
-        choice, interpreted, own, memory, primed, fragment_leaf = interpret(
-            self, model, owner, bank, state, where,
-            look_field, inventory_rows, extent, words, rows, index, found,
-            anticipated, request,
-            own, memory, stream, word_slots, turn, primed,
-            kind=torch.where(rows, kind, -1) if s.fragments else None)
+        kind_arg = torch.where(rows, kind, -1) if s.fragments else None
+        if scheduled is None and regions and 'look_interpret_and_spread' in regions:
+            if anticipated is not None:
+                self.look_credit.observe(
+                    anticipated,
+                    torch.where(found[:, None], where, -1),
+                    _core_fn=regions.get('occurrence_credit_observe'))
+            replay_action, masked_action, replay_bias = Looks._replay_options(self, index, turn)
+            from dataclasses import replace as _dc_replace
+            from ConceptSpread import structure as _spread_structure
+            alloc = getattr(owner, '_concept_allocator', None)
+            if alloc is not None:
+                alloc.layer(0)._symbol_members(own.device)
+            spread_graph = _dc_replace(_spread_structure(owner, own.device), part_keys=())
+            choice, interpreted, own, memory, primed, fragment_leaf = s.look_interpret_fn(
+                model, owner, bank, state, where,
+                look_field, inventory_rows, extent, words, rows, index, found,
+                request, own, memory, stream, word_slots, primed, kind_arg,
+                replay_action, masked_action, replay_bias, spread_graph)
+        else:
+            interpret = Looks._look_interpret_and_spread if scheduled is not None else s.look_interpret_fn
+            choice, interpreted, own, memory, primed, fragment_leaf = interpret(
+                self, model, owner, bank, state, where,
+                look_field, inventory_rows, extent, words, rows, index, found,
+                anticipated, request,
+                own, memory, stream, word_slots, turn, primed,
+                kind=kind_arg)
         if model.languageSpace.delimiter_names:
             slot = index.clamp_min(0)
             seen = found & state.delimiters[stream, slot]
@@ -1032,7 +1098,7 @@ class Looks:
         return percepts, kept, look_place(bank, activity), where
 
     @staticmethod
-    def _trace(model, owner, observed, before, rows, request, *, open=False, previous=None):
+    def _trace(model, owner, observed, before, rows, request, *, open=False, previous=None, graph=None):
         """What a look's cycle leaves (:func:`RequestRead.prime`): masked on
         the way down by ``request`` carried down
         (:func:`Salience.concepts_asked`), or, ``open`` (the open look),
@@ -1042,7 +1108,9 @@ class Looks:
         if not open:
             from Salience import concepts_asked
             asked = concepts_asked(owner, request[:model.request_read.rows].detach(), previous).transpose(0, 1)
-        return prime(model, owner, observed, before, rows, asked=asked)
+        if graph is None:
+            return prime(model, owner, observed, before, rows, asked=asked)
+        return prime(model, owner, observed, before, rows, asked=asked, graph=graph)
 
     def _keep_look(self, percepts, activity, place, rows, interpreted, index, *, opening=False):
         """Every look is a slot of STM (plan §9.17.5.10, 3): what it returned,
@@ -1260,7 +1328,7 @@ def slot_readings(model, percepts, activity, wires):
     R = len(basic.index)
     B, C, A = percepts.shape
     # Each row's value in each slot, the greatest where a slot holds it twice.
-    slot = torch.where(percepts >= 0, percepts, R).permute(2, 0, 1)                   # [A, B, C]
+    slot = torch.where(percepts >= 0, percepts.long(), R).permute(2, 0, 1)                   # [A, B, C]
     value = activity.permute(2, 0, 1)
     held = value.new_zeros(R + 1, B, C).scatter_reduce(0, slot, value, 'amax', include_self=True)[:R]
     values = torch.stack((held, torch.zeros_like(held)), -1)                          # [R, B, C, 2]
@@ -1299,5 +1367,7 @@ def round_key(chooser, stack, like):
     if stack is None:
         return like.new_zeros(len(like), D)
     from Memory import STMChunks
-    newest = STMChunks.stack_view(tuple(value.detach() for value in stack))[STMChunks.BUFFER][:, 0]
+    idx = STMChunks.at(stack, 0)
+    newest = torch.where((idx >= 0)[:, None],
+                         STMChunks.gather(stack[STMChunks.BUFFER].detach(), idx.clamp_min(0)), 0.)
     return F.pad(newest, (0, max(0, D - newest.shape[-1])))[:, :D].to(like)

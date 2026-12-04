@@ -1,0 +1,320 @@
+"""Data Ownership and Preallocated Tensor Contract audit and ratchet tests."""
+
+from __future__ import annotations
+
+import ast
+import os
+import sys
+from pathlib import Path
+
+import torch
+
+
+os.environ.setdefault("BASICMODEL_DEVICE", "cpu")
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+if str(BIN) not in sys.path:
+    sys.path.insert(0, str(BIN))
+
+
+_TORCH_MODULE_INTERNALS = frozenset({
+    "_parameters",
+    "_buffers",
+    "_non_persistent_buffers_set",
+    "_backward_pre_hooks",
+    "_backward_hooks",
+    "_is_full_backward_hook",
+    "_forward_hooks",
+    "_forward_hooks_with_kwargs",
+    "_forward_hooks_always_called",
+    "_forward_pre_hooks",
+    "_forward_pre_hooks_with_kwargs",
+    "_state_dict_hooks",
+    "_state_dict_pre_hooks",
+    "_load_state_dict_pre_hooks",
+    "_load_state_dict_post_hooks",
+    "_modules",
+})
+
+_CROSS_OWNER_TYPE_TOKENS = ("Space", "Model", "Memory", "LTM", "SubSpace")
+_CROSS_OWNER_AST_ALIASES = frozenset({
+    "owner",
+    "cs",
+    "wholeSpace_ref",
+    "perceptualSpace_ref",
+    "stm",
+    "mtm",
+    "model",
+    "symbolSpace",
+})
+
+# Explicit Phase 4 tightened ratchet limits:
+# (max_mutable_containers, max_cross_owner_refs)
+OWNER_RATCHET_LIMITS = {
+    "BasicModel": (13, 2),
+    "PartSpace": (8, 1),
+    "WholeSpace": (7, 2),
+    "ConceptualSpace": (10, 3),
+    "SymbolSpace": (1, 0),
+    "ShortTermMemory": (1, 1),
+    "MediumTermMemory": (5, 0),
+    "LTM0": (1, 1),
+}
+MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 235
+
+
+def _canonical_owners(model):
+    cs = model.conceptualSpaces[-1]
+    return {
+        "BasicModel": model,
+        "PartSpace": model.perceptualSpace,
+        "WholeSpace": model.wholeSpace,
+        "ConceptualSpace": cs,
+        "SymbolSpace": model.symbolSpace,
+        "ShortTermMemory": cs.stm,
+        "MediumTermMemory": cs.mtm,
+        "LTM0": model.symbolSpace.ltm_store,
+    }
+
+
+def _snapshot_owner(obj):
+    bufs = (
+        {
+            name: (None if buf is None else (tuple(buf.shape), buf.untyped_storage()._cdata))
+            for name, buf in obj.named_buffers(recurse=False)
+        }
+        if hasattr(obj, "named_buffers")
+        else {}
+    )
+    params = (
+        {name for name, _ in obj.named_parameters(recurse=False)}
+        if hasattr(obj, "named_parameters")
+        else set()
+    )
+    containers = 0
+    cross_refs = 0
+    unreg_tensors = 0
+    for key, value in obj.__dict__.items():
+        if key in _TORCH_MODULE_INTERNALS:
+            continue
+        if isinstance(value, (dict, list, set)):
+            containers += 1
+        elif torch.is_tensor(value):
+            if key not in bufs and key not in params:
+                unreg_tensors += 1
+        elif value is not None and any(tok in type(value).__name__ for tok in _CROSS_OWNER_TYPE_TOKENS):
+            cross_refs += 1
+    return bufs, containers, cross_refs, unreg_tensors
+
+
+def test_data_ownership_contract_audit_and_ratchet():
+    from Models import BaseModel
+    from What import What
+    from data import Data
+    import util
+
+    saved = (
+        torch.get_default_device(),
+        str(util.TheDevice.get()),
+        util.TheCompileBackend,
+        util.TheCompileMode,
+    )
+    util.init_device("cpu")
+    util.init_compile_backend("none")
+    util.init_config()
+    try:
+        model, _ = BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
+        opt = model.getOptimizer()
+        model._optimizer = opt
+        model.train()
+        texts = ["hello world hello", "world hello world", "red blue red", "blue red blue"]
+        data = model.inputSpace.data
+
+        snapshots = []
+        for _ in range(2):
+            with data.runtime_batch(texts):
+                data.has_supervised_outputs = False
+                source = model.inputSpace.prepInput(texts)
+                questions = tuple(What.present(i, split="runtime") for i in range(len(texts)))
+                model.runBatch(
+                    train=True,
+                    optimizer=opt,
+                    batchSize=len(texts),
+                    split="runtime",
+                    questions=questions,
+                    batch_override=(source, torch.empty(len(texts), 0)),
+                )
+            model.End()
+            model.dispatch_per_row_reset([True] * len(texts))
+            assert model.__dict__.get("_sentence_target") is None
+            snapshots.append({name: _snapshot_owner(obj) for name, obj in _canonical_owners(model).items()})
+
+        step1, step2 = snapshots
+        for name, (max_containers, max_cross) in OWNER_RATCHET_LIMITS.items():
+            bufs1, _, _, _ = step1[name]
+            bufs2, containers2, cross2, unreg2 = step2[name]
+            assert set(bufs1) == set(bufs2), f"{name} registered buffer keys drifted between steps"
+            for buf_name in bufs1:
+                if bufs1[buf_name] is not None and bufs2[buf_name] is not None:
+                    assert bufs1[buf_name][0] == bufs2[buf_name][0], (
+                        f"{name}.{buf_name} shape changed across steady steps: "
+                        f"{bufs1[buf_name][0]} -> {bufs2[buf_name][0]}"
+                    )
+            assert containers2 <= max_containers, f"{name} mutable containers {containers2} > {max_containers}"
+            assert cross2 <= max_cross, f"{name} cross-owner refs {cross2} > {max_cross}"
+        assert step2["BasicModel"][3] <= 8, f"BasicModel unregistered tensors {step2['BasicModel'][3]} > 8"
+        assert len(step2["ShortTermMemory"][0]) >= 21
+        mtm = _canonical_owners(model)["MediumTermMemory"]
+        assert torch.is_tensor(mtm._close_ticks._values) and torch.is_tensor(mtm._close_ticks._present)
+        assert torch.is_tensor(mtm._access_clocks._ticks) and torch.is_tensor(mtm._access_clocks._present)
+    finally:
+        default_dev, dev_str, backend, mode = saved
+        torch.set_default_device(default_dev)
+        util.init_device(dev_str)
+        util.init_compile_backend(backend)
+        util.init_compile_mode(mode)
+
+
+def test_lazy_last_leaf_readings_preserves_shape():
+    from Models import BaseModel
+    from What import What
+    from data import Data
+    import util
+
+    saved = (torch.get_default_device(), str(util.TheDevice.get()), util.TheCompileBackend, util.TheCompileMode)
+    util.init_device("cpu")
+    util.init_compile_backend("none")
+    util.init_config()
+    try:
+        model, _ = BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
+        opt = model.getOptimizer()
+        model._optimizer = opt
+        model.train()
+        texts = ["hello world hello", "world hello world"]
+        data = model.inputSpace.data
+        with data.runtime_batch(texts):
+            data.has_supervised_outputs = False
+            source = model.inputSpace.prepInput(texts)
+            questions = tuple(What.present(i, split="runtime") for i in range(len(texts)))
+            model.runBatch(
+                train=True,
+                optimizer=opt,
+                batchSize=len(texts),
+                split="runtime",
+                questions=questions,
+                batch_override=(source, torch.empty(len(texts), 0)),
+            )
+        model.End()
+        # Not computed until accessed.
+        assert "_last_leaf_readings_cache" not in model.__dict__
+        readings = model._last_leaf_readings
+        assert isinstance(readings, tuple)
+        assert "_last_leaf_readings_cache" in model.__dict__
+    finally:
+        default_dev, dev_str, backend, mode = saved
+        torch.set_default_device(default_dev)
+        util.init_device(dev_str)
+        util.init_compile_backend(backend)
+        util.init_compile_mode(mode)
+
+
+def test_static_ast_cross_owner_private_writes_ratchet():
+    hits = []
+    for path in sorted(BIN.glob("*.py")):
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if (
+                        isinstance(target, ast.Attribute)
+                        and target.attr.startswith("_")
+                        and isinstance(target.value, ast.Name)
+                        and target.value.id in _CROSS_OWNER_AST_ALIASES
+                    ):
+                        hits.append((path.name, node.lineno, target.value.id, target.attr))
+    assert len(hits) <= MAX_AST_CROSS_OWNER_PRIVATE_WRITES, (
+        f"Cross-owner private writes grew: {len(hits)} > {MAX_AST_CROSS_OWNER_PRIVATE_WRITES}"
+    )
+
+
+def test_mtm_stream_and_access_tensor_maps_zero_scalar_dense():
+    from torch.utils._python_dispatch import TorchDispatchMode
+    from Memory import _AccessClockTensorMap, _StreamClockTensorMap
+
+    closes = _StreamClockTensorMap()
+    closes[None] = 3
+    closes[2] = 7
+    assert closes == {None: 3, 2: 7}
+
+    accesses = _AccessClockTensorMap(capacity=4)
+    row = accesses.setdefault("k1", {None: 1, 2: 4})
+    row[5] = 9
+    assert list(reversed(row)) == [5, 2, None]
+    assert accesses == {"k1": {None: 1, 2: 4, 5: 9}}
+
+    scalar_ops = []
+
+    class _ScalarWatch(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            if "local_scalar_dense" in str(func):
+                scalar_ops.append(str(func))
+            return func(*args, **(kwargs or {}))
+
+    with _ScalarWatch():
+        assert closes.get(None, 0) == 3
+        assert closes[2] == 7
+        assert None in closes and 99 not in closes
+        assert len(closes) == 2
+        assert list(closes) == [None, 2]
+        assert accesses["k1"][2] == 4
+        assert next(reversed(accesses.get("k1", {})), None) == 5
+        assert len(accesses) == 1
+        popped = accesses.pop("k1", {})
+    assert popped == {None: 1, 2: 4, 5: 9}
+    assert accesses == {}
+    assert not scalar_ops, f"Unexpected _local_scalar_dense dispatches on map reads: {scalar_ops}"
+
+
+def test_basicmodel_diagnostics_opt_out_keeps_credit():
+    from Models import BaseModel
+    from What import What
+    from data import Data
+    import util
+
+    saved = (torch.get_default_device(), str(util.TheDevice.get()), util.TheCompileBackend, util.TheCompileMode)
+    util.init_device("cpu")
+    util.init_compile_backend("none")
+    util.init_config()
+    try:
+        model, _ = BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
+        opt = model.getOptimizer()
+        model._optimizer = opt
+        model.train()
+        model.set_diagnostics(False)
+        texts = ["hello world hello", "world hello world"]
+        data = model.inputSpace.data
+        with data.runtime_batch(texts):
+            data.has_supervised_outputs = False
+            source = model.inputSpace.prepInput(texts)
+            questions = tuple(What.present(i, split="runtime") for i in range(len(texts)))
+            model.runBatch(
+                train=True,
+                optimizer=opt,
+                batchSize=len(texts),
+                split="runtime",
+                questions=questions,
+                batch_override=(source, torch.empty(len(texts), 0)),
+            )
+        model.End()
+        model.dispatch_per_row_reset([True] * len(texts))
+        assert "_path_comparisons" not in model.__dict__
+        assert "_last_open_attention" not in model.__dict__
+        credit = model._last_sentence_credit
+        assert credit["winner"].shape[0] == len(texts)
+    finally:
+        default_dev, dev_str, backend, mode = saved
+        torch.set_default_device(default_dev)
+        util.init_device(dev_str)
+        util.init_compile_backend(backend)
+        util.init_compile_mode(mode)

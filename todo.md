@@ -44,6 +44,16 @@ Standing rules:
   is recorded, not tuned away.
 - **Code.** No legacy paths; verify legacy before deleting it, and do not remove unused reasoning
   methods without Alec's review. Constants set by hand are powers of two (Alec, 2026-11-04).
+- **Data ownership and state (Alec, 2026-12-02).** Keep data inside the few canonical
+  owners — memory (`STM`, `MTM`, `LTM`), spaces (`PerceptualSpace`, `ConceptualSpace`,
+  `SymbolSpace`), and `BasicModel` itself — as **preallocated PyTorch tensors** rather than
+  ad-hoc growing Python containers or loose per-pass dictionaries. Memory holds relations
+  (`M1` links), ideas (`M0` concepts), and indices/references into perceptual, conceptual, or
+  symbolic spaces; spaces remain restricted to actual percepts, concepts, or symbols (and their
+  codebooks/layers). Cross-space passing goes only through `SubSpace` / `SubSpaceView`
+  subsystem objects that act as smart references back to the owning states and their codebooks.
+  Restore this contract incrementally as code is touched and test new storage against it
+  ([Componentization](doc/Componentization.md#data-ownership-and-preallocated-tensor-contract)).
 
 - **1.4. Verbs in the field of concepts** ([the item 1.4
    plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md); §9 to §9.9 hold Alec's decisions of

@@ -336,7 +336,7 @@ class RoleSubspaces(nn.Module):
         self.n_concepts = int(n_concepts)
         # Deterministic orthogonal basis via QR so agent and patient never collide.
         gen = torch.Generator(device='cpu').manual_seed(0x1313)
-        mat = torch.randn(2 * self.n_concepts, 2 * self.n_concepts, generator=gen)
+        mat = torch.randn(2 * self.n_concepts, 2 * self.n_concepts, device='cpu', generator=gen)
         q, _ = torch.linalg.qr(mat)
         self.register_buffer('r_agent', q[: self.n_concepts, :].contiguous())
         self.register_buffer('r_patient', q[self.n_concepts :, :].contiguous())

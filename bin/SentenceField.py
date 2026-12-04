@@ -19,7 +19,7 @@ def publish(model, field):
     carrier._concept_inventory_rows = addresses
     carrier._concept_where, carrier._concept_when = field.where, field.when
     carrier._concept_code_owner = next(i for i, space in enumerate(model.conceptualSpaces) if space is owner)
-    carrier._concept_codes = owner._field_codes(owner.similarity_codebook.getW(), addresses).detach()
+    carrier._concept_codes = owner._field_codes(None, addresses).detach()
 
 
 def descended(model, field):
@@ -61,13 +61,13 @@ def seated_concepts(owner, field):
     return value.new_zeros(V + 1, *value.shape[1:]).scatter_add(0, address, value)[:-1]
 
 
-def primed(owner, field):
+def primed(owner, field, *, prepared_prime=None):
     """The field after the open pass's one priming round
     (:func:`ConceptSpread.prime`): every concept's values after it
     (:attr:`ConceptualField.primed`), and at each seat its row's."""
     from dataclasses import replace
     from ConceptSpread import prime
-    after = prime(owner, field_concepts(owner, field))
+    after = prime(owner, field_concepts(owner, field), prepared=prepared_prime)
     rows_at = inventory(owner, field)
     if rows_at.ndim == 1:
         rows_at = rows_at[:, None].expand(-1, field.evidence.shape[1])
@@ -79,7 +79,7 @@ def primed(owner, field):
     return replace(field, evidence=evidence, primed=after)
 
 
-def open_field(model, sid, a0):
+def open_field(model, sid, a0, prepared_prime=None):
     owner = model._concept_owner()
     field = ConceptualField(owner._cs_field_concept_ids,
         F.pad(a0, (0, 0, 0, 0, 0, 0, 0, sum(owner._field_caps()) - len(a0))),
@@ -90,7 +90,7 @@ def open_field(model, sid, a0):
     field = intuit(model, field)
     # After the read up, one priming round: the values after it are the
     # concepts' values, what the looks read and the reconstruction undoes.
-    field = primed(owner, field)
+    field = primed(owner, field, prepared_prime=prepared_prime)
     wires = getattr(owner, '_cs_field_wires', None)
     if wires is not None:
         # A reading the bank has no occurrence for (a joined scalar) has none.
@@ -586,7 +586,8 @@ def word_percepts(reverse, field, width):
     return F.pad(result, (0, width - result.shape[-1])) if result.shape[-1] < width else result[..., :width]
 
 
-def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=True, text_width=None):
+def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=True, text_width=None,
+           prepared_forms=None):
     """A reconstruction's error (:meth:`Layers.Error.pyramid`, the spatial
     pyramid match) on the content of the bytes put back against that of the
     input's bytes in its readings, the hidden ones left out where
@@ -619,7 +620,8 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     if silent is not None:
         # Silence puts back NULL at every place.
         amounts = torch.where(silent.to(amounts.device)[:, None, None], 0., amounts)
-    put, target, wanted = contents(model.perceptualSpace.percept_store, amounts, raw, scope, asked)
+    put, target, wanted = contents(model.perceptualSpace.percept_store, amounts, raw, scope, asked,
+                                   prepared_forms=prepared_forms)
     # Keep the spatial pyramid's original levels and the target's public shape.
     if raw.shape[1] < full_width:
         padding = (0, 0, 0, full_width - raw.shape[1])
@@ -630,7 +632,7 @@ def charge(model, errors, name, carrier, field, active, *, silent=None, hidden=T
     return wanted
 
 
-def contents(radix, amounts, raw, scope, asked):
+def contents(radix, amounts, raw, scope, asked, *, prepared_forms=None):
     """The two sides of a charge (:func:`charge`, :func:`answer_charge`):
     the content (:func:`FieldReverse.content`) of the graded bytes put back
     ``amounts`` ``[B, P, 256]``, and that of the bytes ``raw`` ``[B, P]``
@@ -640,10 +642,15 @@ def contents(radix, amounts, raw, scope, asked):
     wanted)``: ``target`` is detached; ``wanted`` is the ``.what`` of the
     wanted byte at each place of ``scope``."""
     from FieldReverse import byte_rows, content, sentence_forms
-    rows = byte_rows(radix).to(raw.device)
+    if prepared_forms is None:
+        rows = byte_rows(radix).to(raw.device)
+        forms = None
+    else:
+        rows, forms = prepared_forms
+        rows = rows.to(raw.device)
     codes = (radix._basis.lookup_rows(rows.clamp_min(0)) * (rows >= 0)[:, None]).to(amounts)    # [256, what]
     wanted = codes[raw.clamp(0, 255)] * scope[..., None].to(codes)
-    rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True)
+    rows_of, spellings, found, cover = sentence_forms(radix, raw.clamp(0, 255), asked, with_cover=True, forms=forms)
     form_codes = torch.where(found[:, None], radix._basis.lookup_rows(rows_of).to(amounts), 0.)
     with torch.no_grad():
         target = wanted * asked[..., None]

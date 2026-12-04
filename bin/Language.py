@@ -6267,34 +6267,32 @@ class MLPTransformChooser(nn.Module):
         R = int(tool_rows.shape[0])
         if R == 0 or Npos == 0:
             return slot.new_zeros(B, Npos, R)
-        slot_e = slot.unsqueeze(2).expand(B, Npos, R, self.d_model)
-        cand_e = (cand if cand.dim() == 4
-                  else cand.unsqueeze(2).expand(B, Npos, R, self.d_model))
-        tool_e = tool_rows.view(1, 1, R, self.embed_dim).expand(
-            B, Npos, R, self.embed_dim)
-        pos_e = pos.view(1, Npos, 1, self.pos_dim).expand(
-            B, Npos, R, self.pos_dim)
-        feat = torch.cat([slot_e, cand_e, tool_e, pos_e], dim=-1)
+        # Factor the first linear projection over its four feature slices so we
+        # never allocate/compute the [B, Npos, R, D_in] concatenated GEMM.
+        w_slot, w_cand, w_tool, w_pos = self.mlp[0].weight.split(
+            (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)
+        hidden = (
+            F.linear(slot, w_slot, self.mlp[0].bias).unsqueeze(2)
+            + (F.linear(cand, w_cand) if cand.dim() == 4 else F.linear(cand, w_cand).unsqueeze(2))
+            + F.linear(tool_rows, w_tool).view(1, 1, R, -1)
+            + F.linear(pos, w_pos).view(1, Npos, 1, -1)
+        )
         # Cast to the slot dtype so the computed path and the degenerate
         # zero fallbacks agree even under autocast (the MLP may emit
         # bf16/fp16; the fallbacks keep the input dtype).
         projection = self.operand_order if order_projection is None else order_projection
-        if ((projection is not None and order_ctx is not None) or reference_ctx is not None
-                or budget is not None):
-            hidden = self.mlp[0](feat)
-            if budget is not None:
-                hidden = hidden + self.budget_projection(budget.to(hidden.dtype))[:, None, None]
-            if projection is not None and order_ctx is not None:
-                hidden = hidden + projection(order_ctx).unsqueeze(2).to(hidden.dtype)
-            if reference_ctx is not None:
-                if reference_ctx.shape[-1] == 2 * self.d_model:
-                    reference_ctx = F.pad(reference_ctx, (0, 2))
-                hidden = hidden + self.reference_choice(reference_ctx).to(hidden.dtype)
-            for index, block in enumerate(self.mlp):
-                if index:
-                    hidden = block(hidden)
-            return hidden.squeeze(-1).to(slot.dtype)
-        return self.mlp(feat).squeeze(-1).to(slot.dtype)              # [B,Npos,R]
+        if budget is not None:
+            hidden = hidden + self.budget_projection(budget.to(hidden.dtype))[:, None, None]
+        if projection is not None and order_ctx is not None:
+            hidden = hidden + projection(order_ctx).unsqueeze(2).to(hidden.dtype)
+        if reference_ctx is not None:
+            if reference_ctx.shape[-1] == 2 * self.d_model:
+                reference_ctx = F.pad(reference_ctx, (0, 2))
+            hidden = hidden + self.reference_choice(reference_ctx).to(hidden.dtype)
+        for index, block in enumerate(self.mlp):
+            if index:
+                hidden = block(hidden)
+        return hidden.squeeze(-1).to(slot.dtype)              # [B,Npos,R]
 
     def _what_bias(self, what_ctx, *, batch, device, dtype):
         if what_ctx is None:
@@ -11871,23 +11869,24 @@ class LanguageSpace(nn.Module):
         model = self._symbol_space.conceptualSpace._model
         from RowTime import compared
         chunks = (compared(model, state[0]), *state[1:])
-        state = STMChunks.stack_view(chunks)
+        state, stack_idx = STMChunks.stack_view_with_indices(chunks)
         buffer, depth = state[:2]
         B, K, D = buffer.shape
         n = min(2, K)
         window_depth = depth.clamp(0, n)
         source = (window_depth[:, None] - 1 - torch.arange(n, device=buffer.device)[None, :]).clamp_min(0)
+        window_live = torch.arange(n, device=buffer.device)[None] < window_depth[:, None]
+        window_active = window_live & row_gate.reshape(B, 1)
         from ReferenceContext import OrderReference
         from ChunkJournal import TIMELINE
         window_timelines = (torch.zeros_like(source, dtype=torch.bool) if reference_scope is None or reference_scope.shape[-1] <= TIMELINE
                             else reference_scope[..., TIMELINE].gather(1, source) > 0)
         window_ids = state[4].gather(1, source)
+        window_orders = state[2].gather(1, source)
         denotations = tuple(OrderReference(window_ids[:, i], window_timelines[:, i]) for i in range(n))
         window = buffer.gather(1, source[..., None].expand(B, n, D))
-        physical = STMChunks.stack_indices(chunks).gather(1,source)
-        _, window, held_refresh = STMChunks.refresh(chunks,physical,
-            (torch.arange(n,device=buffer.device)[None] < window_depth[:,None]) & row_gate.reshape(B,1),
-            witness=True)
+        physical = stack_idx.gather(1, source)
+        _, window, held_refresh = STMChunks.refresh(chunks, physical, window_active, witness=True)
         # Native leaves carry their projection coefficient separately. A wide
         # cube value is a present working identity, not a unit direction:
         # its Euclidean length is not an activation probability.
@@ -11905,25 +11904,42 @@ class LanguageSpace(nn.Module):
         bank = getattr(self, '_compose_primed_bank', None)
         if bank is not None:
             from SentenceUnderstanding import readback_scores
-            identities = state[4].gather(1, source)
+            bank_live = ~(bank.valid & bank.byte_valid.any(-1))
             exact = []
             for i in range(n):
                 scores = readback_scores(window[:, i].detach(), bank.codes.detach(),
                     bank.weights.detach(), percept_width=bank.percept_width, meaning_start=bank.meaning_start)
-                scores = scores.masked_fill(~(bank.valid & bank.byte_valid.any(-1)), -torch.inf)
+                scores = scores.masked_fill(bank_live, -torch.inf)
                 winner = scores.argmax(-1, keepdim=True)
-                exact.append((identities[:, i] >= 0)
-                    & (bank.rows.gather(1, winner).squeeze(1) == identities[:, i])
+                exact.append((window_ids[:, i] >= 0)
+                    & (bank.rows.gather(1, winner).squeeze(1) == window_ids[:, i])
                     & (scores.gather(1, winner).squeeze(1) > 0))
-            live = torch.arange(n, device=buffer.device)[None] < window_depth[:, None]
-            stop_exact = ((torch.stack(exact, -1) | ~live).all(-1)
+            stop_exact = ((torch.stack(exact, -1) | ~window_live).all(-1)
                           & (depth > 0) & (depth <= n))
         references = None
         if reference_scope is not None:
             from ReferenceContext import prepare_operands
-            reference_bank = self._reference_bank._replace(
-                values=compared(model, self._reference_bank.values),
-                query=compared(model, self._reference_bank.query))
+            raw_bank = self._reference_bank
+            _present_fn = getattr(model, 'present_code', None)
+            present_code = _present_fn() if callable(_present_fn) else None
+            cache = self.__dict__.get('_compared_ref_bank_cache')
+            cache_key = (
+                id(raw_bank),
+                id(raw_bank.values),
+                getattr(raw_bank.values, '_version', None),
+                id(raw_bank.query),
+                getattr(raw_bank.query, '_version', None),
+                id(present_code),
+                getattr(present_code, '_version', None),
+            )
+            if not torch.compiler.is_compiling() and cache is not None and cache[0] == cache_key:
+                reference_bank = cache[3]
+            else:
+                reference_bank = raw_bank._replace(
+                    values=compared(model, raw_bank.values),
+                    query=compared(model, raw_bank.query))
+                if not torch.compiler.is_compiling():
+                    self.__dict__['_compared_ref_bank_cache'] = (cache_key, raw_bank, present_code, reference_bank)
             scopes = reference_scope[:,:,:2].gather(1, source[..., None].expand(B, n, 2))
             positions = depth[:, None] - 1 - source
             live_positions = depth[:, None] - 1 - torch.arange(K, device=buffer.device)[None]
@@ -11945,7 +11961,7 @@ class LanguageSpace(nn.Module):
                     ClauseScope.UNINTERPRETED_LEAF, 0), scopes[..., 1]), -1)
             binds = any(getattr(rule, 'method_name', None) == 'bind' for rule in self._compose_binary_rules)
             references = prepare_operands(window, scopes[..., 1], scopes[..., 0], positions,
-                                          orders=orders.gather(1, source),
+                                          orders=window_orders,
                                           rules=self._compose_binary_rules, unary_rules=self._compose_unary_rules,
                                           bank=reference_bank,
                                           chunk_state=chunks, source=source, signable=signable,
@@ -11957,7 +11973,7 @@ class LanguageSpace(nn.Module):
                                           live=(buffer, reference_scope[..., 1], orders,
                                                 reference_scope[..., 0].bitwise_and(1) != 0, live_positions,
                                                 reference_scope[..., 0].bitwise_and(16) != 0),
-                                          active=(torch.arange(n, device=buffer.device)[None] < window_depth[:, None]) & row_gate.reshape(B, 1))
+                                          active=window_active)
         structural_context = self._structural_context(phase='compose', input_stream=buffer)
         if structural_context is not None and case_state is not None:
             from dataclasses import replace
@@ -11971,9 +11987,8 @@ class LanguageSpace(nn.Module):
             whole = form_bank.read_presence(spans)
             pair_span = torch.stack((torch.minimum(spans[:, :-1, 0], spans[:, 1:, 0]),
                                      torch.maximum(spans[:, :-1, 1], spans[:, 1:, 1])), -1)
-            stamps = state[2].gather(1, source)
-            form_context = {1: (*whole, (stamps,)),
-                            2: (*form_bank.read_presence(pair_span), (stamps[:, :-1], stamps[:, 1:])),
+            form_context = {1: (*whole, (window_orders,)),
+                            2: (*form_bank.read_presence(pair_span), (window_orders[:, :-1], window_orders[:, 1:])),
                             'references': {1: (OrderReference(window_ids, window_timelines),),
                                 2: (OrderReference(window_ids[:, :-1], window_timelines[:, :-1]),
                                     OrderReference(window_ids[:, 1:], window_timelines[:, 1:]))}}
@@ -11998,9 +12013,8 @@ class LanguageSpace(nn.Module):
             # Keep the raw presence/projection coefficient for identity operators
             # and the explicit gained coefficient for their consumer view.
             raw_activation = window.ne(0).any(-1).to(window) if window_activations is None else window_activations
-            occupied = torch.arange(n, device=buffer.device)[None] < window_depth[:, None]
-            content_activations = raw_activation * symbol_read.gains(window, occupied,
-                identities=state[4].gather(1, source), orders=state[2].gather(1, source))
+            content_activations = raw_activation * symbol_read.gains(window, window_live,
+                identities=window_ids, orders=window_orders)
         arguments = dict(depth=window_depth, slots=stop_slots, symbol_read=symbol_read,
             occupation=(None if occupation is None else occupation.gather(1,
                 source[..., None].expand(B, n, occupation.shape[-1]))),
