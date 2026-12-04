@@ -482,7 +482,8 @@ def _field_trial(words, returned, *, available=True, meaning_start=None):
         _publish_sentence_scratch=lambda state: None, _trial_understanding=lambda *args: record,
         _tensor_pushed_ideas=words, _sentence_field=None,
         _sentence_observation=lambda *args, record, incoming_trust: dict(record=record,
-            entries=(None,), clauses=(None,), meanings=(None,), reference_plans=()))
+            entries=(None,), clauses=(None,), meanings=(None,), reference_plans=(),
+            arrival_count=torch.full((1,), 2)))
     def reverse(carrier, *, field):
         percepts = events(field)
         # Each concept's retained support is its byte's pasted amount at its
