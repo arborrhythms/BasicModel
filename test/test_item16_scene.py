@@ -179,9 +179,16 @@ def test_s1_every_range_is_where_it_was(name):
     then, now = _before()[name], _ranges(name)
     assert "error" not in now, (name, now)
     assert "scene" not in now["ranges"]
-    assert now["capacity"] == then["capacity"] and now["period"] == then["period"], name
-    assert {k: v["addresses"] for k, v in now["ranges"].items()} == \
-        {k: v["addresses"] for k, v in then["ranges"].items()}, name
+    # The conceptual range has an address for each place of a row's tree
+    # (item 1.4: twice the vine's entries, STMChunks.nodes). It is the last
+    # range, so it and the capacity grow by the entries it had and every
+    # other range is where it was.
+    addresses = {k: list(v["addresses"]) for k, v in then["ranges"].items()}
+    grown = addresses["conceptual"][1] - addresses["conceptual"][0]
+    assert addresses["conceptual"][1] == max(hi for _, hi in addresses.values())
+    addresses["conceptual"][1] += grown
+    assert now["capacity"] == then["capacity"] + grown and now["period"] == then["period"], name
+    assert {k: list(v["addresses"]) for k, v in now["ranges"].items()} == addresses, name
     boxes = now["ranges"]
     assert boxes["text"]["origin"] == [1, 0, 0]
     for own in ("parts", "wholes", "conceptual"):
