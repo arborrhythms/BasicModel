@@ -111,7 +111,6 @@ def test_native_train_keeps_last_grounding_and_recognizes_it_across_ten_epochs(t
 
     path = tmp_path / 'one-document.xml'
     tree = ET.parse(Path(__file__).resolve().parents[1] / 'data/MM_corpus_orders.xml')
-    tree.find('./architecture/training/packSentences').text = 'true'
     tree.find('./architecture/training/numWorkers').text = '0'
     tree.write(path)
     TheData.load('curriculum', dat={'corpusManifest': str(manifest(tmp_path, [

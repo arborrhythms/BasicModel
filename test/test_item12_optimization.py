@@ -1326,3 +1326,125 @@ def test_step3_output_only_batches_explore_paths(monkeypatch):
     added_names = [a[0] for a, _ in model.errors.added]
     assert added_names.count('answer') >= 1
     assert added_names.count('output.walk_credit') == 2
+
+
+@pytest.mark.usefixtures('taught_models')
+def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, monkeypatch, eager_reading):
+    """Across single-sentence bricks with hard_eos=[False], MTM, LTM, STM, and
+    discourse situation_references update at brick end and carry into Brick 2's
+    reference bank until hard_eos=[True].
+    """
+    from test_meronomy_ladder import _build_ladder_variant
+    from reading_fixtures import force_absolute_reading, read_in_source_order
+    from nomination_fixtures import nominated_sentences
+    from data import SentenceStreamDataset
+    import util
+
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    model = _build_ladder_variant(tmp_path, 'step4_cross_brick', [
+        ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
+        ('<serialWordCapacity>8</serialWordCapacity>', '<serialWordCapacity>16</serialWordCapacity>'),
+        ('<serialWordBuckets>8</serialWordBuckets>', '<serialWordBuckets>16</serialWordBuckets>'),
+    ])
+    model._tensor_peer_while_eager = True
+    model._chart_compose_per_word = lambda: None
+    model._install_unit_span_fn()
+    model.inputSpace.data.has_supervised_outputs = False
+    read_in_source_order(model, monkeypatch)
+    force_absolute_reading(model)
+    try:
+        nominated_sentences(model, ['1 plus 2', '3 plus 4'])
+        optimizer = model.getOptimizer(lr=1e-4)
+        discourse = model.symbolSpace.expectation
+        store = model.symbolSpace.ltm_store
+        ltm_before = len(store)
+
+        observed_refs = []
+        orig_bank = model._sentence_reference_bank
+
+        def spy_bank(active, like):
+            bank = orig_bank(active, like)
+            observed_refs.append(int(bank.valid[0].sum().item()))
+            return bank
+
+        monkeypatch.setattr(model, '_sentence_reference_bank', spy_bank)
+
+        # Brick 1: non-final sentence (hard_eos=[False])
+        raw1 = model.inputSpace.prepInput(['1 plus 2'])
+        model.runBatch(
+            train=True, batchSize=1, optimizer=optimizer, split='runtime',
+            source_rows=[[0]], batch_override=(raw1, torch.zeros(1, 1, 0)),
+        )
+        refs_after_brick1 = len(discourse.situation_references(0))
+        ltm_after_brick1 = len(store)
+        stm_norm_after_brick1 = float(model.conceptualSpace.stm._live_buffer[0].abs().sum().item())
+        assert refs_after_brick1 == 1
+        assert ltm_after_brick1 > ltm_before
+        assert stm_norm_after_brick1 > 0.0
+
+        model.flush_word_buffers()
+        model.dispatch_sentence_soft_reset([False])
+        model.dispatch_per_row_reset([False])
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+        assert len(discourse.situation_references(0)) == 1
+        assert len(store) == ltm_after_brick1
+
+        # Brick 2: sees Brick 1's referent in _sentence_reference_bank
+        observed_refs.clear()
+        raw2 = model.inputSpace.prepInput(['3 plus 4'])
+        model.runBatch(
+            train=True, batchSize=1, optimizer=optimizer, split='runtime',
+            source_rows=[[1]], batch_override=(raw2, torch.zeros(1, 1, 0)),
+        )
+        assert len(discourse.situation_references(0)) == 2
+        assert len(store) > ltm_after_brick1
+        assert any(count >= 1 for count in observed_refs), f"Brick 2 bank never saw Brick 1 referent: {observed_refs}"
+
+        # Hard EOS at document end clears discourse chain
+        model.flush_word_buffers()
+        model.dispatch_sentence_soft_reset([True])
+        model.dispatch_per_row_reset([True])
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+        assert len(discourse.situation_references(0)) == 0
+
+        # Also verify runEpoch on a 2-sentence 1-document stream runs 2 bricks without hard reset in between
+        soft_calls = []
+        orig_soft = model.dispatch_sentence_soft_reset
+
+        def spy_soft(hard_eos=None):
+            soft_calls.append(list(hard_eos) if hard_eos is not None else None)
+            return orig_soft(hard_eos)
+
+        monkeypatch.setattr(model, 'dispatch_sentence_soft_reset', spy_soft)
+        stream = SentenceStreamDataset(['1 plus 2', '3 plus 4'], 1, document_ids=[0, 0])
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda **_kw: SimpleNamespace(dataset=stream))
+        model.runEpoch(optimizer, batchSize=1, split='train')
+        assert soft_calls == [[False], [True]], f"unexpected hard_eos sequence: {soft_calls}"
+        assert len(discourse.situation_references(0)) == 0
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+        torch._dynamo.reset()
+
+
+def test_step4_no_packed_sentence_or_saved_hooks():
+    """Verify packSentences, packed cursor/masks, and saved_tensors_hooks are removed."""
+    import inspect
+    import SentenceCompose
+    from Models import BasicModel
+    from Spaces import InputSpace
+    from data import SentenceStreamDataset
+
+    for rel in ('data/model.xml', 'data/model.xsd', 'data/BasicModel.xml'):
+        text = (ROOT / rel).read_text(encoding='utf-8')
+        assert 'packSentences' not in text, f'packSentences found in {rel}'
+
+    assert not hasattr(SentenceCompose, 'saved_sentence_values')
+    assert not hasattr(InputSpace, 'prepPackedInput')
+    assert not hasattr(SentenceStreamDataset, 'next_packed_tick')
+    assert not hasattr(SentenceStreamDataset, 'packed_done')
+    assert not hasattr(BasicModel, 'dispatch_packed_soft_reset')
+    src = inspect.getsource(BasicModel._choose_selected_thought_action)
+    assert 'saved_tensors_hooks' not in src

@@ -20,8 +20,7 @@ from test_compiled_word_chunk import _stage_fullgraph_tensor_peer  # noqa: E402
 
 def _traversal_model(tmp_path):
     m = _build_ladder_variant(tmp_path, "recon", [
-        ("<packSentences>false</packSentences>",
-         "<packSentences>false</packSentences>\n      <reconstructInLoop>true</reconstructInLoop>")])
+        ("<training>", "<training>\n      <reconstructInLoop>true</reconstructInLoop>")])
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
     # keep the recovered-idea slab (diagnostic; training carries only sums)
@@ -186,10 +185,10 @@ def test_native_identity_audit_accepts_bank_words_and_rejects_unknown_content(tm
         m.End(); m.symbolSpace.soft_reset()
 
 
-def _stage_packed(m, rows):
-    """Stage packed rows the way runEpoch's packed cursor does."""
+def _stage_sentences(m, rows):
+    """Stage sentence rows the way runEpoch's sentence cursor does."""
     m._start_spaces_for_forward()
-    raw = m.inputSpace.prepPackedInput(rows)
+    raw = m.inputSpace.prepInput(rows)
     m._staged_in_sub = m._lex_embed_stem(raw)
     symbol = m.symbolSpace
     if not getattr(symbol, "_per_sentence_initialized", False):
@@ -227,48 +226,44 @@ def _replay_operand_rows(m):
     _rules, arities, mask = trace.choices()
     active = m.inputSpace._word_active_mask
     leaves = m.inputSpace._ar_grammar_leaf_mask
-    ids = m.inputSpace._packed_sentence_ids
     rows = m._word_symbol_rows()
     width = int(active.shape[1])
     closing_width = 2 * int(m.conceptualSpace.stm.capacity)
     expected = {}
     for b in range(int(active.shape[0])):
         words = active[b].nonzero().flatten().tolist()
-        for sid in sorted(set(ids[b, words].tolist())):
-            sentence = [w for w in words if int(ids[b, w]) == sid]
-            stack = []
+        stack = []
 
-            def fold(slot):
-                if not bool(mask[b, slot]):
-                    return
-                if int(arities[b, slot]) == 2:
-                    assert len(stack) >= 2, (b, slot, stack)
-                    expected[b, slot] = (stack[1], stack[0])
-                    stack[:2] = [-1]
-                else:
-                    assert int(arities[b, slot]) == 1 and stack
-                    position = int(trace._choice_positions[b, slot])
-                    assert 0 <= position < len(stack)
-                    stack[position] = -1
+        def fold(slot):
+            if not bool(mask[b, slot]):
+                return
+            if int(arities[b, slot]) == 2:
+                assert len(stack) >= 2, (b, slot, stack)
+                expected[b, slot] = (stack[1], stack[0])
+                stack[:2] = [-1]
+            else:
+                assert int(arities[b, slot]) == 1 and stack
+                position = int(trace._choice_positions[b, slot])
+                assert 0 <= position < len(stack)
+                stack[position] = -1
 
-            for w in sentence:
-                if leaves is None or bool(leaves[b, w]):
-                    stack.insert(0, int(rows[b, w]))
-                fold(3 * w)
-                fold(3 * w + 1)
-                fold(3 * w + 2)
-            hi = sentence[-1]
-            base = 3 * width if hi == words[-1] else 3 * width + (hi + 1) * closing_width
-            for k in range(closing_width):
-                fold(base + k)
-            assert len(stack) == 1, (b, sid, stack)
+        for w in words:
+            if leaves is None or bool(leaves[b, w]):
+                stack.insert(0, int(rows[b, w]))
+            fold(3 * w)
+            fold(3 * w + 1)
+            fold(3 * w + 2)
+        base = 3 * width
+        for k in range(closing_width):
+            fold(base + k)
+        assert len(stack) == 1, (b, stack)
     return expected
 
 
 @pytest.mark.slow
 @pytest.mark.usefixtures('eager_reading')
-def test_packed_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, monkeypatch):
-    """Codex item 4: real packed endings retain the operands of the fold,
+def test_sentence_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, monkeypatch):
+    """Codex item 4: real endings retain the operands of the fold,
     including a known leaf beside a composite, before reducing the stack."""
     m = _build_ladder_variant(tmp_path, "operand_rows", [
         ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>32</serialWordCapacity>"),
@@ -278,7 +273,7 @@ def test_packed_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, mo
     m._install_unit_span_fn()
     _select_completed_binary_path(m)
     try:
-        _stage_packed(m, [["aa bb cc dd ee", "ff gg hh ii jj"], ["kk ll mm", "nn oo"]])
+        _stage_sentences(m, ["aa bb cc dd ee", "kk ll mm"])
         # Keep the final lexical leaf beside an older unary-rewritten
         # constituent until the closing. Every active round still applies a
         # legal joint choice; there is no per-position unary/no-op layer.
@@ -287,14 +282,12 @@ def test_packed_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, mo
         operation = language.language_layer.operation_layer
         ordinary = language.choose_operation
         leaves = m.inputSpace._ar_grammar_leaf_mask.bool()
-        sentence_ids = m.inputSpace._packed_sentence_ids
         width = int(leaves.shape[1])
         positions = torch.arange(width, device=leaves.device)
         later = positions[None, :] > positions[:, None]
-        same_sentence = sentence_ids[:, :, None] == sentence_ids[:, None, :]
         # A word's accepted leaf can precede its last raw tile. Retain the
         # final accepted leaf of each sentence, not the final raw tile.
-        ends = leaves & ~(same_sentence & later & leaves[:, None, :]).any(-1)
+        ends = leaves & ~(later & leaves[:, None, :]).any(-1)
         monkeypatch.setattr(m, "_compose_masked_action", lambda slot, depth:
                             torch.as_tensor(slot, device=depth.device).expand_as(depth))
 
@@ -330,10 +323,6 @@ def test_packed_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, mo
         closing_width = 2 * int(m.conceptualSpace.stm.capacity)
         assert any(slot < 3 * width for _, slot in expected)  # per-word folds
         assert any(3 * width <= slot < 3 * width + closing_width for _, slot in expected)
-        intermediate = {key: value for key, value in expected.items()
-                        if key[1] >= 3 * width + closing_width}
-        assert intermediate and any(min(pair) < 0 <= max(pair)
-                                    for pair in intermediate.values())
         for (b, slot), pair in expected.items():
             actual = (int(trace._choice_left_rows[b, slot]),
                       int(trace._choice_right_rows[b, slot]))
@@ -387,14 +376,13 @@ def _compiled_record_reconstruction(model, records):
 
 
 @pytest.mark.slow
-def test_packed_rows_reconstruct_each_sentence_separately(tmp_path):
-    """Requirement 3: one traversal per completed sentence; packed rows keep
+def test_sentence_rows_reconstruct_separately(tmp_path):
+    """Requirement 3: one traversal per completed sentence; independent rows keep
     separate per-sentence costs with identical eager/compiled decoding."""
     m = _build_ladder_variant(tmp_path, "recon16", [
         ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
         ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
-        ("<packSentences>false</packSentences>",
-         "<packSentences>false</packSentences>\n      <reconstructInLoop>true</reconstructInLoop>")])
+        ("<training>", "<training>\n      <reconstructInLoop>true</reconstructInLoop>")])
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
     m._recon_keep_ideas = True
@@ -403,23 +391,18 @@ def test_packed_rows_reconstruct_each_sentence_separately(tmp_path):
     # Sampling a different path is not a reconstruction parity failure.
     _select_completed_binary_path(m)
     captured = _capture_scored_records(m)
-    _stage_packed(m, [["12 plus 1", "3 plus 4"], ["ab cd"]])
+    _stage_sentences(m, ["12 plus 1", "ab cd"])
     with torch.no_grad(), m._sentence_run():
         out = m._forward_with_compiled_sentence_state(None)
     m._publish_compiled_sentence_state(out)
     isp = m.inputSpace
-    ids = isp._packed_sentence_ids
     active = isp._word_active_mask
-    assert int(ids[0].max()) == 1 and int(ids[1].max()) == 0
-    costs = m._recon_sentence_costs                      # [B, slots]
+    assert isp._sentence_present_mask.tolist() == [True, True]
+    costs = m._recon_sentence_costs                      # [B, 1]
     assert bool(torch.isfinite(costs).all())
-    assert costs.shape[0] == 2 and costs.shape[1] >= 2
+    assert costs.shape[0] == 2 and costs.shape[1] >= 1
     assert torch.isfinite(m._recon_ideas).all()
     assert not m._recon_ideas[~active].any()
-    # Untrained free decoding may omit leaves; packed ownership and the
-    # compiled/eager numerical boundary must still agree exactly.
-    # Row 1 has one sentence: its second slot carries no cost.
-    assert float(costs[1, 1]) == 0.0
     eager_ideas, eager_costs = m._recon_ideas.clone(), costs.clone()
     records = list(captured.values())
     try:

@@ -118,15 +118,12 @@ def prepare(model, surface, spans, cover):
     valid = torch.arange(extents.shape[2], device=extents.device) < counts[..., None]
     active = valid.any(-1)
     isp._finalize_sentence_word_layout(active)
-    sentences = isp._packed_sentence_ids
-    forms, words, protected = torch.zeros_like(valid), torch.zeros_like(active), {}
-    drawn = False
-    for sid in range(isp._packed_sentence_slot_mask.shape[1]):
-        draw = model.omission.draw(valid & (sentences == sid)[..., None], training=model.training)
-        drawn = drawn or draw.drawn
-        forms |= draw.forms
-        words |= draw.words
-        protected[sid] = draw.protected
+    sentences = torch.where(active, 0, -1)
+    draw = model.omission.draw(valid, training=model.training)
+    drawn = draw.drawn
+    forms = draw.forms
+    words = draw.words
+    protected = {0: draw.protected}
     raw_target = model._staged_concepts_in.detach().clone()
     model._omission_prepared = dict(raw=raw_target, units=units,
         draw=Draw(words, forms, protected, drawn), sentences=sentences.detach().clone())
@@ -198,9 +195,8 @@ def stage(model):
         active = isp._word_active_mask
         forms = torch.zeros_like(valid)
         protected = active.new_full((len(active),), -1, dtype=torch.long)
-        slots = isp._packed_sentence_slot_mask.shape[1]
-        prepared['draw'] = Draw(torch.zeros_like(active), forms, dict.fromkeys(range(slots), protected), False)
-        prepared['sentences'] = isp._packed_sentence_ids.detach().clone()
+        prepared['draw'] = Draw(torch.zeros_like(active), forms, {0: protected}, False)
+        prepared['sentences'] = torch.where(active, 0, -1)
     source = ps._forward_input
     # The element stem emits fresh byte, address and extent tensors for each
     # presentation. Later attention may replace entries in the opening dict.

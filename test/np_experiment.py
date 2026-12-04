@@ -274,7 +274,7 @@ def run(args):
                                    What.present(b,split=split) for b in range(len(batch)))
                     with observe(model) as captured, torch.set_grad_enabled(training), (
                             prompt_need(model,prompts) if asked else nullcontext()):
-                        inputs=model.inputSpace.prepPackedInput([[row['text']] for row in batch])
+                        inputs=model.inputSpace.prepInput([row['text'] for row in batch])
                         model.runBatch(train=training,optimizer=optimizer if training else None,
                             batchNum=len(progress),batchSize=len(batch),split=split,
                             batch_override=(inputs,torch.zeros(len(batch),1) if training and asked else torch.empty(len(batch),0)),

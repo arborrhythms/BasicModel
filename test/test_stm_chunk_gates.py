@@ -176,7 +176,7 @@ def test_prepend_transients_do_not_prime_or_place_and_promoted_symbol_registers(
         entries.stage_words(name,torch.tensor([[rows[0]]]))
     entries.stage_words('lookup_atoms',cs.similarity_codebook.W[rows[:1]][None])
     entries.stage_words('lookup_sentence_ids',torch.zeros(1,1,dtype=torch.long))
-    isp = SimpleNamespace(symbol_entries=entries,_packed_sentence_slot_mask=torch.ones(1,1,dtype=torch.bool),
+    isp = SimpleNamespace(symbol_entries=entries,_sentence_present_mask=torch.ones(1,dtype=torch.bool),
                           data=SimpleNamespace(inputLength=32))
     class Model:
         _prime_sentence_symbols = BasicModel._prime_sentence_symbols

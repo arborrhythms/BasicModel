@@ -205,18 +205,25 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
         # written as a second root beside its clause.
         from nomination_fixtures import nominated_forms
         nominated_forms(model, ['1 plus 2', '3 plus 4'])
-        inputs = model.inputSpace.prepPackedInput([['1 plus 2', '3 plus 4']])
         from types import SimpleNamespace
         from reading_fixtures import capture_operation_traces
         with capture_operation_traces(model) as traces:
-            model.runBatch(train=False, batchSize=1, split='runtime',
-                           batch_override=(inputs, torch.zeros(1, 1, 0)))
+            for idx, sent in enumerate(('1 plus 2', '3 plus 4')):
+                inputs = model.inputSpace.prepInput([sent])
+                model.runBatch(train=False, batchSize=1, split='runtime',
+                               batch_override=(inputs, torch.zeros(1, 1, 0)))
+                assert (model._tensor_sentence_roots_depth[0, :1] > 0).all()
+                if idx == 0:
+                    model.flush_word_buffers()
+                    model.dispatch_sentence_soft_reset([False])
+                    model.dispatch_per_row_reset([False])
+                    model.dispatch_soft_reset()
+                    model.post_tick_compact()
         # A completed sentence can own embedded clause rows. Count its
         # two root writes, preserving the nested rows the grammar chose.
         assert len(completed) == 2 and len(set(completed)) == 2
         assert all(store.row(row)['meaning'] is not None for row in completed)
         assert len(store) + len(store.parts) - before >= 2
-        assert (model._tensor_sentence_roots_depth[0, :2] > 0).all()
         # The caller observes the open readings; the completed rows discard
         # their operation records. Retain the same unary-execution assertion.
         trace = SimpleNamespace(**{name: torch.cat([getattr(item, name) for item in traces], 1)

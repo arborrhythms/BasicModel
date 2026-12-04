@@ -99,24 +99,24 @@ def test_tick_prefetcher_preserves_exhaustion_after_full_queue():
         prefetcher.close()
 
 
-def test_packed_streams_preserve_row_chronology_and_whole_sentences():
-    """Variable packs never transpose, sort, split, or clip a row's stream."""
+def test_sentence_streams_preserve_row_chronology_and_whole_sentences():
+    """Sentence cursor emits one complete chronological sentence per row without splitting or clipping."""
     sentences = [
         f"r{row}_t{time} " + " ".join(["w"] * (time + 1))
         for row in range(2) for time in range(5)
     ]
-    ds = SentenceStreamDataset(sentences, num_streams=2)
+    ds = SentenceStreamDataset(sentences, num_streams=2, document_ids=[0] * 5 + [1] * 5)
 
     def words(value):
         return len(str(value).split())
 
     seen = [[], []]
-    while not ds.packed_done():
-        rows, outputs, hard_eos = ds.next_packed_tick(9, words)
+    while not ds.all_done():
+        rows, outputs, hard_eos = ds.next_tick(max_words=9, word_counter=words)
         assert outputs is None
-        for b, row in enumerate(rows):
-            assert sum(words(sentence) for sentence in row) <= 9
-            seen[b].extend(row)
+        for b, sentence in enumerate(rows):
+            assert words(sentence) <= 9
+            seen[b].append(sentence)
         assert hard_eos == [
             len(seen[b]) == ds.stream_length for b in range(2)]
 
@@ -124,63 +124,62 @@ def test_packed_streams_preserve_row_chronology_and_whole_sentences():
     assert seen[1] == sentences[5:10]
 
 
-def test_packed_stream_progress_tracks_consumed_sentences():
+def test_sentence_stream_progress_tracks_consumed_sentences():
     ds = SentenceStreamDataset(
         ["a", "b", "c", "d", "e", "f"], num_streams=2)
     assert ds.progress() == 0.0
-    rows, _, _ = ds.next_packed_tick(
-        2, lambda value: len(value.split()))
-    assert rows == [["a", "b"], ["d", "e"]]
+    rows, _, _ = ds.next_tick(
+        max_words=2, word_counter=lambda value: len(value.split()))
+    assert rows == ["a", "d"]
+    assert ds.progress() == pytest.approx(2 / 6)
+    ds.next_tick(max_words=2, word_counter=lambda value: len(value.split()))
     assert ds.progress() == pytest.approx(4 / 6)
-    ds.next_packed_tick(2, lambda value: len(value.split()))
+    ds.next_tick(max_words=2, word_counter=lambda value: len(value.split()))
     assert ds.progress() == 1.0
 
 
-def test_packed_stream_refuses_one_oversized_sentence():
+def test_sentence_stream_refuses_one_oversized_sentence():
     ds = SentenceStreamDataset(
         ["one two three four", "ok"], num_streams=1)
     with pytest.raises(ValueError, match="refusing to clip"):
-        ds.next_packed_tick(3, lambda value: len(value.split()))
+        ds.next_tick(max_words=3, word_counter=lambda value: len(value.split()))
 
 
-def test_packed_stream_skips_zero_word_separators_in_place():
+def test_sentence_stream_skips_zero_word_separators_in_place():
     ds = SentenceStreamDataset(
-        ["first", "   ", "second", "\n", "third"], num_streams=1)
-    rows, _, hard = ds.next_packed_tick(
-        2, lambda value: len(value.split()))
-    assert rows == [["first", "second"]]
+        ["first", "   ", "second", "\n", "third"], num_streams=1, document_ids=[0] * 5)
+    counter = lambda value: len(value.split())
+    rows, _, hard = ds.next_tick(max_words=2, word_counter=counter)
+    assert rows == ["first"]
     assert hard == [False]
-    rows, _, hard = ds.next_packed_tick(
-        2, lambda value: len(value.split()))
-    assert rows == [["third"]]
+    rows, _, hard = ds.next_tick(max_words=2, word_counter=counter)
+    assert rows == ["second"]
+    assert hard == [False]
+    rows, _, hard = ds.next_tick(max_words=2, word_counter=counter)
+    assert rows == ["third"]
     assert hard == [True]
 
 
-def test_packed_stream_respects_raw_byte_capacity():
+def test_sentence_stream_respects_raw_byte_capacity():
     ds = SentenceStreamDataset(
-        ["aaaa", "bbbb", "c", "d"], num_streams=1)
-    rows, _, hard = ds.next_packed_tick(
-        10, lambda value: 1, max_bytes=9)
-    # One joining space means 4 + 1 + 4 exactly fills the raw slab.
-    assert rows == [["aaaa", "bbbb"]]
-    assert hard == [False]
-    rows, _, hard = ds.next_packed_tick(
-        10, lambda value: 1, max_bytes=9)
-    assert rows == [["c", "d"]]
-    assert hard == [True]
+        ["aaaa", "bbbbbbbbbb"], num_streams=1)
+    rows, _, _ = ds.next_tick(
+        max_words=10, word_counter=lambda value: 1, max_bytes=9)
+    assert rows == ["aaaa"]
+    with pytest.raises(ValueError, match="byte capacity"):
+        ds.next_tick(max_words=10, word_counter=lambda value: 1, max_bytes=9)
 
 
-def test_packed_stream_respects_fixed_root_slot_capacity():
+def test_sentence_stream_respects_document_boundaries_for_hard_eos():
     ds = SentenceStreamDataset(
-        ["a", "b", "c", "d", "e"], num_streams=1)
-    rows, _, hard = ds.next_packed_tick(
-        10, lambda value: 1, max_sentences=3)
-    assert rows == [["a", "b", "c"]]
-    assert hard == [False]
-    rows, _, hard = ds.next_packed_tick(
-        10, lambda value: 1, max_sentences=3)
-    assert rows == [["d", "e"]]
-    assert hard == [True]
+        ["doc0 s0", "doc0 s1", "doc1 s0"], num_streams=1, document_ids=[0, 0, 1])
+    rows, _, hard = ds.next_tick(max_words=10, word_counter=lambda value: 1)
+    assert rows == ["doc0 s0"] and hard == [False]
+    rows, _, hard = ds.next_tick(max_words=10, word_counter=lambda value: 1)
+    assert rows == ["doc0 s1"] and hard == [True]
+    rows, _, hard = ds.next_tick(max_words=10, word_counter=lambda value: 1)
+    assert rows == ["doc1 s0"] and hard == [True]
+    assert ds.all_done()
 
 
 def test_loadshards_preserves_order(tmp_path, monkeypatch):

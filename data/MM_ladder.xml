@@ -112,7 +112,6 @@
            sentences into a W256 brick. Sentences remain chronological within
            a row, and row-local soft reset endings every sentence boundary. -->
       <batchSize>8</batchSize>
-      <packSentences>false</packSentences>
       <!-- One CPU producer thread with a two-tick in-flight budget: one tick
            consumed by the model while the next is buffered. -->
       <numWorkers>2</numWorkers>

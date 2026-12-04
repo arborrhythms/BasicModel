@@ -111,7 +111,7 @@ def recovery_data():
 
 def reset(model, batch_size=4):
     model.flush_word_buffers()
-    model.dispatch_packed_soft_reset([True]*batch_size)
+    model.dispatch_sentence_soft_reset([True]*batch_size)
     model.dispatch_per_row_reset([True]*batch_size)
     model.dispatch_soft_reset()
     model.post_tick_compact()
@@ -427,11 +427,18 @@ def present_documents(model, docs, *, optimizer=None, labels=None, recovery_labe
                 indices[-1].append(len(addresses))
                 addresses.append(dict(document=doc['id'],sentence=sid,document_key=doc['id'],sentence_index=sid,split=split))
         data=model.inputSpace.data;data.has_supervised_outputs=False;data.source_addresses={split:addresses}
+        max_sents=max(len(d['sentences']) for d in batch)
         with native_observer(model) as capture, observed_rows(model) as (rows,banks), torch.set_grad_enabled(training):
-            inputs=model.inputSpace.prepPackedInput([d['sentences'] for d in batch])
-            model.runBatch(train=training,optimizer=optimizer,batchNum=offset//4,batchSize=B,split=split,
-                batch_override=(inputs,torch.empty(B,0)),source_rows=indices,
-                questions=tuple(What.present(b,split=split) for b in range(B)))
+            for s_idx in range(max_sents):
+                step_texts=[d['sentences'][s_idx] if s_idx<len(d['sentences']) else '' for d in batch]
+                step_rows=[[indices[b][s_idx]] if s_idx<len(indices[b]) else [] for b in range(B)]
+                inputs=model.inputSpace.prepInput(step_texts)
+                model.runBatch(train=training,optimizer=optimizer,batchNum=offset//4,batchSize=B,split=split,
+                    batch_override=(inputs,torch.empty(B,0)),source_rows=step_rows,
+                    questions=tuple(What.present(b,split=split) for b in range(B)))
+                if s_idx+1<max_sents:
+                    model.flush_word_buffers(); model.dispatch_sentence_soft_reset([False]*B)
+                    model.dispatch_soft_reset(); model.post_tick_compact()
         if labels:
             for b,doc in enumerate(batch):
                 label=labels[doc['id']];obs=grade_capture(label,capture,b)

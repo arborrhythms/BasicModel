@@ -15,8 +15,7 @@ def prepared_model(monkeypatch, *, sentence):
     model = SimpleNamespace(
         inputSpace=SimpleNamespace(_ar_embedded_N=torch.eye(2)[None],
             _word_active_mask=torch.ones(1, 2, dtype=torch.bool),
-            _ar_word_part_offsets=torch.tensor([[[0, 3], [4, 7]]]),
-            _packed_sentence_ids=torch.zeros(1, 2, dtype=torch.long)),
+            _ar_word_part_offsets=torch.tensor([[[0, 3], [4, 7]]])),
         conceptualSpace=SimpleNamespace(),
         perceptualSpace=SimpleNamespace(_forward_input={'word_texts': [['red', 'cat']],
             'word_intervals': [[(0, 3), (4, 7)]]}),

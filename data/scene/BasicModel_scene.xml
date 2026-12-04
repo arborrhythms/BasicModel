@@ -123,11 +123,9 @@
     <training>
       <numEpochs>1</numEpochs>
       <seed>42</seed>
-      <!-- Each of 28 contiguous corpus streams packs consecutive complete
-           sentences into a W256 brick. Sentences remain chronological within
-           a row, and row-local soft reset endings every sentence boundary. -->
-      <batchSize>28</batchSize>
-      <packSentences>true</packSentences>
+      <!-- Each of 28 contiguous corpus streams reads one complete sentence
+           per row into a brick, and row-local soft reset closes each sentence boundary. -->
+      <batchSize>0</batchSize>
       <!-- One CPU producer thread with a two-tick in-flight budget: one tick
            consumed by the model while the next is buffered. -->
       <numWorkers>2</numWorkers>
@@ -279,6 +277,7 @@
 
   <SymbolSpace>
     <ltmCapacity>262144</ltmCapacity>
+    <relationCapacity>131072</relationCapacity>
     <language>
       <grammar>complete.grammar</grammar>
     </language>

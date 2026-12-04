@@ -888,10 +888,6 @@
       <xs:element name="batchSize" type="xs:nonNegativeInteger" minOccurs="0"/>
       <!-- Fraction of available machine/allocator memory reserved for auto batchSize. -->
       <xs:element name="batchMemoryShare" type="unitInterval" minOccurs="0"/>
-      <!-- Pack consecutive complete sentences independently within each
-           contiguous batch row up to serialWordCapacity. The compiled brick
-           owns row-local soft sentence boundaries; no sentence is clipped. -->
-      <xs:element name="packSentences" type="xs:boolean" minOccurs="0"/>
       <!-- DataLoader prefetch workers. 0 means synchronous in-process
            batch assembly. -->
       <xs:element name="numWorkers" type="xs:nonNegativeInteger" minOccurs="0"/>

@@ -58,16 +58,16 @@ def build_model(tmp_path, *, active_vectors=None, word_capacity=32,
     return model
 
 
-def reset(model, *, packed, final, batch):
+def reset(model, *, packed=False, final, batch):
+    hard_eos = list(final) if isinstance(final, (list, tuple)) else [bool(final)] * batch
     model.flush_word_buffers()
-    if packed:
-        model.dispatch_packed_soft_reset([final] * batch)
-    model.dispatch_per_row_reset([final] * batch)
+    model.dispatch_sentence_soft_reset(hard_eos)
+    model.dispatch_per_row_reset(hard_eos)
     model.dispatch_soft_reset()
     model.post_tick_compact()
 
 
-def measure_layout(model, rows, *, packed):
+def measure_layout(model, rows, *, packed=False):
     """Read roots at the inverse boundary, before output clears transient STM."""
     from What import What
 
@@ -86,13 +86,10 @@ def measure_layout(model, rows, *, packed):
         return result
 
     SentenceField.reconstruct = capture
-    steps = [rows] if packed else [
-        [row[i] + (" " if i < len(row) - 1 else "") if i < len(row) else ""
-         for row in rows] for i in range(max(map(len, rows)))]
+    steps = [[row[i] if i < len(row) else "" for row in rows] for i in range(max(map(len, rows)))]
     try:
         for step, samples in enumerate(steps):
-            raw = (model.inputSpace.prepPackedInput(samples) if packed
-                   else model.inputSpace.prepInput(samples))
+            raw = model.inputSpace.prepInput(samples)
             captured.clear()
             with capture_readings(model) as readings, torch.no_grad():
                 model.runBatch(
@@ -103,54 +100,51 @@ def measure_layout(model, rows, *, packed):
             end_depth = model._tensor_final_end_depth.abs().clamp(1,3)
             retained_root = model._tensor_final_end_slots[torch.arange(len(rows)),end_depth-1]
             torch.testing.assert_close(model._stm_single_S,retained_root,rtol=0,atol=0)
-            active, ids = isp._word_active_mask, isp._packed_sentence_ids
-            understood = model._last_understanding
+            active = isp._word_active_mask
             for b, row in enumerate(rows):
-                sentences = range(len(row)) if packed else ([step] if step < len(row) else [])
-                for sentence in sentences:
-                    slot = sentence if packed else 0
-                    mask = active[b] & (ids[b] == slot)
-                    last = sentence == len(row) - 1 if packed else True
-                    captured_sentence = captured[slot]
-                    root = (captured_sentence["end"][b] if last
-                            else captured_sentence["roots"][b, slot].reshape(3, -1))
-                    program = readings[slot][b]
-                    from PrependedSymbols import word_view
-                    # The root carries the place and time of the word that
-                    # heads its reduction: exactly one of its sentence's words.
-                    words = mask.nonzero().flatten()
-                    stamps = torch.cat((word_view(isp,'symbol_where')[b,words],
-                                        word_view(isp,'symbol_when')[b,words]), -1).detach()
-                    # The root's place and time: [when_start - WHERE_WIRES, when_start + WHEN_WIRES).
-                    start = model.symbolSpace.ltm_store.when_start-WHERE_WIRES
-                    end = start+WHERE_WIRES+WHEN_WIRES
-                    carried = (stamps == root[0,start:end]).all(-1)
-                    assert bool(carried.any()), (
-                        f'{(b, sentence)}: the root stamp {root[0,start:end].tolist()} '
-                        f'is no word of its sentence: {stamps.tolist()}')
-                    head = int(carried.long().argmax())
-                    stamp = stamps[head].clone()
-                    content = root.clone()
-                    content[:,start:end] = 0
-                    recovered = model._recon_ideas[b, mask].detach().clone()
-                    percept = model.perceptualSpace.subspace
-                    # Native readback now includes its own placement/time
-                    # bands, which differ between the two presentations.
-                    recovered[:, percept.nWhat:percept.nWhat + percept.nWhere + percept.nWhen] = 0
-                    records[b, sentence] = {
-                        "root": root.clone(),
-                        "content_root": content,
-                        "head_stamp": stamp,
-                        "head": torch.tensor(head),
-                        "program_root": program.end_state.detach().clone(),
-                        "actions": program.actions.detach().clone(),
-                        "reference": model._tensor_pushed_ideas[b, mask].detach().clone(),
-                        "recovered": recovered,
-                        "byte_cost": captured_sentence['byte_cost'][b],
-                        "event_cost": model._recon_sentence_costs[b, slot].detach().clone(),
-                        "truncated": model._recon_truncated[b].detach().clone(),
-                    }
-            reset(model, packed=packed, final=step == len(steps) - 1, batch=len(rows))
+                if step >= len(row):
+                    continue
+                sentence = step
+                slot = 0
+                mask = active[b]
+                captured_sentence = captured[slot]
+                root = captured_sentence["end"][b]
+                program = readings[slot][b]
+                from PrependedSymbols import word_view
+                # The root carries the place and time of the word that
+                # heads its reduction: exactly one of its sentence's words.
+                words = mask.nonzero().flatten()
+                stamps = torch.cat((word_view(isp,'symbol_where')[b,words],
+                                    word_view(isp,'symbol_when')[b,words]), -1).detach()
+                # The root's place and time: [when_start - WHERE_WIRES, when_start + WHEN_WIRES).
+                start = model.symbolSpace.ltm_store.when_start-WHERE_WIRES
+                end = start+WHERE_WIRES+WHEN_WIRES
+                carried = (stamps == root[0,start:end]).all(-1)
+                assert bool(carried.any()), (
+                    f'{(b, sentence)}: the root stamp {root[0,start:end].tolist()} '
+                    f'is no word of its sentence: {stamps.tolist()}')
+                head = int(carried.long().argmax())
+                stamp = stamps[head].clone()
+                content = root.clone()
+                content[:,start:end] = 0
+                recovered = model._recon_ideas[b, mask].detach().clone()
+                percept = model.perceptualSpace.subspace
+                # Native readback includes its own placement/time bands.
+                recovered[:, percept.nWhat:percept.nWhat + percept.nWhere + percept.nWhen] = 0
+                records[b, sentence] = {
+                    "root": root.clone(),
+                    "content_root": content,
+                    "head_stamp": stamp,
+                    "head": torch.tensor(head),
+                    "program_root": program.end_state.detach().clone(),
+                    "actions": program.actions.detach().clone(),
+                    "reference": model._tensor_pushed_ideas[b, mask].detach().clone(),
+                    "recovered": recovered,
+                    "byte_cost": captured_sentence['byte_cost'][b],
+                    "event_cost": model._recon_sentence_costs[b, slot].detach().clone(),
+                    "truncated": model._recon_truncated[b].detach().clone(),
+                }
+            reset(model, final=[step >= len(row) - 1 for row in rows], batch=len(rows))
     finally:
         SentenceField.reconstruct = reconstruct
     return records
@@ -169,17 +163,12 @@ def warm_vocabulary(model, rows):
                                            torch.empty(len(surfaces), 0)),
                            questions=tuple(What.inference(b, split="validation")
                                            for b in range(len(surfaces))))
-        reset(model, packed=False, final=True, batch=len(surfaces))
+        reset(model, final=True, batch=len(surfaces))
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("initialization", range(3))
-def test_native_packing_preserves_each_sentence_and_owned_program(tmp_path, initialization, monkeypatch, eager_reading):
-    # Three ambient initializations; each arm replays the same captured state.
-    # Separate owners prevent either arm's online learning or working memory
-    # from becoming the other's starting state. No initialization is selected.
-    import random
-    import numpy as np
+def test_sentence_bricks_preserve_each_sentence_and_owned_program(tmp_path, initialization, monkeypatch, eager_reading):
     from Language import OperationSelectionLayer
     from operation_fixtures import selected_action
     forward = OperationSelectionLayer.forward
@@ -193,42 +182,29 @@ def test_native_packing_preserves_each_sentence_and_owned_program(tmp_path, init
         with selected_action(layer, action):
             return forward(layer, value, **kwargs)
     monkeypatch.setattr(OperationSelectionLayer, 'forward', compose)
-    rng = random.getstate(), np.random.get_state(), torch.get_rng_state()
     rows = [["9 plus 1", "14 plus 1"], ["2 plus 1"]]
-    results = []
-    for packed in (True, False):
-        random.setstate(rng[0]); np.random.set_state(rng[1]); torch.set_rng_state(rng[2])
-        model = build_model(tmp_path)
-        from reading_fixtures import read_in_source_order
-        read_in_source_order(model, monkeypatch)
-        try:
-            model._install_unit_span_fn()
-            warm_vocabulary(model, rows)
-            model.begin_presentation()
-            results.append(measure_layout(model, rows, packed=packed))
-        finally:
-            model.End()
-            model.symbolSpace.soft_reset()
-            torch._dynamo.reset()
-    packed, single = results
-    for key, actual in packed.items():
-        expected = single[key]
-        # An untrained native chooser can lose content on either source.
-        # Packing must preserve that outcome too, not assume a decoder lesson.
-        torch.testing.assert_close(actual["truncated"], expected["truncated"], atol=0, rtol=0)
-        # Input offsets and arrival times belong to each presentation. The
-        # raw root's stamp was checked against its own head above; compare
-        # the remaining content across the two layouts at the same tolerance.
-        for name in ("head", "reference", "actions", "content_root", "recovered", "byte_cost"):
-            torch.testing.assert_close(actual[name], expected[name], atol=ATOL, rtol=RTOL,
-                                       msg=lambda msg: f"{key} {name}: {msg}")
+    model = build_model(tmp_path)
+    from reading_fixtures import read_in_source_order
+    read_in_source_order(model, monkeypatch)
+    try:
+        model._install_unit_span_fn()
+        warm_vocabulary(model, rows)
+        model.begin_presentation()
+        measured = measure_layout(model, rows)
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+        torch._dynamo.reset()
+    assert set(measured) == {(0, 0), (0, 1), (1, 0)}
+    for key, actual in measured.items():
+        for name, value in actual.items():
+            assert torch.isfinite(value).all(), f"{key} {name} not finite"
         torch.testing.assert_close(actual["program_root"], actual["root"], atol=0, rtol=0)
     import json
     (tmp_path/'certificate.json').write_text(json.dumps(dict(
-        initialization=initialization, packing_parity=True,
-        stamps={str(key):dict(packed=value['head_stamp'].tolist(),single=single[key]['head_stamp'].tolist())
-                for key,value in packed.items()},
-        truncated={str(key):bool(value['truncated']) for key,value in packed.items()}), indent=2))
+        initialization=initialization, single_sentence_bricks=True,
+        stamps={str(key): value['head_stamp'].tolist() for key, value in measured.items()},
+        truncated={str(key): bool(value['truncated']) for key, value in measured.items()}), indent=2))
 
 
 def test_excluded_byte_candidate_preserves_value_and_gradient():

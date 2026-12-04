@@ -2449,12 +2449,6 @@ class BaseModel(Mereology, nn.Module):
             TheXMLConfig.training("grammarLessonWeight", 1.0))
         if not math.isfinite(self.grammar_lesson_weight) or self.grammar_lesson_weight < 0:
             raise ValueError("grammarLessonWeight must be finite and nonnegative")
-        _pack_env = os.environ.get("BASIC_PACK_SENTENCES")
-        self.pack_sentences = bool(
-            TheXMLConfig.training("packSentences"))
-        if _pack_env is not None:
-            self.pack_sentences = _pack_env.strip().lower() in (
-                "1", "true", "yes", "on")
         # Trial-split predictive training: fraction of training BATCHES run as
         # PURE next-idea prediction (recon terms zeroed). 0.0 -> every trial is
         # reconstruct -> byte-identical.
@@ -5997,8 +5991,7 @@ class BasicModel(BaseModel):
         requests = tuple(None if a is None else replace(a.request,
             roles=compared(self, a.request.roles)) for a in actions)
         viewed = replace(viewed, roles=compared(self, viewed.roles))
-        with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad), \
-                torch.autograd.graph.saved_tensors_hooks(lambda tensor: tensor.clone(), lambda tensor: tensor):
+        with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
             logits = chooser.thought_logits(viewed, requests)
         replay = masked = None
         if walk is not None:
@@ -6924,7 +6917,7 @@ class BasicModel(BaseModel):
             self._sentence_primed_bank = None
             return
         own_rows = torch.where((owners == sid) & (rows >= 0), rows, -1)
-        present = isp._packed_sentence_slot_mask[:, sid].bool()
+        present = isp._sentence_present_mask.bool()
         from ConceptSpread import open_prediction
         from FamiliarTier import open_sentence
         self._definition_fold_field = None
@@ -7843,12 +7836,12 @@ class BasicModel(BaseModel):
             raise RuntimeError(
                 "model forward must return a tuple or list of tensors")
         if len(result) == 4:
-            if not getattr(self, '_packed_prediction_drained', False):
-                self._packed_sentence_roots = None
+            if not getattr(self, '_sentence_prediction_drained', False):
+                self._sentence_roots = None
             return tuple(result)
-        # Keep accepting the pre-packing explicit-state contract for small
+        # Keep accepting the explicit-state contract for small
         # harnesses and external callers that produce no root slab. Canonical
-        # packed/fullgraph execution returns the eight-value form below.
+        # fullgraph execution returns the eight-value form below.
         if len(result) == 7:
             public = tuple(result[:4])
             idea, post_depth, trip_count = result[4:]
@@ -7859,7 +7852,7 @@ class BasicModel(BaseModel):
                     "(S, post_depth, trip_count) values")
             self._stm_single_S = idea
             self._stm_post_depth = post_depth
-            self._packed_sentence_roots = None
+            self._sentence_roots = None
             object.__setattr__(self, "_tensor_peer_trip_count", trip_count)
             return public
         if len(result) == 21:
@@ -7943,7 +7936,7 @@ class BasicModel(BaseModel):
                 f"{state_types}")
         self._stm_single_S = idea
         self._stm_post_depth = post_depth
-        self._packed_sentence_roots = sentence_roots
+        self._sentence_roots = sentence_roots
         object.__setattr__(self, "_tensor_peer_trip_count", trip_count)
         return public
 
@@ -8508,7 +8501,7 @@ class BasicModel(BaseModel):
             _cuda_graph_mode if self._brick_compiled else None)
 
     def _start_spaces_for_forward(self):
-        self._packed_prediction_drained = False
+        self._sentence_prediction_drained = False
         for space in self.spaces:
             if hasattr(space, 'Start'):
                 space.Start()
@@ -8564,13 +8557,13 @@ class BasicModel(BaseModel):
                 self._advance_when_time()
                 from Occurrence import stage_position
                 stage_position(self, 0, len(inputData), device=inputData.device)
-        self._snapshot_sentence_codes()
         own_context = self.word_brackets and not getattr(self, '_sentence_run_active', False)
         context = self._sentence_run(training=False) if own_context else nullcontext()
         with context:
             external_start = bool(getattr(self, '_spaces_started_for_forward', False))
             if not external_start:
                 self._start_spaces_for_forward()
+            self._snapshot_sentence_codes()
             try:
                 return self._forward_per_stage(inputData, incoming_trust=incoming_trust)
             finally:
@@ -8866,13 +8859,13 @@ class BasicModel(BaseModel):
                             self._advance_when_time()
                             from Occurrence import stage_position
                             stage_position(self, 0, len(input_data), device=input_data.device)
-                    self._snapshot_sentence_codes()
                     own_context = self.word_brackets and not getattr(self, '_sentence_run_active', False)
                     context = self._sentence_run(training=False) if own_context else nullcontext()
                     with context:
                         external_start = bool(getattr(self, '_spaces_started_for_forward', False))
                         if not external_start:
                             self._start_spaces_for_forward()
+                        self._snapshot_sentence_codes()
                         owner = self._concept_owner()
                         _compiling_exec = self._is_compiled_host_staging(executor)
                         try:
@@ -8881,16 +8874,6 @@ class BasicModel(BaseModel):
                                 # the raw input inside _forward_per_stage, before any
                                 # lex+embed, so there is no InputSpace stem to stage.
                                 self._staged_in_sub = self._lex_embed_stem(input_data)
-                            if (hasattr(executor, '_torchdynamo_orig_callable')
-                                    or hasattr(type(self).forward, '_torchdynamo_orig_callable')
-                                    or hasattr(self.forward, '_torchdynamo_orig_callable')):
-                                # A forward compiled whole reads the host tables staged
-                                # here for every sentence: they are right for one.
-                                _slots = getattr(self.inputSpace, '_packed_sentence_slot_mask', None)
-                                if torch.is_tensor(_slots) and _slots.ndim == 2 and int(_slots.sum(1).max()) > 1:
-                                    raise NotImplementedError(
-                                        'a forward compiled whole reads one sentence for each stream; '
-                                        'compile the sentence regions for inputs of several sentences')
                             from ModelAttention import prepare_symbol_bank_host, stage_symbol_bank
                             prepare_symbol_bank_host(owner, input_data.device)
                             _exp = getattr(getattr(self, 'symbolSpace', None), 'expectation', None)
@@ -8924,7 +8907,7 @@ class BasicModel(BaseModel):
                                           '_word_expectation', '_last_answer_construction',
                                           '_attention_words', '_attention_greedy',
                                           '_tensor_pushed_ideas', '_tensor_sentence_roots_live',
-                                          '_packed_sentence_roots'):
+                                          '_sentence_roots'):
                                 self.__dict__.setdefault(_name, None)
                             if not getattr(self.symbolSpace, '_per_sentence_initialized', False):
                                 self.symbolSpace.soft_reset()
@@ -12157,7 +12140,7 @@ class BasicModel(BaseModel):
             # sentence, so the record keeps no graph across sentences.
             isp._ar_word_symbol_where = registry.encode('text', starts).detach()
             from Occurrence import relative_positions
-            positions = relative_positions(self, isp._packed_sentence_ids.to(rows.device))
+            positions = relative_positions(self, rows >= 0)
             isp._ar_word_symbol_when = self.when_encoding.encode(positions)
             isp._ar_word_symbol_when = torch.where((rows >= 0)[..., None],
                                                     word_view(isp, 'symbol_when'), 0.)
@@ -12237,15 +12220,9 @@ class BasicModel(BaseModel):
                                           lookup_atoms[:, end:]), 1)
                 isp._ar_concept_lookup_rows = bank_rows
                 isp._ar_concept_lookup_atoms = lookup_atoms
-                # Every candidate retains its source occurrence's sentence.
-                # Repeated rows in another sentence are separate bank entries;
-                # admitting them to an inverse or byte softmax changes its prior.
-                sentence_ids = isp._packed_sentence_ids.to(device=rows.device)
-                bank_sentence_ids = torch.full_like(bank_rows, -1)
-                bank_sentence_ids[:, :int(rows.shape[1])] = sentence_ids
-                bank_sentence_ids[:, object_start:object_start + int(rows.shape[1])] = sentence_ids
+                # Every candidate retains its source occurrence's sentence (slot 0).
                 isp._ar_concept_lookup_sentence_ids = torch.where(
-                    bank_rows >= 0, bank_sentence_ids, torch.full_like(bank_rows, -1))
+                    bank_rows >= 0, torch.zeros_like(bank_rows), torch.full_like(bank_rows, -1))
                 # These are carried into the ``while_loop`` beside the full
                 # sentence lookup bank.  HOP inputs may not alias one another,
                 # even when both are read-only, so give the two lexical
@@ -12406,7 +12383,7 @@ class BasicModel(BaseModel):
         isp._ar_concept_lookup_rows = rows.clone()
         isp._ar_concept_lookup_atoms = atoms
         isp._ar_concept_lookup_sentence_ids = torch.where(
-            rows >= 0, isp._packed_sentence_ids, torch.full_like(rows, -1))
+            rows >= 0, torch.zeros_like(rows), torch.full_like(rows, -1))
         isp._ar_bank_bytes, isp._ar_bank_valid = data, valid
         # The word-major stem always stages the sentence bytes and spans.
         from WordSurfaces import bytes_at
@@ -12434,15 +12411,13 @@ class BasicModel(BaseModel):
         """
         isp = self.inputSpace
         active = getattr(isp, "_word_active_mask", None)
-        ids = getattr(isp, "_packed_sentence_ids", None)
         rows = lookup_view(isp, 'lookup_rows')
         atoms = lookup_view(isp, 'lookup_atoms')
         owners = lookup_view(isp, 'lookup_sentence_ids')
         surfaces = getattr(isp, "_ar_bank_bytes", None)
         valid = getattr(isp, "_ar_bank_valid", None)
-        if not (torch.is_tensor(active) and active.ndim == 2
-                and torch.is_tensor(ids) and ids.shape == active.shape):
-            raise RuntimeError("tied reconstruction bank requires staged word and sentence masks")
+        if not (torch.is_tensor(active) and active.ndim == 2):
+            raise RuntimeError("tied reconstruction bank requires staged word active mask")
         B, W = active.shape
         if not (torch.is_tensor(rows) and rows.ndim == 2 and rows.shape[0] == B
                 and rows.shape[1] > 0 and torch.is_tensor(atoms) and atoms.ndim == 3
@@ -12458,20 +12433,14 @@ class BasicModel(BaseModel):
         torch._assert_async(
             ~((rows >= 0) & ((owners < 0) | (owners >= W))).any(),
             "tied reconstruction bank has invalid sentence ownership")
-        torch._assert_async(
-            ~(active & ((ids < 0) | (ids >= W))).any(),
-            "tied reconstruction bank has invalid input sentence ownership")
         if W == 0:
             return
-        # O(B*(W+L)): a populated first sentence must not conceal an empty
-        # later sentence. Padding and absent rows require no candidates.
+        # Padding and absent rows require no candidates.
         usable = (rows >= 0) & valid.any(-1)
-        counts = torch.zeros_like(active, dtype=torch.long).scatter_add(
-            1, owners.clamp(0, W - 1), usable.long())
-        present = torch.zeros_like(counts).scatter_add(
-            1, ids.clamp(0, W - 1), active.long()) > 0
-        isp._reconstruction_sentence_available = present & (counts > 0)
-        isp._reconstruction_missing_sentence_count = (present & (counts == 0)).sum()
+        has_usable = usable.any(dim=1, keepdim=True)
+        has_active = active.any(dim=1, keepdim=True)
+        isp._reconstruction_sentence_available = has_active & has_usable
+        isp._reconstruction_missing_sentence_count = (has_active & ~has_usable).sum()
 
     def _word_symbol_rows(self):
         """Rows of the read's words; numeric-only inputs keep their own rows."""
@@ -12761,7 +12730,8 @@ class BasicModel(BaseModel):
             leaf_mask = getattr(isp, '_ar_grammar_leaf_mask', None)
             if torch.is_tensor(leaf_mask):
                 active = active & leaf_mask
-        ids = getattr(isp, '_packed_sentence_ids', torch.zeros_like(active, dtype=torch.long))
+        ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
+                          torch.full_like(active, -1, dtype=torch.long))
         ready, targets, target_valid = self._byte_tables(B, W)
         if understanding is not None:
             bank = understanding.primed
@@ -13149,27 +13119,15 @@ class BasicModel(BaseModel):
 
     def _sentence_scope(self, t=None):
         """``[B, W]`` bool: the active words of sentence slot ``t``
-        (``None``: the row's last sentence); ``None`` without a word mask."""
+        (``None`` or ``0``: each row's sentence); ``None`` without a word mask."""
         isp = getattr(self, "inputSpace", None)
         active = getattr(isp, "_word_active_mask", None)
         if not torch.is_tensor(active):
             return None
         active = active.to(torch.bool)
-        B, W = int(active.shape[0]), int(active.shape[1])
-        packed = bool(getattr(isp, "_sentence_pack_enabled", False))
-        ids = getattr(isp, "_packed_sentence_ids", None)
-        if not (packed and torch.is_tensor(ids) and tuple(ids.shape) == (B, W)):
-            if t is None or int(t) == 0:
-                return active
-            return torch.zeros_like(active)
-        ids = ids.to(device=active.device, dtype=torch.long)
-        if t is None:
-            positions = torch.arange(W, device=active.device).reshape(1, W)
-            last = torch.where(active, positions, torch.full_like(positions, -1)).amax(dim=1)
-            sid = ids.gather(1, last.clamp_min(0).reshape(B, 1)).reshape(B)
-        else:
-            sid = torch.full((B,), int(t), dtype=torch.long, device=active.device)
-        return torch.logical_and(active, ids == sid.reshape(B, 1))
+        if t is None or int(t) == 0:
+            return active
+        return torch.zeros_like(active)
 
     def _answer_symbol_rows(self, t=None):
         """``[B, W]`` concept rows of the symbols of sentence slot ``t``:
@@ -13322,10 +13280,8 @@ class BasicModel(BaseModel):
             known_u, local_u, torch.full_like(local_b, -1))).reshape(B, S)
         cap = int(getattr(self.conceptualSpace.stm, "capacity", 0) or 0)
         closing_width = max(1, 2 * cap)
-        packed = bool(getattr(isp, "_sentence_pack_enabled", False))
-        ids = getattr(isp, "_packed_sentence_ids", None)
-        if not packed or not torch.is_tensor(ids) or ids.shape != active.shape:
-            ids = torch.zeros_like(active, dtype=torch.long)
+        ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
+                          torch.full_like(active, -1, dtype=torch.long))
         offsets = getattr(trace, '_choice_positions', None)
         if not torch.is_tensor(offsets):
             offsets = torch.zeros_like(op)
@@ -13392,19 +13348,13 @@ class BasicModel(BaseModel):
         return None if program is None else program[2]
 
     def _capture_sentence_end_states(self):
-        """Current and packed completed fields, already fixed by their endings."""
+        """Current sentence field already fixed by its ending."""
         captured = dict(getattr(self, '_sentence_fields', {}))
         if not captured:
             return (), {}
         B = len(next(iter(captured.values())))
-        active = self.inputSpace._word_active_mask.to(torch.bool)
-        ids = getattr(self.inputSpace, '_packed_sentence_ids', None)
-        if torch.is_tensor(ids) and ids.shape == active.shape:
-            final = torch.where(active, ids, -1).amax(-1).tolist()
-        else:
-            final = [max(captured)] * B
-        return tuple(captured.get(int(sid), (None,) * B)[b]
-                     for b, sid in enumerate(final)), captured
+        last = max(captured)
+        return tuple(captured.get(int(last), (None,) * B)[b] for b in range(B)), captured
 
     def _capture_reading_programs(self, sentence_slot=None, *, admit=True, kept_entries=None):
         """Capture one program per sentence, sharing final rows with their slot.
@@ -13441,18 +13391,7 @@ class BasicModel(BaseModel):
             activations = activations.reshape(B, W)
         leaves = self._answer_leaf_slab(rows)
         lexical_forms = self._word_lexical_forms(B, W)
-        ids = getattr(isp, "_packed_sentence_ids", None)
-        packed = (bool(getattr(isp, "_sentence_pack_enabled", False))
-                  and torch.is_tensor(ids) and tuple(ids.shape) == (B, W))
-        if packed:
-            active = active.to(torch.bool)
-            slots = sorted(int(t) for t in ids[active].unique().tolist() if int(t) >= 0)
-            positions = torch.arange(W, device=active.device).expand(B, W)
-            last = torch.where(active, positions, -1).amax(dim=1)
-            last_ids = ids.gather(1, last.clamp_min(0)[:, None]).squeeze(1)
-            last_ids = torch.where(last >= 0, last_ids, -1).tolist()
-        else:
-            slots, last_ids = [0], [0] * B
+        slots, last_ids = [0], [0] * B
         captured = {}
         if sentence_slot is not None:
             slots = [sentence_slot]
@@ -13462,8 +13401,8 @@ class BasicModel(BaseModel):
         for slot in slots:
             if sentence_slot is None and slot in captured:
                 continue
-            program = self._parse_program(slot if packed else None)
-            if packed or sentence_slot is not None:
+            program = self._parse_program(None)
+            if sentence_slot is not None:
                 end = (bank[:, slot].reshape(B, 3, D)
                        if torch.is_tensor(bank) and bank.dim() == 3
                        and slot < bank.shape[1] and bank.shape[-1] == 3 * D
@@ -14850,16 +14789,13 @@ class BasicModel(BaseModel):
         B, T = actions.shape
         active = self.inputSpace._word_active_mask
         W = active.shape[1]
-        ids = getattr(self.inputSpace, '_packed_sentence_ids', None)
-        ids = ids if torch.is_tensor(ids) else torch.zeros_like(active, dtype=torch.long)
+        ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
+                          torch.full_like(active, -1, dtype=torch.long))
         owners = torch.full_like(actions, -1)
         owners[:, :3 * W] = ids.repeat_interleave(3, 1)[:, :T]
         closing_width = max(1, 2 * int(self.conceptualSpace.stm.capacity))
-        last = torch.where(active, torch.arange(W, device=active.device)[None, :], -1).amax(1).clamp_min(0)
-        last_id = ids.gather(1, last[:, None])
+        last_id = torch.zeros((B, 1), dtype=torch.long, device=active.device)
         if T > 3 * W:
-            # Group zero belongs to the final closing. An intermediate sentence
-            # ending at word w uses group w+1, including the one-word case.
             closing_ids = torch.cat((last_id, ids[:, :-1]), dim=1)
             owners[:, 3 * W:] = closing_ids.repeat_interleave(closing_width, 1)[:, :T - 3 * W]
         return owners, ids, last_id
@@ -14877,26 +14813,21 @@ class BasicModel(BaseModel):
         if torch.is_tensor(explorable):
             attempted &= explorable
         B, T = actions.shape
-        owners, ids, _ = self._compose_round_owners(actions)
-        forced = torch.zeros_like(attempted)
+        owners, _, _ = self._compose_round_owners(actions)
         counts = getattr(trace, '_choice_alternative_counts', attempted.long()).detach()
-        self._compose_sampling_scale = torch.zeros_like(counts)
-        for sid in range(int(ids.max().detach()) + 1):
-            eligible = attempted & (owners == sid)
-            self._compose_sampling_scale += torch.where(
-                eligible, counts * eligible.sum(-1, keepdim=True), 0)
-            # iid continuous ranks give a uniform draw over the eligible rounds.
-            ranks = torch.rand(B, T, device=actions.device).masked_fill(~eligible, -1)
-            selected = ranks.argmax(-1)
-            forced = forced | torch.zeros_like(forced).scatter(
-                1, selected[:, None], eligible.any(-1)[:, None])
+        eligible = attempted & (owners == 0)
+        self._compose_sampling_scale = torch.where(
+            eligible, counts * eligible.sum(-1, keepdim=True), 0)
+        ranks = torch.rand(B, T, device=actions.device).masked_fill(~eligible, -1)
+        selected = ranks.argmax(-1)
+        forced = torch.zeros_like(attempted).scatter(
+            1, selected[:, None], eligible.any(-1)[:, None])
         return actions, forced, owners
 
     @contextmanager
     def _sentence_run(self, *, training=False, optimizer=None, split='runtime',
-                      source_rows=None, trial_mode='reconstruct', single_input_update=False):
+                      source_rows=None, trial_mode='reconstruct'):
         """One sentence-boundary context for raw forward, evaluation and training."""
-        from SentenceCompose import saved_sentence_values
         from Meaning import share_meaning_metadata
         language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
         from GrammarLessons import ComposeLessonStates
@@ -14952,12 +14883,9 @@ class BasicModel(BaseModel):
         # Keep the initial and later compiled entries structurally identical.
         self._compose_fork = self._compose_forced_slots = None
         self._compose_sampling_scale = None
-        # Packed sentences share one perception forward across sentence steps.
-        # Each backward must read the parameter values of that original forward.
-        hooks = (saved_sentence_values(self.parameters(), self.buffers())
-                 if training and self._sentence_ends and not single_input_update else nullcontext())
+        # The optimizer now steps once per brick after all rows finish.
         try:
-            with hooks, share_meaning_metadata():
+            with share_meaning_metadata():
                 yield
         finally:
             self._opening_errors = None
@@ -14998,15 +14926,8 @@ class BasicModel(BaseModel):
         # when a caller owns the epoch loop instead of BasicModel.trainModel.
         if call['train'] and call['optimizer'] is not None:
             self._optimizer = call['optimizer']
-        # An explicitly prepared, unpacked input has exactly one closing.
-        # The input-only objective is consumed before its optimizer step.
-        # Packed perception and supervised batches keep their versioned saves.
-        single_input = (call['batch_override'] is not None
-                        and not self.inputSpace._sentence_pack_enabled
-                        and not self.inputSpace.data.has_supervised_outputs)
         with self._sentence_run(training=call['train'], optimizer=call['optimizer'],
-                split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode'],
-                single_input_update=single_input):
+                split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']):
             return self._run_batch_once(**call)
 
     def _run_batch_once(self, train=True, batchNum=0, batchSize=10, split="train",
@@ -15052,7 +14973,7 @@ class BasicModel(BaseModel):
         """
         self._install_unit_span_fn()
         record_trial = not exploration_trial
-        self._packed_prediction_drained = False
+        self._sentence_prediction_drained = False
         self._compose_complete = None
         # Completion belongs to this derivation, including serial/parallel
         # interleaving whose context batch can have a different row count.
@@ -15076,7 +14997,7 @@ class BasicModel(BaseModel):
             getattr(self, name, None) for name in (
                 "_stm_single_S", "_recon_cost", "_recon_idea_cost",
                 "_tensor_sentence_roots_live", "_tensor_pushed_ideas",
-                "_packed_sentence_roots")))
+                "_sentence_roots")))
         object.__setattr__(self, "_recon_cost", None)
         object.__setattr__(self, "_recon_completed", False)
         object.__setattr__(self, "_reconstruction_product", None)
@@ -16151,7 +16072,7 @@ class BasicModel(BaseModel):
             ):
                 self.__dict__.pop(_scratch_key, None)
             for _tensor_key in (
-                "_stm_single_S", "_stm_post_depth", "_packed_sentence_roots",
+                "_stm_single_S", "_stm_post_depth", "_sentence_roots",
                 "_ws_universe", "_recon_ideas", "_tensor_pushed_ideas",
                 "_tensor_sentence_roots_live", "_tensor_sentence_roots_depth",
                 "_tensor_final_end_slots", "_tensor_final_end_depth",
@@ -16197,22 +16118,24 @@ class BasicModel(BaseModel):
         for b in completed:
             ss.soft_reset(batch=b)
 
-    def dispatch_packed_soft_reset(self, hard_eos=None):
-        """Soft-reset rows whose final packed sentence completed this brick.
+    def dispatch_sentence_soft_reset(self, hard_eos=None):
+        """Soft-reset rows whose sentence completed this brick within a document.
 
-        Intermediate sentences were reset functionally inside CSLang. The
-        final sentence must remain available through reconstruction,
+        The completed sentence stays available through reconstruction,
         discourse loss, backward, and contextual updates; this eager boundary
-        clears it afterwards. Rows receiving a simultaneous hard EOS are
+        resets only per-sentence parse/STM scratch afterwards while retaining
+        kept/recent entries, discourse context, MTM, and LTM for the next
+        brick in the same stream. Rows receiving a simultaneous hard EOS are
         skipped because the subsequent hard-reset dispatch subsumes the soft
         reset.
         """
         isp = getattr(self, "inputSpace", None)
-        if not getattr(isp, "_sentence_pack_enabled", False):
+        present = getattr(isp, "_sentence_present_mask", None)
+        if not torch.is_tensor(present):
             return
-        packed = isp._packed_sentence_rows
-        for b, sentences in enumerate(packed):
-            if not sentences or (hard_eos is not None and b < len(hard_eos) and hard_eos[b]):
+        active_rows = present.bool().tolist()
+        for b, live in enumerate(active_rows):
+            if not live or (hard_eos is not None and b < len(hard_eos) and hard_eos[b]):
                 continue
             for space in self.spaces:
                 if hasattr(space, "Reset"):
@@ -16323,7 +16246,7 @@ class BasicModel(BaseModel):
                 for hl in reg.values():
                     _sever_dict(getattr(hl, "_bind_context", None))
         _sever(self, "_stm_single_S")
-        _sever(self, "_packed_sentence_roots")
+        _sever(self, "_sentence_roots")
 
     def flush_word_buffers(self):
         """Drain the per-subspace tensor word buffers (§6c Path B).
@@ -16612,11 +16535,11 @@ class BasicModel(BaseModel):
         byte_lexer = getattr(self, 'lexer', None) in ('byte', 'bytes')
         use_byte_cursor = text_input and byte_lexer
         curriculum = (getattr(self.inputSpace.data, 'source_manifest', None) or {}).get('dataset') == 'curriculum'
-        use_packed_cursor = bool(
-            (curriculum or (training and split == "train"))
+        use_sentence_cursor = bool(
+            (curriculum or (training and split == "train"
+                            and not getattr(self.inputSpace.data, "has_supervised_outputs", False)))
             and text_input
             and not byte_lexer
-            and getattr(self, "pack_sentences", False)
             and getattr(self, "_tensor_peer_while_enabled", False)
             and int(getattr(self, "serial_word_capacity", 0) or 0) > 0)
 
@@ -16634,7 +16557,7 @@ class BasicModel(BaseModel):
             # token per input byte.
             slab_bytes = max(1, int(self.inputSpace.outputShape[0]))
         else:
-            slab_bytes = None           # trial cursor (one tick = one trial)
+            slab_bytes = None           # trial / sentence cursor (one tick = one sentence per row)
 
         # The runEpoch outer loop drives ``ds.next_tick()`` directly
         # for both modes; the surrounding ``DataLoader`` is built only
@@ -16655,32 +16578,20 @@ class BasicModel(BaseModel):
         ds = loader.dataset
         B_eff = ds.num_streams
 
-        packed_next = None
-        packed_done = None
-        if use_packed_cursor:
+        sentence_next = None
+        if use_sentence_cursor:
             if getattr(self.inputSpace.data,
                        "has_supervised_outputs", False):
                 raise ValueError(
-                    "packed sentence training currently requires a "
+                    "complete-sentence streaming currently requires a "
                     "self-supervised text corpus")
-            import Meronomy
-
             self._install_unit_span_fn()
-
-            def _packed_word_count(sentence):
-                # Units as the sentence sits in a brick (its joining space
-                # included), so bricks are budgeted in the loop's own units.
-                return self.inputSpace.sentence_unit_count(
-                    sentence, trailing_space=True)
-
-            packed_next = partial(
-                ds.next_packed_tick,
-                int(self.serial_word_capacity),
-                _packed_word_count,
+            sentence_next = partial(
+                ds.next_tick,
+                max_words=int(self.serial_word_capacity),
+                word_counter=self.inputSpace.sentence_unit_count,
                 max_bytes=int(self.inputSpace.data.inputLength),
-                max_sentences=(
-                    self.inputSpace.packed_sentence_slot_capacity()))
-            packed_done = ds.packed_done
+            )
 
         # A mid-epoch checkpoint contains the update state *after* the saved
         # number of cursor ticks. Recreate the deterministic cursor and skip
@@ -16700,8 +16611,8 @@ class BasicModel(BaseModel):
                     f"batch size (saved={saved_batch_size}, "
                     f"requested={batchSize})")
             if resuming_corpus:
-                if not use_packed_cursor or not hasattr(ds, 'restore_cursor'):
-                    raise ValueError('curriculum checkpoint requires its packed corpus cursor')
+                if not hasattr(ds, 'restore_cursor'):
+                    raise ValueError('curriculum checkpoint requires its sentence corpus cursor')
                 ds.restore_cursor(resume_cursor)
                 resume_skip = 0
                 self._resume_batches_to_skip = 0
@@ -16715,20 +16626,20 @@ class BasicModel(BaseModel):
         prefetcher = (
             BasicModel._TickPrefetcher(
                 ds, queue_size=num_workers,
-                next_fn=packed_next if use_packed_cursor else None,
-                done_fn=packed_done if use_packed_cursor else None)
+                next_fn=sentence_next if use_sentence_cursor else None,
+                done_fn=ds.all_done)
             if num_workers > 0 else None)
 
-        # Pre-build the AR stub outputs once for the byte-cursor path
-        # (every tick reuses them; the AR target is the input bytes).
+        # Pre-build the AR stub outputs once for the byte/sentence-cursor path
+        # (every tick reuses them; the AR target is the input itself).
         if use_byte_cursor:
             byte_stub_output = self.outputSpace.prepOutput(
                 self._stub_outputs(B_eff))
         else:
             byte_stub_output = None
-        packed_stub_output = (
+        sentence_stub_output = (
             self.outputSpace.prepOutput(self._stub_outputs(B_eff))
-            if use_packed_cursor else None)
+            if use_sentence_cursor else None)
 
         # BASIC_MAX_BATCHES caps the cumulative training-batch count
         # across all epochs (train.py forwards --batches here).
@@ -16751,7 +16662,7 @@ class BasicModel(BaseModel):
         with ctx:
             step = int(getattr(self, '_epoch_batches_seen', 0)) * B_eff if resuming_corpus else 0
             batches_run = 0
-            packed_sentences_run = 0
+            sentences_run = 0
             self.reset_word_unit_stats()
             epoch_started = time.monotonic()
             while True:
@@ -16789,12 +16700,10 @@ class BasicModel(BaseModel):
                     inp_items, out_items, hard_eos = tick
                     consumed_cursor = prefetcher.last_cursor_state
                 else:
-                    cursor_done = (
-                        packed_done() if use_packed_cursor else ds.all_done())
-                    if cursor_done:
+                    if ds.all_done():
                         break
-                    if use_packed_cursor:
-                        inp_items, out_items, hard_eos = packed_next()
+                    if use_sentence_cursor:
+                        inp_items, out_items, hard_eos = sentence_next()
                     else:
                         inp_items, out_items, hard_eos = ds.next_tick()
                     source_rows = copy.deepcopy(getattr(
@@ -16807,7 +16716,7 @@ class BasicModel(BaseModel):
                 if training and split == 'train' and source_rows is not None:
                     from Corpus import admit_stage
                     admit_stage(self,ds,source_rows)
-                packed_batch_sentences = 0
+                batch_sentences = 0
                 if use_byte_cursor:
                     # Byte slab: convert uint8 -> int8 [B, 1, slab_bytes]
                     # to match prepInput's expected shape downstream.
@@ -16829,14 +16738,17 @@ class BasicModel(BaseModel):
                     self.inputSpace._host_input_slab = inp_items
                     outputTensor = byte_stub_output
                     B_step = B_eff
-                elif use_packed_cursor:
-                    packed_batch_sentences = sum(
-                        len(row) for row in inp_items)
-                    if packed_batch_sentences < 1:
+                elif use_sentence_cursor:
+                    batch_sentences = sum(
+                        1 for item in inp_items
+                        if isinstance(item, str) and item.strip())
+                    if batch_sentences < 1:
                         raise RuntimeError(
-                            "packed cursor emitted no live sentences")
-                    inputTensor = self.inputSpace.prepPackedInput(inp_items)
-                    outputTensor = packed_stub_output
+                            "sentence cursor emitted no live sentences")
+                    inputTensor = self.inputSpace.prepInput(inp_items)
+                    outputTensor = (
+                        sentence_stub_output if out_items is None
+                        else self.outputSpace.prepOutput(out_items))
                     B_step = B_eff
                 else:
                     # Trial mode: caller supplies raw inputs/outputs;
@@ -16912,14 +16824,14 @@ class BasicModel(BaseModel):
                 # materialized ``subspace.word`` is available to any
                 # post-tick consumer the Reset path might touch.
                 self.flush_word_buffers()
-                if use_packed_cursor:
-                    self.dispatch_packed_soft_reset(hard_eos)
+                if not use_byte_cursor:
+                    self.dispatch_sentence_soft_reset(hard_eos)
                 self.dispatch_per_row_reset(hard_eos)
                 self.dispatch_soft_reset()
                 self.post_tick_compact()
                 step += B_step
                 batches_run += 1
-                packed_sentences_run += packed_batch_sentences
+                sentences_run += batch_sentences
                 if (training and split == "train"
                         and not getattr(self, "_preflight_active", False)):
                     self._train_batches_seen += 1
@@ -16945,24 +16857,23 @@ class BasicModel(BaseModel):
         if consumed_cursor is not None:
             ds.restore_cursor(consumed_cursor)
 
-        cursor_all_done = (
-            packed_done() if use_packed_cursor else ds.all_done())
-        if not use_packed_cursor and self.word_unit_fraction() is not None:
-            # The word-unit assurance also for one-sentence-per-row epochs.
+        cursor_all_done = ds.all_done()
+        if not use_sentence_cursor and self.word_unit_fraction() is not None:
+            # The word-unit assurance also for supervised/trial epochs.
             elapsed = max(1e-9, time.monotonic() - epoch_started)
             TheMessage(
                 "Training throughput: "
                 f"{batches_run} batches in {elapsed:.3f}s; "
                 f"{self._word_unit_report()}.")
-        if use_packed_cursor:
+        if use_sentence_cursor:
             elapsed = max(1e-9, time.monotonic() - epoch_started)
             _wu_text = self._word_unit_report()
             _wu_text = f"; {_wu_text}" if _wu_text else ""
             TheMessage(
                 "Packed training throughput: "
-                f"{packed_sentences_run} complete sentences in "
+                f"{sentences_run} complete sentences in "
                 f"{elapsed:.3f}s = "
-                f"{packed_sentences_run / elapsed:.3f} sentences/s "
+                f"{sentences_run / elapsed:.3f} sentences/s "
                 f"({batches_run} optimizer bricks, "
                 f"B={B_eff}, W={self.serial_word_capacity}{_wu_text}).")
 
@@ -17890,7 +17801,7 @@ class BasicModel(BaseModel):
         # publication does not depend on Dynamo replaying Python attributes.
         self._stm_single_S = None
         self._stm_post_depth = None
-        self._packed_sentence_roots = None
+        self._sentence_roots = None
         self._tensor_peer_trip_count = None
         # MPHF instrumentation handles -- always initialised so the
         # per-word body can use direct attribute reads (no getattr
@@ -20361,9 +20272,8 @@ class BasicModel(BaseModel):
             getattr(isp, "_ar_whole_reference_vectors", None),
             getattr(isp, "_ar_order_zero_reading", None),
             getattr(isp, "_ar_whole_reference_presence", None),
-            getattr(isp, "_packed_sentence_end_mask", None),
-            getattr(isp, "_packed_sentence_intermediate_end_mask", None),
-            getattr(isp, "_packed_sentence_ids", None),
+            getattr(isp, "_sentence_end_mask", None),
+            getattr(isp, "_sentence_present_mask", None),
             getattr(ws, "_staged_word_primitive_counts", None),
             getattr(stm, "_buffer", None),
             getattr(stm, "_depth", None),
@@ -20754,7 +20664,7 @@ class BasicModel(BaseModel):
         trace._parse_order = lang[28]
         trace._parse_word_events, trace._parse_depths = lang[29:31]
         trace._case_state = lang[31:] or None
-        self._packed_sentence_roots = lang[6]
+        self._sentence_roots = lang[6]
         self._tensor_sentence_roots_live = lang[10]
         self._tensor_sentence_roots_depth = lang[11]
         B, W = lang[0].shape[:2]
@@ -20944,7 +20854,7 @@ class BasicModel(BaseModel):
             words = torch.where(targets['draw'].forms.any(-1)[..., None], original, words)
         if not torch.is_tensor(word_rows):
             word_rows = torch.full(words.shape[:2], -1, device=root.device, dtype=torch.long)
-        valid = self.inputSpace._word_active_mask & (self.inputSpace._packed_sentence_ids == sid)
+        valid = self.inputSpace._word_active_mask
         leaf = getattr(self.inputSpace, '_ar_grammar_leaf_mask', None)
         if torch.is_tensor(leaf):
             valid = valid & leaf
@@ -21115,7 +21025,7 @@ class BasicModel(BaseModel):
             observation['symbol_expectation'] = tuple(symbol_field.reports)
         arrival_losses = getattr(self,'_percept_arrival_loss',None)
         if arrival_losses is not None:
-            domain = self.inputSpace._word_active_mask & (self.inputSpace._packed_sentence_ids == sid)
+            domain = self.inputSpace._word_active_mask
             targets = getattr(self, '_omission_targets', None)
             if targets is not None:
                 domain = domain & ~targets['draw'].forms.any(-1)
@@ -21648,13 +21558,12 @@ class BasicModel(BaseModel):
                     identities,
                     row_indices,
                 )
-        mask = getattr(self.inputSpace, '_packed_sentence_slot_mask', None)
-        if not torch.is_tensor(mask) or mask.ndim != 2:
+        present = getattr(self.inputSpace, '_sentence_present_mask', None)
+        if not torch.is_tensor(present):
             self._compiled_ref_banks = None
             return
         self._compiled_ref_banks = {
-            sid: self._sentence_reference_bank(mask[:, sid].bool(), like)
-            for sid in range(int(mask.shape[1]))
+            0: self._sentence_reference_bank(present.bool(), like),
         }
 
     def _sentence_reference_types(self, like):
@@ -21897,16 +21806,13 @@ class BasicModel(BaseModel):
         B, W = active.shape
         self._last_sentence_field = None
         self._last_field_cost = None
-        slots = self.inputSpace._packed_sentence_slot_mask
+        sid = 0
+        present = self.inputSpace._sentence_present_mask.to(torch.bool)
         feedback = empty_feedback
         live_root = None
         perception_sub, perception_sym = sub, sym
         perception_presences = self.symbolSpace._word_reference_presences
-        written = torch.zeros_like(active)
-        for sid in range(slots.shape[1]):
-            present = slots[:, sid].to(torch.bool)
-            if not torch.compiler.is_compiling() and not bool(present.any()):
-                continue
+        if torch.compiler.is_compiling() or bool(present.any()):
             self._sentence_ticks[int(sid)] = self._advance_when_time()
             from Occurrence import stage_position
             stage_position(self, sid, B, device=words.device)
@@ -21930,7 +21836,7 @@ class BasicModel(BaseModel):
             cache = {}
             if not self.grammar_phases.vector:
                 for w in range(W):
-                    gate = active[:, w] & (sentence_ids[:, w] == sid)
+                    gate = active[:, w]
                     if not torch.compiler.is_compiling() and not bool(gate.any()):
                         continue
                     index = word_slots[w]
@@ -22419,7 +22325,7 @@ class BasicModel(BaseModel):
                     self._attention_meters = meters_for(reading)
                 else:
                     for word in range(W):
-                        rows = active[:,word] & (sentence_ids[:,word]==sid)
+                        rows = active[:,word]
                         if bool(rows.any()):
                             arrival(word,rows)
                 look_trials.append(looks)
@@ -22437,7 +22343,7 @@ class BasicModel(BaseModel):
                 if separate_closing:
                     # Closing has no word brick, even if the last source word
                     # was never interpreted. It deposits no candidate.
-                    last = torch.where(active & (sentence_ids==sid),
+                    last = torch.where(active,
                         torch.arange(W,device=words.device),-1).amax(-1)
                     D = path[0][0].shape[-1]
                     if torch.compiler.is_compiling():
@@ -22711,7 +22617,7 @@ class BasicModel(BaseModel):
                 combined = choose_tensors(attention_trials)
                 kept = type(greedy_attention)(*combined)
                 from ModelAttention import handoff
-                here = sentence_ids == sid
+                here = active
                 if attention_base is not None:
                     kept = kept._replace(**{name: torch.where(
                         here[..., None] if getattr(kept, name).ndim == 3 else here,
@@ -22921,29 +22827,23 @@ class BasicModel(BaseModel):
             feedback = tuple(v.detach() for v in feedback)
             if single:
                 from SentenceBoundary import finish
-                written = written | (active & (sentence_ids == sid))
-                sub, sym = finish(self, sub, sym, perception_sub, perception_sym, written, perception_presences)
-            reset = present & ((sentence_ids.amax(-1) > sid) | (lang[11][:, sid] <= 0))
+                sub, sym = finish(self, sub, sym, perception_sub, perception_sym, active, perception_presences)
+            reset = present & (lang[11][:, 0] <= 0)
             stm = FunctionalPeerSTM.soft_reset_rows(stm, reset)
             lang = (*lang[:7], ShortTermMemory.functional_wholes_reset(lang[7], reset),
                     *lang[8:17], self.languageSpace.clause_scope.reset(lang[17], reset), *lang[18:])
         self._publish_sentence_scratch((stm, lang, feedback))
-        final_ids = sentence_ids.amax(-1).clamp_min(0)
-        # The kept close removed the parse positions. The retained sentence
-        # root, not a physical recent chunk at depth-1, owns the answer.
-        self._stm_single_S = (live_root if live_root is not None else
-            lang[6].gather(1,final_ids[:,None,None].expand(B,1,lang[6].shape[-1]))[:,0])
-        self._stm_post_depth = lang[11].gather(1, final_ids[:, None]).reshape(B)
-        self._tensor_final_end_slots = lang[10].gather(1,
-            final_ids[:, None, None].expand(B, 1, lang[10].shape[-1])).reshape(B, 3, -1)
+        self._stm_single_S = live_root if live_root is not None else lang[6][:, 0]
+        self._stm_post_depth = lang[11][:, 0]
+        self._tensor_final_end_slots = lang[10][:, 0].reshape(B, 3, -1)
         self._tensor_final_end_depth = self._stm_post_depth
-        self._packed_prediction_drained = True
+        self._sentence_prediction_drained = True
         if self._sentence_reconstruction and self._sentence_reconstructions:
             values = self._sentence_reconstructions
             self._recon_ideas = torch.stack([v[0] for v in values]).sum(0)
             self._recon_sentence_costs = torch.stack([v[4] for v in values]).sum(0)
-            available = self.inputSpace._reconstruction_sentence_available[:, :slots.shape[1]]
-            count = (slots & available).sum(-1).clamp_min(1)
+            available = self.inputSpace._reconstruction_sentence_available[:, :1]
+            count = (present[:, None] & available).sum(-1).clamp_min(1)
             self._recon_idea_cost = torch.stack([v[1] for v in values]).sum(0) / count
             self._recon_cost = self._recon_sentence_costs.sum(-1) / count
             self._recon_truncated = torch.stack([v[3] for v in values]).any(0)
@@ -23014,12 +22914,11 @@ class BasicModel(BaseModel):
         # consumes the layout already prepared by the lexical stem.
         if not torch.compiler.is_compiling():
             isp._finalize_sentence_word_layout(active)
-        sentence_end_mask = isp._packed_sentence_end_mask.to(
-            dtype=torch.bool)
-        intermediate_end_mask = (
-            isp._packed_sentence_intermediate_end_mask.to(dtype=torch.bool))
+        sentence_end_mask = isp._sentence_end_mask.to(dtype=torch.bool)
+        intermediate_end_mask = torch.zeros_like(active)
         sentence_transactions = bool(getattr(self, '_sentence_ends', False))
-        sentence_ids = isp._packed_sentence_ids.to(dtype=torch.long)
+        sentence_ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
+                                   torch.full_like(active, -1, dtype=torch.long))
         commit_mask = getattr(isp, "_word_last_slot_mask", None)
         if not torch.is_tensor(commit_mask):
             commit_mask = active
@@ -23160,8 +23059,7 @@ class BasicModel(BaseModel):
         # the entire changing slab.
         zero_symbol_activations = words.new_zeros(B, width, 1)
         zero_percept_words = words.new_zeros(B, width, percept_dim)
-        root_slots = int(
-            isp._packed_sentence_slot_end_positions.shape[1])
+        root_slots = 1
         zero_sentence_roots = words.new_zeros(
             B, root_slots, concept_dim)
         zero_whole = words.new_zeros(
@@ -24931,23 +24829,15 @@ class BasicModel(BaseModel):
             # (The S2 Method-1 leaf slab -- the per-word percept events --
             # was stashed above, BEFORE this reduce collapses the STM, so the
             # exact teacher replay never sees the folded state.)
-            if getattr(self, '_packed_prediction_drained', False):
+            if getattr(self, '_sentence_prediction_drained', False):
                 S, post_depth = self._stm_single_S, self._stm_post_depth
             else:
                 S, post_depth = self._stm_reduce_to_single_S()
             sentence_idea = S
             sentence_post_depth = post_depth
             if torch.is_tensor(tensor_sentence_roots):
-                final_end = torch.logical_and(
-                    self.inputSpace._packed_sentence_end_mask,
-                    torch.logical_not(
-                        self.inputSpace
-                        ._packed_sentence_intermediate_end_mask))
-                final_valid = final_end.any(dim=1)
-                final_slot = (
-                    self.inputSpace._packed_sentence_ids.amax(dim=1)
-                    .clamp(
-                        0, int(tensor_sentence_roots.shape[1]) - 1))
+                final_valid = self.inputSpace._sentence_end_mask.any(dim=1)
+                final_slot = torch.zeros(int(S.shape[0]), dtype=torch.long, device=S.device)
                 root_candidate = self._tensor_write_word_column(
                     tensor_sentence_roots, final_slot, S.clone())
                 tensor_sentence_roots = torch.where(

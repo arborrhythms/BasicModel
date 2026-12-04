@@ -147,13 +147,12 @@ def source_at(model, batch, slot):
     return address_at(model, batch, slot)[0], sentence_tick(model, int(slot))
 
 
-def relative_positions(model, sentence_ids):
-    """Stamp every occupied word, including packed slots that have yet to open."""
-    now = model.when_time.to(sentence_ids)
-    positions = torch.where(sentence_ids >= 0, now, 0)
-    for slot, tick in model._sentence_ticks.items():
-        positions = torch.where(sentence_ids == slot, tick, positions)
-    return positions
+def relative_positions(model, active):
+    """Stamp every occupied word with the current sentence tick."""
+    now = model.when_time.to(device=active.device)
+    tick = model._sentence_ticks.get(0, now)
+    mask = active if active.dtype == torch.bool else (active >= 0)
+    return torch.where(mask, tick, 0)
 
 
 def stage_position(model, slot, batch, *, device):
@@ -168,13 +167,13 @@ def stage_position(model, slot, batch, *, device):
                   *getattr(model, 'conceptualSpaces', ())):
         if space is not None:
             object.__setattr__(space, '_document_position', position)
-    # The words were admitted together before the sentence loop. Stamp the
+    # The words were admitted together before the sentence closes. Stamp the
     # current sentence only now: preceding thoughts may have advanced time.
     isp = getattr(model, 'inputSpace', None)
     from PrependedSymbols import word_view
     bands = word_view(isp, 'symbol_when')
     if slot in model._sentence_ticks and torch.is_tensor(bands):
-        selected = (isp._packed_sentence_ids == slot) & (word_view(isp, 'concept_rows') >= 0)
+        selected = word_view(isp, 'concept_rows') >= 0
         stamp = model.when_encoding.encode(position)[:, None].to(bands)
         isp._ar_word_symbol_when = torch.where(selected[..., None], stamp, bands)
 

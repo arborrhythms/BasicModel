@@ -150,20 +150,25 @@ def test_native_progress_and_trained_artifact_evaluation_path(tmp_path, monkeypa
     # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
     from nomination_fixtures import nominated_forms
     nominated_forms(model, ['a b', 'c d'])
-    raw = model.inputSpace.prepPackedInput([['a b', 'c d'], ['a b']])
+    raw = model.inputSpace.prepInput(['a b', 'a b'])
     model.runBatch(train=True, split='train', batchSize=2, optimizer=optimizer,
-        source_rows=[[0, 1], [2]], batch_override=(raw, torch.empty(2, 0)),
+        source_rows=[[0], [2]], batch_override=(raw, torch.empty(2, 0)),
+        questions=(What.present(0), What.present(1)))
+    reset(model, final=[False, True], batch=2)
+    raw = model.inputSpace.prepInput(['c d', ''])
+    model.runBatch(train=True, split='train', batchSize=2, optimizer=optimizer,
+        source_rows=[[1], []], batch_override=(raw, torch.empty(2, 0)),
         questions=(What.present(0), What.present(1)))
     assert model._fineweb_training_progress['sentences'] == 3
-    assert model._fineweb_training_progress['updates'] == 1
-    reset(model, packed=True, final=True, batch=2)
+    assert model._fineweb_training_progress['updates'] == 2
+    reset(model, final=True, batch=2)
     raw = model.inputSpace.prepInput(['a b'])
     with torch.no_grad():
         model.runBatch(train=False, split='train', batchSize=1,
             source_rows=[0], batch_override=(raw, torch.empty(1, 0)),
             questions=(What.present(0),))
     assert model._fineweb_training_progress['sentences'] == 3
-    reset(model, packed=False, final=True, batch=1)
+    reset(model, final=True, batch=1)
     # A word has no object of its own, so the reading wrote no part row; the
     # damaged checkpoint below needs one: a word given an object of order
     # one, which holds the word's order-zero object as its part.

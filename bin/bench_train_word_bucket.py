@@ -374,18 +374,16 @@ def main(argv=None):
                 return len(Meronomy.percept_spans(
                     str(sentence).encode("ascii", errors="replace")))
 
-            while not dataset.packed_done():
-                rows, _outputs, hard_eos = dataset.next_packed_tick(
-                    args.pack_words, word_count,
-                    max_bytes=int(model.inputSpace.data.inputLength),
-                    max_sentences=(
-                        model.inputSpace.packed_sentence_slot_capacity()))
+            while not dataset.all_done():
+                rows, _outputs, hard_eos = dataset.next_tick(
+                    max_words=args.pack_words, word_counter=word_count,
+                    max_bytes=int(model.inputSpace.data.inputLength))
                 corpus_batches.append(rows)
                 row_words = [
-                    sum(word_count(sentence) for sentence in row)
-                    for row in rows]
+                    word_count(sentence) if sentence else 0
+                    for sentence in rows]
                 corpus_batch_max_words.append(max(row_words, default=0))
-                corpus_sentence_counts.append(sum(len(row) for row in rows))
+                corpus_sentence_counts.append(sum(1 for sentence in rows if sentence))
                 corpus_hard_eos.append(list(hard_eos))
         else:
             for raw_batch in loader:
@@ -439,21 +437,16 @@ def main(argv=None):
             sentence_count = corpus_sentence_counts[slot]
             hard_eos = corpus_hard_eos[slot]
             corpus_cursor += 1
-        if args.pack_words:
-            x = model.inputSpace.prepPackedInput(texts)
-        else:
-            x = model.inputSpace.prepInput(texts)
+        x = model.inputSpace.prepInput(texts)
         result, _ = model.runBatch(
             train=True, split="train", batchNum=index,
             batchSize=args.batch, optimizer=optimizer,
             batch_override=(x, target))
-        # Mirror runEpoch's complete boundary. Packed intermediate sentences
-        # were ended/reset inside CSLang; the last one is reset here only
-        # after its loss/backward finished. Hard EOS remains a row-stream
+        # Mirror runEpoch's complete boundary. The sentence is soft-reset here
+        # only after its loss/backward finished. Hard EOS remains a row-stream
         # boundary rather than a sentence boundary.
         model.flush_word_buffers()
-        if args.pack_words:
-            model.dispatch_packed_soft_reset(hard_eos)
+        model.dispatch_sentence_soft_reset(hard_eos)
         model.dispatch_per_row_reset(hard_eos)
         model.dispatch_soft_reset()
         model.post_tick_compact()

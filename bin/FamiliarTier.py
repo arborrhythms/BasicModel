@@ -491,7 +491,7 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     if not hasattr(model, '_attention_spans'):
         return None if device_rows else {}  # Metadata-only callers have no native percept field.
     ps, ws = model.perceptualSpace, model.wholeSpace
-    mask = isp._word_active_mask & (isp._packed_sentence_ids == int(sid)) & present[:, None]
+    mask = isp._word_active_mask & present[:, None]
     spans = model._attention_spans
     if spans.shape != (*mask.shape, 2):
         raise ValueError('open attention requires the native word brackets')

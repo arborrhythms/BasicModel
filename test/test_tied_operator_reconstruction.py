@@ -477,7 +477,6 @@ def _assert_missing_candidate_count(atoms, surfaces, valid):
     batch, candidates = atoms.shape[:2]
     isp = SimpleNamespace(
         _word_active_mask=torch.ones(batch, 1, dtype=torch.bool),
-        _packed_sentence_ids=torch.zeros(batch, 1, dtype=torch.long),
         _ar_concept_lookup_rows=torch.arange(candidates)[None].expand(batch, -1),
         _ar_concept_lookup_atoms=atoms,
         _ar_concept_lookup_sentence_ids=torch.zeros(batch, candidates, dtype=torch.long),

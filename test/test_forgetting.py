@@ -315,13 +315,20 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
                     model._advance_when_time()
                 model._end_step()
             else:
-                inputs = model.inputSpace.prepPackedInput([sentences])
-                model.runBatch(train=False, batchSize=1, split='validation',
-                    batch_override=(inputs, torch.empty(1, 0)), source_rows=[list(range(len(sentences)))],
-                    questions=(What.present(0, split='validation'),))
+                for idx, sent in enumerate(sentences):
+                    inputs = model.inputSpace.prepInput([sent])
+                    model.runBatch(train=False, batchSize=1, split='validation',
+                        batch_override=(inputs, torch.empty(1, 0)), source_rows=[[idx]],
+                        questions=(What.present(0, split='validation'),))
+                    if idx + 1 < len(sentences):
+                        model.flush_word_buffers()
+                        model.dispatch_sentence_soft_reset([False])
+                        model.dispatch_per_row_reset([False])
+                        model.dispatch_soft_reset()
+                        model.post_tick_compact()
         model._thought_document_ends = ()
         model.flush_word_buffers()
-        model.dispatch_packed_soft_reset([True])
+        model.dispatch_sentence_soft_reset([True])
         model.dispatch_per_row_reset([True])
         model.dispatch_soft_reset()
         model.post_tick_compact()

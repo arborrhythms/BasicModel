@@ -486,7 +486,6 @@
       <reconstructionPlacement>graph</reconstructionPlacement>
       <reconstructInLoop>false</reconstructInLoop>
       <outputInLoop>false</outputInLoop>
-      <packSentences>false</packSentences>
       <equalityLossWeight>0.0</equalityLossWeight>
       <thinkingLossWeight>0.0</thinkingLossWeight>
       <whatThinkingPolicyWeight>0.0</whatThinkingPolicyWeight>

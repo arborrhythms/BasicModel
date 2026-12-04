@@ -228,11 +228,7 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
             ("autograd/__init__.py", "backward"),
             ("_engine_run_backward", "_engine_run_backward"),
         ),
-        "saved_sentence_values": (
-            ("SentenceCompose.py", "pack"),
-            ("SentenceCompose.py", "unpack"),
-            ("SentenceCompose.py", "<lambda>"),
-        ),
+        "saved_sentence_values": (),
         "thought_logits_clone_hook": (),
     }
     phase_details = {}
@@ -577,11 +573,11 @@ def main():
             _sync(device)
         elapsed = time.perf_counter() - t0
 
-        slots = self.inputSpace._packed_sentence_slot_mask
+        present = getattr(self.inputSpace, '_sentence_present_mask', None)
         if brick_torch_prof is not None and brick_torch_prof.get("stopped_early"):
             sentences = int(brick_torch_prof.get("profiled_sentences", 1))
         else:
-            sentences = int(slots.sum()) if torch.is_tensor(slots) else int(kw.get("batchSize") or batch_size)
+            sentences = int(present.sum()) if torch.is_tensor(present) else int(kw.get("batchSize") or batch_size)
         new_graphs = counters["stats"].get("unique_graphs", 0) - before_graphs.get("unique_graphs", 0)
         compile_s = sum(
             sum(compilation_time_metrics.get(name, ())[offset:])

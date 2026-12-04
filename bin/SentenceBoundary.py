@@ -59,7 +59,7 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
     trace = model._reconstruction_stack()
     for owner, names in ((trace, ('_choice_values', '_choice_action_records',
             '_choice_log_probabilities', '_forward_losses', '_chunk_state', '_case_state')),
-        (model, ('_tensor_pushed_ideas', '_tensor_sentence_roots_live', '_packed_sentence_roots',
+        (model, ('_tensor_pushed_ideas', '_tensor_sentence_roots_live', '_sentence_roots',
             '_attention_words', '_attention_greedy', '_word_expectation',
             '_last_decoder_trace', '_last_output_walk_trace',
             '_last_decoder_comparison', '_compose_sampling_scale',

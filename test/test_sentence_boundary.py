@@ -41,16 +41,23 @@ def test_every_entry_writes_once_with_one_trial_and_no_optimizer(tmp_path, monke
     try:
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_sentences; nominated_sentences(model, ['1 plus 2', '3 plus 4'])
-        inputs = model.inputSpace.prepPackedInput([['1 plus 2', '3 plus 4']])
         model.train(entry == 'forward_train_mode')
         before = {name: value.detach().clone() for name, value in model.languageSpace._tree_layer(2).chooser.named_parameters()}
-        if entry == 'batch_eval':
-            model.runBatch(train=False, batchSize=1, split='runtime',
-                           batch_override=(inputs, torch.zeros(1, 1, 0)))
-        else:
-            model(inputs)
-        assert len(writes) == len(set(writes)) == 2
-        assert set(model._sentence_fields) == {0, 1}
+        for idx, sent in enumerate(('1 plus 2', '3 plus 4')):
+            inputs = model.inputSpace.prepInput([sent])
+            if entry == 'batch_eval':
+                model.runBatch(train=False, batchSize=1, split='runtime',
+                               batch_override=(inputs, torch.zeros(1, 1, 0)))
+            else:
+                model(inputs)
+            if idx == 0:
+                model.flush_word_buffers()
+                model.dispatch_sentence_soft_reset([False])
+                model.dispatch_per_row_reset([False])
+                model.dispatch_soft_reset()
+                model.post_tick_compact()
+        assert len(writes) == 2
+        assert set(model._sentence_fields) == {0}
         assert all(cost.shape == (1, 1) for cost in model._sentence_trial_costs)
         assert model._open_sentence_slot is None
         assert not model._reconstruction_stack()._choice_mask.any()

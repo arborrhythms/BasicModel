@@ -5,11 +5,11 @@ from types import SimpleNamespace as NS, MethodType
 import torch
 
 
-def test_packed_output_retains_each_streams_last_sentence():
+def test_output_retains_last_active_sentence_per_stream():
     from Output import AnswerConstruction
     from WholePaths import keep_output
 
-    model = NS(inputSpace=NS(_packed_sentence_slot_mask=torch.tensor([[True, False], [True, True]])))
+    model = NS(inputSpace=NS(_sentence_present_mask=torch.tensor([True, True])))
     def path(values, texts, actions):
         x = torch.tensor(values, dtype=torch.float32)[:, None, :]
         return NS(construction=AnswerConstruction(x, None, x, x, x, (), texts),
@@ -17,7 +17,8 @@ def test_packed_output_retains_each_streams_last_sentence():
     first = path([[1., 2.], [3., 4.]], ('first', 'earlier'), [[1, 2], [3, 4]])
     second = path([[0., 0., 0.], [5., 6., 7.]], ('', 'last'), [[-1, -1, -1], [5, 6, 7]])
     keep_output(model, [first], torch.zeros(2, dtype=torch.long), 0)
-    keep_output(model, [second], torch.zeros(2, dtype=torch.long), 1)
+    model.inputSpace._sentence_present_mask = torch.tensor([False, True])
+    keep_output(model, [second], torch.zeros(2, dtype=torch.long), 0)
     assert model._kept_path_output.texts == ('first', 'last')
     for name in ('actual', 'concepts', 'percepts', 'surface'):
         torch.testing.assert_close(getattr(model._kept_path_output, name)[:, 0],
@@ -305,7 +306,6 @@ def test_extension_attachment_keeps_reference_plans_on_the_scored_clause(tmp_pat
     # This fixture supplies its completed clause directly, with no arrivals
     # or chooser events. Supply the native carry's empty cost columns too.
     model.inputSpace._word_active_mask = torch.ones(1, 4, dtype=torch.bool)
-    model.inputSpace._packed_sentence_ids = torch.zeros(1, 4, dtype=torch.long)
     lang[15] = torch.full((1, 12), -1, dtype=torch.long)
     lang[28] = torch.full((1, 12), -1, dtype=torch.long)
     lang[29] = torch.full((1, 4, 3), -1, dtype=torch.long)

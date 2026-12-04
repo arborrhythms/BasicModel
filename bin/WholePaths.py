@@ -499,7 +499,7 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
         used = range(len(outputs) if previous is not None else len(paths))
         owners = selected
         if previous is not None and sid is not None:
-            mask = model.inputSpace._packed_sentence_slot_mask[:, int(sid)].to(device=owners.device, dtype=torch.bool)
+            mask = model.inputSpace._sentence_present_mask.to(device=owners.device, dtype=torch.bool)
             owners = torch.where(mask, owners, len(paths))
         def stack(name):
             return select_padded([getattr(outputs[i], name) for i in used], owners)
@@ -513,7 +513,7 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
     if active_winners is None:
         indices = selected.tolist() if torch.is_tensor(selected) else list(selected)
         if previous is not None and sid is not None:
-            present = model.inputSpace._packed_sentence_slot_mask[:, int(sid)].tolist()
+            present = model.inputSpace._sentence_present_mask.tolist()
             indices = [index if here else -1 for index, here in zip(indices, present)]
     else:
         indices = active_winners
@@ -529,7 +529,7 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
     if torch.is_tensor(selected):
         owners = selected
         if previous is not None and sid is not None:
-            mask = model.inputSpace._packed_sentence_slot_mask[:, int(sid)].to(device=owners.device, dtype=torch.bool)
+            mask = model.inputSpace._sentence_present_mask.to(device=owners.device, dtype=torch.bool)
             owners = torch.where(mask, owners, len(paths))
     else:
         owners = rows[0].actual.new_tensor(choices, dtype=torch.long)

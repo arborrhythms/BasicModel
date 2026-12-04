@@ -98,10 +98,16 @@ def test_real_packed_runbatch_trains_prediction_and_representation_with_teacher(
             # The effective model loss weight must stop Adam credit even if
             # the layer still has an enabled accumulation gate.
             before = [p.detach().clone() for p in predictor]
-            batch = (m.inputSpace.prepPackedInput([
-                ["1 plus 2", "3 plus 4"], ["5 plus 6"]]), torch.zeros(2, 1, 0))
-            result, _ = m.runBatch(
-                train=True, batchSize=2, split="train", optimizer=optimizer, batch_override=batch)
+            for idx, sentences in enumerate((["1 plus 2", "5 plus 6"], ["3 plus 4", ""])):
+                batch = (m.inputSpace.prepInput(sentences), torch.zeros(2, 1, 0))
+                result, _ = m.runBatch(
+                    train=True, batchSize=2, split="train", optimizer=optimizer, batch_override=batch)
+                if idx == 0:
+                    m.flush_word_buffers()
+                    m.dispatch_sentence_soft_reset([False, True])
+                    m.dispatch_per_row_reset([False, True])
+                    m.dispatch_soft_reset()
+                    m.post_tick_compact()
             assert result is not None
             changed = [not torch.equal(p, old) for p, old in zip(predictor, before)]
             assert any(changed) if weight else not any(changed)
@@ -304,47 +310,41 @@ def test_answer_path_operators_are_independently_owned_and_keep_learning(monkeyp
 
 
 
-def test_real_intermediate_and_final_ends_have_same_canonical_roles(tmp_path, eager_reading):
+def test_real_sentence_roots_and_final_ends_have_same_canonical_roles(tmp_path, eager_reading):
     from test_meronomy_ladder import _build_ladder_variant
-    from test_reverse_traversal import _stage_packed
-    meanings = []
-    for i, rows in enumerate(([["1 plus 2", "3 plus 4"]], [["1 plus 2 "]])):
-        model = _build_ladder_variant(tmp_path, f"closing_layout_{i}", [
-            ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-            ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
-            ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
-        ])
-        # This probes the closing layout on a completed derivation. Select one
-        # known binary operation and STOP when eligible; random unary loops
-        # can exhaust the budget and correctly leave an incomplete forest.
-        chooser = model.symbolSpace.languageLayer.operation_layer.chooser
-        def binary(x, candidates, *_args, **_kwargs):
-            scores = x.new_full(candidates.shape[:-1], -1e6)
-            scores[..., 0] = 0.
-            return x.new_full((*x.shape[:2], 1), 1e6), scores
-        def unary(x, candidates, *_args, **_kwargs):
-            return (x.new_full((*x.shape[:2], 1), 1e6),
-                    x.new_full(candidates.shape[:-1], -1e6))
-        chooser.score_binary, chooser.score_unary = binary, unary
-        model._tensor_peer_while_eager = True
-        model._chart_compose_per_word = lambda: None
-        model._install_unit_span_fn()
-        try:
-            with torch.no_grad():
-                model(model.inputSpace.prepPackedInput(rows))
-            discourse = model.symbolSpace.expectation
-            if i == 0:
-                payload = model._tensor_sentence_roots_live[0, 0].reshape(3, -1)
-                depth = model._tensor_sentence_roots_depth[0, 0]
-            else:
-                payload = model._tensor_final_end_slots[0]
-                depth = model._tensor_final_end_depth[0]
-            from Meaning import canonical_role_payload
-            value, mask = canonical_role_payload(payload, depth, "stm")
-            meanings.append((value.detach().clone(), mask.clone()))
-        finally:
-            model.End()
-            model.symbolSpace.soft_reset()
-            torch._dynamo.reset()
-    torch.testing.assert_close(meanings[0][0], meanings[1][0])
-    torch.testing.assert_close(meanings[0][1], meanings[1][1])
+    model = _build_ladder_variant(tmp_path, "closing_layout", [
+        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
+        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
+    ])
+    # This probes the closing layout on a completed derivation. Select one
+    # known binary operation and STOP when eligible; random unary loops
+    # can exhaust the budget and correctly leave an incomplete forest.
+    chooser = model.symbolSpace.languageLayer.operation_layer.chooser
+    def binary(x, candidates, *_args, **_kwargs):
+        scores = x.new_full(candidates.shape[:-1], -1e6)
+        scores[..., 0] = 0.
+        return x.new_full((*x.shape[:2], 1), 1e6), scores
+    def unary(x, candidates, *_args, **_kwargs):
+        return (x.new_full((*x.shape[:2], 1), 1e6),
+                x.new_full(candidates.shape[:-1], -1e6))
+    chooser.score_binary, chooser.score_unary = binary, unary
+    model._tensor_peer_while_eager = True
+    model._chart_compose_per_word = lambda: None
+    model._install_unit_span_fn()
+    try:
+        with torch.no_grad():
+            model(model.inputSpace.prepInput(["1 plus 2"]))
+        from Meaning import canonical_role_payload
+        live = canonical_role_payload(
+            model._tensor_sentence_roots_live[0, 0].reshape(3, -1),
+            model._tensor_sentence_roots_depth[0, 0], "stm")
+        final = canonical_role_payload(
+            model._tensor_final_end_slots[0],
+            model._tensor_final_end_depth[0], "stm")
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+        torch._dynamo.reset()
+    torch.testing.assert_close(live[0], final[0])
+    torch.testing.assert_close(live[1], final[1])

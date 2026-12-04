@@ -122,7 +122,7 @@ def test_binding_never_reads_or_changes_subjective_where_when():
     assert lesson.objective_where_code.device.type == "cpu"
 
 
-def test_cursor_reports_source_indices_for_trial_and_packed_ticks():
+def test_cursor_reports_source_indices_for_trial_and_sentence_ticks():
     values = ["a", "b", "c", "d", "e", "f"]
 
     trial = SentenceStreamDataset(values, num_streams=2)
@@ -131,11 +131,11 @@ def test_cursor_reports_source_indices_for_trial_and_packed_ticks():
     trial.next_tick()
     assert trial.last_source_indices == [1, 4]
 
-    packed = SentenceStreamDataset(values, num_streams=2)
-    packed.next_packed_tick(2, lambda _: 1)
-    assert packed.last_source_indices == [[0, 1], [3, 4]]
-    packed.next_packed_tick(2, lambda _: 1)
-    assert packed.last_source_indices == [[2], [5]]
+    sent = SentenceStreamDataset(values, num_streams=2)
+    sent.next_tick(max_words=2, word_counter=lambda _: 1)
+    assert sent.last_source_indices == [[0], [3]]
+    sent.next_tick(max_words=2, word_counter=lambda _: 1)
+    assert sent.last_source_indices == [[1], [4]]
 
 
 def test_runtime_context_restores_data_and_answers_runtime_query():

@@ -74,7 +74,7 @@ def probe(args):
                 data.source_addresses = {'validation': [dict(document=row['id'], sentence=0,
                     document_key=row['id'], sentence_index=0, split='validation') for row in texts]}
                 with torch.no_grad():
-                    inputs = model.inputSpace.prepPackedInput([[texts[i]['text']] for i in chosen])
+                    inputs = model.inputSpace.prepInput([texts[i]['text'] for i in chosen])
                     model.runBatch(train=False, optimizer=None, batchNum=0, batchSize=4, split='validation',
                         batch_override=(inputs, torch.empty(4, 0)), source_rows=[[i] for i in chosen],
                         questions=tuple(What.present(b, split='validation') for b in range(4)))

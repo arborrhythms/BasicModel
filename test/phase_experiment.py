@@ -170,12 +170,19 @@ def main():
                     data.has_supervised_outputs = False
                     data.text_answers = {}
                     with torch.set_grad_enabled(training):
-                        inputs = model.inputSpace.prepPackedInput([row['sentences'] for row in batch])
-                        model.runBatch(train=training, optimizer=optimizer if training else None,
-                            batchNum=2*len(progress), batchSize=len(batch), split=split,
-                            batch_override=(inputs, torch.empty(len(batch), 0)),
-                            source_rows=[[3*b, 3*b+1] for b in range(len(batch))],
-                            questions=tuple(What.present(3*b+1, split=split) for b in range(len(batch))))
+                        max_sents = max(len(row['sentences']) for row in batch)
+                        for s_idx in range(max_sents):
+                            inputs = model.inputSpace.prepInput(
+                                [row['sentences'][s_idx] if s_idx < len(row['sentences']) else '' for row in batch])
+                            model.runBatch(train=training, optimizer=optimizer if training else None,
+                                batchNum=2*len(progress), batchSize=len(batch), split=split,
+                                batch_override=(inputs, torch.empty(len(batch), 0)),
+                                source_rows=[[3*b + s_idx] for b in range(len(batch))],
+                                questions=tuple(What.present(3*b+1, split=split) for b in range(len(batch))))
+                            model.flush_word_buffers()
+                            model.dispatch_sentence_soft_reset([False]*len(batch))
+                            model.dispatch_soft_reset()
+                            model.post_tick_compact()
                     premise_keeps = tuple(keeps)
                     prompts = [row['prompt'] for row in batch]
                     data.has_supervised_outputs = training
@@ -184,7 +191,7 @@ def main():
                     factory = What.supervised if training else What.inference
                     questions = tuple(factory(3*b+2, split=split, prompt=prompt) for b,prompt in enumerate(prompts))
                     with torch.set_grad_enabled(training), prompt_need(model, prompts):
-                        inputs = model.inputSpace.prepPackedInput([[prompt] for prompt in prompts])
+                        inputs = model.inputSpace.prepInput(prompts)
                         model.runBatch(train=training, optimizer=optimizer if training else None,
                             batchNum=2*len(progress)+1, batchSize=len(batch), split=split,
                             batch_override=(inputs, torch.zeros(len(batch), 1) if training else torch.empty(len(batch), 0)),

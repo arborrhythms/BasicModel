@@ -530,10 +530,10 @@ def _build_ladder_variant(tmp_path, name, replacements, dataset="math"):
     return m
 
 
-def test_packed_rows_are_laid_out_in_units_of_the_ladder(tmp_path):
-    """Sentence packing budgets and lays out rows in the loop's own units
-    (the learned delimiters included), so the staged unit mask and the
-    packed sentence ids agree and the stem's alignment check passes."""
+def test_rows_are_laid_out_in_units_of_the_ladder(tmp_path):
+    """Sentence staging budgets and lays out rows in the loop's own units
+    (the learned delimiters included), so the staged unit mask agrees and
+    the stem's alignment check passes."""
     from taught_cut import taught
     m = taught(lambda: _build_ladder_variant(tmp_path, "w16", [
         ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
@@ -541,25 +541,23 @@ def test_packed_rows_are_laid_out_in_units_of_the_ladder(tmp_path):
     isp = m.inputSpace
     m._install_unit_span_fn()
     assert isp._unit_span_fn is not None
-    # Under the learned cut "12 + 1" is five units, then the joining space.
+    # Under the learned cut "12 + 1" is five units.
     assert isp.sentence_unit_count("12 + 1") == 5
-    assert isp.sentence_unit_count("12 + 1", trailing_space=True) == 6
-    assert isp._unit_counts_by_sentence(["12 + 1", "3 + 4"]) == [6, 5]
-    x = isp.prepPackedInput([["12 + 1", "3 + 4"], ["ab cd"]])
-    ids = isp._packed_sentence_ids
-    assert ids[0].tolist() == [0] * 6 + [1] * 5 + [-1] * 5
-    assert ids[1].tolist() == [0] * 3 + [-1] * 13
-    assert isp._packed_sentence_intermediate_end_mask[0, 5].item()
+    x = isp.prepInput(["12 + 1 3 + 4", "ab cd"])
     with torch.no_grad():
         m._lex_embed_stem(x)                     # the alignment check passes
+    assert isp._sentence_present_mask.tolist() == [True, True]
     active = isp._word_active_mask
-    assert torch.equal(active.to("cpu"), (ids >= 0).to("cpu"))
+    assert active[0].tolist() == [True] * 11 + [False] * 5
+    assert active[1].tolist() == [True] * 3 + [False] * 13
     units = m.perceptualSpace._forward_input["word_texts"]
     assert units[0] == ["12", " ", "+", " ", "1", " ", "3", " ", "+", " ", "4"]
-    # A brick that does not fit in units is refused, not clipped.
+    # A sentence that does not fit in units is refused, not clipped.
     import pytest
-    with pytest.raises(ValueError, match="units"):
-        isp.prepPackedInput([["12 + 1", "3 + 4", "5 + 6"]])
+    from data import SentenceStreamDataset
+    with pytest.raises(ValueError, match="exceeds the word capacity"):
+        SentenceStreamDataset(["12 + 1 3 + 4 5 + 6"], 1).next_tick(
+            max_words=16, word_counter=isp.sentence_unit_count)
 
 
 def test_stem_stages_loop_constants_with_fixed_shapes(ladder):
