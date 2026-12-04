@@ -33,11 +33,12 @@ def test_inverse_exclusion_is_local_and_leaves_other_unaries_eligible(monkeypatc
     layer = _prefer_unary(monkeypatch, both=True)
     function = torch.compile(layer, backend='eager', fullgraph=True) if compiled else layer
     value = torch.tensor([[[.2, .4], [.7, .3]]], requires_grad=True)
-    _, path, route = function(value, slots=2, previous_unary=torch.tensor([[0, -1]]))
+    _, path, route = function(value, slots=2, previous_unary=torch.tensor([[-1, 0]]))
     logits = route['logits'][0]
-    # One binary, then [not, non] at each of two occupied locations.
-    assert torch.isneginf(logits[1])
-    assert torch.isfinite(logits[[0, 2, 3, 4, 5]]).all()
+    # One binary, then [not, non] at each of two occupied locations: a unary
+    # acts at the end of the vine (the second), where `not` was just taken.
+    assert torch.isneginf(logits[[1, 2, 3]]).all()
+    assert torch.isfinite(logits[[0, 4, 5]]).all()
     path.sum().backward()
     assert value.grad is not None and torch.isfinite(value.grad).all()
 
@@ -60,10 +61,14 @@ def test_serial_window_excludes_the_inverse_at_the_same_physical_slot(monkeypatc
              buffer.norm(dim=-1))
     from chunk_fixtures import from_stack
     state = from_stack(*state)
+    # Physical slot 0 holds the end of the vine, where a unary acts.
     choice = LanguageSpace.choose_operation(owner, state, torch.tensor([True]), slots=2,
-        sample=False, previous_unary=torch.tensor([[0, -1, -1]]))
+        sample=False, previous_unary=torch.tensor([[0] + [-1] * 5]))
+    assert choice.kind.tolist() != [2]
+    choice = LanguageSpace.choose_operation(owner, state, torch.tensor([True]), slots=2,
+        sample=False, previous_unary=torch.tensor([[-1, 0] + [-1] * 4]))
     assert choice.kind.tolist() == [2]
-    assert choice.position.tolist() == [1]
+    assert choice.position.tolist() == [0]
 
 
 def test_exploration_forces_only_a_round_with_a_legal_alternative(monkeypatch):

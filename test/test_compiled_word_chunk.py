@@ -1004,9 +1004,10 @@ def test_no_grad_fallback_retains_eager_stm_depth_semantics(
     for got, expected in zip(closing[1], closing[0]):
         for value, target in zip(got, expected):
             torch.testing.assert_close(value, target, rtol=0, atol=0)
-    assert chunked.conceptualSpace.stm._max_depth_host == 0
-    # A kept close retains its top chunk, off the empty parse stack.
+    # A kept close leaves the end of the vine as the tree's one node, the
+    # vine's one entry (STMChunks.keep_close).
+    assert chunked.conceptualSpace.stm._max_depth_host == 1
     stm = chunked.conceptualSpace.stm
-    assert stm.state[9].lt(0).all()
+    assert stm.state[9].ge(0).sum(-1).le(1).all()
     assert stm.state[10].gt(0).any()
     assert stm._buffer.any()

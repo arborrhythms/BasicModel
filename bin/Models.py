@@ -9096,8 +9096,11 @@ class BasicModel(BaseModel):
         rev_ev = None
         if rev_ev is None:
             terminal_idea = understanding.conceptual_state
-            if terminal_idea is not None:
-                field = understanding.reconstruction_carriers.get('field')
+            field = understanding.reconstruction_carriers.get('field')
+            # The kept close leaves the sentence's idea on the vine; aligned
+            # binding decodes it only through the conceptual field, and with
+            # no field open there is nothing to decode it with.
+            if terminal_idea is not None and (field is not None or self.concept_binding != 'aligned'):
                 if field is None:
                     self.conceptualSpace.commit_event(terminal_idea)
                     rev_sub = self._reverse_input_surface(self.conceptualSpace.subspace)
@@ -19036,11 +19039,14 @@ class BasicModel(BaseModel):
         return choice.applied
 
     def _compose_admission(self, gate):
-        """The rows whose word is placed: with the vine at its bound or every
-        place of the tree held a word is dropped."""
+        """The rows whose word is placed. The reduction deadline keeps the
+        vine short of its bound, so a word reaching a full vine is an
+        assertion; a row whose tree holds every place drops the word."""
         from Memory import STMChunks
-        room = STMChunks.room(self.conceptualSpace.stm.state)
-        return gate & room.reshape(gate.shape)
+        state = self.conceptualSpace.stm.state
+        torch._assert_async((~gate.reshape(-1) | (state[STMChunks.DEPTH] < STMChunks.entries(state))).all(),
+                            'compose admission reached a full stack despite its reduction deadline')
+        return gate & STMChunks.room(state).reshape(gate.shape)
 
     def _stm_word_rounds(self, gate, word):
         from Language import sentence_row_slots
@@ -19050,7 +19056,7 @@ class BasicModel(BaseModel):
             slots = sentence_row_slots(relative)
             applied = self._stm_operation_step(
                 protect_depth=slots, row_gate=active, trace_slot=3 * word + index,
-                allowance=int(self.conceptualSpace.stm.capacity), rounds_left=3 - index)
+                allowance=int(self.conceptualSpace.stm.capacity) - 1, rounds_left=3 - index)
             active = active & applied
 
     def _compose_masked_action(self, slot, like):

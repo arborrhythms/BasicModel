@@ -12274,7 +12274,7 @@ class LanguageSpace(nn.Module):
         # of the identities MTM holds at the front of the symbol array (the
         # discourse), else a named node of this sentence's tree.
         from PrependedSymbols import discourse
-        _, held_ids, held_orders, held_timelines = discourse(model.inputSpace, state[0])
+        _, held_ids, held_orders, held_timelines = discourse(getattr(model, 'inputSpace', None), state[0])
         P = held_ids.shape[1]
         bound_place = route.get('chunk', torch.full_like(position, -1))
         bound_chunk = torch.where(bound_place >= P, bound_place - P, -1)

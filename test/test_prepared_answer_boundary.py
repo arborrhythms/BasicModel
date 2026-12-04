@@ -120,7 +120,6 @@ def test_prepared_answer_generates_more_words_than_the_captured_input(tmp_path, 
             # An independently concluded four-leaf union and one terminal.
             # Paired forms are centroids; no additive lift inverse exists.
             language = model.languageSpace
-            policy = language.generate_policy
             choice = list(language._generate_binary_names).index("union")
             operator = language._generate_binary_ops[choice]
             form_width = operator.meaning_layout[0]
@@ -134,10 +133,13 @@ def test_prepared_answer_generates_more_words_than_the_captured_input(tmp_path, 
             ideas[0, 0] = direction
             ideas[1, 0] = leaves[0]
             held = _given_idea(held, ideas)
-            policy.weight.zero_()
-            policy.bias.fill_(-1000)
-            policy.bias[-1] = 0
-            policy.bias[choice] = 1
+            # The walk's choices scored by hand: the rule, then stop.
+            def fixed(top, features=None):
+                scores = top.new_full((top.shape[0], language._generate_choices), -1000.)
+                scores[:, -1] = 0
+                scores[:, choice] = 1
+                return scores
+            language.generate_policy_logits = fixed
             codes = torch.cat((leaves, halves))[None].expand(2, -1, -1)
             understanding = _with_identity_bank(model, understanding, codes)
             construction = model.reverseOutput(understanding, held)
@@ -250,7 +252,7 @@ def test_percept_answer_keeps_live_meaning_and_respects_owned_credit(tmp_path, m
         def one_split(top, features=None):
             # A tensor-only fixed policy exercises the real shared inverse.
             # Root expands once; its smaller children are emitted.
-            scores = top.new_full((top.shape[0], language.generate_policy.out_features), -1000.)
+            scores = top.new_full((top.shape[0], language._generate_choices), -1000.)
             scores[:, -1] = 0.
             scores[:, index] = (top-.5).norm(dim=-1) - threshold
             return scores

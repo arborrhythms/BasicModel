@@ -307,18 +307,17 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
     return result,inputs,handle
 
 
-def from_stack(buffer, depth, orders, grammar, rows, activations, *, nodes=None):
-    # The supplied B, K and D define the allocation, with ``nodes`` (K where
-    # not given) nodes in the tree; no live state is resized.
+def from_stack(buffer, depth, orders, grammar, rows, activations):
+    # The supplied B, K and D define the allocation: a vine of K entries, its
+    # tree stored in ``STMChunks.nodes(K)`` places, the supplied K first and
+    # the rest free; no live state is resized.
     batch, capacity, width = buffer.shape
-    spare = (capacity if nodes is None else int(nodes)) - capacity
-    if spare:
-        pad = lambda value, fill: torch.nn.functional.pad(value, (0, 0) * (value.ndim - 2) + (0, spare), value=fill)
-        buffer, orders, grammar, rows, activations = (pad(buffer, 0.), pad(orders, -1), pad(grammar, -1),
-                                                      pad(rows, -1), pad(activations, 0.))
-        capacity += spare
+    spare = chunks.nodes(capacity) - capacity
+    pad = lambda value, fill: torch.nn.functional.pad(value, (0, 0) * (value.ndim - 2) + (0, spare), value=fill)
+    buffer, orders, grammar, rows, activations = (pad(buffer, 0.), pad(orders, -1), pad(grammar, -1),
+                                                  pad(rows, -1), pad(activations, 0.))
     state = list(chunks.empty(batch, capacity, width, device=buffer.device, dtype=buffer.dtype))
-    positions = torch.arange(capacity, device=buffer.device)[None].expand(batch, -1)
+    positions = torch.arange(chunks.nodes(capacity), device=buffer.device)[None].expand(batch, -1)
     valid = positions < depth[:, None]
     state[chunks.BUFFER] = torch.where(valid[..., None], buffer, 0)
     state[chunks.DEPTH] = depth.clone()

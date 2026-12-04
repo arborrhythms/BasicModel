@@ -120,8 +120,14 @@ def test_complete_paths_train_in_one_step_and_commit_once(monkeypatch):
         chosen = torch.where(m._sentence_winners[0][:, None, None], observed[1][2], observed[0][2])
         selected, committed, depths = commits[0]
         torch.testing.assert_close(selected, chosen)
+        # The kept close leaves the end of the vine as the tree's one node,
+        # stamped with the entry just written (STMChunks.keep_close): its
+        # .when band is that entry's, the rest the chosen path's.
+        ws = int(m.symbolSpace.ltm_store.when_start)
+        kept = torch.ones(committed.shape[-1], dtype=torch.bool)
+        kept[ws:ws + 4] = False
         for b, depth in enumerate(depths.tolist()):
-            torch.testing.assert_close(committed[b, :depth], chosen[b, :depth])
+            torch.testing.assert_close(committed[b, :depth][..., kept], chosen[b, :depth][..., kept])
         assert (m._reconstruction_stack()._choice_actions == -1).all()
         assert not m._reconstruction_stack()._choice_mask.any()
         audit=m._last_sentence_credit

@@ -326,11 +326,15 @@ def test_chooser_adds_input_similarities_directly_and_carries_words(chooser):
     probabilities = torch.zeros(1,2,len(parts.arguments))
     probabilities[0,0,parts.index['lower_argin1']] = .25
     probabilities[0,1,parts.index['lower_argin2']] = .75
-    probabilities[0,0,parts.index['surface_unary_argin1']] = .4
+    probabilities[0,1,parts.index['surface_unary_argin1']] = .4
     probabilities[0,1,parts.index['lower_argout1']] = .9
     base = layer(x,slots=2)[2]['logits']
     logits = layer(x,slots=2,occupation=probabilities)[2]['logits']
-    torch.testing.assert_close(logits-base, torch.tensor([[1.,0.,.4,0.,0.]]))
+    # A unary rule acts on the end of the vine only: column 2 (the first
+    # entry's) is off the menu.
+    legal = torch.tensor([0, 1, 3, 4])
+    assert torch.isneginf(logits[:, 2]).all()
+    torch.testing.assert_close((logits-base)[:, legal], torch.tensor([[1.,0.,.4,0.]]))
     heads = torch.arange(12.).reshape(1,3,4)
     choice = NS(applied=torch.tensor([True]),kind=torch.tensor([1]),local_op=torch.tensor([0]),position=torch.tensor([0]), stack_arity=None)
     assert torch.equal(update_flow(heads,choice,(2,1),())[:,0],heads[:,0])
@@ -345,7 +349,7 @@ def test_grammar_chooser_has_no_stage_menu(chooser):
     layer, parts = chooser
     logits = layer(torch.randn(1,2,4),slots=2,occupation=torch.ones(1,2,len(parts.arguments)))[2]['logits']
     assert not hasattr(layer,"stage_menu") and not hasattr(layer,"set_stage_menu")
-    assert torch.isfinite(logits).all()
+    assert torch.isfinite(logits[:, torch.tensor([0, 1, 3, 4])]).all()
     from np_corpus import corpus, load, DEST
     rows = corpus()
     assert len(rows)==56 and sum(row[0]=='train' for row in rows)==42

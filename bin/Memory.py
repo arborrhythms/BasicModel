@@ -1001,7 +1001,8 @@ class ShortTermMemory(MemoryStore, Layer):
         self._thought_contents = tuple((None,) * nodes for _ in range(batch))
         from ThoughtStrata import construct
         object.__setattr__(self, '_thought_stores', construct(batch, nodes, concept_dim,
-            episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4))))
+            episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
+            entries=self._init_capacity))
 
     @property
     def state(self):
@@ -1450,7 +1451,8 @@ class ShortTermMemory(MemoryStore, Layer):
     def push(self, b, idea, order=None, grammar_order=None, concept_row=None, concept_activation=None):
         gate = torch.arange(self._active_batch, device=self._buffer.device) == int(b)
         if self.is_full(b):
-            raise RuntimeError('ShortTermMemory.push: the tree holds every node')
+            raise RuntimeError('ShortTermMemory.push: the vine is at its bound or the tree holds every node; '
+                               'reduce before pushing')
         ideas = idea.to(self._buffer)[None].expand(self._active_batch, -1)
         self.push_step_masked(ideas, gate, order, grammar_order, concept_row, concept_activation)
 

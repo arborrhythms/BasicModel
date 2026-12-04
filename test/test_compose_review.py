@@ -30,7 +30,9 @@ def test_zero_temperature_keeps_the_score_function_gradient():
 def test_temperature_and_forced_mask_do_not_change_model_credit():
     step = layer()
     x = torch.tensor([[[1.], [2.], [3.]]])
-    expected = torch.tensor([[3., 5., 0., 0., 0., -torch.inf]]).softmax(-1)
+    # Rules act at the end of the vine: the binary rule on the last pair, the
+    # unary on the last entry.
+    expected = torch.tensor([[-torch.inf, 5., -torch.inf, -torch.inf, 0., -torch.inf]]).softmax(-1)
     for temperature in (0., .25, 2.):
         step.temperature = temperature
         _, _, route = step(x, masked_action=torch.tensor([1]))
@@ -88,7 +90,9 @@ def test_sampling_temperature_must_be_finite_and_nonnegative(temperature):
 def test_sampling_temperature_changes_only_the_hard_draw(monkeypatch):
     step = layer()
     x = torch.tensor([[[1.], [2.], [3.]]])
-    noise = torch.tensor([[3., 0., 0., 0., 0., 0.]])
+    # The legal choices are the binary rule on the last pair (1) and the
+    # unary on the last entry (4).
+    noise = torch.tensor([[0., 0., 0., 0., 6., 0.]])
     monkeypatch.setattr(torch, 'rand_like', lambda like:
                         torch.exp(-torch.exp(-noise.to(like))))
     step.temperature = .1
@@ -96,7 +100,7 @@ def test_sampling_temperature_changes_only_the_hard_draw(monkeypatch):
     step.temperature = 1.
     _, _, warm = step(x, sample=True)
     assert cold['action'].tolist() == [1]
-    assert warm['action'].tolist() == [0]
+    assert warm['action'].tolist() == [4]
     torch.testing.assert_close(cold['probabilities'], warm['probabilities'])
 
 

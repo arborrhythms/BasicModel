@@ -135,7 +135,7 @@ class TestSTMShiftAtCapacity(unittest.TestCase):
                 stm.push(0, torch.full((stm.concept_dim,), float(k+1)))
             before = tuple(value.clone() for value in stm.state)
             self.assertEqual(stm.size(0), stm.capacity)
-            with self.assertRaisesRegex(RuntimeError, 'all chunks are on the stack'):
+            with self.assertRaisesRegex(RuntimeError, 'the vine is at its bound'):
                 stm.push(0, torch.full((stm.concept_dim,), float(stm.capacity+1)))
             for original, retained in zip(before, stm.state):
                 torch.testing.assert_close(retained, original, atol=0, rtol=0)

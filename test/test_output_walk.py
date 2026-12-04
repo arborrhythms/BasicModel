@@ -46,14 +46,13 @@ def _stamped_event(m, rule_name, N=4):
 
 
 def _prefer(m, choice):
-    """Bias the generate policy towards one choice (a rule index or stop)."""
-    policy = m.languageSpace.generate_policy
-    with torch.no_grad():
-        policy.weight.zero_(); policy.bias.zero_(); policy.bias[choice] = 5.0
+    """Score the generate walk's choices to prefer one (a rule index or stop)."""
+    from generation_fixtures import prefer
+    prefer(m.languageSpace, choice)
 
 
 def _stop(m):
-    _prefer(m, int(m.languageSpace.generate_policy.out_features) - 1)
+    _prefer(m, int(m.languageSpace._generate_choices) - 1)
 
 
 def _walk_control_oracle(monkeypatch):
@@ -82,7 +81,7 @@ def _independent_split(m, rule, event):
     bank=torch.stack((left,right),1)
     def policy(top,features=None):
         match=(top-parent).abs().amax(-1)<1e-6
-        scores=top.new_full((top.shape[0],language.generate_policy.out_features),-1000.)
+        scores=top.new_full((top.shape[0],language._generate_choices),-1000.)
         scores[:,-1]=0.
         scores[:,index]=torch.where(match,1.,-1.)
         return scores
@@ -203,7 +202,7 @@ def test_free_generate_policy_has_no_numerical_credit(monkeypatch, eager_reading
         assert cost.shape == (1, 3) and not cost.detach().any()
         assert torch.isfinite(cost).all()
         out.square().sum().backward()
-        assert language.generate_policy.weight.grad is None or not language.generate_policy.weight.grad.any()
+        assert all(p.grad is None or not p.grad.any() for p in language.generate_parameters())
     finally:
         m.End();m.symbolSpace.soft_reset()
 
@@ -350,7 +349,7 @@ def _policy_training_probe(m, opt, questions):
     if not getattr(m, '_ownership_reading_forced', False):
         force_absolute_reading(m)
         m._ownership_reading_forced = True
-    params=list(m.languageSpace.generate_policy.parameters())
+    params=list(m.languageSpace.generate_parameters())
     backward=m._backward_training_loss
     observed={'reconstruction':[], 'output':[], 'walk_routes':[], 'late_reconstruction':[]}
     before=[p.detach().clone() for p in params]
@@ -428,9 +427,9 @@ def test_runbatch_trains_generate_policy_from_output(supplied,eager_reading):
             assert any(g is not None and bool(g.abs().sum()>0) for row in got['output'] for g in row)
             assert any(got['changed'])
         owned=[id(p) for group in opt.param_groups for p in group['params']]
-        assert all(owned.count(id(p))==1 for p in m.languageSpace.generate_policy.parameters())
+        assert all(owned.count(id(p))==1 for p in m.languageSpace.generate_parameters())
         groups=m.objective_parameter_groups(opt)
-        assert all(any(p is candidate for candidate in groups['output']) for p in m.languageSpace.generate_policy.parameters())
+        assert all(any(p is candidate for candidate in groups['output']) for p in m.languageSpace.generate_parameters())
     finally:
         m.End();m.symbolSpace.soft_reset()
 
@@ -446,7 +445,7 @@ def test_runbatch_answer_availability_never_reassigns_the_decoder(eager_reading)
             if got['departure_won']:
                 assert any(got['changed'])
             groups=m.objective_parameter_groups(opt)
-            assert not any(any(p is q for q in groups['reconstruction']) for p in m.languageSpace.generate_policy.parameters())
+            assert not any(any(p is q for q in groups['reconstruction']) for p in m.languageSpace.generate_parameters())
         m.answer_synthesis=False
         m.inputSpace.data.has_supervised_outputs=False
         got=_policy_training_probe(m,opt,(What.inference(0, split='train'),What.inference(1, split='train')))
@@ -455,7 +454,7 @@ def test_runbatch_answer_availability_never_reassigns_the_decoder(eager_reading)
         assert all('reconstruction_round' not in draw for draw in m._last_sentence_credit['departures'])
         groups = m.objective_parameter_groups(opt)
         assert not any(any(p is q for q in groups['reconstruction'])
-                       for p in m.languageSpace.generate_policy.parameters())
+                       for p in m.languageSpace.generate_parameters())
         if any(g is not None and bool(g.abs().any()) for row in got['output'] for g in row):
             assert any(g is not None and bool(g.abs().any())
                        for row in got['late_reconstruction'] for g in row)
@@ -735,7 +734,7 @@ def test_output_rule_inventory_comes_from_generate_even_without_compose_rule(tmp
     try:
         language=m.languageSpace
         assert 'sum' not in language._tree_layer(2).op_names
-        assert language.generate_policy.out_features==2
+        assert language._generate_choices==2
         event,_,cw,live=_stamped_event(m,'sum')
         event,bank=_independent_split(m,'sum',event)
         out,count,truncated,cost=m._output_generate_walk(event,8,basis=bank, basis_valid=torch.ones(bank.shape[:2],dtype=torch.bool))
@@ -750,69 +749,39 @@ def test_output_rule_inventory_comes_from_generate_even_without_compose_rule(tmp
         m.End();m.symbolSpace.soft_reset()
 
 
-@pytest.mark.parametrize("legacy, new_action", [(True, False), (False, False), (True, True)])
-def test_generate_checkpoint_migrates_action_weights_and_adam_moments(tmp_path, legacy, new_action):
-    """A shorter or reordered generate catalog retains each action's learned
-    weights and moments, including a marker-free legacy compose head."""
+@pytest.mark.parametrize("new_action", [False, True])
+def test_generate_checkpoint_keeps_the_walks_rows_and_their_moments(tmp_path, new_action):
+    """The walk's choices are rows of the one chooser: a checkpoint keeps
+    them and their Adam moments; one saved with the walk's own linear layer
+    (``generate_policy``) loads without it, the rows keeping their values."""
     removed = ("sum",) if new_action else ()
     m = _generate_variant(tmp_path, ("sum",), remove_compose=removed)
     language = m.languageSpace
-    desired = language._generate_rule_keys.tolist()
-    saved_keys = list(language._legacy_generate_rule_keys)
-    if not legacy:
-        saved_keys.reverse()
-    old_params = list(language.generate_policy.parameters())
-    policy = torch.nn.Linear(language._generate_policy_width, len(saved_keys))
-    language.generate_policy = policy
-    replacements = {id(old): new for old, new in zip(old_params, policy.parameters())}
-    retired = {id(p) for p in old_params[2:]}
-    m.symbolSpace.params[:] = [replacements.get(id(p), p) for p in m.symbolSpace.params
-                               if id(p) not in retired]
-    if legacy:
-        del language._buffers["_generate_rule_keys"]
-    else:
-        language._generate_rule_keys = torch.tensor(saved_keys, dtype=torch.long)
-    with torch.no_grad():
-        for i in range(len(saved_keys)):
-            policy.weight[i].fill_(0.01 * (i + 1))
-            policy.bias[i] = 0.02 * (i + 1)
+    rows = language.generate_parameters()
+    assert rows and not hasattr(language, 'generate_policy')
     m._materialize_answer_path()
     opt = m.getOptimizer(lr=1e-3)
     m._optimizer = opt
-    policy(torch.ones(1, policy.in_features)).square().mean().backward()
+    choices = language._generate_choices
+    language.generate_policy_logits(torch.ones(1, language._generate_policy_width),
+                                    torch.ones(1, choices, 8)).square().mean().backward()
     opt.step()
-    selected = torch.tensor([saved_keys.index(key) if key in saved_keys else -1
-                             for key in desired])
-    known = selected >= 0
-    expected = {name: p.detach().index_select(0, selected.clamp_min(0)).clone()
-                for name, p in policy.named_parameters()}
-    moments = {name: {key: value.detach().index_select(0, selected.clamp_min(0)).clone()
-                      if value.ndim else value.detach().clone()
-                      for key, value in opt.state[p].items()}
-               for name, p in policy.named_parameters()}
+    expected = [p.detach().clone() for p in rows]
+    moments = [{key: value.detach().clone() for key, value in opt.state[p].items()} for p in rows]
     path = tmp_path / "generate.ckpt"
     m.save_weights(str(path))
     fresh = _generate_variant(tmp_path, ("sum",), remove_compose=removed)
-    for name, p in fresh.languageSpace.generate_policy.named_parameters():
-        if name.startswith(('menu_score.', 'occupation_score.')):
-            continue  # New scorer has no state in this legacy checkpoint.
-        expected[name][~known] = p.detach()[~known]
-        for value in moments[name].values():
-            if value.ndim:
-                value[~known] = 0
     try:
         assert fresh.load_weights(str(path), strict=True, require_match=True)
         restored_opt = fresh.getOptimizer(lr=1e-3)
-        for name, p in fresh.languageSpace.generate_policy.named_parameters():
-            if name.startswith(('menu_score.', 'occupation_score.')):
-                assert p not in restored_opt.state
-                continue
-            torch.testing.assert_close(p, expected[name], rtol=0, atol=0)
-            for key, value in moments[name].items():
-                torch.testing.assert_close(restored_opt.state[p][key], value, rtol=0, atol=0)
-        restored_opt.zero_grad(set_to_none=True)
-        fresh.languageSpace.generate_policy(torch.ones(1, policy.in_features)).square().mean().backward()
-        restored_opt.step()  # shape drift must not escape until the next step
+        for p, value, moment in zip(fresh.languageSpace.generate_parameters(), expected, moments, strict=True):
+            torch.testing.assert_close(p, value, rtol=0, atol=0)
+            for key, saved in moment.items():
+                torch.testing.assert_close(restored_opt.state[p][key], saved, rtol=0, atol=0)
+        # A checkpoint of the walk's own layer: its keys are dropped.
+        state = {'generate_policy.weight': torch.zeros(2, 4), 'generate_policy.bias': torch.zeros(2)}
+        assert fresh.languageSpace.migrate_generate_checkpoint(state, '') == {}
+        assert not any(key.startswith('generate_policy.') for key in state)
     finally:
         for model in (m, fresh):
             model.End()
@@ -828,7 +797,7 @@ def test_generate_walk_with_no_declared_rules_only_emits(tmp_path):
     m = _generate_variant(tmp_path, ())
     try:
         language = m.languageSpace
-        assert language.generate_policy.out_features == 1
+        assert language._generate_choices == 1
         assert not language._generate_binary_ops and not language._generate_unary_ops
         D = int(m.conceptualSpace.stm.concept_dim)
         idea = torch.zeros(1, 4, D)

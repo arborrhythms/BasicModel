@@ -44,7 +44,7 @@ def test_trial_and_batch_answer_leave_the_decoder_to_reconstruction(monkeypatch,
     try:
         result = model.reverseOutput(understanding, held)
         assert model._output_policy_cost is None
-        params = tuple(model.languageSpace.generate_policy.parameters())
+        params = tuple(model.languageSpace.generate_parameters())
         gradients = torch.autograd.grad(result.percepts.square().mean(), (point,),
                                         allow_unused=True, retain_graph=True)
         assert gradients[0] is not None, 'the default shares the answer trunk'

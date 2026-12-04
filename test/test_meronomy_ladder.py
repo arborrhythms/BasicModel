@@ -579,7 +579,7 @@ def test_stem_stages_loop_constants_with_fixed_shapes(ladder):
     assert tuple(cs._chunk_prop_slab.shape) == (B, cs.CHUNK_PROPOSAL_CAPACITY, 3)
     assert cs._chunk_prop_slab.device == isp._ar_embedded_N.device
     stm = m.conceptualSpace.stm
-    assert tuple(stm._wholes.shape) == (B, int(stm.capacity), 3)
+    assert tuple(stm._wholes.shape) == (B, int(stm.nodes), 3)  # a row for each place of the tree
 
 
 def test_utility_counts_accrue_once_per_presentation(eager_reading, trained_ladder, monkeypatch):

@@ -68,8 +68,7 @@ def test_language_chooses_and_conceptual_space_alone_applies_stm_update(monkeypa
              torch.tensor([[.9, .8, .7], [.6, 0., 0.]]))
     from chunk_fixtures import from_stack
     from Memory import STMChunks
-    # Room in the tree for the nodes the rules make.
-    state = from_stack(*state, nodes=5)
+    state = from_stack(*state)
     before = tuple(value.clone() for value in state)
     versions = tuple(value._version for value in state)
     gate = torch.tensor([True, False])
@@ -624,16 +623,12 @@ def test_functional_stm_push_matches_owner_commit_and_preserves_masked_rows():
     stm = ShortTermMemory(batch=B, capacity=capacity, concept_dim=D)
     stm.begin_forward(B, dtype=torch.float32)
     # Seed distinguishable state without relying on the operation under test.
-    stm._buffer = torch.arange(
-        B * capacity * D, dtype=torch.float32).reshape(B, capacity, D)
-    stm._depth = torch.tensor([1, 3, 4])
-    stm._orders = torch.arange(B * capacity).reshape(B, capacity)
-    stm._grammar_orders = stm._orders + 20
-    stm._concept_rows = stm._orders + 40
-    stm._concept_activations = stm._orders.to(torch.float32) + 0.5
+    # The vine's entries; the tree's other places are laid out by the fixture.
+    buffer = torch.arange(B * capacity * D, dtype=torch.float32).reshape(B, capacity, D)
+    orders = torch.arange(B * capacity).reshape(B, capacity)
     from chunk_fixtures import from_stack
-    stm.set_state(from_stack(stm._buffer, stm._depth, stm._orders,
-        stm._grammar_orders, stm._concept_rows, stm._concept_activations))
+    stm.set_state(from_stack(buffer, torch.tensor([1, 3, 4]), orders,
+        orders + 20, orders + 40, orders.to(torch.float32) + 0.5))
     before = tuple(t.clone() for t in stm.state)
 
     ideas = torch.randn(B, D)

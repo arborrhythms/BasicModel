@@ -115,11 +115,11 @@ def _seed_stm(model, depths):
         for s in range(d):
             # Distinct, non-zero per (row, slot): base 0.5 + small ramp.
             buf[b, s, :] = 0.5 + 0.1 * (b + 1) + 0.01 * (s + 1)
-    stm._buffer = buf
-    stm._depth = torch.tensor([int(d) for d in depths], dtype=torch.long)
+    # The vine's entries; the tree's other places are laid out by the fixture.
+    depth = torch.tensor([int(d) for d in depths], dtype=torch.long)
+    unset = torch.full((B, int(stm.capacity)), -1, dtype=torch.long)
     from chunk_fixtures import from_stack
-    stm.set_state(from_stack(stm._buffer, stm._depth, stm._orders,
-                             stm._grammar_orders, stm._concept_rows, stm._concept_activations))
+    stm.set_state(from_stack(buf, depth, unset, unset, unset, torch.zeros(B, int(stm.capacity))))
     return B, dim
 
 
@@ -373,8 +373,10 @@ def test_protect_depth_floor_one_is_byte_identical_to_no_arg():
         for b in range(B):
             for s in range(5):
                 buf[b, s, :] = 0.5 + 0.1 * (b + 1) + 0.01 * (s + 1)
-        stm._buffer = buf.clone()
-        stm._depth = torch.tensor([5, 5], dtype=torch.long)
+        unset = torch.full((B, int(stm.capacity)), -1, dtype=torch.long)
+        from chunk_fixtures import from_stack
+        stm.set_state(from_stack(buf, torch.tensor([5, 5], dtype=torch.long), unset, unset, unset,
+                                 torch.zeros(B, int(stm.capacity))))
 
     # Old path: no-arg step (protect_depth implicitly None).
     _seed()

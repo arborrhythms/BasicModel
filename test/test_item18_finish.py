@@ -91,15 +91,16 @@ def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
 
 
 def name_then_output(model):
-    """The naming operator's bias raised by hand to the STOP bias. Kept only
+    """The naming operator preferred by hand over every other choice of the
+    walk (``generation_fixtures.prefer``) until it is taken. Kept only
     for the test of a reference without semantic support: taught naming
     (:func:`teach_naming`) also trains ``answer_attention.consume_gate``,
     so the zero point then reaches the walk with attention's content added
     (an open question for Alec, group-L.md)."""
     name = model.languageSpace.name_action
     if name is not None:
-        with torch.no_grad():
-            model.languageSpace.generate_policy.bias[name] = 5.0
+        from generation_fixtures import prefer
+        prefer(model.languageSpace, name)
 
 
 def test_equal_codes_are_said_by_their_given_object_references(named_scalar_model):

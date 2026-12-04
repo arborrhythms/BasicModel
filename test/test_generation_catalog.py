@@ -108,8 +108,8 @@ def test_alias_catalog_reordering_preserves_shared_identity_and_separate_policy(
         assert result.resolve_generation_op("CS", "sum") is source
         assert result.resolve_generation_op("SS", "sum") is source
         # The walk's choices are rows of the operation layer's one chooser;
-        # the language space holds no parameter of its own.
-        assert result._generate_choices == 2 and list(result.parameters()) == []
+        # the language space holds no parameter of its own. Two rules and stop.
+        assert result._generate_choices == 3 and list(result.parameters()) == []
         assert list(result.decomposition_chooser.parameters()) == []
         assert {name for name in result.state_dict() if not name.startswith('_generate_')} == {
             'parts_of_speech._extra_state', 'rule_available', '_extra_state'}

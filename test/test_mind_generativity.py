@@ -43,7 +43,7 @@ def test_current_grammar_recovery_by_depth_training_and_chain_length(tmp_path):
             store = LTM0(leaves.shape[-1], capacity=1)
             row = store.append_meaning(ConceptualMeaning.from_description(value[0]))
             records.append((length, store, row, operations))
-        parameters = tuple(language.generate_policy.parameters()) + tuple(op.parameters())
+        parameters = tuple(language.generate_parameters()) + tuple(op.parameters())
         optimizer = torch.optim.Adam(parameters, lr=.001)
         reports = []
         for update in range(9):
