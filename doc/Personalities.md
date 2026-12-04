@@ -1,6 +1,6 @@
 # Personalities
 
-*Four settings of one architecture, selected by name: Basis, Animus, Erasmus and Basho. They are to
+*Four settings of one architecture, selected by name: Basic, Animus, Erasmus and Basho. They are to
 be built and compared in item 1.3 of [todo](../todo.md); nothing here is built yet except where a
 sentence says so. The ethical reading is in
 [Ethics](../../doc/Ethics.md#three-kinds-of-unkindness-and-two-experiments-alec-2026-11-30), and
@@ -8,7 +8,7 @@ the philosophy in [Philosophy](Philosophy.md#silence-and-speech-without-negation
 
 ## The four, and how each is made
 
-**Which mind each has (Alec, 2026-12-01).** "I would like to have Basis use
+**Which mind each has (Alec, 2026-12-01).** "I would like to have [Basic] use
 the mind with Not. Erasmus would use the mind without not, permitting him to
 use heterogenous reasoning, which is perhaps closer to the wisdom that
 realizes emptiness. Animus will use a mind without not, but with only
@@ -21,7 +21,7 @@ stands, and where they differ from this paragraph it is the later word. Open:
 how Animus, with no Not, shows the negative patterning animals show
 (`test/test_item135_negative_patterning.py` holds the case).
 
-Three models are to be trained on the same corpus and compared, "Basis,
+Three models are to be trained on the same corpus and compared, "[Basic],
 Animus, and Augustine", and a fourth, Basho, differs only in its speech.
 The third is named Erasmus here (Alec, 2026-11-30: "Check out if Augustine
 said/did some bad things, if so make it Erasmus"): Augustine argued for the
@@ -31,10 +31,11 @@ warrant for it. The doctrine the variant is built on, evil as the privation
 of good, is still his, and is cited as his. Erasmus's own record is disputed
 in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
 
-- **Basis** is the basic model as it is, with symbols and the higher-order
-  logic they allow. It uses the mind with the Not: `architecture.notScale`
-  at 1, so that between each Pi and its Sigma the Not gives each thing's
-  value and its not-value, and a concept may be lowered by a present thing.
+- **Basic** is the basic model as it is, with symbols and the higher-order
+  logic they allow. Basic uses the model-wide Not reduction
+  (`architecture.notScale` equal to 1). After reads have contributed to the
+  two sums, it subtracts Against from For, charts the difference, and carries
+  its magnitude on the corresponding lane.
 - **Animus** is the model after the grammatical change that makes it
   "resemble animal cognition (cognition without negation or symbols)". It
   has order zero and nothing above (Alec, 2026-11-30: "order one is
@@ -67,30 +68,15 @@ in one respect, his remarks about Jews (Kisch 1969 against Markish 1986).
   model to see how it differs".
 - **Erasmus** (in Alec's first naming, Augustine) is "the basic model which learns as usual and then stops
   using its higher-order logic (and possibly continues learning)". It differs
-  from Animus in having once had symbols: what it learned with them is still
-  in its weights and its memory when the higher orders are turned off.
-  It has no denial above order zero (Alec, 2026-11-24: "Add also the
-  removal of NOT at all orders to Augustine"; the NOT he names is, in
-  current terms, the Not between each Pi and its Sigma). A denial is a
-  Sigma's weight above zero on a thing's not-value, so in Erasmus no
-  not-value is read, `notScale` at 0, at every order, order zero included
-  (Alec, 2026-12-01: "Yes"), and no reading falls below zero: no concept
-  tells against another, so every concept it has is a positive one, with a
-  positive meaning and no negation, and it speaks only of what is
-  ([Logic](Logic.md): "the removal of the NOT is exactly what is necessary
-  to speak only of the good in Augustine's sense"). It need not be all or
-  nothing: "by modulating the amount of negation, we can control to what
-  degree the model operates in terms of counterfactuals. This can apply to
-  speech analysis as well as synthesis" (Alec, 2026-11-24). A single
-  scale on the not-values, `architecture.notScale`, from 0 to 1, sets how
-  far the model thinks in what is not the case, in what it understands of
-  speech as in what it says. The Sigma's weights are unsigned and the Not is
-  a layer of its own (`NotLayer`), as he asked: "I still want to do this with
-  negation and an unsigned Sigma, which would make that work easier. There
-  ought to be an easy way to do that, STE and gradient manipulation need not
-  be involved: we are just treating signed input weights as a sign and
-  magnitude. It would be nice to modularize the negation" (Alec,
-  2026-12-01).
+  from Animus in retaining the higher-order symbols it has learned.
+  Erasmus uses the model-wide independent-lane setting
+  (`architecture.notScale` equal to 0) at every order. On a contrary
+  reading, For contributes to Against and Against to For. Each resulting
+  sum is charted independently, so simultaneous evidence on both lanes
+  survives. The swap describes the action of Not on a pair. Individual
+  Sigma inputs can learn different weights for the two contributions.
+  How this changes understanding and speech is a question for the
+  personality comparisons.
 - **Basho** is "the basic model that only speaks using basic level
   grammar": it "writes without using any relations, only ideas". "I think
   that is still permitting higher-order and thus negation, but the grammar
@@ -116,8 +102,8 @@ is read of each: the answer it gives; its reconstruction error on the
 sentence, which is its surprise; whether the concepts asked about stand at
 neither, for or against; and, for Basho, what it says when the answer is a
 relation it may think and may not speak. The prediction to test: Animus
-and Erasmus answer the first kind as Basis does and meet the second with
-neither, not with a wrong answer; Basis answers both; Basho knows both and
+and Erasmus answer the first kind as Basic does and meet the second with
+neither, not with a wrong answer; Basic answers both; Basho knows both and
 can say only the instances. Not built: the settings that make Animus,
 Erasmus and Basho from one trained model, listed below.
 
@@ -156,7 +142,7 @@ revenge, "they are not like us") needs a denial above order zero: a state
 of affairs that is not the case, taken as a thing. An insult in a positive
 sentence needs no denial and is a false relative truth. So the claim to test is that
 unkindness is false relative truth, the imagined its largest part. The
-test: teach Basis a corpus that holds kind and unkind speech; lower the
+test: teach Basic a corpus that holds kind and unkind speech; lower the
 scale on denial toward nothing; and have a judge outside the model score
 how much unkind speech remains while its descriptions of scenes hold. A
 fall with the scale shows that ill will in this architecture depends on
@@ -173,9 +159,9 @@ they are built.
 
 | | Thinks with | Speaks | Expected as a personality |
 | --- | --- | --- | --- |
-| **Basis** | every order, with denial | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
+| **Basic** | every order, with denial | any sentence | the ordinary speaker: affirms, denies, supposes, argues, and can blame |
 | **Animus** | order zero alone: basic concepts from -1 to 1, below zero only where something present tells against them; no symbol | what is present | bound to the present: approaches and avoids, is held back by a warning sign, says nothing abstract, denies no idea, and cannot deceive |
-| **Erasmus** | every order, with no Not (`notScale` 0): no not-value read | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
+| **Erasmus** | every order, with lane exchange on a contrary read and independent sums (`notScale` 0) | scenes and relations, never a denial | affirmative: says what things are and are like; cannot contradict, blame or argue from a contradiction; meets what it cannot hold with neither. Its cost: it cannot say "that is false", so its one defence against a falsehood is to withhold assent |
 | **Basho** | every order, with denial | nouns and verbs that unite in a sentence of order zero, an event at a place and time; no relation over concepts above order zero | observant and sparing: reports what is there, knows more than it says, and leaves the relations to the listener |
 
 Basho's difference is in its grammar and nowhere else (Alec, 2026-11-30:
@@ -188,7 +174,7 @@ would not be reducible to order 0" (Alec, the same day). So every sentence
 its grammar produces reduces to concepts of order zero, and none names a
 kind, a property as a class, or a relation between two concepts above that
 order.
-Its Sigmas and its memory are those of Basis.
+Its Sigmas and its memory are those of Basic.
 
 The comparisons in which they are set against one another are below, and
 their ethical reading is in

@@ -1123,7 +1123,7 @@ applied to the two: "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the
 other would give us a less expressive logic that refuses to see things in
 different ways." Applied, each channel is the other's complement and the
 ball must be one colour or an even doubt; unapplied, it is both. The mind
-with Not() is Basis and the mind without it is Erasmus
+with Not() is [Basic] and the mind without it is Erasmus
 ([Personalities](Personalities.md)). This is to be settled and built in item
 1.35; the model as built holds one signed value for a concept.
 

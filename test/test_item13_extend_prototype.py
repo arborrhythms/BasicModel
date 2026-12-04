@@ -31,6 +31,24 @@ from ExtendPrototype import (
 )
 
 
+def test_running_unicorn_is_held_out_of_both_hierarchy_and_verb_training():
+    world = ConceptualWorld()
+    data = world.build_dataset(held_out_noun='unicorn', held_out_verbs=INTRANSITIVE_VERBS)
+    labels = data['hierarchy_labels']
+    assert ('unicorn', 'rest_before') in labels
+    assert ('unicorn', 'run') not in labels
+    target = world.basic_state('unicorn', 'run')
+    assert not (data['hierarchy_basic'] == target).flatten(1).all(1).any()
+    training = data['verb_train']['run']
+    assert all(noun != 'unicorn' for noun, *_ in training)
+    assert len({noun for noun, *_ in training}) > 1
+    held_out = data['verb_held_out']['run']
+    assert held_out
+    for noun, _, observed, _ in held_out:
+        assert noun == 'unicorn'
+        torch.testing.assert_close(observed, target)
+
+
 def test_two_form_operator_contract_and_exact_inverses():
     hierarchy = PiNotSigmaHierarchy()
     verb_op = ChartActionVerbOp(hierarchy.n_concepts)
