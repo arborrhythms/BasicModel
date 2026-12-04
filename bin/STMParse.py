@@ -76,7 +76,7 @@ def apply(before, after, choice, column, pairs, order, symbols, binary_operators
 
 def roots(state):
     """The vine's entries from the head to the end, padded with empty references."""
-    positions = torch.arange(state[STMChunks.STACK].shape[1], device=state[STMChunks.STACK].device)[None]
+    positions = torch.arange(STMChunks.entries(state), device=state[STMChunks.STACK].device)[None]
     match = state[STMChunks.STACK][:, None] == positions[:, :, None]
     indices = match.long().argmax(-1)
     heads = STMChunks.gather(state[STMChunks.HEADS], indices)

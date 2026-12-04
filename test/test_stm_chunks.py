@@ -42,31 +42,32 @@ def test_zero_content_is_a_held_node():
     assert int(index) == -1 and int(state[chunks.IDENTITY][0,0]) == 80
 
 
-def test_menu_offer_is_not_read_and_kept_bind_reads_its_field_position():
+def test_menu_offers_the_discourse_and_kept_bind_takes_its_referent():
     from Spaces import LanguageOperationChoice
     state = chunks.empty(1, 8, 4)
-    state, first = put(state, .2, identity=100)
-    state, second = put(state, .6, identity=101)
     state, mention = put(state, .4)
+    # The identities MTM holds, at the front of the symbol array.
+    discourse = (torch.tensor([[[.2]*4, [.6]*4, [0.]*4]]), torch.tensor([[100, 101, -1]]),
+                 torch.tensor([[1, 1, -1]]), torch.tensor([[0, 2, 0]]))
     ages = state[chunks.READ].clone()
-    values, ids, indices, valid = chunks.bind_menu(state, torch.full((1,1,4), .4))
+    values, ids, places, valid = chunks.bind_menu(state, torch.full((1,1,4), .4), discourse=discourse)
     assert valid.sum() == 3
     assert ids[valid].tolist() == [0,100,101]
+    assert places[0,0,:4].tolist() == [-1,0,1,2]
     torch.testing.assert_close(ages, state[chunks.READ])
     choice = LanguageOperationChoice(values[:,0,2], torch.ones(1,dtype=torch.long),
         torch.zeros(1,dtype=torch.long), torch.zeros(1,dtype=torch.long),
         torch.ones(1,dtype=torch.bool), torch.ones(1), torch.zeros(1,dtype=torch.long),
         torch.ones(1,dtype=torch.bool), order=torch.ones(1,dtype=torch.long),
         identity=ids[:,0,2], head_role=torch.ones(1,dtype=torch.long),
-        stack_arity=torch.ones(1,dtype=torch.long), chunk=indices[:,0,2])
+        stack_arity=torch.ones(1,dtype=torch.long), chunk=torch.full((1,),-1),
+        held_bind=torch.tensor([[-1,101,2]]))
     kept = chunks.apply_choice(state, choice)
-    # A bind is a unary node over the mention, in its place on the vine.
+    # A bind rewrites the mention in its place on the vine; STM holds no referent.
     bound = int(chunks.at(kept)[0])
-    assert kept[1].item() == 3
-    assert kept[chunks.CHILDREN][0,bound].tolist() == [int(mention), -1]
-    assert kept[chunks.READ][0,second] > ages[0,second]
-    assert kept[chunks.READ][0,first] == ages[0,first]
-    assert kept[chunks.IDENTITY][0,bound] == 101
+    assert kept[1].item() == 1 and bound == int(mention)
+    assert int(chunks.held(kept).sum()) == 1
+    assert kept[chunks.IDENTITY][0,bound] == 101 and kept[chunks.TIMELINE][0,bound] == 2
     torch.testing.assert_close(chunks.stack_view(kept)[0][:,0], torch.full((1,4),.6))
 
 
@@ -207,6 +208,7 @@ def test_metadata_prefix_writes_preserve_the_constructed_stream_extent():
     from Memory import ShortTermMemory
     from ChunkJournal import empty_scope
     memory = ShortTermMemory(batch=4,capacity=8,concept_dim=4)
+    # A vine of eight entries is stored in sixteen places.
     # The deepest depth is a scalar read on the host only when asked for
     # (bed4be1fee): a tensor until then, and no stream's extent.
     def extents():
@@ -214,13 +216,13 @@ def test_metadata_prefix_writes_preserve_the_constructed_stream_extent():
                 if name.startswith('_live_') and torch.is_tensor(value) and name != '_live_max_depth_host'}
     shapes = extents()
     memory._clause_state = empty_scope(memory._buffer)+7
-    memory._wholes = torch.full((4,8,5),9,dtype=torch.long)
-    memory._last_unary = torch.full((4,8),11,dtype=torch.long)
+    memory._wholes = torch.full((4,16,5),9,dtype=torch.long)
+    memory._last_unary = torch.full((4,16),11,dtype=torch.long)
     memory._unary_history_depth = torch.full((4,),3,dtype=torch.long)
     memory.begin_forward(3)
-    memory._clause_state = torch.zeros(3,8,2,dtype=torch.long)
-    memory._wholes = torch.zeros(3,8,3,dtype=torch.long)
-    memory._last_unary = torch.zeros(3,8,dtype=torch.long)
+    memory._clause_state = torch.zeros(3,16,2,dtype=torch.long)
+    memory._wholes = torch.zeros(3,16,3,dtype=torch.long)
+    memory._last_unary = torch.zeros(3,16,dtype=torch.long)
     memory._unary_history_depth = torch.zeros(3,dtype=torch.long)
     assert memory._live_clause_state[3].eq(7).all() == False  # reference column began at -1
     assert memory._live_clause_state[3,:,1].eq(6).all()
@@ -228,8 +230,8 @@ def test_metadata_prefix_writes_preserve_the_constructed_stream_extent():
     assert memory._live_last_unary[3].eq(11).all()
     assert memory._live_unary_history_depth[3] == 3
     memory.begin_forward(4)
-    assert memory.ensure_clause_state().shape == (4,8,2)
-    assert memory.ensure_whole_state().shape == (4,8,3)
+    assert memory.ensure_clause_state().shape == (4,16,2)
+    assert memory.ensure_whole_state().shape == (4,16,3)
     assert shapes == extents()
     with pytest.raises(ValueError,match='provenance width'):
-        memory._clause_state = torch.zeros(4,8,15,dtype=torch.long)
+        memory._clause_state = torch.zeros(4,16,15,dtype=torch.long)

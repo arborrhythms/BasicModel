@@ -199,6 +199,23 @@ stack beside it and no slot held off it.
 - **Resets.** A soft reset at a sentence's end clears the tree, as it clears the stack
   today. A hard reset clears it and the discourse.
 
+**Claude's choice, for Alec to confirm (2026-12-04): eight entries on the vine.** The bound of
+eight (`stmCapacity`) counts the entries of the vine. A binary rule's node takes the place of
+the two entries it read: they leave the count and hang under the node, reached through its
+children, still read inorder and still reachable by swap. `interpret` and every unary rule
+rewrite the entry they read in place and add no node. The nodes are stored in a fixed
+`2 × stmCapacity` places for each row (16 at the default), derived in code
+(`STMChunks.nodes`): a full binary tree over eight entries has fifteen nodes, and the vine's
+bound is read back from the storage as half of it (`STMChunks.entries`). A push is dropped
+when the vine holds eight entries or no place is free; a binary rule is dropped when no place
+is free. No new default is set.
+
+**Claude's choice, for Alec to confirm (2026-12-04): `bind` reads the discourse.** A referent
+of an earlier sentence is found among the identities MTM holds, the entries at the front of
+the symbol array (`PrependedSymbols.discourse`), not in STM. The bind menu offers those first,
+then the named nodes of this sentence's tree (an identity the sentence itself published), so
+STM stays one place and a soft reset clears it as before.
+
 Today's `STMChunks` already holds what this needs: a slot's `REFS` name the slots it was
 made from, and `STACK` is its place on the stack. The change is that the place is counted
 from the head, the newest is at the end, the end links to the head, and nothing is held off

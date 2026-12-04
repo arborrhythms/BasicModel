@@ -12769,7 +12769,7 @@ class ConceptualSpace(Space):
         codebooks. Slot coordinates are derived from the model's one ladder,
         so content changes, batch changes and reset cannot relabel them.
         """
-        slots = torch.arange(self.stm.capacity, device=self.stm._buffer.device)
+        slots = torch.arange(self.stm.nodes, device=self.stm._buffer.device)
         return self.where_registry.encode('conceptual', slots)
 
     def __init__(self, inputShape, spaceShape, outputShape,

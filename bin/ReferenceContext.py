@@ -141,7 +141,7 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
     """Stage the orders of the compose menu from its typed operands.
 
     This is the same denoted-order read used for the kept result. References
-    supply native orders for interpretation and for an off-stack bind.
+    supply native orders for interpretation and for a bind's referent.
     """
     B, N = orders.shape
     binary_ops = range(len(binary_rules)) if references is None else references['binary_ops']
@@ -154,9 +154,10 @@ def composition_orders(orders, denotations, binary_rules, unary_rules, *, refere
     for variant, index in enumerate(binary_ops):
         value = denoted_order(binary_rules[index], (orders[:, :-1], orders[:, 1:]), binary_ids, None)
         if references is not None and getattr(binary_rules[index], 'method_name', None) == 'bind':
-            from Memory import STMChunks
+            # A referent's order is its menu column's (the discourse, else a
+            # named node of the tree: STMChunks.bind_menu).
             chunk = references['binary_choices'][:, :, variant, 1]
-            bound = STMChunks.gather(chunks[STMChunks.ORDERS], chunk.clamp_min(0))
+            bound = references['binary_requested_orders'][:, :, variant, 1]
             live = orders >= 0
             newest = (live.sum(-1)-1).clamp_min(0)
             mention = orders.gather(1, newest[:, None]).expand_as(chunk)
@@ -716,9 +717,12 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                 word_source=None if word_sources is None else word_sources.gather(1, newest),
                 inputs=word_inputs, interpreter=word_interpreter or interpreter,
                 chunks=chunk_state, physical=physical)
+            from PrependedSymbols import discourse
+            held = discourse(word_inputs, mention)
             points, ids, chunks, available = STMChunks.bind_menu(chunk_state,content.value,
-                orders=content.order, exclusions=getattr(bank,'exclusions',None),
-                codebook=codebook)
+                discourse=held, orders=content.order,
+                exclusions=getattr(bank,'exclusions',None), codebook=codebook)
+            ranks = torch.cat((held[2], chunk_state[STMChunks.ORDERS]), 1)
             for column in range(points.shape[2]):
                 binary_ops.append(operation)
                 binary_dummy.append(column == 0)
@@ -727,8 +731,7 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                 brefs.append(torch.stack((own,ids[:,:,column]),-1))
                 bresolved.append(torch.stack((torch.zeros_like(own,dtype=torch.bool),
                     torch.full_like(own,column > 0,dtype=torch.bool)),-1))
-                target_order = (mention_order if column == 0 else
-                                chunk_state[STMChunks.ORDERS][:,column-1:column])
+                target_order = mention_order if column == 0 else ranks[:,column-1:column]
                 borders.append(torch.cat((mention_order,target_order),-1)[:,None])
                 bchoices.append(torch.stack((torch.full_like(own,-1),chunks[:,:,column]),-1))
                 bfound.append(torch.stack((torch.zeros_like(own,dtype=torch.bool),available[:,:,column] & (column > 0)),-1))

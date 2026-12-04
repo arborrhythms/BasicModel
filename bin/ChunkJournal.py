@@ -319,6 +319,9 @@ class ChunkJournal(nn.Module):
         if has_chunk:
             selected_tl = chunks.gather(state[chunks.TIMELINE], selected_chunk.clamp_min(0)[:, None])[:, 0]
             timeline = torch.where(bind & (selected_chunk >= 0), selected_tl, timeline)
+        if has_bind:
+            # A referent of the discourse: (place, identity, timeline).
+            timeline = torch.where(bind & (held_bind[:, 1] >= 0), held_bind[:, 2], timeline)
         modal = head[:, MODAL]
         origin = head[:, ORIGIN]
         unlowered = order

@@ -21,6 +21,22 @@ def lookup_view(source,name):
     return entries.read(name,words=True) if entries is not None else getattr(source,'_ar_concept_'+name,None)
 
 
+def discourse(source, like):
+    """The identities MTM holds for each row, at the front of the symbol array:
+    their values ``[B, P, D]``, identities, orders and timelines ``[B, P]``
+    (identity ``-1`` where none). ``like`` ``[B, ..., D]`` gives the rows,
+    width and dtype; a source with no symbol array holds none."""
+    entries = getattr(source, 'symbol_entries', None)
+    B, D = like.shape[0], like.shape[-1]
+    if entries is None:
+        none = torch.full((B, 0), -1, dtype=torch.long, device=like.device)
+        return like.new_zeros(B, 0, D), none, none, none
+    P = entries.prepend
+    values = entries.lookup_atoms[:B, :P].to(like)
+    values = values[..., :D] if values.shape[-1] >= D else F.pad(values, (0, D - values.shape[-1]))
+    return (values, entries.concept_ids[:B, :P], entries.concept_orders[:B, :P], entries.timelines[:B, :P])
+
+
 class SymbolEntries(nn.Module):
     def __init__(self, streams, words, prepend, width):
         super().__init__()

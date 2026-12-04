@@ -106,21 +106,23 @@ tensor-map contract. ConceptualSpace builds one at construction as
 `<ConceptualSpace><stmCapacity>N</stmCapacity></ConceptualSpace>`
 (`DEFAULT_CAPACITY = 8`). Eight sits inside Miller's $7 \pm 2$ band, the
 working-set size psycholinguistics ascribes to human short-term memory. The
-capacity is the number of nodes of each row's tree, fixed at construction,
-those a rule made counted with the words. With every node held, a new node is
-dropped: an arrival is not placed and a rule changes nothing, and the round is
-spent. Only the physical shifter of the ungated serial path (Section 2) rolls,
+capacity is the number of entries of each row's vine, fixed at construction.
+What a rule made hangs under its entry and leaves the count. The tree is stored
+in `2 x stmCapacity` places for each row (`STMChunks.nodes`), the fifteen nodes
+of a full binary tree over eight entries and one more; the vine's bound is read
+back as half the places (`STMChunks.entries`). With eight entries on the vine, or
+no place free, a new node is dropped: an arrival is not placed, a binary rule
+changes nothing, and the round is spent (`STMChunks.room`). Only the physical shifter of the ungated serial path (Section 2) rolls,
 dropping the oldest.
 
-**STM is one tree.** The working set is `B x stmCapacity` nodes held in the
+**STM is one tree.** The working set is `B x 2 stmCapacity` nodes held in the
 `STMChunks.FIELDS` tensors. Each row's STM is one rooted tree, and it is the
 only place: nothing is held off it. Its right side is the vine. A node's
 `STACK` is its place on the vine counted from the head (0, the root, the first
 entry of the sentence) to the end (`DEPTH - 1`, the newest), $-1$ for a node off
 the vine. Each vine entry links to the entry made after it, and the end links
 back to the head, so the entries are a circular list (`STMChunks.links`).
-`CHILDREN` names a rule node's left and right ($-1$ none; a unary node has a left
-alone). A node is held when it is on the vine or a child of a held node
+`CHILDREN` names a binary node's left and right ($-1$ none). A node is held when it is on the vine or a child of a held node
 (`STMChunks.held`). Readers address the vine newest first: position 0 is the end
 (`STMChunks.at`, `stack_indices`).
 
@@ -140,8 +142,8 @@ ungated serial path.
 
 **Rules act at the end of the vine.** A binary rule reads the last two entries
 of the vine and leaves one new node in their place whose left and right are
-the two it read; a unary rule (and `bind`) leaves a new node over the entry it
-reads, in its place (`apply_choice`). The new node starts as a copy of the
+the two it read; a unary rule (`interpret` and `bind` among them) rewrites the
+entry it reads in place (`apply_choice`). The new node starts as a copy of the
 grammatical head and takes the rule's value; what the rule read stays in the
 tree under it. So what a rule makes hangs to the left of the vine, the vine
 shortens by one for each binary rule, and a sentence wholly reduced is one
@@ -168,7 +170,7 @@ which takes the identity's value under its own stamp, and a later publication
 writes the value into that node (`ChunkJournal.publish`). A named node stays in
 the tree under the nodes the rules make over it. `refresh` reads a node's
 identity from a named node other than itself, and `bind_menu` offers the named
-nodes. A headless binary result and a verb phrase carry no identity ($-1$):
+nodes after the discourse. A headless binary result and a verb phrase carry no identity ($-1$):
 `refresh` reads such a node's own value, `bind_menu` never offers it as an
 antecedent, and it never inherits the left operand's identity
 (`ChunkJournal.apply`).
@@ -199,8 +201,11 @@ an alternative timeline has a second entry carrying that timeline's value,
 and a modal continuation binds to it explicitly. The entries stay in the
 symbol array; none is placed in STM. `bind` is a binary compose operation
 (`BindLayer`): its left operand is the mention at the end of the vine and its
-right a named node of the tree, offered once per such node beside a
-dummy that keeps the mention's own content (`bind_menu`), at any order. It returns the identity's current
+right an identity of the discourse, the entries MTM holds at the front of the
+symbol array (`PrependedSymbols.discourse`), or a named node of this
+sentence's tree, offered once each beside a dummy that keeps the mention's own
+content (`bind_menu`), at any order. A referent of an earlier sentence is read
+from the discourse alone; STM holds none. It returns the identity's current
 value, and the kept close applies the kept binds to MTM once. `bind` is the
 only binder: a determiner is a cue input to it, and its content test is
 containment, not distance

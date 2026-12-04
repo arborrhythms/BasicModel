@@ -12270,12 +12270,25 @@ class LanguageSpace(nn.Module):
                 .gather(1, route['action'].clamp_min(0)[:, None]).squeeze(1), 0.),
             route['proposal_inverse'], output_order, route.get('identity'))
         binding = route.get('bind',torch.zeros_like(choice.applied))
-        bound_chunk = route.get('chunk', torch.full_like(position, -1))
-        bound_order = STMChunks.gather(chunks[STMChunks.ORDERS], bound_chunk.clamp_min(0)[:, None])[:, 0]
-        bound_order = torch.where(bound_chunk >= 0, bound_order, state[2][:, 0])
+        # A bind's referent is a place of its menu (STMChunks.bind_menu): one
+        # of the identities MTM holds at the front of the symbol array (the
+        # discourse), else a named node of this sentence's tree.
+        from PrependedSymbols import discourse
+        _, held_ids, held_orders, held_timelines = discourse(model.inputSpace, state[0])
+        P = held_ids.shape[1]
+        bound_place = route.get('chunk', torch.full_like(position, -1))
+        bound_chunk = torch.where(bound_place >= P, bound_place - P, -1)
+        in_tree = (STMChunks.gather(chunks[field], bound_chunk.clamp_min(0)[:, None])[:, 0]
+                   for field in (STMChunks.IDENTITY, STMChunks.ORDERS, STMChunks.TIMELINE))
+        def held(table, tree):
+            told = (table.gather(1, bound_place.clamp(0, P-1)[:, None])[:, 0] if P
+                    else torch.full_like(bound_place, -1))
+            return torch.where(bound_chunk >= 0, tree, torch.where(bound_place >= 0, told, -1))
+        tree_identity, tree_order, tree_timeline = in_tree
+        bound_order = torch.where(bound_place >= 0, held(held_orders, tree_order), state[2][:, 0])
         choice = choice._replace(position=torch.where(binding,0,choice.position),
             order=torch.where(binding,bound_order,choice.order),
-            stack_arity=torch.where(binding,1,2), chunk=route.get('chunk'),
+            stack_arity=torch.where(binding,1,2), chunk=bound_chunk,
             reference_witness=(None if 'resolved' not in route else
                 torch.cat((route['resolved'].long(), route['requested_orders']), -1)))
         operand_position = route['position'].clamp(0,n-1)
@@ -12283,11 +12296,9 @@ class LanguageSpace(nn.Module):
         second = held_refresh.gather(1,(operand_position+1).clamp_max(n-1)[:,None,None].expand(B,1,3))[:,0]
         first = torch.where(binding[:,None],held_refresh[:,-1],first)
         second = torch.where(((choice.kind == 1) & ~binding)[:,None],second,-1)
-        bind_identity = STMChunks.gather(chunks[STMChunks.IDENTITY],bound_chunk.clamp_min(0)[:,None])[:,0]
-        bind_timeline = STMChunks.gather(chunks[STMChunks.TIMELINE],bound_chunk.clamp_min(0)[:,None])[:,0]
-        bind_read = torch.stack((bound_chunk,bind_identity,bind_timeline),-1)
+        bind_read = torch.stack((bound_chunk,held(held_ids,tree_identity),held(held_timelines,tree_timeline)),-1)
         choice = choice._replace(held_refresh=torch.stack((first,second),1),
-            held_bind=torch.where((binding & (bound_chunk >= 0))[:,None],bind_read,-1))
+            held_bind=torch.where((binding & (bound_place >= 0))[:,None],bind_read,-1))
         if reference_scope is not None and reference_scope.shape[-1] > 2:
             choice = self.chunk_journal.choice(reference_scope,choice)
         # Column zero of the journal's rule tables is each rule's head role.

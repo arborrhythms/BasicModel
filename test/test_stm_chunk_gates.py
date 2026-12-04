@@ -287,8 +287,11 @@ def test_prepend_breaks_equal_time_ties_by_admission_and_keeps_event_recency(mon
     state = stage(model, chunks.empty(1, 8, w), torch.tensor([True]))
     expected = [pool.entries[key].transient for key in admitted]
     assert entries.concept_ids[0, :4].tolist() == expected
-    # The field stays in the symbol entries; the tree offers none of it.
-    assert int(chunks.bind_menu(state, torch.ones(1, 1, w))[-1].sum()) == 1
+    # The field stays in the symbol entries, and the bind menu offers it first.
+    from PrependedSymbols import discourse
+    assert not bool(chunks.held(state).any())
+    mention = torch.ones(1, 1, w)
+    assert chunks.bind_menu(state, mention, discourse=discourse(model.inputSpace, mention))[1][0, 0, 1:5].tolist() == expected
 
     # A later event still outranks the tie; its older peers keep admission order.
     pool.event(admitted[-1], admitted[-1], verb=1, role=0, when=8)

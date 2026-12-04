@@ -1,7 +1,7 @@
 """Fixed choices through the production chunk and journal operations.
 
 The capacities come from each fixture's declared words/actions and the
-tree's TREE_NODES nodes. These helpers retain no independent identity value bank.
+model's ``stmCapacity``. These helpers retain no independent identity value bank.
 """
 from dataclasses import replace
 from types import SimpleNamespace
@@ -13,17 +13,17 @@ from ClauseScope import ClauseScope
 from Spaces import LanguageOperationChoice
 
 
-# The fixtures' trees hold every word and every node a rule made (STM is
-# one tree), so a sentence of several clauses needs more than the eight a
-# stack that freed its operands needed.
-TREE_NODES = 16
+# The model's own vine bound (``ConceptualSpace/stmCapacity``).
+def _capacity():
+    from util import TheXMLConfig
+    return int(TheXMLConfig.space('ConceptualSpace', 'stmCapacity'))
 
 
 def context(resolver, frames=()):
     if len(frames) == len(chunks.FIELDS) and torch.is_tensor(frames[0]):
         return frames
     store, pool = resolver.store, resolver.components.owner.mtm
-    state = chunks.empty(1,TREE_NODES,store.nDim,device=store.slots.device,dtype=store.slots.dtype)
+    state = chunks.empty(1,_capacity(),store.nDim,device=store.slots.device,dtype=store.slots.dtype)
     for frame in frames:
         if not hasattr(frame,'row_id'):
             frame = frame.read(store)
@@ -126,7 +126,7 @@ class Walk:
         self.journal.trial_limit = first_id+capacity+2*capacity
 
     def empty(self, like, columns, *, state=None):
-        state = chunks.empty(len(like),TREE_NODES,like.shape[-1],device=like.device,dtype=like.dtype) if state is None else state
+        state = chunks.empty(len(like),_capacity(),like.shape[-1],device=like.device,dtype=like.dtype) if state is None else state
         # Two references, six transaction fields, four timeline fields and
         # two twelve-column provenance records per declared action.
         records = torch.full((len(like),columns,RECORD_WIDTH),-1,dtype=torch.long,device=like.device)

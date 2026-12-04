@@ -1,8 +1,8 @@
 """STM as one rooted tree for each row (item 1.4, sections 3.3 and 3.4).
 
 Each test is one bullet: the vine counted from the head with the newest at
-the end, the circle, the push and its drop with eight held, a binary and a
-unary rule at the end of the vine, inorder reading, swap by content, the
+the end, the circle, the push and its drop with eight entries on the vine or
+every place held, a binary and a unary rule at the end of the vine, inorder reading, swap by content, the
 inverse of a unary, ``next`` round the circle, and the two resets.
 """
 from types import SimpleNamespace
@@ -77,18 +77,45 @@ def test_end_links_to_head_and_walk_comes_round():
     assert seen == [10, 11, 12, 10]
 
 
-def test_push_drops_new_node_with_eight_held():
+def test_push_drops_new_node_with_eight_on_the_vine():
     state = empty()
     gate = torch.tensor([False, True])
     for token in range(20, 28):
         state = push(state, token, gate)
-    assert int(C.held(state)[1].sum()) == 8
+    assert int(state[C.DEPTH][1]) == 8 and C.entries(state) == 8
     before = tuple(value.clone() for value in state)
     state, index = C.deposit(state, word(28), gate, order=28)
     assert int(index[1]) == -1
     for field in (C.STACK, C.CHILDREN, C.ORDERS, C.DEPTH):
         assert torch.equal(state[field], before[field])
     assert read_order(state, 1) == list(range(20, 28))
+
+
+def test_what_a_rule_made_leaves_the_count_of_eight():
+    state = empty()
+    gate = torch.tensor([True, True])
+    for token in range(20, 28):
+        state = push(state, token, gate)
+    state = C.apply_choice(state, choice(1, gate))
+    state, index = C.deposit(state, word(28), gate, order=28)
+    assert int(index[0]) >= 0 and int(state[C.DEPTH][0]) == 8
+    assert int(C.held(state)[0].sum()) == 10
+    assert read_order(state) == list(range(20, 29))
+
+
+def test_the_tree_is_stored_in_twice_the_vine():
+    state = empty()
+    assert state[C.STACK].shape[1] == C.nodes(8) == 16
+    gate = torch.tensor([True, True])
+    for token in range(20, 28):
+        state = push(state, token, gate)
+    for _ in range(7):
+        state = C.apply_choice(state, choice(1, gate))
+    state = push(state, 28, gate)
+    assert bool(C.held(state)[0].all()) and int(state[C.DEPTH][0]) == 2
+    state, index = C.deposit(state, word(29), gate, order=29)
+    assert int(index[0]) == -1
+    assert read_order(state) == list(range(20, 29))
 
 
 def test_binary_rule_leaves_one_node_over_the_last_two():
@@ -105,12 +132,15 @@ def test_binary_rule_leaves_one_node_over_the_last_two():
     assert int(C.links(state)[0, node]) == int(C.at(state, 1)[0])
 
 
-def test_unary_rule_replaces_the_last_entry():
+def test_unary_rule_replaces_the_last_entry_in_place():
     state = three()
     end = int(C.at(state)[0])
-    state = C.apply_choice(state, choice(2, torch.tensor([True, True])))
-    node = int(C.at(state)[0])
-    assert state[C.CHILDREN][0, node].tolist() == [end, -1]
+    held = int(C.held(state)[0].sum())
+    state = C.apply_choice(state, choice(2, torch.tensor([True, True]), candidate=torch.ones(2, WIDTH)))
+    assert int(C.at(state)[0]) == end
+    assert state[C.CHILDREN][0, end].tolist() == [-1, -1]
+    assert torch.equal(state[C.BUFFER][0, end], torch.ones(WIDTH))
+    assert int(C.held(state)[0].sum()) == held
     assert int(state[C.DEPTH][0]) == 3
     assert read_order(state) == [10, 11, 12]
 
@@ -125,11 +155,14 @@ def test_whole_sentence_reduces_to_one_node_at_the_root():
     assert read_order(state) == [10, 11, 12]
 
 
-def test_rule_with_eight_held_places_nothing():
+def test_rule_with_every_place_held_places_nothing():
     state = empty()
     gate = torch.tensor([True, True])
     for token in range(20, 28):
         state = push(state, token, gate)
+    for _ in range(7):
+        state = C.apply_choice(state, choice(1, gate))
+    state = push(state, 28, gate)
     before = tuple(value.clone() for value in state)
     state = C.apply_choice(state, choice(1, gate))
     for field in (C.STACK, C.CHILDREN, C.BUFFER, C.DEPTH, C.READ):

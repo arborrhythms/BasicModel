@@ -216,7 +216,7 @@ def install_where_registry(model):
     def line_on_z(n, z):
         return (1, 1, max(0, n)), (0, 0, z)
 
-    conceptual = max(int(space.stm.capacity) for space in model.conceptualSpaces)
+    conceptual = max(int(space.stm.nodes) for space in model.conceptualSpaces)
     own, z = [], 1
     for name, n in (('parts', capacity(parts)), ('wholes', capacity(whole)), ('conceptual', conceptual)):
         shape, origin = line_on_z(n, z)

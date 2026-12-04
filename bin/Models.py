@@ -19036,11 +19036,10 @@ class BasicModel(BaseModel):
         return choice.applied
 
     def _compose_admission(self, gate):
-        """The rows whose word is placed: with every node of the tree held a
-        word is dropped."""
+        """The rows whose word is placed: with the vine at its bound or every
+        place of the tree held a word is dropped."""
         from Memory import STMChunks
-        stm = self.conceptualSpace.stm
-        room = STMChunks.held(stm.state).sum(-1) < int(stm.capacity)
+        room = STMChunks.room(self.conceptualSpace.stm.state)
         return gate & room.reshape(gate.shape)
 
     def _stm_word_rounds(self, gate, word):
@@ -22197,7 +22196,7 @@ class BasicModel(BaseModel):
                     if field is not None:
                         field.remember(index, payload[7].reshape(B), current_lang, closing=closing)
                     current_stm = symbol_field.arrive(current_stm, payload[7].reshape(B),
-                        lanes=None if field is None else field.slot_lanes().clamp(0, 1))
+                        lanes=None if field is None else STMChunks.by_node(current_stm, field.slot_lanes().clamp(0, 1)))
                     observe_compounds(current_stm, payload[7].reshape(B), field, compound_field, fork)
                     return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
                 def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
@@ -23092,7 +23091,7 @@ class BasicModel(BaseModel):
         # loop input suppressed the STM's buffer/depth replay on the first
         # compiled call (torch 2.14 nightly).
         wholes_state = torch.full(
-            (B, capacity, 5 if language._form_wholes is not None else 3), -1, dtype=torch.long, device=words.device)
+            (B, stm.nodes, 5 if language._form_wholes is not None else 3), -1, dtype=torch.long, device=words.device)
         chunk_owner = self._concept_owner()
         prop_slab, prop_count = chunk_owner.ensure_chunk_proposal_state(
             B, words.device)
@@ -23183,7 +23182,7 @@ class BasicModel(BaseModel):
             words.new_zeros(B, record_width, 4 * concept_dim + 3),
             torch.full((B, record_width, ChunkJournal.RECORD_WIDTH), -1, dtype=torch.long, device=words.device),
             torch.zeros(B, record_width, 2, dtype=torch.bool, device=words.device),
-            torch.full((B, capacity), -1, dtype=torch.long, device=words.device),
+            torch.full((B, stm.nodes), -1, dtype=torch.long, device=words.device),  # last unary of each node
             words.new_zeros(choices[0].shape),
             words.new_zeros(B, int(choices[0].shape[1])),  # selected operation log probability
             words.new_zeros(B, capacity, occupations.shape[-1]),  # phrase head distribution

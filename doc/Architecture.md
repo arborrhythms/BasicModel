@@ -2759,7 +2759,7 @@ At the kept sentence boundary, observed members are collected across active stre
 
 [Memory.py](../bin/Memory.py) owns `STMChunks`' constants and functional operations
 over each row's STM tree (the vine counted from the head, the end linked to the
-head, `stmCapacity` nodes in all, nothing held off the tree; [STM](STM.md#1-stm-data-model)),
+head, `stmCapacity` entries on the vine in `2 x stmCapacity` places, nothing held off the tree; [STM](STM.md#1-stm-data-model)),
 `ShortTermMemory` and its live buffers and shift/reduce scorer,
 `MediumTermMemory` with `Name`, `Token`, `Timeline` and `Event`, and `LTM0` and
 `LTM1`. `OccurrenceRows`, `ClauseRows` and `EntryRead` are read/write mixins in
