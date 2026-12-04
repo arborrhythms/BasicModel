@@ -6746,6 +6746,28 @@ class BasicModel(BaseModel):
         if isinstance(TheXMLConfig.data, dict) and 'architecture' in TheXMLConfig.data:
             TheXMLConfig.data['architecture']['training']['batchSize'] = batch
 
+    # What a batch-size calibration marks on the model and puts back, and what
+    # a path's trial publishes: the model writes its own records.
+    RUN_MARKS = ('preflight_active', 'batch_calibrating', 'batch_size_calibrated', 'batch_calibration',
+                 'train_batches_seen', 'epoch_batches_seen', 'checkpoint_batch_size',
+                 'resume_corpus_cursor', 'checkpoint_corpus_cursor', 'word_observation_serial')
+    PATH_TRIAL_RECORDS = dict(departure='_sentence_departure', cost_registry='_sentence_cost_registry',
+        compose_forced_slots='_compose_forced_slots', attention_words='_attention_words',
+        field='_sentence_field', done_field='_sentence_done_field', read_order='_sentence_read_order',
+        trial='_sentence_trial')
+
+    def set_run_marks(self, **marks):
+        """Write the named run marks (:attr:`RUN_MARKS`), each at ``_name``."""
+        for name, value in marks.items():
+            if name not in self.RUN_MARKS:
+                raise KeyError(f'{name} is not a run mark')
+            setattr(self, '_' + name, value)
+
+    def install_path_trial(self, trial):
+        """Publish a path's trial records (``WalkTrials.PathTrial``)."""
+        for name, attribute in self.PATH_TRIAL_RECORDS.items():
+            setattr(self, attribute, getattr(trial, name))
+
     def _make_input_space(self, rawInputShape, spaceShape, inputShape, model_type):
         return InputSpace(rawInputShape, spaceShape, inputShape, model_type=model_type, data=self.data)
 
@@ -22468,7 +22490,7 @@ class BasicModel(BaseModel):
                         credit = schedule[path_index - 1]
                         draw = draws[path_index - 1]
                         if candidate.trial is not None:
-                            candidate.trial.install(self)
+                            self.install_path_trial(candidate.trial)
                         self._sentence_departure = draw
                         self._sentence_cost_registry = candidate.registry
                         self._publish_sentence_scratch(candidate.state)

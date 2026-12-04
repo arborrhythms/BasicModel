@@ -7793,27 +7793,28 @@ class Space(SpaceCarrierMixin, nn.Module):
     config_section = None  # set by subclasses
 
     def set_sentence_bank(self, bank, sid=None):
-        """Store the active sentence PerceptBank on the perceptual space."""
+        """Store the active sentence PerceptBank on the perceptual space. A
+        row reads one sentence, so one bank is held, with its sentence
+        ``sid``; it takes the place of the bank held before."""
         self._sentence_bank = bank
         if sid is not None and bank is not None:
-            self._sentence_banks[int(sid)] = bank
+            self._held_sentence_bank, self._held_sentence = bank, int(sid)
         return bank
 
     def sentence_bank(self, sid=None):
         """Return the held sentence PerceptBank for ``sid`` or the active sentence."""
         if sid is not None:
-            return self._sentence_banks.get(int(sid))
+            return self._held_sentence_bank if int(sid) == self._held_sentence else None
         return self._sentence_bank
 
     def release_sentence_banks(self):
-        """Release and drop all held sentence PerceptBanks."""
+        """Release and drop the held sentence PerceptBank and the active one."""
         from BasicPercepts import BasicPercepts
-        seen = set()
-        for bank in list(self._sentence_banks.values()) + [self._sentence_bank]:
-            if bank is not None and id(bank) not in seen:
-                seen.add(id(bank))
+        held, active = self._held_sentence_bank, self._sentence_bank
+        for bank in ((held,) if active is held else (held, active)):
+            if bank is not None:
                 BasicPercepts.release(bank)
-        self._sentence_banks = {}
+        self._held_sentence_bank, self._held_sentence = None, -1
         self._sentence_bank = None
 
     def __init__(self, inputShape, spaceShape, outputShape, customVQ=True):
@@ -7875,7 +7876,7 @@ class Space(SpaceCarrierMixin, nn.Module):
         self.nInputDim = _resolve_io_dim("nInputDim", inputShape[1])
         self.nOutputDim = _resolve_io_dim("nOutputDim", outputShape[1])
         self._sentence_bank = None
-        self._sentence_banks = {}
+        self._held_sentence_bank, self._held_sentence = None, -1
 
         self.reversible   = True
         self.processSymbols = TheXMLConfig.get("architecture.processSymbols")

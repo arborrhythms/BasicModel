@@ -133,17 +133,6 @@ class PathTrial:
             trial=getattr(model, '_sentence_trial', None),
         )
 
-    def install(self, model):
-        """Publish this path's trial records onto ``model``."""
-        model._sentence_departure = self.departure
-        model._sentence_cost_registry = self.cost_registry
-        model._compose_forced_slots = self.compose_forced_slots
-        model._attention_words = self.attention_words
-        model._sentence_field = self.field
-        model._sentence_done_field = self.done_field
-        model._sentence_read_order = self.read_order
-        model._sentence_trial = self.trial
-
 
 class ThoughtTrialState:
     """Snapshot only the declared thought-effect owners, never model weights.
