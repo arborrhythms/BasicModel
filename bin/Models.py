@@ -20283,8 +20283,14 @@ class BasicModel(BaseModel):
         trace = self._reconstruction_stack()
         if trace is None or trace._choice_rule_ids is None:
             return None
-        ids = trace._choice_rule_ids[:, 3 * p:3 * p + 3]
-        valid = trace._choice_mask[:, 3 * p:3 * p + 3]
+        # Each row's three rounds at its own word (``p`` ``[B]`` or one word).
+        width = trace._choice_rule_ids.shape[1]
+        rows = torch.as_tensor(p, device=trace._choice_rule_ids.device).reshape(-1, 1)
+        columns = (3 * rows + torch.arange(3, device=rows.device)).expand(
+            trace._choice_rule_ids.shape[0], 3)
+        within = columns < width
+        ids = trace._choice_rule_ids.gather(1, columns.clamp_max(width - 1))
+        valid = trace._choice_mask.gather(1, columns.clamp_max(width - 1)) & within
         n = int(self.languageSpace._n_rules)
         counts = b_result.symbolic_snapshot.new_zeros(ids.shape[0], n)
         legal = valid & (ids >= 0) & (ids < n)

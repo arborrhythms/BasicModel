@@ -1,4 +1,5 @@
 """Item 7.5: one hard operation, one global softmax, two distinct paths."""
+import itertools
 import torch
 from torch import nn
 import Language
@@ -135,8 +136,10 @@ def test_budget_exhaustion_reports_overlarge_derivation():
 def test_reservoir_keeps_each_eligible_round_with_probability_one_over_k(monkeypatch):
     step = layer()
     x = torch.tensor([[[1.], [2.], [3.]]]).expand(6, -1, -1)
-    draws = iter(([0.] * 6, [.5, .99, .0, .49, .8, .8],
-                  [.34, .99, .34, .99, .0, .32]))
+    # One scripted draw for each eligible round; a round no row is eligible
+    # in draws too (a masked no-op), and its value is never used.
+    draws = itertools.chain(([0.] * 6, [.5, .99, .0, .49, .8, .8],
+                             [.34, .99, .34, .99, .0, .32]), itertools.repeat([0.] * 6))
     monkeypatch.setattr(torch, 'rand_like', lambda like, **kw:
         torch.tensor(next(draws), device=like.device) if like.ndim == 1
         else torch.full_like(like, .5))

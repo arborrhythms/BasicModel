@@ -86,9 +86,9 @@ class SentenceFork:
             at = self.selected & self.current_rows & (self.slot == slot)
             self.taken |= at & choice.valid & (choice.action != self.action)
             return
+        # A round no row records is a masked write: nothing is read back to
+        # the host to skip it.
         eligible = self.current_rows & choice.valid & (choice.alternative_count > 0)
-        if not torch.compiler.is_compiling() and not bool(eligible.any()):
-            return
         self.count += eligible.long()
         # Algorithm R retains K distinct rounds. A later whole-path draw can
         # choose any remaining member uniformly without replaying a prefix.
@@ -99,11 +99,6 @@ class SentenceFork:
             rank = torch.where(self.count <= len(self.reservoir), self.count - 1, rank)
             places = torch.arange(len(self.reservoir), device=rank.device)
             take = eligible[:, None] & (rank[:, None] == places)
-        changed = None
-        if not torch.compiler.is_compiling():
-            changed = take.any(0).tolist()
-            if not any(changed):
-                return
         def _detach_only(value):
             if torch.is_tensor(value):
                 return value if self.live else value.detach()
@@ -119,19 +114,24 @@ class SentenceFork:
             state, latches = snapshot(state, live=self.live), snapshot(tuple(latches), live=self.live)
         prefix = None if self.inverse_candidates is None else self.inverse_candidates.snapshot()
         for i, prior in enumerate(self.reservoir):
-            if changed is not None and not changed[i]:
-                continue
             selected = take[:, i]
             saved = dict(state=state, latches=latches, inverse_prefix=prefix,
-                word=torch.zeros_like(self.word) + word,
-                slot=torch.zeros_like(self.slot) + slot, action=choice.action,
+                word=torch.where(selected, torch.zeros_like(self.word) + word, -1),
+                slot=torch.where(selected, torch.zeros_like(self.slot) + slot, -1), action=choice.action,
                 valid=selected)
             if prior is not None:
                 saved = {key: (None if value is None else select_rows(prior[key], value, selected))
                          for key, value in saved.items()}
                 saved['valid'] = prior['valid'] | selected
             self.reservoir[i] = saved
+        # Only a row whose reservoir took this round draws its departure
+        # again; every other row keeps the departure it had.
+        changed = take.any(-1)
+        before = {key: getattr(self, key) for key in ('slot', 'state', 'latches', 'inverse_prefix', 'word', 'action')}
         self.choose(())
+        for key, old in before.items():
+            if old is not None:
+                setattr(self, key, select_rows(old, getattr(self, key), changed))
 
     def choose(self, used):
         """Select an unused saved round; its marginal proposal is uniform."""

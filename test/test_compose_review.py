@@ -1,4 +1,5 @@
 """September 27 review: sampling, model credit, evaluation and winning state."""
+import itertools
 import pytest
 import torch
 
@@ -45,7 +46,9 @@ def test_zero_temperature_explore_joins_detached_state_at_its_departure(monkeypa
     step = layer()
     step.temperature = 0.
     x = torch.tensor([[[1.], [2.], [3.]]]).expand(3, -1, -1)
-    draws = iter(([0., 0., 0.], [.9, .1, .9], [.9, .9, .1]))
+    # One scripted draw for each eligible round; a round no row is eligible
+    # in draws too (a masked no-op), and its value is never used.
+    draws = itertools.chain(([0., 0., 0.], [.9, .1, .9], [.9, .9, .1]), itertools.repeat([0.] * 3))
     monkeypatch.setattr(torch, 'rand_like', lambda like, **kw:
         torch.tensor(next(draws), device=like.device) if like.ndim == 1
         else torch.full_like(like, .5))
