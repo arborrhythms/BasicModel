@@ -9074,7 +9074,9 @@ class InputSpace(Space):
         # The kinds of input this model reads (``architecture.inputText``,
         # ``architecture.inputIntensity``): a row's words are text; a scene,
         # a value beside the words and the numeric stem's input are
-        # intensities. :meth:`prepInput` refuses a kind whose key is 0.
+        # intensities. A kind whose key is 0 is not read: :meth:`prepInput`
+        # keeps no words, no scene and no value of it, and a numeric input
+        # is read as no light (zeros).
         self.reads_text = bool(TheXMLConfig.get("architecture.inputText"))
         self.reads_intensity = bool(TheXMLConfig.get("architecture.inputIntensity"))
         # The scenes of the last batch of rows, one for each row: ``None``
@@ -9180,12 +9182,10 @@ class InputSpace(Space):
             unknown = sorted({key for item in inputBatch for key in item} - {'text', 'scalar', 'scene'})
             if unknown:
                 raise ValueError(f'a row accepts text, scalar and scene only, not {unknown}')
-            values = [item.get('scalar') for item in inputBatch]
-            if not self.reads_intensity and any(
-                    item.get('scene') is not None or item.get('scalar') is not None for item in inputBatch):
-                raise ValueError('a scene or a value was given to a model that reads no intensities '
-                                 '(architecture.inputIntensity is 0)')
-            scenes = [self.scene_pixels(item.get('scene')) for item in inputBatch]
+            # The intensities beside the words, where the model reads them.
+            values = [item.get('scalar') if self.reads_intensity else None for item in inputBatch]
+            scenes = [self.scene_pixels(item.get('scene')) if self.reads_intensity else None
+                      for item in inputBatch]
             result = self.prepInput([item['text'] for item in inputBatch])
             self._scalar_values = values
             self._scenes = scenes
@@ -9198,9 +9198,9 @@ class InputSpace(Space):
         if 'runtime' in getattr(self.data, 'source_addresses', {}):
             self._prepared_source_split = 'runtime'
             self._prepared_source_rows = list(range(len(inputBatch)))
-        if (not self.reads_text and isinstance(inputBatch, list)
-                and any(isinstance(row, str) and row for row in inputBatch)):
-            raise ValueError('words were given to a model that reads no text (architecture.inputText is 0)')
+        if not self.reads_text and isinstance(inputBatch, list):
+            # A model that reads no text reads each row as no words.
+            inputBatch = ['' if isinstance(row, str) else row for row in inputBatch]
         if (isinstance(inputBatch, list) and inputBatch
                 and isinstance(inputBatch[0], str)):
             self._last_sentences = list(inputBatch)
@@ -9208,7 +9208,9 @@ class InputSpace(Space):
             self._last_sentences = None
 
         if isinstance(inputBatch, list):
-            tensors = [self.data.stringTensor(s) if isinstance(s, str) else s
+            # A row of intensities a model does not read is read as no light.
+            tensors = [self.data.stringTensor(s) if isinstance(s, str)
+                       else s if self.reads_intensity else torch.zeros_like(torch.as_tensor(s))
                        for s in inputBatch]
             host = torch.stack(tensors, dim=0).unsqueeze(1)
             # Stash the host copy (consumed once in _lex_batch) so the
@@ -9228,8 +9230,8 @@ class InputSpace(Space):
         self._host_input_slab = None  # no host origin -> device fallback
         if self.model_type != 'embedding' and torch.is_tensor(inputBatch):
             if not self.reads_intensity:
-                raise ValueError('intensities were given to a model that reads none '
-                                 '(architecture.inputIntensity is 0)')
+                # A model that reads no intensities reads no light.
+                inputBatch = torch.zeros_like(inputBatch)
             # Numeric datasets expose scalar pixels as [B, D, 1], while a
             # configured input may present the same values as [B, 1, D].
             # Respect the declared layout without changing their order.
@@ -20748,12 +20750,17 @@ class OutputSpace(Space):
         self._vocabulary = getattr(self, '_vocabulary', None)
         self.text_mode = isinstance(self._vocabulary, Embedding)
 
+        # The output reads the conceptual field (``reads_field``); its
+        # readout of values is made where ``architecture.outputIntensity`` is
+        # 1, and without it the output has no values (:meth:`read_field`).
+        self.reads_field = bool(use_field)
         self.field_readout = None
         if use_field:
-            capacity = int(field_capacity if field_capacity is not None else TheXMLConfig.space('ConceptualSpace', 'nVectors'))
-            self.field_readout = nn.Linear(2*capacity, math.prod(self.outputShape))
-            nn.init.zeros_(self.field_readout.weight)
-            nn.init.zeros_(self.field_readout.bias)
+            if TheXMLConfig.get('architecture.outputIntensity'):
+                capacity = int(field_capacity if field_capacity is not None else TheXMLConfig.space('ConceptualSpace', 'nVectors'))
+                self.field_readout = nn.Linear(2*capacity, math.prod(self.outputShape))
+                nn.init.zeros_(self.field_readout.weight)
+                nn.init.zeros_(self.field_readout.bias)
             self._regression_head = False
             self._readout_bias = None
             self.params = list(self.parameters())
@@ -20918,7 +20925,7 @@ class OutputSpace(Space):
         vector output applies the configured linear chain. Named concepts
         select evidence directly by persistent identity.
         """
-        if self.field_readout is not None:
+        if self.reads_field:
             raise ValueError('a field output requires read_field with its concept owner')
         if subspace.is_empty():
             return subspace
@@ -20973,8 +20980,12 @@ class OutputSpace(Space):
 
     def read_field(self, field, owner):
         """One fixed linear weight for every inventory row and evidence lane,
-        each concept pooled over its readings (:func:`pooled_over_readings`)."""
+        each concept pooled over its readings (:func:`pooled_over_readings`).
+        Zeros where the output has no readout (``architecture.outputIntensity``
+        0)."""
         evidence, ids = pooled_over_readings(field, owner), field.concept_ids
+        if self.field_readout is None:
+            return evidence.new_zeros(evidence.shape[1], *self.outputShape)
         if ids.ndim == 1:
             ids = ids[:,None].expand(-1, evidence.shape[1])
         if torch.compiler.is_compiling():

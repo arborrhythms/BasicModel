@@ -160,8 +160,8 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
     model._select_perceptual_bindings = lambda *_a: ()
     model._condition_answer_on_question = lambda idea, _context, **_kwargs: idea
     model._synthesis_guard = nullcontext
-    # As a built model with data/model.xml's outputIntensity of 1.
-    model.answers_intensity = True
+    # As a built model with data/model.xml's outputText and outputIntensity of 1.
+    model.answers_text = model.answers_intensity = True
     object.__setattr__(model, 'perceptualSpace', SimpleNamespace())
     object.__setattr__(model, 'outputSpace', SimpleNamespace(from_percepts=lambda idea: idea))
     model.attention_budget = 128

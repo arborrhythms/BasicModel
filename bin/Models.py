@@ -2277,16 +2277,12 @@ class BaseModel(Mereology, nn.Module):
             self.numeric_percepts = NumericPercepts(self, int(self.inputSpace.inputShape[0]) * int(self.inputSpace.inputShape[1]))
         # The kinds of answer this model gives (``architecture.outputText``,
         # ``architecture.outputIntensity``); the kinds it reads are the input
-        # space's. A kind whose key is 0 is refused where it is scored
-        # (:meth:`_refuse_answer_kinds`).
+        # space's. A kind whose key is 0 is absent from the answer: no bytes
+        # are made without the first (:meth:`reverseOutput`), and the
+        # output has no readout of values without the second
+        # (``OutputSpace.field_readout``).
         self.answers_text = bool(TheXMLConfig.get('architecture.outputText'))
         self.answers_intensity = bool(TheXMLConfig.get('architecture.outputIntensity'))
-        _reader = getattr(self, 'inputSpace', None)
-        if _reader is not None and not (_reader.reads_text or _reader.reads_intensity):
-            raise ValueError('a model reads text or intensities: architecture.inputText and '
-                             'architecture.inputIntensity are both 0')
-        if self.numeric_percepts is not None and not self.inputSpace.reads_intensity:
-            raise ValueError('the numeric stem reads intensities only (architecture.inputIntensity is 0)')
 
         # Per-word ground-truth cursor enable. Pre-Stage-1.E this was
         # derived directly from ``useGrammar``; post-Stage-1.E it mirrors
@@ -10130,6 +10126,16 @@ class BasicModel(BaseModel):
             return construction
         self._last_output_comparison=None
         self._last_output_walk_trace=None
+        if not self.answers_text:
+            # No bytes are made: the answer is its values alone, read from
+            # the field at ``done`` (:func:`Output.values_only`).
+            from Output import values_only
+            if field is None and understanding.sentence_records:
+                field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
+            construction = values_only(self, derivation, field,
+                                       None if understanding.execution is None else understanding.execution[2])
+            self._last_answer_construction = construction
+            return construction
         if derivation.sentence_states and self.languageSpace.answers_once():
             from Output import single_output, with_field
             if field is None:
@@ -10205,7 +10211,7 @@ class BasicModel(BaseModel):
                 concepts=walked, percepts=percepts, surface=surface,
                 trace=derivation.grammar_trace + ({'operation': 'generate:grammar'},
                     {'operation': 'generate:occurrences'}, {'operation': 'reverse:order_zero'}), texts=texts)
-            if self.answers_intensity and (field is not None or understanding.sentence_records):
+            if field is not None or understanding.sentence_records:
                 # The answer of values reads the field the answer is made
                 # from: the one given for this path, or the field kept at
                 # the last sentence's ``done``.
@@ -10247,8 +10253,11 @@ class BasicModel(BaseModel):
         :func:`FieldReverse.answer_pyramid_cost`. An answer of values is
         scored on the field's readout where the answer carries the field it
         is made from (:func:`Output.intensity`, a text model's answer of
-        values), else on the realized output (the numeric head's)."""
-        self._refuse_answer_kinds(values)
+        values), else on the realized output (the numeric head's). A kind
+        the answer does not hold is scored against nothing: a text against
+        no bytes put back where ``architecture.outputText`` is 0, values
+        against zeros where ``architecture.outputIntensity`` is 0 (the
+        output has no readout, :meth:`Spaces.OutputSpace.read_field`)."""
         from Output import intensity
         values_out = (intensity(self, construction) if isinstance(construction, AnswerConstruction)
                       and any(value is not None and not isinstance(value, str) for value in values) else None)
@@ -10259,6 +10268,11 @@ class BasicModel(BaseModel):
             actual=construction.actual[row:row+1]
             if value is None:
                 costs.append(torch.zeros((), device=actual.device))
+            elif isinstance(value,str) and getattr(construction, 'byte_amounts', None) is None:
+                # No bytes were made: the answer put back is nothing.
+                from SentenceField import answer_charge
+                costs.append(answer_charge(self, actual.new_zeros(1, 0, 256), value,
+                                           place=getattr(value, 'place', 0)).squeeze(0))
             elif isinstance(value,str) and single:
                 # The single output is the reconstruction's own reversal, so
                 # it is charged as the reconstruction is, at the requested byte place.
@@ -10277,23 +10291,11 @@ class BasicModel(BaseModel):
                     target=target.reshape(1,-1)
                 elif isinstance(construction, AnswerConstruction) and construction.byte_amounts is not None:
                     raise ValueError('an answer of values was asked of an answer of bytes that carries no '
-                                     'field and readout to read one from (OutputSpace.field_readout)')
+                                     'field to read one from (AnswerConstruction.answer_field)')
                 pred=self._align_output_pred(actual,target)
                 if pred is None:raise RuntimeError('output trial and supplied answer do not align')
                 costs.append((pred-target.to(pred)).square().mean())
         return torch.stack(costs)
-
-    def _refuse_answer_kinds(self, values):
-        """Refuse an answer of a kind this model does not give: a text answer
-        where ``architecture.outputText`` is 0, an answer of values where
-        ``architecture.outputIntensity`` is 0."""
-        asked = [value for value in values if value is not None]
-        if not self.answers_text and any(isinstance(value, str) and value for value in asked):
-            raise ValueError('a text answer was asked of a model that answers no text '
-                             '(architecture.outputText is 0)')
-        if not self.answers_intensity and any(not isinstance(value, str) for value in asked):
-            raise ValueError('an answer of values was asked of a model that answers no intensities '
-                             '(architecture.outputIntensity is 0)')
 
     def branch_gradient_diagnostics(self, costs=None, understanding=None):
         """Gradient norms and cosine of the primary costs at the branch points.
@@ -10449,13 +10451,12 @@ class BasicModel(BaseModel):
         text_head = (torch.is_tensor(surface) or (getattr(self, 'answer_synthesis', False)
             and isinstance(construction, AnswerConstruction) and construction.percepts is not None)) or any(
             isinstance(value, str) and not quiet for value, quiet in zip(values, silence))
-        self._refuse_answer_kinds([None if quiet else value for value, quiet in zip(values, silence)])
-        # An answer of values asked of an answer that carries the field it is
-        # made from is scored, as a text answer is, by the output's cost on
-        # the realized answer (:meth:`_output_target_cost`, the field's readout).
+        # An answer that carries the field it is made from is scored, a text
+        # or values asked of it, by the output's cost on the realized answer
+        # (:meth:`_output_target_cost`: its bytes, the field's readout).
         valued = isinstance(construction, AnswerConstruction) and construction.answer_field is not None
         texts = [value if (isinstance(value, str) and text_head) or (
-            valued and value is not None and not isinstance(value, str) and not quiet) else None
+            valued and value is not None and not quiet) else None
             for value, quiet in zip(values, silence)]
         if (surface is None and any(t is not None for t in texts)
                 and isinstance(construction, AnswerConstruction)):
@@ -10468,11 +10469,15 @@ class BasicModel(BaseModel):
                     trace=construction.trace + ({"operation": "output:surface",
                                                 "shape": tuple(surface.shape)},))
                 self._last_answer_construction = construction
-        if torch.is_tensor(surface) and any(t is not None for t in texts):
+        if (torch.is_tensor(surface) or valued) and any(t is not None for t in texts):
             # Keep the historic native target view available to diagnostics.
             # The output cost itself reads the text only after the writer returns.
             self._answer_target_texts = texts
-            mask_t = torch.tensor([t is not None for t in texts], dtype=torch.bool, device=surface.device)
+            mask_t = torch.tensor([t is not None for t in texts], dtype=torch.bool, device=output_tensor.device)
+            if not torch.is_tensor(surface):
+                # An answer of values alone (no bytes made) has no surface
+                # to embed a text against.
+                return None, mask_t
             try:
                 embedded = self._embed_answer_texts([t if isinstance(t, str) else '' for t in texts])
             except (RuntimeError, ValueError, TypeError) as exc:
@@ -18065,7 +18070,7 @@ class BasicModel(BaseModel):
 
     def _forward_head(self, sub, *, sentence_state=None, understanding=None, field=None):
         """The end field owns the continuous output, including both lanes."""
-        if self.outputSpace.field_readout is None:
+        if not self.outputSpace.reads_field:
             return self.outputSpace(sub)
         if field is None:
             field = getattr(self, '_numeric_field', None)

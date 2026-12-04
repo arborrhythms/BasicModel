@@ -124,26 +124,41 @@ def single_output(model, derivation, field):
 
 
 def with_field(model, construction, field):
-    """``construction`` with the conceptual field its answer is made from,
-    where ``architecture.outputIntensity`` is 1: the field from which its
-    answer of values is read (:func:`intensity`)."""
-    if not model.answers_intensity or field is None:
+    """``construction`` with the conceptual field its answer is made from:
+    the field from which its answer of values is read (:func:`intensity`)."""
+    if field is None:
         return construction
     from dataclasses import replace
     return replace(construction, answer_field=field)
+
+
+def values_only(model, derivation, field, forward):
+    """A sentence's answer where no bytes are made
+    (``architecture.outputText`` 0): its values alone, the field ``field``
+    at ``done`` read by the output's readout
+    (:meth:`Spaces.OutputSpace.read_field`), as the numeric stem's answer
+    is read; ``forward``, the forward's own readout, where no field was
+    kept. With ``architecture.outputIntensity`` 0 the output has no readout
+    and the values read are zeros: the answer holds nothing."""
+    actual = forward if field is None else model.outputSpace.read_field(field, model._concept_owner())
+    return with_field(model, AnswerConstruction(actual=actual, derivation=derivation,
+        concepts=None, percepts=None, surface=None,
+        # Each row says no words.
+        trace=derivation.grammar_trace + ({'operation': 'output:values'},), texts=('',) * len(actual)), field)
 
 
 def intensity(model, construction):
     """The answer of values of ``construction``, ``[batch, *outputShape]``:
     the field it is made from read by the output's readout
     (:meth:`Spaces.OutputSpace.read_field`), as the numeric stem's answer is
-    read. A text model's answer has its bytes and these values from the one
-    field; the kind of the answer asked chooses which is scored
-    (:meth:`Models.BasicModel._output_target_cost`), so no desired answer
-    enters the making. The field is read attached, so the cost reaches the
-    readout and what the field was read from. ``None`` where the answer
-    carries no field or the output has no readout."""
-    if construction.answer_field is None or getattr(model.outputSpace, 'field_readout', None) is None:
+    read; zeros where the output has no readout
+    (``architecture.outputIntensity`` 0). A text model's answer has its
+    bytes and these values from the one field; the kind of the answer asked
+    chooses which is scored (:meth:`Models.BasicModel._output_target_cost`),
+    so no desired answer enters the making. The field is read attached, so
+    the cost reaches the readout and what the field was read from. ``None``
+    where the answer carries no field."""
+    if construction.answer_field is None:
         return None
     return model.outputSpace.read_field(construction.answer_field, model._concept_owner())
 

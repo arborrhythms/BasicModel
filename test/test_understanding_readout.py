@@ -10,6 +10,7 @@ def test_answer_reads_final_field_with_live_gradient(readings):
     from Understanding import ConceptualField
     from Spaces import SubSpace
     class Readout:
+        reads_field = True
         def __init__(self):
             self.field_readout = torch.nn.Linear(4, 1, bias=False)
             with torch.no_grad(): self.field_readout.weight.fill_(1.)
