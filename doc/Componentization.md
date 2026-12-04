@@ -8,11 +8,14 @@
 > **preallocated PyTorch tensors** rather than proliferating loose Python containers or
 > module-local mirrors.
 
-1. **Canonical owners and preallocated tensors.** Model runtime state belongs to `BasicModel`,
-   its three memory stores (`STM`, `MTM`, `LTM`), and its three spaces (`PerceptualSpace`
-   [`PartSpace` / `WholeSpace`], `ConceptualSpace`, `SymbolSpace`). Buffers, slots, and lookup
-   tables are preallocated as PyTorch tensors (fixed capacity, zero hot-path resizes), not
-   unbounded Python `dict`/`list`/`set` state mutated during forward/compile passes.
+1. **Canonical owners, minimal `BasicModel`, and preallocated GPU tensors.** Model runtime
+   state belongs to `BasicModel`, its three memory stores (`STM`, `MTM`, `LTM`), and its three
+   spaces (`PerceptualSpace` [`PartSpace` / `WholeSpace`], `ConceptualSpace`, `SymbolSpace`).
+   `BasicModel` holds minimal runtime state and reads the model XML file, while `data/model.xml`
+   stores all defaults for derived model files. Buffers, slots, and lookup tables are
+   preallocated as PyTorch tensors that stay GPU-resident with zero data copies or hot-path
+   resizes, rather than unbounded Python `dict`/`list`/`set` state mutated during forward or
+   compile passes.
 2. **Restricted domain contents.**
    - **Memory (`STM`, `MTM`, `LTM`)** stores relations (`M1` links), ideas (`M0` concepts), and
      integer indices/references back into perceptual, conceptual, or symbolic spaces.
@@ -115,14 +118,17 @@ sentinel. Binary then Unary are dependency-ordered because the Unary chooser
 reads the Binary-applied parent; the ownership split does not speculate or
 change that derivation.
 
-`BasicModel.xml` stages one `[B,256,...]` capacity, derives the final live
-column on device, executes through that column, and then drains the final
-CSSym transaction, the final CSLang transaction, and the grammar-feedback
-register. Consecutive complete sentences pack into each contiguous corpus row.
-A row-local `Reset(hard=False)` is part of the CSLang transaction between
-sentences; it clears only that row's CS STM and grammar latch. Sentences are
-never split, reordered, or padded as independent batch items. A sentence over
-256 words is excluded intact at corpus admission rather than truncated.
+`BasicModel.xml` declares `<occurrenceCapacity>256</occurrenceCapacity>` while sizing
+each brick at runtime to its longest active sentence (`W <= occurrenceCapacity`);
+the compiled loop executes through that column and then drains the final CSSym
+transaction, the final CSLang transaction, and the grammar-feedback register.
+Each batch row holds one complete sentence of its contiguous corpus stream per
+brick. A row-local `Reset(hard=False)` is part of the CSLang transaction between
+sentences; it clears only that row's CS STM and grammar latch, while STM, MTM,
+and LTM updates commit at the end of every brick before the next sentence in each
+row is read. Sentences are never split, reordered, or padded beyond the brick's
+longest sentence; a sentence over `<occurrenceCapacity>` occurrences is excluded
+intact at corpus admission rather than truncated.
 
 The recurrent carry is split by ownership rather than duplicating a mutable
 `SubSpace` per word: a CSSub owner bank (CSsub, the PS contribution slab, and
@@ -258,15 +264,17 @@ addressed to its stage. It never consults a cache of the most recent forward,
 so several in-flight microbatches reverse independently.
 
 **What is live.** The live spaces still run on the mutable
-`SubSpace(nn.Module)` of `bin/Spaces.py`; `bin/space_carrier.py` gives each
-Space only its read-only codebook reader and identity, and the executor drives
-no live stage. A stage may join it only when it is `pipeline_safe` (its
-forward mutates no durable state a live reader depends on) and, for training,
-`training_safe` (its durable writes are deferred mutations or declared
-barriers). The migration replaces the reverse backchannels (`_bind_carrier`,
-`_stm_single_S`, `_ir_mask_positions`, `_serial_row_gate`,
-`_prev_cs_event_cache`) with typed trace entries and ends with the removal of
-`Space.subspace`; it changes no cognitive order, geometry, grammar, learning
+`SubSpace(nn.Module)` of `bin/Spaces.py`; `bin/space_carrier.py` prototypes read-only
+codebook handles and carrier types, and the executor drives no live stage. By the
+standing data-ownership rule, all cross-space and codebook access stays unified under
+`SubSpace` / `SubSpaceView` wrappers backed by Space-owned GPU-resident tensors (no data
+copies); `bin/space_carrier.py` must converge onto that `SubSpace` / `SubSpaceView`
+interface rather than retiring `SubSpace`. A stage may join the pipeline only when it is
+`pipeline_safe` (its forward mutates no durable state a live reader depends on) and, for
+training, `training_safe` (its durable writes are deferred mutations or declared barriers).
+The migration replaces hidden reverse backchannels (`_bind_carrier`, `_stm_single_S`,
+`_ir_mask_positions`, `_serial_row_gate`, `_prev_cs_event_cache`) with explicit `SubSpace`
+views and typed trace entries; it changes no cognitive order, geometry, grammar, learning
 rule or row identity.
 
 **Compiled loops and their gradients.** `torch.while_loop` autograd marks its

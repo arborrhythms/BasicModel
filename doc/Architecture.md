@@ -824,7 +824,9 @@ Conference*, 2001, doi:
 ### Training Loop
 
 One optimizer with persistent state (momentum and variance accumulate
-across epochs) is stepped once per sentence (`Models.getOptimizer`; the
+across epochs) is stepped once per brick (`Models.getOptimizer`; one
+complete sentence per batch row, with `STM`, `MTM`, and `LTM` updated at
+the end of every brick before each row's next sentence is read; the
 per-owner update rules are in [GradientFlow](GradientFlow.md)):
 
 1. Forward pass: read and compose the input into its `end_state`

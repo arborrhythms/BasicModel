@@ -1,288 +1,212 @@
 # Twenty sentences a second (item 1.2)
 
-The goal is training at 20 sentences per second on the Apple M4 Max (32-core GPU, 36 GB).
-Today it is about 2. The arithmetic is not what limits it. The work per word is about that
-of a depth-4 NanoChat, about 40M parameters touched ([FutureWork](../FutureWork.md#throughput-levers-for-the-serial-loop)),
-and the GPU could do that hundreds of times a second. The time goes to host code: Python
-loops, and tensors read back to the host in the middle of a sentence. On Metal, each such
-read waits for the GPU to finish. To be completed by Gemini.
+The goal is training at 20 sentences per second on the Apple M4 Max (32-core GPU, 36 GiB).
+On the actual `data/BasicModel.xml` + `math_chain` target (`B=8`, MPS), Fix #1 currently runs
+at **0.282 sentences/s** eager and **0.249 sentences/s** with `MODEL_COMPILE=inductor` across
+8 compiled sub-regions (see [the benchmark log](../benchmarks/2026-12-03-sentence-speed-baseline.md)).
+The arithmetic is not what limits it: the work per word is about that of a depth-4 NanoChat,
+roughly 40M parameters touched ([FutureWork](../FutureWork.md#throughput-levers-for-the-serial-loop)),
+and ~90% of brick wall time goes to CPU-side Python orchestration and GPU→CPU host reads
+(which stall Metal until the GPU finishes). Default test and training target: `B=8` with
+`MODEL_COMPILE=inductor` on `ArborStudio.local`, `data/BasicModel.xml`.
 
-## 1. What the code does today (read 2026-12-03)
+## 1. What the code does today (updated 2026-12-04 at `3f816b5243`)
 
-**A sentence does not compile as one graph.** There are about 830 `.tolist()` and `.item()`
-sites in `bin/`; the busiest files are `Layers.py`, `Models.py`, `Spaces.py`, `Language.py`
-and `Memory.py`. That counts sites in the code, not reads made while running. Two places
-are known to break a sentence's graph:
+**Landed 1.2 structural foundation (`3f816b5243`).** Earlier 1.2 commits already landed:
+- **One sentence per row & once-per-brick optimizer step:** `packSentences`, the inner
+  `for sid` sentence loop, `SentenceCompose.saved_sentence_values`, and the
+  thought-logits `saved_tensors_hooks` are removed; `ConceptualField.detached()` replaces
+  zeroing clones.
+- **Unified occurrence width & dynamic brick width:** `BasicModel.xml` and `data/model.xml`
+  declare `<occurrenceCapacity>256</occurrenceCapacity>` (replacing `serialWordCapacity`);
+  bricks size dynamically to their longest active occurrence row (`W <= occurrenceCapacity`);
+  image occurrences join `PerceptBank` (`bin/BasicPercepts.py`, `bin/ImagePercepts.py`).
+- **Initial `_closure_plan` & `PerceptBank` partial moves:**
+  `ConceptualSpace._bind_attended_concepts` (`bin/Spaces.py`) now uses `_closure_plan` in
+  eager runs too; `PerceptBank` moved from `BasicModel` to `PartSpace` (`bin/Spaces.py`),
+  and `WholePaths.output_only` + `open_look` are batched/shared.
+- **Runtime batch calibration & Fix #1 (`B=8` unblocked):** `bin/BatchSizing.py` adds
+  two-point runtime sizing with `<batchMemoryShare>0.5</batchMemoryShare>`;
+  `GenerateOccupation.bank` bucketing, `Expectation.match_symbols` `cdist` chunking, and
+  per-order active-row growth unblock `B=8` eager and Inductor within the 22.46 GiB MPS cap.
 
-- `ConceptualSpace._bind_attended_concepts` (`bin/Spaces.py`) calls `closure()`. It uses
-  the prepared `_closure_plan` only while compiling. Eager runs rebuild its lists in Python
-  on each call.
-- Within a batch row, the sentences packed into it are read one after another by a Python
-  loop (`Models.py` near line 21744, `for sid in range(slots.shape[1])`). Each pass reads
-  `bool(present.any())` on the host when not compiling. The sentences must run in order,
-  since each reads what the one before it left in memory. The rows themselves (28 in
-  `data/BasicModel.xml`) already run side by side in one tensor.
+**What still blocks canonical GPU ownership, full-sentence compilation, and 20 sent/s:**
+1. **Non-canonical containers & copies still in hot paths.** State has not yet been
+   consolidated exclusively into the canonical owners (`STM`, `MTM`, `LTM`, `PerceptualSpace`,
+   `ConceptualSpace`, `SymbolSpace` via `SubSpace` / `SubSpaceView`, and minimal `BasicModel`
+   with defaults in `data/model.xml`). For example, `PartSpace` holds `PerceptBank` in a Python
+   `dict` (`_sentence_banks`) via a monkey-patched attribute hook (`bin/Models.py`),
+   `ConceptualMeaning` / `SentenceBoundary` rebuild metadata on the CPU, and remaining
+   `Codebook.lookup_rows` callers still sit inside per-word/per-look execution.
+2. **A sentence still does not compile as one graph.** Under `MODEL_COMPILE=inductor`,
+   `Models._enable_sentence_regions` compiles only 8 small helper regions while 7 heavy
+   regions stay eager; `PartSpace._embed_ladder_word_major` still consumes learned span
+   endpoints on the host; and profiled runs still execute ~812–2,443 host reads/sentence
+   (`.tolist()`, `.item()`, `bool()`, `int()`).
+3. **Main compose `explorePaths` still serializes trials.** Although `WholePaths.output_only`
+   batches candidates, `BasicModel`'s main compose loop (`bin/Models.py`) still runs
+   `explorePaths` sequentially with `WalkTrials.ThoughtTrialState` save/restore.
+4. **Live `torch.linalg` solves outside `<naive>true</naive>`.** `MeaningKernels.py` still
+   uses `torch.linalg.solve_ex` on masked verb inversion, and `Language.py`, `Layers.py`,
+   `IndependentComponents.py`, `PositiveEvidence.py`, and `Spaces.py` retain live
+   `torch.linalg` solve/inverse calls outside Sigma/Pi's `<naive>` debug mode.
+5. **Post-expansion batch calibration & default discrepancy.** Brick-0 calibration runs before
+   codebook expansion (`32768 -> 127082` rows), choosing `B=5` on 36 GiB M4 Max even though
+   `B=4` OOMs on Brick 3 without Fix #1 (`Expectation.py` / `GradientProjection.py`). Meanwhile
+   `data/model.xml` still sets `<batchSize>64</batchSize>` while `data/BasicModel.xml` sets
+   `<batchSize>0</batchSize>` and `bin/Models.py` methods keep `batchSize=10` defaults.
 
-**A sentence's percepts are looked up once, and also elsewhere.** `FamiliarTier` calls
-`ConceptualSpace.cs_lookup` once per sentence. It builds a `PerceptBank`
-(`bin/BasicPercepts.py`), "the sentence's one lookup", and keeps it on the model as
-`_sentence_bank` and `_sentence_banks[sid]`. `SentenceLooks` and `FragmentRead` read it per
-look. `Codebook.lookup_rows` is still called from about 50 places in `bin/`: `Models.py` 11,
-`BasicPercepts.py` 9, `Spaces.py` 8, `Layers.py` 6, `ModelAttention.py` 4, and others. Some of
-these are in the per-word or per-look path. The perceptual space (`PartSpace`, or
-`ModalSpace` when the input is demuxed) already owns `BasicPercepts`.
+## 2. Alec's rulings (2026-12-03 & 2026-12-04)
 
-**Candidate paths are scored one at a time.** `bin/Models.py` near line 22351 composes the
-greedy path and scores it. Then a loop over `explorePaths` (default 1, `data/model.xml`)
-draws a departure and composes and scores each further path. The costs are stacked only
-afterwards. `bin/WholePaths.py` near line 581 has the same loop for the output walk. Three
-things keep the paths apart:
+### 2026-12-03 rulings
+- On scoring candidate paths as one batch: limit mid-sentence shared-structure mutations to
+  sentence boundaries, then run explore/exploit paths in parallel sharing one input-percepts
+  step on the GPU.
+- On sentence compilation: compile the whole sentence on GPU without breaks.
+- On percepts: look up percepts once and keep them in the perceptual space for the sentence.
+- On hooks on saved tensors: eliminated by one sentence per row and once-per-brick optimizer
+  steps (weights change slowly while STM, MTM, and LTM update between bricks).
+- On Python in the traced reading loop: schedule its removal (`_closure_plan` in eager runs).
+- On reconstruction: keep reconstruction running on every sentence.
+- On columns: one column of a brick is one occurrence of any modality (word unit or pixel).
+- On runtime batch size: determine batch size at runtime from memory footprint estimation.
 
-- each path's state is saved and restored between paths (`WalkTrials.ThoughtTrialState`);
-- the running path is held as single records on the model (`_sentence_departure`,
-  `_sentence_cost_registry`, `_compose_forced_slots`, `_attention_words`);
-- decisions about a path are read on the host, for example `bool((...).any())` near line
-  22359.
-
-The save and restore exist because a path changes structures that the next path also
-reads.
-
-**The optimizer steps once per sentence, inside a shared forward.** `_sentence_train_step`
-(`Models.py` near line 20529) runs a backward and an optimizer step for each sentence. The
-packed sentences of a brick share one perception forward. So the sentences after the first
-are differentiated through a forward whose weights the optimizer has since changed. To keep
-those backwards correct, `SentenceCompose.saved_sentence_values` (`bin/SentenceCompose.py`)
-holds a frozen copy of each parameter and buffer, one per version, whenever packed sentences
-train (`Models.py` near line 14873). A second hook, near `Models.py` line 5981, clones every
-tensor saved while the chooser's thought logits are computed. Neither hook is for
-debugging. Their cost has not been measured.
-
-**A row has no single unit.** A row holds text and, where it has one, an image, each sized
-by its own setting:
-
-| What | Its unit | Capacity | Setting |
-| --- | --- | --- | --- |
-| Text | a unit of the learned cut: a word, a space or a mark | 256 per row | `serialWordCapacity` |
-| Text, underneath | bytes | 8,192 per row; 64 per word | `InputSpace.nOutput`, `wordSurfaceCapacity` |
-| Intensity | a pixel of the row's image, or the one value beside the words | the declared box, plus 1 | `sceneShape` |
-
-The image is not on the column axis. It is read once at the sentence's opening, beside the
-text, and joined with it before the order-zero read (`ImagePercepts.read`). Looks are
-counted apart, 32 per sentence (`attentionBudget`). In the math corpus (5,918 sentences) a
-sentence is 10 units at the median and 11 at most, 21 to 31 bytes, so a row of 256 units is
-about 25 times wider than a sentence.
-
-**Rows hold several sentences.** With `packSentences` true, each row is filled with
-consecutive whole sentences of its stream, up to 256 units. The first sentence of every row
-is read together, then the second of every row, and so on, so the later passes hold only
-the rows that still have a sentence. A row's stream continues into the next brick with a
-soft reset. Sentences are never split, and nothing saves a part-read sentence: its percepts,
-field and looks are built from the whole sentence at once.
-
-## 2. Alec's rulings (2026-12-03)
-
-On scoring the candidate paths as one batch: "my guess is that the different paths caused
-mid-sentence changes to the data structures that both were using, which should be limited
-to change only between sentences. So let's ensure that, and then run the explore/exploit
-rounds in parallel."
-
-On batching across sentences: "we are working on sentence compilation on gpu without
-breaks, that's the immediate requirement".
-
-On looking up percepts once: "we definitely need to make this change. Percepts should be
-looked up once and stored in the perceptual space for the entire sentence, if that
-continues to fit well with the architecture". (It fits. The perceptual space owns
-`BasicPercepts`, whose read the bank is. The bank is kept on the model today.)
-
-On the hooks on saved tensors: "we can eliminate this by combining optimizer steps. Let's
-discuss." (Settled below: one sentence per row, and the hook goes.)
-
-On Python in the traced reading loop: "schedule it". (It is step 1 below. It moves here from
-item 1.3.)
-
-On running reconstruction less often: "The cost of reconstruction is probably minimal, and
-it's pretty important, so let's not do this." Reconstruction runs on every sentence.
-
-On the batch: "We can set the batch based on memory size. that setting should be
-determined at runtime, based on an approximation of the memory footprint."
-
-On combining the optimizer steps: "For explore/exploit, we should have a single sentence
-running both on the GPU at once. they should share a single input-percepts step on the GPU."
-And: "For batch processing, conceptually: every batch is a row. We used to have multiple
-sentences over columns, because we aligned e.g. two short sentences on one batch (stream)
-with a long sentence in another batch (stream). But that happened when words were processed
-one at a time, and that is not possible with the current architecture, so we probably want
-just one sentence per row (the penalty there being that short sentences will have to wait
-for long sentences: I don't see a way around that, unless we can save partial sentence
-state across batches, in which case we fill the brick of computation except for the last
-sentences of the round where the brick becomes ragged again)." Settled: one sentence per
-row. The optimizer then steps once per brick, which is once per sentence position, and no
-weight changes inside a forward. A part-read sentence is not saved across bricks; the
-padding to the longest sentence is accepted.
-
-On a sentence no longer being read by weights that an earlier sentence of its brick has
-just taught: "is OK because weights change slowly, as long as the memories (STM/MTM/LTM)
-have updated between sentences/images (columns, which are now time updates)." Settled: the
-weights may wait for the brick's end; the memories may not. My reading, marked as mine: with
-one sentence per row, a row's successive sentences or images are its steps in time, one to
-a brick, and STM, MTM and LTM are updated at each step, before the row's next one is read.
-
-On the columns of the brick: "you mention 256 'units'. That used to correspond to words, but
-now we have intensity coupled with sentences in some cases, so lets explore what that is and
-should be." I gave three options: one occurrence of any modality; text units with the image
-beside them, as now; input places, bytes and pixels. His words: "Yes, occurrences". Settled:
-a column of the brick is one occurrence, a percept at a place, of a word unit or of a pixel
-alike.
+### 2026-12-04 rulings
+- **Canonical data structures before optimization:** refactor first so code reads and writes
+  exclusively to GPU-resident preallocated tensors inside canonical owners (or their subfields)
+  with zero data copies:
+  - *Memories:* `STM`, `MTM`, `LTM`.
+  - *Cognition:* percepts in `PerceptualSpace`, concepts in `ConceptualSpace`, and symbols in
+    `SymbolSpace`, exposing codebooks **only** through a `SubSpace` wrapper (`SubSpace` /
+    `SubSpaceView`).
+  - *Model:* `BasicModel` reads the model file and holds minimal state; `data/model.xml` holds
+    all defaults for derived model files.
+- **Two-phase 1.2 order:** Step 1 is exclusive use of those canonical data structures; Step 2 is
+  capturing a full compiled graph of a sentence without `.item()` or similar host-read/graph
+  breaks.
+- **No live `torch.linalg` solves:** `torch.linalg` solves (`solve`, `solve_ex`,
+  `solve_triangular`, `pinv`, `lstsq`) cannot remain in live non-`naive` paths; `torch.linalg`
+  lives only under Sigma/Pi's `<naive>true</naive>` debugging option (and offline small-block
+  SVD unit-test references). Use Householder factorization (`W = Q_out D Q_inᵀ`) for the
+  temporal verb map, reversing without solves via `Q_in D⁺ Q_outᵀ`.
+- **Target & test discipline:** `B=8` with `MODEL_COMPILE=inductor` on `ArborStudio.local`
+  (`data/BasicModel.xml`) is the main test/training target; run tests on `ArborStudio.local`
+  and run performance tests only when requested or when diagnosing what to optimize.
 
 ## 3. The steps
 
-0. **Measure first.** Take a profile of training on the math corpus with
-   `data/BasicModel.xml`, on the MPS device, with the torch profiler (CPU and MPS activity)
-   and `cProfile`. Train long enough that compilation is past. Record:
-   - sentences per second (the "Packed training throughput" line);
-   - per sentence: Python calls, calls into torch, host reads (`.tolist()`, `.item()`,
-     `bool` and `int` of a tensor), and graph breaks (`TORCH_LOGS=graph_breaks`);
-   - the share of time in each of: path scoring, the read, the optimizer step, the close,
-     reconstruction, and the two hooks.
+0. **Measure first (ongoing per step).** Record throughput, Python/Torch call counts, host
+   reads (`.tolist()`, `.item()`, `bool()`, `int()`), graph breaks (`TORCH_LOGS=graph_breaks`),
+   and peak MPS allocated/driver memory in
+   [the benchmark log](../benchmarks/2026-12-03-sentence-speed-baseline.md) on `data/BasicModel.xml`
+   + `math_chain` (`B=8`, `MODEL_COMPILE=inductor` on `ArborStudio.local`).
 
-   Write it as `doc/benchmarks/2026-12-03-sentence-speed-baseline.md`. Each later step ends
-   with the same measurement and adds a row to its table.
+1. **Canonical GPU-resident data structures only, zero data copies.**
+   Refactor live paths so they use exclusively canonical owners (`STM`, `MTM`, `LTM`,
+   `PerceptualSpace`, `ConceptualSpace`, `SymbolSpace`, `BasicModel`) or their subfields:
+   - Keep all tensors GPU-resident and preallocated; eliminate host/device and intra-pass data
+     copies, dynamic Python container churn (`ConceptualMeaning` / `SentenceBoundary` host
+     metadata), and monkey-patched cross-space hooks.
+   - Route all codebook access strictly through `SubSpace` / `SubSpaceView` wrappers backed by
+     the owning space's preallocated buffers (`PerceptBank` held as Space-owned tensors rather
+     than `PartSpace._sentence_banks` dict; every live `lookup_rows` call inside a sentence reads
+     from that Space-owned bank).
+   - Keep `BasicModel` minimal and move all remaining defaults for derived model files (such as
+     `data/BasicModel.xml`) cleanly into `data/model.xml` / `data/model.xsd` (reconciling
+     `<batchSize>` defaults).
+   Done when the ownership audit and hot-path trace show exclusive canonical GPU-resident
+   storage with zero unapproved copies or cross-space attribute writes.
 
-1. **A whole sentence on the GPU, without breaks.** This is the immediate requirement.
-   - No host read inside a sentence. Go through the reads the profile finds, largest count
-     first. A decision stays on the device as a mask or an index, and computation runs for
-     all rows with the mask applied. A value the host truly needs is read once, at the
-     sentence's end. Where a read only skips work for an empty row
-     (`if not bool(x.any()): continue`), drop the skip and let the masked work run.
-   - No Python in the traced reading loop. Prepare `_closure_plan` whenever a compile backend
-     is set, and let `closure()` use it in eager runs too, so there is one path. A patch that
-     prepared the plan whenever a backend is set was tried once and set aside (27 lines in
-     `bin/Models.py`); read why before writing it again. Then
-     `test_basicmodel::test_xor_weights_change_after_one_epoch` and
-     `test_objective_ownership` pass.
-   Done when a sentence's forward and backward compile with no graph break and no host read
-   between its first byte and its end.
+2. **A whole sentence compiled on GPU, without breaks.**
+   - Eliminate every host read inside a sentence (`.item()`, `.tolist()`, `bool()`, `int()`,
+     including learned span endpoints in `PartSpace._embed_ladder_word_major` and any remaining
+     `_closure_plan` / `Memory.referent_of` / `ReferenceClose` / `Meaning.role_mask` /
+     `Layers._sums` reads). Keep decisions on device as masks or integer indices and read any
+     host telemetry once at sentence end.
+   - Replace the 8-region partial Inductor workaround (`Models._enable_sentence_regions`) and
+     per-brick `_bank_keys` recompiles with one shape-stable compiled sentence graph for forward
+     and backward with zero graph breaks on `ArborStudio.local` (`B=8`, `MODEL_COMPILE=inductor`).
 
-2. **Percepts once, in the perceptual space.** The bank is built once per sentence, as now.
-   The perceptual space holds it for the whole sentence, in place of `_sentence_bank` and
-   `_sentence_banks` on the model, and lets it go at the sentence's end. Each `lookup_rows`
-   call the profile shows inside a sentence reads the bank instead. A row that is not in the
-   bank is a defect to report, not a reason to fall back to a lookup.
+3. **Parallel explore/exploit in the main compose loop.**
+   Move every write that a trial path makes during a sentence in `BasicModel`'s main compose loop
+   onto that path's own stream/trial rows so shared structures mutate only at sentence
+   boundaries, then batch greedy + `explorePaths` departures together without `ThoughtTrialState`
+   save/restore (matching `WholePaths.output_only` and
+   [the explore-paths batching spec](2026-11-14-item1-5.md#the-explore-paths-as-rows-of-the-batch-alec-2026-11-19)).
 
-3. **Paths: shared structures change only between sentences, then the paths in parallel.**
-   - First, list every write a path makes during a sentence to a structure that another path
-     reads. Start from what `ThoughtTrialState` saves and restores, and from the four single
-     records in §1. Each such write becomes a write to that path's own rows. The structures
-     that all paths share change only between sentences, when the winner is committed.
-     When this holds, `ThoughtTrialState`'s save and restore go away for this loop.
-   - Then the greedy path and the `explorePaths` departures run as rows of the batch, as the
-     [item 1.5 design](2026-11-14-item1-5.md#the-explore-paths-as-rows-of-the-batch-alec-2026-11-19)
-     describes. The opening and the greedy prefix are computed once and shared, and only the
-     winner's rows are committed. Do the same for `WholePaths`.
+4. **No live `torch.linalg` solves & solve-free SVD via Householder reflections.**
+   - Implement Householder temporal verb factorization (`W = Q_out D Q_inᵀ`, reversed via
+     `Q_in D⁺ Q_outᵀ`, restricted to the same active coordinates when masked) to replace
+     `MeaningKernels.py`'s `torch.linalg.solve_ex`
+     ([New Proposal for Language](2026-12-04-new-proposal-for-language.md#learn-the-vp-across-changes)).
+     Verify predecessor reconstruction, forward prediction, runtime, and peak memory against
+     small-block SVD pseudoinverses in unit tests (and compare against 1.3's solve-free LDU
+     once item 1.3 lands).
+   - Audit and eliminate remaining live non-`naive` `torch.linalg` solve/inverse calls
+     (`Language.py`, `Layers.py`, `IndependentComponents.py`, `PositiveEvidence.py`,
+     `Spaces.py`), confining `torch.linalg` strictly to Sigma/Pi `<naive>true</naive>` debugging
+     paths and test references.
 
-4. **One sentence per row.** A row of the brick holds one sentence of its stream, and the next
-   brick takes the stream's next sentence. Remove what several sentences in a row needed:
-   - `packSentences` and the packed cursor's filling of a row with several sentences;
-   - the loop over sentence positions (`Models.py` near line 21744) and the per-position
-     masks (`_packed_sentence_slot_mask`, `_packed_sentence_ids` and their kin);
-   - `SentenceCompose.saved_sentence_values`, since the optimizer now steps once per brick
-     and no weight changes inside a forward.
-
-   A row's memory carries from its sentence in one brick to its sentence in the next, as it
-   carried between the sentences of a row. STM, MTM and LTM are updated at the end of every
-   brick, before the next is read (§2). Show it with a test: a row whose second sentence
-   refers to its first reads the first from memory when the two are in successive bricks. Read the second hook, on the chooser's thought
-   logits (`Models.py` near line 5981), and say whether anything still changes a tensor it
-   guards; remove it if nothing does. This step changes training results: a sentence is no
-   longer read by weights that an earlier sentence of the same brick has just taught.
-   [Architecture](../Architecture.md#training-loop) keeps "stepped once per sentence".
-
-5. **A column is one occurrence.** The width of a brick is the number of occurrences in its
-   longest row: the sentence's percepts at their places, of word units and of pixels alike.
-   - The image's occurrences join the sentence's bank, in place of a separate image bank
-     read beside it (`ImagePercepts.image_bank`, `joined`). This is the bank that step 2
-     puts in the perceptual space, and the one bank of every occurrence that item 1.3's one
-     path of attention reads; build it once, with whichever item comes first.
-   - One capacity, in occurrences per sentence, takes the place of `serialWordCapacity` as
-     the bound on a row. It is a power of two in `data/model.xml` and `data/model.xsd`; a
-     sentence with more is refused, as an overlong one is today.
-   - A brick is as wide as its longest row at runtime, not as wide as the capacity.
-
-6. **The batch from the memory footprint, at runtime.** Before training, estimate the bytes a
-   batch needs:
-   - a fixed part: the parameters, the optimizer state and the preallocated stores;
-   - a part per row and per occurrence: what one row's sentence holds, forward and backward,
-     at the brick's width.
-
-   Take the per-row part from a short measured brick at two batch sizes, rather than from a
-   formula that would need upkeep. Then choose the largest batch whose estimate fits within
-   a share of the device's memory. The share is a new setting in `data/model.xml` and
-   `data/model.xsd`, a power of two such as 1/2. `batchSize` stops being a hand-set number
-   and is reported in the "Packed training throughput" line. A run under the test runner
-   takes its share of the runner's memory cap, not of the whole device.
+5. **Runtime batch calibration fix & remaining memory/hotspot cleanup.**
+   - Fix `bin/BatchSizing.py` so two-point calibration accounts for post-expansion codebook
+     activation (`32768 -> 127082` rows) rather than Brick-0 pre-expansion footprint alone, and
+     align `<batchSize>` handling across `data/model.xml`, `data/BasicModel.xml`, and
+     `Models.py`.
+   - Trace the 8 GiB worker sweep limit since 1.4 if still reproducible, and time/address 1.4's
+     untimed full/learned first Pi, Sigma sparsity with admission, and item 1 hot spots until the
+     20 sent/s M4 Max goal is reached.
 
 ## 4. Rules
 
-- One change at a time, each followed by the step 0 measurement and the targeted tests of
-  the files it touches. Training results equal the current path's, to float tolerance, on a
-  fixed corpus and seed. Step 4 changes results by design: compare it by the loss and the
-  reconstruction error after the same number of sentences, and report both runs. Report a
-  difference with its cause; do not adjust the test.
-- No skip, no xfail, no seed pinning, no loosened tolerance.
-- No second code path and no setting that chooses between the old way and the new. The old
-  way is removed in the same change.
-- Every new default goes in `data/model.xml` and `data/model.xsd`. A constant set by hand is
-  a power of two.
-- Reconstruction runs on every sentence (§2).
-- Item 1.2 is built before item 1.3. Do not rework code that item 1.3 removes: a host read
-  inside a function that [the Sigma4 spec](2026-12-02-item1-3-sigma4.md) lists for removal
-  (its section 5, step 1) is left as it is, unless the step 0 profile shows it among the
-  largest costs of a sentence.
-- Docs describe what exists, in plain terms, with no history.
-- Commit locally after each step, with a clear message. Do not push.
-- The complete `make test` runs once, at the end. Do not change `bin/`, `test/` or `data/`
+- One change at a time, measured and verified with targeted tests on `ArborStudio.local`. Do not
+  run performance benchmarks unless requested or diagnosing what to optimize.
+- Training results must equal the current path's to float tolerance on a fixed corpus and seed.
+  Report any numerical differences with their cause; never adjust tolerances, skip, xfail, or
+  pin seeds to pass tests.
+- No second code path or legacy toggle switching between old and new implementations, except the
+  existing `<naive>true</naive>` Sigma/Pi debug option for `torch.linalg` checks.
+- Every new default goes in `data/model.xml` and `data/model.xsd`. Constants set by hand are
+  powers of two.
+- Reconstruction still runs on every sentence.
+- Item 1.2 is built before item 1.3. Do not rework code that [the Sigma4 spec](2026-12-02-item1-3-sigma4.md)
+  (section 5, step 1) removes, unless profiling shows it among the largest costs of a sentence.
+- Docs describe what exists, in plain terms. Commit locally after each step; do not push.
+- Complete `make test` runs once at item 1.2 landing. Do not modify `bin/`, `test/`, or `data/`
   while it runs.
 
 ## 5. Open with Alec
 
-Nothing is open. Saving a part-read sentence across bricks, so that a brick is filled
-except at a round's end, is not in this plan; it is a build of its own if the padding proves
-costly.
+- Saving a part-read sentence across bricks (if padding turns out costly) remains out of scope for
+  this plan and would be its own build later.
+- Confirm whether `data/model.xml` should switch `<batchSize>` from `64` to `0` (runtime auto)
+  now that `BatchSizing.py` is landed, matching `data/BasicModel.xml`.
 
 ## 6. Text for the implementer
 
 ~~~
-Twenty sentences a second (item 1.2; doc/plans/2026-12-03-item1-2-sentence-speed.md).
+Item 1.2: canonical GPU structures, break-free sentence graph, solve-free Householder SVD, and
+20 sent/s on M4 Max (doc/plans/2026-12-03-item1-2-sentence-speed.md).
 
-Read sections 1 to 4 of that plan first. Goal: training at 20 sentences per second on this
-M4 Max with data/BasicModel.xml on the math corpus, from about 2 today, with the same
-results. The time goes to host code, not arithmetic.
+Target: B=8 with MODEL_COMPILE=inductor on ArborStudio.local, data/BasicModel.xml (math_chain).
+Foundation already landed (3f816b5243): one sentence per row, once-per-brick optimizer step,
+<occurrenceCapacity>=256 & runtime width, unified PerceptBank, _closure_plan in eager, Fix #1
+bucketing/chunking.
 
-Step 0: measure, and write doc/benchmarks/2026-12-03-sentence-speed-baseline.md (sentences
-per second; per sentence the Python calls, torch calls, host reads and graph breaks; the
-share of time in path scoring, the read, the optimizer step, the close, reconstruction and
-the saved-tensor hooks). Repeat the measurement after every step and add its row.
+Ordered remaining steps (commit locally after each with targeted tests on ArborStudio.local):
+1. Exclusive canonical GPU-resident structures (STM, MTM, LTM; PerceptualSpace,
+   ConceptualSpace, SymbolSpace via SubSpace/SubSpaceView only; minimal BasicModel reading
+   data/model.xml defaults) with zero data copies.
+2. Full compiled sentence graph under MODEL_COMPILE=inductor with zero .item()/.tolist()/host-read
+   or graph breaks (including PartSpace._embed_ladder_word_major and Python orchestration).
+3. Parallelize main compose explorePaths as batch rows (shared writes only at sentence end; drop
+   ThoughtTrialState save/restore).
+4. Eliminate live non-naive torch.linalg solves; implement Householder SVD W = Q_out D Q_in^T
+   and solve-free reverse Q_in D+ Q_out^T (active coordinates when masked) for the temporal verb
+   map, keeping torch.linalg only under <naive>true</naive> Sigma/Pi debugging and offline SVD
+   unit-test references.
+5. Fix post-expansion batch calibration in BatchSizing.py and resolve remaining 8 GiB sweep / 1.4
+   Pi/Sigma bottlenecks to hit 20 sent/s.
 
-Then, one at a time, each committed locally with its targeted tests passing:
-1. a whole sentence on the GPU without breaks (the immediate requirement): no host read
-   inside a sentence, decisions kept on the device as masks; _closure_plan prepared whenever
-   a backend is set and used in eager runs too;
-2. the sentence's PerceptBank held by the perceptual space for the whole sentence, and every
-   lookup_rows inside a sentence reading it;
-3. every write a path makes during a sentence to a shared structure moved to that path's own
-   rows, so that shared structures change only between sentences; then the greedy and
-   explore paths run in parallel as rows of the batch, per doc/plans/2026-11-14-item1-5.md
-   "The explore paths as rows of the batch";
-4. one sentence per row: packSentences, the loop over sentence positions and
-   saved_sentence_values removed, the optimizer stepping once per brick;
-5. a column of the brick is one occurrence of any modality: the image's occurrences in the
-   sentence's bank, one capacity in occurrences, the brick as wide as its longest row;
-6. the batch chosen at runtime from an estimate of the memory footprint, within a share of
-   memory set in data/model.xml.
-
-Do not run reconstruction less often. No skip, xfail, seed pinning or loosened tolerance.
-No second code path or switch. Defaults in data/model.xml and data/model.xsd, powers of two.
-Leave host reads in functions that doc/plans/2026-12-02-item1-3-sigma4.md removes, unless
-the profile shows them among the largest costs.
-Do not push. Questions on design go to Alec with options.
+Keep reconstruction on every sentence. No skip, xfail, seed pinning, loosened tolerance, or
+second code path. Defaults in data/model.xml and data/model.xsd, powers of two. Do not push.
 ~~~
