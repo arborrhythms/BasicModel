@@ -120,7 +120,10 @@ the orders of the two.
 **Symbol.** A row of a Pi: a thing, as a region of sameness about one
 concept. Every concept has its symbol, made with the concept's row; the
 concept is the symbol's principal, at a weight of one, and the Pi may cover
-other concepts at weights that are learned. Of two that are the same, "we don't want to represent both with one vector, we want a region in
+other concepts: each is an entry of the symbol's Pi row, admitted where a
+member is stated or observed, begun at the start of a learned number and
+learned. What a symbol covers is its row's entries; no list of members is
+kept beside them. Of two that are the same, "we don't want to represent both with one vector, we want a region in
 semantic space. So the region specification for similarity is defined with
 the pi". It is "a neighborhood of identity", and it is
 what lets a concept be reasoned over with other concepts. Its fold is the fold
