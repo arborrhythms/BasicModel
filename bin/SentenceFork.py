@@ -198,10 +198,11 @@ class SentenceFork:
         waiting_here = (pending[:, None] & ~before).any(0)
         return torch.stack((waiting_here, joins.any(0), selected.any(0)), -1)
 
-    def resume(self, slot, state, *, joining=None):
-        if not self.explore or self.state is None or joining is False:
+    def resume(self, slot, state, *, joining=True):
+        if not self.explore or self.state is None:
             return state
-        take = self.selected & self.current_rows & ~self.joined & (self.slot == slot)
+        take = (self.selected & self.current_rows & ~self.joined & (self.slot == slot)
+                & torch.as_tensor(joining, device=self.selected.device))
         self.joined |= take
         return select_rows(state, self.state, take)
 

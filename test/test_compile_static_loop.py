@@ -136,8 +136,8 @@ def _build_grammar_perword_model():
 
 @pytest.mark.usefixtures('eager_reading')
 def test_per_word_accumulator_is_fixed_length_not_word_count():
-    """PIN: ``_per_word_contributions`` is a fixed-length ``N_words`` list
-    (the static per-word slab width), not a list whose length tracks the
+    """PIN: ``_per_word_contributions`` is a fixed ``[B, N_words, D_c]``
+    buffer (the static per-word slab width), not one whose length tracks the
     active word-count. This is the invariant that retires the
     ``len(out_slot) == k`` recompile guard the census flagged
     (bin/Models.py:7828, ``[8/1]..[8/7]`` frames)."""
@@ -162,7 +162,8 @@ def test_per_word_accumulator_is_fixed_length_not_word_count():
     with torch.no_grad(), warnings.catch_warnings():
         warnings.filterwarnings("ignore")
         m._per_word_prelude(in_sub)
-        out_slot = [None] * N_words
+        out_slot = torch.zeros(int(isp._word_active_mask.shape[0]), N_words,
+                               int(m.conceptualSpace.stm.concept_dim))
         m._per_word_contributions = out_slot
         word_active = isp._word_active_mask
         for p in range(N_words):
@@ -174,17 +175,16 @@ def test_per_word_accumulator_is_fixed_length_not_word_count():
             m._per_word_body_step(w, p, gate, out_slot, active_host=True)
     # The accumulator length is the STATIC slab width, regardless of how many
     # of those columns were active (K_host). This is the anti-churn invariant.
-    assert len(m._per_word_contributions) == N_words, (
-        f"per-word accumulator length {len(m._per_word_contributions)} != "
+    assert m._per_word_contributions.shape[1] == N_words, (
+        f"per-word accumulator length {m._per_word_contributions.shape[1]} != "
         f"static slab width {N_words}; the fixed-length buffer (anti-recompile-"
         f"churn) invariant is broken")
     # Padding columns (p >= K_host) contribute exactly zero (gate-masked).
     for p in range(K_host, N_words):
-        c = m._per_word_contributions[p]
-        if c is not None:
-            assert torch.count_nonzero(c) == 0, (
-                f"padding column p={p} (>= K_host={K_host}) must be a "
-                f"gate-masked zero contribution; got nonzero")
+        c = m._per_word_contributions[:, p]
+        assert torch.count_nonzero(c) == 0, (
+            f"padding column p={p} (>= K_host={K_host}) must be a "
+            f"gate-masked zero contribution; got nonzero")
 
 
 @pytest.mark.slow
@@ -218,7 +218,8 @@ def test_per_word_body_does_not_recompile_on_accumulator_length():
         with torch.no_grad(), warnings.catch_warnings():
             warnings.filterwarnings("ignore")
             m._per_word_prelude(isp.subspace)
-            fixed = [None] * N_words
+            fixed = torch.zeros(int(isp._word_active_mask.shape[0]), N_words,
+                                int(m.conceptualSpace.stm.concept_dim))
             m._per_word_contributions = fixed
             wa = isp._word_active_mask
             # Two passes over the SAME fixed-length list: the second pass must
@@ -236,4 +237,4 @@ def test_per_word_body_does_not_recompile_on_accumulator_length():
         pytest.skip(f"isolated per-word body compile unsupported here: {exc!r}")
     # The accumulator never changed length across the two passes -> no
     # length-keyed guard could have fired.
-    assert len(m._per_word_contributions) == N_words
+    assert m._per_word_contributions.shape[1] == N_words

@@ -7176,7 +7176,9 @@ class OperationSelectionLayer(nn.Module):
         score_context = None if what_ctx is None else feature(what_ctx)
         # Only a sampled departure owns a policy graph. Other chooser
         # probabilities are observations; their selected operators still train.
-        with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
+        # ``policy_grad`` may be the round's tensor flag (a departure is at
+        # this round): the scores then keep their graph only where it holds.
+        with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad is not False):
             reference_contexts = ({}, {})
             if (reference_data is not None and reference_data.get('binding_choices')
                     and hasattr(self.chooser, 'reference_choice')):
@@ -7248,6 +7250,11 @@ class OperationSelectionLayer(nn.Module):
                 unary_scores = unary_scores + occupation.index_select(-1, unary_input)
             if op_prior is not None:
                 binary_scores = binary_scores + op_prior.index_select(-1, bi).detach().to(binary_scores)
+        policy_gate = torch.as_tensor(policy_grad, device=x.device)
+        def gated(value):
+            return None if value is None else torch.where(policy_gate, value, value.detach())
+        stop_scores, binary_scores, unary_scores, score_delta = (
+            gated(stop_scores), gated(binary_scores), gated(unary_scores), gated(score_delta))
         deadline = torch.zeros_like(depth, dtype=torch.bool)
         needs_reduction = torch.zeros_like(depth, dtype=torch.bool)
         if rounds_left is not None:

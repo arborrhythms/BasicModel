@@ -243,6 +243,24 @@ from collections import namedtuple as _namedtuple
 _VALID_ATTENTION_MODES = frozenset(("off", "primer", "second-order", "low-rank"))
 
 
+
+def word_column(slab, p):
+    """``slab[:, p]`` with each row at its own word: ``p`` is a word index
+    for every row (``[B]``), or one for all of them; a gather, no host read."""
+    B, W = int(slab.shape[0]), int(slab.shape[1])
+    index = torch.as_tensor(p, device=slab.device).reshape(-1).expand(B).clamp(0, W - 1)
+    index = index.reshape(B, 1, *([1] * (slab.dim() - 2))).expand(B, 1, *slab.shape[2:])
+    return slab.gather(1, index).squeeze(1)
+
+
+def write_word_column(slab, p, value):
+    """Write ``value`` ``[B, ...]`` into ``slab[:, p]`` in place, each row at
+    its own word ``p``; the in-place scatter keeps ``value``'s gradient."""
+    B, W = int(slab.shape[0]), int(slab.shape[1])
+    index = torch.as_tensor(p, device=slab.device).reshape(-1).expand(B).clamp(0, W - 1)
+    index = index.reshape(B, 1, *([1] * (slab.dim() - 2))).expand(B, 1, *slab.shape[2:])
+    return slab.scatter_(1, index, value.unsqueeze(1).to(slab.dtype))
+
 class Encoding(nn.Module):
     """Abstract base class for per-slot encodings in the embedding vector.
 
@@ -10265,39 +10283,29 @@ class InputSpace(Space):
         return int(chosen)
 
     def word_part_ids_at(self, p):
-        """Return word ``p``'s local PartSpace percept ids ``[B, P]``."""
+        """Return each row's word ``p`` local PartSpace percept ids ``[B, P]``."""
         ids = self._ar_word_part_ids
-        if ids is None or p < 0 or p >= ids.shape[1]:
-            return None
-        return ids[:, p, :]
+        return None if ids is None else word_column(ids, p)
 
     def word_part_mask_at(self, p):
         """Return the matching real-constituent mask ``[B, P]``."""
         mask = self._ar_word_part_mask
-        if mask is None or p < 0 or p >= mask.shape[1]:
-            return None
-        return mask[:, p, :]
+        return None if mask is None else word_column(mask, p)
 
     def word_part_offsets_at(self, p):
         """Return byte offsets for word ``p``'s local percepts ``[B, P]``."""
         offsets = self._ar_word_part_offsets
-        if offsets is None or p < 0 or p >= offsets.shape[1]:
-            return None
-        return offsets[:, p, :]
+        return None if offsets is None else word_column(offsets, p)
 
     def word_concept_rows_at(self, p):
         """Return word ``p``'s staged CS codebook rows ``[B]``."""
         rows = word_view(self, 'concept_rows')
-        if rows is None or p < 0 or p >= rows.shape[1]:
-            return None
-        return rows[:, p]
+        return None if rows is None else word_column(rows, p)
 
     def word_concept_orders_at(self, p):
         """Return word ``p``'s actual staged subsymbolic orders ``[B]``."""
         orders = word_view(self, 'concept_orders')
-        if orders is None or p < 0 or p >= orders.shape[1]:
-            return None
-        return orders[:, p]
+        return None if orders is None else word_column(orders, p)
 
     def run_word_loop(self, step, out_slot, n_trips, *, active_host=True):
         """Own and execute one fixed-width serial sentence loop.
