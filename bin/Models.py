@@ -1803,6 +1803,17 @@ class BaseModel(Mereology, nn.Module):
         if not math.isfinite(self.reconstruction_jitter) or not 0 <= self.reconstruction_jitter <= 1:
             raise ValueError('reconstructionJitter must be finite and in [0, 1]')
         ModelFactory.validate_config(cfg)
+        from BatchSizing import resolve_auto_batch_size
+        _trn_cfg = cfg["architecture"]["training"]
+        _raw_batch_size = int(_trn_cfg.get("batchSize", 1))
+        if _raw_batch_size == 0:
+            _resolved_bs = resolve_auto_batch_size(cfg, device=TheDevice)
+            _trn_cfg["batchSize"] = _resolved_bs
+            self._auto_batch_size = True
+            self._resolved_batch_size = _resolved_bs
+        else:
+            self._auto_batch_size = False
+            self._resolved_batch_size = _raw_batch_size
         # Predictors are constructed before SymbolSpace. Their routing width
         # must use this model's grammar, not a previous model's cached rules.
         TheGrammar._configured = False
@@ -27054,9 +27065,15 @@ class ModelFactory:
         def _d(key, default=None):
             return dat.get(key, default)
 
+        from BatchSizing import resolve_auto_batch_size
         num_epochs = int(os.environ.get("BASIC_NUM_EPOCHS", _t("numEpochs", 3)))
-        batch_size = int(os.environ.get(
-            "BASIC_BATCH_SIZE", _t("batchSize", 10)))
+        _raw_bs = int(os.environ.get(
+            "BASIC_BATCH_SIZE",
+            m.cfg["architecture"]["training"].get("batchSize", _t("batchSize", 10))))
+        batch_size = (
+            resolve_auto_batch_size(m.cfg, device=TheDevice)
+            if _raw_bs == 0 else _raw_bs
+        )
 
         # CUDA-graph-capture pre-flight: gates ALL training entry (the
         # profiled path and the normal path) for every model run via

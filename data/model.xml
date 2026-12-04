@@ -400,8 +400,10 @@
       <!-- Training epochs per trial. -->
       <numEpochs>3</numEpochs>
       <!-- Contiguous streams through the dataset; each row b receives
-           the next item from stream b so context stays coherent. -->
+           the next item from stream b so context stays coherent.
+           0 computes the largest batchSize that fits in machine memory. -->
       <batchSize>64</batchSize>
+      <batchMemoryShare>0.5</batchMemoryShare>
       <!-- DataLoader prefetch workers; 0 = synchronous in-process. -->
       <numWorkers>0</numWorkers>
       <actionRateRatio>1</actionRateRatio>

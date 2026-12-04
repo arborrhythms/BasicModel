@@ -34,7 +34,7 @@
     </data>
     <training>
       <numEpochs>1</numEpochs>
-      <batchSize>28</batchSize>
+      <batchSize>0</batchSize>
       <packSentences>true</packSentences>
       <numWorkers>2</numWorkers>
       <learningRate>0.0005</learningRate>

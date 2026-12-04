@@ -508,7 +508,12 @@ def main():
     model, optimizer, device = _build_model_and_data(
         args.model, args.data, args.seed, cut_cache=args.cut_cache
     )
-    batch_size = int(args.batch_size if args.batch_size is not None else model.cfg["architecture"]["training"]["batchSize"])
+    _raw_bs = args.batch_size if args.batch_size is not None else model.cfg["architecture"]["training"]["batchSize"]
+    if int(_raw_bs) == 0:
+        from BatchSizing import resolve_auto_batch_size
+        batch_size = resolve_auto_batch_size(model.cfg, device=device)
+    else:
+        batch_size = int(_raw_bs)
 
     if args.graph_breaks_only or args.mode == "graph_breaks":
         with contextlib.redirect_stdout(io.StringIO()):

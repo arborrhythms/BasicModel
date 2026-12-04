@@ -978,3 +978,66 @@ def test_bounded_seen_rows_keeps_sentence_words_and_top_evidence():
     assert empty_seen.shape == (2, capacity)
     assert empty_seen[0].tolist() == [10, 12, -1, -1]
     assert empty_seen[1].tolist() == [5, -1, -1, -1]
+
+
+def test_auto_batch_size_scales_with_memory_and_caps_at_one():
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+    from BatchSizing import resolve_auto_batch_size
+    from util import init_config, TheXMLConfig
+
+    init_config(path="data/BasicModel.xml", defaults_path="data/model.xml")
+    cfg = TheXMLConfig.data
+
+    # Default share=0.5 under 14 GiB cap at W=256 fits only B=1.
+    assert resolve_auto_batch_size(cfg, memory_bytes=14 * (1024 ** 3)) == 1
+    # Larger 64 GiB memory scales batchSize above 1 proportionally.
+    big_bs = resolve_auto_batch_size(cfg, memory_bytes=64 * (1024 ** 3))
+    assert big_bs > 1
+
+    # Respects batchMemoryShare and smaller serialWordCapacity.
+    cfg_small_w = {
+        **cfg,
+        "architecture": {
+            **cfg["architecture"],
+            "serialWordCapacity": 16,
+            "training": {**cfg["architecture"]["training"], "batchMemoryShare": 0.5},
+        },
+    }
+    assert resolve_auto_batch_size(cfg_small_w, memory_bytes=14 * (1024 ** 3)) > 1
+
+    cfg_quarter = {
+        **cfg,
+        "architecture": {
+            **cfg["architecture"],
+            "training": {**cfg["architecture"]["training"], "batchMemoryShare": 0.25},
+        },
+    }
+    assert resolve_auto_batch_size(cfg_quarter, memory_bytes=64 * (1024 ** 3)) < big_bs
+
+    # Explicit positive batchSize passes through untouched.
+    cfg_explicit = {
+        **cfg,
+        "architecture": {
+            **cfg["architecture"],
+            "training": {**cfg["architecture"]["training"], "batchSize": 12},
+        },
+    }
+    assert resolve_auto_batch_size(cfg_explicit, memory_bytes=14 * (1024 ** 3)) == 12
+
+    # Confirm the large model configs declare <batchSize>0</batchSize>.
+    for xml_name in ("BasicModel.xml", "BasicModel_corpus.xml", "BasicModel_answers_tied_benchmark.xml"):
+        root = ET.parse(Path("data") / xml_name).getroot()
+        assert root.findtext(".//training/batchSize") == "0"
+
+
+def test_calibrate_batch_size_two_point_slope():
+    from BatchSizing import calibrate_batch_size
+
+    fixed = 4 * (1024 ** 3)
+    slope = 2 * (1024 ** 3)
+    mem_b1 = fixed + slope * 1
+    mem_b3 = fixed + slope * 3
+    budget = fixed + slope * 6 + 500
+    assert calibrate_batch_size(fixed, mem_b1, mem_b3, 1, 3, budget) == 6
+    assert calibrate_batch_size(fixed, mem_b1, mem_b3, 1, 3, fixed) == 1

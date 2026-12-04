@@ -125,7 +125,7 @@
       <!-- Each contiguous corpus stream packs consecutive complete
            sentences into a W256 brick. Sentences remain chronological within
            a row, and row-local soft reset ends every sentence boundary. -->
-      <batchSize>1</batchSize>
+      <batchSize>0</batchSize>
       <packSentences>true</packSentences>
       <!-- One CPU producer thread with a two-tick in-flight budget: one tick
            consumed by the model while the next is buffered. -->

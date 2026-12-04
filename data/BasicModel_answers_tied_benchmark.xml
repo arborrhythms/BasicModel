@@ -38,7 +38,7 @@
       <branchDiagnosticsEvery>1</branchDiagnosticsEvery>
       <numEpochs>1</numEpochs>
       <seed>42</seed>
-      <batchSize>28</batchSize>
+      <batchSize>0</batchSize>
       <packSentences>false</packSentences>
       <numWorkers>2</numWorkers>
       <learningRate>0.0005</learningRate>
