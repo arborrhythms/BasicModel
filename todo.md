@@ -139,7 +139,7 @@ Standing rules:
         stated intensities answered by a text model; a row with nothing read in it (no words and
         no scene) fails in the forward's readout (`pooled_over_readings`, a field of no concepts).
         `test_item14_meta_concept` B scores the intensity as the word's answer; it fails next on
-        the intensity answered with the word, the meta-concept's part.
+        the intensity answered with the word: a sentence with no word read has no clause (4).
      3. *Membership read off the matrices* (plan §9.9). No one in the symbol table: "the spares PI
         matrix that operates on the symbols at every turn should have its weight matrix adjusted
         so that its weights are not sparse for that input", with a learned weight. The Sigma the
@@ -164,9 +164,25 @@ Standing rules:
         when a implies b and b implies a (where that implication is a link)." Both get a parent
         above the greater of their orders; "if one was a superset of the other, then it is lowered
         with respect to its element when they are both placed into the same class." It replaces
-        the meta-concept `createMetaConcepts` makes on a word's first reading. Testpoint:
-        `test/test_item14_meta_concept.py` (A passes; B and C fail until this is built; B also
-        waits on 2, the intensity as an answer).
+        the meta-concept `createMetaConcepts` made on a word's first reading. Testpoint:
+        `test/test_item14_meta_concept.py`.
+        *Built:* the meta-concept is the tie (`ConceptStore.mutual`): a link "a implies b" is b's
+        entry on a's column (`ConceptualSpace.implies`), the reader raised one order above what
+        it reads, so two concepts that imply each other read each other through rungs one order
+        above the greater of their orders; `createMetaConcepts` and its setting are gone. A link
+        is stated (`Interpret.define`, both ways) or learned: a sentence answered under
+        supervision offers, from each concept read in its field at `done`, the link to the
+        concept its answer names (a text answer's word; an answer of one value, the order-zero
+        concept of its level), on trial in MTM (`MediumTermMemory.imply`), stated at the
+        sentence's end once offered `conceptMintCount` times
+        (`ConceptualSpace.observe_implications`). Stages A and C pass; in B the alternation ties
+        the word and the intensity (round 2 of 6). *Left:* B's answer to the intensity is `''`:
+        a sentence with no word read (the intensity alone) has no clause, so its sentence state
+        is none, the answer has no meaning and the generate walk emits nothing, tied or not
+        (`WholePaths.fields`; the same after `define` and six answered rounds). A scene's reading
+        as an idea, which `interpret.reverse` would then name, is to be built. Every concept read
+        in an answered field is offered, the place concepts too, so a place comes to imply the
+        answers given at it.
      5. *Behaviour from LTM by way of the basic level* (plan §9.3). Moved to item 1.3 (Alec,
         2026-12-01), where it is the sequence learning over LTM. "LTM can be used to train the
         basic level network, and ... recursive application (with some measure of previous state
@@ -231,7 +247,8 @@ Standing rules:
        word's code is no longer its identity form after training);
        `test_native_lesson_certificate` (`FeatureTable.forms` averages the wiring's
        neighbours with a concept's own members; fails about one run in two).
-     - *Waiting on item 1.3's alternation*: `test_item14_meta_concept` stage B.
+     - *Waiting on a scene's reading as an idea* (To do 4): `test_item14_meta_concept` stage B
+       (the word and the intensity are tied; the intensity alone has no clause to answer from).
      - *Not diagnosed*: `test_item55_mechanisms::test_surface_inverses` (the stack holds two
        units where three are expected; failing since before `a9df7c9a21`);
        `test_checkpoint_certifies_sampled_and_evaluation_reading` (the reader takes the units
