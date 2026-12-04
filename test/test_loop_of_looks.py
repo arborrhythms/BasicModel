@@ -158,7 +158,10 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
     model._attention_supplied_reading = SourceOrder()
 
     def consume(word, allowed, **options):
-        if options.get('masked_action') is None:
+        # No departure at this look: no masked action is named (``-1`` in
+        # every row, or none given).
+        masked = options.get('masked_action')
+        if masked is None or not bool((masked >= 0).any()):
             options['replay_action'] = allowed.long()
         return interpret(word, allowed, **options)
 
