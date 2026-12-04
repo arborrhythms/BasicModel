@@ -4276,12 +4276,12 @@ class BaseModel(Mereology, nn.Module):
             layer._row_next = _checkpoint_host_copy(blob.get("row_next") or {})
             layer.load_orders_state(blob.get("orders"))
             layer.load_parts_extras(blob.get("parts"))
-        # Every concept row has its symbol: the principals are the rows, and
-        # the record holds the entries of coverage.
+        # Every row has its symbol: the principals are the rows, and the
+        # record holds the entries of coverage.
         table = alloc.symbol_table()
         table.restore(_checkpoint_host_copy(saved.get("symbol_table") or dict(version=2, coverage=())),
-                      {row: key[1] for key, row in alloc.layer(0)._tensor_rows.items()
-                       if isinstance(key, tuple) and key[0] == 'concept' and 0 <= row < table.capacity})
+                      {row: concept for row, concept in alloc.layer(0).symbol_rows().items()
+                       if 0 <= row < table.capacity})
 
         register = getattr(cs, "_sparse_families", None)
         if callable(register) and layer_blobs:

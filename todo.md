@@ -120,7 +120,11 @@ Standing rules:
         answer's place is to vary); the assessment raising the later operators; `name` as
         `interpret.reverse` and several outputs in the generate grammar; the compose loop as
         `torch.while_loop`. `attend` is in the compose grammar only; thought has no perceptual
-        attention (Alec, 2026-11-27).
+        attention (Alec, 2026-11-27). *The cost of not trying* (Alec, 2026-12-03; plan
+        §9.17.5.18): "ERR = (T-A)^2 + numOperators * C(O) + MAX_N * (numOperators < 1)", with
+        "MAX_N > MAX_O * C(O)" and the third term "gradual". As built a walk that takes no
+        operator and a walk whose every look misses pay the same silence, so nothing favours
+        trying. Not built.
      2. *Two kinds of input and two of output*, text and intensity, "and parameters on the model
         to specify which to enable" (plan §9.8). Today an intensity is an output only on the
         numeric stem (XOR), and the text model refuses one as an answer.
@@ -409,7 +413,10 @@ Standing rules:
      and LTM have no place.
    - **The Pi as `L D U`, inverted in the same way** (Alec, 2026-12-03: "PI should be LDU
      also, inverted in the same way"; [the Sigma4 spec](doc/plans/2026-12-02-item1-3-sigma4.md)
-     section 3.2a). The Pi over the symbols is factored in the log domain with a pivot
+     section 3.2a; and of the symbols' Pi, which is sparse, 2026-12-03: "the solution is the
+     same as for Concepts: put a square wiring matrix in front, all allow the LUD of the PI to
+     do an inversion"). The symbols' Pi has no wiring in front of it: a symbol reads the
+     concepts its entries name. The Pi over the symbols is factored in the log domain with a pivot
      (`SparsePiLDU`); the first Pi over the basic percepts is not factored
      (`OrderZero.SparsePiLayer3`). With it, the value put back at a place of an image: where
      a pixel's row and a thing's row both give one back the lesser is kept today

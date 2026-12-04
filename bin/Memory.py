@@ -4123,14 +4123,20 @@ class MTM1(LTM1):
             if alloc.order_of(concept) >= 1:
                 kinds[row] = concept
         members = torch.full(self.members.shape, -1, dtype=torch.long)
-        # Each concept row's symbol: its principal, then what it covers.
+        # Each symbol of a named concept: its principal, then what it
+        # covers, each member a row named by its concept. The symbol of a
+        # ladder's rung or a tied concept names none and is offered as no
+        # thing: a rung's concept is its first row's symbol's.
         lanes = table.pi.lane_sources[:table.pi.nnz, 0].tolist() if table.covered and not store.negation.scale else ()
         for symbol in table.made():
-            held = table.members(symbol)
+            if table.brought[symbol] < 0:
+                continue
+            held = [row for row in table.member_rows(symbol) if table.brought[row] >= 0]
             if len(held) > members.shape[1]:
                 raise ValueError('a symbol holds more members than its Pi row allows')
-            for index, concept in enumerate(held):
-                entry = table.pi.find(symbol, table.symbol_of[concept]) if lanes else None
+            for index, row in enumerate(held):
+                concept = table.brought[row]
+                entry = table.pi.find(symbol, row) if lanes else None
                 members[symbol, index] = -2 - concept if entry is not None and lanes[entry] else concept
         self.kinds.copy_(kinds)
         self.orders.copy_(orders)

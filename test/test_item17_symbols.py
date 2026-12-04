@@ -469,8 +469,11 @@ def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(denied):
 def test_a_concept_row_is_the_concepts_alone_and_a_symbol_has_no_address(lesson_at_start):
     owner, _ = lesson_at_start
     model = owner._model
-    keys = list(owner._concept_allocator.layer(0)._tensor_rows)
-    assert keys and all(isinstance(key, tuple) and key[0] == 'concept' for key in keys)
+    store = owner._concept_allocator.layer(0)
+    keys = list(store._tensor_rows)
+    # A row is a named concept's, a rung of a ladder, or a tied concept.
+    assert keys and all(isinstance(key, tuple) and key[0] in ('concept', store.LADDER, store.TIED)
+                        for key in keys)
     assert not hasattr(owner, '_csw_row_of') and not hasattr(owner, '_csw_rows_of')
     assert 'symbols' not in model.where_registry.slices
 
@@ -507,13 +510,16 @@ def test_the_order_zero_word_read_passes_its_gradient_to_the_wholes_content():
     assert parts.grad is not None and bool(parts.grad.abs().gt(0).any())
 
 
-# Certificate 4, on the making of symbols: every concept row has its
-# symbol, symbol r for row r, made when the row is made, its principal the
-# row's concept at one. Its two lanes are a row of the symbols' Pi.
+# Certificate 4, on the making of symbols: every row of the store has its
+# symbol, symbol r for row r, made when the row is made, a pass-through of
+# that row at one, named by the row's concept where it has one. A ladder's
+# rung and a tied concept have theirs, named by none. Its two lanes are a
+# row of the symbols' Pi.
 
-def test_4_every_concept_row_has_its_symbol_from_its_making():
+def test_4_every_row_has_its_symbol_from_its_making():
     from test_cs_sparse_weights import _cs
     cs = _cs(nS=16, order=2)
+    store = cs._concept_allocator.layer(0)
     table = cs._concept_allocator.symbol_table()
     assert table.made() == []
     unseated = cs.new_concept()
@@ -523,10 +529,20 @@ def test_4_every_concept_row_has_its_symbol_from_its_making():
     rows = [cs._concept_row_of(cid) for cid in made]
     assert len(set(made)) == 3 and None not in rows
     # Each row's symbol is made with the row: symbol r, its principal the
-    # row's concept, and nothing else.
+    # row, named by the row's concept, and nothing else.
     assert table.made() == sorted(rows)
     for cid, row in zip(made, rows):
         assert table.brought[row] == cid and table.of(cid) == row and table.members(row) == [cid]
+        assert table.member_rows(row) == [row] and table.entries_on(row, [row]) != [-1]
+    assert not table.covered
+    # A ladder's rung is made with its symbol: a pass-through of the rung
+    # alone, naming no concept (its concept is its first row's symbol's).
+    rung = store.raise_ladder(rows[2], 1)
+    assert rung not in rows and store.continuation(rung)
+    assert table.is_made(rung) and table.brought[rung] == -1 and table.of(made[2]) == rows[2]
+    assert table.member_rows(rung) == [rung] and table.members(rung) == []
+    assert store.thing_rows(('sym', rung)) == (rung,) and store.column_row(store.column_of_row(rung)) == rung
+    assert table.made() == sorted(store.symbol_rows()) == sorted(rows + [rung])
     assert not table.covered
 
 
@@ -535,16 +551,22 @@ def test_4_every_row_of_the_lesson_has_its_symbol_and_there_are_no_others(lesson
     alloc = owner._concept_allocator
     table, store = alloc.symbol_table(), alloc.layer(0)
     rows = {row: key[1] for key, row in store._tensor_rows.items() if key[0] == 'concept'}
-    print(f'\nconcept rows in the lesson: {len(rows)}; symbols made: {len(table.made())}')
-    assert rows and table.made() == sorted(rows)
+    print(f'\nconcept rows in the lesson: {len(rows)}; rows held: {len(store._tensor_row_keys)}; '
+          f'symbols made: {len(table.made())}')
+    assert rows and table.made() == sorted(store._tensor_row_keys)
     for row, concept in rows.items():
         assert table.brought[row] == concept and table.members(row) == [concept]
+    # A ladder's rung and a tied concept: a pass-through of its row alone.
+    for row in set(store._tensor_row_keys) - set(rows):
+        assert store.continuation(row) and table.brought[row] == -1 and table.member_rows(row) == [row]
     # No symbol's Pi covers another concept yet: every weight is one.
     assert not table.covered
-    # The Pi gives each symbol its concept's two lanes: one member at one.
-    symbols = table.made()
+    # The Pi gives each symbol of a named concept its concept's two lanes:
+    # one member at one.
+    symbols = sorted(rows)
     lanes = torch.rand(len(symbols), 3, 2)
-    torch.testing.assert_close(table.read(lanes, [table.brought[s] for s in symbols]), lanes, rtol=0, atol=1e-6)
+    torch.testing.assert_close(table.read(lanes, [table.brought[s] for s in symbols], symbols),
+                               lanes, rtol=0, atol=1e-6)
 
 
 def test_6_a_symbol_has_no_vector_and_nothing_is_one_to_one():
@@ -588,8 +610,8 @@ def F_pad(lanes, room):
     return full
 
 
-# Rule 71, reversed (item 1.4, plan 9.17.7): a symbol for every concept and
-# no other symbol. The symbol of row r is made with the row; a kind reads
+# Rule 71, reversed (item 1.4, plan 9.17.7): a symbol for every row and no
+# other symbol. The symbol of row r is made with the row; a kind reads
 # its member's own symbol, MTM makes none, and a stated identity is two
 # entries one step back.
 
@@ -612,7 +634,7 @@ def _calls_in_bin(name):
     return sorted(set(found))
 
 
-def test_71_a_symbol_for_every_concept_and_no_other(lesson_at_start):
+def test_71_a_symbol_for_every_row_and_no_other(lesson_at_start):
     import ast
     defined = set()
     for path in sorted(Path('bin').glob('*.py')):
@@ -621,20 +643,29 @@ def test_71_a_symbol_for_every_concept_and_no_other(lesson_at_start):
                 defined.add(node.name)
     # No maker of a symbol on demand is left.
     assert not defined & {'nominate_symbol', 'symbol_for', 'symbols_from_records', '_symbols_nominated_by_mtm'}
-    # A symbol is made with its row, when the store assigns it, and when the
+    # A symbol is made with its row, when the store holds it (a concept's
+    # row, a ladder's rung, a tied concept: each by ``_hold_row``), and when the
     # table is made again from the rows.
-    assert _calls_in_bin('principal') == [('Layers.py', 'assign_row'), ('Symbols.py', 'restore')]
+    assert _calls_in_bin('principal') == [('Layers.py', '_hold_row'), ('Symbols.py', 'restore')]
+    assert _calls_in_bin('_hold_row') == [('Layers.py', '_allocate'), ('Layers.py', 'assign_row')]
     # After the lesson's sixteen sentences, the symbols are the rows'.
     owner, _ = lesson_at_start
     table = owner._concept_allocator.symbol_table()
     store = owner._concept_allocator.layer(0)
     print(f'\nsymbols after the lesson: {len(table.made())}')
-    assert table.made() == sorted(row for key, row in store._tensor_rows.items() if key[0] == 'concept')
-    # Every entry on a symbol is on a row's own symbol.
+    assert table.made() == sorted(store._tensor_row_keys)
+    # Every entry on a symbol is on a row's own symbol: a named concept's,
+    # named by it; a ladder's rung's or a tied concept's, a pass-through of
+    # that row alone, naming none.
     for row, column in store._index:
         thing = store.thing_of_column(column)
         if thing is not None and thing[0] == 'sym':
-            assert table.brought[thing[1]] == owner.concept_id_at_row(thing[1])
+            symbol = thing[1]
+            assert table.is_made(symbol) and store.thing_rows(thing)[0] == symbol
+            if store.continuation(symbol):
+                assert table.brought[symbol] == -1 and table.member_rows(symbol) == [symbol]
+            else:
+                assert table.brought[symbol] == owner.concept_id_at_row(symbol)
 
 
 def test_71_a_checkpoint_keeps_the_coverage_and_makes_the_principals_from_the_rows():
@@ -653,8 +684,77 @@ def test_71_a_checkpoint_keeps_the_coverage_and_makes_the_principals_from_the_ro
     table.restore(state, {3: 40, 5: 41, 6: 42})
     assert table.made() == [3, 5, 6] and table.members(3) == [40, 41] and table.members(5) == [41]
     torch.testing.assert_close(table.weights()[:table.pi.nnz], saved.weights()[:saved.pi.nnz])
+    # A row that names no concept (a ladder's rung, a tied concept) is made
+    # again as a pass-through of itself.
+    table.restore(state, {3: 40, 5: 41, 6: 42, 7: -1})
+    assert table.made() == [3, 5, 6, 7] and table.member_rows(7) == [7] and table.brought[7] == -1
+    assert table.member_rows(3) == [3, 5] and table.members(3) == [40, 41]
     with pytest.raises(ValueError, match='unsupported symbol table checkpoint'):
         table.restore(dict(version=1, symbols=[(('name', 40), 40, (40,))]), {3: 40})
+
+
+def test_71_an_ltm_reference_reads_back_the_named_concepts_own_row_never_a_tied_one():
+    """LTM names a concept by its id (a reference of kind SYMBOL), read back
+    as the row of ``('concept', id)``. A tied concept names none, so no
+    reference reaches its row: a reference to the concept it extends reads
+    back that concept's own row and symbol, not the row tied to it; a
+    ladder's rung carries its ladder's concept, whose reference reads back
+    the first row."""
+    from test_cs_sparse_weights import _cs, _mint_row
+    from Memory import LTM1, SYMBOL
+    cs = _cs(nS=64, order=3)
+    alloc = cs._concept_allocator
+    store, table = alloc.layer(0), alloc.symbol_table()
+    members = [_mint_row(cs, 0, 9000 + k) for k in range(9)]
+    A = _mint_row(cs, 1, 9100)
+    for member in members:
+        store.state(A, store.column_of_row(member))
+    B, = store.tied(A)
+    rungs = [row for row in store._tensor_row_keys if store.continuation(row) and row != B]
+    assert rungs and table.is_made(B) and all(table.is_made(row) for row in rungs)
+    # The tied row names no concept: no name reads back to it.
+    assert cs.concept_id_at_row(B) is None and table.brought[B] == -1
+    assert B not in table.symbol_of.values()
+    assert all(cs._concept_row_of(concept) not in [B, *rungs] for concept in alloc.concepts)
+    with pytest.raises(ValueError, match='invalid tagged relation reference'):
+        LTM1.reference((SYMBOL, table.brought[B]))
+    # An LTM relation on A's concept reads back A's own row, the row whose
+    # symbol it names.
+    ltm = LTM1(16)
+    ltm.add(9000, 9100)
+    (level,) = ltm._effective_read_levels(cs)
+    seats = ltm._effective_levels[1]
+    print(dict(A=A, B=B, rungs=rungs, seats=seats))
+    assert seats == {9000: members[0], 9100: A} and level.tolist() == [[1, members[0], A]]
+    assert all(table.of(concept) == row and table.member_rows(row)[0] == row for concept, row in seats.items())
+    # A rung's concept is its ladder's: its reference reads back the first
+    # row. The rung of the tied row's ladder carries no concept.
+    for row in rungs:
+        concept = cs.concept_id_at_row(row)
+        if store.ladder_origin(row) == B:
+            assert concept is None
+        else:
+            assert concept is not None and cs._concept_row_of(concept) == store.ladder_origin(row)
+
+
+def test_71_a_restore_makes_the_symbols_of_the_rungs_and_tied_concepts_from_the_store():
+    """The store's table is made again from the store's rows: given the rows
+    of its named concepts alone, it makes each rung's and each tied
+    concept's symbol too, a pass-through of that row, and the columns read
+    as they did."""
+    from test_item14_wiring import _square, _concept, _full_class, _read_up
+    store = _square()
+    members = [_concept(store, 0, 100 + k) for k in range(9)]
+    A = _full_class(store, members)
+    B, = store.tied(A)
+    table = store.symbol_table
+    made, state = table.made(), table.state()
+    assert made == sorted(store._tensor_row_keys) and B in made
+    assert all(table.member_rows(row) == [row] for row in store._tensor_row_keys if store.continuation(row))
+    before = _read_up(store, members, (1, 2))
+    table.restore(state, store.symbol_rows())
+    assert table.made() == made and table.brought[B] == -1 and table.member_rows(B) == [B]
+    assert torch.equal(_read_up(store, members, (1, 2)), before)
 
 
 # Rule 71: what a kind reads is a row of a Pi, a thing: above order zero, a
@@ -697,7 +797,7 @@ def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step
                        + [('delayed', r) for r in range(rows)])
     assert table.capacity == store.nOutput
     concept_rows = {row: key[1] for key, row in store._tensor_rows.items() if key[0] == 'concept'}
-    assert table.made() == sorted(concept_rows)
+    assert table.made() == sorted(store._tensor_row_keys)
     assert all(table.brought[row] == concept for row, concept in concept_rows.items())
     assert store.bias_column() == table.capacity
     assert all(store.column_of_thing(thing) == column for column, thing in enumerate(columns))
@@ -706,7 +806,7 @@ def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step
     on_delayed = [thing for _, thing, _ in entries if thing is not None and thing[0] == 'delayed']
     on_bias = [thing for _, thing, _ in entries if thing is None]
     assert len(on_symbols) + len(on_delayed) + len(on_bias) == len(entries)
-    assert all(table.brought[thing[1]] >= 0 for thing in on_symbols)
+    assert all(table.is_made(thing[1]) for thing in on_symbols)
     assert all(0 <= thing[1] < rows for thing in on_delayed)
     print(f'\nthe lesson store: {len(entries)} entries, {len(on_symbols)} on symbols, '
           f'{len(on_delayed)} on concepts one step back, {len(on_bias)} on the bias; '
@@ -730,10 +830,14 @@ def test_cert_c_an_operator_class_reads_its_arguments_through_symbols(lesson_at_
                 for column in store.stated_columns(row) if store.thing_of_column(column) is not None]
     assert by_class
     for row, thing in by_class:
-        members = table.members(thing[1])
-        assert set(members) <= arguments, members
+        # The symbol is its row's own: a pass-through of that row, whose
+        # concept (a rung's, its ladder's) is the argument.
+        assert table.member_rows(thing[1]) == [thing[1]]
+        members = [store.concept_of_row(member) for member in table.member_rows(thing[1])]
+        assert set(members) <= arguments, (members, store._tensor_row_keys.get(thing[1]),
+                                           store._tensor_row_keys.get(store.ladder_origin(thing[1])))
         assert members == [owner.concept_id_at_row(thing[1])]
-    assert table.made() == sorted(row for key, row in alloc.layer(0)._tensor_rows.items() if key[0] == 'concept')
+    assert table.made() == sorted(alloc.layer(0)._tensor_row_keys)
     print(f'\noperator classes read {len(by_class)} entries on symbols over arguments; '
           f'symbols {len(table.made())}, read by a kind {len(read_symbols)}')
 
@@ -782,7 +886,8 @@ def test_cert_d_green_things_collect_from_the_order_below():
     table.weigh(felix, ids[1], 1.)
     with pytest.raises(ValueError, match='concepts of one order'):
         weigh(cs, cs.add_thing_edge(green, ('sym', felix)), 1.)
-    assert table.made() == sorted(rows)
+    # Felix's rung at order one has its symbol with the rows.
+    assert table.made() == sorted(rows + [raised])
 
 
 def test_cert_e_a_symbol_of_two_constituents_reads_their_product_once():

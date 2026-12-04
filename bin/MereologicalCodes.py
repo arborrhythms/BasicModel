@@ -366,7 +366,7 @@ class MereologicalCodes(nn.Module):
             self._allocated.zero_()
             # A ladder's rung and a tied concept hold no form
             # of their own.
-            rows = [row for row in layer._tensor_row_keys if not layer.own_column(row)]
+            rows = [row for row in layer._tensor_row_keys if not layer.continuation(row)]
             if rows:
                 self._allocated[rows] = True
             self._inventory_revision = revision

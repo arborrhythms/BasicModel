@@ -14933,15 +14933,15 @@ class ConceptualSpace(Space):
             return
         store = _concept_alloc_of(self).layer(0)
         orders = set()
-        for member in store.symbol_table.members(int(thing[1])):
-            seat = self._concept_row_of(member)
-            member_order = (self._row_order(seat) if seat is not None
-                            else _concept_alloc_of(self).order_of(member))
+        # Each row the symbol's Pi reads, its own first: a row's order is
+        # its block's.
+        for member in store.thing_rows(thing):
+            member_order = self._row_order(member)
             orders.add(member_order)
             if member_order is not None and member_order >= order:
                 raise ValueError(
                     f'a kind of order {order} collects symbols of lower epistemic levels only: '
-                    f'symbol {thing[1]} holds concept {member} of order {member_order}')
+                    f'symbol {thing[1]} holds row {member} of order {member_order}')
         if len(orders) > 1:
             raise ValueError(f'a symbol\'s constituents are concepts of one order: symbol '
                              f'{thing[1]} holds concepts of orders {sorted(orders, key=str)}')
@@ -14955,14 +14955,13 @@ class ConceptualSpace(Space):
         store has no column one step back for it.
         """
         reader, source = int(reader), int(source)
-        alloc = _concept_alloc_of(self)
-        concept = self.concept_id_at_row(source)
-        if concept is None:
+        store = _concept_alloc_of(self).layer(0)
+        if source not in store._tensor_row_keys:
             raise ValueError(f'store row {source} holds no concept: no thing reads it')
-        store = alloc.layer(0)
         if self._row_order(source) < self._row_order(reader):
-            symbol = store.symbol_table.of(int(concept))
-            return () if symbol is None else (('sym', int(symbol)),)
+            # Every row's symbol is its own: a ladder's rung and a tied
+            # concept are read by theirs, as a named concept is.
+            return (('sym', source),) if store.symbol_table.is_made(source) else ()
         if store.__dict__.get('_delayed_columns') and source != reader:
             return (('delayed', source),)
         return ()

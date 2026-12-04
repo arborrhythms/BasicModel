@@ -8093,8 +8093,10 @@ def _zero_frozen_rows(sigma, grad):
 class ConceptStore(Layer):
     """The concepts above order zero: one :class:`SelectedSigma` for each
     order, its outputs the concept rows of that order's block; the columns
-    of the store (the pass-through symbols, one for each concept row, whose
-    rows are of every order; the bias; and with the unit delay each concept
+    of the store (the pass-through symbols, one for each row the store
+    holds, a ladder's rung and a tied concept included, each made with its
+    row (:meth:`_hold_row`) and reading that row; their rows are of every
+    order; the bias; and with the unit delay each concept
     one step back); the floating symbols, ``floatingSymbolsPerColumn`` for
     each column, each pointing at one column, its owner, whose value it
     takes (``owners``, ``-1``: none); the one :class:`WiringSpace` that
@@ -8124,7 +8126,9 @@ class ConceptStore(Layer):
     is its slot's diagonal alone, the pass-through of the rung one order
     below (:meth:`raise_ladder`). Its first row keeps the concept's key in
     the row map; a rung's key is ``(LADDER, (first row, order))``. Each
-    rung's column (its own symbol's index) reads that rung alone. A
+    rung has its own symbol, a pass-through of that rung alone; it names
+    no concept, its ladder's concept being the first row's symbol's name
+    (:meth:`concept_of_row` reads the ladder's concept). A
     statement is raised before it is read (:meth:`state`): a member of an
     order below ``n - 1`` is raised to ``n - 1`` a rung at a time and read
     there; a concept that would read something of its own order or above is
@@ -8138,8 +8142,11 @@ class ConceptStore(Layer):
     tied, each reading the other through its ladder: the second's rung one
     order up reads the first, and the first's rung one order up reads the
     second. At the top order there is no rung above, so a statement on a
-    full list there is refused and counted (``statement_drops``).
-    Two concepts that read each other are listed by :meth:`tied_pairs`.
+    full list there is refused and counted (``statement_drops``). A tied
+    concept has its own symbol, a pass-through of its row alone, which
+    names no concept: nothing addresses it by a concept's name, and the
+    concept it extends keeps its own symbol and name. Two concepts that
+    read each other are listed by :meth:`tied_pairs`.
 
     The way up reads each order through its own Sigma
     (:meth:`SelectedSigma.forward`, over :meth:`column_lanes`); each read
@@ -8456,8 +8463,7 @@ class ConceptStore(Layer):
             raise IndexError(f'the concept store has no entry ({row}, {col}) in [{self.nOutput}, {self.nInput}]')
         if self._thing_columns:
             thing = self.thing_of_column(col)
-            if (thing is not None and thing[0] == 'sym' and self.symbol_table.brought[int(thing[1])] < 0
-                    and not self.own_column(int(thing[1]))):
+            if thing is not None and thing[0] == 'sym' and not self.symbol_table.is_made(thing[1]):
                 raise ValueError(f'column {col} reads symbol {thing[1]}, whose row is not made')
             if row in self.column_rows(col):
                 raise ValueError(f'self-edge ({row}, {col}) forbidden')
@@ -8574,9 +8580,12 @@ class ConceptStore(Layer):
         """The pass-through column of store row ``row`` (its symbol's)."""
         return self.column_of_thing(('sym', int(row)))
 
-    def own_column(self, row):
-        """Whether row ``row``'s column reads that row alone, with no symbol
-        of the table: a ladder's rung, or a tied concept."""
+    def continuation(self, row):
+        """Whether row ``row`` carries another row's concept on: a ladder's
+        rung (its ladder's concept at another order) or a tied concept (the
+        list of the concept it extends). Its symbol is a pass-through of
+        that row alone, as every row's is; it names no concept and holds no
+        form of its own."""
         key = self._tensor_row_keys.get(int(row))
         return isinstance(key, tuple) and key[0] in (self.LADDER, self.TIED)
 
@@ -8665,8 +8674,7 @@ class ConceptStore(Layer):
         new = next((r for r in range(start, start + width) if r not in held), None)
         if new is None:
             raise ConceptRowCapacityError(f'concept order {order} capacity exhausted')
-        self._tensor_rows[key] = new
-        self._tensor_row_keys[new] = key
+        self._hold_row(key, new)
         self._row_next[start] = max(int(self._row_next.get(start, 0)), new - start + 1)
         self._record_revision = getattr(self, '_record_revision', 0) + 1
         return new
@@ -8760,11 +8768,10 @@ class ConceptStore(Layer):
 
     def column_orders(self):
         """The order of each column ``[nInput]`` as the selector reads it: a
-        pass-through symbol's, the greatest order of the rows of the
-        concepts it holds; ``-1``, never read by a symbol the selector
-        chooses, for the bias, a concept one step back (each is read by a
-        statement alone), a symbol not made, and one with a concept that
-        has no row. The columns of a store whose columns are not things are
+        pass-through symbol's, the greatest order of the rows its Pi
+        weighs; ``-1``, never read by a symbol the selector chooses, for the
+        bias, a concept one step back (each is read by a statement alone)
+        and a symbol not made. The columns of a store whose columns are not things are
         all of order zero."""
         held = self.__dict__.get('_column_orders')
         device = self.owners.device
@@ -8781,15 +8788,8 @@ class ConceptStore(Layer):
                 thing = self.thing_of_column(col)
                 if thing is None or thing[0] != 'sym':
                     continue
-                symbol = int(thing[1])
-                if self.own_column(symbol):
-                    orders[col] = self.row_order(symbol)
-                    continue
-                if self.symbol_table.brought[symbol] < 0:
-                    continue
-                members = self.symbol_table.members(symbol)
                 rows = self.thing_rows(thing)
-                if members and len(rows) == len(members):
+                if rows:
                     orders[col] = max(self.row_order(r) for r in rows)
         result = torch.tensor(orders, dtype=torch.long, device=device)
         self.__dict__['_column_orders'] = (key, result)
@@ -8812,10 +8812,8 @@ class ConceptStore(Layer):
                 thing = self.thing_of_column(col)
                 if thing is None:
                     continue
-                if thing[0] == 'delayed' or self.own_column(int(thing[1])):
+                if thing[0] == 'delayed':
                     rows[col] = int(thing[1])
-                    continue
-                if self.symbol_table.brought[int(thing[1])] < 0:
                     continue
                 found = self.thing_rows(thing)
                 if found:
@@ -9130,9 +9128,9 @@ class ConceptStore(Layer):
         layer._thing_columns = True
         layer._room = symbols
         layer._delayed_columns = bool(delayed)
-        # Every concept row has its symbol: symbol r is row r, made with the
-        # row (:meth:`assign_row`). Its Pi is a module of the store, so its
-        # weights are parameters.
+        # Every row has its symbol: symbol r is row r, made with the row
+        # (:meth:`_hold_row`), and made again from the rows on a restore. Its Pi
+        # is a module of the store, so its weights are parameters.
         from Symbols import SymbolTable
         table = layer.__dict__['_symbol_table'] = SymbolTable(symbols)
         # The structural sidecar saves it with the table (its record).
@@ -9207,9 +9205,10 @@ class ConceptStore(Layer):
     @torch.no_grad()
     def _symbol_members(self, device):
         """Each symbol's members as its Pi weighs them: their rows ``[room,
-        K]`` (the principal first, ``-1`` past them), the Pi's entry on each
-        (``-1``: none) and whether every member has a row ``[room]``. Kept
-        until a symbol or a row changes."""
+        K]`` (the principal, the symbol's own row, first; ``-1`` past
+        them), the Pi's entry on each (``-1``: none) and whether every
+        member is a row made ``[room]``. Kept until a symbol or a row
+        changes."""
         held = self.__dict__.get('_symbol_members_held')
         if held is not None and torch.compiler.is_compiling():
             return held[1]
@@ -9231,19 +9230,14 @@ class ConceptStore(Layer):
                 members.setdefault(symbol, []).append((symbol != member, entry, member))
         for symbol in range(room):
             found = sorted(members.get(symbol, ()))
-            if table.brought[symbol] < 0 or not found or found[0][0]:
+            if not table.is_made(symbol) or not found or found[0][0]:
                 continue
-            seated = [self._tensor_rows.get(('concept', table.brought[member])) for _, _, member in found]
-            complete[symbol] = all(row is not None for row in seated)
-            for k, ((_, entry, _), row) in enumerate(zip(found[:K], seated)):
-                rows[symbol][k] = -1 if row is None else int(row)
+            # A member of the Pi is a row: input i is row i.
+            complete[symbol] = all(table.is_made(member) for _, _, member in found)
+            for k, (_, entry, member) in enumerate(found[:K]):
+                rows[symbol][k] = int(member)
                 entries[symbol][k] = entry
-        for row in range(room):
-            if self.own_column(row):
-                # A ladder's rung, or a tied concept: a
-                # pass-through of its own row alone.
-                rows[row][0], complete[row] = row, True
-        result = (torch.tensor(rows, dtype=torch.long, device=device).reshape(room, K),
+        result =(torch.tensor(rows, dtype=torch.long, device=device).reshape(room, K),
                   torch.tensor(entries, dtype=torch.long, device=device).reshape(room, K),
                   torch.tensor(complete, dtype=torch.bool, device=device))
         self.__dict__['_symbol_members_held'] = key, result
@@ -9308,17 +9302,14 @@ class ConceptStore(Layer):
         return self._room
 
     def thing_rows(self, thing):
-        """The store rows of the concepts a symbol's Pi reads, its
-        principal first; a member with no row is left out."""
+        """The store rows a symbol's Pi reads, its principal (its own row)
+        first, read off the Pi (:meth:`Symbols.SymbolTable.member_rows`); a
+        member whose row is not made is left out."""
         if thing is None or thing[0] != 'sym':
             # A concept one step back is no symbol: it holds no concept now.
             return ()
-        if self.own_column(int(thing[1])):
-            # A ladder's rung, or a tied concept: its row alone.
-            return (int(thing[1]),)
-        rows = (self._tensor_rows.get(('concept', int(member)))
-                for member in self.symbol_table.members(int(thing[1])))
-        return tuple(int(row) for row in rows if row is not None)
+        table = self.symbol_table
+        return tuple(row for row in table.member_rows(int(thing[1])) if table.is_made(row))
 
     def column_rows(self, column):
         """:meth:`thing_rows` of the thing ``column`` reads."""
@@ -9337,8 +9328,8 @@ class ConceptStore(Layer):
         if found is None:
             thing = self.thing_of_column(position)
             rows = self.thing_rows(thing)
-            complete = thing is None or (thing[0] == 'sym' and (
-                self.own_column(int(thing[1])) or len(rows) == len(self.symbol_table.members(int(thing[1]))) > 0))
+            complete = thing is None or (thing[0] == 'sym' and
+                                         len(rows) == len(self.symbol_table.member_rows(thing[1])) > 0)
             # The Pi's entry of the symbol on each member: its weight.
             entries = (() if thing is None or thing[0] != 'sym'
                        else tuple(self.symbol_table.entries_on(thing[1], rows)))
@@ -9643,12 +9634,27 @@ class ConceptStore(Layer):
                 if not b + nxt <= r < b + cap or r in self._tensor_row_keys:
                     raise ValueError('nominated concept seat is unavailable')
             self._row_next[b] = r - b + 1
-            self._tensor_rows[k] = r
-            self._tensor_row_keys[r] = k
-            if self._thing_columns and isinstance(k, tuple) and k[0] == 'concept':
-                # The row's symbol is made with it: symbol r, the concept at one.
-                self.symbol_table.principal(r, k[1])
+            self._hold_row(k, r)
         return int(r)
+
+    def _hold_row(self, key, row):
+        """Record ``row`` under ``key`` in the row map and, where the
+        store's columns are things, make the row's symbol with it: symbol
+        ``row``, a pass-through of that row at one, named by the concept of
+        a ``('concept', id)`` key (a ladder's rung and a tied concept name
+        none)."""
+        self._tensor_rows[key] = row
+        self._tensor_row_keys[row] = key
+        if self._thing_columns and 0 <= row < self.symbol_table.capacity:
+            named = isinstance(key, tuple) and key[0] == 'concept'
+            self.symbol_table.principal(row, key[1] if named else -1)
+
+    def symbol_rows(self):
+        """Each row the store holds with the concept it names, ``{row:
+        concept}`` (``-1``: a ladder's rung, a tied concept), the rows the
+        symbol table makes its symbols from."""
+        return {row: (key[1] if isinstance(key, tuple) and key[0] == 'concept' else -1)
+                for row, key in self._tensor_row_keys.items()}
 
     def row_of(self, key):
         """The GLOBAL tensor row of ``key`` (plain or namespaced tuple), or
