@@ -4929,6 +4929,10 @@ Asked: "May an operator class grow entries on things other than its formal argum
 
 Reading (Claude's, to be confirmed): the formal arguments are the operator's signature, and the signature bounds what the operator can change. An operator reads the conceptual activation, so an operator class may grow entries on symbols that are no formal argument. Certificate (c) of item 1.7 therefore holds for what a class states at its making, and for what its operator writes.
 
+The test of certificate (c) (`test_item17_symbols.py::test_cert_c_an_operator_class_reads_its_arguments_through_symbols`) tells the two kinds of entry apart by the class's constituent records. An entry stated at the class's making comes from the seat's observation (`PartsOfSpeech.observe_seat` calls `ConceptHierarchy.observe_member`), which records the argument as a `('part', ('sym', argument))` constituent of the class. An entry grown by candidate growth (`CandidateGrowth.sigma_step` calls `kind_entry`) states the pair in the store and records no constituent. The test asserts that every entry made at the making is on a formal argument's own symbol. It counts and prints the grown entries and allows them; each must still be on its row's own symbol. No test checks what an operator writes; see the open item below.
+
+*Open (for Alec):* checking what an operator writes needs a record of the concepts each operator's execution changes in the conceptual activation. That record could be the rows its kernel's output field lights, compared with its `_argout` arguments. No such record exists, and how a write is matched to the signature has not been decided (the `_argout` concepts alone, or their members too).
+
 Alec, later the same day:
 
 > It may be better to remove all arguments from the signature, and enforce the contract that they touch only certain datastructures by a unit test.
