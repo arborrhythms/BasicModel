@@ -136,6 +136,12 @@ Standing rules:
         (`Assessment.open_assessed_operators`, the chart's `opens`) and `name` as
         `interpret.reverse` with `output` chosen once for each pending terminal are built in
         item 1.35 (`test_item135_assessed_operators`, `test_item135_generate_output`).
+        *One stage of grammar, a trial* (Alec, 2026-12-03: "I think we might need a more flexible
+        single-stage grammar, and we make better training to compensate for the reduced
+        structure"; [the spec](doc/plans/2026-12-03-item1-4-single-stage-grammar.md)): every
+        operator on the menu at every round of the one loop, held back only by what it needs;
+        `querySTM` copies a held slot to the top of the stack. Built on a branch and measured
+        against `main`. Seven questions are open in its section 6. Not built.
      2. *Two kinds of input and two of output*, text and intensity, "and parameters on the model
         to specify which to enable" (plan §9.8). *Built:* `inputText`, `inputIntensity`,
         `outputText`, `outputIntensity` under `architecture` in `data/model.xml`, each 1 by
