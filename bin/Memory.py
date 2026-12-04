@@ -3704,8 +3704,9 @@ class MTM1(LTM1):
     """Provisional kind-to-symbol entries in native relation slots.
 
     The pool that reads the symbols (:meth:`read_symbols`) holds, over the
-    concept rows, ``kinds`` and ``orders``, and over the symbols,
-    ``members``; a look reads its offers from them for what is present.
+    concept rows, ``kinds``, ``orders`` and ``names``; what each symbol
+    covers is read off the symbols' Pi (:meth:`members`). A look reads its
+    offers from them for what is present.
     """
     def __init__(self, capacity, *, strength, hold=3, inventory=0, things=0):
         # As in STM1, zero is reserved. The two ordered coordinates are
@@ -3721,12 +3722,10 @@ class MTM1(LTM1):
         self.register_buffer('gathered_low', torch.zeros_like(self.activity), persistent=False)
         self.register_buffer('totals', self.refs.new_zeros(3), persistent=False)
         # Concept rows and symbols share the inventory's extent.
-        from Symbols import SymbolTable
         inventory = int(inventory)
         self.register_buffer('kinds', self.refs.new_full((inventory,), -1), persistent=False)
         self.register_buffer('orders', self.refs.new_full((inventory,), -1), persistent=False)
-        self.register_buffer('members', self.refs.new_full((inventory, SymbolTable.ENTRIES_PER_ROW), -1),
-                             persistent=False)
+        self.register_buffer('names', self.refs.new_full((inventory,), -1), persistent=False)
         self._symbols_read = None
         # The most things present at one look whose offers are read.
         self.thing_width = int(things)
@@ -3734,10 +3733,14 @@ class MTM1(LTM1):
     def read_symbols(self, owner):
         """``kinds``: the concept on each row able to be a kind (order one
         or more), else -1; ``orders``: each occupied row's order, else -1;
-        ``members``: each symbol's member concepts (symbol r is row r)."""
+        ``names``: the concept each row's symbol is named by (symbol r is
+        row r), else -1."""
         alloc = owner._concept_allocator
         store, table = alloc.layer(0), alloc.symbol_table()
-        stamp = (table.revision, len(store._tensor_row_keys), bool(store.negation.scale))
+        if store._thing_columns:
+            # The Pi's entries by symbol, laid out here for :meth:`members`.
+            store._symbol_members(self.names.device)
+        stamp = (table.revision, len(store._tensor_row_keys))
         if self._symbols_read == stamp:
             return
         kinds = torch.full(self.kinds.shape, -1, dtype=torch.long)
@@ -3751,26 +3754,36 @@ class MTM1(LTM1):
             orders[row] = owner._row_order(row)
             if alloc.order_of(concept) >= 1:
                 kinds[row] = concept
-        members = torch.full(self.members.shape, -1, dtype=torch.long)
-        # Each symbol of a named concept: its principal, then what it
-        # covers, each member a row named by its concept. The symbol of a
-        # ladder's rung or a tied concept names none and is offered as no
-        # thing: a rung's concept is its first row's symbol's.
-        lanes = table.pi.lane_sources[:table.pi.nnz, 0].tolist() if table.covered and not store.negation.scale else ()
-        for symbol in table.made():
-            if table.brought[symbol] < 0:
-                continue
-            held = [row for row in table.member_rows(symbol) if table.brought[row] >= 0]
-            if len(held) > members.shape[1]:
-                raise ValueError('a symbol holds more members than its Pi row allows')
-            for index, row in enumerate(held):
-                concept = table.brought[row]
-                entry = table.pi.find(symbol, row) if lanes else None
-                members[symbol, index] = -2 - concept if entry is not None and lanes[entry] else concept
+        named = torch.tensor(table.brought[:len(self.names)], dtype=torch.long)
+        names = torch.full(self.names.shape, -1, dtype=torch.long)
+        names[:len(named)] = named
         self.kinds.copy_(kinds)
         self.orders.copy_(orders)
-        self.members.copy_(members)
+        self.names.copy_(names)
         self._symbols_read = stamp
+
+    def members(self, owner):
+        """What each symbol covers, ``[room, K]``, read off the symbols' Pi
+        (:meth:`Layers.ConceptStore._symbol_members`): the concept named by
+        each row its entries are on, the principal first; ``-2 - concept``
+        where the entry reads the row's against lane and the store keeps
+        both lanes; ``-1`` past the entries, on a row that names no concept,
+        and across the whole of a symbol whose own row names none (a
+        ladder's rung or a tied concept is offered as no thing)."""
+        store = owner._concept_allocator.layer(0)
+        device = self.names.device
+        if not store._thing_columns:
+            # A store over no things has no symbols' Pi to read.
+            from Symbols import SymbolTable
+            return self.names.new_full((len(store.symbol_table), SymbolTable.ENTRIES_PER_ROW), -1)
+        rows, entries, _ = store._symbol_members(device)
+        names = torch.cat((self.names, self.names.new_full((1,), -1)))
+        concepts = names[torch.where((rows >= 0) & (rows < len(self.names)), rows, len(self.names))]
+        named = (concepts >= 0) & (concepts[:, :1] >= 0)
+        pi = store.symbol_table.pi
+        against = ((entries >= 0) & (pi.lane_sources.to(device)[entries.clamp_min(0), 0] == 1)
+                   if not store.negation.scale else torch.zeros_like(named))
+        return torch.where(named, torch.where(against, -2 - concepts, concepts), -1)
 
     def publish(self, promoted):
         """Return new edges and record the remaining extent in the same transfer."""
