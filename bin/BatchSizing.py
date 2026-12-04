@@ -23,6 +23,8 @@ def _host_ram_bytes() -> int:
 
 def available_device_memory_bytes(device=None) -> int:
     """Return usable memory in bytes assuming this process runs alone."""
+    if hasattr(device, "get") and callable(device.get):
+        device = device.get()
     dev = torch.device(device) if device is not None else torch.device("cpu")
     cap = _host_ram_bytes()
 
