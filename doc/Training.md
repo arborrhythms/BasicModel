@@ -1289,6 +1289,31 @@ costs one minus the best coverage of its content by the target's concepts. The
 term is chosen by the kind of the supplied answer, never by a configuration
 flag.
 
+**The cost of operators, and of taking none.** A path's cost is the error
+of its answer and reconstruction, a production cost, and a cost for taking
+no operator, ERR = (T − A)² + numOperators × C(O) + MAX_N × (numOperators < 1),
+with the last term graded. The production cost
+(`WholePaths.operator_count`, term `operator.application`) is C(O),
+`operatorCost`, for each operator the path took: each look of the compose
+loop, `attend` or a fragment, a look that found nothing among them (where no
+look reads, each word that arrived), each compose application and each
+generated one. `done` and a STOP cost nothing. MAX_N
+(`LanguageSpace.not_trying_cost`) is the least power of two above MAX_O ×
+C(O), where MAX_O (`Language.operator_ceiling`) is the most operators a
+sentence's path can count, read from the budgets that bound them: the more
+of `attentionBudget` and `serialWordCapacity` for the reading, three compose
+choices for each word and two for each STM slot at the close
+(`stmCapacity`), and `generateBudget` for the output. With the shipped
+settings MAX_O is 1072 and MAX_N 2048. The term `compose.not_trying`
+(`WholePaths.not_trying`) is MAX_N on a path that took no operator and zero
+on one that took one; its gradient is that of MAX_N × the probability the
+compose loop's first round put on `done`, the expected value of the term,
+so the gradient lowers the choice of taking nothing and a path that tries
+and misses is kept before one that takes nothing. Where `done` does not run
+the first round has no choice and the term has no gradient. A sentence that
+read a word and whose trees did not reduce is charged its silence,
+`compose.silence`, one a sentence; a sentence that read no word is not.
+
 ---
 
 ## Epoch report: throughput and word units

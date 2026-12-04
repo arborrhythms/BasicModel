@@ -6443,6 +6443,30 @@ def configured_operator_cost():
     return cost
 
 
+def operator_ceiling():
+    """MAX_O, the most operators a sentence's path can count
+    (``WholePaths.operator_count``), from the budgets that bound each: one
+    reading operator a round of the compose loop (``attentionBudget``) or a
+    word arriving where no look reads it (``serialWordCapacity``), whichever
+    is more; three compose choices for each word and two for each STM slot
+    at the close (``stmCapacity``); and the output's trips
+    (``generateBudget``)."""
+    rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=32) or 0)
+    words = int(TheXMLConfig.get('architecture.serialWordCapacity'))
+    slots = int(TheXMLConfig.space('ConceptualSpace', 'stmCapacity'))
+    trips = int(TheXMLConfig.get('architecture.generateBudget', default=32))
+    return max(rounds, words) + 3 * words + 2 * slots + trips
+
+
+def configured_not_trying_cost():
+    """MAX_N, the cost of a path that takes no operator: the least power of
+    two above the most a path's operators can cost, MAX_O × C(O)
+    (:func:`operator_ceiling` × ``operatorCost``), so that taking none
+    costs more than taking any number of them."""
+    most = operator_ceiling() * configured_operator_cost()
+    return float(2 ** (math.floor(math.log2(most)) + 1)) if most >= 1 else 1.
+
+
 def operator_scores(logits, cost):
     """Every application pays once; the final STOP/wait pays nothing."""
     return torch.cat((logits[..., :-1] - cost, logits[..., -1:]), -1)
@@ -11235,6 +11259,7 @@ class LanguageSpace(nn.Module):
     def __init__(self, symbol_space):
         super().__init__()
         self.operator_cost = configured_operator_cost()
+        self.not_trying_cost = configured_not_trying_cost()
         self.reduction_cost = configured_reduction_cost()
         object.__setattr__(self, "_symbol_space", symbol_space)
         object.__setattr__(

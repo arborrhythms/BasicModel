@@ -117,14 +117,25 @@ Standing rules:
         rule and no thought operator runs the answer is one output, the field at `done` reversed
         once, its error reaching the look by gradient. *Left:* the lesson (the word alone is said
         back with no look; among other words the model learns `done` first, plan §9.16; the
-        answer's place is to vary); the assessment raising the later operators; `name` as
-        `interpret.reverse` and several outputs in the generate grammar; the compose loop as
-        `torch.while_loop`. `attend` is in the compose grammar only; thought has no perceptual
+        answer's place is to vary); the compose loop's while loop as the only path (Alec,
+        2026-12-03: "make the while loop the only path"; tried on branch `item14-one-loop-wip`, blocked
+        where `Models` takes one word for every row, plan §9.17.5.18, "The compose loop is one while
+        loop"). `attend` is in the compose grammar only; thought has no perceptual
         attention (Alec, 2026-11-27). *The cost of not trying* (Alec, 2026-12-03; plan
         §9.17.5.18): "ERR = (T-A)^2 + numOperators * C(O) + MAX_N * (numOperators < 1)", with
         "MAX_N > MAX_O * C(O)" and the third term "gradual". As built a walk that takes no
         operator and a walk whose every look misses pay the same silence, so nothing favours
-        trying. Not built.
+        trying. *Built* (2026-12-03): each operator a path takes pays C(O), `operatorCost`, a look
+        of the compose loop among them, a miss too (`WholePaths.operator_count`); a path that
+        takes none pays MAX_N, the least power of two above MAX_O × C(O), MAX_O read from the
+        attention, word, STM and generate budgets (`Language.operator_ceiling`; 2048 shipped);
+        graded: its gradient is MAX_N × that of the first round's probability of `done`
+        (`WholePaths.not_trying`, `compose.not_trying`). Silence is charged only to a sentence
+        that read a word ([Training](doc/Training.md), "The cost of operators, and of taking
+        none"; `test/test_item14_not_trying.py`). The assessment raising the later operators
+        (`Assessment.open_assessed_operators`, the chart's `opens`) and `name` as
+        `interpret.reverse` with `output` chosen once for each pending terminal are built in
+        item 1.35 (`test_item135_assessed_operators`, `test_item135_generate_output`).
      2. *Two kinds of input and two of output*, text and intensity, "and parameters on the model
         to specify which to enable" (plan §9.8). *Built:* `inputText`, `inputIntensity`,
         `outputText`, `outputIntensity` under `architecture` in `data/model.xml`, each 1 by
@@ -313,9 +324,10 @@ Standing rules:
    - *The image's way back graded*. Alec removed the symbol cut in §9.17.5.18. Concept weight regularization supplies sparsity.
    - *One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
      look; among other words the model learns `done` first; the answer's place varies and is
-     scored by the what/where error already built; a look pays through the budget on thinking);
-     the assessment raising the later operators; `name` and several outputs in the generate
-     grammar; the compose loop as `torch.while_loop`; the sixteen `Delimiter` operators.
+     scored by the what/where error already built; a look pays C(O), and taking no operator
+     pays MAX_N); the compose loop's while loop as the only path; the sixteen `Delimiter`
+     operators. Built: the assessment raising the later operators, `name` and several outputs in
+     the generate grammar, the cost of not trying.
      The native memory reader runs in `torch.while_loop`. The sentence reader carries each
      stream's grammar choices through `done`, including the probabilities used for training.
      Narrowed looks use their own inventory rows. MTM takes the candidate IDs from the field

@@ -20,7 +20,11 @@
     <separateChooser>false</separateChooser>
     <reconstructionJitter>0</reconstructionJitter>
     <explorePaths>1</explorePaths>
-    <!-- One logit unit and one path-cost unit per kept operator application. -->
+    <!-- C(O): one logit unit per compose or generate application's choice,
+         and one path-cost unit per operator a path takes, each look of the
+         compose loop among them. A path that takes none costs MAX_N, the
+         least power of two above MAX_O × C(O), MAX_O read from the
+         attention, word, STM and generate budgets (Language.operator_ceiling). -->
     <operatorCost>1</operatorCost>
     <!-- Path-cost units per step for the working-memory load left, as a
          fraction of the allowance; the chooser reads the rounds left. -->
