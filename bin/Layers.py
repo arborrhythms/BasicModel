@@ -7483,8 +7483,6 @@ class SelectedSigma(Layer):
             n_held_owners=n_held_owners,
             held_owner_counts=held_owner_counts,
         )
-        if not self.negation.scale:
-            self._attach_compact_pile(layout)
         return layout
 
     @torch.no_grad()
@@ -7495,7 +7493,7 @@ class SelectedSigma(Layer):
         active_slots = layout['active_slots']
         active_syms = layout['active_syms']
         act_out_rows = layout['act_out_rows']
-        direct, lower, upper, diagonal, pairs, group = self._pile_layout()
+        direct, lower, upper, diagonal, pairs, group, *_ = self._pile_layout()
         direct_d = direct.to(device)
         layout.update(
             pile_direct_pos=(torch.searchsorted(active_places, direct_d)
@@ -7886,19 +7884,27 @@ class SelectedSigma(Layer):
             n_need = layout['act_uniq_owners'].shape[0]
             if n_need and at.shape[0]:
                 need = layout['act_uniq_owners']
+                P = at.shape[0]
                 live_at = (at >= 0) & (at < self.nInput)
                 at_safe = torch.where(live_at, at, 0)
                 pos = torch.searchsorted(need, at_safe)
                 pos_clamped = pos.clamp(max=n_need - 1)
                 hit = live_at & (pos < n_need) & (need.index_select(0, pos_clamped) == at_safe)
-                vals_f = values.reshape(at.shape[0], -1).to(A_act)
-                vals_masked = torch.where(hit[:, None], vals_f, A_act.new_zeros(()))
-                given_need = A_act.new_zeros(n_need + 1, A_act.shape[1]).index_add(
-                    0, torch.where(hit, pos_clamped, n_need), vals_masked)[:n_need]
+                places = torch.arange(P, device=device)
+                first = at.new_full((n_need + 1,), P).scatter_reduce(
+                    0, torch.where(hit, pos_clamped, n_need), places, 'amin')[:n_need]
+                vals_f = values.reshape(P, -1).to(A_act)
+                found = first < P
+                given_need = torch.where(
+                    found[:, None],
+                    vals_f.index_select(0, first.clamp(max=P - 1)),
+                    A_act.new_zeros(()),
+                )
                 s_known_act = torch.where(
                     layout['act_own_valid'][:, None],
                     given_need.index_select(0, layout['act_sym_to_owner']),
-                    A_act.new_zeros(()))
+                    A_act.new_zeros(()),
+                )
                 A_act = A_act - self._compact_up(s_known_act, layout)
         s_held = self._compact_back(A_act, layout)
         live_s = s_held.index_select(0, layout['held_live_idx'])

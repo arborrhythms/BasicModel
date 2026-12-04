@@ -1582,14 +1582,26 @@ def test_step5_selected_sigma_compact_matches_dense_and_gradients():
     from Layers import NotLayer, SelectedSigma, lane_coefficients, counted_lanes, signed_lanes
 
     def _dense_ref(sigma, values, inputs, rows, *, stream_rows=False, paired=False, reduce_lanes=False, piles=False):
-        x = sigma._inputs_dense(values, inputs)
-        s = sigma.symbol_values(x)
+        device = values.device
+        ins_t = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
+        P = values.shape[0]
+        at = torch.where((ins_t >= 0) & (ins_t < sigma.nInput), ins_t, sigma.nInput)
+        found = ins_t.new_full((sigma.nInput + 1,), P).scatter_reduce(
+            0, at, torch.arange(P, device=device), 'amin')[:sigma.nInput]
+        x = values.index_select(0, found.clamp(max=P - 1))
+        x = torch.where((found < P).reshape(-1, *([1] * (values.ndim - 1))), x, x.new_zeros(()))
+        if sigma.floating:
+            owners = sigma.owners().to(device)
+            s = x.index_select(0, owners.clamp(0, sigma.nInput - 1))
+            s = torch.where((owners >= 0).reshape(-1, *([1] * (x.ndim - 1))), s, s.new_zeros(()))
+        else:
+            s = x
         trailing = x.shape[1:]
         if piles:
-            direct, lower, upper, diagonal, pairs, group = sigma._pile_layout()
+            direct, lower, upper, diagonal, pairs, group, *_ = sigma._pile_layout()
             factors = sigma._factors()
             terms = torch.cat(((factors * sigma._scales(factors))[direct],
-                               factors[lower] * sigma._slot_d(factors)[diagonal] * factors[upper]))
+                               factors[lower] * sigma._every_d(factors)[diagonal - sigma.nSymbols] * factors[upper]))
             zero = factors.new_zeros(len(pairs))
             positive = zero.index_add(0, group, terms)
             adjustment = zero.index_add(0, group[:len(direct)], sigma.contrary_adjustment()[direct])
@@ -1684,7 +1696,7 @@ def test_step5_concept_store_observe_and_column_lanes_at_parity():
     word, cats, dogs, green, other = rows
     weigh(cs, cs.add_concept_edge(cats, word), 0.7, negated=True)
     weigh(cs, cs.add_concept_edge(green, cats), 0.6)
-    store.symbol_table.weigh(cats, ids[2], 1.0)
+    store.symbol_table.admit(cats, ids[2], 1.0)
     store._delayed_columns = True
 
     addresses = torch.tensor([[word, cats, dogs, green, other],
@@ -1730,7 +1742,7 @@ def test_step5_concept_store_observe_and_column_lanes_at_parity():
     # Nonzero call: callable(values) + symbols=None vs dense (values, symbols).
     store.evidence.copy_(ev_before)
     dense_v = NotLayer.difference(dense_cols.detach())
-    dense_s = NotLayer.difference(sigma.symbol_values(dense_cols.detach()))
+    dense_s = NotLayer.difference(sigma._observed(dense_cols.detach(), torch.arange(sigma.nInput))[1])
     store._observe(order, sigma, dense_v, dense_s, local_rows, sums)
     ev_dense = store.evidence.clone()
     reads_dense = [(c.clone(), s.clone(), w.clone()) for c, s, w in store.wiring._reads]
@@ -1769,6 +1781,8 @@ def test_step5_compact_back_rows_and_salience_above_parity():
     from test_cs_sparse_weights import _cs, _mint_row
     from symbol_fixtures import weigh
 
+    torch.manual_seed(0)
+
     # 1. SelectedSigma.back_rows parity (forward + gradients, with and without known + duplicates)
     for floating in (False, True):
         n_sym, n_in, n_out, K = 12, 6, 4, 3
@@ -1795,19 +1809,16 @@ def test_step5_compact_back_rows_and_salience_above_parity():
             A = a.reshape(sigma.nOutput, -1)
             if known is not None:
                 vals, at = known
-                given = A.new_zeros(sigma.nInput, A.shape[1]).index_add(0, at, vals.reshape(len(at), -1).to(A))
-                A = A - sigma.up(sigma.symbol_values(given))
-            back = sigma.to_inputs(sigma.back(A))
-            inside = (ins >= 0) & (ins < sigma.nInput)
-            out = back.index_select(0, ins.clamp(0, sigma.nInput - 1))
-            return torch.where(inside[:, None], out, out.new_zeros(())).reshape(len(ins), *a.shape[1:])
+                at_t = torch.as_tensor(at, dtype=torch.long, device=A.device).reshape(-1)
+                A = A - sigma._read(vals.reshape(len(at_t), -1).to(A), at_t, torch.arange(sigma.nOutput, device=A.device))
+            return sigma.to_inputs(sigma.back(A), ins).reshape(len(ins), *a.shape[1:])
 
         a = torch.rand(n_out, 2, 3, requires_grad=True)
         a_ref = a.detach().clone().requires_grad_(True)
         ins = torch.tensor([5, 0, -1, 1, 2])
         kv = torch.rand(3, 2, 3, requires_grad=True)
         kv_ref = kv.detach().clone().requires_grad_(True)
-        kat = torch.tensor([0, 0, 2], dtype=torch.long)  # duplicate index 0 must sum
+        kat = torch.tensor([0, 0, 2], dtype=torch.long)  # duplicate index 0 takes first place (matches _read)
 
         got = sigma.back_rows(a, ins, known=(kv, kat))
         ref = _dense_back_rows(a_ref, ins, known=(kv_ref, kat))
@@ -1826,7 +1837,7 @@ def test_step5_compact_back_rows_and_salience_above_parity():
     word, cats, dogs, green, other = [_mint_row(cs, order, cid) for order, cid in zip((0, 1, 1, 2, 2), ids)]
     weigh(cs, cs.add_concept_edge(cats, word), 0.7, negated=True)
     weigh(cs, cs.add_concept_edge(green, cats), 0.6)
-    store.symbol_table.weigh(cats, ids[2], 1.0)
+    store.symbol_table.admit(cats, ids[2], 1.0)
 
     def _dense_above(owner, concepts, *, charted=False):
         st = owner._concept_allocator.layer(0)
