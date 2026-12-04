@@ -42,10 +42,12 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
         caller = inspect.currentframe().f_back
         if caller.f_code.co_name == 'stage_cs_lang' and bool(gate.any()):
             local = caller.f_locals
-            index = int(local['index'])
-            own_rows = word_view(model.inputSpace, 'concept_rows')[:, index]
-            own_orders = word_view(model.inputSpace, 'concept_orders')[:, index]
-            atoms = model.inputSpace._ar_word_concept_atoms[:, index]
+            # Each row is at its own word: one index for each row.
+            streams = torch.arange(len(idea), device=idea.device)
+            index = torch.as_tensor(local['index'], device=idea.device).reshape(-1).expand(len(idea))
+            own_rows = word_view(model.inputSpace, 'concept_rows')[streams, index]
+            own_orders = word_view(model.inputSpace, 'concept_orders')[streams, index]
+            atoms = model.inputSpace._ar_word_concept_atoms[streams, index]
             expected = model._concept_owner().interpret.activate(atoms, activation.reshape(-1),
                 evidence=local['leaf_evidence'])
             start = model.symbolSpace.ltm_store.when_start

@@ -223,7 +223,10 @@ def test_compose_bind_locations_share_the_operation_chooser_and_zero_dummy(compi
         layer.stand_in.stop.fill_(-100)
     mention=torch.tensor([[[.1,.2],[0.,0.]]],requires_grad=True)
     antecedent=torch.tensor([[[.8,.7],[.3,.4]]],requires_grad=True)
-    bank=SimpleNamespace()
+    # bind reads what MTM reaches through the bank: no recent LTM and no
+    # resolved concepts here.
+    bank=SimpleNamespace(valid=torch.zeros(1,0,dtype=torch.bool),ids=torch.zeros(1,0,dtype=torch.long),
+        values=torch.zeros(1,0,2),orders=None,types=None)
     def run(mention,antecedent):
         state=chunks.empty(1,8,2)
         for index in range(2):
