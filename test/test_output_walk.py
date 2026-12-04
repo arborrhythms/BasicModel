@@ -19,8 +19,7 @@ def _model():
     from pathlib import Path as _P
     from test_meronomy_ladder import _build_ladder_variant
     m = _build_ladder_variant(_P(tempfile.mkdtemp()), "walk", [
-        ("<packSentences>false</packSentences>",
-         "<packSentences>false</packSentences>\n      <outputInLoop>true</outputInLoop>")])
+        ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>")])
     m.output_in_loop = True
     return m
 
@@ -241,8 +240,7 @@ def test_answer_materialises_as_its_own_conceptual_idea_and_realises_through_the
     from test_compiled_word_chunk import _stage_fullgraph_tensor_peer
     from What import What
     m = _build_ladder_variant(_P(tempfile.mkdtemp()), "walk_e2e", [
-        ("<packSentences>false</packSentences>",
-         "<packSentences>false</packSentences>\n      <outputInLoop>true</outputInLoop>")])
+        ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>")])
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
     m.reconstruct_in_loop = False
@@ -724,8 +722,7 @@ def _generate_variant(tmp_path, names, remove_compose=()):
     path = tmp_path / "independent.grammar"
     grammar.write(path, encoding="unicode")
     return _build_ladder_variant(tmp_path, "independent_generate", [
-        ("<packSentences>false</packSentences>",
-         "<packSentences>false</packSentences>\n      <outputInLoop>true</outputInLoop>"),
+        ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>"),
         ("<grammar>ladder.grammar</grammar>", f"<grammar>{path}</grammar>")])
 
 
@@ -969,8 +966,7 @@ def test_packed_recall_observes_captured_sentence_programs(tmp_path, eager_readi
     from test_reverse_traversal import _stage_packed
     from test_meronomy_ladder import _build_ladder_variant
     m = _build_ladder_variant(tmp_path, "owned_packed", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>")])
     m._tensor_peer_while_eager = True
@@ -980,27 +976,32 @@ def test_packed_recall_observes_captured_sentence_programs(tmp_path, eager_readi
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_sentences; nominated_sentences(m, [["12 plus 1", "3 plus 4"], ["8 plus 2"]])
         with torch.no_grad():
-            inputs = m.inputSpace.prepPackedInput([["12 plus 1", "3 plus 4"], ["8 plus 2"]])
-            out = m(inputs)
-            layout = torch.zeros_like(m.inputSpace._packed_sentence_slot_mask)
-            layout[:, :2] = torch.tensor([[True, True], [True, False]])
-            assert torch.equal(m.inputSpace._packed_sentence_slot_mask, layout)
-            u = m._capture_understanding(out)
-            assert u.sentence_fields[0][0] is not None
-            assert u.sentence_fields[1][0] is not None
-            assert u.sentence_fields[1][1] is None
-            assert u.sentence_states[0] is u.sentence_fields[1][0]
-            assert u.sentence_states[1] is u.sentence_fields[0][1]
-            # Native sentence commits own these fields before another
-            # brick can overwrite the live rows and reconstruction carrier.
-            for b, slots in ((0, (0, 1)), (1, (0,))):
-                history = m._recall_sentence_history()[b]
-                assert len(history) == len(slots)
-                for saved, t in zip(history, slots):
-                    owned = u.sentence_fields[t][b]
-                    torch.testing.assert_close(saved.end_state, owned.end_state.cpu())
-                    assert saved.refs == owned.refs
-                    assert not saved.meaning.roles.requires_grad
+            for brick, (eos, expected_counts) in (
+                (["12 plus 1", "8 plus 2"], ([False, True], (1, 1))),
+                (["3 plus 4", ""], ([True, True], (2, 1))),
+            ):
+                inputs = m.inputSpace.prepInput(brick)
+                out = m(inputs)
+                expected_present = torch.tensor([bool(x) for x in brick])
+                assert torch.equal(m.inputSpace._sentence_present_mask, expected_present)
+                u = m._capture_understanding(out)
+                assert u.sentence_fields[0][0] is not None
+                assert (u.sentence_fields[0][1] is not None) == bool(brick[1])
+                assert u.sentence_states[0] is u.sentence_fields[0][0]
+                for b, count in enumerate(expected_counts):
+                    history = m._recall_sentence_history()[b]
+                    assert len(history) == count
+                    if brick[b]:
+                        owned = u.sentence_fields[0][b]
+                        saved = history[-1]
+                        torch.testing.assert_close(saved.end_state, owned.end_state.cpu())
+                        assert saved.refs == owned.refs
+                        assert not saved.meaning.roles.requires_grad
+                m.flush_word_buffers()
+                m.dispatch_sentence_soft_reset(eos)
+                m.dispatch_per_row_reset(eos)
+                m.dispatch_soft_reset()
+                m.post_tick_compact()
     finally:
         m.End()
         m.symbolSpace.soft_reset()

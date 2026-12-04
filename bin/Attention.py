@@ -392,6 +392,8 @@ class PrimedSymbolReader(nn.Module):
             [], [], [], [], [])
         for s in usable:
             keys = s["keys"].detach()[..., :Dc]
+            if torch.is_grad_enabled():
+                keys = keys.clone()
             score_keys = s.get('score_keys', s['keys']).detach()[..., :Dc]
             shared = (keys.dim() == 2)
             M = int(keys.shape[0] if shared else keys.shape[1])

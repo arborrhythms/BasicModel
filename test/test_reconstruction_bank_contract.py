@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from test_packed_reconstruction_parity import build_model
-from test_reverse_traversal import _stage_packed
+from test_reverse_traversal import _stage_sentences
 
 
 def _bank_fixture(device):
@@ -14,10 +14,9 @@ def _bank_fixture(device):
     rows = torch.tensor([[1, 2, -1]], device=device)
     isp = SimpleNamespace(
         _word_active_mask=torch.tensor([[True, True, False]], device=device),
-        _packed_sentence_ids=torch.tensor([[0, 1, -1]], device=device),
         _ar_concept_lookup_rows=rows,
         _ar_concept_lookup_atoms=torch.ones(1, 3, 4, device=device),
-        _ar_concept_lookup_sentence_ids=torch.tensor([[0, 1, -1]], device=device),
+        _ar_concept_lookup_sentence_ids=torch.tensor([[0, 0, -1]], device=device),
         _ar_bank_bytes=torch.ones(1, 3, 2, dtype=torch.long, device=device),
         _ar_bank_valid=torch.tensor([[[True, True], [True, True], [False, False]]], device=device),
     )
@@ -47,7 +46,7 @@ def test_reconstruction_bank_validation_has_no_mps_host_sync():
     assert "aten::item" not in events
 
 
-@pytest.mark.parametrize("field", ["_packed_sentence_ids", "_ar_concept_lookup_sentence_ids"])
+@pytest.mark.parametrize("field", ["_ar_concept_lookup_sentence_ids"])
 def test_reconstruction_bank_rejects_out_of_range_ownership(field):
     validate, isp = _bank_fixture("cpu")
     getattr(isp, field)[0, 0] = 3
@@ -68,7 +67,7 @@ def _release_independent_models():
 
 def _stage(model):
     model._install_unit_span_fn()
-    _stage_packed(model, [["quorp flarn", "wug blim"], ["quorp flarn"]])
+    _stage_sentences(model, ["quorp flarn", "wug blim"])
 
 
 def test_first_sight_admits_concepts_before_reconstruction(tmp_path):
@@ -94,9 +93,8 @@ def test_first_sight_admits_concepts_before_reconstruction(tmp_path):
         assert (word_view(isp, 'concept_rows')[active] >= 0).all()
         assert (word_view(isp, 'object_rows')[active] >= 0).all()
         for row in range(active.shape[0]):
-            for sentence in isp._packed_sentence_ids[row, active[row]].unique():
-                candidates = lookup_view(isp, 'lookup_sentence_ids')[row] == sentence
-                assert isp._ar_bank_valid[row, candidates].any()
+            candidates = lookup_view(isp, 'lookup_sentence_ids')[row] == 0
+            assert isp._ar_bank_valid[row, candidates].any()
         admitted = owner._concept_allocator.next_id
         model._stage_serial_concept_rows()
         assert owner._concept_allocator.next_id == admitted, "known concepts must be reused"
@@ -107,7 +105,7 @@ def test_first_sight_admits_concepts_before_reconstruction(tmp_path):
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize("fault", [
-    "rows", "atoms", "ownership", "surfaces", "surface_mask", "second_sentence_empty",
+    "rows", "atoms", "ownership", "surfaces", "surface_mask", "second_row_empty",
 ])
 def test_staging_rejects_missing_or_unusable_reconstruction_bank(tmp_path, monkeypatch, fault):
     model = build_model(tmp_path)
@@ -122,21 +120,19 @@ def test_staging_rejects_missing_or_unusable_reconstruction_bank(tmp_path, monke
         if fault in fields:
             setattr(isp, fields[fault], None)
         else:
-            # The first sentence still has candidates. Coverage must be
-            # checked per sentence, not just once for the whole batch.
-            from PrependedSymbols import lookup_view
-            foreign = lookup_view(isp, 'lookup_sentence_ids') == 1
-            isp._ar_bank_valid[foreign] = False
+            # The first row still has candidates. Coverage must be
+            # checked per row, not just once for the whole batch.
+            isp._ar_bank_valid[1] = False
 
     monkeypatch.setattr(model, "_stage_snapshot_bytes", broken_stage)
     try:
-        if fault == 'second_sentence_empty':
+        if fault == 'second_row_empty':
             from nomination_fixtures import forms_short_of_nomination
             forms_short_of_nomination(model, ["quorp flarn", "wug blim"])
             _stage(model)
             assert int(model.inputSpace._reconstruction_missing_sentence_count) == 1
-            assert not bool(model.inputSpace._reconstruction_sentence_available[0, 1])
-            assert bool(model.inputSpace._reconstruction_sentence_available[:, 0].all())
+            assert not bool(model.inputSpace._reconstruction_sentence_available[1, 0])
+            assert bool(model.inputSpace._reconstruction_sentence_available[0, 0])
         else:
             with pytest.raises(RuntimeError, match="reconstruction.*(bank|candidate|ownership|surface)"):
                 _stage(model)
@@ -151,7 +147,7 @@ def test_failed_first_sight_admission_counts_each_unavailable_reconstruction(tmp
     monkeypatch.setattr(model._concept_owner(), "interpret_word", lambda *a, **k: None)
     try:
         _stage(model)
-        assert int(model.inputSpace._reconstruction_missing_sentence_count) == 3
+        assert int(model.inputSpace._reconstruction_missing_sentence_count) == 2
         assert not bool(model.inputSpace._reconstruction_sentence_available.any())
     finally:
         model.End()

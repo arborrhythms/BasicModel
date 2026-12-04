@@ -294,7 +294,7 @@ def test_aligned_serial_sentence_names_each_unit_and_a_mark_is_a_word(monkeypatc
     words = ['y', ' ', 'is', ' ', 'x', ' ', 'plus', ' ', 'two', '.']
     isp = SimpleNamespace(_ar_word_part_ids=torch.arange(1,11).reshape(1,10,1),
         _ar_word_part_mask=torch.ones(1,10,1,dtype=torch.bool),
-        _word_active_mask=torch.ones(1,10,dtype=torch.bool), _packed_sentence_ids=torch.zeros(1,10,dtype=torch.long))
+        _word_active_mask=torch.ones(1,10,dtype=torch.bool))
     ws = SimpleNamespace(property_rows_for_bytes=lambda word: [])
     ps = SimpleNamespace(_forward_input={'word_texts':[words]}, fuse_parts=lambda parts: parts)
     for space in (ps, ws):

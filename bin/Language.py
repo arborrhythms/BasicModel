@@ -6495,12 +6495,12 @@ def operator_ceiling():
     """MAX_O, the most operators a sentence's path can count
     (``WholePaths.operator_count``), from the budgets that bound each: one
     reading operator a round of the compose loop (``attentionBudget``) or a
-    word arriving where no look reads it (``serialWordCapacity``), whichever
+    word arriving where no look reads it (``occurrenceCapacity``), whichever
     is more; three compose choices for each word and two for each STM slot
     at the close (``stmCapacity``); and the output's trips
     (``generateBudget``)."""
     rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=32) or 0)
-    words = int(TheXMLConfig.get('architecture.serialWordCapacity'))
+    words = int(TheXMLConfig.get('architecture.occurrenceCapacity'))
     slots = int(TheXMLConfig.space('ConceptualSpace', 'stmCapacity'))
     trips = int(TheXMLConfig.get('architecture.generateBudget', default=32))
     return max(rounds, words) + 3 * words + 2 * slots + trips
@@ -9132,7 +9132,7 @@ class SymbolSubSpace(SubSpace):
         # configured word capacity needs four trace slots per position.
         try:
             trace_words = int(TheXMLConfig.get(
-                "architecture.serialWordCapacity", default=16) or 16)
+                "architecture.occurrenceCapacity", default=16) or 16)
         except (TypeError, ValueError):
             trace_words = 16
         self.reconstruction_stack = ReconstructionStack(

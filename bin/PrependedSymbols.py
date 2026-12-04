@@ -175,7 +175,10 @@ def refresh_words(model, sentence):
     rows, orders = word_view(source, 'object_rows'), word_view(source, 'object_orders')
     grammar_rows = getattr(source, '_ar_grammar_object_rows', None)
     mixing = torch.is_tensor(grammar_rows)
-    active = (source._packed_sentence_ids == sentence) & (words > 0) & (references > 0)
+    word_mask = getattr(source, '_word_active_mask', None)
+    active = (words > 0) & (references > 0)
+    if torch.is_tensor(word_mask):
+        active = word_mask & active
     identities = owner.interpret.sentence_referents(torch.where(active, words, -1))
     changed = active & (identities != references)
     if not torch.compiler.is_compiling() and not bool(changed.any()):

@@ -38,9 +38,6 @@ def annotation(site):
         return ('choice/control', 'equal tensor candidate',
                 'Fold bounded structural comparisons or evidence in the existing order; preserve ties and arithmetic order.')
     if module == 'SentenceCompose':
-        if 'saved_sentence_values' in name or '_SavedValue' in name:
-            return ('Python table lookup', 'host stays',
-                    'Deduplicate autograd saves by storage/view/version and protect optimizer-owned storage.')
         return ('Python meanings/references/bindings', 'design change',
                 'Traverse heterogeneous sentence carry containers; tensor leaves can be selected after a fixed representation is chosen.')
     if module == 'Meaning' and '_freeze_metadata' in name:

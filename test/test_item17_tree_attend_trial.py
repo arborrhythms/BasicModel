@@ -757,7 +757,7 @@ def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_pa
             try:
                 return run(self, arrive, **kwargs)
             finally:
-                banks.append(model._sentence_bank)
+                banks.append(model.perceptualSpace.sentence_bank())
         monkeypatch.setattr(Looks, 'run', kept)
         with torch.no_grad():
             read(model, text)
@@ -842,10 +842,10 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
         rows, starts = [], []
         run = Looks.run
         def probe(self, arrive, **kwargs):
-            bank = model.__dict__.get('_sentence_banks', {}).get(self.sid)
+            bank = model.perceptualSpace.sentence_bank(self.sid)
             if bank is not None and not rows_done[0]:
                 rows_done[0] = True
-                model._sentence_bank = bank
+                model.perceptualSpace.set_sentence_bank(bank)
                 W = self.walk.known.shape[1]
                 slots = live_slots(self.walk.spans)[0]
                 concepts = model._attention_word_concepts[:, :W]

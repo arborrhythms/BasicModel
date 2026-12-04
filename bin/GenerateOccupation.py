@@ -32,18 +32,30 @@ def bank(language):
     owner = getattr(getattr(model, 'symbolSpace', None), 'expectation', None)
     if owner is None or not owner.expectation_enabled or not len(owner._bank_keys):
         return ()
-    # The active bank can grow after every kept sentence. The compiled walk
-    # receives the owner's construction-time inventory extent, with unused
-    # rows explicitly untyped. Padding contributes neither geometry nor an
-    # argument identity; it does not enlarge the concept store.
+    # The active bank can grow after every kept sentence. Full-walk compiled
+    # runs receive the owner's construction-time inventory extent so
+    # CompileGuard never sees width changes. Eager and sentence-region runs
+    # bucket to the next power of two (>= 256) so forecast cdist and loops
+    # stay bounded to the live bank instead of 100k+ zero-padded rows.
     capacity = len(space().similarity_codebook.W)
-    missing = capacity - len(owner._bank_keys)
-    if missing < 0:
+    live = len(owner._bank_keys)
+    if live > capacity:
         raise ValueError('forecast bank exceeds its constructed inventory')
+    import util as _util
+    backend = getattr(_util, 'TheCompileBackend', 'none')
+    full_walk_compiled = (
+        bool(backend) and backend != 'none'
+        and not getattr(model, '_compiled_sentence_regions_only', False)
+    )
+    bucket = (
+        capacity if full_walk_compiled
+        else min(capacity, max(256, 1 << (live - 1).bit_length()))
+    )
+    missing = bucket - live
     from torch.nn.functional import pad
-    return (pad(owner._bank_keys, (0,0,0,missing)),
-            pad(owner._bank_orders, (0,missing), value=-1),
-            pad(owner._bank_addresses, (0,missing), value=-1))
+    return (pad(owner._bank_keys, (0, 0, 0, missing)),
+            pad(owner._bank_orders, (0, missing), value=-1),
+            pad(owner._bank_addresses, (0, missing), value=-1))
 
 
 def clock(language, like, bank):

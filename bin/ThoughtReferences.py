@@ -22,6 +22,15 @@ def open_slots(meaning, *, declared=None, selected=None):
     the ones still to be filled; its occupancy is part of the contract.
     An annotation cannot preserve an already filled reference.
     """
+    from Meaning import ConceptualMeaning
+
+    is_meaning = isinstance(meaning, ConceptualMeaning)
+    if declared is None and selected is None and is_meaning:
+        cached = meaning.__dict__.get('_open_slots_default')
+        if cached is not None:
+            return cached
+
+    mask_flags = meaning.role_mask_flags() if is_meaning else tuple(bool(x) for x in meaning.role_mask.tolist())
     result = []
     if selected is None:
         named = tuple(ref is not None for ref in meaning.role_refs)
@@ -30,14 +39,13 @@ def open_slots(meaning, *, declared=None, selected=None):
         # A not-yet-written clause carries its chosen native references.
         # Only their presence on occupied operands enters this read.
         slots = tuple(ref not in (-1, 0) for ref in selected)
-        occupied = meaning.role_mask.tolist() if any(slots) else slots
+        occupied = mask_flags if any(slots) else slots
         named = tuple(present and live for present, live in zip(slots, occupied, strict=True))
         any_named = any(named)
     data = bindings(meaning)
     forward_roles = {role for role, _ in data.get('_forward_references', ())}
-    if declared is None:
-        declared = data.get('_open_references', ())
-    for kind, role in declared:
+    raw_declared = data.get('_open_references', ()) if declared is None else declared
+    for kind, role in raw_declared:
         # Old checkpoints may retain the retired evidence annotation. It
         # denotes ignorance, never a free variable or something bind fills.
         if kind == 'evidence':
@@ -53,21 +61,30 @@ def open_slots(meaning, *, declared=None, selected=None):
             # marker; an address alone does not assert a successful bind.
             result.append((kind, role))
     if not data.get('_chain_view') and (meaning.sentence_kind == 'relation' or
-            (meaning.sentence_kind is None and int(meaning.role_mask.sum()) > 1)):
+            (meaning.sentence_kind is None and sum(mask_flags) > 1)):
         for role in range(3):
-            if (not bool(meaning.role_mask[role]) or
+            if (not mask_flags[role] or
                     (not named[role] and
                      (meaning.sentence_kind == 'relation' or any_named))):
                 result.append(('relation' if role == 1 else 'referent', role))
-    return tuple(dict.fromkeys(result))
+    out = tuple(dict.fromkeys(result))
+    if declared is None and selected is None and is_meaning:
+        object.__setattr__(meaning, '_open_slots_default', out)
+    return out
 
 
 def unresolved_operands_match(pattern, candidate):
     """An unresolved fixed operand is usable only by its exact reference."""
+    unresolved = bindings(candidate).get('_unresolved_operands', ())
+    if not unresolved:
+        return True
+    from Meaning import ConceptualMeaning
+    mask_flags = (pattern.role_mask_flags() if isinstance(pattern, ConceptualMeaning)
+                  else tuple(bool(x) for x in pattern.role_mask.tolist()))
     free = {role for kind, role in open_slots(pattern) if kind != 'evidence'}
-    return all(role in free or not bool(pattern.role_mask[role])
+    return all(role in free or not mask_flags[role]
                or pattern.role_refs[role] == reference
-               for role, reference in bindings(candidate).get('_unresolved_operands', ()))
+               for role, reference in unresolved)
 
 
 def has_open_slots(meaning):

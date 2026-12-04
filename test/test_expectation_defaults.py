@@ -53,8 +53,7 @@ def test_native_runtime_reports_pairs_without_accumulating_or_updating(tmp_path,
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setenv("MODEL_COMPILE", "none")
     model = _build_ladder_variant(tmp_path, "runtime_expectation", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
         ("<symbolFieldLossWeight>0.0</symbolFieldLossWeight>", "<symbolFieldLossWeight>0.1</symbolFieldLossWeight>"),
     ])
@@ -70,11 +69,18 @@ def test_native_runtime_reports_pairs_without_accumulating_or_updating(tmp_path,
     from nomination_fixtures import nominated_sentences; nominated_sentences(model, ["1 plus 2", "3 plus 4"])
     before = [p.detach().clone() for p in discourse.parameters()]
     try:
-        inputs = model.inputSpace.prepPackedInput([["1 plus 2", "3 plus 4"]])
-        with torch.enable_grad():
-            result, _ = model.runBatch(
-                train=False, batchSize=1, split="runtime",
-                batch_override=(inputs, torch.zeros(1, 1, 0)))
+        for idx, sent in enumerate(("1 plus 2", "3 plus 4")):
+            inputs = model.inputSpace.prepInput([sent])
+            with torch.enable_grad():
+                result, _ = model.runBatch(
+                    train=False, batchSize=1, split="runtime", source_rows=[[idx]],
+                    batch_override=(inputs, torch.zeros(1, 1, 0)))
+            if idx == 0:
+                model.flush_word_buffers()
+                model.dispatch_sentence_soft_reset([False])
+                model.dispatch_per_row_reset([False])
+                model.dispatch_soft_reset()
+                model.post_tick_compact()
         assert result is not None
         assert len(discourse.situation_references()) == 2
         assert not hasattr(discourse, '_inter_last_meaning')
@@ -98,8 +104,7 @@ def test_enable_after_disabled_construction_joins_optimizer_and_off_keeps_input_
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setenv("MODEL_COMPILE", "none")
     model = _build_ladder_variant(tmp_path, "toggle_expectation", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<symbolFieldLossWeight>0.0</symbolFieldLossWeight>", "<symbolFieldLossWeight>0.1</symbolFieldLossWeight>"),
         ("<training>", "<training><wordExpectation>false</wordExpectation>"),
     ])
@@ -120,9 +125,16 @@ def test_enable_after_disabled_construction_joins_optimizer_and_off_keeps_input_
             parameters = list(discourse._inter_predictor.parameters())
             before = [p.detach().clone() for p in parameters]
             count = len(discourse.situation_references())
-            inputs = model.inputSpace.prepPackedInput([["1 plus 2", "3 plus 4"]])
-            result, _ = model.runBatch(train=True, batchSize=1, optimizer=optimizer,
-                                      batch_override=(inputs, torch.zeros(1, 1, 0)))
+            for idx, sent in enumerate(("1 plus 2", "3 plus 4")):
+                inputs = model.inputSpace.prepInput([sent])
+                result, _ = model.runBatch(train=True, batchSize=1, optimizer=optimizer,
+                                          source_rows=[[idx]],
+                                          batch_override=(inputs, torch.zeros(1, 1, 0)))
+                model.flush_word_buffers()
+                model.dispatch_sentence_soft_reset([False])
+                model.dispatch_per_row_reset([False])
+                model.dispatch_soft_reset()
+                model.post_tick_compact()
             assert model._what_memory() is owner
             assert result.lossIn is not None
             changes = [not torch.equal(p, old) for p, old in zip(parameters, before)]
@@ -139,14 +151,13 @@ def test_enable_after_disabled_construction_joins_optimizer_and_off_keeps_input_
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
-def test_expectation_off_keeps_every_packed_closing_in_ltm(tmp_path, monkeypatch):
+def test_expectation_off_keeps_every_sentence_closing_in_ltm(tmp_path, monkeypatch):
     import Models
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setenv("MODEL_COMPILE", "none")
     model = _build_ladder_variant(tmp_path, "off_packed_memory", [
         ("<architecture>", "<architecture><ltmConsolidation>true</ltmConsolidation>"),
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
     ])
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False  # Input/storage probe has no answer target.
@@ -168,7 +179,7 @@ def test_expectation_off_keeps_every_packed_closing_in_ltm(tmp_path, monkeypatch
         if target is store:
             written.append(written_rows['root_occurrence'])
             from Occurrence import source_at
-            sources.append(source_at(model,kwargs['stream'],len(written)-1))
+            sources.append(source_at(model,kwargs['stream'],0))
         return row
 
     monkeypatch.setattr(Models, '_append_observed_meaning', capture)
@@ -176,9 +187,16 @@ def test_expectation_off_keeps_every_packed_closing_in_ltm(tmp_path, monkeypatch
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_sentences; nominated_sentences(model, ["1 plus 2", "3 plus 4"])
         before = len(store)
-        inputs = model.inputSpace.prepPackedInput([["1 plus 2", "3 plus 4"]])
-        model.runBatch(train=False, batchSize=1, split="runtime",
-                       batch_override=(inputs, torch.zeros(1, 1, 0)))
+        for idx, sent in enumerate(("1 plus 2", "3 plus 4")):
+            inputs = model.inputSpace.prepInput([sent])
+            model.runBatch(train=False, batchSize=1, split="runtime", source_rows=[[idx]],
+                           batch_override=(inputs, torch.zeros(1, 1, 0)))
+            if idx == 0:
+                model.flush_word_buffers()
+                model.dispatch_sentence_soft_reset([False])
+                model.dispatch_per_row_reset([False])
+                model.dispatch_soft_reset()
+                model.post_tick_compact()
         rows = [store.row(i) for i in range(before, len(store))]
         # An untrained reading can leave a bind unresolved and close as a
         # question. Both external closings must survive, independently of

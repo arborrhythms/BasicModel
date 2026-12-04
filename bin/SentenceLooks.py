@@ -369,6 +369,7 @@ class Looks:
         self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
         self.look_credit = None
         self.open_forecast = None
+        self.open_look = None
         # This path's kept field (the unit delay): look zero, and at the
         # last look what was one step back, observed and primed.
         self.opening_primed = self.opening_before = None
@@ -445,15 +446,17 @@ class Looks:
     @staticmethod
     def _replay_options(looks, index, turn):
         if looks.prior is None or not looks.prior._decision_count:
-            return None, None, None
+            return (torch.full((len(index),), -1, dtype=torch.long, device=index.device),
+                    torch.full((len(index),), -1, dtype=torch.long, device=index.device),
+                    torch.full((len(index),), -1, dtype=torch.long, device=index.device))
         previous = looks.prior._look_inputs.history.decisions
         count = looks.prior._decision_count
         slot = torch.as_tensor(turn, device=index.device).clamp_max(count - 1).reshape(1)
         action = previous['action'].index_select(0, slot)[0]
         bias = previous['biased'].index_select(0, slot)[0]
-        masked_action = None
         if looks.kept is not None:
             replay_grammar = looks.present & (turn < count)
+            masked_action = torch.full((len(index),), -1, dtype=torch.long, device=index.device)
         else:
             at = looks.draw.get('interpret_round', torch.full_like(index, -1))
             replay_grammar = ((turn < count)
@@ -461,7 +464,7 @@ class Looks:
                               & ((at < 0) | (turn < at)))
             masked_action = torch.where((turn < count) & (at == turn), action, -1)
         replay_action = torch.where(replay_grammar, action, -1)
-        replay_branch = replay_grammar | (masked_action != -1 if masked_action is not None else False)
+        replay_branch = replay_grammar | (masked_action != -1)
         replay_bias = torch.where(replay_branch, bias.long(), -1)
         return replay_action, masked_action, replay_bias
 
@@ -781,7 +784,7 @@ class Looks:
         self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
         owner = model._concept_owner()
         opened = model._sentence_open_fields[self.sid]
-        bank = model._sentence_bank = model.__dict__.get('_sentence_banks', {}).get(self.sid)
+        bank = model.perceptualSpace.set_sentence_bank(model.perceptualSpace.sentence_bank(self.sid))
         concepts = model._attention_word_concepts[:, :state.known.shape[1]]
         B, W = state.known.shape
         live = (state.spans[..., 1] > state.spans[..., 0]) & self.present[:, None]
@@ -853,9 +856,17 @@ class Looks:
         # Look zero is the open look: attend with attention fully open, the
         # part of a look before its interpretation (:meth:`_seen`). It
         # interprets nothing, consults no chooser and takes no round.
-        request = attend(model, self.present, open=True)
-        _, looked, lit = look(model, bank, request, own, open=True)
-        percepts, kept, place, where = self._seen(observation, bank, lit, looked, observation.last_where)
+        if self.prior is not None and getattr(self.prior, 'open_look', None) is not None:
+            percepts, kept, place, where, open_reading = self.prior.open_look
+            owner._open_read()
+            publish_look(owner, open_reading)
+        else:
+            request = attend(model, self.present, open=True)
+            _, looked, lit, open_reading = mapped_look(model, bank, request, own, open=True)
+            owner._open_read()
+            publish_look(owner, open_reading)
+            percepts, kept, place, where = self._seen(observation, bank, lit, looked, observation.last_where)
+            self.open_look = (percepts, kept, place, where, open_reading)
         observation.last_where = where
         self._look_inputs = LookInputs(own, memory, None if primed is None else primed[0], held,
                                        own.new_zeros(B, state.chooser.d_model), where,
@@ -950,6 +961,10 @@ class Looks:
             _V = int(owner.nVectors)
             _store.spread_indices(_V, own.device)
             definition_depth(_store, _V, _store.inventory_indices(_V, own.device))
+            owner._oz_keyed_rows(own.device)
+            owner._mark_bank_dynamic(bank)
+            if own.ndim >= 2 and own.shape[1] >= 2:
+                torch._dynamo.maybe_mark_dynamic(own, 1)
         target = None
         if self.supplied is not None:
             target = self._supplied(state)
@@ -967,6 +982,9 @@ class Looks:
             model, bank, request, own, concepts, state.known, unread, current,
             **({} if scheduled is None else dict(field_caps=self._native_field_caps)),
             **({} if scheduled is None or observed is None else dict(previous=observed.transpose(0, 1))))
+        if not perceived.keys and getattr(bank, 'row_keys', ()):
+            from dataclasses import replace as _dc_replace
+            perceived = _dc_replace(perceived, keys=bank.row_keys)
         next_field = at_rows(inventory_rows, look_field, int(owner.nVectors), len(rows))
         percepts, kept, place, where = self._seen(observation, bank, lit, looked, where, rows)
         prediction = surprise = costs = None

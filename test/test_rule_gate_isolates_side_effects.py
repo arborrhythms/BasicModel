@@ -37,12 +37,11 @@ def _build_gate_model(tmp_path):
     # nonempty lexical units than input bytes; construct that full bound.
     first = TheData.train_input[0]
     width = len(first.encode('utf8')) if isinstance(first, str) else int(first.ne(0).sum())
-    width = max(1, width)
+    width = 1 << (max(1, width) - 1).bit_length()
     text = Path(cfg).read_text()
-    for tag in ('serialWordCapacity', 'serialWordBuckets'):
-        old = f'<{tag}>8</{tag}>'
-        assert old in text
-        text = text.replace(old, f'<{tag}>{width}</{tag}>', 1)
+    old = '<occurrenceCapacity>8</occurrenceCapacity>'
+    assert old in text
+    text = text.replace(old, f'<occurrenceCapacity>{width}</occurrenceCapacity>', 1)
     path = tmp_path/'gate-model.xml'
     path.write_text(text)
     m, _ = BaseModel.from_config(str(path), data=TheData)

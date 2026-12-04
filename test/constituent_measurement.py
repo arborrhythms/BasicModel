@@ -81,8 +81,7 @@ def observe(model):
         for b, program in enumerate(value['entries']):
             if not bool(active[b]):
                 continue
-            source = (model.inputSpace._word_active_mask[b]
-                & (model.inputSpace._packed_sentence_ids[b] == sid)).nonzero().flatten().tolist()
+            source = model.inputSpace._word_active_mask[b].nonzero().flatten().tolist()
             relative = [source.index(p) if p in source else -1
                         for p in positions[b].tolist() if p >= 0]
             leaves[int(sid), b] = relative

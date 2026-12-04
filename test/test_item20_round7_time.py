@@ -22,7 +22,7 @@ def native(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_packed_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeypatch):
+def test_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeypatch):
     import SentenceTraining
     from PrependedSymbols import word_view
     model = native(tmp_path, monkeypatch)
@@ -32,11 +32,10 @@ def test_packed_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeyp
         sid = max(owner._sentence_ticks)
         tick = owner._sentence_ticks[sid]
         assert tick == owner.present()
-        ids = owner.inputSpace._packed_sentence_ids
         # A delimiter is read but names no symbol, so its symbol band holds
         # no time: the words of the sentence are those that are none.
         delimiters = owner.perceptualSpace._forward_input['unit_delimiters']
-        selected = (ids == sid) & owner.inputSpace._word_active_mask & ~delimiters
+        selected = owner.inputSpace._word_active_mask & ~delimiters
         assert selected.any()
         decoded = owner.when_encoding.decode_index(word_view(owner.inputSpace, 'symbol_when'))
         assert (decoded[selected] == tick).all()
@@ -47,15 +46,23 @@ def test_packed_sentences_tick_before_perception_on_one_ladder(tmp_path, monkeyp
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms
         nominated_forms(model, ['alpha beta'])
-        source = model.inputSpace.prepPackedInput([['alpha beta', 'beta alpha'], ['beta alpha']])
+        source0 = model.inputSpace.prepInput(['alpha beta', 'beta alpha'])
         with torch.no_grad():
             model.runBatch(train=False, batchSize=2,
-                batch_override=(source, torch.empty(2, 0)))
-        assert [sid for sid, _ in entries] == [0, 1]
+                batch_override=(source0, torch.empty(2, 0)))
+        assert (model._sentence_open_fields[0].when[..., 0] == entries[-1][1]).all()
+        model.flush_word_buffers()
+        model.dispatch_sentence_soft_reset([False, True])
+        model.dispatch_per_row_reset([False, True])
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+        source1 = model.inputSpace.prepInput(['beta alpha', ''])
+        with torch.no_grad():
+            model.runBatch(train=False, batchSize=2,
+                batch_override=(source1, torch.empty(2, 0)))
+        assert (model._sentence_open_fields[0].when[..., 0] == entries[-1][1]).all()
+        assert [sid for sid, _ in entries] == [0, 0]
         assert entries[1][1] > entries[0][1] > 0
-        for sid, tick in entries:
-            field = model._sentence_open_fields[sid]
-            assert (field.when[..., 0] == tick).all()
         store = model.symbolSpace.ltm_store
         stamped = store.time[:len(store)]
         for index in (store.episodic_concepts[:len(store)] >= 0).any((-1, -2)).nonzero().flatten():

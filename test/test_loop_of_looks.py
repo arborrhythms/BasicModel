@@ -212,33 +212,6 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
         model.End()
 
 
-def test_8_fourth_packed_sentence_can_use_the_shared_allowance(monkeypatch):
-    import ModelAttention
-    from test_sentence_owned_attention import prepared_model
-
-    model = prepared_model(monkeypatch, sentence=True)
-    model.attention_budget = 2
-    source = ['red', 'cat'] * 4
-    spans = [(4 * i, 4 * i + 3) for i in range(len(source))]
-    isp = model.inputSpace
-    isp._ar_embedded_N = torch.eye(2).repeat(4, 1)[None]
-    isp._word_active_mask = torch.ones(1, 8, dtype=torch.bool)
-    isp._packed_sentence_slot_mask = torch.ones(1, 4, dtype=torch.bool)
-    isp._packed_sentence_ids = torch.arange(4)[None].repeat_interleave(2, dim=1)
-    model.perceptualSpace._forward_input = dict(word_texts=[source], word_intervals=[spans])
-    ModelAttention.stage_input(model)
-    meter, = model._attention_meters
-    assert meter.remaining == 8
-    for sid in range(4):
-        state = model._attention_open(sentence=sid, spent_override=torch.tensor([meter.spent]))
-        live = (state.spans[..., 1] > state.spans[..., 0])[0].nonzero().flatten().tolist()
-        assert live == [2 * sid, 2 * sid + 1]
-        assert state.limit.item() == 2
-        meter.require('look', 2)
-        assert meter.remaining == 2 * (3 - sid)
-    assert meter.spent == 8
-
-
 def test_4_verbal_xor_offers_its_declared_interpretation():
     from test_mm_xor import _fresh_model
     model, _, _ = _fresh_model('data/XOR_grammar.xml')

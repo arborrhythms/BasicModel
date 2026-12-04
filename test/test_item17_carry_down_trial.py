@@ -144,7 +144,7 @@ def test_b_a_sentence_of_more_than_256_occurrences(lesson, monkeypatch):
     capacity = O // 4
     import BasicPercepts
     monkeypatch.setattr(BasicPercepts, 'attended_capacity', lambda: capacity)
-    model._sentence_bank = bank
+    model.perceptualSpace.set_sentence_bank(bank)
     concept, = word_rows(model, 'is')
     request = owner.similarity_codebook.W.new_zeros(int(owner.nVectors), 1, 2)
     request[concept, 0, 0] = 1.

@@ -92,14 +92,11 @@ def test_cached_backward_supports_retained_reads_after_an_ordinary_step(monkeypa
 
 
 def _held_final_field(model, roots, offset=0.):
-    """Keep the last presented field as an independent differentiable input."""
-    ids = model.inputSpace._packed_sentence_ids
-    index = ids.amax(-1).clamp_min(0)
-    field = roots.gather(1, index[:, None, None].expand(-1, 1, roots.shape[-1]))[:, 0]
+    """Keep the presented field as an independent differentiable input."""
+    field = roots[:, 0]
     end = (field.detach().reshape_as(model._tensor_final_end_slots).clone() + offset).requires_grad_()
-    positions = torch.arange(roots.shape[1], device=roots.device)[None]
-    held = torch.where((positions == index[:, None])[..., None], end.flatten(1)[:, None], roots)
-    depth = model._tensor_sentence_roots_depth.gather(1, index[:, None])[:, 0].clone()
+    held = end.flatten(1)[:, None]
+    depth = model._tensor_sentence_roots_depth[:, 0].clone()
     return held, end, depth
 
 
@@ -155,22 +152,20 @@ def test_reconstruction_compile_retains_buffers_for_joint_gradient_reads(tmp_pat
     from Models import _ensure_grad_anchors
     from torch._functorch import config
     from test_meronomy_ladder import _build_ladder_variant
-    from test_reverse_traversal import _stage_packed
+    from test_reverse_traversal import _stage_sentences
     import util
 
     monkeypatch.setattr(util, "TheCompileBackend", "eager")
     monkeypatch.setenv("BASICMODEL_RECON_PLACEMENT", "compiled")
     _ensure_grad_anchors(torch.device("cpu"))
     model = _build_ladder_variant(tmp_path, "retained_recon", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>32</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>32</serialWordBuckets>"),
-        ("<packSentences>false</packSentences>",
-         "<packSentences>false</packSentences>\n      <reconstructInLoop>true</reconstructInLoop>")])
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>32</occurrenceCapacity>"),
+        ("<training>", "<training>\n      <reconstructInLoop>true</reconstructInLoop>")])
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model._install_unit_span_fn()
     try:
-        _stage_packed(model, [["aa bb cc", "dd ee ff", "gg hh ii"]])
+        _stage_sentences(model, ["aa bb cc"])
         from reading_fixtures import use_eager_reading
         with pytest.MonkeyPatch.context() as staging, torch.no_grad():
             use_eager_reading(staging)

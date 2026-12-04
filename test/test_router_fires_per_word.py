@@ -56,7 +56,7 @@ def _write_config_with_overrides(base_config_path, symbolic_order=1,
         # Use word-major perception so the traversal capacity is independent
         # of this fixture's eight-slot conceptual workspace.
         inject += (f"\n    <serialObjectMeta>true</serialObjectMeta>"
-                   f"\n    <serialWordCapacity>{word_capacity}</serialWordCapacity>")
+                   f"\n    <occurrenceCapacity>{word_capacity}</occurrenceCapacity>")
         text = text.replace("<PartSpace>", "<PartSpace><synthesis>meronomy</synthesis>", 1)
         for section, element in (("InputSpace", "nOutput"), ("PartSpace", "nInput")):
             text = re.sub(

@@ -10,8 +10,7 @@
     <mereologyRaise>true</mereologyRaise>
     <serialObjectMeta>true</serialObjectMeta>
     <sentenceProtocol>false</sentenceProtocol>
-    <serialWordCapacity>256</serialWordCapacity>
-    <serialWordBuckets>256</serialWordBuckets>
+    <occurrenceCapacity>256</occurrenceCapacity>
     <serialResidualPartCapacity>64</serialResidualPartCapacity>
     <sigmaPi>butterfly</sigmaPi>
     <transformChooserHidden>0</transformChooserHidden>
@@ -38,8 +37,7 @@
       <branchDiagnosticsEvery>1</branchDiagnosticsEvery>
       <numEpochs>1</numEpochs>
       <seed>42</seed>
-      <batchSize>28</batchSize>
-      <packSentences>false</packSentences>
+      <batchSize>0</batchSize>
       <numWorkers>2</numWorkers>
       <learningRate>0.0005</learningRate>
       <conceptualContextLearningRate>0</conceptualContextLearningRate>

@@ -284,7 +284,7 @@ def test_native_typed_slots_and_composed_whole_keep_the_basic_member_pullback(tm
                     held['whole'] = whole
             return result
         monkeypatch.setattr(model, '_stage_serial_concept_rows', staged)
-        model.forward(model.inputSpace.prepPackedInput([['a b']]))
+        model.forward(model.inputSpace.prepInput(['a b']))
         bank = held.get('bank')
         assert isinstance(bank, BasicSpanWholes)
         slot_gradient, gradient, whole = held['slot'], held['compose'], held['whole']

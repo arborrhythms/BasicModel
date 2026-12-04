@@ -60,7 +60,8 @@ def admit_stage(model, dataset, source_rows):
     """The training stage boundary precedes native input construction."""
     if not isinstance(dataset, CurriculumStreamDataset):
         return
-    rows = [i for stream in source_rows for i in stream]
+    rows = [i for stream in source_rows
+            for i in (stream if isinstance(stream, (list, tuple)) else (() if stream is None else (stream,)))]
     stages = {index for index,(lo,hi,_) in enumerate(dataset._stage_windows)
               if any(lo <= i < hi for i in rows)}
     if len(stages) != 1:
@@ -197,13 +198,13 @@ class CurriculumStreamDataset(SentenceStreamDataset):
     """Finish a stage in every stream before advancing to the next stage.
 
     Whole documents are partitioned into contiguous stream windows within
-    each stage. Uneven tails and stages smaller than the stream count are
-    retained, using the packed cursor's existing empty-row masks.
+    each stage, reading one complete sentence per stream row. Uneven tails
+    and stages smaller than the stream count leave drained rows empty.
     """
     def __init__(self, inputs, num_streams, *, stages, document_ids,
                  outputs=None, slab_bytes=None):
         if slab_bytes is not None:
-            raise ValueError('curriculum requires complete-sentence packing')
+            raise ValueError('curriculum requires complete-sentence reading')
         super().__init__(inputs, num_streams, outputs=outputs, document_ids=document_ids)
         if len(stages) != len(inputs) or document_ids is None:
             raise ValueError('curriculum needs stage and document addresses for every sentence')
@@ -243,7 +244,7 @@ class CurriculumStreamDataset(SentenceStreamDataset):
         return dict(version=1, streams=self.num_streams, sentences=len(self.inputs),
                     source=self.source_token, layout=self._layout_token,
                     stage=self._stage_index,
-                    steps=None if self._packed_steps is None else list(self._packed_steps))
+                    steps=None if self._stream_steps is None else list(self._stream_steps))
 
     def restore_cursor(self, state):
         fixed = self.cursor_state()
@@ -257,42 +258,33 @@ class CurriculumStreamDataset(SentenceStreamDataset):
                 or any(type(step) is not int or not 0 <= step <= end - start
                        for step, (start, end) in zip(steps, self._stage_windows[stage][2]))):
             raise ValueError('invalid curriculum resume positions')
-        self._stage_index, self._packed_steps = stage, None if steps is None else list(steps)
+        self._stage_index, self._stream_steps = stage, None if steps is None else list(steps)
         self.last_source_indices = None
 
-    def _packed_window(self, stream):
+    def _stream_window(self, stream):
         return self._stage_windows[self._stage_index][2][stream]
 
-    def _packed_boundary(self, previous, current):
-        return self.document_ids[previous] != self.document_ids[current]
-
     def _stage_done(self):
-        return self._packed_steps is not None and all(
+        return self._stream_steps is not None and all(
             step == end - start for step, (start, end) in
-            zip(self._packed_steps, self._stage_windows[self._stage_index][2]))
+            zip(self._stream_steps, self._stage_windows[self._stage_index][2]))
 
-    def next_packed_tick(self, *args, **kwargs):
+    def next_tick(self, *args, **kwargs):
         if self._stage_done() and self._stage_index + 1 < len(self._stage_windows):
             self._stage_index += 1
-            self._packed_steps = None
-        return super().next_packed_tick(*args, **kwargs)
-
-    def packed_done(self):
-        return self._stage_index + 1 == len(self._stage_windows) and self._stage_done()
+            self._stream_steps = None
+        return super()._sentence_next_tick(*args, **kwargs)
 
     def all_done(self):
-        return self.packed_done()
-
-    def next_tick(self):
-        raise ValueError('curriculum requires packSentences=true')
+        return self._stage_index + 1 == len(self._stage_windows) and self._stage_done()
 
     def __iter__(self):
-        raise ValueError('curriculum requires the packed sentence cursor')
+        raise ValueError('curriculum requires the sentence cursor')
 
     def reset_cursor(self):
         super().reset_cursor()
         self._stage_index = 0
 
     def progress(self):
-        consumed = self._stage_windows[self._stage_index][0] + sum(self._packed_steps or ())
+        consumed = self._stage_windows[self._stage_index][0] + sum(self._stream_steps or ())
         return consumed / len(self.inputs)

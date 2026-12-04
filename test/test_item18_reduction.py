@@ -403,7 +403,7 @@ def test_43_kept_sentence_field_retains_its_occurrence_reference(tmp_path, monke
         # training); the lesson's episodes are forgotten, its weights kept.
         present(model, ['alpha'] * 16, model.getOptimizer(lr=1e-3))
         model.symbolSpace.ltm_store.reset()
-        inputs = model.inputSpace.prepPackedInput([['alpha']])
+        inputs = model.inputSpace.prepInput(['alpha'])
         model.runBatch(train=False, batchSize=1, split='runtime',
                        batch_override=(inputs, torch.zeros(1, 1, 0)))
         store = model.symbolSpace.ltm_store

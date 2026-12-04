@@ -39,8 +39,7 @@ def initial_counter(config):
         whole_space=section,
         when_ladder_periods=_ladder_periods(cfg['SymbolSpace']['ltmCapacity']),
         byte_capacity=int(cfg['InputSpace']['nOutput']),
-        root_slots=min(int(cfg['architecture']['serialWordCapacity']),
-                       InputSpace.PACKED_SENTENCE_SLOTS))
+        root_slots=1)
 
 
 def peak_bytes():
@@ -82,14 +81,14 @@ def audit(manifest, output, *, streams, word_capacity, config, max_docs=None, ma
     counter, counter_record = initial_counter(config)
     report['packing'] = counter_record
     cursor = data.data_loader('train', streams).dataset
-    options = dict(max_bytes=counter_record['byte_capacity'],
-                   max_sentences=counter_record['root_slots'])
+    options = dict(max_bytes=counter_record['byte_capacity'])
     ticks, consumed, checksum = 0, 0, hashlib.sha256()
     stage_counts, checkpoints = Counter(), []
     previous_stage = None
-    while not cursor.packed_done():
+    while not cursor.all_done():
         try:
-            rows, _targets, ends = cursor.next_packed_tick(word_capacity, counter, **options)
+            rows, _targets, ends = cursor.next_tick(
+                max_words=word_capacity, word_counter=counter, **options)
         except ValueError as error:
             report.update(packed_ticks=ticks, consumed_train_sentences=consumed,
                           status='capacity_failure', error=str(error), peak_bytes=peak_bytes(),
@@ -108,7 +107,7 @@ def audit(manifest, output, *, streams, word_capacity, config, max_docs=None, ma
         ticks += 1
     expected = len(data.train_input)
     # Empty/nonword-only inputs deliberately consume no transaction in the
-    # existing packed cursor. Report them explicitly rather than silently
+    # sentence cursor. Report them explicitly rather than silently
     # treating them as witnessed sentences.
     nonword = sum(counter(text) < 1 for text in data.train_input)
     if consumed != expected - nonword:
@@ -116,8 +115,8 @@ def audit(manifest, output, *, streams, word_capacity, config, max_docs=None, ma
     cursor.reset_cursor()
     by_tick = {check['skip_ticks']: check for check in checkpoints}
     replay_checksum, replay_ticks = hashlib.sha256(), 0
-    while not cursor.packed_done():
-        cursor.next_packed_tick(word_capacity, counter, **options)
+    while not cursor.all_done():
+        cursor.next_tick(max_words=word_capacity, word_counter=counter, **options)
         sources = cursor.last_source_indices
         replay_checksum.update(json.dumps(sources, separators=(',', ':')).encode() + b'\n')
         if replay_ticks in by_tick and sources != by_tick[replay_ticks]['source_rows']:

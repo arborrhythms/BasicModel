@@ -1,5 +1,5 @@
 """Basic-level occurrences and their promoted, fixed-capacity percept table."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import torch
 from torch import nn
@@ -88,6 +88,10 @@ class PerceptBank:
     # by the level of the alphabet it falls to (:meth:`BasicPercepts.fall`).
     # ``None``: a sentence's bank.
     values: torch.Tensor = None
+    # Promoted rows of an attached image and where its occurrences/readings/rows
+    # start in a unified sentence+image bank ``(O_text, K_text, R_text)``.
+    image_rows: tuple = ()
+    image_offset: tuple = None
     # Derived from this table’s spans. Replacing its geometry starts a fresh scope.
     scope: torch.Tensor = field(default=None, init=False, repr=False, compare=False)
     # Request-independent Pi reads, scoped to this sentence's opening:
@@ -110,6 +114,24 @@ class PerceptBank:
                            if self.rows else self.table.new_empty(0, dtype=torch.long))
         object.__setattr__(self, 'where_meta', None)
         object.__setattr__(self, 'rows_read_meta', None)
+
+    def lookup_rows(self, rows, *, valid=None):
+        """Read held percept codes for ``rows`` from this sentence bank (no fallback)."""
+        from Meaning import require_sentence_tensor
+        rows = torch.as_tensor(rows, device=self.codes.device, dtype=torch.long)
+        valid = (torch.ones_like(rows, dtype=torch.bool) if valid is None
+                 else valid.to(device=rows.device, dtype=torch.bool))
+        if not self.rows:
+            require_sentence_tensor(~valid.any(), 'missing basic percept in sentence bank')
+            return self.codes.new_zeros(*rows.shape, self.width)
+        names = self.row_ids.to(device=rows.device)
+        codes_table = self.codes.to(device=rows.device)
+        if len(self.rows) > 1 and any(a > b for a, b in zip(self.rows, self.rows[1:])):
+            names, order = torch.sort(names)
+            codes_table = codes_table.index_select(0, order)
+        at = torch.searchsorted(names, rows.contiguous()).clamp_max(names.shape[0] - 1)
+        require_sentence_tensor((~valid | (names[at] == rows)).all(), 'missing basic percept in sentence bank')
+        return torch.where(valid[..., None], codes_table[at], 0.)
 
 
 @dataclass(frozen=True)
@@ -2304,6 +2326,99 @@ class BasicPercepts(nn.Module):
         A reading's value is the greatest over the attended percepts it
         holds."""
         from PerceptField import PerceptField
+        if bank.image_offset is not None:
+            O_text, K_text, R_text = bank.image_offset
+            text_bank = replace(
+                bank,
+                rows=bank.rows[:R_text],
+                codes=bank.codes[:R_text],
+                span=bank.span[:, :O_text],
+                token=bank.token[:, :O_text],
+                time=bank.time[:, :O_text],
+                table=bank.table[:, :O_text],
+                activity=bank.activity[:, :O_text],
+                where=bank.where[:, :K_text],
+                when=bank.when[:, :K_text],
+                when_band=None if bank.when_band is None else bank.when_band[:, :K_text],
+                things=None,
+                values=None,
+                image_rows=(),
+                image_offset=None,
+            )
+            if look is not None or fixation is not None:
+                text_act = None if activity is None else activity[:, :O_text]
+                return self.read_bank(text_bank, text_act, look=look, fixation=fixation)
+            sentence = self.read_bank(text_bank, None if activity is None else activity[:, :O_text])
+            B, O_total = bank.token.shape
+            O_img = O_total - O_text
+            img_rows = tuple(bank.image_rows)
+            pos_map = {r: i for i, r in enumerate(bank.rows)}
+            img_codes = (
+                bank.codes.index_select(
+                    0, torch.tensor([pos_map[r] for r in img_rows],
+                                    dtype=torch.long, device=bank.codes.device))
+                if img_rows else bank.codes.new_empty(0, bank.width)
+            )
+            img_token = bank.token[:, O_text:]
+            img_token = torch.where(img_token >= 0, img_token - K_text, -1)
+            img_things = (
+                None if bank.things is None else tuple(
+                    tuple((o - O_text, tuple((off, p - O_text) for off, p in members))
+                          for o, members in stream)
+                    for stream in bank.things
+                )
+            )
+            img_bank = replace(
+                bank,
+                rows=img_rows,
+                codes=img_codes,
+                span=bank.span[:, O_text:],
+                token=img_token,
+                time=bank.time[:, O_text:],
+                table=bank.table[:, O_text:],
+                activity=(bank.activity if activity is None else activity)[:, O_text:],
+                where=bank.where[:, K_text:],
+                when=bank.when[:, K_text:],
+                when_band=None,
+                things=img_things,
+                values=None if bank.values is None else bank.values[:, O_text:],
+                image_rows=(),
+                image_offset=None,
+            )
+            events_img = (
+                self.value_events(img_bank) if img_rows
+                else img_bank.table.new_zeros(0, B, O_img, 2)
+            )
+            lanes_img = self.read_values(img_bank, events_img)
+            own = set(img_rows)
+            N = len(bank.rows)
+            K_img = lanes_img.shape[2]
+            kept = torch.tensor([key[1] not in own for key in sentence.keys], device=lanes_img.device)
+            position = torch.tensor(
+                [pos_map[row] for row in img_rows], device=lanes_img.device, dtype=torch.long)
+            pad = lambda x, n: F.pad(x, (0, 0, 0, 0, 0, 0, 0, n))
+            values = torch.cat((
+                pad(sentence.values * kept[:, None, None, None].to(sentence.values), N - len(sentence.keys)),
+                lanes_img.new_zeros(N, B, K_img, 2).index_copy(0, position, lanes_img.to(sentence.values)),
+            ), 2)
+            events = torch.cat((
+                pad(sentence.events * kept[:, None, None, None].to(sentence.events), N - len(sentence.keys)),
+                events_img.new_zeros(N, B, O_img, 2).index_copy(0, position, events_img.to(sentence.events)),
+            ), 2)
+            boundaries = None if sentence.boundaries is None else F.pad(
+                sentence.boundaries * kept[None, :, None, None, None].to(sentence.boundaries),
+                (0, 0, 0, K_img, 0, 0, 0, N - len(sentence.keys)))
+            occurrence = torch.arange(O_img, device=bank.token.device)[None] + O_text
+            real_img = img_token >= 0
+            reading = torch.cat((sentence.reading, torch.where(real_img, bank.token[:, O_text:], -1)), 1)
+            index = torch.cat((sentence.index, torch.where(real_img, occurrence, -1)), 1)
+            return PerceptField(
+                bank.row_keys, values, events, bank.span.to(sentence.spans),
+                bank.where.to(sentence.where), bank.when.to(sentence.when),
+                sentence.percept_where,
+                None if sentence.when_band is None else bank.when_band.to(sentence.when_band),
+                boundaries, sentence.parts, reading, index, sentence.narrowed,
+            )
         basis = bank.read_basis if look is None else None
         if look is None:
             look = attended(bank)
@@ -2356,13 +2471,16 @@ class BasicPercepts(nn.Module):
                 events = self.read_where(own, rows, where_meta=where_meta)
                 values = self.read_where(by_reading(own), rows, where_meta=where_meta)
             else:
-                lanes = list(own)
-                # Members come before the conjunctions over them.
-                members = [('bp', r) for r in rows]
-                for n, row in enumerate(rows):
-                    if row in self.conjunctions:
-                        lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
-                events = torch.stack(lanes)
+                if not self.conjunctions:
+                    events = own
+                else:
+                    lanes = list(own)
+                    # Members come before the conjunctions over them.
+                    members = [('bp', r) for r in rows]
+                    for n, row in enumerate(rows):
+                        if row in self.conjunctions:
+                            lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
+                    events = torch.stack(lanes)
                 values = by_reading(events)
             boundaries = torch.stack((by_reading(torch.stack((part * at, torch.zeros_like(at)), -1)),
                                       by_reading(torch.stack((part * whole * at, torch.zeros_like(at)), -1))))
@@ -2370,9 +2488,13 @@ class BasicPercepts(nn.Module):
             events = look.table.new_zeros(0, B, A, 2)
             values = look.table.new_zeros(0, B, K, 2)
             boundaries = values.new_zeros(2, *values.shape)
-        row_keys = getattr(bank, 'row_keys', None) or tuple(('bp', row) for row in rows)
+        if torch.compiler.is_compiling() and getattr(bank, 'row_ids', None) is not None:
+            row_keys = ()
+        else:
+            row_keys = bank.row_keys if getattr(bank, 'row_keys', None) is not None else tuple(('bp', row) for row in rows)
         return PerceptField(row_keys, values, events, look.span,
-            where, when, None, band, boundaries, None, token, look.index, scope is not None)
+            where, when, None, band, boundaries, None, token, look.index, scope is not None,
+            row_tensor=getattr(bank, 'row_ids', None))
 
     def intensity_what(self, values):
         """Look up intensity codes without admitting a new level.
@@ -2631,8 +2753,14 @@ class BasicPercepts(nn.Module):
                 lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
         return torch.stack(lanes)
 
-    def lookup_rows(self, rows, *, valid=None, candidates=None):
+    def lookup_rows(self, rows, *, valid=None, candidates=None, from_bank=False):
         from Meaning import require_sentence_tensor
+        if from_bank:
+            bank_fn = getattr(self, '_active_sentence_bank_fn', None)
+            bank = None if bank_fn is None else bank_fn()
+            if bank is None or bank.codes is None:
+                raise ValueError('no active sentence percept bank')
+            return bank.lookup_rows(rows, valid=valid)
         rows = torch.as_tensor(rows, device=self.value_codes.device, dtype=torch.long)
         valid = torch.ones_like(rows, dtype=torch.bool) if valid is None else valid
         require_sentence_tensor((~valid | ((rows >= 0) & (rows < len(self.index)))).all(),

@@ -409,22 +409,16 @@ def test_actual_operation_trace_supplies_relative_capacity_without_a_reparse():
     model.symbolSpace.current_rules = {}
     relative = _forward_relative_rule_id()
     model.symbolSpace.conceptualSpace._anchored_pids = {123: 'equal'}
-    model.perceptualSpace._forward_input = {'indices': torch.tensor([[123]])}
-    model.inputSpace._word_active_mask = torch.ones(1, 4, dtype=torch.bool)
-    model.inputSpace._packed_sentence_ids = torch.tensor([[0, 0, 1, 1]])
-    model._prepare_reconstruction_choices(1, 4, torch.device('cpu'))
+    model.perceptualSpace._forward_input = {'indices': torch.tensor([[123], [123]])}
+    model.inputSpace._word_active_mask = torch.ones(2, 4, dtype=torch.bool)
+    model._prepare_reconstruction_choices(2, 4, torch.device('cpu'))
     trace = model._reconstruction_stack()
     trace._choice_rule_ids[0, 3] = relative
     trace._choice_mask[0, 3] = True
-    assert model._sentence_relative_mask(1, word=1).tolist() == [True]
-    assert model._sentence_relative_mask(1, word=2).tolist() == [False]
-    assert model._sentence_relative_mask(1).tolist() == [False]
-    trace._choice_rule_ids[0, 9] = relative
-    trace._choice_mask[0, 9] = True
-    assert model._sentence_relative_mask(1).tolist() == [True]
-    assert Language.sentence_relative_mask(model.symbolSpace, 1).tolist() == [True]
+    assert model._sentence_relative_mask(2).tolist() == [True, False]
+    assert Language.sentence_relative_mask(model.symbolSpace, 2).tolist() == [True, False]
     model.symbolSpace.conceptualSpace._anchored_pids = {}
-    assert model._sentence_relative_mask(1).tolist() == [False]
+    assert model._sentence_relative_mask(2).tolist() == [False, False]
 
 
 def test_relative_trace_read_is_fullgraph_and_ignores_unselected_candidates():

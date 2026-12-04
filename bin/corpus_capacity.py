@@ -320,7 +320,7 @@ def train_brick(config, output, *, complete_prefix=False):
     try:
         init_config(path=str(config),defaults_path=str(Path(ProjectPaths.DATA_DIR)/'model.xml'))
         cfg=TheXMLConfig.data
-        if cfg['architecture']['training']['batchSize']!=28 or cfg['architecture']['serialWordCapacity']!=256:
+        if cfg['architecture']['training']['batchSize']!=28 or cfg['architecture']['occurrenceCapacity']!=256:
             raise ValueError('capacity training requires declared B28/W256')
         selection=dict(cfg['architecture']['data'])
         TheData.load(selection['dataset'],dat=selection,max_docs=selection['maxDocs'],

@@ -29,10 +29,8 @@ def _build_gate_model():
     import tempfile
     import xml.etree.ElementTree as ET
     tree = ET.parse(cfg)
-    # The unchanged sampled fixture has 19 word events; the next declared
-    # bucket is 32. Allocate it before construction, never resize at staging.
-    for name in ('serialWordCapacity', 'serialWordBuckets'):
-        tree.getroot().find('.//' + name).text = '32'
+    # The unchanged sampled fixture has 19 word events; next power-of-two capacity is 32.
+    tree.getroot().find('.//occurrenceCapacity').text = '32'
     path = Path(tempfile.mkdtemp()) / 'static_loop.xml'
     tree.write(path, encoding='unicode')
     cfg = str(path)

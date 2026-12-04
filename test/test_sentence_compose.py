@@ -1,33 +1,11 @@
-"""The closing is the transaction boundary, including ragged packed rows."""
+"""The closing is the transaction boundary across successive sentence bricks."""
 import torch
 import pytest
 
 
-def test_cached_perception_keeps_original_values_across_parameter_updates():
-    from SentenceCompose import saved_sentence_values
-    parameter = torch.nn.Parameter(torch.tensor([2., 3.]))
-    x = torch.tensor([5., 7.], requires_grad=True)
-    with saved_sentence_values((parameter,)):
-        cache = x * parameter
-        first = cache.square().sum()
-        first.backward(retain_graph=True)
-        old_gradient = x.grad.clone()
-        with torch.no_grad():
-            parameter.add_(10)
-        x.grad = None
-        parameter.grad = None
-        cache.square().sum().backward()
-        torch.testing.assert_close(x.grad, old_gradient)
-        torch.testing.assert_close(parameter.grad, 2 * x.detach().square() * torch.tensor([2., 3.]))
-
-
-
-
-
-
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize('compiled', [False, pytest.param(True, marks=pytest.mark.slow)])
-def test_real_packed_ends_train_before_the_next_sentence(tmp_path, monkeypatch, compiled):
+def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, compiled):
     from test_compiled_word_chunk import _tiny_canonical_model
     from test_reverse_traversal import _select_completed_binary_path
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
@@ -65,20 +43,23 @@ def test_real_packed_ends_train_before_the_next_sentence(tmp_path, monkeypatch, 
         monkeypatch.setattr(SentenceCompose, 'compile_word_brick',
             lambda fn, *, initial_phase=None: guarded_compile(
                 fn, initial_phase=initial_phase, backend='eager', fullgraph=True))
-    # Sentence ends land at different word columns in the two rows; the
-    # first row's one-word sentence also exercises its dedicated closing trace.
+    # Sentence ends land at different word columns in the two rows; successive
+    # bricks also exercise document-spanning predecessor continuity.
     # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
-    from nomination_fixtures import nominated_sentences; nominated_sentences(model, [['a', 'c d'], ['e f', 'g']])
-    raw = model.inputSpace.prepPackedInput([['a', 'c d'], ['e f', 'g']])
+    from nomination_fixtures import nominated_sentences
+    nominated_sentences(model, [['a', 'c d'], ['e f', 'g']])
+    bricks = [['a', 'e f'], ['c d', 'g']]
     events = []
     candidates, prior_context = {}, []
+    brick_index = [0]
     path_cost = model._sentence_path_cost
     def controlled_cost(path, sid, active, **kwargs):
+        b_idx = brick_index[0]
         cost, recon, observation = path_cost(path, sid, active, **kwargs)
         alternative = model._sentence_trial == 'explore'
-        candidates[sid, alternative] = observation
-        if sid == 1:
-            # The second sentence sees exactly the chain committed by the
+        candidates[b_idx, alternative] = observation
+        if b_idx == 1:
+            # The second brick sees exactly the chain committed by the
             # first, including its occurrence identity, in both trials.
             disc = model.symbolSpace.expectation
             assert tuple(tuple(row) for row in disc._inter_context_occurrences) == prior_context[0]
@@ -103,8 +84,8 @@ def test_real_packed_ends_train_before_the_next_sentence(tmp_path, monkeypatch, 
         # Input staging also builds a detached reporting slab. Count the
         # live word perception shared by the two compose/backward paths.
         if torch.is_grad_enabled() and not torch.compiler.is_compiling():
-            perceived.append((len(model._sentence_fields), model._sentence_trial))
-            if len(model._sentence_fields) == 1:
+            perceived.append((brick_index[0], model._sentence_trial))
+            if brick_index[0] == 1:
                 disc = model.symbolSpace.expectation
                 assert tuple(tuple(row) for row in disc._inter_context_occurrences) == prior_context[0]
         return perceive(*args, **kwargs)
@@ -121,22 +102,23 @@ def test_real_packed_ends_train_before_the_next_sentence(tmp_path, monkeypatch, 
     commit = model._commit_sentence
     committed = {}
     def observe(*args):
-        events.append(('commit', args[1]))
+        b_idx = brick_index[0]
+        events.append(('commit', b_idx))
         result = commit(*args)
         disc = model.symbolSpace.expectation
         context = tuple(tuple(row) for row in disc._inter_context_occurrences)
         # Each stream holds its kept sentence occurrences. Document covers
         # are retired; the last frame remains the just-kept reading.
-        assert [len(row) for row in context] == [args[1] + 1] * 2
+        assert [len(row) for row in context] == [b_idx + 1] * 2
         assert all(occurrence is not None for row in context for occurrence in row)
         for b, alternative in enumerate((True, False)):
-            expected = candidates[args[1], alternative]
+            expected = candidates[b_idx, alternative]
             # Context reads the retained occurrence/Part view after STM1
             # dissolves; it does not retain the trial's wide operand array.
             stored = model.symbolSpace.ltm_store.meaning_of(
                 model.symbolSpace.ltm_store.location(context[b][-1]))
             roles, occupied = stored.roles, stored.role_mask
-            committed[args[1], b] = roles.detach().clone(), occupied.clone()
+            committed[b_idx, b] = roles.detach().clone(), occupied.clone()
             depth, payload, mask = disc._read_context(b)[0][-1]
             # Inter-sentence context carries the occurrence's regional point.
             # The retained field above still has the complete relation.
@@ -148,34 +130,32 @@ def test_real_packed_ends_train_before_the_next_sentence(tmp_path, monkeypatch, 
                 assert mask[0]
                 torch.testing.assert_close(payload[0], point)
             assert not payload[~mask].any()
-        if args[1] == 0:
+        if b_idx == 0:
             prior_context.append(context)
         return result
     monkeypatch.setattr(model, '_commit_sentence', observe)
     try:
-        model.runBatch(train=True, optimizer=optimizer, batchSize=2,
-            batch_override=(raw, torch.empty(2, 0)), split='runtime')
-        assert [e[0] for e in events] == ['commit', 'step'] * 2
-        assert len(model._sentence_winners) == 2
-        assert all(cost.shape == (2, 2) for cost in model._sentence_trial_costs)
-        assert set(model._last_understanding.sentence_fields) == {0, 1}
-        assert model._training_step_count == 1
-        for sid in range(2):
-            assert model._sentence_winners[sid].tolist() == [True, False]
+        for b_idx, row_texts in enumerate(bricks):
+            brick_index[0] = b_idx
+            raw = model.inputSpace.prepInput(row_texts)
+            model.runBatch(train=True, optimizer=optimizer, batchSize=2,
+                batch_override=(raw, torch.empty(2, 0)), split='runtime')
+            model.flush_word_buffers()
+            model.dispatch_sentence_soft_reset([False, False] if b_idx == 0 else [True, True])
+            model.dispatch_per_row_reset([False, False] if b_idx == 0 else [True, True])
+            model.dispatch_soft_reset()
+            model.post_tick_compact()
             for b, alternative in enumerate((True, False)):
-                expected = candidates[sid, alternative]['clauses'][b]
-                actual = model._last_understanding.sentence_fields[sid][b]
-                roles, occupied = committed[sid, b]
+                actual = model._last_understanding.sentence_fields[0][b]
+                roles, occupied = committed[b_idx, b]
                 torch.testing.assert_close(actual.meaning.roles, roles)
                 torch.testing.assert_close(actual.meaning.role_mask, occupied)
                 assert not hasattr(actual, 'actions')
+        assert [e[0] for e in events] == ['commit', 'step'] * 2
+        assert model._training_step_count == 2
         if not compiled:
-            # One perception for each word's first arrival at a look: the
-            # rows read their first words at the first look and the two-word
-            # row its second at the next. Every call of a sentence sees
-            # exactly the sentences committed before it, and the explore
-            # path reuses those perceptions without a call.
-            assert [count for count, _ in perceived] == [0, 0, 1, 1, 1]
+            assert perceived and [count for count, _ in perceived] == sorted(count for count, _ in perceived)
+            assert {count for count, _ in perceived} == {0, 1}
             assert all(trial == 'exploit' for _, trial in perceived), perceived
     finally:
         model.End()

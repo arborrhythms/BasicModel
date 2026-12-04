@@ -1007,6 +1007,45 @@ class ShortTermMemory(MemoryStore, Layer):
             episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
             entries=self._init_capacity))
 
+    @torch.no_grad()
+    def resize_streams(self, batch, device=None):
+        """Reallocate fixed-shape stream buffers for a newly resolved ``batch`` size."""
+        batch = int(batch)
+        if batch < 1:
+            raise ValueError(f'STM batch must be positive (got {batch})')
+        if batch == self._init_batch:
+            self._active_batch = batch
+            return
+        dev = self._live_buffer.device if device is None else torch.device(device)
+        for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
+                batch, self._init_capacity, self._init_concept_dim)):
+            self.register_buffer('_live_' + name, value.to(dev), persistent=False)
+        self._init_batch = self._active_batch = batch
+        self._live_max_depth_host = 0
+        from ChunkJournal import empty_scope
+        self.register_buffer('_live_clause_state', empty_scope(self._live_buffer), persistent=False)
+        # The tree's places, as at construction (STMChunks.nodes).
+        nodes = STMChunks.nodes(self._init_capacity)
+        self.register_buffer('_live_wholes', torch.full(
+            (batch, nodes, 5), -1, dtype=torch.long, device=dev), persistent=False)
+        self.register_buffer('_live_last_unary', torch.full(
+            (batch, nodes), -1, dtype=torch.long, device=dev), persistent=False)
+        self.register_buffer('_live_unary_history_depth', torch.zeros(
+            batch, dtype=torch.long, device=dev), persistent=False)
+        self.register_buffer('_chunk_prop_slab', None, persistent=False)
+        self.register_buffer('_chunk_prop_count', None, persistent=False)
+        self._thought_contents = tuple((None,) * nodes for _ in range(batch))
+        self._empty_look_history = None
+        from ThoughtStrata import construct
+        stores = construct(
+            batch, nodes, self._init_concept_dim,
+            episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
+            entries=self._init_capacity,
+        )
+        if hasattr(stores, 'to'):
+            stores = stores.to(dev)
+        object.__setattr__(self, '_thought_stores', stores)
+
     @property
     def state(self):
         return tuple(getattr(self, '_live_'+name)[:self._active_batch] for name in STMChunks.FIELDS)

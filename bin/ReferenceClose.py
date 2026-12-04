@@ -536,6 +536,18 @@ class ReferenceClose(nn.Module):
         # distinguishing content can reconcile two initial names. Mere common
         # kind content at mint time supplies no such evidence.
         keys = list(groups)
+        _base_ge_cache = {}
+        _mem_ge_cache = {}
+        def _base_ge(key):
+            if key not in _base_ge_cache:
+                nat = baseline(key)
+                _base_ge_cache[key] = (None if nat is None else (self.coordinates(nat) >= .3).tolist())
+            return _base_ge_cache[key]
+        def _mem_ge(member):
+            mid = id(member)
+            if mid not in _mem_ge_cache:
+                _mem_ge_cache[mid] = (member['content'] >= .3).tolist()
+            return _mem_ge_cache[mid]
         for offset, left in enumerate(keys):
             if left not in groups:
                 continue
@@ -548,16 +560,17 @@ class ReferenceClose(nn.Module):
                 # collection contract that its selected identity will commit.
                 if len(contracts(left, a) | contracts(right, b)) != 1:
                     continue
-                native_a, native_b = baseline(left), baseline(right)
-                if native_a is None or native_b is None:
+                base_a, base_b = _base_ge(left), _base_ge(right)
+                if base_a is None or base_b is None:
                     continue
-                width = min(native_a.numel(), native_b.numel())
-                initial = torch.maximum(self.coordinates(native_a)[:width],
-                                        self.coordinates(native_b)[:width])
-                def new_support(member):
-                    value = member['content'][:width]
-                    return bool(((value >= .3) & (initial[:value.numel()] < .3)).any())
-                newer_a, newer_b = [x for x in a if new_support(x)], [x for x in b if new_support(x)]
+                width = min(len(base_a), len(base_b))
+                init_ge = tuple(ba or bb for ba, bb in zip(base_a[:width], base_b[:width]))
+                def _filter_new_support(members):
+                    return [
+                        member for member in members
+                        if any(mv and not iv for mv, iv in zip(_mem_ge(member)[:width], init_ge))
+                    ]
+                newer_a, newer_b = _filter_new_support(a), _filter_new_support(b)
                 common = any(any(bool(coverage == 1) for coverage in
                     match(x['match_value'], y['match_value'], codebook=owner.similarity_codebook))
                     and predicate(x) == predicate(y) for x in newer_a for y in newer_b)

@@ -14,8 +14,7 @@ def reachable_rows(active, rows, standing, sources, targets, rounds, size, delay
     row holding such an entry on a concept that was active is reached, as
     a row is reached from what is active now, and the rounds carry on from
     it."""
-    compiling = torch.compiler.is_compiling()
-    counts = torch.zeros(size + (1 if compiling else 0), active.shape[1], dtype=torch.int32, device=active.device)
+    counts = torch.zeros(size + 1, active.shape[1], dtype=torch.int32, device=active.device)
     reached = counts.index_add(0, rows, active.int()).gt(0)
     reached = reached.index_fill(0, standing, True)
     if delayed is not None:
@@ -23,7 +22,7 @@ def reachable_rows(active, rows, standing, sources, targets, rounds, size, delay
     for _ in range(rounds):
         parents = counts.index_add(0, targets, reached.index_select(0, sources).int())
         reached = reached | parents.gt(0)
-    return reached[:size] if compiling else reached
+    return reached[:size]
 
 
 def seated_names(allocator, size, like):

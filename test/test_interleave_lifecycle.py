@@ -9,11 +9,10 @@ import torch
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.parametrize('packed',[False,True])
-def test_open_read_covers_exact_native_input(tmp_path,monkeypatch,packed,eager_reading):
+def test_open_read_covers_exact_native_input(tmp_path,monkeypatch,eager_reading):
     import ModelAttention
     from test_packed_reconstruction_parity import build_model
-    model=build_model(tmp_path,word_capacity=16 if packed else 8)
+    model=build_model(tmp_path,word_capacity=8)
     # The words a sentence admits are the chooser's draw; they are supplied.
     from reading_fixtures import read_in_source_order
     read_in_source_order(model,monkeypatch)
@@ -24,9 +23,9 @@ def test_open_read_covers_exact_native_input(tmp_path,monkeypatch,packed,eager_r
         seen.append((codes.shape,valid.sum().item()))
         return original(codes,valid)
     monkeypatch.setattr(ModelAttention,'read_code_field',read)
-    raw=model.inputSpace.prepPackedInput([texts]) if packed else model.inputSpace.prepInput(texts)
+    raw=model.inputSpace.prepInput(texts)
     with torch.no_grad():model(raw)
-    assert len(seen)==1 and seen[0][0][0]==(1 if packed else 2)
+    assert len(seen)==1 and seen[0][0][0]==2
     assert int(model._attention_words.accepted.sum())==6
     assert not hasattr(model,'mode_schedule')
 
@@ -83,22 +82,19 @@ def test_failed_open_read_leaves_the_input_and_teacher_address(tmp_path,monkeypa
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.parametrize('packed',[False,True])
-def test_input_encoder_bytes_and_packed_sentence_boundaries(tmp_path,monkeypatch,packed,eager_reading):
+def test_input_encoder_bytes_and_sentence_boundaries(tmp_path,monkeypatch,eager_reading):
     from test_packed_reconstruction_parity import build_model
     model=build_model(tmp_path,word_capacity=16)
     from reading_fixtures import read_in_source_order
     read_in_source_order(model,monkeypatch)  # the admitted words are a draw
     texts=['abc1 cat','dog 01']
-    raw=model.inputSpace.prepPackedInput([texts]) if packed else model.inputSpace.prepInput(texts)
+    raw=model.inputSpace.prepInput(texts)
     with torch.no_grad():model(raw)
     spans=model._attention_spans;accepted=model._attention_words.accepted
     # The taught cut divides at the space; no rule cuts a number from a
     # word or into its digits: abc1, cat, dog, 01.
     assert int(accepted.sum())==4
     assert ((spans[...,1]>spans[...,0])|~accepted).all()
-    if packed:
-        ids=model.inputSpace._packed_sentence_ids
-        assert ids[accepted].tolist()==[0,0,1,1]
+    assert accepted.int().sum(-1).tolist()==[2,2]
     encoded=model.inputSpace.prepInput(['éééé'])
     assert encoded.flatten()[:4].tolist()==[63,63,63,63]

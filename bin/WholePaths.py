@@ -50,6 +50,7 @@ class Path:
     draw: object = None
     compose_forced_slots: object = None
     attention_words: object = None
+    trial: object = None
 
 
 def fields(model, observation, sid, *, trust):
@@ -261,14 +262,17 @@ def load_cost(model, observation, like):
 
 
 @trial_activity()
-def finish(model, state, sid, active, *, trust, base=None, draw=None):
+def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_state=None):
     """Run only the suffix after this path's departure, ending before a write."""
+    from WalkTrials import PathTrial
     if base is not None and not torch.compiler.is_compiling() and not bool((draw['walk'] >= 0).any()):
         from WalkTrials import _copy_containers
         registry = Error(row_mask=base.registry.row_mask)
         registry._terms = _copy_containers(base.registry._terms)
         registry._disabled = set(base.registry._disabled)
-        return replace(base, registry=registry, draw=draw)
+        trial = PathTrial.capture(model)
+        trial.cost_registry = registry
+        return replace(base, registry=registry, draw=draw, trial=trial)
     from SentenceField import publish
     from WalkTrials import ThoughtTrialState
     from SentenceCredit import WALKS, components
@@ -277,7 +281,14 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None):
     reading = compiling or base is None or bool(((draw['walk'] >= 0) & (draw['walk'] < 3)).any())
     rethink_rows = active if base is None else active & (draw['walk'] >= 0) & (draw['walk'] <= WALKS.index('thought'))
     rethink = compiling or bool(rethink_rows.any())
-    before = ThoughtTrialState(model)
+    supervised = bool(model.inputSpace.data.has_supervised_outputs)
+    conceptual = (model._concept_owner() if hasattr(model, '_concept_owner')
+                  else getattr(model, 'conceptualSpace', None))
+    field_attrs = ('_percept_field', '_cs_field_where', '_cs_field_when',
+                   '_cs_field_wires', '_cs_field_concept_ids')
+    saved_field = (None if supervised or conceptual is None
+                   else {name: getattr(conceptual, name) for name in field_attrs if hasattr(conceptual, name)})
+    before = (entry_state if entry_state is not None else ThoughtTrialState(model)) if supervised else None
     original_errors = getattr(model, '_sentence_close_errors', None)
     original_fields = dict(model._sentence_fields)
     old_thinking = getattr(model, '_path_thinking', None)
@@ -306,7 +317,6 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None):
         if reading:
             publish(model, observation['record'].understanding_field)
         model._sentence_close_errors = registry
-        supervised = model.inputSpace.data.has_supervised_outputs
         thinking = Thinking(None if base is None else base.thinking,
                             None if draw is None else draw['thought_round'])
         if base is not None:
@@ -343,7 +353,7 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None):
         elif supervised:
             thinking = base.thinking
             base.before_output.restore()
-        before_output = ThoughtTrialState(model)
+        before_output = ThoughtTrialState(model) if supervised else None
         if supervised:
             cost, construction, output_trace = output(model, state, observation, sid, active, registry,
                 trace=None if base is None else base.output_trace,
@@ -368,14 +378,25 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None):
         registry.add('compose.load',
             load_cost(model, observation, observation['record'].root),
             category='reg', objective='reconstruction', side='R')
-        effects = ThoughtTrialState(model)
+        effects = ThoughtTrialState(model) if supervised else None
         parts = components(registry, expectation, observation['record'].root.sum(-1)*0, answer=cost)
         forced = (getattr(model, '_compose_forced_slots', None) if reading else base.compose_forced_slots)
         attention = (getattr(model, '_attention_words', None) if reading else base.attention_words)
+        trial = PathTrial.capture(model)
+        trial.cost_registry = registry
+        trial.compose_forced_slots = forced
+        trial.attention_words = attention
         return Path(state, rebuilt, observation, registry, parts, thinking, effects, before_output,
-                    construction, output_trace, draw, forced, attention)
+                    construction, output_trace, draw, forced, attention, trial=trial)
     finally:
-        before.restore()
+        if before is not None:
+            before.restore()
+        elif conceptual is not None:
+            for name in field_attrs:
+                if name in saved_field:
+                    object.__setattr__(conceptual, name, saved_field[name])
+                elif name in vars(conceptual):
+                    delattr(conceptual, name)
         model._sentence_fields = original_fields
         model._sentence_close_errors = original_errors
         model._path_thinking = old_thinking
@@ -514,7 +535,7 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
         used = range(len(outputs) if previous is not None else len(paths))
         owners = selected
         if previous is not None and sid is not None:
-            mask = model.inputSpace._packed_sentence_slot_mask[:, int(sid)].to(device=owners.device, dtype=torch.bool)
+            mask = model.inputSpace._sentence_present_mask.to(device=owners.device, dtype=torch.bool)
             owners = torch.where(mask, owners, len(paths))
         def stack(name):
             return select_padded([getattr(outputs[i], name) for i in used], owners)
@@ -528,7 +549,7 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
     if active_winners is None:
         indices = selected.tolist() if torch.is_tensor(selected) else list(selected)
         if previous is not None and sid is not None:
-            present = model.inputSpace._packed_sentence_slot_mask[:, int(sid)].tolist()
+            present = model.inputSpace._sentence_present_mask.tolist()
             indices = [index if here else -1 for index, here in zip(indices, present)]
     else:
         indices = active_winners
@@ -544,7 +565,7 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
     if torch.is_tensor(selected):
         owners = selected
         if previous is not None and sid is not None:
-            mask = model.inputSpace._packed_sentence_slot_mask[:, int(sid)].to(device=owners.device, dtype=torch.bool)
+            mask = model.inputSpace._sentence_present_mask.to(device=owners.device, dtype=torch.bool)
             owners = torch.where(mask, owners, len(paths))
     else:
         owners = rows[0].actual.new_tensor(choices, dtype=torch.long)
@@ -590,6 +611,177 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
 
 
 
+def _tile_batch(value, repeats, batch):
+    """Repeat dim-0 batch tensors along axis 0 for batched explore walks."""
+    if repeats <= 1 or value is None:
+        return value
+    if torch.is_tensor(value):
+        if value.ndim >= 1 and value.shape[0] == batch:
+            return value.repeat(repeats, *([1] * (value.ndim - 1)))
+        return value
+    return value
+
+
+def _tile_field(field, repeats, batch):
+    """Repeat a ``ConceptualField`` from ``batch`` streams to ``repeats * batch``."""
+    if repeats <= 1 or field is None:
+        return field
+    ids = field.concept_ids
+    if torch.is_tensor(ids) and ids.ndim == 2 and ids.shape[1] == batch:
+        ids = ids.repeat(1, repeats)
+    evidence = field.evidence
+    if torch.is_tensor(evidence) and evidence.ndim >= 2 and evidence.shape[1] == batch:
+        evidence = evidence.repeat(1, repeats, *([1] * (evidence.ndim - 2)))
+    return replace(
+        field,
+        concept_ids=ids,
+        evidence=evidence,
+        where=_tile_batch(field.where, repeats, batch),
+        when=_tile_batch(field.when, repeats, batch),
+        wires=_tile_batch(field.wires, repeats, batch),
+    )
+
+
+def _tile_primed_bank(bank, repeats, batch):
+    """Repeat a ``PrimedSymbols`` bank along its leading batch axis."""
+    if repeats <= 1 or bank is None:
+        return bank
+    updates = {
+        name: _tile_batch(getattr(bank, name), repeats, batch)
+        for name in ('rows', 'codes', 'weights', 'own', 'bytes', 'byte_valid',
+                     'forms', 'surface_present', 'primitive_support', 'verb_groups')
+    }
+    if bank.case_bank is not None and hasattr(bank.case_bank, '__dataclass_fields__'):
+        updates['case_bank'] = replace(
+            bank.case_bank,
+            **{name: _tile_batch(getattr(bank.case_bank, name), repeats, batch)
+               for name in bank.case_bank.__dataclass_fields__
+               if torch.is_tensor(getattr(bank.case_bank, name))},
+        )
+    return replace(bank, **updates)
+
+
+def _replace_any(obj, **changes):
+    """Return a copy of a dataclass or namespace-like object with updated fields."""
+    from dataclasses import is_dataclass
+    if is_dataclass(obj):
+        return replace(obj, **changes)
+    from copy import copy as _copy
+    cloned = _copy(obj)
+    for k, v in changes.items():
+        setattr(cloned, k, v)
+    return cloned
+
+
+def _tile_output_inputs(model, understanding, derivation, trace0, draws, repeats, batch):
+    """Tile ``understanding``, ``derivation``, and ``trace0`` across ``repeats`` paths."""
+    if repeats <= 1:
+        return understanding, derivation, trace0, {}
+    records = tuple(
+        _replace_any(
+            rec,
+            **{name: _tile_batch(getattr(rec, name), repeats, batch)
+               for name in rec.__dataclass_fields__
+               if name != 'primed' and torch.is_tensor(getattr(rec, name))},
+            primed=_tile_primed_bank(getattr(rec, 'primed', None), repeats, batch),
+        )
+        for rec in understanding.sentence_records
+    )
+    tiled_understanding = _replace_any(
+        understanding,
+        conceptual_state=_tile_batch(understanding.conceptual_state, repeats, batch),
+        sentence_states=tuple(understanding.sentence_states) * repeats,
+        sentence_records=records,
+        perceptual_context=_tile_batch(understanding.perceptual_context, repeats, batch),
+    )
+    gen = derivation.generation
+    tiled_gen = None
+    if gen is not None:
+        idea, resolved, sources, references = gen.materialized if gen.materialized else (None, None, (), ())
+        mat = ((_tile_batch(idea, repeats, batch), _tile_batch(resolved, repeats, batch),
+                tuple(sources) * repeats, tuple(references) * repeats)
+               if gen.materialized else ())
+        attn = ({k: _tile_batch(v, repeats, batch) for k, v in gen.attention.items()}
+                if isinstance(gen.attention, dict) else gen.attention)
+        from Output import PreparedGeneration
+        tiled_gen = PreparedGeneration(
+            mat, _tile_batch(gen.root, repeats, batch),
+            _tile_primed_bank(gen.bank, repeats, batch), attn, gen.with_grad,
+        )
+    tiled_derivation = replace(
+        derivation,
+        answer_symbol=_tile_batch(derivation.answer_symbol, repeats, batch),
+        row_sources=tuple(derivation.row_sources) * repeats,
+        step=tuple(derivation.step) * repeats,
+        sentence_states=tuple(derivation.sentence_states) * repeats,
+        conditioning_context=_tile_batch(derivation.conditioning_context, repeats, batch),
+        conceptual_answer=_tile_batch(derivation.conceptual_answer, repeats, batch),
+        questions=tuple(derivation.questions) * repeats,
+        selected_thoughts=tuple(
+            (k * batch + row, result) for k in range(repeats) for row, result in derivation.selected_thoughts
+        ),
+        answer_meanings=tuple(derivation.answer_meanings) * repeats,
+    )
+    if tiled_gen is not None:
+        object.__setattr__(tiled_derivation, 'generation', tiled_gen)
+    tiled_trace = tuple(_tile_batch(v, repeats, batch) if torch.is_tensor(v) else v for v in trace0)
+    saved_fields = {}
+    if records:
+        sid = int(records[-1].sentence)
+        done_fields = getattr(model, '_sentence_done_fields', None)
+        if isinstance(done_fields, dict) and sid in done_fields:
+            saved_fields['done'] = (done_fields, sid, done_fields[sid])
+            cur = done_fields[sid]
+            done_fields[sid] = (tuple(_tile_field(f, repeats, batch) for f in cur)
+                                if isinstance(cur, tuple) else _tile_field(cur, repeats, batch))
+        open_fields = getattr(model, '_sentence_open_fields', None)
+        if isinstance(open_fields, dict) and sid in open_fields:
+            saved_fields['open'] = (open_fields, sid, open_fields[sid])
+            open_fields[sid] = _tile_field(open_fields[sid], repeats, batch)
+    return tiled_understanding, tiled_derivation, tiled_trace, saved_fields
+
+
+def _slice_output_result(construction, trace, k, batch, base_derivation):
+    """Extract path ``k`` (rows ``[k * batch : (k + 1) * batch]``) from a batched walk."""
+    lo, hi = k * batch, (k + 1) * batch
+    def _sl(value):
+        return value[lo:hi] if torch.is_tensor(value) and value.shape[0] >= hi else value
+    c_deriv = construction.derivation
+    sl_deriv = replace(
+        base_derivation,
+        step=c_deriv.step[lo:hi] if len(c_deriv.step) >= hi else base_derivation.step,
+    )
+    if c_deriv.generation is not None:
+        object.__setattr__(sl_deriv, 'generation', base_derivation.generation)
+    sliced_construction = replace(
+        construction,
+        actual=_sl(construction.actual),
+        derivation=sl_deriv,
+        concepts=_sl(construction.concepts),
+        percepts=_sl(construction.percepts),
+        surface=_sl(construction.surface),
+        byte_amounts=_sl(construction.byte_amounts),
+        texts=construction.texts[lo:hi] if len(construction.texts) >= hi else construction.texts,
+        answer_field=(_slice_field(construction.answer_field, lo, hi)
+                      if construction.answer_field is not None else None),
+    )
+    sliced_trace = None if trace is None else tuple(_sl(v) for v in trace)
+    return sliced_construction, sliced_trace
+
+
+def _slice_field(field, lo, hi):
+    ids = field.concept_ids
+    if torch.is_tensor(ids) and ids.ndim == 2 and ids.shape[1] >= hi:
+        ids = ids[:, lo:hi]
+    evidence = field.evidence
+    if torch.is_tensor(evidence) and evidence.ndim >= 2 and evidence.shape[1] >= hi:
+        evidence = evidence[:, lo:hi]
+    def _row(value):
+        return value[lo:hi] if torch.is_tensor(value) and value.shape[0] >= hi else value
+    return replace(field, concept_ids=ids, evidence=evidence,
+                   where=_row(field.where), when=_row(field.when), wires=_row(field.wires))
+
+
 @trial_activity(commit=True)
 def output_only(model, understanding, questions, *, score=None):
     """A batch without a sentence read uses the same path judge, over output."""
@@ -614,26 +806,73 @@ def output_only(model, understanding, questions, *, score=None):
         constructions.append(first)
         traces.append(model._last_output_walk_trace)
         effects = [ThoughtTrialState(model)]
-        active = torch.ones(len(first.actual), dtype=torch.bool, device=first.actual.device)
+        B = len(first.actual)
+        active = torch.ones(B, dtype=torch.bool, device=first.actual.device)
         empty = active[:, None][:, :0]
-        costs.append(first.actual.new_zeros(len(active)) if score is None else score(first))
-        for _ in range(model.explore_paths if model.training and torch.is_grad_enabled() and score is not None else 0):
-            draw = departure(None, empty, active=active, output=traces[0][1], used=draws)
-            draws.append(draw)
-            if not bool((draw['walk'] >= 0).any()):
+        costs.append(first.actual.new_zeros(B) if score is None else score(first))
+        explores = model.explore_paths if model.training and torch.is_grad_enabled() and score is not None else 0
+        for _ in range(explores):
+            draws.append(departure(None, empty, active=active, output=traces[0][1], used=draws))
+        active_indices = [i for i, draw in enumerate(draws)
+                          if torch.compiler.is_compiling() or bool((draw['walk'] >= 0).any())]
+        batched_constructions, batched_traces, batched_effects = {}, {}, {}
+        if active_indices:
+            before.restore()
+            K = len(active_indices)
+            if K == 1:
+                idx = active_indices[0]
+                draw = draws[idx]
+                other = model.reverseOutput(understanding, derivation,
+                    _walk_options=dict(walk_options(traces[0], draw['output_round'],
+                        reuse=draw['walk'] < 0), return_candidates=True))
+                batched_constructions[idx] = other
+                batched_traces[idx] = model._last_output_walk_trace
+                batched_effects[idx] = ThoughtTrialState(model)
+            else:
+                tiled_u, tiled_d, tiled_trace0, saved_fields = _tile_output_inputs(
+                    model, understanding, derivation, traces[0], [draws[i] for i in active_indices], K, B)
+                dep = torch.cat([draws[i]['output_round'] for i in active_indices], 0)
+                reuse = torch.cat([draws[i]['walk'] < 0 for i in active_indices], 0)
+                try:
+                    batched = model.reverseOutput(tiled_u, tiled_d,
+                        _walk_options=dict(walk_options(tiled_trace0, dep, reuse=reuse),
+                                           return_candidates=True))
+                    full_trace = model._last_output_walk_trace
+                finally:
+                    for store_map, sid, orig in saved_fields.values():
+                        store_map[sid] = orig
+                clock_after = model.when_time.detach().clone()
+                for k, idx in enumerate(active_indices):
+                    out_k, trace_k = _slice_output_result(batched, full_trace, k, B, derivation)
+                    batched_constructions[idx] = out_k
+                    batched_traces[idx] = trace_k
+                    # Derive per-path [B] effects from the clean entry snapshot without
+                    # exposing KB-sized batched tensors to ThoughtTrialState.keep.
+                    from copy import copy as _shallow_copy
+                    eff = _shallow_copy(before)
+                    eff.clock = clock_after
+                    eff.saved = [
+                        (owner,
+                         {name: (out_k if name == '_last_answer_construction'
+                                 else trace_k if name == '_last_output_walk_trace'
+                                 else val)
+                          for name, val in values.items()},
+                         names)
+                        for owner, values, names in before.saved
+                    ]
+                    batched_effects[idx] = eff
+        for idx in range(explores):
+            if idx not in batched_constructions:
                 constructions.append(first)
                 traces.append(traces[0])
                 costs.append(costs[0])
                 effects.append(effects[0])
-                continue
-            before.restore()
-            other = model.reverseOutput(understanding, derivation,
-                _walk_options=dict(walk_options(traces[0], draw['output_round'],
-                    reuse=draw['walk'] < 0), return_candidates=True))
-            constructions.append(other)
-            traces.append(model._last_output_walk_trace)
-            costs.append(score(other))
-            effects.append(ThoughtTrialState(model))
+            else:
+                out_k = batched_constructions[idx]
+                constructions.append(out_k)
+                traces.append(batched_traces[idx])
+                costs.append(score(out_k))
+                effects.append(batched_effects[idx])
         values = torch.stack(costs, 1)
         parts = torch.stack((torch.zeros_like(values), torch.zeros_like(values), values), -1)
         _, winner = costs_and_winner(parts, active)

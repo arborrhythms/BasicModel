@@ -6,6 +6,9 @@ after reconstruction and the comparison of its paths.
 WholeSpace supplies primitive properties; ConceptualSpace owns word and
 object concepts, their index and learned taxonomy.
 
+[New Proposal for Language](plans/2026-12-04-new-proposal-for-language.md)
+considers learning NPs from observed events and VPs from verb-conditioned changes.
+
 ## Relation to LLMs, Formal Concept Analysis, and DisCoCat
 
 ### Input reconstruction

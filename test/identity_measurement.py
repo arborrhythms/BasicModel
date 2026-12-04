@@ -181,7 +181,7 @@ def native_observer(model):
         for b,program in enumerate(value['entries']):
             tokens={}
             if program is not None:
-                source=(isp._word_active_mask[b] & (isp._packed_sentence_ids[b]==sid)).nonzero().flatten().tolist()
+                source=isp._word_active_mask[b].nonzero().flatten().tolist()
                 requests=journal_requests(model.languageSpace,program)
                 for leaf,position in enumerate(positions[b].tolist()):
                     if position<0 or leaf>=len(program.word_rows) or position not in source:
@@ -329,12 +329,19 @@ def run(args):
                     data.source_addresses={split:addresses}
                     captured={}; error=None
                     try:
+                        max_sents=max(len(doc['sentences']) for doc in batch)
                         with native_observer(model) as captured,torch.set_grad_enabled(training),warnings.catch_warnings():
                             warnings.simplefilter('ignore')
-                            inputs=model.inputSpace.prepPackedInput([doc['sentences'] for doc in batch])
-                            model.runBatch(train=training,optimizer=optimizer,batchNum=offset//args.batch_size,
-                                batchSize=B,split=split,batch_override=(inputs,torch.empty(B,0)),source_rows=indices,
-                                questions=tuple(What.present(b,split=split) for b in range(B)))
+                            for s_idx in range(max_sents):
+                                step_texts=[doc['sentences'][s_idx] if s_idx<len(doc['sentences']) else '' for doc in batch]
+                                step_rows=[[indices[b][s_idx]] if s_idx<len(indices[b]) else [] for b in range(B)]
+                                inputs=model.inputSpace.prepInput(step_texts)
+                                model.runBatch(train=training,optimizer=optimizer,batchNum=offset//args.batch_size,
+                                    batchSize=B,split=split,batch_override=(inputs,torch.empty(B,0)),source_rows=step_rows,
+                                    questions=tuple(What.present(b,split=split) for b in range(B)))
+                                if s_idx+1<max_sents:
+                                    model.flush_word_buffers(); model.dispatch_sentence_soft_reset([False]*B)
+                                    model.dispatch_soft_reset(); model.post_tick_compact()
                     except Exception:
                         error=traceback.format_exc()
                     if training:
@@ -352,7 +359,7 @@ def run(args):
                     # remaining evaluation cases stay in the denominator.
                     if error is not None:
                         failure=error; break
-                    model.flush_word_buffers(); model.dispatch_packed_soft_reset([True]*B)
+                    model.flush_word_buffers(); model.dispatch_sentence_soft_reset([True]*B)
                     model.dispatch_per_row_reset([True]*B); model.dispatch_soft_reset(); model.post_tick_compact()
                 if failure is not None:break
             if failure is not None:

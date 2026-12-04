@@ -56,7 +56,6 @@ def test_comprehension_later_action_preserves_operand_views_and_gradients(reader
     from Understanding import Reading
     from Comprehension import Evaluation
     from SentenceStrata import IdeaStack
-    from SentenceCompose import saved_sentence_values
     points = torch.tensor([[.2, .4], [.3, .1], [.1, .2]], requires_grad=True)
     actions = torch.tensor([[0, -1, 0], [0, -1, 1], [1, 0, -1],
                             [0, -1, 2], [1, 0, -1]])
@@ -73,23 +72,22 @@ def test_comprehension_later_action_preserves_operand_views_and_gradients(reader
     operator = SimpleNamespace(content_operand=lambda value: value,
         compose_from_grammar_context=lambda operands, context: operands[0]+operands[1])
     store = IdeaStack(2, capacity=8, relation_capacity=4, action_capacity=len(actions), word_capacity=len(points))
-    with saved_sentence_values():
-        evaluation = Evaluation(model, program, 0, store=store)
-        assert evaluation.leaves.data_ptr() == store._word_rows.data_ptr()
-        frame_storage = evaluation.closing_value('operation_values').data_ptr()
-        evaluation.leaf(0); evaluation.leaf(1)
-        evaluation.operation(2, 1, 0, -1, rule, operator)
-        left, right = evaluation.frames[2, :2].unbind()
-        loss = left.square().sum()+right.square().sum()
-        evaluation.leaf(2)
-        evaluation.operation(4, 1, 0, -1, rule, operator)
-        assert evaluation.closing_value('operation_values').data_ptr() == frame_storage
-        next_sentence = store.operation_rows(program.operation_values)
-        assert next_sentence.data_ptr() == frame_storage
-        assert not next_sentence.any()
-        if reader == 'roles':
-            torch.testing.assert_close(torch.stack((left, right)), points[:2], rtol=0, atol=0)
-        loss.backward()
+    evaluation = Evaluation(model, program, 0, store=store)
+    assert evaluation.leaves.data_ptr() == store._word_rows.data_ptr()
+    frame_storage = evaluation.closing_value('operation_values').data_ptr()
+    evaluation.leaf(0); evaluation.leaf(1)
+    evaluation.operation(2, 1, 0, -1, rule, operator)
+    left, right = evaluation.frames[2, :2].unbind()
+    loss = left.square().sum()+right.square().sum()
+    evaluation.leaf(2)
+    evaluation.operation(4, 1, 0, -1, rule, operator)
+    assert evaluation.closing_value('operation_values').data_ptr() == frame_storage
+    next_sentence = store.operation_rows(program.operation_values)
+    assert next_sentence.data_ptr() == frame_storage
+    assert not next_sentence.any()
+    if reader == 'roles':
+        torch.testing.assert_close(torch.stack((left, right)), points[:2], rtol=0, atol=0)
+    loss.backward()
     expected = torch.cat((2*points[:2].detach(), torch.zeros_like(points[2:])))
     torch.testing.assert_close(points.grad, expected, rtol=0, atol=0)
 

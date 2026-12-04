@@ -117,7 +117,7 @@ def run(args):
                     document_key=row['id'], sentence_index=0, split=split) for row in texts]}
                 batch = [texts[index] for index in indices]
                 with observe(model) as captured, torch.set_grad_enabled(training):
-                    inputs = model.inputSpace.prepPackedInput([[row['text']] for row in batch])
+                    inputs = model.inputSpace.prepInput([row['text'] for row in batch])
                     model.runBatch(train=training, optimizer=optimizer if training else None,
                         batchNum=len(progress), batchSize=len(batch), split=split,
                         batch_override=(inputs, torch.empty(len(batch), 0)),

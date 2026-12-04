@@ -157,7 +157,7 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
         return result
     monkeypatch.setattr(model,'_commit_sentence',committed)
     with prompt_need(model,['what is red ?','what is blue ?']):
-        inputs = model.inputSpace.prepPackedInput([['a red cat'], ['the blue dog']])
+        inputs = model.inputSpace.prepInput(['a red cat', 'the blue dog'])
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=2, split='train',
             batch_override=(inputs, torch.zeros(2,1)), source_rows=[[0],[1]],
             questions=(What.supervised(0,split='train',prompt='what is red ?'),

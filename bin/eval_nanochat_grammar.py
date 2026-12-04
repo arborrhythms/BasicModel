@@ -601,7 +601,7 @@ def trace_serial_grammar(model, text):
                 max_raw_parts_per_word=int(part_mask.sum(-1).max()) if torch.is_tensor(part_mask) else 0,
                 word_constituents_truncated=bool(word_cut.any()) if torch.is_tensor(word_cut) else False,
                 sentence_truncated=bool(sentence_cut.any()) if torch.is_tensor(sentence_cut) else False,
-                outer_word_capacity=int(model.serial_word_capacity or width),
+                outer_word_capacity=int(model.occurrence_capacity or width),
                 stm_capacity=int(model.conceptualSpace.stm.capacity),
                 final_depth=int(model.conceptualSpace.stm._depth.max()),
                 complete=bool((model._stm_post_depth > 0).all()),
