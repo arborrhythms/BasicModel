@@ -165,7 +165,7 @@ def _build_model_and_data(model_path: Path, dataset: str, seed: int, cut_cache: 
             TheData.load(dataset)
             if dataset == "math_chain":
                 TheData.refresh_math_chain(answer_line=False)
-            model, _ = BaseModel.from_config(cfg_resolved, data=TheData)
+            model, _ = BaseModel.from_config(cfg_resolved, data=TheData, target_device=target_device)
             _ensure_cut(model)
         finally:
             util.init_device(target_device)
@@ -507,6 +507,7 @@ def main():
         batch_size = resolve_auto_batch_size(model.cfg, device=device)
     else:
         batch_size = int(_raw_bs)
+    print(f"[batch] resolved batch_size={batch_size} (auto={getattr(model, '_auto_batch_size', False)})", flush=True)
 
     if args.graph_breaks_only or args.mode == "graph_breaks":
         with contextlib.redirect_stdout(io.StringIO()):

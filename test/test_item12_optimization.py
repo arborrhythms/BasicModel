@@ -980,14 +980,23 @@ def test_bounded_seen_rows_keeps_sentence_words_and_top_evidence():
     assert empty_seen[1].tolist() == [5, -1, -1, -1]
 
 
-def test_auto_batch_size_scales_with_memory_and_caps_at_one():
+def test_auto_batch_size_scales_with_memory_and_caps_at_one(monkeypatch):
     import xml.etree.ElementTree as ET
     from pathlib import Path
-    from BatchSizing import resolve_auto_batch_size
+    from BatchSizing import available_device_memory_bytes, resolve_auto_batch_size
     from util import init_config, TheXMLConfig
 
     init_config(path="data/BasicModel.xml", defaults_path="data/model.xml")
     cfg = TheXMLConfig.data
+
+    # CPU-staged builds under BASICMODEL_DEVICE=mps must still see the MPS limit.
+    if torch.backends.mps.is_available():
+        monkeypatch.setenv("BASICMODEL_DEVICE", "mps")
+        assert available_device_memory_bytes(torch.device("cpu")) == available_device_memory_bytes(torch.device("mps"))
+        monkeypatch.delenv("BASICMODEL_DEVICE", raising=False)
+    monkeypatch.setenv("BASICMODEL_MEMORY_CAP_BYTES", str(14 * (1024 ** 3)))
+    assert resolve_auto_batch_size(cfg, device=torch.device("cpu")) == 1
+    monkeypatch.delenv("BASICMODEL_MEMORY_CAP_BYTES", raising=False)
 
     # Default share=0.5 under 14 GiB cap at W=256 fits only B=1.
     assert resolve_auto_batch_size(cfg, memory_bytes=14 * (1024 ** 3)) == 1

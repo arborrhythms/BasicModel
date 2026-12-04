@@ -26,6 +26,12 @@ def available_device_memory_bytes(device=None) -> int:
     if hasattr(device, "get") and callable(device.get):
         device = device.get()
     dev = torch.device(device) if device is not None else torch.device("cpu")
+    if dev.type == "cpu":
+        env_dev = os.environ.get("BASICMODEL_DEVICE", "").strip().lower().split(":", 1)[0]
+        if env_dev == "mps" and torch.backends.mps.is_available():
+            dev = torch.device("mps")
+        elif env_dev == "cuda" and torch.cuda.is_available():
+            dev = torch.device("cuda")
     cap = _host_ram_bytes()
 
     env_cap = os.environ.get("BASICMODEL_MEMORY_CAP_BYTES")

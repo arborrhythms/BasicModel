@@ -1749,7 +1749,7 @@ class BaseModel(Mereology, nn.Module):
         return [(int(n_vectors), int(dim)) for _ in range(subsymbolic_order)]
 
     @staticmethod
-    def from_config(config_path=None, model_type=None, data=None):
+    def from_config(config_path=None, model_type=None, data=None, target_device=None):
         """Factory: create the right model type from XML config.
 
         Defaults to ``data/xor.xml`` for smoke runs; resolves relative
@@ -1760,7 +1760,7 @@ class BaseModel(Mereology, nn.Module):
             config_path = os.path.join(ProjectPaths.PROJECT_DIR, "data", "xor.xml")
         resolved_path = ModelFactory.resolve_xml(config_path)
         model = BasicModel()
-        cfg = model.create_from_config(resolved_path, model_type=model_type, data=data)
+        cfg = model.create_from_config(resolved_path, model_type=model_type, data=data, target_device=target_device)
         return model, cfg
 
     def _resolve_artifact_path(self, relpath):
@@ -1773,7 +1773,7 @@ class BaseModel(Mereology, nn.Module):
         config_dir = os.path.dirname(config_path) if config_path else ProjectPaths.PROJECT_DIR
         return os.path.join(config_dir, relpath)
 
-    def create_from_config(self, config_path=None, model_type=None, data=None):
+    def create_from_config(self, config_path=None, model_type=None, data=None, target_device=None):
         """Create the model using settings from an XML config file.
 
         Initializes ``TheXMLConfig`` from ``config_path`` (overlaying
@@ -1807,7 +1807,7 @@ class BaseModel(Mereology, nn.Module):
         _trn_cfg = cfg["architecture"]["training"]
         _raw_batch_size = int(_trn_cfg.get("batchSize", 1))
         if _raw_batch_size == 0:
-            _resolved_bs = resolve_auto_batch_size(cfg, device=TheDevice)
+            _resolved_bs = resolve_auto_batch_size(cfg, device=(target_device if target_device is not None else TheDevice))
             _trn_cfg["batchSize"] = _resolved_bs
             self._auto_batch_size = True
             self._resolved_batch_size = _resolved_bs
@@ -6666,7 +6666,7 @@ class BasicModel(BaseModel):
                 rows.append(row)
         return tuple(rows)
 
-    def create_from_config(self, config_path=None, model_type=None, data=None):
+    def create_from_config(self, config_path=None, model_type=None, data=None, target_device=None):
         """Delegate XML-driven construction to BaseModel.
 
         Thin override that exists only to ensure the BasicModel
@@ -27053,12 +27053,12 @@ class ModelFactory:
             # restored immediately after construction.
             init_device("cpu")
             try:
-                m, _ = BaseModel.from_config(config_path, data=TheData)
+                m, _ = BaseModel.from_config(config_path, data=TheData, target_device=target_device)
             finally:
                 init_device(target_device)
             m.to(target_device)
         else:
-            m, _ = BaseModel.from_config(config_path, data=TheData)
+            m, _ = BaseModel.from_config(config_path, data=TheData, target_device=target_device)
         TheMessage(f"Device: {TheDevice}")
 
         # argout1: `compile(m)` on the module is a no-op here -- `m.run()`
