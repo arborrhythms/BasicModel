@@ -9024,7 +9024,6 @@ class InputSpace(Space):
         self.min_frequency = float(min_frequency)
         self.neg_samples = neg_samples
         self.embedding_path = embedding_path
-        self.embedding_source = data.train_input if len(data.train_input) else None
         super().__init__(inputShape, spaceShape, outputShape)
         # InputSpace operates on raw [B, N, D] tensors directly (no forwardBegin/End).
         # Override any flatten-derived nInputDim/nOutputDim to skip reshape.
@@ -10651,7 +10650,6 @@ class PartSpace(Space):
         self.byte_mode = (self.lexer == "byte")
         self.min_frequency = float(TheXMLConfig.data_param("minFrequency", 0.0))
         self.neg_samples = int(TheXMLConfig.training("negSamples", 64))
-        self.embedding_source = TheData.train_input if len(TheData.train_input) else None
 
         super().__init__(inputShape, spaceShape, outputShape)
         # Pre-resolve the muxed .where coordinates while execution is eager.

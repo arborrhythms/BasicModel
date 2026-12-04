@@ -75,7 +75,7 @@ def test_model_attaches_normalizer_to_every_space():
 def test_no_thedata_reads_in_pipeline_methods():
     """Guard: Spaces.py must not reference TheData inside any method used by
     the forward/reverse pipeline. Construction-time references in __init__
-    (embedding_source setup, where-encoding max computation) are allowed.
+    (where-encoding max computation) are allowed.
     """
     import re
     src = (_project / "bin" / "Spaces.py").read_text()
