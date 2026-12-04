@@ -161,6 +161,96 @@ Once Item 1.4's verbs are built, Item 1.3 collapses the four-form operator contr
 2. How `affordance_stage`'s negative lane (`fish + run -> AGAINST`) weighs in the chooser's parse score versus MTM/LTM truth and imagination lanes.
 3. Whether [ExtendedRecall.py](../../bin/ExtendedRecall.py) cuts over from `generate_extend` to `generate` + shared `extend()` in one commit or via a staged migration after Item 1.4 lands.
 
+### Production discussion after the 1.35 merge (2026-12-02)
+
+Consider *the horned horse slowly chased the cat*. The adjective acts on the horse. The determiner selects a referent in MTM. The manner adverb acts on the pursuit before the clause binds the horse and the cat. Descent should recover whose motion is pursuit and whose is evasion. Reversing the two noun phrases should move the horn evidence to the patient. A generated description should be able to recover both participants from the structured idea even when several events have similar basic fields.
+
+The first design question is what a verb generalizes. For *run*, current and one-step-back readings of the same individual can teach which features change. For *remains still*, those readings can support a state that persists. For *resembles*, the relation can hold between two participants in one time slice. Should the learned verb class select the evidence it needs from the current and delayed readings? This would let grammatical role determine which operands to bind while the learned predicate determines their phenomenal consequences. The S and T notation would describe those readings while leaving their physical arrangement in the store open.
+
+Production already carries information needed for generation. `VerbLayer` takes its object's basis when building a VP, and its inverse requires an operand witness. `Extension.reading` walks the kept operands, while `Extension.generate` uses each operand's evidence to select its share of the parent's field. A replacement must carry the corresponding role and operand tensors through STM, MTM, LTM and the cognition graph. For determiners and other selections that discard alternatives, specify which operand must be retained for generation. A bare selected member can belong to many kinds.
+
+Two prototype paths answer different timing questions. `SuperposedOperatorField.open_pass` builds one activation from a noun and `select` reads it with learned verb gates. `PiNotSigmaMux.mux_superposed` shares the spatial descent, then evaluates temporal and affordance calculations over a candidate axis. Measure the former against separate composition and descent. Record the first evaluation meeting the common accuracy and error thresholds for each arm, as well as complete update time. The prototype's stage explicitly takes a lane difference. The production experiment must exercise both model-wide settings. For Erasmus a contrary read exchanges For and Against and the resulting piles survive separately. For Basic the readout subtracts Against from For before charting. Include simultaneous, equal nonzero evidence: Erasmus retains both contributions and Basic reduces the pair to zero. Apply the same contract to temporal recognition, descent and candidate selection.
+
+### First production lesson, written as tests
+
+Each block is pseudocode for an observation through the model's ordinary input, training and generation paths. Share the learned state across the lesson. Record which stage first fails and read the earlier stages again after verb training. The intensity lesson makes a change measurable before the richer unicorn transfer test. Put aside the evaluation episodes before teaching.
+
+1. **Learn a noun as a higher-order symbol.**
+
+   ```text
+   present the noun form among other forms, then probe fresh occurrences
+   record the higher-order symbol activations under the model's L1 regularization
+   identify the strongest symbol on training occurrences
+   on held-out occurrences, check its identity, order and selectivity against other forms
+   compare noun readback with the full activation, with that symbol alone, and with it withheld
+   ```
+
+   A repeatable winner and readback from that winner support the single-symbol hypothesis. Record competitors and the effect of withholding it. Decide the quantitative sparsity criterion from the first measurements. The order of this learned symbol and the orders of the word and intensity entries in the existing naming fixture are separate measurements.
+
+2. **Ground the noun in an intensity, in both directions.**
+
+   ```text
+   before pairing, probe each word and each level alone
+   alternate word → intensity and intensity → word across distinguishable pairings
+   with training off, present each word alone and measure predicted intensity error
+   present each level alone and score its generated word against the other names
+   check that interpretation and the object named by the answer recover the taught referent
+   ```
+
+   Start from stage B in [the word–intensity test](../../test/test_item14_meta_concept.py). Stage C explicitly states a definition and is a control. Use the learned association in the subsequent stages.
+
+3. **Learn the sequence over LTM references.**
+
+   ```text
+   observe object A at two successive intensities; retain its identity at both times
+   inspect the ordered M0 references and resolve each to the observed object and state
+   train transitions from those LTM observations; end the teaching episode
+   cue the first state in a fresh context and score the neural prediction of the next one
+   compare with training on the same observations in shuffled temporal order
+   ```
+
+   Include episodes with the same visible intensity sequence split across A and B. Those episodes teach succession. The later verb test must distinguish them from a change in A. Inspect memory references separately from scoring the learned prediction, so a direct read of the next stored row cannot answer the probe.
+
+4. **Learn and name the verb from current and delayed readings.**
+
+   ```text
+   teach brightening over multiple objects and starting levels; include steady and dimming episodes
+   reserve a new object/start pairing and the matched change-of-identity control
+   show the reserved transition without its word; score the event and its generated verb
+   present the verb with the starting object; score the predicted change against the later observation
+   verify that the A-then-B control does not attribute brightening to A
+   ```
+
+   Begin with `brighten` as a directional change. An exact increment needs a lesson that specifies its magnitude. Record both the direction and the observed error before setting a tolerance.
+
+5. **Compose an intension and extend it.**
+
+   ```text
+   teach unicorn at rest and running on other animals; reserve all unicorn–run observations
+   read "the unicorn ran"; inspect the kept operands and the composed point
+   extend that point; score gait and speed against the later observation and horn against the starting one
+   compare the field with nearest-row descent; verify the held-out event has no stored row
+   swap dog and cat in two chase clauses; read pursuit, evasion and identifying traits per role
+   generate from each structured intension and check the recovered participants in order
+   ```
+
+6. **Check both personalities and measure the shared pass.**
+
+   ```text
+   give a contrary read unequal For and Against evidence and inspect the exchanged contributions
+   give both piles equal nonzero totals: Erasmus retains both; Basic reduces them to zero
+   trace the observed lanes through temporal recognition, descent and selection
+   for one noun evaluate run and sleep separately, then select each from one open activation
+   compare each prediction with its held-out target and compare operand binding and chooser decisions
+   at equal batch width time forward, loss, backward and step, and time to the same accuracy threshold
+   ```
+
+   Synchronize device work at timing boundaries. Record revision, device, batch width and settings with each result so the submitted 1.35 baseline and a GPU/MPS optimization can be compared on the same examples.
+
+Trace one retained participant and its two evidence lanes from the kept STM reading through MTM promotion, LTM recall and the cognition graph. Compare the tensors at the corresponding reads with the original role and lane values, accounting for the operation at each boundary. Run this check on the reference path and repeat it when integrating optimized kernels.
+
+Finally, run the [Assessment](../../bin/Assessment.py) on the trained instance and retain the row results. The [age chart](../../data/lessons/age-chart.json) measures longer and held-out sentences at 4.00. The awarded age depends on consecutive passed groups. Record the first unmet group alongside any later successes. The broader sequence, personality, math and ignoto work remains in [item 1.3](../../todo.md).
+
 ### Production landing gates (exit criteria for Item 1.3)
 
 - Zero-shot `NP + VP`, `ADJ(NP)`, `ADV(VP)`, and joint `ADJ(NP) + ADV(VP)` held-out accuracy with persistent-trait retention, decisively beating nearest-row lookup.
