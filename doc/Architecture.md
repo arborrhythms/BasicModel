@@ -2496,8 +2496,8 @@ its own domain.
 Only a drained walk with every chosen step exact is certified; paired selection
 prefers certification, then total cost. The unresolved frontier and each chosen
 step contribute to `output.walk_residual`, owner output, side A. Detached
-menu features teach the output-owned generate policy through the departure
-credit. Reconstruction restores the same walk's three residual lanes and
+menu features teach the generate walk's rows of the one chooser, owned by
+output, through the departure credit. Reconstruction restores the same walk's three residual lanes and
 departure credit on reconstruction/R.
 
 `DefinitionFold` reads actual witnessed members and both LTM1 evidence poles,
@@ -2871,7 +2871,7 @@ The architecture is a dual-process model, and the distinction is structural, not
 
 **System 1** is everything the loop needs to close without thinking: perception (parts, wholes, basic percepts), the first block of Pi and Sigma that makes the order-0 concepts, the order-0 decoder, expectation (made at each look on the structure's own Pi, Not and Sigma, by `ConceptSpread`, and taught stage by stage; in a mind with symbols it runs over the orders, [Sigma and Pi Layers](#sigma-and-pi-layers)), intuition's own map (a Pi and Sigma outside the architecture, which the operator `intuit` calls), and memory's linking at order zero: MTM's nomination of basic percepts and its behavioral chains, by recurrence. No row of order zero reads a symbol: a symbol is read by concepts above order zero. Animals have that much: a mind with System 1 alone perceives, knows order-0 concepts, expects, follows the continuity of things and of courses of events, and learns all of it without grammar. The identity of a thing across moments is a symbol of order 1, and System 2's. The loop with no thinking step is that mind.
 
-**System 2** is the higher-order logic that symbols allow: symbols, read from order 1 up, the identities MTM promotes among their concepts, and the higher orders, the three grammars compose, think and generate with their choosers (`OperationSelectionLayer`, `GeneratePolicy`, the selected-thought chooser), definitions and LTM recall, the derivation and its inverse, and STM's sparse face, its ideas and relations as symbols. "Compose is thought in the sense that it is symbolic understanding ... compose, think, and generate grammars all operate as system 2, on top of system 1". Human cognition is the same loop with thinking steps between input and output.
+**System 2** is the higher-order logic that symbols allow: symbols, read from order 1 up, the identities MTM promotes among their concepts, and the higher orders, the three grammars compose, think and generate with the one chooser (`OperationSelectionLayer`, whose menu scores every operator, the generate walk's choices among them), definitions and LTM recall, the derivation and its inverse, and STM's sparse face, its ideas and relations as symbols. "Compose is thought in the sense that it is symbolic understanding ... compose, think, and generate grammars all operate as system 2, on top of system 1". Human cognition is the same loop with thinking steps between input and output.
 
 **The two inverses.** "For system 1 and animal cognition, the inverse happens from order-zero concepts. When symbolic processing is turned on (system 2, human cognition), we run the grammar inverse to determine the order-zero concept layer and then run the system 1 inverse." In code names: `BasicModel.reverse` is the System 1 inverse and reads no grammar (`reconstruction_reverse`); with symbols on, `SentenceField.sentence_generated` runs the generate walk on the sentence's own end slots, `OutputOccurrences.generated` places the emitted terminals, and the same `reverse` follows (`reconstruction_order_zero`).
 

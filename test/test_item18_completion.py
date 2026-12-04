@@ -163,6 +163,9 @@ def policy_fixture():
     model.languageSpace = nn.Module()
     language = model.languageSpace
     language.generate_policy = nn.Linear(2, 2)
+    # A stand-in whose walk scorer is a module of its own; the model's are
+    # rows of the one chooser (LanguageSpace.generate_parameters).
+    language.generate_parameters = lambda: tuple(language.generate_policy.parameters())
     operation = nn.Module()
     operation.chooser = nn.Linear(2, 2)
     operation.exploration_fraction = 1.

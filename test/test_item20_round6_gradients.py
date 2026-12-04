@@ -28,7 +28,7 @@ def test_input_reconstruction_reaches_perception_and_not_the_grammar(tmp_path, m
         parameters = (opened[-1],
             model.wholeSpace.subspace.what.primitive_properties.members,
             model.perceptualSpace.subspace.what.W,
-            *tuple(model.languageSpace.generate_policy.parameters()))
+            *tuple(model.languageSpace.generate_parameters()))
         terms = [errors._value(term).sum() for name, term in errors._terms.items()
                  if name.startswith('reconstruction_order_zero.')]
         gradients = torch.autograd.grad(sum(terms), parameters, retain_graph=True, allow_unused=True)
@@ -125,7 +125,8 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     from SentenceUnderstanding import PrimedSymbols
     from Understanding import ConceptualField
     from OutputOccurrences import generated, realize
-    from Language import LanguageSpace, SurfaceLayer, GeneratePolicy
+    from Language import LanguageSpace, SurfaceLayer
+    from generation_fixtures import FixedChoices
     from DecompositionChooser import DecompositionChooser
     from Layers import Error
     from Models import BasicModel
@@ -153,7 +154,7 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
     parent = op.compose_blocks(op.compose, codes[:, 0], codes[:, 1]).detach()
     with torch.no_grad():
         op.meaning_kernel.bias.fill_(.03)
-    policy = GeneratePolicy(12, 2)
+    policy = FixedChoices(12, 2)
     language = NS(_generate_binary_ops=(op,), _generate_unary_ops=(),
         _generate_binary_rules=(NS(method_name='surface', head_role=2),), _generate_unary_rules=(),
         decomposition_chooser=DecompositionChooser(), generate_policy=policy, _generate_policy_width=12,
@@ -161,7 +162,8 @@ def test_order_zero_decode_reaches_the_grammar_inverse_and_selected_definition(m
         generation_scope=nullcontext)
     from generation_fixtures import native_policy
     native_policy(language)
-    for name in ('reverse_binary_step', '_reverse_of_binary_op', 'generate_policy_logits'):
+    language.generate_policy_logits = policy
+    for name in ('reverse_binary_step', '_reverse_of_binary_op'):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
     language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
     bank = PrimedSymbols(torch.tensor([rows]), codes, torch.ones(1, 2), torch.ones(1, 2, dtype=torch.bool),

@@ -33,10 +33,13 @@ def test_generate_unary_calls_generate_face():
 
 def test_generate_chooser_belongs_to_output():
     from Models import BasicModel
-    from Language import GeneratePolicy
-    policy = GeneratePolicy(2, 3)
+    from Language import MLPTransformChooser
+    # The generate walk's choices are rows of the one chooser.
+    chooser = MLPTransformChooser(d_model=2, n_copy=1, n_op=2)
+    chooser.extend(1, 3)
+    policy = SimpleNamespace(parameters=lambda: (chooser.generate_embedding, chooser.feature_projection.weight))
     reader = torch.nn.Linear(2, 1)
-    language = SimpleNamespace(generate_policy=policy)
+    language = SimpleNamespace(generate_parameters=policy.parameters)
     model = SimpleNamespace(languageSpace=language, outputSpace=reader,
         synthesis_parameters=lambda: tuple(policy.parameters()), conceptualSpaces=())
     optimizer = SimpleNamespace(param_groups=[{'params': [*policy.parameters(), *reader.parameters()]}])
@@ -93,17 +96,17 @@ def test_same_walk_infers_binary_and_unary_without_a_journal(monkeypatch, compil
         def reverse(self, x): return -x
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     conjunction = ConjunctionLayer()
-    from Language import GeneratePolicy
-    policy = GeneratePolicy(2, 3)
-    with torch.no_grad():
-        policy.weight.copy_(torch.tensor([[1., 1.], [-1., -1.], [0., 0.]]))
-        # The composed root has unit activation, independent of form norms.
-        policy.bias.copy_(torch.tensor([-1., -1., 0.]))
+    # The walk's choices are scored by fixed logits here: the test is of the
+    # walk, not of the chooser that scores it (its rows of the one chooser).
+    weight = torch.tensor([[1., 1.], [-1., -1.], [0., 0.]], requires_grad=True)
+    # The composed root has unit activation, independent of form norms.
+    bias = torch.tensor([-1., -1., 0.], requires_grad=True)
+    policy = SimpleNamespace(weight=weight)
     language = undeclared_arguments(SimpleNamespace(_generate_binary_ops=(conjunction,), _generate_unary_ops=(Reflection(0, 0),),
-        generate_policy=policy, _generate_policy_width=2,
-        decomposition_chooser=DecompositionChooser()))
+        _generate_policy_width=2, decomposition_chooser=DecompositionChooser(),
+        generate_policy_logits=lambda top, features=None: top.detach() @ weight.T + bias))
     for name in ('reverse_binary_step', '_reverse_of_binary_op', '_finish_binary_inverse',
-                 'generate_unary_step', 'generate_policy_logits', 'choose_generate'):
+                 'generate_unary_step', 'choose_generate'):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
     language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
     owner = SimpleNamespace(languageSpace=language)

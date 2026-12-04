@@ -321,27 +321,24 @@ def test_stored_binding_reads_filled_identity_not_formation_provenance():
         assert stored_binding(provenance, 0) is None
 
 
-def test_generate_checkpoint_preserves_retained_operator_weights(tmp_path):
+def test_generate_checkpoint_of_a_separate_policy_loads_into_the_one_chooser(tmp_path):
     from math_chain_ordinary import ordinary_model
     model = ordinary_model(tmp_path)
     try:
         language = model.languageSpace
-        width = language.language_layer.operation_layer.d_model
-        words = torch.eye(width)[:3]
-        orders = torch.tensor([0, 0, 1])
         keys = language._generate_rule_keys.tolist()
         assert len(keys) == len(set(keys))
-        # Missing rule rows are initialized without changing retained rows.
-        added = next(i for i, rule in enumerate(language._generate_binary_rules)
-                     if rule.method_name == 'add')
-        retained = [i for i in range(len(keys)) if i != added]
+        # A checkpoint whose walk had a linear layer of its own loads without
+        # it: the walk's choices are rows of the one chooser, kept as they are.
+        chooser = language.language_layer.operation_layer.chooser
+        rows = chooser.generate_embedding.detach().clone()
         state = {name: value.detach().clone() for name, value in language.state_dict().items()}
-        for name in ('_generate_rule_keys', 'generate_policy.weight', 'generate_policy.bias'):
-            state[name] = state[name][retained].clone()
-        saved = state['generate_policy.weight'].clone()
-        migration = language.migrate_generate_checkpoint(state, '')
-        assert migration['generate_policy.weight'][added] == -1
-        torch.testing.assert_close(state['generate_policy.weight'][retained], saved, rtol=0, atol=0)
+        state['generate_policy.weight'] = torch.zeros(len(keys), 4)
+        state['generate_policy.bias'] = torch.zeros(len(keys))
+        assert language.migrate_generate_checkpoint(state, '') == {}
+        assert not any(name.startswith('generate_policy.') for name in state)
+        assert state['_generate_rule_keys'].tolist() == keys
+        torch.testing.assert_close(chooser.generate_embedding, rows, rtol=0, atol=0)
     finally:
         model.End()
         model.symbolSpace.soft_reset()

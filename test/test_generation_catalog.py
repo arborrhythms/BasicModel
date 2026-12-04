@@ -21,7 +21,7 @@ def test_declared_generation_catalog_shares_one_optimizer_owner(tmp_path, output
         language = model.languageSpace
         names = language._generate_binary_names + language._generate_unary_names
         assert set(names) == {rule.method_name for rule in TheGrammar.rules_downward}
-        assert language.generate_policy is not None  # output owns it in either output mode
+        assert language._generate_choices > 0  # output owns its rows in either output mode
         shared = model.symbolSpace.subspace._resolve_rule_layer("CS", "change")
         assert language.resolve_generation_op("CS", "change") is shared
         assert shared in language._generate_binary_ops
@@ -104,17 +104,14 @@ def test_alias_catalog_reordering_preserves_shared_identity_and_separate_policy(
             space_role=role, arity=2, method_name="sum", lhs="X,Y", rhs_symbols=('Z',),
             canonical="X,Y = sum.reverse(Z)", width_min=None, width_max=None)
             for role in roles]
-        before = torch.get_rng_state().clone()
         result = Language.LanguageSpace(SimpleNamespace(subspace=coordinator))
-        assert not torch.equal(torch.get_rng_state(), before)  # the new decoder chooser initializes once
         assert result.resolve_generation_op("CS", "sum") is source
         assert result.resolve_generation_op("SS", "sum") is source
-        assert {id(p) for p in result.parameters()} == {id(p) for p in result.generate_policy.parameters()}
+        # The walk's choices are rows of the operation layer's one chooser;
+        # the language space holds no parameter of its own.
+        assert result._generate_choices == 2 and list(result.parameters()) == []
         assert list(result.decomposition_chooser.parameters()) == []
         assert {name for name in result.state_dict() if not name.startswith('_generate_')} == {
-            'generate_policy.weight','generate_policy.bias',
-            'generate_policy.menu_score.0.weight', 'generate_policy.menu_score.0.bias',
-            'generate_policy.menu_score.2.weight', 'generate_policy.occupation_score.weight',
             'parts_of_speech._extra_state', 'rule_available', '_extra_state'}
         return result
 

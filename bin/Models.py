@@ -2588,9 +2588,12 @@ class BaseModel(Mereology, nn.Module):
         language = getattr(self, 'languageSpace', None)
         layer = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
         operation = getattr(layer, 'operation_layer', None)
-        compose = parameters([getattr(operation, 'chooser', None)])
+        # The generate walk's choices are rows of the one chooser; those rows
+        # and their features' projection are the walk's, the rest compose's.
+        walk = getattr(language, 'generate_parameters', None)
+        generate = {id(p) for p in walk() if id(p) in available} if callable(walk) else set()
+        compose = parameters([getattr(operation, 'chooser', None)]) - generate
         compose_policy = set(compose)
-        generate = parameters([getattr(language, 'generate_policy', None)])
         decoder = generate | parameters([getattr(op, 'gl', op) for op in
             (*getattr(language, '_generate_binary_ops', ()),
              *getattr(language, '_generate_unary_ops', ()))])
@@ -5980,9 +5983,15 @@ class BasicModel(BaseModel):
         requests = tuple(None if a is None else replace(a.request,
             roles=compared(self, a.request.roles)) for a in actions)
         viewed = replace(viewed, roles=compared(self, viewed.roles))
+        # Each request is scored by its operator's row, and the chooser reads
+        # the row's STM tree as it does for every operator.
+        operators = tuple(None if a is None else a.semantic_id for a in actions)
+        stm = getattr(getattr(self, 'conceptualSpace', None), 'stm', None)
+        tree = (None if stm is None or not hasattr(stm, 'state')
+                else chooser.tree_read(stm.state)[min(int(row), stm.state[0].shape[0] - 1)])
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad), \
                 torch.autograd.graph.saved_tensors_hooks(lambda tensor: tensor.clone(), lambda tensor: tensor):
-            logits = chooser.thought_logits(viewed, requests)
+            logits = chooser.thought_logits(viewed, requests, operators=operators, tree=tree)
         replay = masked = None
         if walk is not None:
             step = len(walk['actions'])
@@ -5996,7 +6005,8 @@ class BasicModel(BaseModel):
                 elif step == walk['departure']:
                     masked = torch.tensor([walk['exploit'][step]], device=logits.device)
         # The alternative sees the whole raw observation and no expected prime.
-        free_logits = chooser.thought_logits(replace(active, roles=compared(self, active.roles)), requests)
+        free_logits = chooser.thought_logits(replace(active, roles=compared(self, active.roles)), requests,
+                                             operators=operators, tree=tree)
         chosen, probability, valid, proposal_inverse = chooser.select_logits(logits,
             structural=(True,)*len(actions), masked_action=masked, replay_action=replay,
             departure_eligible=torch.isfinite(logits), alternative_logits=free_logits, return_proposal=True)
@@ -10013,8 +10023,7 @@ class BasicModel(BaseModel):
         for chooser in self._selected_thought_chooser_modules():
             params.extend(chooser.parameters())
         for module in (getattr(self, "ltm_attention", None),
-                       getattr(self, "answer_attention", None),
-                       getattr(getattr(self, "languageSpace", None), "generate_policy", None)):
+                       getattr(self, "answer_attention", None)):
             if module is not None:
                 params.extend(module.parameters())
         for space in (getattr(self, "conceptualSpace", None),

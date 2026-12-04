@@ -1360,14 +1360,10 @@ def beside(field, opened, start):
 
 def round_key(chooser, stack, like):
     """The state one round of the compose loop reads, ``[B, D]`` at the
-    chooser's width: the STM stack's entry at position zero, its newest
-    (:meth:`Memory.STMChunks.request_view`); zeros where there is no
-    stack. ``like`` ``[B, ...]`` gives the rows and the device."""
-    D = int(chooser.d_model)
+    chooser's width: what the chooser reads of the STM tree, the same for
+    every operator of its menu (:meth:`Language.OperationSelectionLayer.tree_read`);
+    zeros where there is no tree. ``like`` ``[B, ...]`` gives the rows and the
+    device."""
     if stack is None:
-        return like.new_zeros(len(like), D)
-    from Memory import STMChunks
-    idx = STMChunks.at(stack, 0)
-    newest = torch.where((idx >= 0)[:, None],
-                         STMChunks.gather(stack[STMChunks.BUFFER].detach(), idx.clamp_min(0)), 0.)
-    return F.pad(newest, (0, max(0, D - newest.shape[-1])))[:, :D].to(like)
+        return like.new_zeros(len(like), int(chooser.d_model))
+    return chooser.tree_read(stack).to(like)

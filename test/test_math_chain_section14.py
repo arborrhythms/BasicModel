@@ -321,8 +321,8 @@ def test_forced_c_e_closings_exercise_empty_search_mint_and_question_storage(tmp
     chooser = model._selected_thought_chooser(None)
     logits = chooser.thought_logits
     offered = []
-    def query_then_conclude(active, requests):
-        value = logits(active, requests)
+    def query_then_conclude(active, requests, **reads):
+        value = logits(active, requests, **reads)
         def operation(request):
             if request is None:
                 return 'conclude'

@@ -774,10 +774,17 @@ def test_stm_buffer_stack_view_and_round_key_parity():
     state = tuple(state_l)
 
     torch.testing.assert_close(STMChunks.buffer_stack_view(state), STMChunks.stack_view(state)[STMChunks.BUFFER])
-    chooser = SimpleNamespace(d_model=8)
+    # A round reads the STM tree's read: the end of the vine with the mean of
+    # every held node's value (OperationSelectionLayer.tree_read).
+    from types import MethodType
+    from Language import OperationSelectionLayer
+    chooser = SimpleNamespace(d_model=8, _menu_rows=torch.zeros(1, dtype=torch.long))
+    chooser.tree_read = MethodType(OperationSelectionLayer.tree_read, chooser)
     rk = SentenceLooks.round_key(chooser, state, buf)
     ref_newest = STMChunks.stack_view(state)[STMChunks.BUFFER][:, 0]
-    ref_rk = F.pad(ref_newest, (0, 2))[:, :8]
+    held = STMChunks.held(state)
+    ref_mean = (buf * held[..., None]).sum(1) / held.sum(-1, keepdim=True).clamp_min(1)
+    ref_rk = F.pad(ref_newest + ref_mean, (0, 2))[:, :8]
     torch.testing.assert_close(rk, ref_rk)
 
 

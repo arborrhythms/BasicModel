@@ -100,15 +100,10 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
             if (when := bindings(value).get('_chunk_when')) is None
                 or (when in resident and resident[when].role_refs == value.role_refs))
     # Existing grammatical alternatives also bind to each result slot.
+    # Every operator the registry offers is a candidate, an open root or not:
+    # what holds one back is only what it reads.
     requests = list(registry.controller_candidates(root, active, current,
         descriptions=descriptions, result_meanings=meanings))
-    if has_open_slots(root):
-        allowed = {'ask', 'query', 'intuit', 'infer', 'not', 'isTrue', 'bind', 'exist'}
-        # A query can supply both operands while the episode's root is
-        # still open. The registry has already checked their concepts.
-        requests = [item for item in requests if item.semantic_id in allowed or
-                    (item.semantic_id in ('equal', 'define') and not item.open_roles
-                     and not has_open_slots(item.request))]
     if 'output' in registry.executable_operation_ids:
         for operand in (*operands, *meanings, current):
             if not has_open_slots(operand) and int(operand.role_mask.sum()) in (1, 3):

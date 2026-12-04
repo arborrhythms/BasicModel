@@ -29,23 +29,24 @@ def test_numeric_head_does_not_call_learned_retrieval():
 
 
 def decoder():
-    from Language import LanguageSpace, GeneratePolicy
+    from Language import LanguageSpace
+    from generation_fixtures import FixedChoices
     from Models import BasicModel
     class Sum:
         inverse_kind = 'search'
         @staticmethod
         def compose(left, right):
             return left + right
-    policy = GeneratePolicy(2, 2)
+    policy = FixedChoices(2, 2)
     with torch.no_grad():
         policy.weight.zero_()
         policy.bias.copy_(torch.tensor([0., 20.]))
     language = SimpleNamespace(_generate_binary_ops=(Sum(),), _generate_unary_ops=(),
-        generate_policy=policy, _generate_policy_width=2,
+        generate_policy=policy, generate_policy_logits=policy, _generate_policy_width=2,
         decomposition_chooser=DecompositionChooser())
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
-    for name in ('generate_policy_logits', 'reverse_binary_step', '_reverse_of_binary_op'):
+    for name in ('reverse_binary_step', '_reverse_of_binary_op'):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
     language._bounded_binary_reconstruction = LanguageSpace._bounded_binary_reconstruction
     from generation_fixtures import undeclared_arguments
@@ -127,8 +128,8 @@ def test_free_policy_has_no_pathwise_credit_between_supported_operations(monkeyp
         def compose(left, right):
             return left - right
     language._generate_binary_ops += (Difference(),)
-    from Language import GeneratePolicy
-    language.generate_policy = GeneratePolicy(2, 3)
+    from generation_fixtures import fixed_choices
+    fixed_choices(language, 2, 3)
     with torch.no_grad():
         language.generate_policy.weight.zero_()
         language.generate_policy.bias.copy_(torch.tensor([1., 0., 20.]))

@@ -146,15 +146,17 @@ def test_winning_departure_credit_reaches_only_generate_policy_and_its_owner():
     from Language import LanguageSpace
     from Models import BaseModel
     from WalkTrials import generate_credit
-    from Language import GeneratePolicy
-    policy = GeneratePolicy(2, 3)
+    from generation_fixtures import FixedChoices
+    policy = FixedChoices(2, 3)
     upstream = torch.nn.Linear(2, 2)
     language = SimpleNamespace(generate_policy=policy, _generate_policy_width=2,
+        generate_parameters=lambda: tuple(policy.parameters()),
         _tree_layer=lambda arity: SimpleNamespace(exploration_fraction=.5, exploration_temperature=1.))
     language.operator_cost = 1.
     language._generate_binary_ops = (SimpleNamespace(),)
     language._generate_unary_ops = (SimpleNamespace(),)
-    for name in ('generate_policy_logits', 'choose_generate'):
+    language.generate_policy_logits = policy
+    for name in ('choose_generate',):
         setattr(language, name, MethodType(getattr(LanguageSpace, name), language))
     tops = upstream(torch.ones(3, 4, 2))
     audit = dict(departure=torch.tensor([1, 2, -1]), wins=torch.tensor([True, False, False]),

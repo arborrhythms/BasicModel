@@ -737,9 +737,13 @@ inverses)` and `reverse_unary_step(x, op_local, valid)` are the fixed-shape
 forms of the inventory above for a `torch.while_loop` body: every op's
 reverse is evaluated on the parent and the recorded op selects
 (`local_op_from_rule_ids` inverts the rule map).
-`generate_policy` is the conceptual decoder for both reconstruction and output,
-including numeric-answer configurations. It infers a binary undo, unary undo
-or STOP from the current root/top. Binary undo searches the primed echoic
+The generate walk's choices are rows of the one chooser
+(`LanguageSpace.generate_policy_logits`, `OperationSelectionLayer.generate_logits`):
+each choice, a binary undo, a unary undo or STOP, has its row of the chooser's
+table, and its menu features enter the chooser's first hidden layer through a
+projection that starts at zero. It is the conceptual decoder for both
+reconstruction and output, including numeric-answer configurations, and reads
+the walk's node, the current root/top. Binary undo searches the primed echoic
 shortlist, including the sentence's own symbols and weighting candidates by
 activation × cosine × priming. Unary undo invokes the operator's **generate**
 face. The journal, stamps, rule sequence and operand positions never choose
@@ -810,10 +814,13 @@ conceptual identities live in ConceptualSpace.
 
 ### Chooser architecture capacity
 
-The grammar placement policy and the thought-step policy are separate modules.
-`MLPTransformChooser` scores a grammar operation at a slot/pair from its current
-state, candidate result, role context, tool embedding and position. It is the
-only chooser of acts ("The Transform chooser should be
+One chooser scores every operator. `MLPTransformChooser` scores an operator
+from the state it reads, a candidate result, role context, its row of the
+chooser's table and position. Its table has a row for each compose rule and for
+`attend`, `done` and each fragment, a row for each operator of the inventory
+that has none of these (each thought operator, `output`, the delimiters,
+`next`), and a row for each choice of the generate walk (`extend`, `table`).
+It is the only chooser of acts ("The Transform chooser should be
 MLP-only"). `<architecture><transformChooserHidden>` selects its
 hidden width (`0` means `max(8, d_model)`) and `transformChooserDepth` selects
 the number of hidden Linear/GELU blocks (default `1`). Every block has the same
@@ -836,10 +843,30 @@ language decoder is not. Technical anchor spellings such as `partOf` and
 bootstrap aliases. Structural preference and language-quality studies remain
 the design goals in [SelectedMeaning](SelectedMeaning.md).
 
+**One menu.** At a round the one chooser scores every operator of
+`LanguageSpace.rule_names`, each by its row and each reading the same state: the
+STM tree's read, the value at the end of the vine with the mean of every held
+node's value (`OperationSelectionLayer.tree_read`, `menu_scores`,
+`LanguageSpace.menu`). An operator is on the menu where its flag in
+`rule_available` is up and what it reads exists, a comparison on the row's tree
+and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
+needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
+binary rule made anywhere in the tree, `attend` and a fragment a word left, a
+thought operator the nodes it reads (one for a unary operator and `query`, two
+for a binary one), a generate rule, `output`, `name` and `next` a node in the
+tree, and `done` nothing; a unary rule is not on it straight after its own
+inverse. Rules act at the end of the vine: a binary rule on its last two
+entries, a unary rule on its last. The compose loop reads `attend`, `done` and
+the fragments from this menu (`choose_look`), and the compose rounds' chooser
+offers its rules at the end of the vine and swap where the tree has a node a
+binary rule made (`swap_ready`).
+
 Thought is chosen by the compose selection layer: `OperationSelectionLayer.thought_logits`
 scores the operations offered at a boundary and `conclude` from the masked root,
-active and candidate roles and their context, and not thinking is the chooser's
-free first choice; credit is the whole-path score on $R + A$. (The model
+active and candidate roles and their context with the STM tree's read added,
+each operation by its operator's row of the menu, and not thinking is the
+chooser's free first choice; every operation the registry offers is a
+candidate, whether or not the episode's root has an open slot; credit is the whole-path score on $R + A$. (The model
 does not build the `SelectedThoughtChooser` class, which remains for
 [its tests](../test/test_chooser_architecture.py); `whatThinkingHidden` and
 `whatThinkingDepth` are parsed and unread.)
