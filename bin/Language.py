@@ -6216,13 +6216,15 @@ class MLPTransformChooser(nn.Module):
         """Give the table ``menu`` rows for operators it has no row for and
         ``generate`` rows for the generate walk's choices, drawn as the tool
         table's own rows are and from a fork of the CPU stream, so that no
-        module built after draws differently."""
-        def rows(count):
+        module built after draws differently. The parameters keep their
+        identity (their data is replaced), so that an owner that listed them
+        before still holds them."""
+        def rows(parameter, count):
             with torch.random.fork_rng(devices=[]):
                 drawn = torch.randn(int(count), self.embed_dim, device='cpu')
-            return nn.Parameter((drawn * 0.02).to(self.tool_embedding))
-        self.menu_embedding = rows(menu)
-        self.generate_embedding = rows(generate)
+            parameter.data = (drawn * 0.02).to(self.tool_embedding)
+        rows(self.menu_embedding, menu)
+        rows(self.generate_embedding, generate)
 
     def table(self):
         """Every row: the tool table's, the menu's, then the generate walk's."""
