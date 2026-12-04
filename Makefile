@@ -149,6 +149,12 @@ testp : $(VENV_STAMP)
 test_all : $(VENV_STAMP)
 	RUN_SLOW=1 PYTHONPATH=bin $(VENV_PYTHON) test/test_report.py $(TEST_ARGS)
 
+# Cases marked large_memory (over 4 GiB each) are skipped by `make test` and
+# `make test_all`. `make test_large` runs them alone, on a machine with room.
+.PHONY: test_large
+test_large : $(VENV_STAMP)
+	RUN_LARGE=1 BASICMODEL_DEVICE=cpu PYTHONPATH=bin $(VENV_PYTHON) test/test_report.py -m large_memory $(TEST_ARGS)
+
 # Existing environment only; the item 6.9 baseline holds the venv rebuild.
 # 8 GiB ordinary workers; 24 GiB only for the native production stage-1 arms.
 .PHONY: test_slow_weekly

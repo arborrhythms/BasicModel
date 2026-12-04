@@ -1,4 +1,6 @@
-"""Central RUN_SLOW gate, including historical decorators and MPS opt-ins."""
+"""Central RUN_SLOW gate, including historical decorators and MPS opt-ins,
+and the RUN_LARGE gate: a case marked ``large_memory`` (measured solo
+footprint over 4 GiB) runs only with RUN_LARGE=1, on a machine with room."""
 import ast
 from functools import lru_cache
 import inspect
@@ -174,7 +176,13 @@ def pytest_configure(config):
         'markers', 'shared_training(name): keep selected consumers of a module fixture in one worker')
 
 
+def is_large(item):
+    return item.get_closest_marker('large_memory') is not None
+
+
 def pytest_report_header():
+    if os.environ.get('RUN_LARGE') != '1':
+        return 'Cases over 4 GiB (large_memory) are skipped; RUN_LARGE=1 runs them'
     if os.environ.get('RUN_SLOW') == '1':
         from slow_budget import work_fraction
         return f'Optional slow repeated-work fraction: {work_fraction():g}; RUN_SLOW_FRACTION=1 restores full work'
@@ -183,7 +191,11 @@ def pytest_report_header():
 def pytest_collection_modifyitems(items):
     enabled=os.environ.get('RUN_SLOW')=='1'
     skipped=pytest.mark.skip(reason='slow -- set RUN_SLOW=1')
+    large_enabled=os.environ.get('RUN_LARGE')=='1'
+    large_skipped=pytest.mark.skip(reason='large (over 4 GiB) -- set RUN_LARGE=1')
     for item in items:
+        if is_large(item) and not large_enabled:
+            item.add_marker(large_skipped)
         for mark in item.iter_markers('intermittent'):
             # pytest.ini makes xfail strict. A test that fails only on some
             # runs cannot be strict: its pass is no news, and its named cause

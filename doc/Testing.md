@@ -248,6 +248,11 @@ retired name is therefore written in prose, never as a table row.
 Long convergence, memorization and performance experiments use `@pytest.mark.slow`.
 The central collection hook skips them before fixture setup unless `RUN_SLOW=1`.
 `RUN_SLOW=0` stays fast. The older per-test `RUN_SLOW` gates remain supported.
+
+**Large cases (Alec, 2026-12-04).** A case whose measured solo footprint is over 4 GiB is
+marked `large_memory`. The same hook skips it unless `RUN_LARGE=1`, so `make test` and
+`make test_all` leave this machine its memory. `make test_large` runs the marked cases
+alone, on a machine with room.
 A slow check keeps its assertions and any explicit expected-failure status;
 skipping it in the default run is not evidence that its learning gate passed.
 
