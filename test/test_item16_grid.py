@@ -145,7 +145,13 @@ def test_g1_built_widths_are_as_before(name):
             assert what == row["what"] + (8 if row["space"].startswith("Conceptual") else 0), row
         assert places == row["places"], row
         print(f"G1 {name} {row['space']}: .what {row['what']} -> {what}, places {places}")
-    assert {k: list(v) for k, v in model.where_registry.slices.items()} == built["ranges"]
+    # The conceptual range has an address for each place of a row's tree
+    # (item 1.4: twice the vine's entries, STMChunks.nodes); it is the last
+    # range, so every other is where it was.
+    stm = model.conceptualSpace.stm
+    expected = {k: list(v) for k, v in built["ranges"].items()}
+    expected["conceptual"][1] += stm.nodes - stm.capacity
+    assert {k: list(v) for k, v in model.where_registry.slices.items()} == expected
     model.End()
 
 

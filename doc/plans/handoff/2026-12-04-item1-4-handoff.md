@@ -36,19 +36,57 @@ Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item1
    `Looks._choose_round` (`bin/SentenceLooks.py`, about line 910) after the first look on
    both paths; the likely places are the compiled branch of `_read_round` (about line 921)
    and how `body` carries `state.accepted` (about lines 653 and 674).
-2. **The operator write test** (Alec, 2026-12-04; not started): a new
+2. **The operator write test** (Alec, 2026-12-04; begun 2026-12-04: the table
+   `Language.STORES` / `LanguageSpace.writes` and `test/test_item14_operator_writes.py` run every
+   compose rule's kernel and its application to a tree; the thought operators, `attend`, `next`,
+   `done` and the generate rules are checked against their declaration and are run one by one
+   when the loop applies them, items 4 to 7): a new
    `test/test_item14_operator_writes.py` runs each operator on a small state, snapshots the
    STM tree, the conceptual activation and every other store (concept store, LTM, discourse,
    percept store), and asserts that only the declared ones changed. The declared set per
    operator is one table in the code beside `operator_needs` (`bin/Language.py`, about line
    6535), read by the test.
-3. **Operators take no operands** (same ruling; not started): the operators in
+3. **Operators take no operands** (same ruling; Alec, 2026-12-04: "I like the operators writing in
+   place"). Begun: an operator of the grammar called with no operands (`GrammarLayer.__call__`,
+   `in_place`) reads the end of the vine of the stores it is bound to (`bin/OperatorStores.py`,
+   `LanguageSpace.operator_stores`) and writes its node there; a round opens the stores on the
+   row's tree and takes the tree back, so the loop's capture sees no tensor mutated. Checked
+   equal to the kernel on handed operands and its choice applied, for every compose rule but
+   `bind` and `compound` (their referent and cases come from the round that chose them). No
+   production caller uses it yet: the compose rounds still hand operands. It is called by the
+   loop in item 4; the operand face of each family goes once its callers are moved. Before:
+   the operators in
    `bin/Language.py` (`forward(self, left, right)`, `reverse(self, parent, ...)`) read the
    end of the vine and the conceptual activation where they are and write there. One
    operator family a commit (unary, binary compose, the generate side, the thought
    operators), each checked equal to the commit before. The grammar's argument concepts
    (`PartsOfSpeech.formal_arguments`) are not part of this.
-4. **Compose rules applied by the loop (D5 parts i to iii):** the loop's rounds are the
+4. **Compose rules applied by the loop (D5 parts i to iii).** Read 2026-12-04, not built. What
+   a compose round does today is more than the rule: after the choice
+   (`choose_operation`) it writes the clause scope, the chunk journal
+   (`ChunkJournal.apply`), the case flow, the occupation flow, the provenance of wholes, the
+   parse pairs (`STMParse.apply`) and the trace slabs reconstruction and credit read
+   (`operation_values`, `action_slab`, `position_slab`, the log-probability slab), about thirty
+   carried tensors, in `stage_cs_lang` (`bin/Models.py`, the rounds from about line 23700).
+   The compiled path already has one round as a function, `_apply_round_step(round_idx, slot,
+   j_col_idx, carry, closing_flag=..., ...)` (about line 23514); the eager path beside it
+   repeats the same steps inline. The way in that keeps every reader:
+   - the round's choice (`OperationSelectionLayer.choose_look`, `bin/Language.py`) scores the
+     look operators only (`_look_menu_columns`); give it the compose rules' columns of the same
+     menu, held back by `LanguageSpace.needs`;
+   - where a row takes a compose rule, the loop's body (`Looks._run_compose_loop`) runs one
+     round of the existing machinery with that rule forced (`replay_action`), through a new
+     entry of `Looks.compose_state` beside `arrive`; the rule's node is written by the
+     operator's operand-free call (item 3), the bookkeeping by the round as today;
+   - an arrival deposits its word and takes no round (the three rounds after a word go), and
+     the closing rounds go; `done` ends the row;
+   - the trace keeps its layout while its readers are moved: a rule taken after word `w`
+     arrives is recorded in `w`'s next free slot of its three, a rule taken after the last
+     word in the closing slots. A row with no free slot is offered no compose rule: a limit
+     beyond the needs of spec 3.2, to go when reconstruction and credit read one action a
+     round.
+   Results will differ from the commit before by design (the model chooses when to compose);
+   it is accepted on lessons 1 to 3 of spec 3.6. Before: the loop's rounds are the
    budget (`attentionBudget`) with `done` ending a row by mask; the closing rounds join the
    same rounds; STOP goes.
 5. **Generate's choices as rounds of the loop (D3):** `_reconstruction_while_loop` in

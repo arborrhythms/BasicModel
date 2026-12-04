@@ -79,8 +79,8 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
             came = inputs[0].amax(-1) > 0 if len(inputs) else None
             extents.append((None, extent.detach().clone(), came))
             return forecast(self, extent, looked, **kwargs)
-        def write_kept(owner_, rows, value):
-            write(owner_, rows, value)
+        def write_kept(owner_, rows, value, *, active=None):
+            write(owner_, rows, value, active=active)
             looks.append((extents[-1], owner_._expected_knowing[0].detach().clone()))
         monkeypatch.setattr(LookForecast, 'forecast', forecast_extent)
         monkeypatch.setattr(ConceptSpread, 'write_look', write_kept)

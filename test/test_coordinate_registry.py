@@ -58,17 +58,20 @@ def test_live_conceptual_eight_space_has_fixed_sinusoidal_slot_addresses(tmp_pat
     cs = model.conceptualSpace
     registry = model.where_registry
     start, end = registry.slices['conceptual']
-    assert end - start == cs.stm.capacity == 8
+    # One address for each place of a row's tree: twice the vine's eight
+    # entries (STMChunks.nodes).
+    assert cs.stm.capacity == 8
+    assert end - start == cs.stm.nodes == 16
     bands = cs.where.clone()
     from architecture import WHERE_WIRES
-    assert bands.shape == (8, WHERE_WIRES)
+    assert bands.shape == (16, WHERE_WIRES)
     addresses = registry.decode(bands)
     torch.testing.assert_close(addresses, torch.arange(start, end))
-    assert torch.unique(bands, dim=0).shape[0] == 8
+    assert torch.unique(bands, dim=0).shape[0] == 16
     for name, (other_start, other_end) in registry.slices.items():
         if name != 'conceptual':
             assert end <= other_start or start >= other_end
-    # Locations index the eight-space, independently of identity and batch.
+    # Locations index the tree's places, independently of identity and batch.
     cs.stm.begin_forward(2)
     cs.stm.push(0, torch.ones(cs.stm.concept_dim), concept_row=3)
     cs.stm.push(0, torch.ones(cs.stm.concept_dim), concept_row=3)

@@ -243,7 +243,7 @@ def calibrate_model_batch_size(
     split_inputs = getattr(data, f"{split}_input", None) if data is not None else None
     if split_inputs is None or len(split_inputs) < int(batch_2) or budget <= 0:
         fallback = resolve_auto_batch_size(cfg, device=dev, memory_bytes=avail)
-        model._batch_size_calibrated = True
+        model.set_run_marks(batch_size_calibrated=True)
         return fallback
 
     saved_preflight = bool(getattr(model, "_preflight_active", False))
@@ -402,8 +402,7 @@ def calibrate_model_batch_size(
     mem_b1 = mem_b2 = fixed_bytes
     calibrated = None
     try:
-        model._preflight_active = True
-        model._batch_calibrating = True
+        model.set_run_marks(preflight_active=True, batch_calibrating=True)
         for s in freeze_targets:
             object.__setattr__(s, "_online_learning_frozen", True)
         for cs_rec in saved_cs:
@@ -418,8 +417,8 @@ def calibrate_model_batch_size(
         gc.collect()
         mem_b1 = process_memory_bytes(dev)
 
-        model._resume_corpus_cursor = copy.deepcopy(saved_resume_cur)
-        model._checkpoint_corpus_cursor = copy.deepcopy(saved_ckpt_cur)
+        model.set_run_marks(resume_corpus_cursor=copy.deepcopy(saved_resume_cur),
+                            checkpoint_corpus_cursor=copy.deepcopy(saved_ckpt_cur))
 
         try:
             model.resize_streams(batch_2)
@@ -550,14 +549,10 @@ def calibrate_model_batch_size(
         if saved_mps_rng is not None and hasattr(torch.mps, "set_rng_state"):
             torch.mps.set_rng_state(saved_mps_rng)
 
-        model._preflight_active = saved_preflight
-        model._batch_calibrating = False
-        model._train_batches_seen = saved_train_seen
-        model._epoch_batches_seen = saved_epoch_seen
-        model._checkpoint_batch_size = saved_ckpt_bs
-        model._resume_corpus_cursor = saved_resume_cur
-        model._checkpoint_corpus_cursor = saved_ckpt_cur
-        model._word_observation_serial = saved_word_serial
+        model.set_run_marks(preflight_active=saved_preflight, batch_calibrating=False,
+            train_batches_seen=saved_train_seen, epoch_batches_seen=saved_epoch_seen,
+            checkpoint_batch_size=saved_ckpt_bs, resume_corpus_cursor=saved_resume_cur,
+            checkpoint_corpus_cursor=saved_ckpt_cur, word_observation_serial=saved_word_serial)
 
     model.resize_streams(calibrated)
     gc.collect()
@@ -568,8 +563,7 @@ def calibrate_model_batch_size(
             pass
     elif dev.type == "cuda" and torch.cuda.is_available():
         torch.cuda.empty_cache()
-    model._batch_size_calibrated = True
-    model._batch_calibration = {
+    model.set_run_marks(batch_size_calibrated=True, batch_calibration={
         "fixed_bytes": int(fixed_bytes),
         "mem_b1": int(mem_b1),
         "mem_b2": int(mem_b2),
@@ -579,7 +573,7 @@ def calibrate_model_batch_size(
         "available_bytes": int(avail),
         "share": float(share),
         "batch_size": int(calibrated),
-    }
+    })
     return int(calibrated)
 
 

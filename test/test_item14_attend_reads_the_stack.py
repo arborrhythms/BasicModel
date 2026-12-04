@@ -116,11 +116,16 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
                 assert torch.equal(STMChunks.request_view(c['stack']), STMChunks.request_view(last)), (text, c['reads'])
             depths = [int(entry['stack'][STMChunks.DEPTH][0]) for entry in reads]
             print(text, 'depth read at each look', depths)
-            assert depths[0] == 0 and depths[1] >= 1
-            stacks[text] = reads[1]
+            # The first look reads the empty stack. A look that lands on a
+            # delimiter hands the grammar nothing, so the stack is read with
+            # an entry at the first look after a word's arrival.
+            assert depths[0] == 0
+            after = [k for k, depth in enumerate(depths) if depth >= 1]
+            assert after, (text, depths)
+            stacks[text] = reads[after[0]]
         a, b = stacks['alpha gamma'], stacks['beta gamma']
         views = [STMChunks.request_view(s['stack']) for s in (a, b)]
-        print('stack read at look 1 differs by', float((views[0] - views[1]).abs().max()))
+        print('stack read after the first arrival differs by', float((views[0] - views[1]).abs().max()))
         assert not torch.equal(*views)
         x, state = a['x'], a['state']
         with torch.no_grad():
@@ -140,7 +145,7 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
                 reader.load_state_dict(kept)
         assert torch.equal(*at_zero)
         change = float((moved[0] - moved[1]).abs().max())
-        print('request at look 1, stack weight zero: equal; stack weight drawn: differs by', change)
+        print('request after the first arrival, stack weight zero: equal; stack weight drawn: differs by', change)
         assert change > 0
     finally:
         model.End()

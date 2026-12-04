@@ -6530,6 +6530,41 @@ NEED_NOTHING, NEED_WORD, NEED_END, NEED_PAIR, NEED_BINARY_NODE, NEED_TREE = rang
 NEEDS = 6
 
 
+# The stores an operator may write (item 1.4, Alec 2026-12-04: an operator's
+# signature is what it may change, kept by a test of what it touches): a row's
+# STM tree, the conceptual activation (the field of every percept and
+# concept), the concept store, LTM, the discourse (the identities MTM holds at
+# the front of the symbol array) and the percept store. Every other store is
+# written by no operator. ``test/test_item14_operator_writes.py`` reads the
+# table (:meth:`LanguageSpace.writes`) and checks each operator against it.
+STORE_STM, STORE_ACTIVATION, STORE_CONCEPTS, STORE_LTM, STORE_DISCOURSE, STORE_PERCEPTS = STORES = (
+    'stm', 'activation', 'concepts', 'ltm', 'discourse', 'percepts')
+# What each kind of operator declares. A rule of the grammar rewrites the end
+# of the vine and the activation it reads; a look sets the activation and
+# keeps its place in the tree; ``next`` moves the row's place; ``done`` writes
+# nothing; a generate rule, ``output`` and ``name`` walk the tree. A thought
+# operator declares the subsystems it writes (``Queries.THOUGHT_EXECUTORS``,
+# ``write_scope``), each read here as its store.
+RULE_WRITES = frozenset((STORE_STM, STORE_ACTIVATION))
+LOOK_WRITES = frozenset((STORE_STM, STORE_ACTIVATION))
+TREE_WRITES = frozenset((STORE_STM,))
+GENERATE_WRITES = frozenset((STORE_STM,))
+SUBSYSTEM_STORES = {'SERIAL': STORE_STM, 'KNOWING': STORE_ACTIVATION, 'SYMBOLIC': STORE_ACTIVATION,
+                    'EXPECTATION': STORE_ACTIVATION, 'LTM': STORE_LTM}
+
+
+def thought_writes(semantic_id):
+    """The stores a thought operator declares: its executor's ``write_scope``
+    read as stores (the budget is a meter and no store); ``None`` where the
+    operator has no executor."""
+    from Queries import THOUGHT_EXECUTORS
+    descriptor = THOUGHT_EXECUTORS.get(semantic_id)
+    if descriptor is None:
+        return None
+    return frozenset(SUBSYSTEM_STORES[scope.name] for scope in descriptor.write_scope
+                     if scope.name in SUBSYSTEM_STORES)
+
+
 def operator_needs(kinds, state, words_left, *, excluded=None):
     """``[B, R]`` bool: which operators can be taken in each row. ``kinds``
     ``[R, NEEDS]`` marks each operator's needs, any one of which suffices (an
@@ -11754,6 +11789,34 @@ class LanguageSpace(nn.Module):
             if not kinds[i].any():
                 kinds[i, NEED_NOTHING] = True
         self.register_buffer('_operator_needs', kinds, persistent=False)
+        # What each operator may write (:data:`STORES`): the union of what
+        # each of its faces declares.
+        writes = torch.zeros(len(names), len(STORES), dtype=torch.bool)
+        delimiters = set(getattr(self, 'delimiter_names', ()))
+
+        def declare(row, stores):
+            for store in stores:
+                writes[row, STORES.index(store)] = True
+        for i, name in enumerate(names):
+            if name in binary or name in unary or name == 'interpret' or name in kinds_of_fragments or name in delimiters:
+                declare(i, RULE_WRITES)
+            if name == 'attend':
+                declare(i, LOOK_WRITES)
+            if name in self.TREE_OPERATORS:
+                declare(i, TREE_WRITES)
+            if name in generate or name in self.generate_operators:
+                declare(i, GENERATE_WRITES)
+            if name in arity:
+                declare(i, thought_writes(name) or ())
+        self.register_buffer('_operator_writes', writes, persistent=False)
+        # Every operator of the grammar is bound to the one place it reads
+        # and writes, opened by a round of the loop (``OperatorStores``).
+        from OperatorStores import OperatorStores
+        self.operator_stores = OperatorStores()
+        for adapter in (*getattr(operations, 'ops', ()), *getattr(operations, 'unary_ops', ())):
+            operator = getattr(adapter, 'gl', adapter)
+            if isinstance(operator, GrammarLayer):
+                operator.stores = self.operator_stores
         self.register_buffer('_unary_menu_columns', torch.tensor([names.index(name) for name in unary],
                              dtype=torch.long), persistent=False)
         chooser = getattr(operations, 'chooser', None)
@@ -11806,6 +11869,11 @@ class LanguageSpace(nn.Module):
             excluded = (inverse.long() @ columns.long()) > 0
         needs = operator_needs(self._operator_needs, state, words_left, excluded=excluded)
         return needs & self.rule_available.to(needs.device)
+
+    def writes(self, name):
+        """The stores the operator ``name`` may write (:data:`STORES`)."""
+        row = self._operator_writes[self.rule_names.index(name)]
+        return frozenset(store for store, held in zip(STORES, row.tolist()) if held)
 
     def menu(self, state, words_left, *, previous_unary=None, symbols=None):
         """One round's menu: ``scores`` ``[B, R]`` of every operator of

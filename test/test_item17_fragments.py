@@ -58,10 +58,18 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     assert not model.languageSpace.fragments_run()
     nominated_sentences(model, list(DETERMINED))
     seen = closes(monkeypatch)
-    for _ in range(passes):
-        for text in DETERMINED:
-            read(model, text, training=True)
-            model.End()
+    # The lesson's sentences are read whole, their words in their order (a
+    # supplied reading): a reading the model samples may take ``done`` after
+    # one word, and one word is no determiner and noun.
+    from reading_fixtures import SourceOrder
+    model._attention_supplied_reading = SourceOrder()
+    try:
+        for _ in range(passes):
+            for text in DETERMINED:
+                read(model, text, training=True)
+                model.End()
+    finally:
+        model._attention_supplied_reading = None
     raise_fragments(model)
     return model, list(seen)
 
@@ -141,17 +149,17 @@ def test_50c_after_teaching_lowerFragment_is_taken_on_a_determiner_and_noun(tmp_
             for e in composed)
         assert all({'expectation.fragment', 'compose.fragment'} <= e['terms'] for e in composed)
         nodes = []
-        as_node = FragmentRead.as_node
+        # The loop hands the grammar the fragment's value and its row of the
+        # parts of speech (FragmentRead.node_input), written to no table.
+        node_input = FragmentRead.node_input
 
         def capture(host, payload, index, rows, held):
-            value, restore = as_node(host, payload, index, rows, held)
-            if held is not None and bool((rows & held['taking'] & (held['index'] == index)).any()):
-                nodes.append(dict(slot=int(index if not torch.is_tensor(index) or not index.ndim else index[0]),
-                                  table=host._occupation_word_table[0, int(index if not torch.is_tensor(index)
-                                                                          or not index.ndim else index[0])].clone(),
+            value, entry = node_input(host, payload, index, rows, held)
+            if held is not None and entry is not None and bool((rows & held['taking'] & (held['index'] == index)).any()):
+                nodes.append(dict(table=entry[1][0].detach().clone(),
                                   value=value[0][0, 0].detach().clone(), idea=held['idea'][0].detach().clone()))
-            return value, restore
-        monkeypatch.setattr(FragmentRead, 'as_node', capture)
+            return value, entry
+        monkeypatch.setattr(FragmentRead, 'node_input', capture)
         seen = closes(monkeypatch)
         for text in DETERMINED:
             with torch.no_grad():
@@ -209,7 +217,7 @@ def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch)
         def state():
             return (alloc.next_id, len(alloc.concepts), frozenset(alloc.word_forms))
         calls = []
-        for name in ('take', 'as_node', 'complete'):
+        for name in ('take', 'node_input', 'complete'):
             original = getattr(FragmentRead, name)
 
             def wrapped(*args, _original=original, _name=name, **kwargs):
@@ -226,7 +234,7 @@ def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch)
         taken = [FragmentRead.taken(entry['looks'], 0) for entry in seen]
         print('fragments taken', taken)
         assert any(taken)
-        assert {'take', 'as_node'} <= {name for name, _ in calls} and all(same for _, same in calls)
+        assert {'take', 'node_input'} <= {name for name, _ in calls} and all(same for _, same in calls)
         assert not any(' ' in str(form) for form in alloc.word_forms)
     finally:
         model.End(); model.symbolSpace.soft_reset()
