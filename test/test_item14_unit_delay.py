@@ -465,10 +465,14 @@ def _looks_recorded(monkeypatch, model):
                           previous=[], given=[], observed=[], made=[], asked=[]))
         return run(self, arrive, **kwargs)
 
-    def recorded_look(model_, bank, request, own, field=None, *, open=False):
+    def recorded_look(model_, bank, request, own, field=None, *, open=False, **options):
         if paths and not open:
-            paths[-1]['previous'].append(kept('_concept_delay_previous'))
-        return look(model_, bank, request, own, field, open=open)
+            # The loop hands the look its step back (``previous``, the field
+            # observed at the look before, concepts by streams).
+            previous = options.get('previous')
+            paths[-1]['previous'].append(kept('_concept_delay_previous') if previous is None
+                                         else previous.transpose(0, 1).clone())
+        return look(model_, bank, request, own, field, open=open, **options)
 
     def recorded_given(self, opened, memory, found):
         if paths:

@@ -553,10 +553,10 @@ class Looks:
         is this path's STM as it stands, which each round's choice and each
         look's request read: at the first round as the sentence begins,
         after it as the last look's reduces left it. :meth:`begin`, then
-        :meth:`step` once per round until it returns False (``done`` taken
-        in every row), then :meth:`end`. The canonical sentence executor carries
-        these steps through a native while loop during training and evaluation.
-        Its trace has room for the walk's work budget and its closing choice."""
+        the rounds of one loop (:meth:`_run_compose_loop`, a native while
+        loop, until ``done`` is taken in every row or the budget is spent),
+        then :meth:`end`. Its trace has room for the walk's work budget and
+        its closing choice."""
         model = self.model
         self._stack = stack
         stm = model.conceptualSpace.stm.model_state
@@ -564,16 +564,15 @@ class Looks:
         try:
             self.begin(stack)
             if self._walk_state is not None:
-                import util
-                if self.compose_state is not None and (self._walk_state.compiling or util.TheCompileBackend != 'none'):
+                if self.compose_state is not None:
                     self._native_field_caps = self._walk_state.owner._look_field_caps(self._walk_state.bank.rows)
                     self._run_compose_loop()
-                elif self._walk_state.compiling:
+                else:
+                    # Without the packed grammar each round is taken in turn,
+                    # the budget's rounds in all; a row that took done takes
+                    # no further look.
                     for _ in range(max(1, int(model.attention_budget))):
                         self._advance_round(arrive, stack)
-                else:
-                    while self.step(arrive, stack):
-                        pass
             return self.end()
         finally:
             stm.look_history = previous
@@ -674,7 +673,15 @@ class Looks:
             scheduled = self._choose_round(state, rounds, inputs, stm)
             return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts, prediction))
 
-        result = torch.while_loop(condition, body, _carries_with_grad(pack(initial)))
+        result = _carries_with_grad(pack(initial))
+        if torch.compiler.is_compiling():
+            result = torch.while_loop(condition, body, result)
+        else:
+            # Eager runs the same body round after round; the native loop
+            # would trace the body even here, and nothing a round calls could
+            # be watched as it runs.
+            while bool(condition(*result)):
+                result = body(*result)
         (self._compose_rounds, _, _, _), self._look_inputs, reading, grammar, receipts, prediction = unpack(result)
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
@@ -856,19 +863,6 @@ class Looks:
                                        observation.look_history)
         self._keep_look(percepts, kept, place, self.present, torch.zeros_like(self.present),
                         torch.full((B,), -1, dtype=torch.long, device=own.device), opening=True)
-
-    def step(self, arrive, stack=None):
-        """One round of the compose loop: one operator is taken in each row,
-        ``attend`` or ``done`` (:meth:`Language.choose_look`), and where
-        ``attend`` is taken, one look: the request, the narrowed field, the
-        forecast, the occurrence taken, its interpretation, and the word
-        handed to ``arrive``. A look that finds nothing spends its round.
-        False where the walk ends here (``done`` taken in every row, no word
-        left, or the budget spent) or :meth:`begin` left nothing to look at;
-        True otherwise, and always while compiling."""
-        if self._walk_state is None or self._round_count > self.walk.taken:
-            return False
-        return self._advance_round(arrive, stack)
 
     def _advance_round(self, arrive, stack):
         held_stack = None if stack is None else stack()

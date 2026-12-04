@@ -180,8 +180,9 @@ def test_c_the_first_two_looks_of_this_is_felix(lesson, monkeypatch):
     records = []
     original_look = SentenceLooks.mapped_look
 
-    def look(model, bank, request, own, field=None, *, open=False):
-        result = original_look(model, bank, request, own, field, open=open)
+    def look(model, bank, request, own, field=None, *, open=False, **options):
+        # The loop hands a look the field one step back and its field caps.
+        result = original_look(model, bank, request, own, field, open=open, **options)
         # The open look (look zero) shares a look's routine and is no look
         # of the two measured.
         if not open and len(records) < 2:

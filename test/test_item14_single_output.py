@@ -487,25 +487,29 @@ def forced_looks(monkeypatch):
     ``order[n]``. Empty, the model chooses."""
     from SentenceLooks import Looks
     forcing = {}
-    options, step = Looks._round_options, Looks.step
+    options, loop = Looks._round_options, Looks._run_compose_loop
 
     def forced_options(self, turn):
         if 'looks' not in forcing:
             return options(self, turn)
-        look = len(self.rounds) < forcing['looks']
-        return dict(replay_action=torch.full_like(self.present, 0 if look else 1, dtype=torch.long))
+        # The round's own count, a tensor: the loop's rounds are not counted
+        # on the host.
+        look = turn.reshape(()) < forcing['looks']
+        action = torch.where(look, 0, 1)
+        return dict(replay_action=torch.zeros_like(self.present, dtype=torch.long) + action)
 
     def forced_word(self, state):
-        order, at = forcing['order'], len(self.decisions)
-        return state.spans.new_full((len(self.present),), order[at] if at < len(order) else -1)
+        order = state.spans.new_tensor(list(forcing['order']) + [-1])
+        at = torch.as_tensor(state.taken, device=order.device).reshape(()).clamp(0, len(order) - 1)
+        return order.index_select(0, at.reshape(1)).expand(len(self.present))
 
-    def forced_step(self, arrive, stack=None):
+    def forced_loop(self):
         if 'order' in forcing and self.supplied is None:
             self.supplied = True
-        return step(self, arrive, stack)
+        return loop(self)
     monkeypatch.setattr(Looks, '_round_options', forced_options)
     monkeypatch.setattr(Looks, '_supplied', forced_word)
-    monkeypatch.setattr(Looks, 'step', forced_step)
+    monkeypatch.setattr(Looks, '_run_compose_loop', forced_loop)
     return forcing
 
 

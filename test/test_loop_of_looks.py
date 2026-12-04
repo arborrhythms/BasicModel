@@ -81,16 +81,24 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         kw['replay_action'] = take.long()
         return interpret(word,allowed,**kw)
 
-    observe = ModelAttention.observe_percept
-    def brick(current,forecast,payload,sub,index,active):
-        events.append(('brick',int(index)))
-        return observe(current,forecast,payload,sub,index,active)
+    # Each round of the loop hands its word to the grammar
+    # (``Looks.compose_state``), which perceives it (``packed_percept``).
+    observe = ModelAttention.packed_percept
+    def brick(expectation,state,forecast,payload,native,index,rows):
+        if bool(rows.any()):
+            events.append(('brick',int(index[rows][0])))
+        return observe(expectation,state,forecast,payload,native,index,rows)
 
-    remember = SentenceField.remember
-    def word_step(field,index,rows,language,*,closing=False):
-        if not closing and bool(rows.any()):
-            events.append(('word',int(index)))
-        return remember(field,index,rows,language,closing=closing)
+    run = SentenceLooks.Looks.run
+    def watched_run(path,arrive,stack=None):
+        if path.compose_state is not None:
+            opened,packed,closed,record = path.compose_state
+            def word_step(word,rows,*rest):
+                if bool(rows.any()):
+                    events.append(('word',int(word[rows][0])))
+                return packed(word,rows,*rest)
+            path.compose_state = opened,word_step,closed,record
+        return run(path,arrive,stack)
 
     look = SentenceLooks.mapped_look
     def counted(*args, **kwargs):
@@ -101,8 +109,8 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         return result
 
     monkeypatch.setattr(chooser,'choose_interpret',optional)
-    monkeypatch.setattr(ModelAttention,'observe_percept',brick)
-    monkeypatch.setattr(SentenceField,'remember',word_step)
+    monkeypatch.setattr(ModelAttention,'packed_percept',brick)
+    monkeypatch.setattr(SentenceLooks.Looks,'run',watched_run)
     monkeypatch.setattr(SentenceLooks,'mapped_look',counted)
     try:
         with torch.no_grad():
@@ -167,16 +175,17 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
         return draw
 
     def traced(path, arrive, *args, **kwargs):
+        # Each round of the loop hands its word to the grammar
+        # (``Looks.compose_state``), after the round's look is counted
+        # (``state.taken`` is then one past the look's own number).
         words = []
-        def word_step(index, rows, reading, fragment):
-            stm = path.model.conceptualSpace.stm.model_state
-            assert stm.look_history.occurrences is path.walk.history
-            assert stm.look_history is path._look_inputs.history
-            assert torch.equal(stm.look_history.decisions['action'][len(path.decisions)-1],
-                               path.decisions[-1]['action'])
-            words.append((len(path.decisions)-1, int(index)))
-            return arrive(index, rows, reading, fragment)
-        result = run(path, word_step, *args, **kwargs)
+        opened, packed, closed, record = path.compose_state
+        def word_step(word, rows, state, *rest):
+            if bool(rows.any()):
+                words.append((int(state.taken) - 1, int(word[rows][0])))
+            return packed(word, rows, state, *rest)
+        path.compose_state = opened, word_step, closed, record
+        result = run(path, arrive, *args, **kwargs)
         paths.append(path)
         arrivals.append(words)
         return result

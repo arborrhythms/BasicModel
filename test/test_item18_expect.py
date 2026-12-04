@@ -27,17 +27,24 @@ def read(model, text, *, training=False, optimizer=None):
                          batch_override=(source, torch.empty(1, 0)))
 
 
-def omit_second(monkeypatch, model):
+def omit_second(monkeypatch, model, column=1):
+    """Hide the unit at ``column``: the second unit of an untaught model's
+    row; with the taught cut the space is a unit of its own (column 1) and
+    the second word is column 2."""
     from Omission import Draw
     def draw(valid, *, training):
         hidden = torch.zeros_like(valid)
-        hidden[:, 1] = valid[:, 1]
+        hidden[:, column] = valid[:, column]
         return Draw(hidden.any(-1), hidden, torch.zeros(len(valid), dtype=torch.long))
     monkeypatch.setattr(model.omission, 'draw', draw)
 
 
 def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
-    model = lesson(tmp_path, monkeypatch)
+    # The subject assumes words: the model reads with the taught cut (an
+    # untaught model reads a row as one word).
+    from taught_cut import install, taught_cut
+    cut = taught_cut()
+    model = install(lesson(tmp_path, monkeypatch), cut)
     ordinary = model.omission.draw
     try:
         from PrependedSymbols import word_view
@@ -49,10 +56,11 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         for text in examples:
             readings_before_nomination(model, lambda: read(model, text))
             read(model, text)
-            hidden_rows.append(int(word_view(model.inputSpace, 'concept_rows')[0, 1]))
+            # The second word is the third unit: the space between is a unit.
+            hidden_rows.append(int(word_view(model.inputSpace, 'concept_rows')[0, 2]))
         assert all(row >= 0 for row in hidden_rows)
         owner = model._concept_owner()
-        omit_second(monkeypatch, model)
+        omit_second(monkeypatch, model, column=2)
         optimizer = model.getOptimizer(lr=.01)
         for presentation in range(200):
             read(model, examples[presentation % 2], training=True, optimizer=optimizer)
