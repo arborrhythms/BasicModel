@@ -6212,6 +6212,24 @@ class SparsePiLDU(SparseLDULayer):
         held = (inputs.to(y.device) >= 0) & (slot >= 0)
         return back.index_select(0, torch.where(held, slot, S))
 
+    def back_logs_at(self, out_rows, y_sub):
+        """Compact way back in the log domain for sparse output rows ``out_rows``."""
+        device = y_sub.device
+        out_rows = torch.as_tensor(out_rows, dtype=torch.long, device=device).reshape(-1)
+        compiling = torch.compiler.is_compiling()
+        S = self.slot_diagonal.numel() if compiling else self._slots
+        if not S or (not compiling and not out_rows.shape[0]):
+            return torch.zeros(0, dtype=torch.long, device=device), y_sub.new_zeros(0, *y_sub.shape[1:])
+        at = self.output_slot.to(device).index_select(0, out_rows.clamp(0, max(0, self.nOutput - 1)))
+        live_out = (out_rows >= 0) & (out_rows < self.nOutput) & (at >= 0)
+        x = y_sub.new_zeros(S + 1, *y_sub.shape[1:]).index_add(0, torch.where(live_out, at, S), y_sub)[:S]
+        back = self.back(x) if compiling or self.nnz else torch.zeros_like(x)
+        slots_in = self.slot_input[:S].to(device)
+        held_slots = (slots_in >= 0).nonzero().flatten()
+        if not held_slots.shape[0]:
+            return torch.zeros(0, dtype=torch.long, device=device), y_sub.new_zeros(0, *y_sub.shape[1:])
+        return slots_in.index_select(0, held_slots), back.index_select(0, held_slots)
+
 
 #: The concept stores whose wiring is selected again every ``wiringPeriod``
 #: optimizer steps (:func:`_select_after_step`).
@@ -7201,6 +7219,14 @@ class SelectedSigma(Layer):
         else:
             diag_slot = diag_pos = torch.zeros(0, dtype=torch.long, device=device)
 
+        if active_syms.shape[0] and active_slots.shape[0]:
+            held_mask = self.holder.index_select(0, active_syms) >= 0
+            held_syms = active_syms[held_mask]
+            held_sym_slot_idx = (torch.searchsorted(active_slots, self.symbol_slot.index_select(0, held_syms))
+                                 if held_syms.shape[0] else torch.zeros(0, dtype=torch.long, device=device))
+        else:
+            held_syms = held_sym_slot_idx = torch.zeros(0, dtype=torch.long, device=device)
+
         layout = dict(
             device=device,
             n_slots=int(active_slots.shape[0]),
@@ -7228,6 +7254,8 @@ class SelectedSigma(Layer):
             diag_pos=diag_pos,
             twin_slot=twin_slot,
             twin_pos=twin_pos,
+            held_syms=held_syms,
+            held_sym_slot_idx=held_sym_slot_idx,
         )
         if not self.negation.scale:
             self._attach_compact_pile(layout)
@@ -7566,6 +7594,71 @@ class SelectedSigma(Layer):
         # A value at the bound still passes its derivative.
         return self.back_rows(bounded_atanh(y, EPS_LOG) if self.nonlinear else y, inputs, known)
 
+    def _compact_back(self, a_act, layout):
+        """Compact LDU way back of active rows ``a_act`` ``[n_outs, F]`` to held symbols ``[H, F]``."""
+        v = self._factors_act(layout).to(a_act)
+        y = a_act.new_zeros(layout['n_slots'], a_act.shape[1])
+        if layout['out_slot_idx'].shape[0]:
+            y = y.index_add(0, layout['out_slot_idx'], a_act)
+        upper_pos = layout['upper_pos']
+        z = (unit_solve(y, layout['upper_src'], layout['upper_tgt'], v.index_select(0, upper_pos), self.depth_upper)
+             if self.depth_upper and upper_pos.shape[0] else y)
+        d = self._compact_slot_d(v, layout)[:, None]
+        z = torch.where(d != 0, z / torch.where(d != 0, d, 1.), 0.)
+        lower_pos = layout['lower_pos']
+        if self.depth_lower and lower_pos.shape[0]:
+            z = unit_solve(z, layout['lower_src'], layout['lower_tgt'], v.index_select(0, lower_pos), self.depth_lower)
+        return z.index_select(0, layout['held_sym_slot_idx'])
+
+    def back_sparse(self, a_act, known=None):
+        """Compact way back from active output rows ``a_act`` ``[n_outs, ...]``
+        to unique owned inputs ``(owners [U], values [U, ...])``."""
+        device = a_act.device
+        layout = self._compact_layout(device)
+        held_syms = layout['held_syms']
+        if not held_syms.shape[0]:
+            return torch.zeros(0, dtype=torch.long, device=device), a_act.new_zeros(0, *a_act.shape[1:])
+        A_act = a_act.reshape(layout['n_outs'], -1)
+        if known is not None:
+            values, at = known
+            at = torch.as_tensor(at, dtype=torch.long, device=device).reshape(-1)
+            vals_f = values.reshape(len(at), -1).to(A_act)
+            active_syms = layout['active_syms']
+            if active_syms.shape[0] and at.shape[0]:
+                sym_owners = self._symbol_owners(device).index_select(0, active_syms)
+                valid_own = (sym_owners >= 0) & (sym_owners < self.nInput)
+                need = torch.unique(sym_owners[valid_own], sorted=True)
+                live_at = (at >= 0) & (at < self.nInput)
+                if need.shape[0] and bool(live_at.any()):
+                    at_live = at[live_at]
+                    vals_live = vals_f[live_at]
+                    pos = torch.searchsorted(need, at_live)
+                    hit = (pos < need.shape[0]) & (need[pos.clamp(max=need.shape[0] - 1)] == at_live)
+                    if bool(hit.any()):
+                        given_need = A_act.new_zeros(need.shape[0], A_act.shape[1]).index_add(
+                            0, pos[hit], vals_live[hit])
+                    else:
+                        given_need = A_act.new_zeros(need.shape[0], A_act.shape[1])
+                    s_pos = torch.searchsorted(need, sym_owners.clamp_min(0))
+                    s_known_act = torch.where(
+                        valid_own[:, None], given_need.index_select(0, s_pos.clamp(max=need.shape[0] - 1)),
+                        A_act.new_zeros(()))
+                else:
+                    s_known_act = A_act.new_zeros(active_syms.shape[0], A_act.shape[1])
+                A_act = A_act - self._compact_up(s_known_act, layout)
+        s_held = self._compact_back(A_act, layout)
+        owners = self._symbol_owners(device).index_select(0, held_syms)
+        live = (owners >= 0) & (owners < self.nInput)
+        live_owners = owners[live]
+        if not live_owners.shape[0]:
+            return torch.zeros(0, dtype=torch.long, device=device), a_act.new_zeros(0, *a_act.shape[1:])
+        live_s = s_held[live]
+        uniq_owners, inv = torch.unique(live_owners, sorted=True, return_inverse=True)
+        num = live_s.new_zeros(uniq_owners.shape[0], live_s.shape[1]).index_add(0, inv, live_s)
+        den = live_s.new_zeros(uniq_owners.shape[0]).index_add(0, inv, live_s.new_ones(inv.shape[0]))
+        own_vals = (num / den[:, None]).reshape(uniq_owners.shape[0], *a_act.shape[1:])
+        return uniq_owners, own_vals
+
     def back_rows(self, a, inputs, known=None):
         """The way back of ``a`` ``[nOutput, ...]`` (each concept's sum,
         before the chart) to ``inputs`` ``[P]``, ``[P, ...]``: the LDU's
@@ -7577,16 +7670,21 @@ class SelectedSigma(Layer):
         the solves, and they are not reconstructed."""
         device = a.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
-        A = a.reshape(self.nOutput, -1)
-        if known is not None:
-            values, at = known
-            at = torch.as_tensor(at, dtype=torch.long, device=device).reshape(-1)
-            given = A.new_zeros(self.nInput, A.shape[1]).index_add(0, at, values.reshape(len(at), -1).to(A))
-            A = A - self.up(self.symbol_values(given))
-        back = self.to_inputs(self.back(A))
-        inside = (inputs >= 0) & (inputs < self.nInput)
-        out = back.index_select(0, inputs.clamp(0, self.nInput - 1))
-        out = torch.where(inside[:, None], out, out.new_zeros(()))
+        if not inputs.shape[0]:
+            return a.new_zeros(0, *a.shape[1:])
+        layout = self._compact_layout(device)
+        if not layout['held_syms'].shape[0]:
+            return a.new_zeros(len(inputs), *a.shape[1:])
+        a_act = a.reshape(self.nOutput, -1).index_select(0, layout['act_out_rows']).reshape(
+            layout['n_outs'], *a.shape[1:])
+        uniq_owners, own_vals = self.back_sparse(a_act, known=known)
+        u = int(uniq_owners.shape[0])
+        if not u:
+            return a.new_zeros(len(inputs), *a.shape[1:])
+        own_pad = torch.cat((own_vals.reshape(u, -1), a.new_zeros(1, own_vals[0].numel())), dim=0)
+        pos = torch.searchsorted(uniq_owners, inputs.clamp_min(0))
+        hit = (inputs >= 0) & (pos < u) & (uniq_owners[pos.clamp(max=u - 1)] == inputs)
+        out = own_pad.index_select(0, torch.where(hit, pos, u))
         return out.reshape(len(inputs), *a.shape[1:])
 
 
@@ -9626,17 +9724,17 @@ class ConceptStore(Layer):
         taken = field.transpose(0, 1)[pages, inv_sub.clamp_min(0)]
         return (taken * (inv_sub >= 0)[..., None, None].to(taken)).transpose(0, 1)
 
-    def column_lanes_at(self, cols, field, addresses, delayed=None):
-        """Compute exact column lanes ``[len(cols), B, L, 2]`` only for ``cols``."""
-        device = field.device
+    def _columns_from_rows(self, cols, like, fetch_rows, delayed=None):
+        """Compute exact column lanes ``[len(cols), *like.shape[1:]]`` using ``fetch_rows(uniq_rows)``."""
+        device = like.device
         cols = torch.as_tensor(cols, dtype=torch.long, device=device).reshape(-1)
-        trailing = field.shape[1:]
+        trailing = like.shape[1:]
         ones = (1,) * len(trailing)
         if not cols.shape[0]:
-            return field.new_zeros(0, *trailing)
+            return like.new_zeros(0, *trailing)
         rows_tbl, entries_tbl, complete_tbl = self._symbol_members(device)
         room, K = rows_tbl.shape
-        out = field.new_zeros(cols.shape[0], *trailing)
+        out = like.new_zeros(cols.shape[0], *trailing)
         sym_pos = (cols < room).nonzero().flatten()
         if sym_pos.shape[0]:
             sym_cols = cols.index_select(0, sym_pos)
@@ -9650,25 +9748,25 @@ class ConceptStore(Layer):
                 valid_rows = sub_rows[sub_rows >= 0]
                 if valid_rows.shape[0]:
                     uniq_rows, inv = sub_rows.clamp_min(0).reshape(-1).unique(return_inverse=True)
-                    gathered = self._gather_field_rows(field, addresses, uniq_rows, room)
+                    gathered = fetch_rows(uniq_rows, room)
                     operands = gathered.index_select(0, inv).reshape(sym_cols.shape[0], K, *trailing)
-                    weights = self.symbol_table.weights().to(field)
+                    weights = self.symbol_table.weights().to(like)
                     powers = torch.where(sub_entries >= 0, weights[sub_entries.clamp_min(0)], weights.new_ones(()))
                     operands = self.symbol_table.pi.operands(operands, sub_entries)
                     operands = torch.where((sub_rows >= 0).reshape(sym_cols.shape[0], K, *ones), operands, 1.)
                     sym_vals = (operands.pow(powers.reshape(sym_cols.shape[0], K, *ones)).prod(1)
-                                * sub_comp.reshape(sym_cols.shape[0], *ones).to(field))
+                                * sub_comp.reshape(sym_cols.shape[0], *ones).to(like))
                 else:
-                    sym_vals = field.new_zeros(sym_cols.shape[0], *trailing)
+                    sym_vals = like.new_zeros(sym_cols.shape[0], *trailing)
             else:
                 prin_rows = sub_rows[:, 0]
                 uniq_rows, inv = prin_rows.clamp_min(0).unique(return_inverse=True)
-                gathered = self._gather_field_rows(field, addresses, uniq_rows, room)
-                sym_vals = gathered.index_select(0, inv) * sub_comp.reshape(sym_cols.shape[0], *ones).to(field)
+                gathered = fetch_rows(uniq_rows, room)
+                sym_vals = gathered.index_select(0, inv) * sub_comp.reshape(sym_cols.shape[0], *ones).to(like)
             out = out.index_add(0, sym_pos, sym_vals)
         bias_pos = (cols == room).nonzero().flatten()
         if bias_pos.shape[0]:
-            bias_val = field.new_zeros(bias_pos.shape[0], *trailing)
+            bias_val = like.new_zeros(bias_pos.shape[0], *trailing)
             bias_val[..., 0] = 1.
             out = out.index_add(0, bias_pos, bias_val)
         if self.__dict__.get('_delayed_columns'):
@@ -9676,12 +9774,22 @@ class ConceptStore(Layer):
             if del_pos.shape[0] and delayed is not None:
                 del_rows = cols.index_select(0, del_pos) - (room + 1)
                 valid = (del_rows >= 0) & (del_rows < delayed.shape[0])
-                d_val = delayed.to(field).index_select(0, del_rows.clamp(0, max(0, delayed.shape[0] - 1)))
+                d_val = delayed.to(like).index_select(0, del_rows.clamp(0, max(0, delayed.shape[0] - 1)))
                 d_val = (d_val * valid.reshape(-1, 1, 1).to(d_val)).reshape(
                     del_pos.shape[0], delayed.shape[1], *((1,) * (len(trailing) - 2)), 2).expand(
                     del_pos.shape[0], *trailing)
                 out = out.index_add(0, del_pos, d_val)
         return out
+
+    def column_lanes_at(self, cols, field, addresses, delayed=None):
+        """Compute exact column lanes ``[len(cols), B, L, 2]`` only for ``cols``."""
+        return self._columns_from_rows(
+            cols, field, lambda uniq, room: self._gather_field_rows(field, addresses, uniq, room), delayed)
+
+    def column_lanes_of(self, cols, lanes, delayed=None):
+        """Compute exact column lanes ``[len(cols), *lanes.shape[1:]]`` from row-indexed ``lanes``."""
+        return self._columns_from_rows(
+            cols, lanes, lambda uniq, room: lanes.index_select(0, uniq), delayed)
 
     @torch.no_grad()
     def column_magnitudes(self, field, addresses, delayed=None, *, reduce_lanes=False):

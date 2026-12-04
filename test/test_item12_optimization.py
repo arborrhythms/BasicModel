@@ -1760,3 +1760,116 @@ def test_step5_concept_store_observe_and_column_lanes_at_parity():
     assert int(col_c[5]) == -1 and int(col_c[sq.delayed_column(5)]) == -1
     assert bool(torch.isnan(pos[sq.delayed_column(5)]).all())
     assert int(col_o[0]) == sq.row_order(0) and int(col_o[5]) == -1
+
+
+def test_step5_compact_back_rows_and_salience_above_parity():
+    """Step 5: compact SelectedSigma.back_rows and Salience.above match dense reference."""
+    import Salience
+    from Layers import SelectedSigma, NotLayer, signed_lanes, bounded_atanh, EPS_LOG
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import weigh
+
+    # 1. SelectedSigma.back_rows parity (forward + gradients, with and without known + duplicates)
+    for floating in (False, True):
+        n_sym, n_in, n_out, K = 12, 6, 4, 3
+        sigma = SelectedSigma(n_in, n_out, K, nonlinear=True, symbols=(n_sym if floating else None))
+        if floating:
+            owners = torch.tensor([0, 1, 2, 3, 4, 5, 0, -1, 2, 1, 5, 4], dtype=torch.long)
+            sigma.owners = lambda o=owners: o
+        table = torch.tensor([
+            [1, 0, n_sym + 0],   # LOWER on sym 0
+            [-1, -1, -1],
+            [0, 1, n_sym + 0],   # DIAGONAL on sym 0, TWIN on n_sym + 0
+            [0, n_sym + 1, 2],   # UPPER on sym 0 & sym 1
+        ], dtype=torch.long)
+        held = torch.tensor([1, -1, 0, -1], dtype=torch.long)
+        with torch.no_grad():
+            sigma.load_lists(
+                table,
+                torch.linspace(1.1, 2.3, n_out * K),
+                held,
+                torch.zeros(n_out * K, 2),
+            )
+
+        def _dense_back_rows(a, ins, known=None):
+            A = a.reshape(sigma.nOutput, -1)
+            if known is not None:
+                vals, at = known
+                given = A.new_zeros(sigma.nInput, A.shape[1]).index_add(0, at, vals.reshape(len(at), -1).to(A))
+                A = A - sigma.up(sigma.symbol_values(given))
+            back = sigma.to_inputs(sigma.back(A))
+            inside = (ins >= 0) & (ins < sigma.nInput)
+            out = back.index_select(0, ins.clamp(0, sigma.nInput - 1))
+            return torch.where(inside[:, None], out, out.new_zeros(())).reshape(len(ins), *a.shape[1:])
+
+        a = torch.rand(n_out, 2, 3, requires_grad=True)
+        a_ref = a.detach().clone().requires_grad_(True)
+        ins = torch.tensor([5, 0, -1, 1, 2])
+        kv = torch.rand(3, 2, 3, requires_grad=True)
+        kv_ref = kv.detach().clone().requires_grad_(True)
+        kat = torch.tensor([0, 0, 2], dtype=torch.long)  # duplicate index 0 must sum
+
+        got = sigma.back_rows(a, ins, known=(kv, kat))
+        ref = _dense_back_rows(a_ref, ins, known=(kv_ref, kat))
+        torch.testing.assert_close(got, ref, atol=1e-5, rtol=1e-5)
+        for g1, g2 in zip(
+            torch.autograd.grad(got.sum(), (a, kv, sigma.value), allow_unused=True),
+            torch.autograd.grad(ref.sum(), (a_ref, kv_ref, sigma.value), allow_unused=True),
+            strict=True,
+        ):
+            torch.testing.assert_close(g1, g2, atol=1e-5, rtol=1e-5)
+
+    # 2. Salience.above parity with dense loop (covered=True and charted=False/True)
+    cs = _cs(nS=16, order=3)
+    store = cs._concept_allocator.layer(0)
+    ids = [cs.new_concept() for _ in range(5)]
+    word, cats, dogs, green, other = [_mint_row(cs, order, cid) for order, cid in zip((0, 1, 1, 2, 2), ids)]
+    weigh(cs, cs.add_concept_edge(cats, word), 0.7, negated=True)
+    weigh(cs, cs.add_concept_edge(green, cats), 0.6)
+    store.symbol_table.weigh(cats, ids[2], 1.0)
+
+    def _dense_above(owner, concepts, *, charted=False):
+        st = owner._concept_allocator.layer(0)
+        values = torch.where(concepts >= 0, concepts, 0.)
+        B = values.shape[1]
+        N = st.nOutput
+        columns = torch.arange(st.nInput)
+        room = st._room
+        symbols = torch.arange(room)
+        pi = st.symbol_table.pi
+        tiny = torch.finfo(values.dtype).tiny
+        for order, sig in reversed(list(zip(st._order_of_sigma, st.orders))):
+            lo = st.order_start(order)
+            n = sig.nOutput
+            target = values[lo:lo + n]
+            lanes = st.column_lanes(values)
+            stand = sig.sums(lanes, columns, torch.arange(n), reduce_lanes=True)
+            wanted = target[..., 0] - target[..., 1]
+            if charted and not sig.negation.scale:
+                diff = sig.negation.unchart(target, nonlinear=sig.nonlinear) - stand
+            elif charted and sig.nonlinear:
+                diff = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand), EPS_LOG)
+            elif charted:
+                diff = wanted - stand.clamp(-1., 1.)
+            else:
+                diff = wanted - stand
+            diff = torch.where(target.detach().amax(-1) > 0, diff, 0.)
+            change = sig.back_rows(diff, columns)[:room]
+            held = lanes[:room]
+            given = held + signed_lanes(change)
+            logs = torch.log(given.clamp_min(tiny)) - torch.log(held.clamp_min(tiny))
+            moved = pi.back_logs(logs, symbols)
+            own = values[:room]
+            updated = torch.where(moved == 0, own, torch.exp(torch.log(own.clamp_min(tiny)) + moved))
+            values = torch.cat((updated, values[room:]))
+        return values
+
+    for charted in (False, True):
+        concepts = torch.rand(store.nOutput, 2, 1, 2) * 0.4
+        concepts.requires_grad_(True)
+        got_a = Salience.above(cs, concepts, charted=charted)
+        ref_a = _dense_above(cs, concepts, charted=charted)
+        torch.testing.assert_close(got_a, ref_a, atol=1e-5, rtol=1e-5)
+        g_got = torch.autograd.grad(got_a.sum(), concepts)[0]
+        g_ref = torch.autograd.grad(ref_a.sum(), concepts)[0]
+        torch.testing.assert_close(g_got, g_ref, atol=1e-5, rtol=1e-5)
