@@ -681,6 +681,7 @@ def run_suite(*, root, selectors, run_dir, memory_bytes, timeout=1800, suite_tim
         if split_devices:
             worker_env["BASICMODEL_DEVICE"] = (
                 "cpu" if request.get("collect") else devices[request["selectors"][0]])
+        worker_env["BASICMODEL_MEMORY_CAP_BYTES"] = str(int(cap))
         write_json(request_file, request)
         print(f"[{name}] {len(request['selectors'])} selectors; limit {min(timeout, remaining):.0f}s, "
               f"{cap/GIB:.1f} GiB", flush=True)

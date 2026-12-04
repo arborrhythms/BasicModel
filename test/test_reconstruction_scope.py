@@ -21,11 +21,19 @@ def test_reconstruction_scope_follows_live_reading_and_grammar(synthesis, analys
 
 
 def test_candidate_coverage_counts_missing_sentences_without_hiding_present_ones():
-    from test_reconstruction_bank_contract import _bank_fixture
-    validate, isp = _bank_fixture('cpu')
-    isp._ar_bank_valid[:, 1] = False
-    validate()
-    assert isp._reconstruction_sentence_available.tolist() == [[True, False, False]]
+    isp = SimpleNamespace(
+        _word_active_mask=torch.tensor([[True, True, False], [True, False, False]]),
+        _ar_concept_lookup_rows=torch.tensor([[1, 2, -1], [1, -1, -1]]),
+        _ar_concept_lookup_atoms=torch.ones(2, 3, 4),
+        _ar_concept_lookup_sentence_ids=torch.tensor([[0, 0, -1], [0, -1, -1]]),
+        _ar_bank_bytes=torch.ones(2, 3, 2, dtype=torch.long),
+        _ar_bank_valid=torch.tensor([
+            [[True, True], [True, True], [False, False]],
+            [[False, False], [False, False], [False, False]],
+        ]),
+    )
+    BasicModel._validate_reconstruction_bank(SimpleNamespace(inputSpace=isp))
+    assert isp._reconstruction_sentence_available.tolist() == [[True], [False]]
     assert int(isp._reconstruction_missing_sentence_count) == 1
 
 
@@ -49,7 +57,7 @@ def test_missing_candidate_cost_is_zero_with_zero_gradient():
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_packed_reconstruction_report_zeros_missing_targets_without_diluting_the_owned_cost(tmp_path, monkeypatch):
+def test_reconstruction_report_zeros_missing_targets_without_diluting_the_owned_cost(tmp_path, monkeypatch):
     import util
     from test_packed_reconstruction_parity import build_model
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
@@ -59,35 +67,37 @@ def test_packed_reconstruction_report_zeros_missing_targets_without_diluting_the
     def without_second_sentence():
         stage()
         isp = model.inputSpace
-        from PrependedSymbols import lookup_view
-        isp._ar_bank_valid[lookup_view(isp, 'lookup_sentence_ids') == 1] = False
+        isp._ar_bank_valid[1] = False
     monkeypatch.setattr(model, '_stage_snapshot_bytes', without_second_sentence)
     prime=model._prime_sentence_symbols
-    def without_prior_candidates(sid):
+    def without_second_row_candidates(sid):
         from dataclasses import replace
         prime(sid)
-        if sid == 1:
-            bank=model._sentence_primed_bank
-            model._sentence_primed_bank=replace(bank,rows=torch.full_like(bank.rows,-1),
-                byte_valid=torch.zeros_like(bank.byte_valid))
-    monkeypatch.setattr(model,'_prime_sentence_symbols',without_prior_candidates)
+        bank=model._sentence_primed_bank
+        rows = bank.rows.clone()
+        rows[1] = -1
+        byte_valid = bank.byte_valid.clone()
+        byte_valid[1] = False
+        model._sentence_primed_bank=replace(bank,rows=rows,byte_valid=byte_valid)
+    monkeypatch.setattr(model,'_prime_sentence_symbols',without_second_row_candidates)
     try:
         model._install_unit_span_fn()
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms
         nominated_forms(model, ['quorp flarn', 'wug blim'])
-        raw = model.inputSpace.prepPackedInput([['quorp flarn', 'wug blim']])
+        raw = model.inputSpace.prepInput(['quorp flarn', 'wug blim'])
         with torch.no_grad():
-            model.runBatch(train=False, batchSize=1, split='validation',
-                batch_override=(raw, torch.empty(1, 0)))
+            model.runBatch(train=False, batchSize=2, split='validation',
+                batch_override=(raw, torch.empty(2, 0)))
         assert int(model.inputSpace._reconstruction_missing_sentence_count) == 1
-        assert float(model._recon_sentence_costs[0, 1]) == 0.
-        present, missing = model._sentence_reconstructions
-        assert model.inputSpace._reconstruction_sentence_available[0, :2].tolist() == [True, False]
+        assert float(model._recon_sentence_costs[1, 0]) == 0.
+        entry, = model._sentence_reconstructions
+        assert model.inputSpace._reconstruction_sentence_available[:, 0].tolist() == [True, False]
         for column in (1, 2, 4):  # idea cost, byte cost, and per-sentence costs
-            assert torch.count_nonzero(missing[column]) == 0
-            assert not present[column].requires_grad
-        torch.testing.assert_close(model._recon_cost, model._recon_sentence_costs[:, 0])
+            assert torch.count_nonzero(entry[column][1]) == 0
+            assert not entry[column][0].requires_grad
+        torch.testing.assert_close(model._recon_cost[0], model._recon_sentence_costs[0, 0])
+        torch.testing.assert_close(model._recon_cost[1], torch.zeros_like(model._recon_cost[1]))
     finally:
         model.End()
         model.symbolSpace.soft_reset()

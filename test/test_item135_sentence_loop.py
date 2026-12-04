@@ -61,7 +61,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
 
     model = lesson(tmp_path, monkeypatch)
     model._attention_supplied_reading = SourceOrder()
-    paths, committed = [], []
+    paths, committed, brick_idx = [], [], [0]
     native = Looks._run_compose_loop
     run = Looks.run
     commit = CandidateGrowth.GrowthTrial.commit
@@ -70,7 +70,7 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
         owner = model._concept_owner()
         store = owner._concept_allocator.layer(0)
         before = tuple(store._index), tuple(CandidateGrowth.pair_rows(owner))
-        assert len(committed) == path.sid
+        assert len(committed) == brick_idx[0]
         native(path)
         assert before == (tuple(store._index), tuple(CandidateGrowth.pair_rows(owner)))
         assert path._compose_rounds.closed.all()
@@ -91,11 +91,20 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     monkeypatch.setattr(Looks, '_run_compose_loop', watch)
     monkeypatch.setattr(CandidateGrowth.GrowthTrial, 'commit', staticmethod(publish))
     try:
-        source = model.inputSpace.prepPackedInput([['cat dog', 'dog cat']])
-        model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
-                       batch_override=(source, torch.empty(1, 0)))
-        assert paths[0] == (0, ([0, 2],))
-        assert any(sid == 1 and len(order[0]) == 2 for sid, order in paths)
+        optimizer = model.getOptimizer(lr=.003)
+        for idx, sent in enumerate(('cat dog', 'dog cat')):
+            brick_idx[0] = idx
+            source = model.inputSpace.prepInput([sent])
+            model.runBatch(train=True, optimizer=optimizer, batchSize=1,
+                           batch_override=(source, torch.empty(1, 0)))
+            if idx == 0:
+                model.flush_word_buffers()
+                model.dispatch_sentence_soft_reset([False])
+                model.dispatch_per_row_reset([False])
+                model.dispatch_soft_reset()
+                model.post_tick_compact()
+        assert paths[0] == (0, ([0, 1],)) or paths[0] == (0, ([0, 2],))
+        assert len(paths) >= 2 and all(len(order[0]) == 2 for _, order in paths)
         assert len(committed) == 2
     finally:
         model.End()

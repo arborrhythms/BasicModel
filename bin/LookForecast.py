@@ -255,7 +255,8 @@ class OccurrenceCredit:
         if not self.bank.surface_width or not anticipated.shape[-1]:
             return None
         fn = _occurrence_observe_core if _core_fn is None else _core_fn
-        return fn(self.observed, self.bank.span, self.bank.activity, self.bank.surface_width, anticipated, span)
+        width = 1 << max(0, (int(self.bank.surface_width) - 1).bit_length())
+        return fn(self.observed, self.bank.span, self.bank.activity, width, anticipated, span)
 
     def observe(self, anticipated, span, *, _core_fn=None):
         term = self.measure(anticipated, span, _core_fn=_core_fn)

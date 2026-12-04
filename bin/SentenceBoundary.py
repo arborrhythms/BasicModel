@@ -6,8 +6,11 @@ from Meaning import frozen_metadata
 
 
 def detached(value):
+    from Understanding import ConceptualField
     if torch.is_tensor(value):
         return value.detach()
+    if isinstance(value, ConceptualField):
+        return value.detached()
     if hasattr(value, 'mapped'):
         # A view over a path's looks (:class:`SentenceLooks.LookFields`).
         return value.mapped(detached)
@@ -31,8 +34,14 @@ def released(value):
     its detached value. A part that carries no graph is returned as the same
     object; a tuple, list, mapping or dataclass is rebuilt only where a part
     of it changed. Modules are returned as they are."""
+    from Understanding import ConceptualField
     if torch.is_tensor(value):
         return value.detach() if value.grad_fn is not None else value
+    if isinstance(value, ConceptualField):
+        if any(torch.is_tensor(getattr(value, f.name)) and getattr(value, f.name).grad_fn is not None
+               for f in fields(value)):
+            return value.detached()
+        return value
     if hasattr(value, 'mapped'):
         return value.mapped(released)
     if isinstance(value, (dict, MappingProxyType)):
@@ -59,7 +68,7 @@ def finish(model, sub, sym, perception_sub, perception_sym, written, perception_
     trace = model._reconstruction_stack()
     for owner, names in ((trace, ('_choice_values', '_choice_action_records',
             '_choice_log_probabilities', '_forward_losses', '_chunk_state', '_case_state')),
-        (model, ('_tensor_pushed_ideas', '_tensor_sentence_roots_live', '_packed_sentence_roots',
+        (model, ('_tensor_pushed_ideas', '_tensor_sentence_roots_live', '_sentence_roots',
             '_attention_words', '_attention_greedy', '_word_expectation',
             '_last_decoder_trace', '_last_output_walk_trace',
             '_last_decoder_comparison', '_compose_sampling_scale',

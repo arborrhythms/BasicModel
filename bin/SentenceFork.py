@@ -87,8 +87,6 @@ class SentenceFork:
             self.taken |= at & choice.valid & (choice.action != self.action)
             return
         eligible = self.current_rows & choice.valid & (choice.alternative_count > 0)
-        if not torch.compiler.is_compiling() and not bool(eligible.any()):
-            return
         self.count += eligible.long()
         # Algorithm R retains K distinct rounds. A later whole-path draw can
         # choose any remaining member uniformly without replaying a prefix.
@@ -99,11 +97,6 @@ class SentenceFork:
             rank = torch.where(self.count <= len(self.reservoir), self.count - 1, rank)
             places = torch.arange(len(self.reservoir), device=rank.device)
             take = eligible[:, None] & (rank[:, None] == places)
-        changed = None
-        if not torch.compiler.is_compiling():
-            changed = take.any(0).tolist()
-            if not any(changed):
-                return
         def _detach_only(value):
             if torch.is_tensor(value):
                 return value if self.live else value.detach()
@@ -119,8 +112,6 @@ class SentenceFork:
             state, latches = snapshot(state, live=self.live), snapshot(tuple(latches), live=self.live)
         prefix = None if self.inverse_candidates is None else self.inverse_candidates.snapshot()
         for i, prior in enumerate(self.reservoir):
-            if changed is not None and not changed[i]:
-                continue
             selected = take[:, i]
             saved = dict(state=state, latches=latches, inverse_prefix=prefix,
                 word=torch.zeros_like(self.word) + word,

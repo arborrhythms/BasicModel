@@ -96,8 +96,7 @@ def test_real_packed_bricks_share_one_document_stream(tmp_path, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setenv("MODEL_COMPILE", "none")
     model = _build_ladder_variant(tmp_path, "brick_stream", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
         ("<symbolFieldLossWeight>0.0</symbolFieldLossWeight>", "<symbolFieldLossWeight>0.1</symbolFieldLossWeight>"),
     ])
@@ -117,12 +116,16 @@ def test_real_packed_bricks_share_one_document_stream(tmp_path, monkeypatch):
         return result
     monkeypatch.setattr(disc, "include_occurrence", capture)
     try:
-        for rows in ([["1 plus 2", "3 plus 4"]], [["5 plus 6", "7 plus 8"]]):
-            inputs = model.inputSpace.prepPackedInput(rows)
+        for idx, sent in enumerate(("1 plus 2", "3 plus 4", "5 plus 6", "7 plus 8")):
+            inputs = model.inputSpace.prepInput([sent])
             model.runBatch(train=True, batchSize=1, optimizer=optimizer,
-                           source_rows=[[10**9, 10**9 + 1]],
+                           source_rows=[[10**9 + idx]],
                            batch_override=(inputs, torch.zeros(1, 1, 0)))
-            model.dispatch_packed_soft_reset(hard_eos=[False])
+            model.flush_word_buffers()
+            model.dispatch_sentence_soft_reset(hard_eos=[False])
+            model.dispatch_per_row_reset([False])
+            model.dispatch_soft_reset()
+            model.post_tick_compact()
         # The global predictor already offers a forecast at the first close
         # on the approved closing source, before the first target is charged.
         assert pairs == [1, 1, 1, 1], pairs

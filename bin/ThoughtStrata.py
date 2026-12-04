@@ -28,9 +28,9 @@ class View:
             # Older trial snapshots used a separate header and one row per role.
             if '_role_mask' in metadata:
                 contents = [head, *contents]
-            mask = torch.tensor(metadata.get('_role_mask', metadata.get('_roles')),
-                                dtype=torch.bool, device=roles.device)
-            occupied = mask.nonzero().flatten().tolist()
+            raw_mask = tuple(bool(x) for x in metadata.get('_role_mask', metadata.get('_roles')))
+            mask = torch.tensor(raw_mask, dtype=torch.bool, device=roles.device)
+            occupied = [i for i, v in enumerate(raw_mask) if v]
             for role, member in zip(occupied, contents[:len(occupied)], strict=True):
                 roles[role] = store.point_of_row(('ltm', store.address_domain, member[1]))
             children = tuple(meaning(child) for child in contents[len(occupied):])
@@ -43,7 +43,7 @@ class View:
             from EpisodicMemory import entry_set
             from Extension import Node
             extension = entry_set(store, store.index_of_row(head[1]))
-            return ConceptualMeaning(roles, mask, **data, constituents=children,
+            return ConceptualMeaning(roles, raw_mask, **data, constituents=children,
                 extension=() if not len(extension.ids) else (Node(extension),))
         return meaning(self.root)
 
@@ -110,7 +110,8 @@ def write(store, meaning, *, key):
         for child in value.constituents: visit(child)
         nodes.append(value)
     visit(meaning)
-    count = sum(int(value.role_mask.sum()) for value in nodes)
+    count = sum(sum(value.role_mask_flags()) if hasattr(value, 'role_mask_flags')
+                else int(value.role_mask.sum()) for value in nodes)
     branches = count-1
     if count > store._thought_capacity_bound:
         raise OverflowError('thought structure exceeds the declared sentence bound')
@@ -135,9 +136,10 @@ def write(store, meaning, *, key):
         metadata = {name:quote(item) for name,item in data.items()}
         from EpisodicMemory import tree_entry
         entry = tree_entry(store, value.extension) if value.extension else None
-        first, *remaining = value.role_mask.nonzero().flatten().tolist()
+        role_flags = value.role_mask_flags() if hasattr(value, 'role_mask_flags') else tuple(bool(x) for x in value.role_mask.tolist())
+        first, *remaining = [i for i, v in enumerate(role_flags) if v]
         root = append(value.roles[first],
-            {'_role_mask': tuple(value.role_mask.tolist()), '_metadata': metadata}, entry=entry)
+            {'_role_mask': role_flags, '_metadata': metadata}, entry=entry)
         operands = [append(value.roles[role], {}) for role in remaining]
         for child in (*operands, *children):
             # The pair store was emptied above (store.expire), so the tree's

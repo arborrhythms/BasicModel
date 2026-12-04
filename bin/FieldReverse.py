@@ -461,7 +461,7 @@ def spelling_scores(held, kept, spelled):
     return F.cosine_similarity(what[..., None, :], codes, dim=-1)        # [B, E, P]
 
 
-def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_basic=None):
+def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_basic=None, concepts=None):
     """The input's reconstruction leaf by leaf (rule 79; §19.133): each
     reading's own concept goes back through the order-zero Sigma and the
     first Pi to the basic percept it recreates; the percept is taken apart;
@@ -482,8 +482,9 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_b
     cs.install_order_zero()
     from SentenceField import field_concepts
     from Salience import reverse
-    value = field.evidence
-    concepts = field_concepts(cs, field)
+    if concepts is None:
+        concepts = field_concepts(cs, field)
+    value = concepts
     # The model's way back (Salience.reverse, the one attention's request
     # takes) from every active concept: each order above zero undone by its
     # own inverse, then the order-zero Sigma's way back, then the first
@@ -635,9 +636,12 @@ def reverse(model, sub, field, *, _core_fn=None):
     if _core_fn is None:
         return _reverse_core(model, sub, field)
     cs, registry = model._concept_owner(), model.where_registry
+    cs.install_order_zero()
+    from SentenceField import field_concepts
+    concepts = field_concepts(cs, field)
     basic = cs.basic_percepts
     B, E = field.where.shape[:2]
-    dev = field.evidence.device
+    dev = concepts.device
     alloc = getattr(cs, '_concept_allocator', None)
     if alloc is not None:
         alloc.layer(0)._symbol_members(dev)
@@ -652,8 +656,24 @@ def reverse(model, sub, field, *, _core_fn=None):
     t0, t1 = registry._ranges['text']
     rand_what = torch.rand((B, E, P), device=dev) if P else None
     rand_where = torch.rand((B, E, t1 - t0), device=dev)
+    def _md(t, *dims):
+        if torch.is_tensor(t):
+            for d in dims:
+                if t.ndim > d and t.shape[d] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, d)
+    _md(concepts, 2)
+    _md(field.where, 1)
+    _md(field.when, 1)
+    _md(field.wires, 1)
+    _md(rows_t, 0)
+    _md(kept_what, 0)
+    _md(whats, 0)
+    _md(spelled_t, 0)
+    _md(table, 0)
+    _md(rand_what, 1, 2)
+    _md(rand_where, 1)
     return _core_fn(model, sub, field, rand_what, rand_where,
-                    (rows_t, kept_what, whats, spelled_t, table))
+                    (rows_t, kept_what, whats, spelled_t, table), concepts=concepts)
 
 
 def word_texts(surface, where):

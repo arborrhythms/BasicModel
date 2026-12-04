@@ -72,8 +72,8 @@
     <!-- Iteration depth of the P→C→S pipeline.  order > 1 partitions
          the symbolic codebook geometrically (see Reasoning.md). -->
     <bindingDepth>1</bindingDepth>
-    <!-- Sentence word bound and pinned construction-bank size for every model. -->
-    <serialWordCapacity>256</serialWordCapacity>
+    <!-- Power-of-two upper bound on occurrences (words plus image pixels) per sentence row. -->
+    <occurrenceCapacity>256</occurrenceCapacity>
 
     <!-- Stage 1.E (doc/plans/2026-05-26-two-loop-pi-sigma-substrate.md):
          <serial> selects the per-word grammatical body. It is omitted here
@@ -266,8 +266,6 @@
     <radialStmReduce>false</radialStmReduce>
     <serialObjectMeta>false</serialObjectMeta>
     <serialResidualPartCapacity>16</serialResidualPartCapacity>
-    <!-- Empty: one bucket of serialWordCapacity words. -->
-    <serialWordBuckets></serialWordBuckets>
     <sigmaPi>butterfly</sigmaPi>
     <stateless>true</stateless>
     <!-- Parse-tree depth cap of the serial reduction; 0 = unbounded. -->
@@ -407,8 +405,10 @@
       <!-- Training epochs per trial. -->
       <numEpochs>3</numEpochs>
       <!-- Contiguous streams through the dataset; each row b receives
-           the next item from stream b so context stays coherent. -->
+           the next item from stream b so context stays coherent.
+           0 computes the largest batchSize that fits in machine memory. -->
       <batchSize>64</batchSize>
+      <batchMemoryShare>0.5</batchMemoryShare>
       <!-- DataLoader prefetch workers; 0 = synchronous in-process. -->
       <numWorkers>0</numWorkers>
       <actionRateRatio>1</actionRateRatio>
@@ -491,7 +491,6 @@
       <reconstructionPlacement>graph</reconstructionPlacement>
       <reconstructInLoop>false</reconstructInLoop>
       <outputInLoop>false</outputInLoop>
-      <packSentences>false</packSentences>
       <equalityLossWeight>0.0</equalityLossWeight>
       <thinkingLossWeight>0.0</thinkingLossWeight>
       <whatThinkingPolicyWeight>0.0</whatThinkingPolicyWeight>

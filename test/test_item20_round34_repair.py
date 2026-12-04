@@ -45,7 +45,7 @@ def nodes(values):
     return found
 
 
-def test_packed_sentence_boundary_cuts_prior_writes_and_retains_perception(tmp_path, monkeypatch, eager_reading):
+def test_sentence_boundary_cuts_prior_writes_and_retains_perception(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
     from reading_fixtures import force_absolute_reading
     from What import What
@@ -119,9 +119,16 @@ def test_packed_sentence_boundary_cuts_prior_writes_and_retains_perception(tmp_p
     monkeypatch.setattr(SentenceTraining, 'begin_sentence', begin)
     monkeypatch.setattr(model, '_sentence_train_step', step)
     try:
-        raw = model.inputSpace.prepPackedInput([['a b', 'c d']])
-        model.runBatch(train=True, optimizer=optimizer, batchSize=1,
-            batch_override=(raw, torch.empty(1, 0)), questions=(What.present(0),))
+        for idx, sent in enumerate(('a b', 'c d')):
+            raw = model.inputSpace.prepInput([sent])
+            model.runBatch(train=True, optimizer=optimizer, batchSize=1,
+                batch_override=(raw, torch.empty(1, 0)), questions=(What.present(0),))
+            if idx == 0:
+                model.flush_word_buffers()
+                model.dispatch_sentence_soft_reset([False])
+                model.dispatch_per_row_reset([False])
+                model.dispatch_soft_reset()
+                model.post_tick_compact()
         assert len(steps) == 2 and len(scans) == 1
         record('sentence-boundary', dict(optimizer_steps=2, first_sentence_A=True,
             scans=scans, old_choice_gradients='all None', batch_perception_reachable=True,

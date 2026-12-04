@@ -107,6 +107,44 @@ def record_thought_bind(trace, plan):
             probabilities=decision['probabilities'].detach().cpu().tolist())))
 
 
+@dataclass
+class PathTrial:
+    """Per-path mutable trial records, isolated from shared model state."""
+    departure: object = None
+    cost_registry: object = None
+    compose_forced_slots: object = None
+    attention_words: object = None
+    field: object = None
+    done_field: object = None
+    read_order: object = None
+    trial: str | None = None
+
+    @classmethod
+    def capture(cls, model):
+        """Snapshot this path's per-path trial records from ``model``."""
+        return cls(
+            departure=getattr(model, '_sentence_departure', None),
+            cost_registry=getattr(model, '_sentence_cost_registry', None),
+            compose_forced_slots=getattr(model, '_compose_forced_slots', None),
+            attention_words=getattr(model, '_attention_words', None),
+            field=getattr(model, '_sentence_field', None),
+            done_field=getattr(model, '_sentence_done_field', None),
+            read_order=getattr(model, '_sentence_read_order', None),
+            trial=getattr(model, '_sentence_trial', None),
+        )
+
+    def install(self, model):
+        """Publish this path's trial records onto ``model``."""
+        model._sentence_departure = self.departure
+        model._sentence_cost_registry = self.cost_registry
+        model._compose_forced_slots = self.compose_forced_slots
+        model._attention_words = self.attention_words
+        model._sentence_field = self.field
+        model._sentence_done_field = self.done_field
+        model._sentence_read_order = self.read_order
+        model._sentence_trial = self.trial
+
+
 class ThoughtTrialState:
     """Snapshot only the declared thought-effect owners, never model weights.
 

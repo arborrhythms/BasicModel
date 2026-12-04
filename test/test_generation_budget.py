@@ -124,7 +124,7 @@ def _recorded_model():
     """Forty recorded input pushes and unary folds exceed a free budget of two."""
     model = BasicModel()
     model._configure_generate_budget(2)
-    model.serial_word_capacity = 40
+    model.occurrence_capacity = 40
     model.conceptualSpace = SimpleNamespace(stm=SimpleNamespace(capacity=8))
     model.inputSpace = SimpleNamespace(_word_active_mask=torch.ones(1, 40, dtype=torch.bool))
     ids = torch.full((1, 136), -1, dtype=torch.long)
@@ -158,6 +158,6 @@ def test_recorded_derivation_keeps_full_capacity_independent_of_free_budget():
 
 def test_recorded_derivation_fails_if_the_declared_geometry_would_truncate():
     model, _ = _recorded_model()
-    model.serial_word_capacity = 1
+    model.occurrence_capacity = 1
     with pytest.raises(ValueError, match='recorded derivation.*structural trace capacity'):
         model._derivation_program()

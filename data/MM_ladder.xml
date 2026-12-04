@@ -76,8 +76,7 @@
          seam as the word recursion; otherwise it would reintroduce a hidden
          136 -> 1032 coordinate pad before the aligned loop begins. -->
     <sentenceProtocol>false</sentenceProtocol>
-    <serialWordCapacity>8</serialWordCapacity>
-    <serialWordBuckets>8</serialWordBuckets>
+    <occurrenceCapacity>8</occurrenceCapacity>
     <!-- Fixed compiler input extent; words remain complete and PS still
          reduces them into its configured eight live locations. P64 means at
          most 64 radix/subword integer IDs per cold spelling, not 64 dense byte
@@ -112,7 +111,6 @@
            sentences into a W256 brick. Sentences remain chronological within
            a row, and row-local soft reset endings every sentence boundary. -->
       <batchSize>8</batchSize>
-      <packSentences>false</packSentences>
       <!-- One CPU producer thread with a two-tick in-flight budget: one tick
            consumed by the model while the next is buffered. -->
       <numWorkers>2</numWorkers>

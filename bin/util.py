@@ -894,6 +894,7 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
     _dyn.config.recompile_limit = max(
         64, int(getattr(_dyn.config, "recompile_limit", 0) or 0))
     _dyn.config.allow_unspec_int_on_nn_module = True
+    _dyn.config.force_nn_module_property_static_shapes = False
 
     # MPS: Inductor injects a device-side error buffer
     # (``c10::metal::ErrorMessages* error_buf``) into any kernel whose
@@ -979,6 +980,11 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
 
                 def _reduce_any_dtype_patched(
                         self, dtype, src_dtype, reduction_type, value):
+                    if reduction_type in ("max", "min") and src_dtype == torch.bool:
+                        res_u8 = _reduce_any_original(
+                            self, torch.uint8, torch.uint8, reduction_type, value)
+                        return self.cse.generate(
+                            self.stores, f"static_cast<bool>({res_u8})", dtype=torch.bool)
                     result = _reduce_any_original(
                         self, dtype, src_dtype, reduction_type, value)
                     if (reduction_type == "any"
@@ -991,6 +997,7 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
                 _reduce_any_dtype_patched._basicmodel_any_dtype_patch = True
                 _metal_kernel._reduction_nocache = (
                     _reduce_any_dtype_patched)
+                torch.compiler.config.cache_key_tag += '/basicmodel-mps-bool-minmax'
                 _msg("MPS: inductor any-reduction dtype metadata patched "
                      "(Metal 'bool' -> torch.bool)")
             _masked_orig = getattr(_mps_cg.MetalOverrides, "masked", None)
@@ -1343,6 +1350,204 @@ def compile(model, verbose=True, fullgraph=False, backend=None, dynamic=None):
                     _msg("MPS: stride-only reverse while-loop metadata "
                          "differences delegated to Inductor exact-stride "
                          "lowering")
+            except Exception:
+                pass
+
+            try:
+                import importlib as _importlib
+                _wl = _importlib.import_module("torch._higher_order_ops.while_loop")
+                _wl_utils = _importlib.import_module("torch._higher_order_ops.utils")
+                _wl_scan = _importlib.import_module("torch._higher_order_ops.scan")
+                _aot = _importlib.import_module("torch._functorch.aot_autograd")
+                _pytree = _importlib.import_module("torch.utils._pytree")
+                _orig_wl_bw = getattr(_wl.WhileLoopAutogradOp, "backward", None)
+                if (callable(_orig_wl_bw)
+                        and not getattr(_orig_wl_bw, "_basicmodel_non_grad_mask_patch", False)):
+
+                    def _create_bw_fn_masked(fn, args, grad_masks):
+                        dummy_aot_config = _aot.AOTConfig(
+                            fw_compiler=None,
+                            bw_compiler=None,
+                            partition_fn=None,
+                            decompositions={},
+                            num_params_buffers=0,
+                            aot_id=0,
+                            keep_inference_input_mutations=False,
+                        )
+                        n_primals = len(args)
+                        bw_fn = _aot.create_joint(
+                            _wl_utils.prepare_fw_with_masks_all_requires_grad(fn),
+                            aot_config=dummy_aot_config,
+                        )
+
+                        def flat_fn(*args_and_grad_outs):
+                            primals = args_and_grad_outs[:n_primals]
+                            tangents = args_and_grad_outs[n_primals:]
+                            fw_outs, grad_args = bw_fn(primals, tangents)
+                            if len(args) != len(grad_args):
+                                raise AssertionError(
+                                    f"Expected {len(args)} grad_args, got {len(grad_args)}"
+                                )
+                            grad_args = [
+                                torch.zeros_like(arg)
+                                if need and isinstance(arg, torch.Tensor) and grad is None
+                                else (grad if need else None)
+                                for grad, arg, need in zip(grad_args, primals, grad_masks)
+                            ]
+                            return _wl_utils._clone_aliasing_output(args_and_grad_outs, grad_args)
+
+                        return flat_fn
+
+                    def _while_loop_backward_masked(ctx, *grads):
+                        carries_tensor_masks = [
+                            bool(isinstance(t, torch.Tensor) and t.dtype.is_floating_point)
+                            for t in ctx.carries
+                        ]
+                        add_offset = 4 + len(ctx.carries)
+                        additional_inputs_tensor_masks = [
+                            bool(
+                                isinstance(t, torch.Tensor)
+                                and t.dtype.is_floating_point
+                                and (t.requires_grad or bool(ctx.needs_input_grad[add_offset + i]))
+                            )
+                            for i, t in enumerate(ctx.additional_inputs)
+                        ]
+                        bw_body_fn = _create_bw_fn_masked(
+                            ctx.fw_body_fn,
+                            ctx.carries + ctx.additional_inputs,
+                            [True] * len(ctx.carries) + additional_inputs_tensor_masks,
+                        )
+                        init_idx = torch.zeros((), dtype=torch.int64)
+                        init_grad_carries = tuple(
+                            grad.clone(memory_format=torch.contiguous_format)
+                            if isinstance(grad, torch.Tensor)
+                            else grad
+                            for grad in _wl_utils.filter_with_masks(grads, carries_tensor_masks)
+                        )
+                        init_grad_additional_inputs = tuple(
+                            torch.zeros_like(t)
+                            for need_keep, t in zip(
+                                additional_inputs_tensor_masks, ctx.additional_inputs
+                            )
+                            if need_keep
+                        )
+                        fw_carries = [
+                            torch.cat([carry.unsqueeze(0), carries[:-1]])
+                            for carry, carries in zip(ctx.carries, ctx.fw_outputs)
+                        ]
+                        for fw_carry, carry in zip(fw_carries, ctx.carries):
+                            fw_carry.requires_grad_(carry.requires_grad)
+
+                        _, spec = _pytree.tree_flatten(
+                            (
+                                init_idx,
+                                init_grad_carries,
+                                init_grad_additional_inputs,
+                                ctx.fw_outputs,
+                                ctx.additional_inputs,
+                            )
+                        )
+
+                        def cond_fn(*flat_args):
+                            (
+                                idx,
+                                grad_carries,
+                                grad_additional_inputs,
+                                fw_carries_arg,
+                                additional_inputs,
+                            ) = _pytree.tree_unflatten(flat_args, spec)
+                            if not isinstance(fw_carries_arg[0], torch.Tensor):
+                                raise AssertionError(
+                                    f"expected fw_carries[0] to be torch.Tensor, got {type(fw_carries_arg[0])}"
+                                )
+                            return idx < fw_carries_arg[0].size(0)
+
+                        def body_fn(*flat_args):
+                            (
+                                idx,
+                                grad_carries,
+                                grad_additional_inputs,
+                                fw_carries_arg,
+                                additional_inputs,
+                            ) = _pytree.tree_unflatten(flat_args, spec)
+                            reversed_idx = fw_carries_arg[0].size(0) - idx - 1
+                            selected_fw_carries = [
+                                ckp.select(0, reversed_idx.item()) for ckp in fw_carries_arg
+                            ]
+                            cur_grad_carries, cur_grad_additional_inputs = _wl_scan.split_into_chunks(
+                                bw_body_fn(*selected_fw_carries, *additional_inputs, *grad_carries),
+                                [len(ctx.carries), len(ctx.additional_inputs)],
+                            )
+                            if not all(isinstance(t, torch.Tensor) for t in cur_grad_carries):
+                                raise AssertionError(
+                                    f"all cur_grad_carries must be tensors, got {[type(t) for t in cur_grad_carries]}"
+                                )
+                            cur_grad_carries_tensors = _wl_utils.filter_with_masks(
+                                cur_grad_carries, carries_tensor_masks
+                            )
+                            cur_grad_additional_inputs_tensors = _wl_utils.filter_with_masks(
+                                cur_grad_additional_inputs, additional_inputs_tensor_masks
+                            )
+                            return (
+                                idx + 1,
+                                *cur_grad_carries_tensors,
+                                *(
+                                    cur_grad + grad
+                                    for cur_grad, grad in zip(
+                                        cur_grad_additional_inputs_tensors, grad_additional_inputs
+                                    )
+                                ),
+                            )
+
+                        args_single_step_bw = (
+                            init_idx,
+                            *init_grad_carries,
+                            *init_grad_additional_inputs,
+                            *fw_carries,
+                            *ctx.additional_inputs,
+                        )
+                        cond_gm = _wl_utils.materialize_as_graph(
+                            cond_fn,
+                            args_single_step_bw,
+                            ctx._fw_include_key_set,
+                            ctx._fw_exclude_key_set,
+                            force_enable_grad=True,
+                        )
+                        body_gm = _wl_utils.materialize_as_graph(
+                            body_fn,
+                            args_single_step_bw,
+                            ctx._fw_include_key_set,
+                            ctx._fw_exclude_key_set,
+                            force_enable_grad=True,
+                        )
+                        _, final_grad_carries, final_grad_additional_inputs = _wl_scan.split_into_chunks(
+                            _wl.while_loop_op(
+                                cond_gm,
+                                body_gm,
+                                (
+                                    init_idx,
+                                    *init_grad_carries,
+                                    *init_grad_additional_inputs,
+                                ),
+                                (*fw_carries, *ctx.additional_inputs),
+                            ),
+                            [1, len(init_grad_carries), len(init_grad_additional_inputs)],
+                        )
+                        return (
+                            None,
+                            None,
+                            None,
+                            None,
+                            *_wl_utils.fill_none_with_masks(final_grad_carries, carries_tensor_masks),
+                            *_wl_utils.fill_none_with_masks(
+                                final_grad_additional_inputs, additional_inputs_tensor_masks
+                            ),
+                        )
+
+                    _while_loop_backward_masked._basicmodel_non_grad_mask_patch = True
+                    _wl.WhileLoopAutogradOp.backward = staticmethod(_while_loop_backward_masked)
+                    _msg("MPS: while_loop backward skips zero-grad buffers for "
+                         "non-differentiable additional_inputs")
             except Exception:
                 pass
 

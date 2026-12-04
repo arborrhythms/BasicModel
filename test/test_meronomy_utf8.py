@@ -14,8 +14,7 @@ def _new_ladder(tmp_path):
     from pathlib import Path
     data_dir = Path(__file__).resolve().parents[1] / "data"
     source = (data_dir / "MM_ladder.xml").read_text()
-    for name in ("serialWordCapacity", "serialWordBuckets"):
-        source = source.replace(f"<{name}>8</{name}>", f"<{name}>16</{name}>")
+    source = source.replace("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>")
     config = tmp_path / "MM_ladder_byte_witness.xml"
     config.write_text(source)
     init_config(path=str(config), defaults_path=str(data_dir / "model.xml"))

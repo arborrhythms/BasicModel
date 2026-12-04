@@ -227,12 +227,11 @@ class SentenceStreamDataset(IterableDataset):
             self._encoded_cache = {}  # doc_idx -> bytes, populated lazily
         else:
             self._trial_step = 0
-        # Whole-sentence packing has an independent per-row cursor because
-        # variable sentence lengths let one row admit a different number of
-        # sentences into the same fixed word brick.  It is initialized lazily
-        # by ``next_packed_tick`` so the legacy one-trial-per-tick iterator and
-        # cursor remain byte-identical.
-        self._packed_steps = None
+        # Per-row sentence cursor for length/unit-validated complete-sentence
+        # streaming. Initialized lazily by ``next_tick(...)`` when sentence
+        # validation arguments are supplied, preserving the legacy trial cursor
+        # when called without them.
+        self._stream_steps = None
         # Exact source rows emitted by the most recent cursor call. This is
         # copied into the prefetch queue beside its tick, so Teacher addressing
         # remains exact even when the producer has already advanced again.
@@ -317,16 +316,23 @@ class SentenceStreamDataset(IterableDataset):
         """True iff the cursor has consumed all assigned data.
 
         Byte-cursor mode: every row has crossed its assigned doc window.
+        Sentence-cursor mode: every stream has reached its window end.
         Trial-cursor mode: the trial step has reached the stream length.
         """
         if self.slab_bytes is None:
+            if self._stream_steps is not None:
+                return all(
+                    int(step) >= (self._stream_window(b)[1] - self._stream_window(b)[0])
+                    for b, step in enumerate(self._stream_steps)
+                )
             return self._trial_step >= self.stream_length
         return all(
             self.doc_idx[b] >= (b + 1) * self.stream_length
             for b in range(self.num_streams)
         )
 
-    def next_tick(self):
+    def next_tick(self, *, max_words=None, word_counter=None, max_bytes=None,
+                  byte_counter=None):
         """Read one tick of input across all rows.
 
         Returns ``(input, output, hard_eos)`` where:
@@ -340,162 +346,119 @@ class SentenceStreamDataset(IterableDataset):
           populated prefixes across consecutive ticks for a single row
           reproduces the original document bytes exactly.
 
-        * **Trial-cursor mode** (``slab_bytes`` is ``None``): ``input``
-          and ``output`` are the row b's trial at the current step --
-          one item per row, so a list of length ``num_streams`` (or a
-          stacked tensor when the underlying inputs are tensors).
-          ``hard_eos = [True] * num_streams`` every tick because each
-          trial is its own document.
+        * **Sentence-cursor mode** (``slab_bytes`` is ``None`` and at least
+          one capacity/counter bound is passed): one complete sentence per
+          stream row (``""`` once a stream drains its window), skipping
+          whitespace-only records and refusing any single overlong sentence.
+          ``hard_eos[b]`` is True at window end or document boundary.
 
-        The brick-vectorization handoff §8e unified non-AR data flow
-        (numeric / non-byte text) through this trial-cursor mode, so
-        the outer doc-streaming loop in ``runEpoch`` can use one
-        ``next_tick`` interface regardless of the data path.
-        """
-        if self.slab_bytes is None:
-            return self._trial_next_tick()
-        return self._byte_next_tick()
-
-    def _packed_window(self, stream):
-        return stream * self.stream_length, (stream + 1) * self.stream_length
-
-    def _packed_boundary(self, previous, current):
-        return False
-
-    def next_packed_tick(
-            self, max_words, word_counter, *, max_bytes=None,
-            byte_counter=None, max_sentences=None):
-        """Pack chronological whole sentences into each contiguous row.
-
-        This is the trial-cursor analogue used by fixed-word compiled models.
-        Row ``b`` still owns the contiguous corpus window
-        ``[b * stream_length, (b + 1) * stream_length)``.  Within that window
-        it appends consecutive complete sentences until the next sentence
-        would exceed ``max_words``.  A sentence is never split or clipped.
-
-        Args:
-          max_words: fixed word capacity of one compiled brick.
-          word_counter: callable mapping one input item to its complete word
-            count under the model's lexer (normally ``Meronomy.word_spans``).
-          max_sentences: optional fixed root-slot capacity per row. When the
-            next complete sentence would exceed it, that sentence starts the
-            next brick.
-
-        Returns ``(rows, output_rows, hard_eos)``:
-          * ``rows[b]`` is a list of consecutive input sentences for row b;
-          * ``output_rows[b]`` mirrors those items when outputs exist, else
-            ``None``;
-          * ``hard_eos[b]`` is true only when row b consumed its entire
-            contiguous corpus window.
-
-        Exhausted rows emit an empty list while other rows finish.  This keeps
-        the batch width static without inventing or reordering a sentence.
+        * **Trial-cursor mode** (``slab_bytes`` is ``None`` and no sentence
+          bounds are passed): ``input`` and ``output`` are row b's trial at
+          the current step -- one item per row, so a list of length
+          ``num_streams`` (or a stacked tensor when the underlying inputs are
+          tensors). ``hard_eos`` is True at stream end or document change.
         """
         if self.slab_bytes is not None:
+            return self._byte_next_tick()
+        if max_words is not None or word_counter is not None or max_bytes is not None:
+            return self._sentence_next_tick(
+                max_words=max_words, word_counter=word_counter,
+                max_bytes=max_bytes, byte_counter=byte_counter,
+            )
+        return self._trial_next_tick()
+
+    def _stream_window(self, stream):
+        return stream * self.stream_length, (stream + 1) * self.stream_length
+
+    def _sentence_next_tick(
+            self, *, max_words=None, word_counter=None, max_bytes=None,
+            byte_counter=None):
+        """Emit one chronological complete sentence per stream row."""
+        if self.slab_bytes is not None:
             raise RuntimeError(
-                "whole-sentence word packing is only valid in trial mode")
-        max_words = int(max_words)
-        if max_words < 1:
-            raise ValueError(
-                f"packed sentence capacity must be positive, got {max_words}")
-        if not callable(word_counter):
-            raise TypeError("word_counter must be callable")
-        if max_sentences is not None:
-            max_sentences = int(max_sentences)
-            if max_sentences < 1:
+                "complete-sentence streaming is only valid in trial mode")
+        if max_words is not None:
+            max_words = int(max_words)
+            if max_words < 1:
                 raise ValueError(
-                    "packed sentence-slot capacity must be positive, got "
-                    f"{max_sentences}")
+                    f"sentence capacity must be positive, got {max_words}")
+        if word_counter is not None and not callable(word_counter):
+            raise TypeError("word_counter must be callable")
         if max_bytes is not None:
             max_bytes = int(max_bytes)
             if max_bytes < 1:
                 raise ValueError(
-                    f"packed byte capacity must be positive, got {max_bytes}")
+                    f"sentence byte capacity must be positive, got {max_bytes}")
             if byte_counter is None:
                 byte_counter = lambda value: len(str(value).encode("ascii",
                                                                     errors="replace"))
             if not callable(byte_counter):
                 raise TypeError("byte_counter must be callable")
-        if self._packed_steps is None:
-            self._packed_steps = [0] * self.num_streams
+        if self._stream_steps is None:
+            self._stream_steps = [0] * self.num_streams
 
         rows = []
         source_rows = []
         output_rows = [] if self.outputs is not None else None
         hard_eos = []
         for b in range(self.num_streams):
-            start, end = self._packed_window(b)
+            start, end = self._stream_window(b)
             L = end - start
-            row_items = []
-            row_sources = []
-            row_outputs = [] if output_rows is not None else None
-            used = 0
-            used_bytes = 0
-            cursor = int(self._packed_steps[b])
+            cursor = int(self._stream_steps[b])
+            selected_item = ""
+            selected_source = None
+            selected_output = None
             while cursor < L:
-                if (max_sentences is not None
-                        and len(row_items) >= max_sentences):
-                    break
                 source_index = start + cursor
-                if row_items and self._packed_boundary(source_index - 1, source_index):
-                    break
                 item = (self.inputs[source_index]
                         if not isinstance(self.inputs, torch.Tensor)
                         else self.inputs[source_index])
-                count = int(word_counter(item))
-                byte_count = (
-                    int(byte_counter(item)) if max_bytes is not None else 0)
-                if count < 1:
-                    # FineWeb's surface splitter can retain whitespace-only
-                    # records between real sentences. They contain no model
-                    # transaction and therefore consume neither a word slot
-                    # nor a reconstruction target. Advance the row cursor in
-                    # place so chronology is preserved without manufacturing
-                    # a NULL sentence.
-                    cursor += 1
-                    continue
-                if count > max_words:
-                    raise ValueError(
-                        "complete sentence exceeds the packed word capacity: "
-                        f"source index {source_index} has {count} words, "
-                        f"capacity is {max_words}; refusing to clip it")
-                if max_bytes is not None and byte_count > max_bytes:
-                    raise ValueError(
-                        "complete sentence exceeds the packed byte capacity: "
-                        f"source index {source_index} has {byte_count} bytes, "
-                        f"capacity is {max_bytes}; refusing to clip it")
-                separator_bytes = 1 if row_items else 0
-                if row_items and (
-                        used + count > max_words
-                        or (max_bytes is not None
-                            and used_bytes + separator_bytes + byte_count
-                            > max_bytes)):
-                    break
-                row_items.append(item)
-                row_sources.append(source_index)
-                if row_outputs is not None:
-                    row_outputs.append(
+                if word_counter is not None:
+                    count = int(word_counter(item))
+                    if count < 1:
+                        cursor += 1
+                        continue
+                    if max_words is not None and count > max_words:
+                        raise ValueError(
+                            "complete sentence exceeds the word capacity: "
+                            f"source index {source_index} has {count} words, "
+                            f"capacity is {max_words}; refusing to clip it")
+                if max_bytes is not None:
+                    byte_count = int(byte_counter(item))
+                    if byte_count > max_bytes:
+                        raise ValueError(
+                            "complete sentence exceeds the byte capacity: "
+                            f"source index {source_index} has {byte_count} bytes, "
+                            f"capacity is {max_bytes}; refusing to clip it")
+                selected_item = item
+                selected_source = source_index
+                if output_rows is not None:
+                    selected_output = (
                         self.outputs[source_index]
                         if not isinstance(self.outputs, torch.Tensor)
                         else self.outputs[source_index])
-                used += count
-                used_bytes += separator_bytes + byte_count
                 cursor += 1
-            self._packed_steps[b] = cursor
-            rows.append(row_items)
-            source_rows.append(row_sources)
+                while cursor < L and word_counter is not None:
+                    nxt = (self.inputs[start + cursor]
+                           if not isinstance(self.inputs, torch.Tensor)
+                           else self.inputs[start + cursor])
+                    if int(word_counter(nxt)) >= 1:
+                        break
+                    cursor += 1
+                break
+            self._stream_steps[b] = cursor
+            rows.append(selected_item)
+            source_rows.append([] if selected_source is None else [selected_source])
             if output_rows is not None:
-                output_rows.append(row_outputs)
-            hard_eos.append(cursor >= L or (cursor > 0 and self._packed_boundary(
-                start + cursor - 1, start + cursor)))
+                output_rows.append(selected_output)
+            hard_eos.append(
+                selected_source is None
+                or cursor >= L
+                or self.document_ids is None
+                or self.document_ids[selected_source] != self.document_ids[start + cursor]
+            )
         self.last_source_indices = source_rows
         return rows, output_rows, hard_eos
-
-    def packed_done(self):
-        """Whether every contiguous row has been consumed by packing."""
-        return (self._packed_steps is not None
-                and all(int(step) >= self.stream_length
-                        for step in self._packed_steps))
 
     def _byte_next_tick(self):
         """Read one byte-cursor tick of ``slab_bytes`` bytes per row.
@@ -579,7 +542,7 @@ class SentenceStreamDataset(IterableDataset):
         """
         if self.slab_bytes is None:
             self._trial_step = 0
-            self._packed_steps = None
+            self._stream_steps = None
             self.last_source_indices = None
             return
         self.doc_idx = [
@@ -610,10 +573,10 @@ class SentenceStreamDataset(IterableDataset):
             L = self.stream_length
             if L <= 0:
                 return 1.0
-            if self._packed_steps is not None:
+            if self._stream_steps is not None:
                 return min(1.0, max(
                     0.0,
-                    sum(self._packed_steps)
+                    sum(self._stream_steps)
                     / float(self.num_streams * L)))
             return min(1.0, max(0.0, self._trial_step / L))
         total_docs = self.num_streams * self.stream_length

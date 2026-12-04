@@ -24,9 +24,8 @@ def fixture():
         conceptualSpace=cs, conceptualSpaces=[cs], _sentence_open_fields={},
         symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(episodic_capacity=4, episodic_orders=len(cs._order_caps()))),
         _sentence_episodes={},
-        inputSpace=SimpleNamespace(_packed_sentence_ids=torch.tensor([[0, 0, 1, 1]]),
-                                  _word_active_mask=torch.ones(1, 4, dtype=torch.bool), _scenes=None),
-        perceptualSpace=SimpleNamespace(_forward_input=native),
+        inputSpace=SimpleNamespace(_word_active_mask=torch.tensor([[True, True, False, False]]), _scenes=None),
+        perceptualSpace=SimpleNamespace(_forward_input=native, set_sentence_bank=lambda *a, **k: None),
         wholeSpace=SimpleNamespace(subspace=SimpleNamespace(what=SimpleNamespace(primitive_properties=None)),
                                    _staged_word_property_spans=torch.zeros(1, 4, 1, 2, dtype=torch.long),
                                    inputShape=(4,)),
@@ -88,7 +87,7 @@ def test_prime_boundary_joins_lexical_and_open_field_rows_in_one_step(monkeypatc
     lexical = rows[4][1]
     model.inputSpace._ar_concept_lookup_rows = torch.tensor([[lexical]])
     model.inputSpace._ar_concept_lookup_sentence_ids = torch.tensor([[0]])
-    model.inputSpace._packed_sentence_slot_mask = torch.tensor([[True]])
+    model.inputSpace._sentence_present_mask = torch.tensor([True])
     calls = []
     predict=ConceptSpread.open_prediction
     def step(model,active,**kwargs):

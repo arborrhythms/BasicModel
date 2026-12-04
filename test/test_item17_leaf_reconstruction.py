@@ -101,7 +101,7 @@ def test_the_sentence_back_leaf_by_leaf(tmp_path, monkeypatch):
         reconstruct = SentenceField.reconstruct
         def holding(model, record, errors, active, **kw):
             result = reconstruct(model, record, errors, active, **kw)
-            held.append((record, model._sentence_banks[int(record.sentence)],
+            held.append((record, model.perceptualSpace.sentence_bank(int(record.sentence)),
                          model._input_reconstructions[int(record.sentence)].event))
             return result
         monkeypatch.setattr(SentenceField, 'reconstruct', holding)

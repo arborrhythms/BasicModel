@@ -3,15 +3,22 @@ import torch
 from Expectation import ActivationPredictor, gain_field, symbol_activations, SymbolRead
 
 
-def _anticipate_core(owner, source_lanes, values, orders, identities):
+def _anticipate_core(owner, source_lanes, values, orders, identities,
+                     bank_keys=None, bank_addresses=None, bank_orders=None):
     """Predict next-step bank activations without mutating host trial state."""
-    keys = owner._bank_keys.to(values)[None].expand(len(values), -1, -1)
+    if bank_keys is None:
+        bank_keys = owner._bank_keys
+    if bank_addresses is None:
+        bank_addresses = owner._bank_addresses
+    if bank_orders is None:
+        bank_orders = owner._bank_orders
+    keys = bank_keys.to(values)[None].expand(len(values), -1, -1)
     occupied = values.ne(0).any(-1)
     context = ActivationPredictor.context_by_order(values, occupied, orders, owner._bank_order_count)
     source = symbol_activations(keys, values, occupied, source_lanes,
-        identities=identities, bank_ids=owner._bank_addresses,
-        key_orders=owner._bank_orders, value_orders=orders)
-    logits = owner._inter_predictor(*owner._prediction_inputs((keys, context, source)))
+        identities=identities, bank_ids=bank_addresses,
+        key_orders=bank_orders, value_orders=orders)
+    logits = owner._inter_predictor(*owner._prediction_inputs((keys, context, source), orders=bank_orders))
     return keys, logits, context, source, occupied
 
 
@@ -84,9 +91,16 @@ class SymbolField:
             occupied = values.ne(0).any(-1)
             lanes = torch.stack((occupied.to(values), torch.zeros_like(occupied).to(values)), -1)
         regions = None if torch.compiler.is_compiling() else self._regions
+        bk = self.owner._bank_keys.detach()
+        ba = self.owner._bank_addresses.detach()
+        bo = self.owner._bank_orders.detach()
+        if regions:
+            for _t in (bk, ba, bo):
+                if torch.is_tensor(_t) and _t.ndim >= 1 and _t.shape[0] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(_t, 0)
         fn = regions['symbol_field_anticipate'] if regions else _anticipate_core
         keys, logits, context, source, occupied = fn(
-            self.owner, lanes, values, state[2], state[4])
+            self.owner, lanes, values, state[2], state[4], bk, ba, bo)
         self.pending = keys, logits, context, source
         self.before = (values.detach().clone(), occupied.detach().clone(),
                        state[4].detach().clone(), state[2].detach().clone())
@@ -97,10 +111,16 @@ class SymbolField:
         keys, logits, _, _ = self.pending
         values, _, orders, _, identities = state[:5]
         regions = None if torch.compiler.is_compiling() else self._regions
+        ba = self.owner._bank_addresses.detach()
+        bo = self.owner._bank_orders.detach()
+        if regions:
+            for _t, _d in ((keys, 1), (logits, 1), (ba, 0), (bo, 0)):
+                if torch.is_tensor(_t) and _t.ndim > _d and _t.shape[_d] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(_t, _d)
         fn = regions['symbol_field_arrive'] if regions else _arrive_core
         source_lanes, loss, observed, expected, excess, omission, content, gain = fn(
             keys, logits, values, orders, identities, rows, lanes,
-            self.owner._bank_addresses, self.owner._bank_orders,
+            ba, bo,
             self.strength, self.epsilon, self.saturation)
         self.source_lanes = source_lanes
         self.record_costs([loss], rows)
@@ -120,10 +140,16 @@ class SymbolField:
         values, occupied, ids, orders = self.before
         addresses = self.owner._bank_addresses
         regions = None if torch.compiler.is_compiling() else self._regions
+        ba = addresses.detach()
+        bo = self.owner._bank_orders.detach()
+        if regions:
+            for _t, _d in ((keys, 1), (logits, 1), (ba, 0), (bo, 0)):
+                if torch.is_tensor(_t) and _t.ndim > _d and _t.shape[_d] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(_t, _d)
         fn = regions['symbol_field_read'] if regions else _read_core
         expected, actual, known = fn(
             keys, logits, source, values, occupied, ids, orders,
-            addresses, self.owner._bank_orders, incoming_ids, incoming_lanes, incoming_rows)
+            ba, bo, incoming_ids, incoming_lanes, incoming_rows)
         return SymbolRead(keys, expected, self.strength,
                           self.epsilon, self.saturation, addresses, actual, known, self.owner._bank_orders)
 

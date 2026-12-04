@@ -266,14 +266,12 @@ def test_capture_does_not_invent_anchoring_for_an_unresolved_word():
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
-@pytest.mark.parametrize("packed", [False, True])
 def test_forward_anchor_capture_survives_text_and_grammar_changes(
-        tmp_path, monkeypatch, packed):
+        tmp_path, monkeypatch):
     """Real staging freezes the form before any observation writer captures it."""
     from test_compiled_word_chunk import (
         _stage_fullgraph_tensor_peer, _tiny_canonical_model,
     )
-    from test_reverse_traversal import _stage_packed
 
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="16")
     model.eval()
@@ -286,8 +284,7 @@ def test_forward_anchor_capture_survives_text_and_grammar_changes(
         from nomination_fixtures import nominated_forms
         nominated_forms(model, ["wholeOf", "partOf"])
         with torch.no_grad(), capture_readings(model) as sentences:
-            inputs = (model.inputSpace.prepPackedInput([["wholeOf", "partOf"], ["partOf"]])
-                      if packed else model.inputSpace.prepInput(["wholeOf", "partOf"]))
+            inputs = model.inputSpace.prepInput(["wholeOf", "partOf"])
             model(inputs)
         current = tuple(next((sentences[sid][row] for sid in sorted(sentences, reverse=True)
                               if sentences[sid][row] is not None), None) for row in range(2))
@@ -298,12 +295,7 @@ def test_forward_anchor_capture_survives_text_and_grammar_changes(
 
         assert sentences[0][0].lexical_forms == ("whole",)
         assert sentences[0][1].lexical_forms == ("part",)
-        if packed:
-            assert sentences[1][0].lexical_forms == ("part",)
-            assert sentences[1][1] is None
-            assert current[0] is sentences[1][0]
-        else:
-            assert current[0] is sentences[0][0]
+        assert current[0] is sentences[0][0]
         assert current[1] is sentences[0][1]
         held = sentences[0][0].detached()
         nominated_forms(model, ["other", "words"])

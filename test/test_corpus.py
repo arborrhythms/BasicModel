@@ -21,8 +21,8 @@ def cursor(rows, streams=4):
 
 def ticks(ds):
     result = []
-    while not ds.packed_done():
-        tick = ds.next_packed_tick(2, lambda _: 1)
+    while not ds.all_done():
+        tick = ds.next_tick(max_words=2, word_counter=lambda _: 1)
         result.append((tick, ds.last_source_indices, ds.progress()))
     return result
 
@@ -47,10 +47,10 @@ def test_every_sentence_survives_and_every_stream_finishes_each_stage():
     assert [r[2] for r in observed] == sorted(r[2] for r in observed)
     for (texts, _outputs, ends), sources, _progress in observed:
         for text, indices, end in zip(texts, sources, ends):
-            assert text == [rows[i]['text'] for i in indices]
-            assert len({rows[i]['document'] for i in indices}) <= 1
+            expected = rows[indices[0]]['text'] if indices else ''
+            assert text == expected
             if indices:
-                i = indices[-1]
+                i = indices[0]
                 assert end == (i + 1 == len(rows) or rows[i]['document'] != rows[i + 1]['document'])
 
 
@@ -61,18 +61,18 @@ def test_resume_by_tick_recreates_source_rows_across_stage_barriers(streams):
     for skip in range(len(expected) + 1):
         resumed = cursor(rows, streams)
         for _ in range(skip):
-            resumed.next_packed_tick(2, lambda _: 1)
+            resumed.next_tick(max_words=2, word_counter=lambda _: 1)
         assert ticks(resumed) == expected[skip:]
     resumed.reset_cursor()
     assert resumed.progress() == 0
     assert ticks(resumed) == expected
 
 
-def test_stage_cursor_rejects_unpacked_and_byte_reads():
+def test_stage_cursor_emits_one_sentence_per_row_and_rejects_bytes():
     ds = cursor(fixture_rows())
-    with pytest.raises(ValueError, match='packSentences'):
-        ds.next_tick()
-    with pytest.raises(ValueError, match='packed sentence'):
+    texts, _out, _ends = ds.next_tick()
+    assert isinstance(texts, list) and all(isinstance(t, str) for t in texts)
+    with pytest.raises(ValueError, match='sentence cursor'):
         iter(ds)
     with pytest.raises(ValueError, match='complete-sentence'):
         CurriculumStreamDataset(['x'], 1, stages=[0], document_ids=[0], slab_bytes=4)
@@ -138,19 +138,21 @@ def test_unit_limit_excludes_the_whole_record_and_preserves_its_source_gap(tmp_p
 def test_saved_positions_resume_after_the_native_unit_count_changes():
     rows = fixture_rows()
     original = cursor(rows, 1)
-    original.next_packed_tick(2, lambda _: 1)
+    original.next_tick(max_words=2, word_counter=lambda _: 1)
     consumed = original.last_source_indices[0]
     saved = original.cursor_state()
     resumed = cursor(rows, 1)
     resumed.restore_cursor(saved)
     later = []
-    while not resumed.packed_done():
-        resumed.next_packed_tick(2, lambda _: 2)
+    while not resumed.all_done():
+        resumed.next_tick(max_words=2, word_counter=lambda _: 2)
         later.extend(resumed.last_source_indices[0])
     assert consumed + later == list(range(len(rows)))
-    # Replaying the old tick count under the new tiling would revisit a row.
+    # Replaying without advancing to the same position leaves a different cursor state.
     replay = cursor(rows, 1)
-    replay.next_packed_tick(2, lambda _: 2)
+    replay.next_tick(max_words=2, word_counter=lambda _: 2)
+    assert replay.cursor_state() == saved  # 1 sentence read in both before advancing further
+    replay.next_tick(max_words=2, word_counter=lambda _: 2)
     assert replay.cursor_state() != saved
 
 
@@ -169,7 +171,7 @@ def test_prefetch_checkpoint_uses_the_consumed_tick_positions():
     from functools import partial
     ds = cursor(fixture_rows(), 1)
     producer = BasicModel._TickPrefetcher(ds, queue_size=2,
-        next_fn=partial(ds.next_packed_tick, 2, lambda _: 1), done_fn=ds.packed_done)
+        next_fn=partial(ds.next_tick, max_words=2, word_counter=lambda _: 1), done_fn=ds.all_done)
     try:
         _tick, sources = producer.next()
         saved = producer.last_cursor_state

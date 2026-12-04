@@ -58,8 +58,7 @@ def test_sentence_cost_is_not_diluted_by_other_packed_sentences(monkeypatch):
     record = SentenceUnderstanding(root, end, torch.ones(1, dtype=torch.long),
         end.flatten(1)[:, None].expand(1, 2, 6), torch.ones(1, 2, dtype=torch.long),
         reference, torch.zeros(1, 4, dtype=torch.long), torch.tensor([[True, True, False, False]]), bank, torch.tensor(0))
-    owner = SimpleNamespace(inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 4, dtype=torch.bool),
-        _packed_sentence_ids=torch.tensor([[0, 0, 1, 1]])),
+    owner = SimpleNamespace(inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1, 4, dtype=torch.bool)),
         _byte_tables=lambda B,W: (True, torch.ones(B,W,1,dtype=torch.long), torch.ones(B,W,1,dtype=torch.bool)),
         _byte_word_cost=lambda *a, **kw: torch.tensor([2.]),
         _decode_conceptual_sentence=lambda *a, **_options: (reference, torch.tensor([2]), torch.tensor([False]), root.sum(-1)*0, torch.zeros(1,4,dtype=torch.long)))

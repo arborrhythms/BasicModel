@@ -275,7 +275,7 @@ def test_s2_a_row_with_an_image_and_no_words_is_active(scene_model):
     space.prepInput([dict(text="", scene=[[1, 1, 0, 100]]), dict(text="", scene=[]),
                      dict(text="", scene=None), dict(text="", scalar=0.5)])
     space._finalize_sentence_word_layout(torch.zeros(4, 3, dtype=torch.bool))
-    slot = space._packed_sentence_slot_mask[:, 0].tolist()
+    slot = space._sentence_present_mask.tolist()
     assert slot == [True, True, False, True]
     print(f"S2 a row's sentence slot (an image, an empty image, nothing, a value): {slot}")
 

@@ -82,6 +82,9 @@ def _stored_values(owner, ids, values):
         require_sentence_tensor(~(active & (ids == 0)).any(), 'invalid tagged relation reference')
         parents, children = read_edges()
     if len(parents):
+        if parents.device != ids.device:
+            parents = parents.to(ids.device)
+            children = children.to(ids.device)
         start = torch.searchsorted(parents, ids.contiguous())
         count = torch.searchsorted(parents, ids.contiguous(), right=True) - start
         repeats = count.clamp_min(1) * active

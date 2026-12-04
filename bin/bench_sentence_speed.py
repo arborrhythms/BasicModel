@@ -165,7 +165,7 @@ def _build_model_and_data(model_path: Path, dataset: str, seed: int, cut_cache: 
             TheData.load(dataset)
             if dataset == "math_chain":
                 TheData.refresh_math_chain(answer_line=False)
-            model, _ = BaseModel.from_config(cfg_resolved, data=TheData)
+            model, _ = BaseModel.from_config(cfg_resolved, data=TheData, target_device=target_device)
             _ensure_cut(model)
         finally:
             util.init_device(target_device)
@@ -179,13 +179,6 @@ def _build_model_and_data(model_path: Path, dataset: str, seed: int, cut_cache: 
             TheData.refresh_math_chain(answer_line=False)
         model, _ = BaseModel.from_config(cfg_resolved, data=TheData)
         _ensure_cut(model)
-
-    reg = getattr(model, "where_registry", None)
-    if reg is not None:
-        _ = reg.grid
-        param_dev = next((p.device for p in model.parameters()), target_device)
-        reg._box_table(target_device)
-        reg._box_table(param_dev)
 
     if util.TheCompileBackend != "none":
         model.enable_compiled_step()
@@ -235,11 +228,7 @@ def _classify_cprofile_phases(prof: cProfile.Profile, brick_seconds: float) -> d
             ("autograd/__init__.py", "backward"),
             ("_engine_run_backward", "_engine_run_backward"),
         ),
-        "saved_sentence_values": (
-            ("SentenceCompose.py", "pack"),
-            ("SentenceCompose.py", "unpack"),
-            ("SentenceCompose.py", "<lambda>"),
-        ),
+        "saved_sentence_values": (),
         "thought_logits_clone_hook": (),
     }
     phase_details = {}
@@ -493,7 +482,8 @@ def main():
     ap.add_argument("--measure-bricks", type=int, default=3)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--cut-cache", type=Path, default=ROOT / "output/item1-2/cut_state.pt")
-    ap.add_argument("--output", type=Path, required=True)
+    ap.add_argument("--output", type=Path, default=None)
+    ap.add_argument("--calibrate-only", action="store_true")
     ap.add_argument(
         "--mode",
         choices=("all", "steady", "cprofile", "host_reads", "torch_profiler", "graph_breaks"),
@@ -505,10 +495,75 @@ def main():
     ap.add_argument("--graph-breaks-only", action="store_true")
     args = ap.parse_args()
 
+    if args.calibrate_only:
+        from BatchSizing import calibrate_model_batch_size
+        model, optimizer, device = _build_model_and_data(
+            args.model, args.data, args.seed, cut_cache=args.cut_cache
+        )
+        calibrate_model_batch_size(model, optimizer, split="train", device=device)
+        cal = dict(getattr(model, "_batch_calibration", {}) or {})
+        print(f"CALIBRATION_JSON={json.dumps(cal)}", flush=True)
+        return
+
+    if args.output is None and not args.graph_breaks_only and args.mode != "graph_breaks":
+        ap.error("--output is required")
+
+    calibrated_info = None
+    if args.batch_size is None:
+        import xml.etree.ElementTree as ET
+        _xml_bs_node = ET.parse(args.model).getroot().find("./architecture/training/batchSize")
+        _xml_bs = int(_xml_bs_node.text.strip()) if (_xml_bs_node is not None and _xml_bs_node.text) else 1
+        if _xml_bs == 0:
+            cmd = [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--calibrate-only",
+                "--model", str(args.model),
+                "--data", str(args.data),
+                "--seed", str(args.seed),
+            ]
+            if args.cut_cache is not None:
+                cmd.extend(["--cut-cache", str(args.cut_cache)])
+            sub_env = dict(os.environ)
+            sub_env["MODEL_COMPILE"] = "none"
+            proc = subprocess.run(cmd, env=sub_env, text=True, capture_output=True, check=True)
+            for line in proc.stdout.splitlines():
+                if line.startswith("CALIBRATION_JSON="):
+                    calibrated_info = json.loads(line.split("=", 1)[1])
+
     model, optimizer, device = _build_model_and_data(
         args.model, args.data, args.seed, cut_cache=args.cut_cache
     )
-    batch_size = int(args.batch_size if args.batch_size is not None else model.cfg["architecture"]["training"]["batchSize"])
+    _raw_bs = args.batch_size if args.batch_size is not None else model.cfg["architecture"]["training"]["batchSize"]
+    if args.batch_size is not None:
+        batch_size = int(args.batch_size)
+        if hasattr(model, "resize_streams"):
+            model.resize_streams(batch_size)
+        model._batch_size_calibrated = True
+    elif calibrated_info is not None and "batch_size" in calibrated_info:
+        batch_size = int(calibrated_info["batch_size"])
+        if hasattr(model, "resize_streams"):
+            model.resize_streams(batch_size)
+        model._batch_calibration = calibrated_info
+        model._batch_size_calibrated = True
+    elif getattr(model, "_auto_batch_size", False) or int(_raw_bs) == 0:
+        from BatchSizing import calibrate_model_batch_size
+        batch_size = calibrate_model_batch_size(model, optimizer, split="train", device=device)
+    else:
+        batch_size = int(_raw_bs)
+    _cal = getattr(model, "_batch_calibration", None)
+    if _cal is not None:
+        print(
+            f"[batch] calibrated batch_size={batch_size} "
+            f"(fixed={_cal['fixed_bytes']/(1024**3):.2f} GiB, "
+            f"b1={_cal['mem_b1']/(1024**3):.2f} GiB, "
+            f"b2={_cal['mem_b2']/(1024**3):.2f} GiB, "
+            f"budget={_cal['budget_bytes']/(1024**3):.2f} GiB, "
+            f"share={_cal['share']})",
+            flush=True,
+        )
+    else:
+        print(f"[batch] resolved batch_size={batch_size} (auto={getattr(model, '_auto_batch_size', False)})", flush=True)
 
     if args.graph_breaks_only or args.mode == "graph_breaks":
         with contextlib.redirect_stdout(io.StringIO()):
@@ -578,11 +633,11 @@ def main():
             _sync(device)
         elapsed = time.perf_counter() - t0
 
-        slots = self.inputSpace._packed_sentence_slot_mask
+        present = getattr(self.inputSpace, '_sentence_present_mask', None)
         if brick_torch_prof is not None and brick_torch_prof.get("stopped_early"):
             sentences = int(brick_torch_prof.get("profiled_sentences", 1))
         else:
-            sentences = int(slots.sum()) if torch.is_tensor(slots) else int(kw.get("batchSize") or batch_size)
+            sentences = int(present.sum()) if torch.is_tensor(present) else int(kw.get("batchSize") or batch_size)
         new_graphs = counters["stats"].get("unique_graphs", 0) - before_graphs.get("unique_graphs", 0)
         compile_s = sum(
             sum(compilation_time_metrics.get(name, ())[offset:])

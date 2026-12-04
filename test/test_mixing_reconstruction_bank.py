@@ -49,7 +49,6 @@ def test_mixing_bank_uses_byte_preserving_word_texts():
     isp = SimpleNamespace(_word_active_mask=active,
         _ar_word_concept_rows=torch.tensor([[1]]),
         _ar_word_concept_atoms=torch.ones(1, 1, 2),
-        _packed_sentence_ids=torch.zeros(1, 1, dtype=torch.long),
         _finalize_sentence_word_layout=lambda active: None)
     observed = 'café'.encode('utf-8')
     # Item 1.5 (commit 77ce9d58b8) took the per-word strings out of the staged

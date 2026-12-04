@@ -168,8 +168,7 @@ def test_native_observer_uses_owned_individual_not_enclosing_sentence(monkeypatc
     resolver=fixture.cs.components.reference_close
     model=SimpleNamespace(languageSpace=fixture.language,
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
-        inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1,2,dtype=torch.bool),
-            _packed_sentence_ids=torch.zeros(1,2,dtype=torch.long)),
+        inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1,2,dtype=torch.bool)),
         _sentence_observation=lambda *a,**k:dict(entries=(entry,)),
         _derivation_program=lambda *a:(torch.arange(2)[None],))
     with native_observer(model) as captured:
@@ -203,7 +202,6 @@ def test_native_observer_uses_owned_individual_not_enclosing_sentence(monkeypatc
         bound, _, _=record(fixture, ('change',('bind',('lower_unary','cat')),'runs'),
             frames=(frame,), bind_targets={0:target}, leaf_orders=(2,0))
         entry=bound
-        model.inputSpace._packed_sentence_ids.fill_(1)
         model._sentence_observation(None,1,None,admit=True)
         assert captured[1][0]['tokens'][0]['reference']==address
         label=dict(id='mint-bind',family='determiner',probe=None,
@@ -231,8 +229,7 @@ def test_observer_reports_discarded_mint_and_unadmitted_leaf_by_reason(monkeypat
     clause=finish_clause(fixture.language,entry,registry=fixture.registry)
     model=SimpleNamespace(languageSpace=fixture.language,
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
-        inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1,2,dtype=torch.bool),
-            _packed_sentence_ids=torch.zeros(1,2,dtype=torch.long)),
+        inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1,2,dtype=torch.bool)),
         _sentence_observation=lambda *a,**k:dict(entries=(entry,)),
         _derivation_program=lambda *a:(torch.arange(2)[None],))
     with native_observer(model) as captured:

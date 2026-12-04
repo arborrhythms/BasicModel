@@ -978,3 +978,984 @@ def test_bounded_seen_rows_keeps_sentence_words_and_top_evidence():
     assert empty_seen.shape == (2, capacity)
     assert empty_seen[0].tolist() == [10, 12, -1, -1]
     assert empty_seen[1].tolist() == [5, -1, -1, -1]
+
+
+def test_auto_batch_size_scales_with_memory_and_caps_at_one(monkeypatch):
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+    from BatchSizing import available_device_memory_bytes, resolve_auto_batch_size
+    from util import init_config, TheXMLConfig
+
+    init_config(path="data/BasicModel.xml", defaults_path="data/model.xml")
+    cfg = TheXMLConfig.data
+
+    # CPU-staged builds under BASICMODEL_DEVICE=mps must still see the MPS limit.
+    if torch.backends.mps.is_available():
+        monkeypatch.setenv("BASICMODEL_DEVICE", "mps")
+        assert available_device_memory_bytes(torch.device("cpu")) == available_device_memory_bytes(torch.device("mps"))
+        monkeypatch.delenv("BASICMODEL_DEVICE", raising=False)
+    monkeypatch.setenv("BASICMODEL_MEMORY_CAP_BYTES", str(14 * (1024 ** 3)))
+    assert resolve_auto_batch_size(cfg, device=torch.device("cpu")) == 1
+    monkeypatch.delenv("BASICMODEL_MEMORY_CAP_BYTES", raising=False)
+
+    # Default share=0.5 under 14 GiB cap at W=256 fits only B=1.
+    assert resolve_auto_batch_size(cfg, memory_bytes=14 * (1024 ** 3)) == 1
+    # Larger 64 GiB memory scales batchSize above 1 proportionally.
+    big_bs = resolve_auto_batch_size(cfg, memory_bytes=64 * (1024 ** 3))
+    assert big_bs > 1
+
+    # Respects batchMemoryShare and smaller occurrenceCapacity.
+    cfg_small_w = {
+        **cfg,
+        "architecture": {
+            **cfg["architecture"],
+            "occurrenceCapacity": 16,
+            "training": {**cfg["architecture"]["training"], "batchMemoryShare": 0.5},
+        },
+    }
+    assert resolve_auto_batch_size(cfg_small_w, memory_bytes=14 * (1024 ** 3)) > 1
+
+    cfg_quarter = {
+        **cfg,
+        "architecture": {
+            **cfg["architecture"],
+            "training": {**cfg["architecture"]["training"], "batchMemoryShare": 0.25},
+        },
+    }
+    assert resolve_auto_batch_size(cfg_quarter, memory_bytes=64 * (1024 ** 3)) < big_bs
+
+    # Explicit positive batchSize passes through untouched.
+    cfg_explicit = {
+        **cfg,
+        "architecture": {
+            **cfg["architecture"],
+            "training": {**cfg["architecture"]["training"], "batchSize": 12},
+        },
+    }
+    assert resolve_auto_batch_size(cfg_explicit, memory_bytes=14 * (1024 ** 3)) == 12
+
+    # Confirm the large model configs declare <batchSize>0</batchSize>.
+    for xml_name in ("BasicModel.xml", "BasicModel_corpus.xml", "BasicModel_answers_tied_benchmark.xml"):
+        root = ET.parse(Path("data") / xml_name).getroot()
+        assert root.findtext(".//training/batchSize") == "0"
+
+
+def test_calibrate_batch_size_two_point_slope():
+    from BatchSizing import calibrate_batch_size
+
+    fixed = 4 * (1024 ** 3)
+    slope = 2 * (1024 ** 3)
+    mem_b1 = fixed + slope * 1
+    mem_b3 = fixed + slope * 3
+    budget = fixed + slope * 6 + 500
+    assert calibrate_batch_size(fixed, mem_b1, mem_b3, 1, 3, budget) == 6
+    assert calibrate_batch_size(fixed, mem_b1, mem_b3, 1, 3, fixed) == 1
+
+
+def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monkeypatch):
+    from Meaning import ConceptualMeaning
+    from ThoughtReferences import open_slots
+    from Layers import SelectedSigma
+    from Spaces import ConceptualSpace
+
+    # 1. Constructing ConceptualMeaning from Python mask + reading role_mask_flags / open_slots
+    # must perform zero tensor.tolist() / item() / bool() / int() calls on role_mask.
+    roles = torch.zeros(3, 4, dtype=torch.float32)
+    roles[0] = 1.0
+    roles[1] = 0.5
+    meaning = ConceptualMeaning(
+        roles=roles,
+        role_mask=[True, True, False],
+        polarity=True,
+        role_refs=(('sym', 0), ('sym', 1), None),
+        sentence_kind='relation',
+    )
+
+    calls = []
+    orig_tolist = torch.Tensor.tolist
+
+    def tracked_tolist(self, *a, **kw):
+        calls.append(self.shape)
+        return orig_tolist(self, *a, **kw)
+
+    monkeypatch.setattr(torch.Tensor, "tolist", tracked_tolist)
+    assert meaning.role_mask_flags() == (True, True, False)
+    assert open_slots(meaning) == (('referent', 2),)
+    # Second call hits cached _open_slots_default without touching role_mask or recomputing.
+    assert open_slots(meaning) == (('referent', 2),)
+    assert calls == []
+
+    # 2. ConceptualSpace._prepare_closure_plan_host stores the 5-tuple in _closure_plan
+    # and eager closure() reuses that exact _closure_plan instead of _closure_plan_cached.
+    import Models
+    from data import Data
+    from Spaces import _concept_alloc_of
+    model, _ = Models.BaseModel.from_config(str(ROOT / "data/xor.xml"), data=Data())
+    cs = model.conceptualSpaces[0]
+    store = _concept_alloc_of(cs).layer()
+    cs._prepare_closure_plan_host(torch.device("cpu"))
+    first_plan = store.__dict__.get("_closure_plan")
+    assert isinstance(first_plan, tuple) and len(first_plan) == 5
+    assert "_closure_plan_cached" not in store.__dict__
+    rows_t = torch.arange(min(4, int(store.nOutput)), dtype=torch.long)
+    active = torch.ones((rows_t.numel(), 1), dtype=torch.bool)
+    _ = cs._bind_attended_concepts(active, rows_t)
+    assert store.__dict__.get("_closure_plan") is first_plan
+    assert "_closure_plan_cached" not in store.__dict__
+
+
+def test_perceptual_space_owns_sentence_bank_and_lookup_rows():
+    import Models
+    from BasicPercepts import PerceptBank
+    from data import Data
+
+    model, _ = Models.BaseModel.from_config(str(ROOT / "data/xor.xml"), data=Data())
+    ps = model.perceptualSpace
+    assert ps.sentence_bank() is None
+    assert "_sentence_bank" not in model.__dict__
+    assert "_sentence_banks" not in model.__dict__
+
+    # Build a synthetic PerceptBank and verify Space lifecycle + PerceptBank.lookup_rows.
+    codes = torch.tensor([[1.0, 0.25], [0.5, 0.75]], dtype=torch.float32)
+    bank = PerceptBank(
+        rows=(2, 5),
+        codes=codes,
+        span=torch.zeros((1, 2, 2), dtype=torch.long),
+        token=torch.zeros((1, 2), dtype=torch.long),
+        time=torch.zeros((1, 2), dtype=torch.long),
+        table=torch.zeros((1, 2, 4), dtype=torch.float32),
+        activity=torch.ones((1, 2), dtype=torch.float32),
+        where=torch.zeros((1, 1, 2), dtype=torch.long),
+        when=torch.zeros((1, 1, 2), dtype=torch.long),
+        width=2,
+        identity_width=1,
+    )
+    ps.set_sentence_bank(bank, sid=3)
+    assert ps.sentence_bank() is bank
+    assert ps.sentence_bank(3) is bank
+    assert "_sentence_bank" not in model.__dict__
+    assert "_sentence_banks" not in model.__dict__
+
+    # Direct bank.lookup_rows and BasicPercepts.lookup_rows(..., from_bank=True) read held bank cleanly.
+    got = bank.lookup_rows(torch.tensor([5, 2], dtype=torch.long))
+    assert torch.allclose(got, torch.tensor([[0.5, 0.75], [1.0, 0.25]], dtype=torch.float32))
+    got_bp = ps.basic_percepts.lookup_rows(torch.tensor([5, 2], dtype=torch.long), from_bank=True)
+    assert torch.allclose(got_bp, got)
+
+    # Missing row under bank lookup / from_bank=True must fail loudly (no fallback).
+    with pytest.raises(ValueError, match="missing basic percept in sentence bank"):
+        bank.lookup_rows(torch.tensor([99], dtype=torch.long))
+    with pytest.raises(ValueError, match="missing basic percept in sentence bank"):
+        ps.basic_percepts.lookup_rows(torch.tensor([99], dtype=torch.long), from_bank=True)
+
+    # Default from_bank=False resolves inventory/dictionary rows outside the held sentence bank.
+    if len(ps.basic_percepts.index):
+        inv_got = ps.basic_percepts.lookup_rows(torch.tensor([0], dtype=torch.long))
+        assert inv_got.shape == (1, ps.basic_percepts.width)
+
+    ps.release_sentence_banks()
+    assert ps.sentence_bank() is None
+    assert ps.sentence_bank(3) is None
+    with pytest.raises(ValueError, match="no active sentence percept bank"):
+        ps.basic_percepts.lookup_rows(torch.tensor([2], dtype=torch.long), from_bank=True)
+
+
+def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_path, monkeypatch):
+    import SentenceLooks
+    import WalkTrials
+    import WholePaths
+    import util
+    from test_compiled_word_chunk import _tiny_canonical_model
+
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    model = _tiny_canonical_model(
+        tmp_path, monkeypatch, word_buckets='8', input_width=32,
+        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
+        architecture_overrides={'explorePaths': 1, 'omissionTarget': 1},
+    )
+    model._tensor_peer_while_eager = True
+    model.inputSpace.data.has_supervised_outputs = False
+
+    open_mapped_calls = []
+    orig_mapped_look = SentenceLooks.mapped_look
+
+    def tracked_mapped_look(*args, **kwargs):
+        if kwargs.get('open', False):
+            open_mapped_calls.append(True)
+        return orig_mapped_look(*args, **kwargs)
+
+    in_finish = [0]
+    finished_paths = []
+    orig_finish = WholePaths.finish
+
+    def tracked_finish(*args, **kwargs):
+        in_finish[0] += 1
+        try:
+            result = orig_finish(*args, **kwargs)
+            finished_paths.append(result)
+            return result
+        finally:
+            in_finish[0] -= 1
+
+    trial_state_inits_in_finish = []
+    orig_trial_init = WalkTrials.ThoughtTrialState.__init__
+
+    def tracked_trial_init(self, *args, **kwargs):
+        if in_finish[0] > 0:
+            trial_state_inits_in_finish.append(True)
+        return orig_trial_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(SentenceLooks, 'mapped_look', tracked_mapped_look)
+    monkeypatch.setattr(WholePaths, 'finish', tracked_finish)
+    monkeypatch.setattr(WalkTrials.ThoughtTrialState, '__init__', tracked_trial_init)
+    try:
+        source = model.inputSpace.prepInput(['alpha gamma'])
+        model.runBatch(
+            train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
+            batch_override=(source, torch.empty(1, 0)),
+        )
+        # Look zero mapped_look(open=True) runs at most once per sentence (shared via prior.open_look).
+        assert len(open_mapped_calls) <= 1
+        # Unsupervised sentence paths skip ThoughtTrialState snapshots inside WholePaths.finish.
+        assert trial_state_inits_in_finish == []
+        assert finished_paths and all(path.effects is None for path in finished_paths)
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+
+
+def test_step3_output_only_batches_explore_paths(monkeypatch):
+    from types import SimpleNamespace
+    import SentenceCredit
+    import WalkTrials
+    import WholePaths
+    from Output import AnswerConstruction, AnswerDerivation
+
+    class FakeModel:
+        def __init__(self):
+            self.explore_paths = 2
+            self.training = True
+            self.when_time = torch.tensor(1, dtype=torch.long)
+            self._kept_path_output = None
+            self._kept_path_output_actions = None
+            self._last_output_walk_trace = None
+            self.languageSpace = SimpleNamespace(
+                _tree_layer=lambda _i: SimpleNamespace(exploration_fraction=0.5, exploration_temperature=1.0),
+                _generate_binary_ops=(),
+                _generate_unary_ops=(),
+                generate_policy_logits=lambda top, features=None: torch.zeros((top.shape[0], 3), requires_grad=True),
+                choose_generate=lambda logits, return_logits=True: (logits.argmax(-1), logits),
+            )
+            self.errors = SimpleNamespace(added=[], add=lambda *a, **kw: self.errors.added.append((a, kw)))
+            self.symbolSpace = SimpleNamespace(ltm_store=None)
+            self.conceptualSpace = None
+            self._when_calls = []
+            self.reverse_batches = []
+
+        def _what_memory(self):
+            return None
+
+        def present(self):
+            return int(self.when_time)
+
+        def set_present(self, clock):
+            self.when_time.copy_(clock)
+
+        def _concept_owner(self):
+            return None
+
+        def resolveAnswer(self, understanding, questions):
+            return AnswerDerivation(
+                answer_symbol=torch.zeros(2, 4),
+                questions=tuple(questions),
+                row_sources=('identity', 'identity'),
+                sentence_states=(None, None),
+                answer_meanings=((), ()),
+            )
+
+        def reverseOutput(self, understanding, derivation, *, score=None, _walk_options=None, field=None):
+            B = len(derivation.questions)
+            self.reverse_batches.append(B)
+            self.when_time = self.when_time + 1
+            actual = torch.arange(B, dtype=torch.float32, requires_grad=True)[:, None] + (
+                0.0 if _walk_options and 'departure' not in _walk_options else 0.5
+            )
+            # 3-step trace, all active and eligible on steps 0..1
+            actions = torch.zeros(B, 3, dtype=torch.long)
+            eligible = torch.ones(B, 3, dtype=torch.bool)
+            tops = torch.zeros(B, 3, 4)
+            features = torch.zeros(B, 3, 3, 9)
+            features[..., -1] = 1.0
+            self._last_output_walk_trace = (
+                actions, eligible, torch.zeros(B, dtype=torch.bool),
+                torch.zeros(B, 3), features, None, features, tops,
+            )
+            return AnswerConstruction(
+                actual=actual,
+                derivation=derivation,
+                concepts=torch.zeros(B, 2, 4),
+                percepts=torch.zeros(B, 2, 4),
+                surface=actual,
+                texts=tuple(f't{i}' for i in range(B)),
+            )
+
+    from Understanding import Understanding
+    model = FakeModel()
+    understanding = Understanding(
+        conceptual_state=torch.zeros(2, 4),
+        sentence_states=(),
+        sentence_records=(),
+        perceptual_context=None,
+    )
+    monkeypatch.setattr(WalkTrials, 'ThoughtTrialState', type(
+        'StubTrialState', (), {
+            '__init__': lambda self, m: setattr(self, 'clock', m.when_time.clone()) or setattr(self, 'saved', [(m, {}, ())]),
+            'restore': lambda self, **kw: None,
+            'keep': classmethod(lambda cls, states, winners: None),
+        },
+    ))
+    monkeypatch.setattr(WholePaths, 'keep_output', lambda m, paths, winner, sid: setattr(m, '_kept_path_output', paths[int(winner[0])].construction))
+    monkeypatch.setattr(SentenceCredit, 'policy_objective', lambda *a, **kw: 'output', raising=False)
+    import ObjectiveOwnership
+    monkeypatch.setattr(ObjectiveOwnership, 'policy_objective', lambda *a, **kw: 'output')
+
+    res = WholePaths.output_only(model, understanding, (0, 1), score=lambda c: c.actual.sum(-1))
+    assert res is not None
+    # Path 0 ran with B=2; BOTH explore paths batched into ONE reverseOutput call of B=4!
+    assert model.reverse_batches == [2, 4]
+    added_names = [a[0] for a, _ in model.errors.added]
+    assert added_names.count('answer') >= 1
+    assert added_names.count('output.walk_credit') == 2
+
+
+@pytest.mark.usefixtures('taught_models')
+def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, monkeypatch, eager_reading):
+    """Across single-sentence bricks with hard_eos=[False], MTM, LTM, STM, and
+    discourse situation_references update at brick end and carry into Brick 2's
+    reference bank until hard_eos=[True].
+    """
+    from test_meronomy_ladder import _build_ladder_variant
+    from reading_fixtures import force_absolute_reading, read_in_source_order
+    from nomination_fixtures import nominated_sentences
+    from data import SentenceStreamDataset
+    import util
+
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    model = _build_ladder_variant(tmp_path, 'step4_cross_brick', [
+        ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
+        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>'),
+    ])
+    model._tensor_peer_while_eager = True
+    model._chart_compose_per_word = lambda: None
+    model._install_unit_span_fn()
+    model.inputSpace.data.has_supervised_outputs = False
+    read_in_source_order(model, monkeypatch)
+    force_absolute_reading(model)
+    try:
+        nominated_sentences(model, ['1 plus 2', '3 plus 4'])
+        optimizer = model.getOptimizer(lr=1e-4)
+        discourse = model.symbolSpace.expectation
+        store = model.symbolSpace.ltm_store
+        ltm_before = len(store)
+
+        observed_refs = []
+        orig_bank = model._sentence_reference_bank
+
+        def spy_bank(active, like):
+            bank = orig_bank(active, like)
+            observed_refs.append(int(bank.valid[0].sum().item()))
+            return bank
+
+        monkeypatch.setattr(model, '_sentence_reference_bank', spy_bank)
+
+        # Brick 1: non-final sentence (hard_eos=[False])
+        raw1 = model.inputSpace.prepInput(['1 plus 2'])
+        model.runBatch(
+            train=True, batchSize=1, optimizer=optimizer, split='runtime',
+            source_rows=[[0]], batch_override=(raw1, torch.zeros(1, 1, 0)),
+        )
+        refs_after_brick1 = len(discourse.situation_references(0))
+        ltm_after_brick1 = len(store)
+        stm_norm_after_brick1 = float(model.conceptualSpace.stm._live_buffer[0].abs().sum().item())
+        assert refs_after_brick1 == 1
+        assert ltm_after_brick1 > ltm_before
+        assert stm_norm_after_brick1 > 0.0
+
+        model.flush_word_buffers()
+        model.dispatch_sentence_soft_reset([False])
+        model.dispatch_per_row_reset([False])
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+        assert len(discourse.situation_references(0)) == 1
+        assert len(store) == ltm_after_brick1
+
+        # Brick 2: sees Brick 1's referent in _sentence_reference_bank
+        observed_refs.clear()
+        raw2 = model.inputSpace.prepInput(['3 plus 4'])
+        model.runBatch(
+            train=True, batchSize=1, optimizer=optimizer, split='runtime',
+            source_rows=[[1]], batch_override=(raw2, torch.zeros(1, 1, 0)),
+        )
+        assert len(discourse.situation_references(0)) == 2
+        assert len(store) > ltm_after_brick1
+        assert any(count >= 1 for count in observed_refs), f"Brick 2 bank never saw Brick 1 referent: {observed_refs}"
+
+        # Hard EOS at document end clears discourse chain
+        model.flush_word_buffers()
+        model.dispatch_sentence_soft_reset([True])
+        model.dispatch_per_row_reset([True])
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+        assert len(discourse.situation_references(0)) == 0
+
+        # Also verify runEpoch on a 2-sentence 1-document stream runs 2 bricks without hard reset in between
+        soft_calls = []
+        orig_soft = model.dispatch_sentence_soft_reset
+
+        def spy_soft(hard_eos=None):
+            soft_calls.append(list(hard_eos) if hard_eos is not None else None)
+            return orig_soft(hard_eos)
+
+        monkeypatch.setattr(model, 'dispatch_sentence_soft_reset', spy_soft)
+        stream = SentenceStreamDataset(['1 plus 2', '3 plus 4'], 1, document_ids=[0, 0])
+        monkeypatch.setattr(model.inputSpace.data, 'data_loader', lambda **_kw: SimpleNamespace(dataset=stream))
+        model.runEpoch(optimizer, batchSize=1, split='train')
+        assert soft_calls == [[False], [True]], f"unexpected hard_eos sequence: {soft_calls}"
+        assert len(discourse.situation_references(0)) == 0
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+        torch._dynamo.reset()
+
+
+def test_step4_no_packed_sentence_or_saved_hooks():
+    """Verify packSentences, packed cursor/masks, and saved_tensors_hooks are removed."""
+    import inspect
+    import SentenceCompose
+    from Models import BasicModel
+    from Spaces import InputSpace
+    from data import SentenceStreamDataset
+
+    for rel in ('data/model.xml', 'data/model.xsd', 'data/BasicModel.xml'):
+        text = (ROOT / rel).read_text(encoding='utf-8')
+        assert 'packSentences' not in text, f'packSentences found in {rel}'
+
+    assert not hasattr(SentenceCompose, 'saved_sentence_values')
+    assert not hasattr(InputSpace, 'prepPackedInput')
+    assert not hasattr(SentenceStreamDataset, 'next_packed_tick')
+    assert not hasattr(SentenceStreamDataset, 'packed_done')
+    assert not hasattr(BasicModel, 'dispatch_packed_soft_reset')
+    src = inspect.getsource(BasicModel._choose_selected_thought_action)
+    assert 'saved_tensors_hooks' not in src
+
+
+def test_step4_sentence_boundary_detached_avoids_conceptual_field_clone():
+    """SentenceBoundary.detached and released must not re-clone ConceptualField tensors."""
+    import SentenceBoundary
+    from Understanding import ConceptualField
+
+    ids = torch.tensor([1, 2])
+    base_evidence = torch.randn(2, 1, 4, 2, requires_grad=True)
+    base_primed = torch.randn(2, 1, 4, 2, requires_grad=True)
+    cf = ConceptualField(
+        ids,
+        base_evidence * 1.0,
+        torch.zeros(1, 2, 2),
+        torch.zeros(1, 2, 2),
+        None,
+        primed=base_primed * 1.0,
+    )
+    assert cf.evidence.grad_fn is not None and cf.primed.grad_fn is not None
+
+    d_cf = SentenceBoundary.detached(cf)
+    assert d_cf.evidence.grad_fn is None and d_cf.primed.grad_fn is None
+    assert d_cf.evidence.data_ptr() == cf.evidence.data_ptr()
+    assert d_cf.primed.data_ptr() == cf.primed.data_ptr()
+
+    r_cf = SentenceBoundary.released(cf)
+    assert r_cf.evidence.grad_fn is None and r_cf.primed.grad_fn is None
+    assert r_cf.evidence.data_ptr() == cf.evidence.data_ptr()
+    assert r_cf.primed.data_ptr() == cf.primed.data_ptr()
+
+    # Already detached ConceptualField is returned unchanged by released().
+    assert SentenceBoundary.released(r_cf) is r_cf
+
+
+def test_step5_runtime_brick_width_varies_with_longest_row(tmp_path, monkeypatch):
+    """Step 5: brick width W matches longest row at runtime, not occurrenceCapacity."""
+    from PrependedSymbols import lookup_view
+    from taught_cut import taught
+    from test_meronomy_ladder import _build_ladder_variant
+    import util
+
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    model = taught(lambda: _build_ladder_variant(tmp_path, 'step5_runtime_w', [
+        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>'),
+    ]))
+    model._install_unit_span_fn()
+    optimizer = model.getOptimizer(lr=1e-4)
+
+    for text, expected_w in (('one two', 3), ('one two three four five', 9)):
+        sub = model.inputSpace.prepInput([text])
+        model.runBatch(train=True, optimizer=optimizer, batchSize=1,
+                       batch_override=(sub, torch.empty(1, 0)))
+        assert int(model.inputSpace._occurrence_width) == expected_w
+        assert tuple(model.inputSpace._ar_embedded_N.shape[:2]) == (1, expected_w)
+        assert tuple(model.inputSpace._word_active_mask.shape) == (1, expected_w)
+        assert tuple(lookup_view(model.inputSpace, 'lookup_rows').shape) == (1, 2 * expected_w)
+        model.flush_word_buffers()
+        model.dispatch_sentence_soft_reset([True])
+        model.dispatch_per_row_reset([True])
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+    model.End()
+
+
+def test_step5_occurrence_capacity_power_of_two_and_over_capacity(tmp_path, monkeypatch):
+    """Step 5: occurrenceCapacity must be a power of two and rejects words+pixels > cap."""
+    import xml.etree.ElementTree as ET
+    import Models
+    from Spaces import SentenceTooLong
+    from data import TheData
+    from test_meronomy_ladder import _build_ladder_variant
+
+    # Non-power-of-two occurrenceCapacity is rejected at construction.
+    tree = ET.parse(ROOT / 'data' / 'MM_ladder.xml')
+    tree.getroot().find('./architecture/occurrenceCapacity').text = '12'
+    bad_cfg = tmp_path / 'bad_occ.xml'
+    tree.write(bad_cfg, encoding='unicode')
+    Models.init_config(path=str(bad_cfg), defaults_path=str(ROOT / 'data' / 'model.xml'))
+    TheData.load('math', dat=Models.BaseModel.load_config(str(bad_cfg))['architecture']['data'])
+    with pytest.raises(ValueError, match='power of two'):
+        Models.BaseModel.from_config(str(bad_cfg), data=TheData)
+
+    # Words + scene pixels exceeding occurrenceCapacity raise SentenceTooLong.
+    model = _build_ladder_variant(tmp_path, 'step5_over_cap', [])
+    assert int(model.occurrence_capacity) == 8
+    sub = model.inputSpace.prepInput(['one two three'])
+    in_sub, _ = model.inputSpace.forward(sub)
+    saved_scenes = model.inputSpace._scenes
+    try:
+        model.inputSpace._scenes = [[(0, 0, 0, 1.0)] * 8]  # >= 1 word unit + 8 pixels >= 9 > 8
+        with pytest.raises(SentenceTooLong, match='rather than clipping'):
+            model.inputSpace.select_occurrence_width(in_sub, int(model.occurrence_capacity))
+    finally:
+        model.inputSpace._scenes = saved_scenes
+    model.End()
+
+
+def test_step5_unified_percept_bank_holds_text_and_scene(tmp_path, monkeypatch):
+    """Step 5: scene occurrences join the one sentence PerceptBank in perceptualSpace."""
+    import ImagePercepts
+    from test_item16_scene_field import Opening, scene_model, present
+    from reading_fixtures import use_eager_reading
+
+    assert not hasattr(ImagePercepts, 'image_bank')
+    assert not hasattr(ImagePercepts, 'joined')
+    model = scene_model(tmp_path, monkeypatch)
+    use_eager_reading(monkeypatch)
+    try:
+        scene = [[1, 2, 0, 200], [2, 2, 0, 200]]
+        row = dict(text='three is black', scene=scene)
+        for _ in range(model._concept_owner().concept_mint_count + 1):
+            present(model, [row])
+        captured = []
+        Opening(monkeypatch, during=lambda m, e, f, r: captured.append(m.perceptualSpace.sentence_bank(0)))
+        present(model, [row], train=False)
+        assert len(captured) == 1
+        bank = captured[0]
+        assert bank is not None
+        assert bank.image_offset is not None
+        O_text, K_text, R_text = bank.image_offset
+        assert O_text > 0 and bank.token.shape[1] > O_text
+        assert bank.where.shape[1] > K_text
+        assert bank.values is not None and (bank.values[:, :O_text] == 0).all()
+        assert (bank.values[:, O_text:] > 0).any()
+        occ, lanes = ImagePercepts.relations(bank)
+        assert occ.shape[1] >= 2 and lanes.numel() > 0
+    finally:
+        model.End()
+
+
+def test_step5_selected_sigma_compact_matches_dense_and_gradients():
+    """Step 5: compact SelectedSigma forward and gradients match dense LDU reference."""
+    from Layers import NotLayer, SelectedSigma, lane_coefficients, counted_lanes, signed_lanes
+
+    def _dense_ref(sigma, values, inputs, rows, *, stream_rows=False, paired=False, reduce_lanes=False, piles=False):
+        x = sigma._inputs_dense(values, inputs)
+        s = sigma.symbol_values(x)
+        trailing = x.shape[1:]
+        if piles:
+            direct, lower, upper, diagonal, pairs, group = sigma._pile_layout()
+            factors = sigma._factors()
+            terms = torch.cat(((factors * sigma._scales(factors))[direct],
+                               factors[lower] * sigma._slot_d(factors)[diagonal] * factors[upper]))
+            zero = factors.new_zeros(len(pairs))
+            positive = zero.index_add(0, group, terms)
+            adjustment = zero.index_add(0, group[:len(direct)], sigma.contrary_adjustment()[direct])
+            read = s.index_select(0, pairs[:, 0])
+            weights = lane_coefficients(positive, adjustment).to(read).reshape(
+                len(pairs), *([1] * (read.ndim - 2)), 2)
+            y = s.new_zeros(sigma.nOutput, *s.shape[1:]).index_add(0, pairs[:, 1], counted_lanes(read, weights))
+        else:
+            signed = NotLayer.difference(s) if reduce_lanes else s
+            against = s[..., 1] if reduce_lanes else (-s).clamp_min(0)
+            reduced = sigma.up(signed.reshape(sigma.nSymbols, -1)).reshape(sigma.nOutput, *signed.shape[1:])
+            sources = sigma.symbol_list().flatten()
+            contrary = against.index_select(0, sources.clamp_min(0))
+            weight = torch.where(sources >= 0, sigma.contrary_adjustment(), 0.).to(against)
+            y = reduced.index_add(0, sigma.entry_row, contrary * weight.reshape(-1, *([1] * (contrary.ndim - 1))))
+        rows_t = torch.as_tensor(rows, dtype=torch.long)
+        live = (rows_t >= 0) & (rows_t < sigma.nOutput)
+        r = rows_t.clamp(0, sigma.nOutput - 1)
+        sums = y[r, torch.arange(rows_t.shape[1])[None]] if stream_rows else y.index_select(0, r)
+        sums = torch.where(live.reshape(*live.shape, *([1] * (sums.ndim - live.ndim))), sums, sums.new_zeros(()))
+        if piles:
+            out = sigma.negation.from_sums(sums, nonlinear=sigma.nonlinear)
+            return out if paired else out[..., 0]
+        act = torch.tanh(sums) if sigma.nonlinear else sums.clamp(-1., 1.)
+        return signed_lanes(act) if reduce_lanes else act
+
+    for floating in (False, True):
+        n_sym, n_in, n_out, K = 12, 6, 4, 3
+        sigma = SelectedSigma(n_in, n_out, K, nonlinear=True, symbols=(n_sym if floating else None))
+        if floating:
+            owners = torch.tensor([0, 1, 2, 3, 4, 5, 0, -1, 2, 1, 5, 4], dtype=torch.long)
+            sigma.owners = lambda o=owners: o
+        # Configure table/held to hit DIAGONAL, TWIN, UPPER, LOWER, and NONE together.
+        # Row 2 holds sym 0; row 0 holds sym 1; row 1 & 3 hold -1.
+        table = torch.tensor([
+            [1, 0, n_sym + 0],   # LOWER on sym 0 (slot 12+2=14 > target 12+0=12)
+            [-1, -1, -1],
+            [0, 1, n_sym + 0],   # DIAGONAL on sym 0, TWIN on n_sym + 0
+            [0, n_sym + 1, 2],   # UPPER on sym 0 (14 < 15) and sym 1 (12 < 15)
+        ], dtype=torch.long)
+        held = torch.tensor([1, -1, 0, -1], dtype=torch.long)
+        with torch.no_grad():
+            sigma.load_lists(
+                table,
+                torch.linspace(1.1, 2.3, n_out * K),
+                held,
+                torch.linspace(0.05, 0.45, n_out * K * 2).reshape(n_out * K, 2),
+            )
+        assert sigma.depth_lower > 0 and sigma.depth_upper > 0 and sigma._twins
+
+        for scale in (1.0, 0.0):
+            sigma.negation.scale = scale
+            # Non-streamed paired [P, 2, 2] on [0, 3, -1, 1]
+            v1 = torch.rand(4, 3, 2, requires_grad=True)
+            v1_ref = v1.detach().clone().requires_grad_(True)
+            ins = torch.tensor([2, 0, 5, 1])
+            rows_1 = torch.tensor([0, 3, -1, 1])
+            got1 = sigma(v1, ins, rows_1, paired=True)
+            ref1 = _dense_ref(sigma, v1_ref, ins, rows_1, paired=True,
+                              reduce_lanes=bool(scale), piles=(not scale))
+            torch.testing.assert_close(got1, ref1, atol=1e-5, rtol=1e-5)
+            g_got = torch.autograd.grad(got1.sum(), (v1, sigma.value, sigma.contrary), allow_unused=True)
+            g_ref = torch.autograd.grad(ref1.sum(), (v1_ref, sigma.value, sigma.contrary), allow_unused=True)
+            for a, b in zip(g_got, g_ref, strict=True):
+                torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)
+
+            # Streamed paired [P, B, L, 2] on rows[R, B]
+            v2 = torch.rand(5, 2, 3, 2, requires_grad=True)
+            v2_ref = v2.detach().clone().requires_grad_(True)
+            ins2 = torch.tensor([1, 0, 4, 2, 5])
+            rows_2 = torch.tensor([[3, 0], [-1, 2]])
+            got2 = sigma(v2, ins2, rows_2, stream_rows=True, paired=True)
+            ref2 = _dense_ref(sigma, v2_ref, ins2, rows_2, stream_rows=True, paired=True,
+                              reduce_lanes=bool(scale), piles=(not scale))
+            torch.testing.assert_close(got2, ref2, atol=1e-5, rtol=1e-5)
+            g_got2 = torch.autograd.grad(got2.sum(), (v2, sigma.value, sigma.contrary), allow_unused=True)
+            g_ref2 = torch.autograd.grad(ref2.sum(), (v2_ref, sigma.value, sigma.contrary), allow_unused=True)
+            for a, b in zip(g_got2, g_ref2, strict=True):
+                torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)
+
+
+def test_step5_concept_store_observe_and_column_lanes_at_parity():
+    """Step 5: column_lanes_at, column_magnitudes, and sparse ConceptStore._observe match dense."""
+    from Layers import NotLayer
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import weigh
+
+    cs = _cs(nS=16, order=3)
+    store = cs._concept_allocator.layer(0)
+    ids = [cs.new_concept() for _ in range(5)]
+    rows = [_mint_row(cs, order, cid) for order, cid in zip((0, 1, 1, 2, 2), ids)]
+    word, cats, dogs, green, other = rows
+    weigh(cs, cs.add_concept_edge(cats, word), 0.7, negated=True)
+    weigh(cs, cs.add_concept_edge(green, cats), 0.6)
+    store.symbol_table.weigh(cats, ids[2], 1.0)
+    store._delayed_columns = True
+
+    addresses = torch.tensor([[word, cats, dogs, green, other],
+                              [cats, word, -1, green, other]]).T.contiguous()
+    S, B = addresses.shape
+    field = torch.rand(S, B, 4, 2, requires_grad=True)
+    delayed = torch.rand(store.nOutput, B, 2, requires_grad=True)
+
+    # 1. column_lanes_at parity with dense _field_by_row + column_lanes.
+    lanes_dense = cs._field_by_row(field, addresses, int(store.nOutput))
+    dense_cols = store.column_lanes(lanes_dense, delayed)
+    cols = torch.tensor([word, cats, dogs, store.bias_column(), store.delayed_column(cats)], dtype=torch.long)
+    sub_cols = store.column_lanes_at(cols, field, addresses, delayed)
+    torch.testing.assert_close(sub_cols, dense_cols.index_select(0, cols), atol=1e-6, rtol=1e-6)
+    g_sub = torch.autograd.grad(sub_cols.sum(), (field, delayed), allow_unused=True)
+    g_den = torch.autograd.grad(dense_cols.index_select(0, cols).sum(), (field, delayed), allow_unused=True)
+    for a, b in zip(g_sub, g_den, strict=True):
+        torch.testing.assert_close(a, b, atol=1e-6, rtol=1e-6)
+
+    # 2. column_magnitudes parity for both reduce_lanes=True and reduce_lanes=False.
+    for reduce_lanes in (False, True):
+        expected_v = NotLayer.difference(dense_cols.detach()) if reduce_lanes else dense_cols.detach()
+        expected_mag = expected_v.abs().reshape(store.nInput, B, -1).sum(-1)
+        got_mag = store.column_magnitudes(field, addresses, delayed, reduce_lanes=reduce_lanes)
+        torch.testing.assert_close(got_mag, expected_mag, atol=1e-5, rtol=1e-5)
+
+    # 3. Sparse ConceptStore._observe matches dense tensor inputs and skips sizes == 0.
+    order = 1
+    sigma = store.order_sigma(order)
+    local_rows = torch.tensor([[cats - store.order_start(order), 0], [0, -1]], dtype=torch.long)
+    sums = torch.tensor([[[0.5]], [[0.0]], [[0.0]], [[0.0]]])[:2].expand(2, B, 1).clone()
+    sums[0, 1] = 0.0
+    sums[1, :] = 0.0
+    ev_before = store.evidence.clone()
+    store.wiring._reads.clear()
+
+    # Zero-sum call must be a fast no-op.
+    store._observe(order, sigma, lambda: dense_cols.detach().abs().reshape(store.nInput, B, -1).sum(-1),
+                   None, local_rows, torch.zeros_like(sums))
+    assert torch.equal(store.evidence, ev_before)
+    assert not store.wiring._reads
+
+    # Nonzero call: callable(values) + symbols=None vs dense (values, symbols).
+    store.evidence.copy_(ev_before)
+    dense_v = NotLayer.difference(dense_cols.detach())
+    dense_s = NotLayer.difference(sigma.symbol_values(dense_cols.detach()))
+    store._observe(order, sigma, dense_v, dense_s, local_rows, sums)
+    ev_dense = store.evidence.clone()
+    reads_dense = [(c.clone(), s.clone(), w.clone()) for c, s, w in store.wiring._reads]
+
+    store.evidence.copy_(ev_before)
+    store.wiring._reads.clear()
+    store._observe(
+        order, sigma,
+        lambda: store.column_magnitudes(field, addresses, delayed, reduce_lanes=True),
+        None, local_rows, sums,
+    )
+    ev_sparse = store.evidence.clone()
+    reads_sparse = store.wiring._reads
+    torch.testing.assert_close(ev_sparse, ev_dense, atol=1e-5, rtol=1e-5)
+    assert len(reads_sparse) == len(reads_dense) == 1
+    for a, b in zip(reads_sparse[0], reads_dense[0], strict=True):
+        torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)
+
+    # 4. Unmade delayed columns stay -1 in column_concepts (nan owner position); made ones resolve.
+    from Layers import ConceptStore
+    sq = ConceptStore.square(8, symbols=8, delayed=True, blocks=(4, 4))
+    sq.symbol_table.principal(0, 10)
+    col_c = sq.column_concepts()
+    col_o = sq.column_orders()
+    pos = sq.owner_positions()
+    assert int(col_c[0]) == 0 and int(col_c[sq.delayed_column(0)]) == 0
+    assert int(col_c[5]) == -1 and int(col_c[sq.delayed_column(5)]) == -1
+    assert bool(torch.isnan(pos[sq.delayed_column(5)]).all())
+    assert int(col_o[0]) == sq.row_order(0) and int(col_o[5]) == -1
+
+
+def test_step5_compact_back_rows_and_salience_above_parity():
+    """Step 5: compact SelectedSigma.back_rows and Salience.above match dense reference."""
+    import Salience
+    from Layers import SelectedSigma, NotLayer, signed_lanes, bounded_atanh, EPS_LOG
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import weigh
+
+    # 1. SelectedSigma.back_rows parity (forward + gradients, with and without known + duplicates)
+    for floating in (False, True):
+        n_sym, n_in, n_out, K = 12, 6, 4, 3
+        sigma = SelectedSigma(n_in, n_out, K, nonlinear=True, symbols=(n_sym if floating else None))
+        if floating:
+            owners = torch.tensor([0, 1, 2, 3, 4, 5, 0, -1, 2, 1, 5, 4], dtype=torch.long)
+            sigma.owners = lambda o=owners: o
+        table = torch.tensor([
+            [1, 0, n_sym + 0],   # LOWER on sym 0
+            [-1, -1, -1],
+            [0, 1, n_sym + 0],   # DIAGONAL on sym 0, TWIN on n_sym + 0
+            [0, n_sym + 1, 2],   # UPPER on sym 0 & sym 1
+        ], dtype=torch.long)
+        held = torch.tensor([1, -1, 0, -1], dtype=torch.long)
+        with torch.no_grad():
+            sigma.load_lists(
+                table,
+                torch.linspace(1.1, 2.3, n_out * K),
+                held,
+                torch.zeros(n_out * K, 2),
+            )
+
+        def _dense_back_rows(a, ins, known=None):
+            A = a.reshape(sigma.nOutput, -1)
+            if known is not None:
+                vals, at = known
+                given = A.new_zeros(sigma.nInput, A.shape[1]).index_add(0, at, vals.reshape(len(at), -1).to(A))
+                A = A - sigma.up(sigma.symbol_values(given))
+            back = sigma.to_inputs(sigma.back(A))
+            inside = (ins >= 0) & (ins < sigma.nInput)
+            out = back.index_select(0, ins.clamp(0, sigma.nInput - 1))
+            return torch.where(inside[:, None], out, out.new_zeros(())).reshape(len(ins), *a.shape[1:])
+
+        a = torch.rand(n_out, 2, 3, requires_grad=True)
+        a_ref = a.detach().clone().requires_grad_(True)
+        ins = torch.tensor([5, 0, -1, 1, 2])
+        kv = torch.rand(3, 2, 3, requires_grad=True)
+        kv_ref = kv.detach().clone().requires_grad_(True)
+        kat = torch.tensor([0, 0, 2], dtype=torch.long)  # duplicate index 0 must sum
+
+        got = sigma.back_rows(a, ins, known=(kv, kat))
+        ref = _dense_back_rows(a_ref, ins, known=(kv_ref, kat))
+        torch.testing.assert_close(got, ref, atol=1e-5, rtol=1e-5)
+        for g1, g2 in zip(
+            torch.autograd.grad(got.sum(), (a, kv, sigma.value), allow_unused=True),
+            torch.autograd.grad(ref.sum(), (a_ref, kv_ref, sigma.value), allow_unused=True),
+            strict=True,
+        ):
+            torch.testing.assert_close(g1, g2, atol=1e-5, rtol=1e-5)
+
+    # 2. Salience.above parity with dense loop (covered=True and charted=False/True)
+    cs = _cs(nS=16, order=3)
+    store = cs._concept_allocator.layer(0)
+    ids = [cs.new_concept() for _ in range(5)]
+    word, cats, dogs, green, other = [_mint_row(cs, order, cid) for order, cid in zip((0, 1, 1, 2, 2), ids)]
+    weigh(cs, cs.add_concept_edge(cats, word), 0.7, negated=True)
+    weigh(cs, cs.add_concept_edge(green, cats), 0.6)
+    store.symbol_table.weigh(cats, ids[2], 1.0)
+
+    def _dense_above(owner, concepts, *, charted=False):
+        st = owner._concept_allocator.layer(0)
+        values = torch.where(concepts >= 0, concepts, 0.)
+        B = values.shape[1]
+        N = st.nOutput
+        columns = torch.arange(st.nInput)
+        room = st._room
+        symbols = torch.arange(room)
+        pi = st.symbol_table.pi
+        tiny = torch.finfo(values.dtype).tiny
+        for order, sig in reversed(list(zip(st._order_of_sigma, st.orders))):
+            lo = st.order_start(order)
+            n = sig.nOutput
+            target = values[lo:lo + n]
+            lanes = st.column_lanes(values)
+            stand = sig.sums(lanes, columns, torch.arange(n), reduce_lanes=True)
+            wanted = target[..., 0] - target[..., 1]
+            if charted and not sig.negation.scale:
+                diff = sig.negation.unchart(target, nonlinear=sig.nonlinear) - stand
+            elif charted and sig.nonlinear:
+                diff = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand), EPS_LOG)
+            elif charted:
+                diff = wanted - stand.clamp(-1., 1.)
+            else:
+                diff = wanted - stand
+            diff = torch.where(target.detach().amax(-1) > 0, diff, 0.)
+            change = sig.back_rows(diff, columns)[:room]
+            held = lanes[:room]
+            given = held + signed_lanes(change)
+            logs = torch.log(given.clamp_min(tiny)) - torch.log(held.clamp_min(tiny))
+            moved = pi.back_logs(logs, symbols)
+            own = values[:room]
+            updated = torch.where(moved == 0, own, torch.exp(torch.log(own.clamp_min(tiny)) + moved))
+            values = torch.cat((updated, values[room:]))
+        return values
+
+    for charted in (False, True):
+        concepts = torch.rand(store.nOutput, 2, 1, 2) * 0.4
+        concepts.requires_grad_(True)
+        got_a = Salience.above(cs, concepts, charted=charted)
+        ref_a = _dense_above(cs, concepts, charted=charted)
+        torch.testing.assert_close(got_a, ref_a, atol=1e-5, rtol=1e-5)
+        g_got = torch.autograd.grad(got_a.sum(), concepts)[0]
+        g_ref = torch.autograd.grad(ref_a.sum(), concepts)[0]
+        torch.testing.assert_close(g_got, g_ref, atol=1e-5, rtol=1e-5)
+
+
+def test_step6_batch_memory_share_power_of_two_and_runner_cap():
+    """Step 6: batchMemoryShare must be a power of two and test runner exports its cap."""
+    from BatchSizing import validate_batch_memory_share, available_device_memory_bytes
+
+    for valid in (1.0, 0.5, 0.25, 0.125, 0.0625):
+        assert validate_batch_memory_share(valid) == valid
+    for bad in (0.0, -0.5, 1.5, 0.3, 0.6, 0.75):
+        with pytest.raises(ValueError):
+            validate_batch_memory_share(bad)
+
+    source = (ROOT / 'test' / 'bounded_tests.py').read_text(encoding='utf-8')
+    assert 'BASICMODEL_MEMORY_CAP_BYTES' in source
+
+    # Config validation rejects non-power-of-two batchMemoryShare.
+    import Models
+    from data import TheData
+    cfg = Models.BaseModel.load_config(str(ROOT / 'data' / 'MM_ladder.xml'))
+    bad_cfg = {
+        **cfg,
+        'architecture': {
+            **cfg['architecture'],
+            'training': {**cfg['architecture']['training'], 'batchMemoryShare': 0.6},
+        },
+    }
+    TheData.load('math', dat=bad_cfg['architecture']['data'])
+    with pytest.raises(ValueError, match='power of two'):
+        Models.ModelFactory.validate_config(bad_cfg)
+
+
+def test_step6_resize_streams_and_runtime_calibration(tmp_path, monkeypatch):
+    """Step 6: 2-point runtime calibration preserves state/weights and sizes streams."""
+    import BatchSizing
+    import util
+    from data import TheData
+    from test_compiled_word_chunk import _tiny_canonical_model
+
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    TheData.processLM({
+        split: dict(
+            text=['.' for _ in range(8)] if split == 'train' else [],
+            label=[],
+        )
+        for split in ('train', 'validation', 'test')
+    })
+    model = _tiny_canonical_model(
+        tmp_path,
+        monkeypatch,
+        training_overrides={'batchSize': '0', 'reconstructionPlacement': 'eager'},
+    )
+    optimizer = model.getOptimizer(lr=1e-3)
+    try:
+        param_snap = [p.detach().clone() for p in model.parameters()]
+        fixed = 100 * (1024 ** 2)
+        per_row = 50 * (1024 ** 2)
+        readings = [fixed, fixed + per_row, fixed + 2 * per_row]
+        idx = [0]
+
+        def fake_mem(device=None):
+            val = readings[min(idx[0], len(readings) - 1)]
+            idx[0] += 1
+            return val
+
+        monkeypatch.setattr(BatchSizing, 'process_memory_bytes', fake_mem)
+        # Share 0.5 of 700 MiB -> 350 MiB budget -> (350 - 100) // 50 = 5 streams.
+        bs = BatchSizing.calibrate_model_batch_size(
+            model, optimizer, split='train', memory_bytes=700 * (1024 ** 2),
+        )
+        assert bs == 5
+        assert model._batch_size_calibrated is True
+        assert model._batch_calibration['batch_size'] == 5
+        assert model._concept_owner().nStreams == 5
+        assert model.conceptualSpace.stm._init_batch == 5
+        assert model.conceptualSpace.stm.strata.n_streams == 5 if hasattr(model.conceptualSpace.stm.strata, 'n_streams') else True
+        assert int(model.cfg['architecture']['training']['batchSize']) == 5
+        assert not model._preflight_active
+        assert int(getattr(model, '_train_batches_seen', 0)) == 0
+        for p, orig in zip(model.parameters(), param_snap, strict=True):
+            assert torch.equal(p.detach(), orig)
+
+        # Now run a real training brick at the calibrated B=5.
+        model.runEpoch(optimizer=optimizer, batchSize=bs, split='train', max_batches=1)
+        assert int(model._train_batches_seen) == 1
+    finally:
+        model.End()

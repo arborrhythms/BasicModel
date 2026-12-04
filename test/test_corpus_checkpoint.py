@@ -17,7 +17,6 @@ def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_
 
     root = Path(__file__).resolve().parents[1]
     tree = ET.parse(root / 'data/MM_corpus_orders.xml')
-    tree.find('./architecture/training/packSentences').text = 'true'
     tree.find('./architecture/training/numWorkers').text = '3'
     config = tmp_path / 'resume.xml'
     tree.write(config)
@@ -44,9 +43,9 @@ def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_
 
     try:
         first = create()
-        first.runEpoch(optimizer=object(), batchSize=1, max_batches=1)
+        first.runEpoch(optimizer=object(), batchSize=1, max_batches=2)
         assert observed == [0, 1]
-        assert first._epoch_batches_seen == 1
+        assert first._epoch_batches_seen == 2
         saved_cursor = first._checkpoint_corpus_cursor
         assert saved_cursor['steps'] == [2]
         first._concept_owner()._priming_seen[0, 3] = 1.75
@@ -134,7 +133,7 @@ def test_checkpoint_uses_consumed_positions_and_resumes_without_epoch_clear(tmp_
         monkeypatch.setattr(resumed.inputSpace, 'sentence_unit_count', lambda *a, **k: 20)
         resumed.runEpoch(optimizer=object(), batchSize=1)
         assert observed == list(range(6))
-        assert batch_numbers == [0, 1, 2, 3, 4]
+        assert batch_numbers == [0, 1, 2, 3, 4, 5]
         assert resumed._checkpoint_corpus_cursor is None
         assert resumed._epoch_batches_seen == 0
         assert restored_store.location(occurrence) == row
@@ -162,7 +161,6 @@ def test_real_next_batch_matches_checkpoint_losses_and_kept_programs(tmp_path, m
 
     root = Path(__file__).resolve().parents[1]
     tree = ET.parse(root/'data/MM_corpus_orders.xml')
-    tree.find('./architecture/training/packSentences').text = 'true'
     config = tmp_path/'real-resume.xml'
     tree.write(config)
     rows = [dict(text=text, split='train', stage=0, document='document', sentence=i)

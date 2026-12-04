@@ -102,19 +102,20 @@ def propose_actions(language, basis, valid, *, groups=None, terminal_valid=None,
                                        constituents, constituent_valid)
     vp_ops = [getattr(op, 'gl', op) for op in binary
               if getattr(getattr(op, 'gl', op), 'clause_form', None) == 'VP']
-    objects, present, assigned = [], [], []
-    for i in range(codes.shape[1]):
-        value = codes[:, i]
-        direct = ((value[:, None, :width] == basis[..., :width]).all(-1) & terminals).any(-1)
-        context = lexical.context(value, width)
-        obj, has_object, group = torch.zeros_like(value), torch.zeros_like(direct), context['group']
+    B, M, D = codes.shape
+    objects = torch.zeros_like(codes)
+    present = torch.zeros_like(available)
+    assigned = torch.full_like(available, -1, dtype=torch.long)
+    if M == 0:
+        return ActionCandidates(codes, available, objects, present, assigned)
+
+    def _run_vp_step(value, avail_i, direct, obj, has_object, group):
         best = value.new_full(direct.shape, torch.inf)
+        cand_mask = available & (~direct & avail_i)[:, None]
         for op in vp_ops:
-            if not torch.compiler.is_compiling() and not bool((~direct & available[:, i]).any()):
-                continue
             verb, candidate, found = language._bounded_binary_reconstruction(
                 op, value, torch.zeros_like(value), direct, torch.zeros_like(direct),
-                codes, available & (~direct & available[:, i])[:, None], limit,
+                codes, cand_mask, limit,
                 require_progress=True, whole_bank=whole_bank)
             folded = native_recompose(op, value, verb, candidate,
                                       form_width=width, whole_bank=whole_bank)
@@ -127,9 +128,52 @@ def propose_actions(language, basis, valid, *, groups=None, terminal_valid=None,
             group = torch.where(use, lexical.context(verb, width)['group'], group)
             has_object = has_object | found
             best = torch.where(use, residual, best)
-        objects.append(obj); present.append(has_object); assigned.append(group)
-    return ActionCandidates(codes, available, torch.stack(objects, 1),
-                            torch.stack(present, 1), torch.stack(assigned, 1))
+        return obj, has_object, group
+
+    if torch.compiler.is_compiling():
+        def step(i, objs, pres, asgn):
+            idx = i.reshape(1, 1).expand(B, 1)
+            value = codes.gather(1, idx[..., None].expand(B, 1, D))[:, 0]
+            avail_i = available.gather(1, idx)[:, 0]
+            context = lexical.context(value, width)
+            direct = ((value[:, None, :width] == basis[..., :width]).all(-1) & terminals).any(-1)
+            obj, has_object, group = _run_vp_step(
+                value, avail_i, direct,
+                torch.zeros_like(value), torch.zeros_like(direct), context['group'])
+            objs = objs.scatter(1, idx[..., None].expand(B, 1, D), obj[:, None])
+            pres = pres.scatter(1, idx, has_object[:, None])
+            asgn = asgn.scatter(1, idx, group[:, None])
+            return i + 1, objs, pres, asgn
+
+        _, objects, present, assigned = torch.while_loop(
+            lambda i, objs, pres, asgn: i < M,
+            step,
+            (torch.zeros((), dtype=torch.long, device=codes.device), objects, present, assigned),
+        )
+        return ActionCandidates(codes, available, objects, present, assigned)
+
+    direct_chunks = []
+    group_chunks = []
+    chunk = 64
+    basis_head = basis[:, None, :, :width]
+    term_view = terminals[:, None, :]
+    for start in range(0, M, chunk):
+        c_head = codes[:, start:start + chunk, None, :width]
+        match = (c_head == basis_head).all(-1) & term_view
+        d_chunk = match.any(-1)
+        direct_chunks.append(d_chunk)
+        group_chunks.append(torch.where(d_chunk, groups.gather(1, match.long().argmax(-1)), -1))
+    direct_all = torch.cat(direct_chunks, dim=1)
+    assigned = torch.cat(group_chunks, dim=1)
+    if vp_ops:
+        for i in (~direct_all & available).any(0).nonzero().flatten().tolist():
+            obj, has_object, group = _run_vp_step(
+                codes[:, i], available[:, i], direct_all[:, i],
+                objects[:, i], present[:, i], assigned[:, i])
+            objects[:, i] = obj
+            present[:, i] = has_object
+            assigned[:, i] = group
+    return ActionCandidates(codes, available, objects, present, assigned)
 
 
 def absolute_residual(parent, recovered, form_width=None, *, numeric):

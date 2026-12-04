@@ -333,8 +333,8 @@ def test_kept_output_uses_each_streams_path_and_retains_prior_packed_output(devi
     paths = [path(i, width) for i, width in enumerate([2, 4, 7])]
     previous = path(5, 3)
     selected = torch.tensor([1, 0, 0], device=device)
-    slots = torch.tensor([[True], [False], [True]], device=device)
-    model = SimpleNamespace(inputSpace=SimpleNamespace(_packed_sentence_slot_mask=slots),
+    slots = torch.tensor([True, False, True], device=device)
+    model = SimpleNamespace(inputSpace=SimpleNamespace(_sentence_present_mask=slots),
                             _kept_path_output=previous.construction,
                             _kept_path_output_actions=previous.output_trace[0])
     keep_output(model, paths, selected, 0, active_winners=[1, -1, 0])

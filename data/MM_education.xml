@@ -9,7 +9,7 @@
     <conceptBinding>aligned</conceptBinding><syntacticOrder>0</syntacticOrder>
     <mereologyRaise>true</mereologyRaise><serialObjectMeta>true</serialObjectMeta>
     <sentenceProtocol>false</sentenceProtocol>
-    <serialWordCapacity>128</serialWordCapacity><serialWordBuckets>16,32,64,128</serialWordBuckets>
+    <occurrenceCapacity>128</occurrenceCapacity>
     <serialResidualPartCapacity>64</serialResidualPartCapacity>
     <!-- Long lessons may present many previously learned things in one look.
          Allow up to the course's conceptual vector count. -->
@@ -18,7 +18,7 @@
     <answerSynthesis>true</answerSynthesis><attentionBudget>32</attentionBudget>
     <data><dataType>embedding</dataType><dataset>text</dataset></data>
     <training>
-      <batchSize>1</batchSize><packSentences>false</packSentences><numWorkers>0</numWorkers>
+      <batchSize>1</batchSize><numWorkers>0</numWorkers>
       <learningRate>0.001</learningRate><autoload>false</autoload><autosave>false</autosave>
       <reconstructionScale>0.1</reconstructionScale><equalityLossWeight>1</equalityLossWeight>
       <sentenceExpectation>true</sentenceExpectation><symbolFieldLossWeight>0.1</symbolFieldLossWeight>

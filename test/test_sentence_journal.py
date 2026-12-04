@@ -104,14 +104,13 @@ def test_inactive_columns_neither_split_a_sentence_nor_alias_its_active_words():
     assert columns[0, 9:12].tolist() == [0, 1, 2]
 
 
-def test_packed_word_and_closing_leave_other_sentence_rows_unchanged(tmp_path, monkeypatch):
+def test_word_and_closing_leave_inactive_rows_unchanged(tmp_path, monkeypatch):
     from test_meronomy_ladder import _build_ladder_variant
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
-    model = _build_ladder_variant(tmp_path, 'packed_row_isolation', [
+    model = _build_ladder_variant(tmp_path, 'row_isolation', [
         ('<architecture>', '<architecture><composeTemperature>0.2</composeTemperature>'),
-        ('<serialWordCapacity>8</serialWordCapacity>', '<serialWordCapacity>16</serialWordCapacity>'),
-        ('<serialWordBuckets>8</serialWordBuckets>', '<serialWordBuckets>16</serialWordBuckets>')])
+        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>')])
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model._install_unit_span_fn()
@@ -151,7 +150,7 @@ def test_packed_word_and_closing_leave_other_sentence_rows_unchanged(tmp_path, m
         return run(*args[:-1], observe, **kwargs)
     monkeypatch.setattr(model, '_run_sentence_word_bricks', observe_words)
     try:
-        raw = model.inputSpace.prepPackedInput([['1', '2 plus 3'], ['4 plus 5']])
+        raw = model.inputSpace.prepInput(['2 plus 3', ''])
         with torch.no_grad():
             model(raw)
         assert sum(inactive_words) > 0

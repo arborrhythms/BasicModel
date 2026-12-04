@@ -182,7 +182,7 @@ def test_native_sentence_carries_paired_identification_to_its_row(tmp_path, monk
         return commit(owner, rows, activations, active, **kwargs)
     monkeypatch.setattr(SymbolSpace, 'commit_word_reference_slab', paired)
     try:
-        inputs = model.inputSpace.prepPackedInput([['1 plus 2']])
+        inputs = model.inputSpace.prepInput(['1 plus 2'])
         model.runBatch(train=False, batchSize=1, split='runtime',
                        batch_override=(inputs, torch.zeros(1, 1, 0)))
         field = model._sentence_fields[0][0]

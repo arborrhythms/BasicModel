@@ -157,14 +157,14 @@ def main():
         sync(device)
         seconds = time.perf_counter() - start
         training = kw.get('train', False)
-        # Count the actual occupied sentence slots after the timed update.
-        # A packed page can close several sentences. Padding closes none.
-        slots = model.inputSpace._packed_sentence_slot_mask
+        # Count the active sentence rows after the timed update.
+        present = getattr(model.inputSpace, '_sentence_present_mask', None)
+        sentences = (int(present.sum()) if torch.is_tensor(present) else int(kw.get('batchSize') or 0)) if training else 0
         row = dict(seconds=seconds,
                    updates=getattr(model, '_training_step_count', 0) - updates,
                    graphs=counters['stats'].get('unique_graphs', 0) - before.get('unique_graphs', 0),
                    train=training, batch_size=kw.get('batchSize'),
-                   sentences=int(slots.sum()) if training else 0)
+                   sentences=sentences)
         row['compiler_seconds'] = sum(sum(compilation_time_metrics.get(name, ())[offset:])
                                       for name, offset in zip(timers, offsets, strict=True))
         record['steps'].append(row)

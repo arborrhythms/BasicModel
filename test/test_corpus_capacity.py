@@ -103,8 +103,8 @@ def test_capacity_workload_uses_native_populated_windows_without_repacking():
     assert workload['skipped_training_sentences']==2
     assert workload['windows']==[(2,3),(3,4),(4,5)]
     dataset.restore_cursor(cursor)
-    rows,_,_=dataset.next_packed_tick(256,lambda text:1)
-    assert rows==[['c'],['d'],['e']]
+    rows,_,_=dataset.next_tick(max_words=256,word_counter=lambda text:1)
+    assert rows==['c','d','e']
 
 
 def test_capacity_materializes_the_native_mixed_optimizer_without_an_update():

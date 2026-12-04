@@ -4,6 +4,7 @@ Sentence and thought ideas share the model clock and RowTime ladder. A new
 deposit advances it once; reads and updates keep the original address.
 """
 from dataclasses import replace
+import struct
 import torch
 from architecture import WHERE_WIRES
 
@@ -41,16 +42,36 @@ def _index(stm, when, row):
 def held(stm, row):
     """Enumerating a menu neither reads nor retains an evicted chunk."""
     state = stm.state
+    live_items = [(index, item) for index, item in enumerate(stm._thought_contents[row]) if item is not None]
+    if not live_items:
+        return ()
+    read_t = state[chunks.READ]
+    when_t = state[chunks.WHEN]
+    idx = torch.tensor([i for i, _ in live_items], dtype=torch.long, device=read_t.device)
+    # Single native-dtype sync for read flag + 4 exact timestamp coordinates.
+    meta_vals = torch.cat(
+        ((read_t[row, idx] > 0).to(when_t.dtype)[:, None], when_t[row, idx]),
+        dim=-1,
+    ).tolist()
+    dtype_f32 = when_t.dtype == torch.float32
+    def _when_key(vals):
+        if dtype_f32:
+            return [struct.unpack('<f', struct.pack('<f', float(v)))[0] for v in vals]
+        return [int(v) if when_t.dtype in (torch.int64, torch.int32, torch.int16, torch.int8, torch.uint8) else float(v) for v in vals]
+    matched = [
+        (k, live_items[k][0], live_items[k][1])
+        for k, row_meta in enumerate(meta_vals)
+        if row_meta[0] != 0.0 and row_meta[1:] == _when_key(live_items[k][1][0])
+    ]
+    if not matched:
+        return ()
+    truth_idx = torch.tensor([slot_i for _, slot_i, _ in matched], dtype=torch.long, device=read_t.device)
+    truth_vals = state[chunks.TRUTH][row, truth_idx].tolist()
     result = []
-    for index, item in enumerate(stm._thought_contents[row]):
-        if item is None:
-            continue
-        when, view = item
-        stamp = state[chunks.WHEN].new_tensor(when)
-        if bool(state[chunks.READ][row, index] > 0) and torch.equal(state[chunks.WHEN][row, index], stamp):
-            meaning = view.read()
-            result.append((when, with_slots(meaning, open_slots(meaning),
-                pair=state[chunks.TRUTH][row, index].tolist())))
+    for t_i, (_, _, (when, view)) in enumerate(matched):
+        meaning = view.read()
+        result.append((when, with_slots(meaning, open_slots(meaning),
+            pair=truth_vals[t_i])))
     return tuple(result)
 
 

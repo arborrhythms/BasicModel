@@ -102,6 +102,21 @@ def place_axes(bank):
     """Normalize start coordinates across the page and ends among parts sharing a start."""
     if bank.registry is None or not bank.span.shape[1]:
         return None
+    offset = getattr(bank, 'image_offset', None)
+    O_total = bank.span.shape[1]
+    K_total = bank.where.shape[1]
+    if offset is not None:
+        O_text, K_text, _ = offset
+        if O_text <= 0:
+            return None
+        spans_obs = bank.span[:, :O_text]
+        act_obs = bank.activity[:, :O_text]
+        spans_where = bank.where[:, :K_text]
+    else:
+        O_text, K_text = O_total, K_total
+        spans_obs = bank.span
+        act_obs = bank.activity
+        spans_where = bank.where
     def endpoints(spans):
         start, stop = spans.unbind(-1)
         places = torch.stack((start, torch.maximum(start, stop - 1)), -1)
@@ -110,8 +125,8 @@ def place_axes(bank):
         center = (value * live[..., None]).sum(1, keepdim=True) / live.sum(1)[:, None, None].clamp_min(1)
         scale = ((value - center) * live[..., None]).abs().amax(1, keepdim=True)
         return center, scale.clamp_min(torch.finfo(value.dtype).eps)
-    first, last = endpoints(bank.span)
-    live = (bank.span[..., 1] > bank.span[..., 0]) & (bank.activity > 0)
+    first, last = endpoints(spans_obs)
+    live = (spans_obs[..., 1] > spans_obs[..., 0]) & (act_obs > 0)
     center, scale = normalize(first, live)
     def basis(spans, first, last, live):
         # Alternatives at this byte share the positional log weight. Their
@@ -125,10 +140,16 @@ def place_axes(bank):
             1, index, last * live[..., None])
         relative = last - (total / count.clamp_min(1)).gather(1, index)
         return (first - center) / scale, torch.where(live[..., None], relative / scale, 0.)
-    observed = basis(bank.span, first, last, live)
-    first, last = endpoints(bank.where)
-    readings = basis(bank.where, first, last, bank.where[..., 1] > bank.where[..., 0])
-    return observed, readings
+    obs_start, obs_end = basis(spans_obs, first, last, live)
+    first, last = endpoints(spans_where)
+    read_start, read_end = basis(spans_where, first, last, spans_where[..., 1] > spans_where[..., 0])
+    if O_total > O_text:
+        obs_start = F.pad(obs_start, (0, 0, 0, O_total - O_text))
+        obs_end = F.pad(obs_end, (0, 0, 0, O_total - O_text))
+    if K_total > K_text:
+        read_start = F.pad(read_start, (0, 0, 0, K_total - K_text))
+        read_end = F.pad(read_end, (0, 0, 0, K_total - K_text))
+    return (obs_start, obs_end), (read_start, read_end)
 
 
 def prepare_place_axes(bank):

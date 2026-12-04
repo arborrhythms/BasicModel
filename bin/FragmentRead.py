@@ -253,7 +253,7 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
     names = held(model)
     if getattr(owner, 'idea_stack', None) is None or not names:
         return
-    bank = model.__dict__.get('_sentence_banks', {}).get(sid)
+    bank = model.perceptualSpace.sentence_bank(sid)
     orders = getattr(model, '_sentence_read_order', None)
     if bank is None or orders is None:
         return

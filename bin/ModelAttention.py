@@ -244,10 +244,9 @@ def stage_input(model):
     B,W,D=slab.shape
     if len(model._attention_meters) != B:
         model._attention_meters=tuple(QueryWorkBudget(model.attention_budget) for _ in range(B))
-    packed = getattr(isp, '_packed_sentence_slot_mask', None)
-    if packed is not None:
-        rows = getattr(isp, '_packed_sentence_rows', None)
-        counts = map(len, rows) if rows is not None else packed.sum(1).tolist()
+    present = getattr(isp, '_sentence_present_mask', None)
+    if torch.is_tensor(present):
+        counts = present.to(torch.long).tolist()
         for meter, count in zip(model._attention_meters, counts, strict=True):
             meter.size_for_presentation(model.attention_budget, count)
     # Zero is the ordinary-composition control: no bracket walk or thought
@@ -373,7 +372,7 @@ def stage_input(model):
     def opening(*, sentence=None, spent_override=None, exploit=None, departure=None, replay_until=None):
         reading_spans=spans[:, :live_width]
         if sentence is not None:
-            here=model.inputSpace._packed_sentence_ids[:, :live_width] == sentence
+            here = active[:, :live_width]
             reading_spans=torch.where(here[...,None],reading_spans,0)
         spent = (spans.new_tensor([meter.spent for meter in model._attention_meters])
                  if spent_override is None else spent_override.to(spans))
