@@ -444,7 +444,7 @@ def _reconstruction_while_loop(condition, body, values):
     loops directly. Explicit compiled execution keeps the existing HOP.
     """
     import util
-    if torch.compiler.is_compiling() or util.TheCompileBackend != 'none':
+    if torch.compiler.is_compiling() or util.TheCompileBackend == 'eager':
         return torch.while_loop(condition, body, values)
     while bool(condition(*values)):
         values = body(*values)
@@ -8025,8 +8025,9 @@ class BasicModel(BaseModel):
         return capacity
 
     def _enable_sentence_regions(self, compile_backend, device_type):
-        """Compile the 12 verified fullgraph tensor regions for this model."""
-        if compile_backend in ("auto", "inductor"):
+        """Compile the verified fullgraph tensor regions for this model."""
+        _is_inductor = compile_backend in ("auto", "inductor")
+        if _is_inductor:
             import torch._functorch.config as _aot_config
             _aot_config.donated_buffer = False
             if device_type == "mps":
@@ -8056,16 +8057,18 @@ class BasicModel(BaseModel):
             if _alloc is not None:
                 _tbl = _alloc.symbol_table()
                 _tbl.pi.to(device_type)
-            _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
+            _cs._compiled_cs_read_bank = (None if _is_inductor
+                                          else _compile_region(type(_cs)._cs_read_bank_impl))
+        _maybe_compile = (lambda fn: fn) if _is_inductor else _compile_region
         self._compiled_sentence_regions = {
-            'narrow': _compile_region(SentenceLooks.narrow),
-            'look_interpret_and_spread': _compile_region(SentenceLooks.Looks._look_interpret_and_spread_core),
+            'narrow': _maybe_compile(SentenceLooks.narrow),
+            'look_interpret_and_spread': _maybe_compile(SentenceLooks.Looks._look_interpret_and_spread_core),
             'look_forecast_observe': _compile_region(LookForecast._look_observe_core),
             'occurrence_credit_observe': _compile_region(LookForecast._occurrence_observe_core),
-            'field_reverse': _compile_region(FieldReverse._reverse_core),
-            'sentence_charge': _compile_region(SentenceField.charge),
-            'sentence_reconstruct': _compile_region(SentenceField._reconstruct_core),
-            'sentence_open_field': _compile_region(SentenceField.open_field),
+            'field_reverse': _maybe_compile(FieldReverse._reverse_core),
+            'sentence_charge': _maybe_compile(SentenceField.charge),
+            'sentence_reconstruct': _maybe_compile(SentenceField._reconstruct_core),
+            'sentence_open_field': _maybe_compile(SentenceField.open_field),
             'symbol_field_anticipate': _compile_region(SymbolField._anticipate_core),
             'symbol_field_read': _compile_region(SymbolField._read_core),
             'symbol_field_arrive': _compile_region(SymbolField._arrive_core),
@@ -8077,9 +8080,10 @@ class BasicModel(BaseModel):
         _journal = None if _lang is None else getattr(_lang, "chunk_journal", None)
         if _journal is not None:
             _journal._compiled_regions = self._compiled_sentence_regions
+        _compiled_count = 8 if _is_inductor else len(self._compiled_sentence_regions)
         TheMessage(
             f"Whole-sentence region compile ({compile_backend} on {device_type}): "
-            f"{len(self._compiled_sentence_regions)} fullgraph tensor regions enabled")
+            f"{_compiled_count} fullgraph tensor regions enabled")
 
     def enable_compiled_step(self):
         """Compile the per-batch forward and route runBatch through it.
@@ -8240,7 +8244,7 @@ class BasicModel(BaseModel):
             _mps_word_loop = False
             _mps_word_cell = False
             _cuda_fullgraph_word_loop_boundary = False
-        if self.concept_order_limit > 0 and not self.word_brackets:
+        if self.concept_order_limit > 0 and (not self.word_brackets or self._composes_sentences()):
             # This whole-sentence path grows its sparse store, concept
             # inventory and percept parse at run time. Compile the 12 verified
             # fullgraph tensor regions per model while keeping the outer host
@@ -8688,6 +8692,8 @@ class BasicModel(BaseModel):
                 # host before a forward compiled whole reads them.
                 _oz._products_at(device)
                 _oz.entry_pairs()
+                _oz._compact_layout(device)
+                _space._oz_keyed_rows(device)
             wiring = getattr(_space, 'order_zero_wiring', None)
             if wiring is not None:
                 wiring._compiled_stated = wiring._stated()
@@ -8698,6 +8704,9 @@ class BasicModel(BaseModel):
                 _l0 = _alloc.layer(0)
                 if len(_l0.orders):
                     _l0._stated()
+                    for _s in _l0.orders:
+                        _s._compact_layout(device)
+                    _l0._active_owner_cols(device)
                 _l0.spread_indices(int(_space.nVectors), device)
                 _l0.concept_rows(torch.empty(0, dtype=torch.long, device=device))
                 from CaseSelection import case_edges
@@ -13957,7 +13966,7 @@ class BasicModel(BaseModel):
         import util as _util
         backend = getattr(_util, "TheCompileBackend", "none")
         fn = self._output_generate_walk
-        if not backend or backend == "none":
+        if not backend or backend == "none" or getattr(self, "_compiled_sentence_regions_only", False):
             self.__dict__["_output_walk_compiled"] = fn
             return fn
         if backend and backend != "none":
@@ -24066,7 +24075,7 @@ class BasicModel(BaseModel):
             )
 
         source_fold = None
-        if sentence_transactions and canonical:
+        if sentence_transactions and canonical and not getattr(self, '_compiled_sentence_regions_only', False):
             from SentenceCompose import compile_word_brick
             from CompileGuard import carried_state_phase
             source_fold = compile_word_brick(word_sources)

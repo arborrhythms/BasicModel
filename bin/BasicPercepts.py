@@ -2471,13 +2471,16 @@ class BasicPercepts(nn.Module):
                 events = self.read_where(own, rows, where_meta=where_meta)
                 values = self.read_where(by_reading(own), rows, where_meta=where_meta)
             else:
-                lanes = list(own)
-                # Members come before the conjunctions over them.
-                members = [('bp', r) for r in rows]
-                for n, row in enumerate(rows):
-                    if row in self.conjunctions:
-                        lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
-                events = torch.stack(lanes)
+                if not self.conjunctions:
+                    events = own
+                else:
+                    lanes = list(own)
+                    # Members come before the conjunctions over them.
+                    members = [('bp', r) for r in rows]
+                    for n, row in enumerate(rows):
+                        if row in self.conjunctions:
+                            lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
+                    events = torch.stack(lanes)
                 values = by_reading(events)
             boundaries = torch.stack((by_reading(torch.stack((part * at, torch.zeros_like(at)), -1)),
                                       by_reading(torch.stack((part * whole * at, torch.zeros_like(at)), -1))))
@@ -2485,9 +2488,13 @@ class BasicPercepts(nn.Module):
             events = look.table.new_zeros(0, B, A, 2)
             values = look.table.new_zeros(0, B, K, 2)
             boundaries = values.new_zeros(2, *values.shape)
-        row_keys = getattr(bank, 'row_keys', None) or tuple(('bp', row) for row in rows)
+        if torch.compiler.is_compiling() and getattr(bank, 'row_ids', None) is not None:
+            row_keys = ()
+        else:
+            row_keys = bank.row_keys if getattr(bank, 'row_keys', None) is not None else tuple(('bp', row) for row in rows)
         return PerceptField(row_keys, values, events, look.span,
-            where, when, None, band, boundaries, None, token, look.index, scope is not None)
+            where, when, None, band, boundaries, None, token, look.index, scope is not None,
+            row_tensor=getattr(bank, 'row_ids', None))
 
     def intensity_what(self, values):
         """Look up intensity codes without admitting a new level.

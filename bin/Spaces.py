@@ -15130,14 +15130,19 @@ class ConceptualSpace(Space):
             self.step_percept_delay(changed=now != held)
             with torch.no_grad():
                 held.copy_(now)
-        rows = torch.as_tensor(list(inputs), dtype=torch.long, device=values.device)
+        if torch.is_tensor(inputs):
+            rows = inputs.to(dtype=torch.long, device=values.device).reshape(-1)
+        else:
+            rows = torch.as_tensor(list(inputs), dtype=torch.long, device=values.device)
         # With no extents (``E`` zero) nothing is found, so nothing is kept.
         if publish and keep and P and E:
             with torch.no_grad():
                 found = values.detach().amax(2).to(current)
                 current.index_put_((rows,), torch.maximum(current.index_select(0, rows), found))
         before = previous.index_select(0, rows).to(values)[:, :, None].expand(P, B, E, 2)
-        return torch.cat((values, before)), [*inputs, *(capacity + int(row) for row in inputs)]
+        out_inputs = (torch.cat((rows, capacity + rows)) if torch.is_tensor(inputs)
+                      else [*inputs, *(capacity + int(row) for row in inputs)])
+        return torch.cat((values, before)), out_inputs
 
     def _zero_frozen_entries(self, grad):
         frozen = [row for row in self._frozen_rows() if row < self.order_zero.nOutput]
@@ -15509,26 +15514,53 @@ class ConceptualSpace(Space):
         back = held.to(device).index_select(0, sources.clamp(0, N - 1)).amax(-1) > 0
         return targets.to(device), back & (sources < N)[:, None]
 
+    def _oz_keyed_rows(self, device):
+        """Cached LongTensor of keyed order-zero inventory rows on ``device``."""
+        dev_key = (device.type, 0 if device.index is None else device.index)
+        cached = self.__dict__.get('_cached_oz_keyed_rows')
+        sigma = getattr(self, 'order_zero', None)
+        if torch.compiler.is_compiling():
+            if cached is not None:
+                return cached[2] if cached[1] == dev_key else cached[2].to(device)
+            keyed = () if sigma is None else tuple(row for row in self._order_zero_rows()
+                                                   if self.concept_id_at_row(row) is not None)
+            return torch.tensor(keyed, dtype=torch.long, device=device)
+        keyed = () if sigma is None else tuple(row for row in self._order_zero_rows()
+                                               if self.concept_id_at_row(row) is not None)
+        if cached is not None and cached[0] == keyed and cached[1] == dev_key:
+            return cached[2]
+        t = torch.tensor(keyed, dtype=torch.long, device=device)
+        object.__setattr__(self, '_cached_oz_keyed_rows', (keyed, dev_key, t))
+        return t
+
     def _active_order_zero_rows(self, perception):
         """The named rows reading any basic percept present on this page, on either lane."""
         values = perception.values
         sigma = getattr(self, 'order_zero', None)
-        width = len(self.basic_percepts.index)
-        keyed = () if sigma is None else tuple(row for row in self._order_zero_rows()
-                                               if self.concept_id_at_row(row) is not None)
-        rows = values.new_tensor(keyed, dtype=torch.long)
+        width = int(sigma.nInput) if sigma is not None else len(self.basic_percepts.index)
+        rows = self._oz_keyed_rows(values.device)
         batch = values.shape[1]
-        if not keyed or not width or not values.shape[2]:
-            return rows, values.new_zeros((len(rows), batch), dtype=torch.bool)
+        if sigma is None or not width or not values.shape[2]:
+            return rows, values.new_zeros((rows.shape[0], batch), dtype=torch.bool)
+        if not torch.compiler.is_compiling() and not rows.shape[0]:
+            return rows, values.new_zeros((0, batch), dtype=torch.bool)
         # The final seat is silent. Empty list slots, a delayed input and
         # a percept absent from this reading all reach it.
         live = values.new_zeros((width + 1, batch), dtype=torch.bool)
-        sources = {key[1]: i for i, key in enumerate(perception.keys)
-                   if key[0] == 'bp' and 0 <= key[1] < width}
-        if sources:
-            percepts = rows.new_tensor(tuple(sources))
-            places = rows.new_tensor(tuple(sources.values()))
-            live = live.index_copy(0, percepts, values.index_select(0, places).amax((2, 3)) > 0)
+        row_tensor = getattr(perception, 'row_tensor', None)
+        if row_tensor is not None:
+            percepts = row_tensor.to(device=values.device, dtype=torch.long)
+            valid = (percepts >= 0) & (percepts < width)
+            vals_live = (values.amax((2, 3)) > 0) & valid[:, None]
+            idx = torch.where(valid, percepts, width)
+            live = live.scatter(0, idx[:, None].expand(-1, batch), vals_live)
+        else:
+            sources = {key[1]: i for i, key in enumerate(perception.keys)
+                       if key[0] == 'bp' and 0 <= key[1] < width}
+            if sources:
+                percepts = rows.new_tensor(tuple(sources))
+                places = rows.new_tensor(tuple(sources.values()))
+                live = live.index_copy(0, percepts, values.index_select(0, places).amax((2, 3)) > 0)
         inputs = sigma.owner_table().to(rows.device).index_select(0, rows)
         seats = torch.where((inputs >= 0) & (inputs < width), inputs, width)
         return rows, live[seats].any(1)
@@ -15690,6 +15722,26 @@ class ConceptualSpace(Space):
         wires = where_of(bank.table[page, fixation.clamp_min(0)], bank.width)[..., 0]
         return torch.where(fixation[:, None] >= 0, wires, 0.)[:, None]
 
+    @staticmethod
+    def _mark_bank_dynamic(bank):
+        def _md(t, d):
+            if torch.is_tensor(t) and t.ndim > d and t.shape[d] >= 2:
+                torch._dynamo.maybe_mark_dynamic(t, d)
+        _md(getattr(bank, 'row_ids', None), 0)
+        _md(getattr(bank, 'codes', None), 0)
+        _md(getattr(bank, 'scope', None), 1)
+        _md(getattr(bank, 'scope', None), 2)
+        for name in ('span', 'token', 'time', 'table', 'activity', 'where', 'when', 'when_band'):
+            _md(getattr(bank, name, None), 1)
+        basis = getattr(bank, 'read_basis', None)
+        if basis is not None:
+            for t in basis:
+                _md(t, 0)
+                _md(t, 2)
+        meta = getattr(bank, 'rows_read_meta', None)
+        if meta is not None and len(meta) >= 1:
+            _md(meta[0], 0)
+
     def cs_read_bank(self, bank, activity=None, *, publish=True, fixation=None, keep=True):
         """The order-zero concepts of a bank's readings, each event present
         to the degree of ``activity`` ``[B, events, 2]`` (all of them where
@@ -15700,7 +15752,15 @@ class ConceptualSpace(Space):
             alloc = getattr(self, '_concept_allocator', None)
             if alloc is not None:
                 alloc.layer(0).column_orders()
-            return compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep)
+            self._oz_keyed_rows(bank.table.device)
+            self._mark_bank_dynamic(bank)
+            out = compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep)
+            if publish:
+                pf = self.__dict__.get('_percept_field')
+                if pf is not None and not pf.keys and getattr(bank, 'row_keys', ()):
+                    from dataclasses import replace as _dc_replace
+                    object.__setattr__(self, '_percept_field', _dc_replace(pf, keys=bank.row_keys))
+            return out
         return self._cs_read_bank_impl(bank, activity, publish=publish, fixation=fixation, keep=keep)
 
     def _open_read(self):
@@ -15761,7 +15821,8 @@ class ConceptualSpace(Space):
 
     def _read_percept_rows(self, perception, rows, *, publish, keep):
         values = perception.values
-        inputs = [key[1] for key in perception.keys]
+        inputs = (perception.row_tensor if getattr(perception, 'row_tensor', None) is not None
+                  else [key[1] for key in perception.keys])
         if self.percept_delay:
             values, inputs = self.delayed_percepts(values, inputs, publish=publish, keep=keep)
         if torch.is_grad_enabled() and values.shape[1] > 1:
@@ -16058,25 +16119,13 @@ class ConceptualSpace(Space):
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)
             seats = addresses[start:end]
-            compiling = torch.compiler.is_compiling()
             per_order = []
-            col_parts = []
             for order, sigma in zip(store._order_of_sigma, store.orders):
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
-                active = compiling or (bool(sigma.nnz) and bool((local >= 0).any()))
                 per_order.append((sigma, local))
-                if active:
-                    active_syms = sigma._compact_layout(field.device)['active_syms']
-                    if active_syms.shape[0]:
-                        own = (sigma.owners().to(field.device).index_select(0, active_syms)
-                               if sigma.floating else active_syms)
-                        own = own[(own >= 0) & (own < store.nInput)]
-                        if own.shape[0]:
-                            col_parts.append(own)
-            cols = (torch.unique(torch.cat(col_parts), sorted=True)
-                    if col_parts else torch.zeros(0, dtype=torch.long, device=field.device))
-            has_delayed = bool(store.__dict__.get('_delayed_columns'))
+            cols, has_delayed_cols = store._active_owner_cols(field.device)
+            has_delayed = True if store.__dict__.get('_delayed_columns') else False
             delayed_holder = [previous]
 
             def _get_delayed():
@@ -16087,13 +16136,12 @@ class ConceptualSpace(Space):
                         torch.arange(store.nOutput, device=field.device), B, field.device)
                 return delayed_holder[0]
 
-            delayed = _get_delayed() if (has_delayed and cols.shape[0]
-                                         and bool((cols > store.bias_column()).any())) else previous
+            delayed = _get_delayed() if (has_delayed and has_delayed_cols) else previous
             values_sub = store.column_lanes_at(cols, field, addresses, delayed)
             obs_cache = {}
 
             def _obs_for(sigma_layer):
-                key = bool(sigma_layer.negation.scale)
+                key = True if sigma_layer.negation.scale else False
 
                 def _fn():
                     if key not in obs_cache:

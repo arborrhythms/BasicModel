@@ -94,7 +94,7 @@ def above(owner, concepts, *, charted=False, previous=None):
     N = store.nOutput
     if V != N:
         raise ValueError('the way down reads every concept row of the store')
-    has_delayed = bool(store.__dict__.get('_delayed_columns'))
+    has_delayed = True if store.__dict__.get('_delayed_columns') else False
     delayed_holder = [previous]
 
     def _get_delayed():
@@ -116,21 +116,8 @@ def above(owner, concepts, *, charted=False, previous=None):
         lo = store.order_start(order)
         target_act = values.index_select(0, lo + act_rows)
         active_act = target_act.detach().amax(-1) > 0
-        if not compiling and not bool(active_act.any()):
-            continue
-        active_syms = layout['active_syms']
-        if active_syms.shape[0]:
-            own = sigma.owners().to(device).index_select(0, active_syms) if sigma.floating else active_syms
-            if compiling:
-                cols = torch.where((own >= 0) & (own < store.nInput), own, store.bias_column())
-            else:
-                own = own[(own >= 0) & (own < store.nInput)]
-                cols = (torch.unique(own, sorted=True) if own.shape[0]
-                        else torch.zeros(0, dtype=torch.long, device=device))
-        else:
-            cols = torch.zeros(0, dtype=torch.long, device=device)
-        delayed_cur = (_get_delayed() if (has_delayed and cols.shape[0]
-                                          and (compiling or bool((cols > store.bias_column()).any())))
+        cols = layout['act_uniq_owners']
+        delayed_cur = (_get_delayed() if (has_delayed and layout['act_has_delayed'])
                        else previous)
         lanes_sub = store.column_lanes_of(cols, values, delayed_cur)
         stand_act = sigma.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
@@ -144,19 +131,24 @@ def above(owner, concepts, *, charted=False, previous=None):
         else:
             difference = wanted - stand_act
         difference = torch.where(active_act, difference, 0.)
+        if not layout['held_uniq_owners'].shape[0]:
+            continue
         changed_cols, changed_vals = sigma.back_sparse(difference)
         mask = changed_cols < room
-        c_cols = torch.where(mask, changed_cols, store.bias_column()) if compiling else changed_cols[mask]
-        c_vals = torch.where(mask.reshape(-1, *([1] * (changed_vals.ndim - 1))), changed_vals, 0.) if compiling else changed_vals[mask]
-        if not c_cols.shape[0]:
-            continue
+        mask_cols = mask.reshape(-1, *([1] * (changed_vals.ndim - 1)))
+        c_cols = torch.where(mask, changed_cols, store.bias_column())
+        c_vals = torch.where(mask_cols, changed_vals, 0.)
         # The change of each active column's value given to its lanes.
         held_sub = store.column_lanes_of(c_cols, values, None)
         given_sub = held_sub + signed_lanes(c_vals)
         # The symbols' Pi undone in the log domain, from each active symbol's
         # lanes as they stand to the lanes given.
-        logs_sub = torch.log(given_sub.clamp_min(tiny)) - torch.log(held_sub.clamp_min(tiny))
-        in_rows, moved_sub = pi.back_logs_at(c_cols, logs_sub)
+        logs_sub = torch.where(
+            mask.reshape(-1, *([1] * (held_sub.ndim - 1))),
+            torch.log(given_sub.clamp_min(tiny)) - torch.log(held_sub.clamp_min(tiny)),
+            0.,
+        )
+        in_rows, moved_sub = pi.back_logs_at(torch.where(mask, changed_cols, -1), logs_sub)
         if in_rows.shape[0]:
             if compiling:
                 valid = (in_rows >= 0) & (in_rows < room)
