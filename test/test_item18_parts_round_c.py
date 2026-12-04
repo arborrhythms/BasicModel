@@ -177,7 +177,12 @@ def test_expected_argument_presence_is_added_to_both_occupation_reads(chooser):
     base = layer(values,slots=2,occupation=occupation)[2]['logits']
     occupation[:,0] += native.expected_arguments(prediction, values)
     actual = layer(values,slots=2,occupation=occupation)[2]['logits']
-    torch.testing.assert_close(actual-base, torch.tensor([[.7,0.,0.,0.,0.]]))
+    # A rule acts at the end of the vine: a choice that cannot be taken is
+    # masked with and without the expectation, and the others differ by it.
+    open_ = torch.isfinite(base)
+    print(dict(base=base.tolist(), actual=actual.tolist()))
+    assert torch.equal(open_, torch.isfinite(actual)) and bool(open_[0, 0])
+    torch.testing.assert_close(torch.where(open_, actual-base, 0.), torch.where(open_, torch.tensor([[.7,0.,0.,0.,0.]]), 0.))
 
 
 def test_argument_field_entry_and_placements_round_trip_without_a_word_argument_table(tmp_path):
