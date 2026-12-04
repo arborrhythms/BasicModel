@@ -4919,6 +4919,30 @@ list from a head node; there is one idea to generate from, "A tree composed of i
 relations lives at position 0"; swap is "on any pair within a binary operator"; a soft reset
 clears it at a sentence's end as today.
 
+#### 9.17.5.19 What an operator's arguments are for (Alec, 2026-12-04)
+
+Asked: "May an operator class grow entries on things other than its formal arguments?"
+
+> the answer here is twofold.
+> In some sense, the only point of the arguments is to display the restricted scope of the operators function. We hope the compiler will optimize it away.
+> SO, e.g., the operator should be reading from conceptual activation and writing to conceptual activation. that doesn't require an argument at all. but we want to restrict ourselves to a particular signature of what they can change.
+
+Reading (Claude's, to be confirmed): the formal arguments are the operator's signature, and the signature bounds what the operator can change. An operator reads the conceptual activation, so an operator class may grow entries on symbols that are no formal argument. Certificate (c) of item 1.7 therefore holds for what a class states at its making, and for what its operator writes.
+
+The test of certificate (c) (`test_item17_symbols.py::test_cert_c_an_operator_class_reads_its_arguments_through_symbols`) tells the two kinds of entry apart by the class's constituent records. An entry stated at the class's making comes from the seat's observation (`PartsOfSpeech.observe_seat` calls `ConceptHierarchy.observe_member`), which records the argument as a `('part', ('sym', argument))` constituent of the class. An entry grown by candidate growth (`CandidateGrowth.sigma_step` calls `kind_entry`) states the pair in the store and records no constituent. The test asserts that every entry made at the making is on a formal argument's own symbol. It counts and prints the grown entries and allows them; each must still be on its row's own symbol. No test checks what an operator writes; see the open item below.
+
+*Open (for Alec):* checking what an operator writes needs a record of the concepts each operator's execution changes in the conceptual activation. That record could be the rows its kernel's output field lights, compared with its `_argout` arguments. No such record exists, and how a write is matched to the signature has not been decided (the `_argout` concepts alone, or their members too).
+
+Alec, later the same day:
+
+> It may be better to remove all arguments from the signature, and enforce the contract that they touch only certain datastructures by a unit test.
+
+> that would ensure things were not copied around.
+
+Asked whether this means the operators' own call arguments (`forward(left, right)`, `reverse(parent, ...)`), with the operator reading and writing the STM tree and the conceptual activation in place and a unit test pinning what each operator may write, built on the trial branch with the one loop:
+
+> (a) yes, on the trial branch with the one loop
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

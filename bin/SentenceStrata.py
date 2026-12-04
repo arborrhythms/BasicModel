@@ -3,7 +3,7 @@ from dataclasses import replace
 import weakref
 
 import torch
-from architecture import WHERE_WIRES
+from architecture import WHERE_WIRES, WHEN_WIRES
 from torch import nn
 
 from Memory import STM0, OCCURRENCE, SYMBOL, RELATION
@@ -246,8 +246,13 @@ class Tree:
         if points.shape[-1] != store.nDim:
             points = torch.nn.functional.pad(points, (0, store.nDim - points.shape[-1]))
         if start is not None and start >= WHERE_WIRES:
-            for band, offset in ((where, start - WHERE_WIRES), (when, start)):
-                if band is not None:
+            # A row's .where and .when bands are its claims of place and
+            # time: the reading's, or none (zero). A leaf's code holds other
+            # values in those wires, which are no claim.
+            for band, offset, width in ((where, start - WHERE_WIRES, WHERE_WIRES), (when, start, WHEN_WIRES)):
+                if band is None:
+                    points[:, offset:offset + width] = 0.
+                else:
                     points[:, offset:offset + band.shape[-1]] = band.detach().index_select(0, words.to(band.device)).to(points)
         shifted = (concepts.index_select(0, words) if torch.is_tensor(concepts)
                    else [concepts[word] for word, _ in shifts])
