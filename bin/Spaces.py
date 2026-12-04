@@ -19959,18 +19959,20 @@ class WholeSpace(Space):
         vals = byte_idx.tolist()
         slab, columns = slab
         atom_on, discard_on = (mask[columns] for mask in self._predicate_masks())
+        atom_host = atom_on.tolist()
+        discard_host = discard_on.tolist()
         candidates = [(("current",), current)]
         for local, column in enumerate(columns.tolist()):
-            if bool(discard_on[local]) or bool(atom_on[local]):
+            if discard_host[local] or atom_host[local]:
                 continue
             a_ = atom_on.clone()
             a_[local] = True
             candidates.append((("atom", column), _predicate_unit_spans(slab, a_, discard_on)))
         for key, spans in candidates:
             rec = tab.setdefault(key, {"surfaces": {}, "units": 0, "presentations": 0})
-            for b in range(int(spans.shape[0])):
+            for b, row_spans in enumerate(spans.tolist()):
                 rec["presentations"] += 1
-                for a0, z0 in spans[b].tolist():
+                for a0, z0 in row_spans:
                     if z0 > a0:
                         sk = bytes(vals[b][a0:z0])
                         rec["surfaces"][sk] = rec["surfaces"].get(sk, 0) + 1

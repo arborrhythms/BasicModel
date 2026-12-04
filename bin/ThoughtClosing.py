@@ -125,7 +125,7 @@ def absence(model, row, observed, image=None, *, pending=None):
     if not bool(confidence > getattr(model, 'expectation_omission_threshold', .5)):
         return None
     roles = torch.cat((prior.symbol_keys[index:index+1], prior.roles.new_zeros(2, prior.roles.shape[-1])), 0)
-    meaning = ConceptualMeaning(roles.detach(), roles.new_tensor([1,0,0], dtype=torch.bool),
+    meaning = ConceptualMeaning(roles.detach(), (True, False, False),
                                 polarity=False, sentence_kind='idea')
     meaning = with_slots(meaning, (), pair=(0., float(confidence)))
     data = bindings(meaning)

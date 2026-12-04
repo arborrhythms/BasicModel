@@ -123,7 +123,7 @@ def write(store, meaning, *, key):
     store.expire()
     store.to(device=meaning.roles.device, dtype=meaning.roles.dtype)
     def append(point, bindings, entry=None):
-        value = replace(ConceptualMeaning.from_description(point.detach()), bindings=bindings)
+        value = ConceptualMeaning.from_description(point.detach()).annotated(bindings=bindings)
         row = store.append_meaning(value, entry=entry)
         return OCCURRENCE, store.row_name(row)
     def retain(value):

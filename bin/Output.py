@@ -212,7 +212,7 @@ def thought_answer_meanings(selected):
                 or not bool(torch.isfinite(value.presence_logits).all())):
             raise ValueError("prediction answer differs from the full role shape")
         return (ConceptualMeaning(value.roles,
-                torch.ones(3, dtype=torch.bool, device=value.roles.device),
+                (True, True, True),
                 bindings=value.bindings, scope=value.scope),)
     if checked.result_kind in ("code", "concept"):
         value = checked.value
@@ -223,7 +223,7 @@ def thought_answer_meanings(selected):
         roles = torch.stack((value, torch.zeros_like(value),
                              torch.zeros_like(value)))
         return (ConceptualMeaning(
-            roles, torch.tensor([True, False, False], device=value.device),
+            roles, (True, False, False),
             role_refs=(checked.evidence.get("reference"), None, None),
             bindings=request.bindings, scope=request.scope),)
     if checked.result_kind != "set":
@@ -239,13 +239,16 @@ def thought_answer_meanings(selected):
         value, reference = member.get("value"), member.get("reference")
         if not torch.is_tensor(value) or value.shape != (width,) or reference is None:
             raise ValueError("set answer member requires its owned payload and reference")
-        opened = [slot for slot in (0, 2) if not bool(request.role_mask[slot])]
+        req_flags = request.role_mask_flags()
+        opened = [slot for slot in (0, 2) if not req_flags[slot]]
         if len(opened) != 1:
             raise ValueError("reference set answer requires one open operand role")
         slot = opened[0]
-        roles, mask, refs = request.roles.clone(), request.role_mask.clone(), list(request.role_refs)
-        roles[slot], mask[slot], refs[slot] = value, True, reference
-        answers.append(ConceptualMeaning(roles, mask,
+        roles, refs = request.roles.clone(), list(request.role_refs)
+        mask_flags = list(req_flags)
+        mask_flags[slot] = True
+        roles[slot], refs[slot] = value, reference
+        answers.append(ConceptualMeaning(roles, tuple(mask_flags),
             polarity=request.polarity, role_refs=tuple(refs),
             bindings=request.bindings, scope=request.scope))
     return tuple(answers)

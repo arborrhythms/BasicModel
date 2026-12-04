@@ -885,9 +885,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                                  zero if predicate is None else predicate.to(zero),
                                  zero if right is None else right))
             occupied = (True, True, right is not None or right_ref != -1)
-            mask = torch.ones(3, dtype=torch.bool, device=roles.device)
-            mask[2] = occupied[2]
-            described = ConceptualMeaning(roles, mask, polarity=polarity,
+            described = ConceptualMeaning(roles, occupied, polarity=polarity,
                                           sentence_kind='relation' if relation else 'idea')
             references = ((left_ref, predicate_ref, right_ref) if relation is not None else
                           (left_ref, concept(operands[1]), -1))
@@ -1148,7 +1146,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
         if operation is None and registry is not None:
             probe = meaning
             if probe is None:
-                probe = ConceptualMeaning(torch.stack(roles), torch.ones(3, dtype=torch.bool),
+                probe = ConceptualMeaning(torch.stack(roles), (True, True, True),
                                           role_refs=tuple(('sym', ref) if type(ref) is int and ref not in (-1, 0) else None for ref in references))
             if probe.role_refs[1] is not None:
                 try:
@@ -1158,7 +1156,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                     pass
         if operation not in relative:
             raise ValueError('three slots have no selected relative clause')
-        meaning = ConceptualMeaning(torch.stack(roles), torch.ones(3, dtype=torch.bool, device=program.leaves.device),
+        meaning = ConceptualMeaning(torch.stack(roles), (True, True, True),
                                     polarity=True if meaning is None else meaning.polarity, sentence_kind="relation")
         if operation == 'whole':
             operation = 'part'

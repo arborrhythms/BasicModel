@@ -640,9 +640,13 @@ class Looks:
                 columns[i] = value
             return tree_unflatten(columns, spec)
 
+        capturing = torch.compiler.is_compiling()
+
         def pack(state):
             values = spec.flatten_up_to(state)
-            return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
+            if capturing:
+                return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
+            return tuple(values[i] for i in slots)
 
         def condition(*tensors):
             rounds, _, _, _, _, _ = unpack(tensors)
@@ -657,7 +661,7 @@ class Looks:
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
             turn = state.taken.reshape(1)
-            _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows))
+            _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows), in_place=not capturing)
             _, fragment, percepts, activity, place, rows, interpreted, word, prediction = result
             if prediction is not None:
                 prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
@@ -667,7 +671,12 @@ class Looks:
             active = interpreted.any()
             grammar = tree_map(lambda old, new: torch.where(active, new, old)
                                if torch.is_tensor(old) else old, grammar, advanced)
-            receipts = tree_map(lambda column, value: column.index_copy(0, turn, value[None]), receipts, receipt)
+            def _write_receipt(column, value):
+                if (not capturing and not column.requires_grad and not value.requires_grad
+                        and column.dtype == value.dtype):
+                    return column.index_copy_(0, turn, value[None])
+                return column.index_copy(0, turn, value[None])
+            receipts = tree_map(_write_receipt, receipts, receipt)
             stm, lang, feedback = grammar[2]
             slot = self._held_slot(stm, interpreted, word)
             stm, _ = STMChunks.hold(stm, percepts, activity, rows, slot, where=place,
@@ -676,8 +685,9 @@ class Looks:
             scheduled = self._choose_round(state, rounds, inputs, stm)
             return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts, prediction))
 
-        result = _carries_with_grad(pack(initial))
-        if torch.compiler.is_compiling():
+        packed_initial = pack(initial)
+        result = _carries_with_grad(packed_initial) if capturing else packed_initial
+        if capturing:
             result = torch.while_loop(condition, body, result)
         else:
             # Eager runs the same body round after round; the native loop
@@ -893,14 +903,15 @@ class Looks:
         # is spent, or done is taken.
         return True
 
-    def _step_round(self, state, rounds, inputs, held_stack, scheduled=None):
+    def _step_round(self, state, rounds, inputs, held_stack, scheduled=None, *, in_place=False):
         turn = inputs.history.occurrences.turn
         rounds, inputs, result = self._read_round(state, rounds, inputs, held_stack, scheduled)
         if result is None:
             return rounds, inputs, None
         entry, choice, costs, *arrival = result
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
-            entry['extent'], entry['active'], entry['surprise'], choice, costs, measurements=entry.get('measurements'))
+            entry['extent'], entry['active'], entry['surprise'], choice, costs,
+            measurements=entry.get('measurements'), in_place=in_place)
         result = (choice, *arrival) if scheduled is None else (choice, *arrival, entry['prediction'])
         return rounds, inputs._replace(history=history), result
 
@@ -935,8 +946,8 @@ class Looks:
         owner, bank, concepts, W, live = s.owner, s.bank, s.concepts, s.W, s.live
         forecasts, observation, read, held = s.forecasts, s.observation, s.read, s.held
         stream, word_slots = s.stream, s.word_slots
-        compiling = s.compiling or scheduled is not None
-        regions = None if scheduled is not None else s.regions
+        skip_empty = s.compiling or scheduled is not None
+        regions = None if s.compiling else s.regions
         own, memory, observed, current, delimiter_context, where, observations, _, history = inputs
         primed = None if observed is None else (observed, memory)
         from CandidateGrowth import at_look
@@ -947,7 +958,7 @@ class Looks:
             left, kind, rows = scheduled
         x = read.given(held, memory, left)
         units = read.units(x, observation.request_state(model.where_registry, where), held_stack)
-        if not compiling and not bool(rows.any()):
+        if not skip_empty and not bool(rows.any()):
             return rounds, inputs, None
         if primed is not None and scheduled is None:
             # The concepts' step is the look: what is one step back is
@@ -977,7 +988,7 @@ class Looks:
         anticipated = (None if self.look_credit is None else
                        self.look_credit.forecast(request, current, previous))
         unread = live & ~state.accepted & rows[:, None]
-        narrow_field = narrow if scheduled is not None else s.narrow_fn
+        narrow_field = s.narrow_fn
         look_field, extent, words, looked, lit, perceived, inventory_rows = narrow_field(
             model, bank, request, own, concepts, state.known, unread, current,
             **({} if scheduled is None else dict(field_caps=self._native_field_caps)),
@@ -1042,13 +1053,15 @@ class Looks:
         # columns stay one row per look.
         found = index >= 0
         if scheduled is not None and anticipated is not None:
-            term = self.look_credit.measure(anticipated, torch.where(found[:, None], where, -1))
+            term = self.look_credit.measure(
+                anticipated, torch.where(found[:, None], where, -1),
+                _core_fn=regions.get('occurrence_credit_observe') if regions else None)
             if term is not None:
                 measurements.update(zip(('error', 'mass', 'scored'), term, strict=True))
             anticipated = None
         before = None if primed is None else primed[0]
         kind_arg = torch.where(rows, kind, -1) if s.fragments else None
-        if scheduled is None and regions and 'look_interpret_and_spread' in regions:
+        if regions and 'look_interpret_and_spread' in regions:
             if anticipated is not None:
                 self.look_credit.observe(
                     anticipated,

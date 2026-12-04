@@ -44,14 +44,14 @@ def unpack_idea(record, like):
 
 def pack_meaning(meaning):
     return (tuple(tuple(row) for row in meaning.roles.detach().tolist()),
-        tuple(meaning.role_mask.tolist()), meaning.polarity, meaning.role_refs,
+        meaning.role_mask_flags(), meaning.polarity, meaning.role_refs,
         meaning.bindings, meaning.scope, tuple(pack_meaning(child) for child in meaning.constituents),
         meaning.sentence_kind)
 
 
 def unpack_meaning(record, like):
     roles, mask, polarity, refs, data, scope, children, kind = record
-    return ConceptualMeaning(like.new_tensor(roles), torch.tensor(mask, device=like.device),
+    return ConceptualMeaning(like.new_tensor(roles), tuple(bool(x) for x in mask),
         polarity, refs, data, scope, tuple(unpack_meaning(child, like) for child in children), kind)
 
 

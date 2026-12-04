@@ -760,9 +760,10 @@ class STMLookHistory(NamedTuple):
         return cls(occurrences, {}, {}, like.new_zeros(2, len(present), device=present.device), torch.zeros_like(present))
 
     @staticmethod
-    def _write(columns, values, turn, budget):
+    def _write(columns, values, turn, budget, *, in_place=False):
         slot = turn.reshape(1)
         written = {}
+        compiling = torch.compiler.is_compiling()
         for name, value in values.items():
             before = columns.get(name)
             if before is None:
@@ -779,10 +780,14 @@ class STMLookHistory(NamedTuple):
                     padding = value.new_full((width - value.shape[0], *value.shape[1:]),
                                              -1 if name == 'ids' else 0)
                     value = torch.cat((value, padding))
-            written[name] = before.index_copy(0, slot, value.unsqueeze(0))
+            if (in_place and not compiling and not before.requires_grad and not value.requires_grad
+                    and before.dtype == value.dtype):
+                written[name] = before.index_copy_(0, slot, value.unsqueeze(0))
+            else:
+                written[name] = before.index_copy(0, slot, value.unsqueeze(0))
         return written
 
-    def record(self, turn, budget, field, extent, active, surprise, choice, costs, *, measurements=None):
+    def record(self, turn, budget, field, extent, active, surprise, choice, costs, *, measurements=None, in_place=False):
         ids = field.concept_ids
         shared = ids.ndim == 1
         if shared:
@@ -793,12 +798,14 @@ class STMLookHistory(NamedTuple):
             values['surprise'] = surprise
         if measurements:
             values.update(measurements)
-        observations = self._write(self.observations, values, turn, budget)
+        observations = self._write(self.observations, values, turn, budget, in_place=in_place)
         decisions = self.decisions
         if choice is not None:
-            decisions = self._write(decisions, choice, turn, budget)
+            decisions = self._write(decisions, choice, turn, budget, in_place=in_place)
         if costs is None:
-            return STMLookHistory(self.occurrences, observations, decisions, self.errors.clone(), self.active.clone())
+            return STMLookHistory(self.occurrences, observations, decisions,
+                                  self.errors if in_place else self.errors.clone(),
+                                  self.active if in_place else self.active.clone())
         errors = torch.stack(costs)
         return STMLookHistory(self.occurrences, observations, decisions, self.errors.to(errors) + errors, self.active | active)
 
@@ -2209,10 +2216,11 @@ class MediumTermMemory(MemoryStore):
             # A thought's constituent can be a view of an expiring STM
             # store. Pending grammar owns its values, not that store or
             # the operator modules of a trial's extension tree.
+            flags = value.role_mask_flags()
             return ConceptualMeaning(value.roles.detach().clone(),
-                value.role_mask.detach().clone(), **value.metadata(),
+                flags, **value.metadata(),
                 constituents=tuple(owned(child) for child in value.constituents))
-        self.pending[reference]=(self.pending_step,replace(owned(meaning),bindings=marks))
+        self.pending[reference]=(self.pending_step,owned(meaning).annotated(bindings=marks))
 
     def pending_meaning(self,reference,value):
         pending=self.pending.get(reference)
@@ -3137,6 +3145,8 @@ class IdeaRows(ClauseRows, EntryRead, _CountedRows, Layer):
         n = len(self)
         if (not torch.compiler.is_compiling() and not column.is_inference() and cached is not None
                 and cached[0] is column and cached[1] == column._version and len(cached[2]) >= n):
+            if len(cached[2]) > n:
+                del cached[2][n:]
             return cached
         names = column[:n].tolist() if n else []
         index = {}
@@ -3169,6 +3179,31 @@ class IdeaRows(ClauseRows, EntryRead, _CountedRows, Layer):
     def clear_caches(self):
         for name in self.caches:
             setattr(self, name, None)
+        self.__dict__.pop('_referent_cache', None)
+        self.__dict__.pop('_next_row_name', None)
+
+    def _occupied_referents(self):
+        column = self.referent
+        cached = self.__dict__.get('_referent_cache')
+        if torch.compiler.is_compiling() and cached is not None:
+            return cached
+        n = len(self)
+        if (not torch.compiler.is_compiling() and not column.is_inference() and cached is not None
+                and cached[0] is column and cached[1] == column._version and len(cached[2]) >= n):
+            if len(cached[2]) > n:
+                del cached[2][n:]
+            return cached
+        refs = column[:n].tolist() if n else []
+        cached = (column, None if torch.compiler.is_compiling() or column.is_inference() else column._version, refs)
+        self._referent_cache = cached
+        return cached
+
+    def _write_referent(self, row, reference):
+        column, _, refs = self._occupied_referents()
+        column[row] = column.new_tensor(reference)
+        if row == len(refs) and not torch.compiler.is_compiling() and not column.is_inference():
+            refs.append(list(reference))
+            self._referent_cache = (column, column._version, refs)
 
     def rebuild_caches(self):
         self._ensure_observations()
@@ -3245,7 +3280,10 @@ class IdeaRows(ClauseRows, EntryRead, _CountedRows, Layer):
         return None if ref is None else ref()
 
     def referent_of(self, index):
-        return self._decode_referent(*self.referent[int(index)].tolist())
+        idx = int(index)
+        if 0 <= idx < len(self):
+            return self._decode_referent(*self._occupied_referents()[2][idx])
+        return self._decode_referent(*self.referent[idx].tolist())
 
     def _decode_referent(self, tag, value):
         return ('sym',value) if tag == SYMBOL else ('ltm',self.address_domain,value) if tag == OCCURRENCE else None
@@ -3367,7 +3405,7 @@ class IdeaRows(ClauseRows, EntryRead, _CountedRows, Layer):
     def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None):
         if not isinstance(meaning,ConceptualMeaning) or meaning.roles.shape[-1] != self.nDim:
             raise ValueError('idea width differs from its store')
-        occupied=meaning.role_mask.nonzero().flatten()
+        occupied=[i for i, v in enumerate(meaning.role_mask_flags()) if v]
         if len(occupied) != 1:
             raise ValueError('LTM0 stores one idea; write semantic pairs through write_clause')
         self._validate_local_references(meaning)
@@ -3376,13 +3414,14 @@ class IdeaRows(ClauseRows, EntryRead, _CountedRows, Layer):
                 raise ValueError('idea trust must be finite')
             trust = max(-1., min(1., float(trust)))
         pair=(max(float(trust),0.),max(-float(trust),0.)) if evidence is None else tuple(map(float,evidence))
+        slot_idx = occupied[0]
         if referent is None:
-            referent=meaning.role_refs[int(occupied[0])] or dict(meaning.bindings).get('_identity')
+            referent=meaning.role_refs[slot_idx] or dict(meaning.bindings).get('_identity')
         reference=self._reference_value(referent)
         if entry is None and isinstance(self,LTM0) and meaning.extension:
             from EpisodicMemory import for_meaning
             entry=for_meaning(self,meaning)
-        return self._append_point(meaning.roles[int(occupied[0])], pair, reference, entry,
+        return self._append_point(meaning.roles[slot_idx], pair, reference, entry,
                                   surprise, meaning)
 
     def _append_point(self, point, pair, reference, entry, surprise, meaning):
@@ -3397,7 +3436,7 @@ class IdeaRows(ClauseRows, EntryRead, _CountedRows, Layer):
             cache = self._append_cache_state()
             self._write_point(row,point)
             self.trust[row]=value
-            self.referent[row]=self.referent.new_tensor(reference)
+            self._write_referent(row, reference)
             self._write_count(row + 1)
             self._append_cached(row, cache, reference)
             if entry is not None:
@@ -4922,8 +4961,7 @@ class STM0(IdeaRows):
             name = int(self.names_issued)
         self._write_name(row, name)
         self.names_issued.clamp_min_(name + 1)
-        if '_next_row_name' in self.__dict__:
-            self._next_row_name = name + 1
+        self._next_row_name = name + 1
 
     def _keep_working(self,row,meaning,reference):
         super()._keep_working(row,meaning,reference)
@@ -4947,16 +4985,22 @@ class STM0(IdeaRows):
             self._next_row_name = name
 
     def append_meaning(self,meaning,*,name=None,**kwargs):
+        saved_next = self.__dict__.get('_next_row_name') if name is not None else None
         self._reserve_idea_name(name)
         try:
             return super().append_meaning(meaning,**kwargs)
         finally:
-            self.__dict__.pop('_next_row_name', None)
+            if name is not None:
+                if saved_next is None:
+                    self.__dict__.pop('_next_row_name', None)
+                else:
+                    self._next_row_name = max(saved_next, self.__dict__.get('_next_row_name', saved_next))
 
     def _load_from_state_dict(self, state, prefix, *args, **kwargs):
         if int(state[prefix+'truth_schema']) != int(self.truth_schema):
             raise ValueError('STM0 checkpoint layout of before the one clock is refused')
         self.validate_referents(state, prefix, state[prefix+'row_names'])
+        self.__dict__.pop('_next_row_name', None)
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
     def compact_rows(self,keep):

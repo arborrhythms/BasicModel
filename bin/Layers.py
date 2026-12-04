@@ -9143,9 +9143,9 @@ class ConceptStore(Layer):
         self._checked(row, col)
         row, col = self._raised(int(row), int(col))
         self._reader(row)
-        owners = self.owners.tolist()
-        held = self.stated[row].tolist()
-        if any(s >= 0 and owners[s] == col for s in held):
+        held_t = self.stated[row]
+        held, held_owners = torch.stack((held_t, self.owners[held_t.clamp_min(0)])).tolist()
+        if any(s >= 0 and o == col for s, o in zip(held, held_owners)):
             _, sigma, local = self.sigma_of(row)
             if sigma.find(local, col) is None:
                 self.select([row])

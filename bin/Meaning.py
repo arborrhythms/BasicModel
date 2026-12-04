@@ -301,7 +301,14 @@ class ConceptualMeaning:
 
     def annotated(self, *, bindings=None, extension=...):
         """Attach closing metadata to the same, already formed numerical operands."""
-        result = copy(self) if _owned_metadata.get() is not None else replace(self)
+        if _owned_metadata.get() is not None:
+            result = copy(self)
+        else:
+            result = replace(self)
+            if "_role_mask_host" in self.__dict__:
+                object.__setattr__(result, "_role_mask_host", self.__dict__["_role_mask_host"])
+            if "_open_slots_default" in self.__dict__:
+                object.__setattr__(result, "_open_slots_default", self.__dict__["_open_slots_default"])
         if bindings is not None:
             object.__setattr__(result, 'bindings', _owned_tuple(bindings))
             object.__setattr__(result, '_open_slots_default', None)

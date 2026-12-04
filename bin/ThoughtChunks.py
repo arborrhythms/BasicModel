@@ -31,10 +31,11 @@ def _index(stm, when, row):
     target = torch.as_tensor(when, device=state[chunks.WHEN].device,
                              dtype=state[chunks.WHEN].dtype).expand(state[chunks.WHEN].shape[0], 4)
     matches = (state[chunks.WHEN][row] == target[row]).all(-1) & (state[chunks.READ][row] > 0)
-    if int(matches.sum()) > 1:
-        raise ValueError('multiple thought chunks occupy the same .when address')
     index = chunks.locate(state, when, band=chunks.WHEN)
-    if int(index[row]) < 0:
+    match_count, found_idx = torch.stack((matches.sum(), index[row])).tolist()
+    if match_count > 1:
+        raise ValueError('multiple thought chunks occupy the same .when address')
+    if found_idx < 0:
         raise ValueError('thought chunk is absent at its .when address')
     return index
 
@@ -47,12 +48,14 @@ def held(stm, row):
         return ()
     read_t = state[chunks.READ]
     when_t = state[chunks.WHEN]
+    truth_t = state[chunks.TRUTH]
     idx = torch.tensor([i for i, _ in live_items], dtype=torch.long, device=read_t.device)
-    # Single native-dtype sync for read flag + 4 exact timestamp coordinates.
-    meta_vals = torch.cat(
-        ((read_t[row, idx] > 0).to(when_t.dtype)[:, None], when_t[row, idx]),
-        dim=-1,
-    ).tolist()
+    same_dtype = when_t.dtype == truth_t.dtype
+    cols = ((read_t[row, idx] > 0).to(when_t.dtype)[:, None], when_t[row, idx])
+    if same_dtype:
+        cols = (*cols, truth_t[row, idx])
+    # Single native-dtype sync for read flag + 4 timestamp coordinates (+ truth pair when dtypes match).
+    meta_vals = torch.cat(cols, dim=-1).tolist()
     dtype_f32 = when_t.dtype == torch.float32
     def _when_key(vals):
         if dtype_f32:
@@ -61,12 +64,15 @@ def held(stm, row):
     matched = [
         (k, live_items[k][0], live_items[k][1])
         for k, row_meta in enumerate(meta_vals)
-        if row_meta[0] != 0.0 and row_meta[1:] == _when_key(live_items[k][1][0])
+        if row_meta[0] != 0.0 and row_meta[1:5] == _when_key(live_items[k][1][0])
     ]
     if not matched:
         return ()
-    truth_idx = torch.tensor([slot_i for _, slot_i, _ in matched], dtype=torch.long, device=read_t.device)
-    truth_vals = state[chunks.TRUTH][row, truth_idx].tolist()
+    if same_dtype:
+        truth_vals = [meta_vals[k][5:7] for k, _, _ in matched]
+    else:
+        truth_idx = torch.tensor([slot_i for _, slot_i, _ in matched], dtype=torch.long, device=read_t.device)
+        truth_vals = truth_t[row, truth_idx].tolist()
     result = []
     for t_i, (_, _, (when, view)) in enumerate(matched):
         meaning = view.read()
@@ -123,6 +129,7 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
             result[field] = chunks.write(state[field], index,
                 member.expand(state[0].shape[0], *member.shape), gate)
         state = chunks.read(tuple(result), index, gate)
+        slot_idx = int(index[row])
     else:
         if when is not None:
             raise ValueError('a new thought idea takes its .when from model time')
@@ -136,9 +143,10 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
             raise ValueError('thought .when address is already occupied; use existing=True to update')
         state, index = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
             where=(-1.,) * WHERE_WIRES, when=when, truth=pair)
-        if int(index[row]) < 0:
+        slot_idx = int(index[row])
+        if slot_idx < 0:
             raise OverflowError('thought focus cannot exceed the constructed STM capacity')
-    meaning = retain(stm, meaning, when, row, int(index[row]), pair=pair)
+    meaning = retain(stm, meaning, when, row, slot_idx, pair=pair)
     stm.set_state(state)
     return meaning
 
@@ -147,7 +155,7 @@ def retain(stm, meaning, when, row, index, *, pair):
     """Keep the semantic view at a deposited slot's existing time and address."""
     data = bindings(meaning)
     data['_chunk_when'] = tuple(when)
-    meaning = with_slots(replace(meaning, bindings=data), open_slots(meaning), pair=pair)
+    meaning = with_slots(meaning.annotated(bindings=data), open_slots(meaning), pair=pair)
     rows = list(stm._thought_contents)
     contents = list(rows[row])
     from ThoughtStrata import write

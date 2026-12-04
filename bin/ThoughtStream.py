@@ -538,7 +538,7 @@ def write(model, meaning, *, row, _active=None, _bound=None):
             return item
         from Meaning import ConceptualMeaning
         original = meaning
-        meaning = ConceptualMeaning(meaning.roles, meaning.role_mask,
+        meaning = ConceptualMeaning(meaning.roles, meaning.role_mask_flags(),
             **{key: remap(value) for key, value in meaning.metadata().items()})
         active.remove(id(original))
     else:

@@ -268,7 +268,7 @@ class ClauseRows:
             relation = reading
         left, right = self.parts.references(symbol)
         roles = self.slots.new_zeros(3, self.nDim)
-        mask = torch.zeros(3, dtype=torch.bool, device=roles.device)
+        mask = [False, False, False]
         refs = [None, None, None]
         def place(slot, reference):
             value = point(self, reference)
@@ -323,7 +323,7 @@ class ClauseRows:
         # A chain view exposes only its actual operands. An absent third
         # grammatical role is not a missing referent manufactured by storage.
         marks['_chain_view'] = True
-        meaning = with_slots(ConceptualMeaning(roles, mask, role_refs=tuple(refs),
+        meaning = with_slots(ConceptualMeaning(roles, tuple(mask), role_refs=tuple(refs),
             sentence_kind='relation', bindings=marks), opened, pair=pair)
         return dict(part, meaning=meaning, head_point=head_idea(self, symbol), occurrence=('sym', symbol), row_id=symbol,
             refs=part['refs'].clone(), readings=readings, evidence=pair,

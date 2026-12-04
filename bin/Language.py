@@ -12634,7 +12634,7 @@ class LanguageSpace(nn.Module):
                 else:
                     return None
             return ConceptualMeaning(
-                torch.stack(roles), canonical.role_mask,
+                torch.stack(roles), canonical.role_mask_flags(),
                 polarity=canonical.polarity, role_refs=canonical.role_refs,
                 bindings=canonical.bindings, scope=canonical.scope)
 
@@ -12691,7 +12691,7 @@ class LanguageSpace(nn.Module):
                 return None
             try:
                 signature = signature_for(ConceptualMeaning(
-                    canonical.roles, canonical.role_mask,
+                    canonical.roles, canonical.role_mask_flags(),
                     **canonical.metadata()))
             except (RuntimeError, ValueError):
                 return None
@@ -12699,12 +12699,12 @@ class LanguageSpace(nn.Module):
                 return None
             role = operation.operand_roles[0]
             slot = {"argin1": 0, "argin2": 2}.get(role)
-            if slot is None or not bool(canonical.role_mask[slot]):
+            if slot is None or not canonical.role_mask_flags()[slot]:
                 return None
             roles = list(canonical.roles.unbind(0))
             roles[slot] = leaves[operand_index]
             return ConceptualMeaning(
-                torch.stack(roles), canonical.role_mask,
+                torch.stack(roles), canonical.role_mask_flags(),
                 polarity=canonical.polarity, role_refs=canonical.role_refs,
                 bindings=canonical.bindings, scope=canonical.scope)
 
@@ -12727,7 +12727,7 @@ class LanguageSpace(nn.Module):
             try:
                 probe = ConceptualMeaning(
                     torch.stack((leaves[left], leaves[middle], leaves[right])),
-                    torch.ones(3, dtype=torch.bool, device=leaves.device),
+                    (True, True, True),
                     role_refs=(("sym", int(native_ids[left])), vp_ref,
                                ("sym", int(native_ids[right]))))
                 operation = signature_for(probe).operation
