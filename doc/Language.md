@@ -342,7 +342,7 @@ a sentence in order is taught by the reading lesson
 ([Training](Training.md)), and its test gates the grammar's tests. A look
 with the same request gives the same result whatever was looked at before
 it; the looks before reach it through the request, which reads the trace
-they left and the whole STM stack
+they left and the vine of the STM tree
 ([Architecture](Architecture.md#one-attention)). A walk has one act of attention, `attend` ("you can
 just use attend() , I don't see a need for explicit focus and unfocus
 operators"): moving on to the next word is a request, and so is returning
@@ -351,7 +351,12 @@ to an occurrence in either direction. `attend` and the field operators
 `intersection`, `union` and `not` act on the request's two lanes; none of
 them acts on an interval of the input. Attention has no act that accepts a
 word. What the walk has done is kept as concepts in the slots of episodic
-memory, which the chooser reads ([STM](STM.md#1-stm-data-model)).
+memory, which the chooser reads ([STM](STM.md#1-stm-data-model)). Beside the
+looks, `next` moves a row's place one link on along the STM tree's vine, to
+the head after the end, so a run along the vine and round to the head again is
+a rehearsal of what was read (`STMChunks.advance`); it is an operator of the
+model's inventory whatever the grammar declares (`LanguageSpace.TREE_OPERATORS`),
+with a running flag in `rule_available`.
 
 Every look is perceived and conceptualized, whether or not it returns a
 word: the concepts of every order are given from its activity, and its field
@@ -527,8 +532,8 @@ Every operation's `forward` is what `<compose>` fires and its `reverse` is what 
 | `marker` | 1 | the chosen kernel of a family of learned kernels: the form passes unchanged and the kernel shifts the meaning in the chart (below) | exact given the kernel |
 | `preposition` | 2 | a marker-headed phrase whose kernel takes its object as head; numerically the phrase passes through | given the marker |
 | `surface` | 2 | a marker attached to a complete content constituent (below) | given the content; numerically given either operand |
-| `swap` | 2 to 2 | exchanges the two newest constituents | itself |
-| `bind` | 2 | reads the chosen off-stack field entry, or keeps the mention's own content | no generate face |
+| `swap` | 2 to 2 | exchanges the two sides of one node a binary rule made | itself |
+| `bind` | 2 | reads the chosen node of the STM tree with an identity, or keeps the mention's own content | no generate face |
 | `interpret` | 1 | word-concept to object-concept ([below](#interpret-word-concept-to-object-concept)) | `name`: lexicalization |
 | `sign` | 1 | the sign's pointed-at token | no generate face |
 | `part`, `whole` | 2 | numerically the relation's whole (`part` returns its second operand, `whole` its first); the closing writes the relation | none: raises |
@@ -547,7 +552,7 @@ Every operation's `forward` is what `<compose>` fires and its `reverse` is what 
 
 **Synthesis.** `synthesize` adds two constituents and `analyze`, its reverse spelling, returns the other operand exactly when one is given. A phrase beyond the word, an idiom, is a synthesized concept admitted by recurrence. WholeSpace's analysis of the field, its cut by wholes, is a separate process and not the reverse of a synthesis.
 
-**Surface form and markers.** `surface` is the operator of surface form. One lexeme with its inflected and reordered forms is one word with its transformations, and a language's freedoms of word order are transformations of one structure, not separate syntaxes. `surface` attaches a marker to a complete content constituent: the meaning is the content's, with its polarity, scope and structure, while both operands stay in the numerical carrier for the next choice; the chooser, never a word table, decides whether a word is a marker. `swap` rewrites the two newest constituents in place, a 2-to-2 step that is exact and its own inverse, so a question read in its surface order can compose to the same meaning as its declarative. Splitting a word and inserting a silent element are not grammar operations: sub-word wholes nest inside the word whole ([Lexicon](Lexicon.md#word-forms-and-concept-orders)), and the word is the level that attention's request asks for. A marker belongs to its operator, and no operator has a one-operand face of its own: `lift` and `lower` take one operand, and what a marker does without a written word is the work of `marker`, a one-operand operator whose kernels are learned ([The operators](#the-operators)). Irregular forms are stored whole and block the rule. There is no morphology analyzer and no operation named for tense, aspect or morphology: tense and aspect are a selection among a verb phrase's phases by `compound` ([below](#words-narrow-the-domain-of-discourse)), or a kernel of `marker` that the sentence's context chooses. No language is named or special-cased in code, configuration, fixtures or tests: which selection a marker calls, and with what object, is learned by exposure.
+**Surface form and markers.** `surface` is the operator of surface form. One lexeme with its inflected and reordered forms is one word with its transformations, and a language's freedoms of word order are transformations of one structure, not separate syntaxes. `surface` attaches a marker to a complete content constituent: the meaning is the content's, with its polarity, scope and structure, while both operands stay in the numerical carrier for the next choice; the chooser, never a word table, decides whether a word is a marker. `swap` exchanges the two sides of one node a binary rule made in the STM tree, the node whose value best matches the choice ([STM](STM.md#1-stm-data-model)); its recorded position is the trace column of the rule that made that node, so the reading replays the swap on that node wherever it is (`ReadingIndex`), a step that is exact and its own inverse, so a question read in its surface order can compose to the same meaning as its declarative. Splitting a word and inserting a silent element are not grammar operations: sub-word wholes nest inside the word whole ([Lexicon](Lexicon.md#word-forms-and-concept-orders)), and the word is the level that attention's request asks for. A marker belongs to its operator, and no operator has a one-operand face of its own: `lift` and `lower` take one operand, and what a marker does without a written word is the work of `marker`, a one-operand operator whose kernels are learned ([The operators](#the-operators)). Irregular forms are stored whole and block the rule. There is no morphology analyzer and no operation named for tense, aspect or morphology: tense and aspect are a selection among a verb phrase's phases by `compound` ([below](#words-narrow-the-domain-of-discourse)), or a kernel of `marker` that the sentence's context chooses. No language is named or special-cased in code, configuration, fixtures or tests: which selection a marker calls, and with what object, is learned by exposure.
 
 #### Concept events are opaque to the grammar ops
 
@@ -735,9 +740,13 @@ inverses)` and `reverse_unary_step(x, op_local, valid)` are the fixed-shape
 forms of the inventory above for a `torch.while_loop` body: every op's
 reverse is evaluated on the parent and the recorded op selects
 (`local_op_from_rule_ids` inverts the rule map).
-`generate_policy` is the conceptual decoder for both reconstruction and output,
-including numeric-answer configurations. It infers a binary undo, unary undo
-or STOP from the current root/top. Binary undo searches the primed echoic
+The generate walk's choices are rows of the one chooser
+(`LanguageSpace.generate_policy_logits`, `OperationSelectionLayer.generate_logits`):
+each choice, a binary undo, a unary undo or STOP, has its row of the chooser's
+table, and its menu features enter the chooser's first hidden layer through a
+projection that starts at zero. It is the conceptual decoder for both
+reconstruction and output, including numeric-answer configurations, and reads
+the walk's node, the current root/top. Binary undo searches the primed echoic
 shortlist, including the sentence's own symbols and weighting candidates by
 activation × cosine × priming. Unary undo invokes the operator's **generate**
 face. The journal, stamps, rule sequence and operand positions never choose
@@ -808,10 +817,13 @@ conceptual identities live in ConceptualSpace.
 
 ### Chooser architecture capacity
 
-The grammar placement policy and the thought-step policy are separate modules.
-`MLPTransformChooser` scores a grammar operation at a slot/pair from its current
-state, candidate result, role context, tool embedding and position. It is the
-only chooser of acts ("The Transform chooser should be
+One chooser scores every operator. `MLPTransformChooser` scores an operator
+from the state it reads, a candidate result, role context, its row of the
+chooser's table and position. Its table has a row for each compose rule and for
+`attend`, `done` and each fragment, a row for each operator of the inventory
+that has none of these (each thought operator, `output`, the delimiters,
+`next`), and a row for each choice of the generate walk (`extend`, `table`).
+It is the only chooser of acts ("The Transform chooser should be
 MLP-only"). `<architecture><transformChooserHidden>` selects its
 hidden width (`0` means `max(8, d_model)`) and `transformChooserDepth` selects
 the number of hidden Linear/GELU blocks (default `1`). Every block has the same
@@ -834,10 +846,36 @@ language decoder is not. Technical anchor spellings such as `partOf` and
 bootstrap aliases. Structural preference and language-quality studies remain
 the design goals in [SelectedMeaning](SelectedMeaning.md).
 
+**One menu.** At a round the one chooser scores every operator of
+`LanguageSpace.rule_names`, each by its row and each reading the same state: the
+STM tree's read, the value at the end of the vine with the mean of every held
+node's value, and the read of the activations over symbols, each lit symbol's
+code (the codebook's row, read by index) weighed by its two lanes, summed and
+projected (`symbol_projection`, drawn by its own initialiser)
+(`OperationSelectionLayer.tree_read`, `RequestRead.lit_symbols`, `menu_scores`,
+`LanguageSpace.menu`). The lit symbols are the `attendedPercepts` most active of
+the field as the last look left it; after the looks, the field's activation as
+the sentence's looks left it (`ModelState.field_activation`,
+`RequestRead.field_symbols`). An operator is on the menu where its flag in
+`rule_available` is up and what it reads exists, a comparison on the row's tree
+and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
+needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
+binary rule made anywhere in the tree, `attend` and a fragment a word left, a
+thought operator the nodes it reads (one for a unary operator and `query`, two
+for a binary one), a generate rule, `output`, `name` and `next` a node in the
+tree, and `done` nothing; a unary rule is not on it straight after its own
+inverse. Rules act at the end of the vine: a binary rule on its last two
+entries, a unary rule on its last. The compose loop reads `attend`, `done` and
+the fragments from this menu (`choose_look`), and the compose rounds' chooser
+offers its rules at the end of the vine and swap where the tree has a node a
+binary rule made (`swap_ready`).
+
 Thought is chosen by the compose selection layer: `OperationSelectionLayer.thought_logits`
 scores the operations offered at a boundary and `conclude` from the masked root,
-active and candidate roles and their context, and not thinking is the chooser's
-free first choice; credit is the whole-path score on $R + A$. (The model
+active and candidate roles and their context with the STM tree's read added,
+each operation by its operator's row of the menu, and not thinking is the
+chooser's free first choice; every operation the registry offers is a
+candidate, whether or not the episode's root has an open slot; credit is the whole-path score on $R + A$. (The model
 does not build the `SelectedThoughtChooser` class, which remains for
 [its tests](../test/test_chooser_architecture.py); `whatThinkingHidden` and
 `whatThinkingDepth` are parsed and unread.)

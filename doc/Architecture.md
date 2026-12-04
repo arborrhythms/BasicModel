@@ -888,9 +888,9 @@ map starts small on every concept and is taught from what it reads; no
 concept is declared for it to ask for.
 `attend` reads four things and maps them to the request (`RequestRead`):
 the sentence's open field; the trace, which is what the looks before left
-("The look cycle" below); the place of the last look; and the whole STM
-stack as the last look's shift and reduces left it, each of its entries, the
-top first, with the depth (`STMChunks.request_view`). The stack is read
+("The look cycle" below); the place of the last look; and the vine of the STM
+tree as the last look's shift and reduces left it, each of its entries, the
+end first, with its length (`STMChunks.request_view`). The stack is read
 through a weight of its own that starts at zero (`RequestRead.stack_weight`),
 so before any teaching the request is what it is without the stack. Each
 path of a sentence reads its own STM. It asks for the word level in general
@@ -1464,9 +1464,8 @@ window's rows ("Recall and answers" below) and pushes the best row onto the top 
 one row a query, with the time it was stored with ("Query
 should be a match against the most recent STM. That allows it to match a
 question, if there, or any other idea. The result will push the top LTM result
-onto the STM stack"). A row that a chunk on the stack already holds is left out;
-an idea kept at the last close is held off the stack, is matched, and is moved
-to the top. Nothing is published as the stream's knowing and no percept is read
+onto the STM stack"). The row is pushed at the end of the STM tree's vine; a row
+that a node of the tree already holds is left out. Nothing is published as the stream's knowing and no percept is read
 again: thought reads the recalled row from the top of the stack. Other streams
 are untouched, and rows without slots match nothing.
 
@@ -2499,8 +2498,8 @@ its own domain.
 Only a drained walk with every chosen step exact is certified; paired selection
 prefers certification, then total cost. The unresolved frontier and each chosen
 step contribute to `output.walk_residual`, owner output, side A. Detached
-menu features teach the output-owned generate policy through the departure
-credit. Reconstruction restores the same walk's three residual lanes and
+menu features teach the generate walk's rows of the one chooser, owned by
+output, through the departure credit. Reconstruction restores the same walk's three residual lanes and
 departure credit on reconstruction/R.
 
 `DefinitionFold` reads actual witnessed members and both LTM1 evidence poles,
@@ -2760,7 +2759,9 @@ At the kept sentence boundary, observed members are collected across active stre
 
 ## One memory file and thought time
 
-[Memory.py](../bin/Memory.py) owns `STMChunks`' constants and functional operations,
+[Memory.py](../bin/Memory.py) owns `STMChunks`' constants and functional operations
+over each row's STM tree (the vine counted from the head, the end linked to the
+head, `stmCapacity` entries on the vine in `2 x stmCapacity` places, nothing held off the tree; [STM](STM.md#1-stm-data-model)),
 `ShortTermMemory` and its live buffers and shift/reduce scorer,
 `MediumTermMemory` with `Name`, `Token`, `Timeline` and `Event`, and `LTM0` and
 `LTM1`. `OccurrenceRows`, `ClauseRows` and `EntryRead` are read/write mixins in
@@ -2872,7 +2873,7 @@ The architecture is a dual-process model, and the distinction is structural, not
 
 **System 1** is everything the loop needs to close without thinking: perception (parts, wholes, basic percepts), the first block of Pi and Sigma that makes the order-0 concepts, the order-0 decoder, expectation (made at each look on the structure's own Pi, Not and Sigma, by `ConceptSpread`, and taught stage by stage; in a mind with symbols it runs over the orders, [Sigma and Pi Layers](#sigma-and-pi-layers)), intuition's own map (a Pi and Sigma outside the architecture, which the operator `intuit` calls), and memory's linking at order zero: MTM's nomination of basic percepts and its behavioral chains, by recurrence. No row of order zero reads a symbol: a symbol is read by concepts above order zero. Animals have that much: a mind with System 1 alone perceives, knows order-0 concepts, expects, follows the continuity of things and of courses of events, and learns all of it without grammar. The identity of a thing across moments is a symbol of order 1, and System 2's. The loop with no thinking step is that mind.
 
-**System 2** is the higher-order logic that symbols allow: symbols, read from order 1 up, the identities MTM promotes among their concepts, and the higher orders, the three grammars compose, think and generate with their choosers (`OperationSelectionLayer`, `GeneratePolicy`, the selected-thought chooser), definitions and LTM recall, the derivation and its inverse, and STM's sparse face, its ideas and relations as symbols. "Compose is thought in the sense that it is symbolic understanding ... compose, think, and generate grammars all operate as system 2, on top of system 1". Human cognition is the same loop with thinking steps between input and output.
+**System 2** is the higher-order logic that symbols allow: symbols, read from order 1 up, the identities MTM promotes among their concepts, and the higher orders, the three grammars compose, think and generate with the one chooser (`OperationSelectionLayer`, whose menu scores every operator, the generate walk's choices among them), definitions and LTM recall, the derivation and its inverse, and STM's sparse face, its ideas and relations as symbols. "Compose is thought in the sense that it is symbolic understanding ... compose, think, and generate grammars all operate as system 2, on top of system 1". Human cognition is the same loop with thinking steps between input and output.
 
 **The two inverses.** "For system 1 and animal cognition, the inverse happens from order-zero concepts. When symbolic processing is turned on (system 2, human cognition), we run the grammar inverse to determine the order-zero concept layer and then run the system 1 inverse." In code names: `BasicModel.reverse` is the System 1 inverse and reads no grammar (`reconstruction_reverse`); with symbols on, `SentenceField.sentence_generated` runs the generate walk on the sentence's own end slots, `OutputOccurrences.generated` places the emitted terminals, and the same `reverse` follows (`reconstruction_order_zero`).
 
@@ -2914,7 +2915,7 @@ The mechanism is described under "When" in [One where, one when, many whats](#on
 
 - *System 1 supplies it and System 2 narrows it.* `EpisodicMemory.stage` fills the slots from the kept path's field of understanding: the set the kept compose tree's `compose_extend` calls leave over the sentence's activations, which the open attention pass (`FamiliarTier.open_sentence`) and the input's knowing supply ("Extend and the field of understanding" below). So a row's slots are a few concepts of knowing, as the sentence's operators left them, kept; which of them fill the slots is not settled, and they are not the most active.
 - *System 2's boundary keeps it.* `BasicModel._commit_sentence` hands the slots to `ClauseRows.write_clause` with the row its kept close writes; a kept thought's row fills its slots from its own extension (`EpisodicMemory.for_meaning`). A close that writes only an `LTM1` relation keeps no slot.
-- *System 2 returns to it, and what returns is System 1's state.* A recall by content in the thought loop (`ThoughtLTMCapability.query`) matches the top of the STM stack against the window's rows by their slots and pushes the best row onto the stack (`EntryRead.push_recalled`), with its stored stamp, where thought reads it. "Query should be a match against the most recent STM ... The result will push the top LTM result onto the STM stack."
+- *System 2 returns to it, and what returns is System 1's state.* A recall by content in the thought loop (`ThoughtLTMCapability.query`) matches the end of the STM tree's vine against the window's rows by their slots and pushes the best row at the end of the vine (`EntryRead.push_recalled`), with its stored stamp, where thought reads it. "Query should be a match against the most recent STM ... The result will push the top LTM result onto the STM stack."
 - *Memory is read by content and by reference* (the thought grammar's recall, `infer` over `LTM1`, the taxonomy, the minted concepts). No read selects rows by time: `.when` stays as model time and as content inside an idea, and only a row's slots come back as a field.
 - *No learning rides on a slot.* It is stored detached, and a review books no loss of its own.
 

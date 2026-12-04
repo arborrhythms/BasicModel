@@ -52,10 +52,10 @@ def _assert_invalid(stm, rows=None):
 def test_identity_slabs_initialize_and_begin_forward_invalid():
     stm = _stm(batch=3, capacity=4, dim=3)
     stm.ensure_batch(2)
-
-    assert stm._concept_rows.shape == (2, 4)
+    # One row for each place of the tree (STMChunks.nodes).
+    assert stm._concept_rows.shape == (2, 8)
     assert stm._concept_rows.dtype == torch.long
-    assert stm._concept_activations.shape == (2, 4)
+    assert stm._concept_activations.shape == (2, 8)
     assert stm._concept_activations.dtype == stm._buffer.dtype
     assert stm._concept_rows.device == stm._buffer.device
     assert stm._concept_activations.device == stm._buffer.device
@@ -65,8 +65,8 @@ def test_identity_slabs_initialize_and_begin_forward_invalid():
         0, torch.ones(3), concept_row=17, concept_activation=0.75)
     stm.begin_forward(3, device=torch.device("cpu"), dtype=torch.float64)
 
-    assert stm._concept_rows.shape == (3, 4)
-    assert stm._concept_activations.shape == (3, 4)
+    assert stm._concept_rows.shape == (3, 8)
+    assert stm._concept_activations.shape == (3, 8)
     assert stm._concept_activations.dtype == torch.float64
     _assert_invalid(stm)
 
@@ -196,7 +196,7 @@ def test_capacity_growth_is_refused_and_full_push_fails_atomically():
         "activations": stm._concept_activations.clone(),
     }
 
-    with pytest.raises(RuntimeError, match="all chunks are on the stack"):
+    with pytest.raises(RuntimeError, match="the tree holds every node"):
         stm.push(
             0, torch.tensor([3.0, 30.0]),
             concept_row=13, concept_activation=0.3)
@@ -257,16 +257,16 @@ def test_wholesale_buffer_replacement_invalidates_identity_metadata():
 
     with pytest.raises(ValueError, match='cannot resize'):
         stm._buffer = torch.full((2, 5, 2), 7.0)
-    replacement = torch.full((2, 3, 2), 7.0, dtype=torch.float64)
     from Memory import STMChunks
+    replacement = torch.full((2, STMChunks.nodes(3), 2), 7.0, dtype=torch.float64)
     state = list(STMChunks.empty(2, 3, 2, dtype=torch.float64))
     state[0] = replacement
     stm.set_state(tuple(state))
 
-    assert stm._concept_rows.shape == (2, 3)
+    assert stm._concept_rows.shape == (2, STMChunks.nodes(3))
     assert stm._concept_rows.dtype == torch.long
     assert stm._concept_rows.device == replacement.device
-    assert stm._concept_activations.shape == (2, 3)
+    assert stm._concept_activations.shape == (2, STMChunks.nodes(3))
     assert stm._concept_activations.dtype == replacement.dtype
     assert stm._concept_activations.device == replacement.device
     _assert_invalid(stm)

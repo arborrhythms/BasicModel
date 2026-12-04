@@ -20,8 +20,10 @@ def choice(kind, position=0):
 
 @pytest.mark.parametrize('position', [0, 1])
 def test_unary_invalidates_only_its_operand_reference(position):
-    before = state()
-    after = ConceptualSpace.apply_language_choice(before, choice(2, position))
+    from Memory import STMChunks
+    # The vine read newest first: a unary node takes its operand's place.
+    before = STMChunks.stack_view(state())
+    after = STMChunks.stack_view(ConceptualSpace.apply_language_choice(state(), choice(2, position)))
     assert after[1].tolist() == [3]
     assert after[2].tolist() == before[2].tolist()
     assert after[3][0, position] == before[3][0, position] + 1

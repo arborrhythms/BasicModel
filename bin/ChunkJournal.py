@@ -98,15 +98,16 @@ def empty_scope(like):
 
 
 def read_identity(state, identities, timelines):
-    """Prefer the off-stack field entry; an on-stack bound value is usable too."""
+    """The node of the tree holding an identity: a named one first, one that
+    names the identity before another; a bound mention's value is usable too."""
     match = ((identities[..., None] == state[chunks.IDENTITY][:, None])
              & (timelines[..., None] == state[chunks.TIMELINE][:, None])
-             & (identities[..., None] >= 0))
-    off = match & (state[chunks.STACK][:, None] < 0)
-    field = off & ((state[chunks.REFS][:,None,:,0,0] == chunks.SYMBOL)
+             & chunks.held(state)[:, None] & (identities[..., None] >= 0))
+    named = match & chunks.named(state)[:, None]
+    match = torch.where(named.any(-1)[..., None], named, match)
+    field = match & ((state[chunks.REFS][:,None,:,0,0] == chunks.SYMBOL)
                    | (state[chunks.REFS][:,None,:,0,0] == chunks.IDENTITY_REF))
-    off = torch.where(field.any(-1)[...,None],field,off)
-    match = torch.where(off.any(-1)[..., None], off, match)
+    match = torch.where(field.any(-1)[...,None],field,match)
     indices = match.long().argmax(-1)
     return chunks.gather(state[0], indices), match.any(-1), indices
 
@@ -230,30 +231,34 @@ class ChunkJournal(nn.Module):
 
     @staticmethod
     def _publish_core(state, identity, timeline, value, active, percept_band, *, witness=False):
+        """A node of the tree holds an identity's value (``STMChunks.NAMED``).
+        The first publication names the mention at the end of the vine: it
+        takes the identity and its value under its own percept stamp. A later
+        one writes the value into the named node, which keeps its stamp.
+        Nothing is placed beside the tree."""
         match = ((state[chunks.IDENTITY] == identity[:, None]) & (state[chunks.TIMELINE] == timeline[:, None])
-                 & (state[chunks.STACK] < 0) & (identity[:, None] >= 0))
+                 & chunks.named(state) & (identity[:, None] >= 0))
         field = match & ((state[chunks.REFS][:, :, 0, 0] == chunks.SYMBOL)
                          | (state[chunks.REFS][:, :, 0, 0] == chunks.IDENTITY_REF))
         match = torch.where(field.any(-1)[:, None], field, match)
         found, index = match.max(-1)
-        # A new identity inherits the mentioning head's percept stamp. A
-        # refresh keeps the field entry's stamp; it does not enter STM again.
-        head = chunks.at(state).clamp_min(0)
-        source = torch.where(found, index, head)
-        where = chunks.gather(state[chunks.WHERE], source[:, None])[:, 0]
-        when = chunks.gather(state[chunks.WHEN], source[:, None])[:, 0]
+        head = chunks.at(state)
+        named = active & ~found & (identity >= 0) & (head >= 0)
+        held = torch.where(found, index, torch.where(named, head, -1))
+        where = chunks.gather(state[chunks.WHERE], held.clamp_min(0)[:, None])[:, 0]
+        when = chunks.gather(state[chunks.WHEN], held.clamp_min(0)[:, None])[:, 0]
         if percept_band is not None and value.shape[-1] == percept_band[2]:
             start, end, _ = percept_band
             value = torch.cat((value[:, :start], where, when, value[:, end:]), -1)
+        written = active & (held >= 0)
         result = list(state)
-        result[0] = chunks.write(state[0], index, value, active & found)
-        state = chunks.read(tuple(result), index, active & found)
-        refs = state[chunks.REFS].new_zeros(len(identity), 2, 2)
-        refs[:, 0, 0], refs[:, 0, 1] = chunks.IDENTITY_REF, identity
-        state, deposited = chunks.deposit(state, value, active & ~found & (identity >= 0), identity=identity,
-            timeline=timeline, refs=refs, order=torch.ones_like(identity), where=where, when=when)
+        result[0] = chunks.write(state[0], held, value, written)
+        result[chunks.IDENTITY] = chunks.write(state[chunks.IDENTITY], held, identity, named)
+        result[chunks.TIMELINE] = chunks.write(state[chunks.TIMELINE], held, timeline, named)
+        result[chunks.NAMED] = chunks.write(state[chunks.NAMED], held, torch.ones_like(held), named)
+        state = chunks.read(tuple(result), held, written)
         if witness:
-            record = torch.stack((torch.where(found, index, deposited), identity, timeline, found.long()), -1)
+            record = torch.stack((held, identity, timeline, found.long()), -1)
             return state, torch.where((active & (identity >= 0))[:, None], record, -1)
         return state
 
@@ -314,6 +319,9 @@ class ChunkJournal(nn.Module):
         if has_chunk:
             selected_tl = chunks.gather(state[chunks.TIMELINE], selected_chunk.clamp_min(0)[:, None])[:, 0]
             timeline = torch.where(bind & (selected_chunk >= 0), selected_tl, timeline)
+        if has_bind:
+            # A referent of the discourse: (place, identity, timeline).
+            timeline = torch.where(bind & (held_bind[:, 1] >= 0), held_bind[:, 2], timeline)
         modal = head[:, MODAL]
         origin = head[:, ORIGIN]
         unlowered = order
@@ -478,11 +486,11 @@ def leaf_orders(scope,records,*,batch,positions,orders):
     return torch.where(match.any(1), members[first, UNLOWERED-2], stamps)
 
 
-def publication_sources(records, identities, held_ids, timelines, stack, reference_kinds):
-    """Locate the last journal write or first eligible resident seat per timeline.
+def publication_sources(records, identities, held_ids, timelines, held, reference_kinds):
+    """Locate the last journal write or first eligible node of the tree per timeline.
 
-    The object write follows the subject write within a column. A resident
-    lexical/identity reference takes precedence over another off-stack seat.
+    The object write follows the subject write within a column. A node naming
+    a lexical/identity reference takes precedence over another node.
     """
     subject = (identities[:, None] == records[:, 2]) & (records[:, 36] == 3)
     event = (identities[:, None] == records[:, 3]) & (records[:, 7] != 0) & (records[:, 11] == 0)
@@ -507,7 +515,7 @@ def publication_sources(records, identities, held_ids, timelines, stack, referen
         at = records.new_full((len(identities), 2), -1)
         left = right = at
     target = torch.arange(2, device=records.device)[None, :, None]
-    match = (identities[:, None, None] == held_ids) & (stack < 0) & (timelines == target)
+    match = (identities[:, None, None] == held_ids) & held & (timelines == target)
     field = match & ((reference_kinds == chunks.SYMBOL) | (reference_kinds == chunks.IDENTITY_REF))
     eligible = torch.where(field.any(-1, keepdim=True), field, match)
     seat = (eligible.int().argmax(-1).masked_fill(~eligible.any(-1), -1) if len(held_ids)
@@ -589,7 +597,7 @@ def capture(owner, state, scope, records, values, *, batch, positions, columns, 
     actual,alternative = [],[]
     identity_ids = row.new_tensor(ids)
     publications = (publication_sources(row, identity_ids, state[chunks.IDENTITY][batch],
-        state[chunks.TIMELINE][batch], state[chunks.STACK][batch], state[chunks.REFS][batch, :, 0, 0]).tolist()
+        state[chunks.TIMELINE][batch], chunks.named(state)[batch], state[chunks.REFS][batch, :, 0, 0]).tolist()
         if ids else ())
     for index, identity in enumerate(ids):
         token = pool.token_of(identity)

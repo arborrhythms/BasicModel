@@ -120,6 +120,24 @@ And on how far a step reaches back, and what the chooser reads:
 point 6: pretty much all chooser operations should be looking at STM and possibly the
 activations over symbols."
 
+On 2026-12-04, on the two choices of 3.3 (eight entries on the vine; `bind` reads the
+discourse):
+
+"Both choices are fine. 2 in particular suggests that recent LTM, STM entities that have been registered, and concepts are all available/accessible to MTM."
+
+On 2026-12-04, on what an operator's arguments are for (asked whether an operator class may
+grow entries on things other than its formal arguments):
+
+"the answer here is twofold. In some sense, the only point of the arguments is to display the restricted scope of the operators function. We hope the compiler will optimize it away. SO, e.g., the operator should be reading from conceptual activation and writing to conceptual activation. that doesn't require an argument at all. but we want to restrict ourselves to a particular signature of what they can change."
+
+"It may be better to remove all arguments from the signature, and enforce the contract that they touch only certain datastructures by a unit test."
+
+"that would ensure things were not copied around."
+
+Asked whether this means the operators' own call arguments (`forward(left, right)`,
+`reverse(parent, ...)`), built on this branch with the one loop: "(a) yes, on the trial
+branch with the one loop".
+
 ## 3. The design
 
 ### 3.1 One loop, one menu
@@ -199,6 +217,29 @@ stack beside it and no slot held off it.
 - **Resets.** A soft reset at a sentence's end clears the tree, as it clears the stack
   today. A hard reset clears it and the discourse.
 
+**Eight entries on the vine (confirmed by Alec, 2026-12-04, section 2).** The bound of
+eight (`stmCapacity`) counts the entries of the vine. A binary rule's node takes the place of
+the two entries it read: they leave the count and hang under the node, reached through its
+children, still read inorder and still reachable by swap. `interpret` and every unary rule
+rewrite the entry they read in place and add no node. The nodes are stored in a fixed
+`2 × stmCapacity` places for each row (16 at the default), derived in code
+(`STMChunks.nodes`): a full binary tree over eight entries has fifteen nodes, and the vine's
+bound is read back from the storage as half of it (`STMChunks.entries`). A push is dropped
+when the vine holds eight entries or no place is free; a binary rule is dropped when no place
+is free. No new default is set.
+
+**`bind` reads through MTM (confirmed by Alec, 2026-12-04, section 2).** A referent of an
+earlier sentence is found among what MTM reaches, not in STM: the identities MTM holds,
+registered when a sentence published them, at the front of the symbol array
+(`PrependedSymbols.discourse`); recent LTM, the rows of the stream's recent situation and
+their referents (`ReferenceBank`, staged by `BasicModel._sentence_reference_bank`); and the
+concepts the sentence's words resolve to, their codebook rows read by index
+(`ReferenceBank.types`, staged by `BasicModel._sentence_reference_types`). The three lie side
+by side in one table of fixed width (`PrependedSymbols.reachable`), staged before the loop.
+The bind menu offers them first, then the named nodes of this sentence's tree (an identity
+the sentence itself published), each a column scored by the one chooser, so STM stays one
+place and a soft reset clears it as before.
+
 Today's `STMChunks` already holds what this needs: a slot's `REFS` name the slots it was
 made from, and `STACK` is its place on the stack. The change is that the place is counted
 from the head, the newest is at the end, the end links to the head, and nothing is held off
@@ -269,6 +310,9 @@ Against `main`, on the same sentences and the same number of them:
    every row one word: the numeric models' per-word step and the eager branch of
    `compose_word`).
 4. The lessons of 3.6, and the measures of 3.7 written to `doc/benchmarks/`.
+
+Where each step stands, and the order of what is left, is in
+`doc/plans/handoff/2026-12-04-item1-4-handoff.md`.
 
 ### 4.1 Step 0: the toy, and what reads `.when` and `STACK`
 

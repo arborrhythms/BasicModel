@@ -1177,7 +1177,8 @@ def compare_separate_vs_superposed(
 
     # Train Arm 1 to held-out accuracy bar (sign_acc >= 0.98 and basic_mse <= 0.015),
     # with at least 64 steps so overlapping verbs settle cleanly across all nouns.
-    arm1_steps_to_acc = max_steps
+    arm1_steps_to_acc = None
+    arm1_train_sec = None
     t0 = time.perf_counter()
     for step in range(1, max_steps + 1):
         _arm1_step(
@@ -1186,15 +1187,17 @@ def compare_separate_vs_superposed(
         )
         if step % 8 == 0:
             acc, mse = _eval_heldout_arm1(h1, verb_ops, batch['held_pts'], batch['held_targets'])
-            if acc >= 0.98 and mse <= 0.015 and arm1_steps_to_acc == max_steps:
-                arm1_steps_to_acc = step
+            if acc >= 0.98 and mse <= 0.015:
+                if arm1_steps_to_acc is None:
+                    arm1_steps_to_acc = step
+                    arm1_train_sec = time.perf_counter() - t0
                 if step >= 64:
                     break
-    arm1_train_sec = time.perf_counter() - t0
     arm1_acc, arm1_mse = _eval_heldout_arm1(h1, verb_ops, batch['held_pts'], batch['held_targets'])
 
     # Train Arm 2 to the same held-out accuracy bar
-    arm2_steps_to_acc = max_steps
+    arm2_steps_to_acc = None
+    arm2_train_sec = None
     t0 = time.perf_counter()
     for step in range(1, max_steps + 1):
         _arm2_step(
@@ -1203,11 +1206,12 @@ def compare_separate_vs_superposed(
         )
         if step % 8 == 0:
             acc, mse = _eval_heldout_arm2(sup_field, batch['held_pts'], batch['held_targets'])
-            if acc >= 0.98 and mse <= 0.015 and arm2_steps_to_acc == max_steps:
-                arm2_steps_to_acc = step
+            if acc >= 0.98 and mse <= 0.015:
+                if arm2_steps_to_acc is None:
+                    arm2_steps_to_acc = step
+                    arm2_train_sec = time.perf_counter() - t0
                 if step >= 64:
                     break
-    arm2_train_sec = time.perf_counter() - t0
     arm2_acc, arm2_mse = _eval_heldout_arm2(sup_field, batch['held_pts'], batch['held_targets'])
 
     # Measure agreement on held-out unicorn and across all nouns
@@ -1412,9 +1416,12 @@ def run_first_experiment(verbose: bool = True) -> dict:
                   f"bound_agree={r['bound_sign_agree']:.3f} (mae {r['bound_mae']:.4f}), "
                   f"changed_agree={r['changed_sign_agree']:.3f} (mae {r['changed_mae']:.4f}), "
                   f"chooser_agree={r['chooser_agree']:.3f}")
-            print(f"     sep={r['arm1_ms_per_step']:.2f} ms/step ({r['arm1_steps_to_bar']} steps, {r['arm1_time_to_bar_sec']:.2f}s) | "
-                  f"sup={r['arm2_ms_per_step']:.2f} ms/step ({r['arm2_steps_to_bar']} steps, {r['arm2_time_to_bar_sec']:.2f}s) | "
-                  f"speedup={r['step_speedup']:.2f}x")
+            for arm, name in (('arm1', 'separate'), ('arm2', 'shared')):
+                elapsed = r[f'{arm}_time_to_bar_sec']
+                steps = r[f'{arm}_steps_to_bar']
+                threshold = 'threshold missed' if elapsed is None else f'threshold at {steps} steps ({elapsed:.3f}s)'
+                print(f"     {name} {r[f'{arm}_ms_per_step']:.2f} ms/step, {threshold}")
+            print(f"     update speedup {r['step_speedup']:.2f}x")
 
     return {
         'exp1a': exp1a,

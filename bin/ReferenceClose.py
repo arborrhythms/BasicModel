@@ -1928,7 +1928,7 @@ class ReferenceClose(nn.Module):
         The journal's compact handle map identifies those admissions exactly.
         """
         from Memory import STMChunks as chunks
-        from PrependedSymbols import symbolize, chunk_token
+        from PrependedSymbols import chunk_token
         owner, pool = self.components.owner, self.components.owner.mtm
         mapping = {}
         for item in plan['items']:
@@ -1967,24 +1967,11 @@ class ReferenceClose(nn.Module):
                                       token[-1]))
             timeline = int(state[chunks.TIMELINE][stream,index])
             if timeline >= len(entry.timelines):
-                # Conceiving a branch does not publish it. A recent top can
-                # retain its written question, never this trial-only identity.
-                if int(state[chunks.STACK][stream,index]) >= 0:
-                    result[chunks.IDENTITY][stream,index] = -1
-                    result[chunks.TIMELINE][stream,index] = 0
-                    refs[1] = 0
-                else:
-                    mask = torch.zeros_like(result[chunks.STACK],dtype=torch.bool)
-                    mask[stream,index] = True
-                    result = list(chunks.clear(tuple(result),mask))
-                continue
-            if int(state[chunks.STACK][stream,index]) < 0:
-                result[0][stream,index] = symbolize(owner,self.store,token,entry,timeline).to(result[0])
-                result[chunks.WHERE][stream,index] = entry.where.to(result[chunks.WHERE])
-                if self.store.when_start is not None and entry.order is None:
-                    result[0][stream,index,self.store.when_start:self.store.when_start+4] = result[chunks.WHEN][stream,index]
-                    if self.store.when_start >= WHERE_WIRES:
-                        result[0][stream,index,self.store.when_start-WHERE_WIRES:self.store.when_start] = result[chunks.WHERE][stream,index]
+                # Conceiving a branch does not publish it. A node of the tree
+                # keeps its written question, never this trial-only identity.
+                result[chunks.IDENTITY][stream,index] = -1
+                result[chunks.TIMELINE][stream,index] = 0
+                refs[1] = 0
         return tuple(result)
 
     def link_events(self, plan, written, *, when, closed_mentions=(), observed=None, verb_action=None):

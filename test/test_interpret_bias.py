@@ -29,25 +29,28 @@ def test_fresh_reader_interprets_each_word_once(monkeypatch, eager_reading):
     present(model, [text] * 32, model.getOptimizer(lr=1e-3))
     model.eval()
     bricks, words, offers, calls = [], [], [], []
-    observe, remember, run = ModelAttention.observe_percept, SentenceField.remember, Looks.run
+    observe, run = ModelAttention.packed_percept, Looks.run
 
-    def brick(m, forecast, payload, sub, index, active):
-        bricks.append(int(index))
-        return observe(m, forecast, payload, sub, index, active)
-
-    def word_step(field, index, rows, language, *, closing=False):
-        if not closing and bool(rows.any()):
-            words.append(int(index))
-        return remember(field, index, rows, language, closing=closing)
+    # Each round of the loop hands its word to the grammar
+    # (``Looks.compose_state``), which perceives it (``packed_percept``).
+    def brick(expectation, state, forecast, payload, native, index, rows):
+        if bool(rows.any()):
+            bricks.append(int(index[rows][0]))
+        return observe(expectation, state, forecast, payload, native, index, rows)
 
     def observe_walk(path, *args, **kwargs):
+        opened, packed, closed, record = path.compose_state
+        def word_step(word, rows, *rest):
+            if bool(rows.any()):
+                words.append(int(word[rows][0]))
+            return packed(word, rows, *rest)
+        path.compose_state = opened, word_step, closed, record
         result = run(path, *args, **kwargs)
         calls.append(path.walk.taken)
         offers.extend(int(d['index'][0]) for d in path.decisions if torch.isfinite(d['logits'][0, 1]))
         return result
 
-    monkeypatch.setattr(ModelAttention, 'observe_percept', brick)
-    monkeypatch.setattr(SentenceField, 'remember', word_step)
+    monkeypatch.setattr(ModelAttention, 'packed_percept', brick)
     monkeypatch.setattr(Looks, 'run', observe_walk)
     try:
         with torch.no_grad():

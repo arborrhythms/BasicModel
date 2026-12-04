@@ -1,0 +1,137 @@
+# Item 1.4 hand-off (2026-12-04)
+
+Branch `item1-4-single-stage` is the trial of the single-stage grammar. The spec is
+`doc/plans/2026-12-03-item1-4-single-stage-grammar.md`; Alec's words are in its section 2 and
+in `doc/plans/2026-11-23-item1-4-verbs-in-the-field.md` §9.17.5.18 and §9.17.5.19. The branch
+holds `main` as of this file (merged), so one checkout is enough. The branch is merged to
+`main`, or left, on Alec's word after he sees the measures of spec 3.7.
+
+The full `make test` has run on neither `main` nor this branch since these changes. Only
+targeted test files were run. One full sweep is owed on each.
+
+Run Python as `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python -m pytest ...`.
+
+## Built on the branch
+
+| Spec step | What | Commits |
+|---|---|---|
+| 1 | STM is one rooted tree at position 0: `STMChunks` fields `CHILDREN`, `PLACE`, `NAMED`; `links`, `inorder`, `swap_node`, `advance`; eight entries on the vine, a rule's node takes the place of what it read | 2f21fdef62, f68ce0122f |
+| 2 | One menu scored by one chooser: `score_menu`, `tree_read`, `menu_scores`, `LanguageSpace.menu`, `operator_needs`, `LanguageSpace.needs`, `TREE_OPERATORS`, `generate_logits`; `GeneratePolicy` deleted | e346a40367, 0dc0d435b7, 410f9f249f |
+| 2 | Repairs after the tree and the menu | 54e484cfea |
+| 2 | `bind` reads what MTM reaches (registered identities, recent LTM, the words' resolved concepts) | a82bb76b4c |
+| 2 | The chooser reads the activations over symbols | 00f95fd6bf |
+| 2 | A swap records the node it swapped; the reading trace replays it | 2b6cd1f939 |
+| 3, D1 | Each row at its own word, by tensors (`word_column`, `write_word_column` in `bin/Spaces.py`); results equal to the commit before | 7701a04874 |
+| 3, D2 part | `SentenceFork.record` and `_peer_stage_c` read no host value | aee9edcaf6 |
+| tests | Look tests count the tree's 16 places | 6b19dbff1f, ea4fffad3b |
+
+Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item14_one_menu.py`.
+
+## Left, in order
+
+1. **The Python `step()` path removed (D5 part iv).** Unfinished; saved as
+   `2026-12-04-d5-remove-step.patch` with its note beside this file. Next action: apply it,
+   then find why `test_item14_attend_reads_the_stack::test_a` reads `alpha gamma` in one look
+   on the loop's path and two on the old eager path. Compare `left` in
+   `Looks._choose_round` (`bin/SentenceLooks.py`, about line 910) after the first look on
+   both paths; the likely places are the compiled branch of `_read_round` (about line 921)
+   and how `body` carries `state.accepted` (about lines 653 and 674).
+2. **The operator write test** (Alec, 2026-12-04; not started): a new
+   `test/test_item14_operator_writes.py` runs each operator on a small state, snapshots the
+   STM tree, the conceptual activation and every other store (concept store, LTM, discourse,
+   percept store), and asserts that only the declared ones changed. The declared set per
+   operator is one table in the code beside `operator_needs` (`bin/Language.py`, about line
+   6535), read by the test.
+3. **Operators take no operands** (same ruling; not started): the operators in
+   `bin/Language.py` (`forward(self, left, right)`, `reverse(self, parent, ...)`) read the
+   end of the vine and the conceptual activation where they are and write there. One
+   operator family a commit (unary, binary compose, the generate side, the thought
+   operators), each checked equal to the commit before. The grammar's argument concepts
+   (`PartsOfSpeech.formal_arguments`) are not part of this.
+4. **Compose rules applied by the loop (D5 parts i to iii):** the loop's rounds are the
+   budget (`attentionBudget`) with `done` ending a row by mask; the closing rounds join the
+   same rounds; STOP goes.
+5. **Generate's choices as rounds of the loop (D3):** `_reconstruction_while_loop` in
+   `_output_generate_walk` (`bin/Models.py`, about line 14105; called from
+   `WholePaths.output`, `bin/WholePaths.py:133`) goes.
+6. **The thought episode on tensors (D2).** A rewrite, in four steps, each checked equal:
+   - the work meter: `QueryWorkBudget.consume`/`require` (`bin/QueryWork.py:46-64`, 56 call
+     sites) become a `[B]` spent tensor with masked callers;
+   - the episode store: `_what_slots[b]` deques, `_episode_live[b]`, `ThoughtRecord`
+     (`bin/Thoughts.py:708-752`) become preallocated slabs: action and operand slots
+     `[B, budget]`, depth and parent, the meaning `[B, 3, D]` with a role mask `[B, 3]`,
+     evidence `[B, 2]`;
+   - the 13 executors of `bin/Queries.py` (from about line 1780, `THOUGHT_EXECUTORS` at
+     1838; 62 host reads), one family at a time;
+   - `_run_selected_thought_once` (`bin/Models.py:6060-6625`) and `ThoughtClosing.close`
+     (`bin/ThoughtClosing.py:146`) by row mask.
+7. **Thought operators applied by the loop (D4);** the end-of-sentence episode goes.
+8. **Tests and docs (E):** the stage tests move to the one loop; the docs describe the loop.
+9. **Spec step 4:** the five lessons of 3.6, and the measures of 3.7 against `main`, written
+   to `doc/benchmarks/`.
+
+The equality check used for D1 and D2: run the canonical lesson (explore 0 and 1) and the
+ladder (eager and compiled) on the commit before and after, save every tensor, and compare.
+`wholeSpace.member_cut` buffers never match between two runs (entropy-seeded generator,
+`bin/MemberCut.py:164-169`).
+
+## Host reads left in a sentence's path
+
+- The thought episode (item 6 above).
+- `bin/SentenceLooks.py`: `_read_round`'s `bool(rows.any())` on the eager path; `_arrive`'s
+  `.tolist()`; after the loop, `int(walk.history.turn)`, `int(self._compose_rounds.turn)`
+  and `.nonzero().tolist()`.
+
+## Failing tests, with causes
+
+On the branch only:
+
+- `test_item14_unmuxed_read::test_2_a_words_symbol_returns_its_rows_and_no_others` ("no row
+  of a form found only in another word"). It passes with the D5 patch applied, so it fails
+  on the old eager `step()` path. Not checked on `main`.
+
+On `main` and the branch:
+
+- `test_item18_expect::test_81_expectation_restores_the_omitted_native_word`: after the
+  readings meant to create them, the second word has no concept row
+  (`concept_rows[0, 1]` is -1). Why the row is not made is not traced.
+- `test_operators_final_b.py::test_forced_not_and_or_descend_and_snapshot_certificate`: the
+  composition residual is 3.21 and 3.14 on the two "hello" rows, against 1e-12. Not traced.
+- `test_item17_reading_memory.py::test_looks_extend_one_head_and_commit_it_once`:
+  `TypeError: 'NoneType' object is not subscriptable` at test line 131, seen when the item
+  1.7 files run in order. Not traced.
+- `test_output_walk::test_answer_materialises…`: passes or fails with the random state. The
+  primed bank holds the same sentence twice (rows 13 and 15, concepts 94 and 96). When the
+  two codes differ by rounding, `decoder_eligibility` admits the pair, Synthesize and Change
+  recompose it into the root, STOP is excluded, and the walk emits two words.
+- `ConceptRowCapacityError: concept order 2 capacity exhausted`, now and then, in unseeded
+  fixtures. Not proven.
+- Training `data/BasicModel.xml` on the math corpus stops at the fourth brick:
+  `RuntimeError: more things present at a look than architecture.candidateThings`
+  (`bin/CandidateGrowth.py:445`).
+- The two xfails in `test_item17_looks.py` carry Alec's reasons.
+
+Repaired on `main` in this stretch: Sigma reads by index (a look keeps about 21 MiB),
+`priority_spread`, the chooser's first layer joined again, the place and time bands zero
+when a reading gives none, certificate (c) of item 1.7 narrowed to entries stated at a
+class's making, and two test stand-ins given `arrival_count`.
+
+## Questions for Alec
+
+1. **The twin mint** behind `test_output_walk`: stop the second mint so the bank holds one
+   copy, or treat a split into two copies that recompose to the parent as no progress.
+2. **The reverse under aligned binding:** on the branch, `reverseReconstruct`
+   (`bin/Models.py`, about line 9097) is not taken when binding is aligned and no conceptual
+   field is open. It returns `(None, None)` and charges no cost, so `runBatch` records a
+   reverse loss of 0, `reconstructModalities` returns no input, and direct callers
+   (`bin/recon_bench.py`, four test files) get `None`. Keep the skip, or open a field for the
+   reverse.
+3. **"Concepts" in `bind`:** built as the concepts the words resolve to, not the symbols
+   lit at the moment.
+4. **Certificate (c):** the reading in §9.17.5.19 (the signature bounds what an operator
+   changes; a class may grow other entries) is marked to be confirmed. Two details: does a
+   write count as inside the signature only on the `_argout` concepts or also on their
+   members; and should an entry made at a class's making be one of that class's own
+   arguments, or any declared argument as the test accepts now.
+5. **What teaches `done` to an untaught model.**
+6. **About 7.8 MiB a look** is still kept in `SparsePiLDU.w` index rebuilds.

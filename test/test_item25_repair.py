@@ -182,9 +182,9 @@ def test_recalled_chunk_addresses_depend_only_on_their_own_stream(tmp_path):
         retrieved = replace(value, role_refs=(('sym', objects[1]), None, None))
         source = store.append_meaning(retrieved, trust=.8)
         original_time = tuple(store.entry_time(source).tolist())
-        focus = bindings(put(stm, value, row=0, pin=True))['_chunk_when']
+        focus = bindings(put(stm, value, row=0))['_chunk_when']
         if batch > 1:
-            put(stm, value, row=1, pin=True)
+            put(stm, value, row=1)
             stm.set_state(chunks.read(stm.state, torch.tensor([-1, 0]), torch.tensor([False, True]), count=1000))
         before = tuple(t[1:].clone() for t in stm.state)
         shapes = tuple(tuple(t.shape) for t in stm.state)

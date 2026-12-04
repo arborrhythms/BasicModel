@@ -46,15 +46,24 @@ def _apply_core(before, after, applied, kind, local_op, position, stack_arity,
     head = torch.stack((torch.full_like(col, RELATION), 2 * col + 1), -1)
     result = list(after)
     result[STMChunks.HEADS] = STMChunks.write(after[STMChunks.HEADS], target, head, active)
+    # A swap exchanged the two sides of one binary node in the tree; its
+    # pair record, two rows before its head's, follows them.
+    changed = (before[STMChunks.CHILDREN] != after[STMChunks.CHILDREN]).any(-1)
+    swapped = applied & (kind == 3) & changed.any(-1)
+    node = changed.long().argmax(-1)
+    named = STMChunks.gather(after[STMChunks.HEADS], node[:, None])[:, 0]
+    swapped = swapped & (named[:, 0] == RELATION)
+    row = (named[:, 1] - 1).clamp_min(0)
+    sides = STMChunks.gather(pairs, row[:, None])[:, 0]
+    pairs = STMChunks.write(pairs, row, sides.flip(-2), swapped)
     return tuple(result), pairs, order
 
 
 def apply(before, after, choice, column, pairs, order, symbols, binary_operators, unary_operators,
           *, _regions=None):
-    """Write op(L,R) or op(L); transposition only exchanges operand order.
-
-    STMChunks.apply_choice has already exchanged stack positions for a
-    transpose, and its heads follow those positions. It creates no parse node.
+    """Write op(L,R) or op(L); a swap exchanges the two sides of the pair
+    record of the binary node STMChunks.apply_choice swapped. A swap creates
+    no parse node.
     """
     col = column if torch.is_tensor(column) and column.device == pairs.device else torch.as_tensor(column, device=pairs.device)
     fn = (_regions['stm_parse_apply']
@@ -66,10 +75,9 @@ def apply(before, after, choice, column, pairs, order, symbols, binary_operators
 
 
 def roots(state):
-    """Oldest-to-newest remaining operands, padded with empty references."""
-    positions = state[STMChunks.DEPTH][:, None] - 1 - torch.arange(
-        state[STMChunks.STACK].shape[1], device=state[STMChunks.STACK].device)[None]
-    match = (state[STMChunks.STACK][:, None] == positions[:, :, None]) & (positions[:, :, None] >= 0)
+    """The vine's entries from the head to the end, padded with empty references."""
+    positions = torch.arange(STMChunks.entries(state), device=state[STMChunks.STACK].device)[None]
+    match = state[STMChunks.STACK][:, None] == positions[:, :, None]
     indices = match.long().argmax(-1)
     heads = STMChunks.gather(state[STMChunks.HEADS], indices)
     return torch.where(match.any(-1)[:, :, None], heads, 0)

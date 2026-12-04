@@ -80,20 +80,20 @@ def test_language_chooses_and_conceptual_space_alone_applies_stm_update(monkeypa
     next_view = STMChunks.stack_view(next_state)
     for actual, expected in zip(state, before):
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-    torch.testing.assert_close(next_view[0][0], torch.tensor([[4., 6.], [5., 6.], [0., 0.]]))
+    torch.testing.assert_close(next_view[0][0, :3], torch.tensor([[4., 6.], [5., 6.], [0., 0.]]))
     torch.testing.assert_close(next_view[1], torch.tensor([2, 1]))
-    torch.testing.assert_close(next_view[2][0], torch.tensor([2, 0, -1]))
-    torch.testing.assert_close(next_view[3][0], torch.tensor([5, 0, -1]))
-    torch.testing.assert_close(next_view[4][0], torch.tensor([-1, 10, -1]))
+    torch.testing.assert_close(next_view[2][0, :3], torch.tensor([2, 0, -1]))
+    torch.testing.assert_close(next_view[3][0, :3], torch.tensor([5, 0, -1]))
+    torch.testing.assert_close(next_view[4][0, :3], torch.tensor([-1, 10, -1]))
     with torch.no_grad():
         layer.stand_in.unary.fill_(-100)
     unary = language.choose_operation(next_state, gate, slots=1)
     assert unary.kind.tolist() == [2, 0]
-    assert unary.position[0] == 1  # the older of the two slots
+    assert unary.position[0] == 0  # rules act at the end of the vine
     final = STMChunks.stack_view(ConceptualSpace.apply_language_choice(next_state, unary))
-    torch.testing.assert_close(final[0][0], torch.tensor([[4., 6.], [-5., -6.], [0., 0.]]))
+    torch.testing.assert_close(final[0][0, :3], torch.tensor([[-4., -6.], [5., 6.], [0., 0.]]))
     torch.testing.assert_close(final[1], next_view[1])
-    assert final[3][0, 1] == 1
+    assert final[3][0, 0] == 6
 
 
 def test_subspace_view_has_no_setters_and_owner_commits():
@@ -623,16 +623,12 @@ def test_functional_stm_push_matches_owner_commit_and_preserves_masked_rows():
     stm = ShortTermMemory(batch=B, capacity=capacity, concept_dim=D)
     stm.begin_forward(B, dtype=torch.float32)
     # Seed distinguishable state without relying on the operation under test.
-    stm._buffer = torch.arange(
-        B * capacity * D, dtype=torch.float32).reshape(B, capacity, D)
-    stm._depth = torch.tensor([1, 3, 4])
-    stm._orders = torch.arange(B * capacity).reshape(B, capacity)
-    stm._grammar_orders = stm._orders + 20
-    stm._concept_rows = stm._orders + 40
-    stm._concept_activations = stm._orders.to(torch.float32) + 0.5
+    # The vine's entries; the tree's other places are laid out by the fixture.
+    buffer = torch.arange(B * capacity * D, dtype=torch.float32).reshape(B, capacity, D)
+    orders = torch.arange(B * capacity).reshape(B, capacity)
     from chunk_fixtures import from_stack
-    stm.set_state(from_stack(stm._buffer, stm._depth, stm._orders,
-        stm._grammar_orders, stm._concept_rows, stm._concept_activations))
+    stm.set_state(from_stack(buffer, torch.tensor([1, 3, 4]), orders,
+        orders + 20, orders + 40, orders.to(torch.float32) + 0.5))
     before = tuple(t.clone() for t in stm.state)
 
     ideas = torch.randn(B, D)

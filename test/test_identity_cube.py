@@ -139,8 +139,7 @@ def test_wide_cube_identity_length_is_not_a_compose_activation(gain):
     from Memory import STMChunks as chunks
     state = chunks.empty(1,8,4)
     for index in (1,0):
-        state,_ = chunks.deposit(state,values[:,index],torch.tensor([True]),
-                                  stack=True,order=1,grammar_order=0)
+        state,_ = chunks.deposit(state,values[:,index],torch.tensor([True]),order=1,grammar_order=0)
     calls = []
     hook = layer.chooser.register_forward_pre_hook(lambda *_: None)
     original = layer._stacked_reduced

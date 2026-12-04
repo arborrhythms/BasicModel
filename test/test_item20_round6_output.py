@@ -52,17 +52,18 @@ def test_output_calls_the_common_decoder_and_reports_retired_checkpoint_keys(loo
 
 
 def test_output_departure_credit_reaches_generate_policy_on_the_answer_side():
-    from Language import GeneratePolicy, LanguageSpace
+    from Language import LanguageSpace
+    from generation_fixtures import FixedChoices
     from Generative import WALK_FEATURE_WIDTH
     from WalkTrials import generate_credit
     from Layers import Error
     from ObjectiveOwnership import registry_costs
     from GradientProjection import sides
-    policy = GeneratePolicy(2, 3)
+    policy = FixedChoices(2, 3)
     reader = torch.nn.Linear(2, 2)
     language = NS(generate_policy=policy, _generate_policy_width=2,
         _tree_layer=lambda arity: NS(exploration_fraction=.5, exploration_temperature=1.))
-    language.generate_policy_logits = MethodType(LanguageSpace.generate_policy_logits, language)
+    language.generate_policy_logits = policy
     from generation_fixtures import native_policy
     language._generate_binary_ops = ()
     language._generate_unary_ops = (NS(), NS(),)

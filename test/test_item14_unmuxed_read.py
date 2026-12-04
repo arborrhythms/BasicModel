@@ -214,7 +214,7 @@ def test_4_a_look_slot_holds_rows_of_the_first_pi_on_one_lane(tmp_path, monkeypa
     band = torch.full((1, WHERE_WIRES), .5)
     state, slot = STMChunks.hold(state, rows, values, gate, where=band, opening=True)
     percepts, activity, wires = STMChunks.held_percepts(state)
-    assert activity.shape == percepts.shape == (1, 8, 4)
+    assert activity.shape == percepts.shape == (1, STMChunks.nodes(8), 4)
     assert percepts[0, int(slot)].tolist() == rows[0].tolist()
     assert activity[0, int(slot)].tolist() == values[0].tolist()
     assert wires[0, int(slot)].tolist() == band[0].tolist()

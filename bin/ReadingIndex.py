@@ -39,7 +39,7 @@ def recorded_program(order, active, ids, leaves, kind, op, offsets, bind, closin
     binary = (kinds == 1) & ~with_empty(bind, False).gather(1, source)
     delta = shift.long() - binary.long()
     depth = delta.cumsum(1) - delta
-    require_sentence_tensor((~(binary | (kinds == 3)) | (depth >= 2)).all(),
+    require_sentence_tensor((~binary | (depth >= 2)).all(),
                             'binary operation underflows the recorded forest')
     require_sentence_tensor(((kinds != 2) | ((positions >= 0) & (positions < depth))).all(),
                             'unary position is outside the recorded forest')
@@ -51,6 +51,14 @@ def recorded_program(order, active, ids, leaves, kind, op, offsets, bind, closin
     actions = torch.stack((kinds, local, args), -1)
     actions = torch.where(live[..., None], actions, -1).gather(1, ordered[..., None].expand(-1, -1, 3))
     columns = torch.where(live, slots, -1).gather(1, ordered)
+    # A swap names the trace column of the binary rule that made the node it
+    # swapped; the reading names that rule by its place in the actions.
+    swap = actions[..., 0] == 3
+    made = torch.where(live, positions, -1).gather(1, ordered)
+    at = (columns[:, None, :] == made[:, :, None]) & (made[:, :, None] >= 0)
+    found, place = at.max(-1)
+    actions = torch.cat((actions[..., :2], torch.where(swap, torch.where(found, place, -1),
+                                                       actions[..., 2])[..., None]), -1)
     kinds, local = actions[..., 0], actions[..., 1]
     targets = torch.where(kinds == 0, stop, torch.where(kinds == 2, binary_count + local, local))
     reverse = count - 1 - torch.arange(target_width, device=active.device)
@@ -88,11 +96,12 @@ class ReadingIndex:
                 local, children = -1, ()
                 stack.append(at)
             elif kind == 3:
-                if len(stack) < 2:
-                    raise ValueError('transposition requires two operands')
-                children = tuple(stack[-2:])
-                stack[-2:] = reversed(children)
-                word = -1
+                # A swap exchanges the two sides of the binary node made at
+                # action ``word``, wherever it is in the tree.
+                if not 0 <= word < at or self.steps[word][0] != 1 or len(self.operands[word]) != 2:
+                    raise ValueError('transposition requires a node a binary rule made')
+                self.operands[word] = tuple(reversed(self.operands[word]))
+                children = ()
             else:
                 if kind not in (1, 2):
                     raise ValueError('unknown sentence action')

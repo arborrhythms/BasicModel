@@ -173,7 +173,7 @@ def test_bind_menu_excludes_unknown_result_order_and_preserves_legal_referents(m
     empty = STMChunks.empty(1,8,8)
     assert not menu(empty,-1)['binary_valid'].any()
     assert menu(empty,0)['binary_valid'].sum() == 1  # Valid dummy retains order zero.
-    known,_ = STMChunks.deposit(empty,mention[:,0],torch.tensor([True]),identity=42,order=2)
+    known,_ = STMChunks.deposit(empty,mention[:,0],torch.tensor([True]),identity=42,order=2,named=True)
     selected = menu(known,-1)
     assert selected['binary_valid'].sum() == 1  # A real referent supplies its own order.
     assert selected['binary_refs'][...,1][selected['binary_valid']].tolist() == [42]

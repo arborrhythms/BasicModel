@@ -86,6 +86,8 @@ class SentenceFork:
             at = self.selected & self.current_rows & (self.slot == slot)
             self.taken |= at & choice.valid & (choice.action != self.action)
             return
+        # A round no row records is a masked write: nothing is read back to
+        # the host to skip it.
         eligible = self.current_rows & choice.valid & (choice.alternative_count > 0)
         self.count += eligible.long()
         # Algorithm R retains K distinct rounds. A later whole-path draw can
@@ -114,15 +116,22 @@ class SentenceFork:
         for i, prior in enumerate(self.reservoir):
             selected = take[:, i]
             saved = dict(state=state, latches=latches, inverse_prefix=prefix,
-                word=torch.zeros_like(self.word) + word,
-                slot=torch.zeros_like(self.slot) + slot, action=choice.action,
+                word=torch.where(selected, torch.zeros_like(self.word) + word, -1),
+                slot=torch.where(selected, torch.zeros_like(self.slot) + slot, -1), action=choice.action,
                 valid=selected)
             if prior is not None:
                 saved = {key: (None if value is None else select_rows(prior[key], value, selected))
                          for key, value in saved.items()}
                 saved['valid'] = prior['valid'] | selected
             self.reservoir[i] = saved
+        # Only a row whose reservoir took this round draws its departure
+        # again; every other row keeps the departure it had.
+        changed = take.any(-1)
+        before = {key: getattr(self, key) for key in ('slot', 'state', 'latches', 'inverse_prefix', 'word', 'action')}
         self.choose(())
+        for key, old in before.items():
+            if old is not None:
+                setattr(self, key, select_rows(old, getattr(self, key), changed))
 
     def choose(self, used):
         """Select an unused saved round; its marginal proposal is uniform."""
@@ -189,10 +198,11 @@ class SentenceFork:
         waiting_here = (pending[:, None] & ~before).any(0)
         return torch.stack((waiting_here, joins.any(0), selected.any(0)), -1)
 
-    def resume(self, slot, state, *, joining=None):
-        if not self.explore or self.state is None or joining is False:
+    def resume(self, slot, state, *, joining=True):
+        if not self.explore or self.state is None:
             return state
-        take = self.selected & self.current_rows & ~self.joined & (self.slot == slot)
+        take = (self.selected & self.current_rows & ~self.joined & (self.slot == slot)
+                & torch.as_tensor(joining, device=self.selected.device))
         self.joined |= take
         return select_rows(state, self.state, take)
 

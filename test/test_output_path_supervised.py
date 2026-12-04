@@ -245,7 +245,7 @@ def _assert_output_comparison(m):
 
 
 def _dedicated_answer_parameters(m):
-    decoder={id(p) for p in m.languageSpace.generate_policy.parameters()}
+    decoder={id(p) for p in m.languageSpace.generate_parameters()}
     return [p for p in m.synthesis_parameters() if p.requires_grad and id(p) not in decoder]
 
 
@@ -393,7 +393,7 @@ def test_available_input_targets_do_not_train_answer_modules_after_adam(output_l
         got = _answer_training_probe(m, opt, supplied)
         assert got["changed"][got["active_index"]]
         _assert_output_comparison(m)
-        assert all(opt.state.get(p) for p in m.languageSpace.generate_policy.parameters())
+        assert all(opt.state.get(p) for p in m.languageSpace.generate_parameters())
         m.output_in_loop = output_loop
         for family, questions in (
                 ("present", (What.present(0), What.present(1))),
@@ -585,7 +585,7 @@ def test_native_checkpoint_restores_active_answer_widths(tmp_path, legacy_only, 
             u = _capture_program_probe(m, ["1 plus 2", "3 plus 4"])
             m.reverseOutput(u, m.resolveAnswer(u, (What.supervised(0), What.supervised(1))))
             m.question_conditioners[str(concept_width)].weight.fill_(0.02)
-            m.languageSpace.generate_policy.weight[1, 0] = 0.17
+            m.languageSpace.generate_parameters()[0][1, 0] = 0.17
             # The common decoder no longer constructs this legacy reader.
             from Spaces import OutputSpace
             OutputSpace.from_percepts(m.outputSpace, torch.zeros(2, *m.perceptualSpace.outputShape))
@@ -600,9 +600,11 @@ def test_native_checkpoint_restores_active_answer_widths(tmp_path, legacy_only, 
         folder.mkdir()
         fresh = _native_answer_model(folder, False, concept_width=concept_width)
         assert fresh.load_weights(str(path), strict=True)
+        for before, after in zip(m.languageSpace.generate_parameters(), fresh.languageSpace.generate_parameters(),
+                                 strict=True):
+            torch.testing.assert_close(after, before, rtol=0, atol=0)
         for before, after in (
-                (m.languageSpace.generate_policy, fresh.languageSpace.generate_policy),
-                (m.outputSpace.percept_adapter, fresh.outputSpace.percept_adapter)):
+                (m.outputSpace.percept_adapter, fresh.outputSpace.percept_adapter),):
             assert getattr(before,"nInput",before.weight.shape[1] if hasattr(before,"weight") else None) == getattr(after,"nInput",after.weight.shape[1] if hasattr(after,"weight") else None)
             for key, value in before.state_dict().items():
                 torch.testing.assert_close(after.state_dict()[key], value, rtol=0, atol=0)

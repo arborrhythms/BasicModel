@@ -1,0 +1,466 @@
+diff --git a/bin/ReadingMemory.py b/bin/ReadingMemory.py
+index 090cf88246..88536e91d1 100644
+--- a/bin/ReadingMemory.py
++++ b/bin/ReadingMemory.py
+@@ -524,7 +524,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
+ 
+ 
+ def read(model, bank, concepts):
+-    """One round at a time, by the compose loop's rule (``Looks.step``):
++    """One round at a time, by the compose loop's rule (``Looks._run_compose_loop``):
+     ``attend`` (one look) or ``done`` is taken in each row, until every row
+     has taken ``done``, the store is full or nothing is found."""
+     from LookForecast import OccurrenceCredit
+diff --git a/bin/SentenceLooks.py b/bin/SentenceLooks.py
+index 65954726cd..86ff705399 100644
+--- a/bin/SentenceLooks.py
++++ b/bin/SentenceLooks.py
+@@ -553,10 +553,10 @@ class Looks:
+         is this path's STM as it stands, which each round's choice and each
+         look's request read: at the first round as the sentence begins,
+         after it as the last look's reduces left it. :meth:`begin`, then
+-        :meth:`step` once per round until it returns False (``done`` taken
+-        in every row), then :meth:`end`. The canonical sentence executor carries
+-        these steps through a native while loop during training and evaluation.
+-        Its trace has room for the walk's work budget and its closing choice."""
++        the rounds of one loop (:meth:`_run_compose_loop`, a native while
++        loop, until ``done`` is taken in every row or the budget is spent),
++        then :meth:`end`. Its trace has room for the walk's work budget and
++        its closing choice."""
+         model = self.model
+         self._stack = stack
+         stm = model.conceptualSpace.stm.model_state
+@@ -564,16 +564,15 @@ class Looks:
+         try:
+             self.begin(stack)
+             if self._walk_state is not None:
+-                import util
+-                if self.compose_state is not None and (self._walk_state.compiling or util.TheCompileBackend != 'none'):
++                if self.compose_state is not None:
+                     self._native_field_caps = self._walk_state.owner._look_field_caps(self._walk_state.bank.rows)
+                     self._run_compose_loop()
+-                elif self._walk_state.compiling:
++                else:
++                    # Without the packed grammar each round is taken in turn,
++                    # the budget's rounds in all; a row that took done takes
++                    # no further look.
+                     for _ in range(max(1, int(model.attention_budget))):
+                         self._advance_round(arrive, stack)
+-                else:
+-                    while self.step(arrive, stack):
+-                        pass
+             return self.end()
+         finally:
+             stm.look_history = previous
+@@ -674,7 +673,15 @@ class Looks:
+             scheduled = self._choose_round(state, rounds, inputs, stm)
+             return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts, prediction))
+ 
+-        result = torch.while_loop(condition, body, _carries_with_grad(pack(initial)))
++        result = _carries_with_grad(pack(initial))
++        if torch.compiler.is_compiling():
++            result = torch.while_loop(condition, body, result)
++        else:
++            # Eager runs the same body round after round; the native loop
++            # would trace the body even here, and nothing a round calls could
++            # be watched as it runs.
++            while bool(condition(*result)):
++                result = body(*result)
+         (self._compose_rounds, _, _, _), self._look_inputs, reading, grammar, receipts, prediction = unpack(result)
+         walk.accepted, walk.descended, walk.values = reading
+         walk.history = self._look_inputs.history.occurrences
+@@ -857,19 +864,6 @@ class Looks:
+         self._keep_look(percepts, kept, place, self.present, torch.zeros_like(self.present),
+                         torch.full((B,), -1, dtype=torch.long, device=own.device), opening=True)
+ 
+-    def step(self, arrive, stack=None):
+-        """One round of the compose loop: one operator is taken in each row,
+-        ``attend`` or ``done`` (:meth:`Language.choose_look`), and where
+-        ``attend`` is taken, one look: the request, the narrowed field, the
+-        forecast, the occurrence taken, its interpretation, and the word
+-        handed to ``arrive``. A look that finds nothing spends its round.
+-        False where the walk ends here (``done`` taken in every row, no word
+-        left, or the budget spent) or :meth:`begin` left nothing to look at;
+-        True otherwise, and always while compiling."""
+-        if self._walk_state is None or self._round_count > self.walk.taken:
+-            return False
+-        return self._advance_round(arrive, stack)
+-
+     def _advance_round(self, arrive, stack):
+         held_stack = None if stack is None else stack()
+         self._compose_rounds, self._look_inputs, result = self._step_round(
+diff --git a/test/test_interpret_bias.py b/test/test_interpret_bias.py
+index aa915ab701..240c623214 100644
+--- a/test/test_interpret_bias.py
++++ b/test/test_interpret_bias.py
+@@ -29,25 +29,28 @@ def test_fresh_reader_interprets_each_word_once(monkeypatch, eager_reading):
+     present(model, [text] * 32, model.getOptimizer(lr=1e-3))
+     model.eval()
+     bricks, words, offers, calls = [], [], [], []
+-    observe, remember, run = ModelAttention.observe_percept, SentenceField.remember, Looks.run
++    observe, run = ModelAttention.packed_percept, Looks.run
+ 
+-    def brick(m, forecast, payload, sub, index, active):
+-        bricks.append(int(index))
+-        return observe(m, forecast, payload, sub, index, active)
+-
+-    def word_step(field, index, rows, language, *, closing=False):
+-        if not closing and bool(rows.any()):
+-            words.append(int(index))
+-        return remember(field, index, rows, language, closing=closing)
++    # Each round of the loop hands its word to the grammar
++    # (``Looks.compose_state``), which perceives it (``packed_percept``).
++    def brick(expectation, state, forecast, payload, native, index, rows):
++        if bool(rows.any()):
++            bricks.append(int(index[rows][0]))
++        return observe(expectation, state, forecast, payload, native, index, rows)
+ 
+     def observe_walk(path, *args, **kwargs):
++        opened, packed, closed, record = path.compose_state
++        def word_step(word, rows, *rest):
++            if bool(rows.any()):
++                words.append(int(word[rows][0]))
++            return packed(word, rows, *rest)
++        path.compose_state = opened, word_step, closed, record
+         result = run(path, *args, **kwargs)
+         calls.append(path.walk.taken)
+         offers.extend(int(d['index'][0]) for d in path.decisions if torch.isfinite(d['logits'][0, 1]))
+         return result
+ 
+-    monkeypatch.setattr(ModelAttention, 'observe_percept', brick)
+-    monkeypatch.setattr(SentenceField, 'remember', word_step)
++    monkeypatch.setattr(ModelAttention, 'packed_percept', brick)
+     monkeypatch.setattr(Looks, 'run', observe_walk)
+     try:
+         with torch.no_grad():
+diff --git a/test/test_item135_sentence_loop.py b/test/test_item135_sentence_loop.py
+index 1a92caf4b0..636978ce89 100644
+--- a/test/test_item135_sentence_loop.py
++++ b/test/test_item135_sentence_loop.py
+@@ -11,20 +11,13 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
+     model = lesson(tmp_path, monkeypatch)
+     model._attention_supplied_reading = SourceOrder()
+     model.eval()
+-    native_loop = torch.while_loop
+     original = Looks.run
+-    paths, trips = [], []
++    paths = []
+ 
+     def capture(path, arrive, stack=None):
+-        # Only this sentence loop selects the native higher-order operator.
+-        with monkeypatch.context() as patch:
+-            patch.setattr(util, 'TheCompileBackend', 'eager')
+-            def watch(condition, body, initial):
+-                result = native_loop(condition, body, initial)
+-                if body.__qualname__.startswith('Looks._run_compose_loop.'):
+-                    trips.append(int(result[0]) - int(initial[0]))
+-                return result
+-            patch.setattr(torch, 'while_loop', watch)
++        # The sentence's one loop: its rounds run through done, eager or
++        # compiled alike (a native while loop where compiled).
++        with monkeypatch.context():
+             with torch.enable_grad():
+                 result = original(path, arrive, stack)
+                 # This choice followed the first shift. Its policy must still
+@@ -42,7 +35,6 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
+         with torch.no_grad():
+             read(model, 'cat dog')
+         path, = paths
+-        assert trips == [path._field_count]
+         assert path._compose_rounds.closed.all()
+         assert path.rounds[-1]['action'].eq(1).all()
+         assert path.source_orders() == ([0, 2],)
+diff --git a/test/test_item14_attend_reads_the_stack.py b/test/test_item14_attend_reads_the_stack.py
+index 8902daf7c9..65aecba416 100644
+--- a/test/test_item14_attend_reads_the_stack.py
++++ b/test/test_item14_attend_reads_the_stack.py
+@@ -23,13 +23,19 @@ def recorded(model, monkeypatch):
+         return result
+ 
+     def looked(self, arrive, stack=None, **kwargs):
+-        if stack is None:
+-            return run(self, arrive, **kwargs)
++        if stack is None or self.compose_state is None:
++            return run(self, arrive, stack=stack, **kwargs)
++        # Each round of the loop hands its word to the grammar
++        # (``Looks.compose_state``); the STM it returns is the stack that
++        # arrival left.
++        opened, packed, closed, record = self.compose_state
+         def arrived(*args):
+-            arrive(*args)
+-            arrivals.append((len(reads), tuple(v.detach().clone() for v in stack())))
++            advanced, receipt = packed(*args)
++            arrivals.append((len(reads), tuple(v.detach().clone() for v in advanced[2][0])))
++            return advanced, receipt
++        self.compose_state = opened, arrived, closed, record
+         arrivals.append((0, tuple(v.detach().clone() for v in stack())))
+-        return run(self, arrived, stack=stack, **kwargs)
++        return run(self, arrive, stack=stack, **kwargs)
+ 
+     monkeypatch.setattr(RequestRead, 'units', read_units)
+     monkeypatch.setattr(Looks, 'run', looked)
+diff --git a/test/test_item14_one_step.py b/test/test_item14_one_step.py
+index 7ed7ef4f85..cd2f013a43 100644
+--- a/test/test_item14_one_step.py
++++ b/test/test_item14_one_step.py
+@@ -1,103 +1,44 @@
+-"""Item 1.4: the loop of looks is one step at a time (plan §9.10).
+-``Looks.run`` is ``begin``, then ``step`` once per look until it returns
+-False, then ``end``; driving those by hand reads as ``run`` does."""
++"""Item 1.4: the loop of looks is one loop of rounds (plan §3.1).
++``Looks.run`` is ``begin``, then the rounds of ``_run_compose_loop`` until
++``done`` is taken in every row, then ``end``."""
+ import pytest
+ import torch
+ 
+ 
+-def counted(monkeypatch):
+-    """Each path's ``step`` results, in order, keyed by the path."""
+-    from SentenceLooks import Looks
+-    steps, step = {}, Looks.step
+-
+-    def counting(self, arrive, stack=None):
+-        result = step(self, arrive, stack)
+-        steps.setdefault(id(self), (self, []))[1].append(result)
+-        return result
+-
+-    monkeypatch.setattr(Looks, 'step', counting)
+-    return steps
+-
+-
+-def decisions(monkeypatch):
+-    """Each path's decided ``index`` per look, in the order paths ran."""
++def rounds(monkeypatch):
++    """Each path's ``Looks`` after it ran, in the order paths ran."""
+     from SentenceLooks import Looks
+     paths, run = [], Looks.run
+ 
+-    def looked(self, arrive, stack=None):
++    def recorded(self, arrive, stack=None):
+         result = run(self, arrive, stack)
+-        paths.append([decision['index'].tolist() for decision in self.decisions])
++        paths.append(self)
+         return result
+ 
+-    monkeypatch.setattr(Looks, 'run', looked)
++    monkeypatch.setattr(Looks, 'run', recorded)
+     return paths
+ 
+ 
+-def by_hand(self, arrive, stack=None):
+-    """``run`` written out with ``begin`` / ``step`` / ``end``."""
+-    self.begin(stack)
+-    while self.step(arrive, stack):
+-        pass
+-    return self.end()
+-
+-
+ @pytest.mark.usefixtures('taught_models')
+-def test_a_run_makes_its_looks_through_step(tmp_path, monkeypatch):
++def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
++    """Each look is a round of the one loop: the rounds recorded hold one
++    attend for each look and end with done."""
+     from test_item18_expect import lesson, read
+     model = lesson(tmp_path, monkeypatch)
+     try:
+         assert not bool(model.languageSpace.runs('done'))
+-        steps = counted(monkeypatch)
++        paths = rounds(monkeypatch)
+         read(model, 'alpha gamma')
+-        assert steps
+-        for path, results in steps.values():
+-            print('steps', results, 'decisions', len(path.decisions))
+-            assert results.count(True) == len(path.decisions)
+-            assert results[-1] is False
+-            assert all(results[:-1])
+-        assert any(len(path.decisions) >= 2 for path, _ in steps.values())
++        assert paths
++        for path in paths:
++            actions = [int(choice['action'][0]) for choice in path.rounds]
++            print('rounds', actions, 'decisions', len(path.decisions))
++            assert actions.count(0) == len(path.decisions) and actions[-1] == 1
++        assert any(len(path.decisions) >= 2 for path in paths)
+     finally:
+         model.End()
+ 
+ 
+-def test_b_begin_step_end_by_hand_decide_as_run_does(tmp_path, monkeypatch):
+-    from test_item18_expect import lesson, read
+-    from SentenceLooks import Looks
+-    taken = {}
+-    for way in ('run', 'by_hand'):
+-        with monkeypatch.context() as patch:
+-            torch.manual_seed(0)
+-            (tmp_path / way).mkdir()
+-            model = lesson(tmp_path / way, patch)
+-            try:
+-                if way == 'by_hand':
+-                    # Beneath the recorder, so it still sees each path.
+-                    patch.setattr(Looks, 'run', by_hand)
+-                paths = decisions(patch)
+-                torch.manual_seed(0)
+-                read(model, 'alpha gamma')
+-                taken[way] = paths
+-            finally:
+-                model.End()
+-    print(taken)
+-    assert taken['run'] and any(taken['run'])
+-    assert taken['run'] == taken['by_hand']
+-
+-
+-def rounds(monkeypatch):
+-    """Each path's ``Looks`` after it ran, in the order paths ran."""
+-    from SentenceLooks import Looks
+-    paths, run = [], Looks.run
+-
+-    def recorded(self, arrive, stack=None):
+-        result = run(self, arrive, stack)
+-        paths.append(self)
+-        return result
+-
+-    monkeypatch.setattr(Looks, 'run', recorded)
+-    return paths
+-
+-
+ @pytest.mark.usefixtures('taught_models')
+ def test_c_with_every_operator_but_done_three_words_are_read_to_the_end_and_closed_by_done(
+         tmp_path, monkeypatch):
+diff --git a/test/test_item14_single_output.py b/test/test_item14_single_output.py
+index ab938d1c8b..9af06ed725 100644
+--- a/test/test_item14_single_output.py
++++ b/test/test_item14_single_output.py
+@@ -487,25 +487,29 @@ def forced_looks(monkeypatch):
+     ``order[n]``. Empty, the model chooses."""
+     from SentenceLooks import Looks
+     forcing = {}
+-    options, step = Looks._round_options, Looks.step
++    options, loop = Looks._round_options, Looks._run_compose_loop
+ 
+     def forced_options(self, turn):
+         if 'looks' not in forcing:
+             return options(self, turn)
+-        look = len(self.rounds) < forcing['looks']
+-        return dict(replay_action=torch.full_like(self.present, 0 if look else 1, dtype=torch.long))
++        # The round's own count, a tensor: the loop's rounds are not counted
++        # on the host.
++        look = turn.reshape(()) < forcing['looks']
++        action = torch.where(look, 0, 1)
++        return dict(replay_action=torch.zeros_like(self.present, dtype=torch.long) + action)
+ 
+     def forced_word(self, state):
+-        order, at = forcing['order'], len(self.decisions)
+-        return state.spans.new_full((len(self.present),), order[at] if at < len(order) else -1)
++        order = state.spans.new_tensor(list(forcing['order']) + [-1])
++        at = torch.as_tensor(state.taken, device=order.device).reshape(()).clamp(0, len(order) - 1)
++        return order.index_select(0, at.reshape(1)).expand(len(self.present))
+ 
+-    def forced_step(self, arrive, stack=None):
++    def forced_loop(self):
+         if 'order' in forcing and self.supplied is None:
+             self.supplied = True
+-        return step(self, arrive, stack)
++        return loop(self)
+     monkeypatch.setattr(Looks, '_round_options', forced_options)
+     monkeypatch.setattr(Looks, '_supplied', forced_word)
+-    monkeypatch.setattr(Looks, 'step', forced_step)
++    monkeypatch.setattr(Looks, '_run_compose_loop', forced_loop)
+     return forcing
+ 
+ 
+diff --git a/test/test_item14_unit_delay.py b/test/test_item14_unit_delay.py
+index 5a31f6dfc3..803b5e6a3a 100644
+--- a/test/test_item14_unit_delay.py
++++ b/test/test_item14_unit_delay.py
+@@ -465,10 +465,14 @@ def _looks_recorded(monkeypatch, model):
+                           previous=[], given=[], observed=[], made=[], asked=[]))
+         return run(self, arrive, **kwargs)
+ 
+-    def recorded_look(model_, bank, request, own, field=None, *, open=False):
++    def recorded_look(model_, bank, request, own, field=None, *, open=False, **options):
+         if paths and not open:
+-            paths[-1]['previous'].append(kept('_concept_delay_previous'))
+-        return look(model_, bank, request, own, field, open=open)
++            # The loop hands the look its step back (``previous``, the field
++            # observed at the look before, concepts by streams).
++            previous = options.get('previous')
++            paths[-1]['previous'].append(kept('_concept_delay_previous') if previous is None
++                                         else previous.transpose(0, 1).clone())
++        return look(model_, bank, request, own, field, open=open, **options)
+ 
+     def recorded_given(self, opened, memory, found):
+         if paths:
+diff --git a/test/test_loop_of_looks.py b/test/test_loop_of_looks.py
+index ea64c7db75..f056ee5245 100644
+--- a/test/test_loop_of_looks.py
++++ b/test/test_loop_of_looks.py
+@@ -81,16 +81,24 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
+         kw['replay_action'] = take.long()
+         return interpret(word,allowed,**kw)
+ 
+-    observe = ModelAttention.observe_percept
+-    def brick(current,forecast,payload,sub,index,active):
+-        events.append(('brick',int(index)))
+-        return observe(current,forecast,payload,sub,index,active)
++    # Each round of the loop hands its word to the grammar
++    # (``Looks.compose_state``), which perceives it (``packed_percept``).
++    observe = ModelAttention.packed_percept
++    def brick(expectation,state,forecast,payload,native,index,rows):
++        if bool(rows.any()):
++            events.append(('brick',int(index[rows][0])))
++        return observe(expectation,state,forecast,payload,native,index,rows)
+ 
+-    remember = SentenceField.remember
+-    def word_step(field,index,rows,language,*,closing=False):
+-        if not closing and bool(rows.any()):
+-            events.append(('word',int(index)))
+-        return remember(field,index,rows,language,closing=closing)
++    run = SentenceLooks.Looks.run
++    def watched_run(path,arrive,stack=None):
++        if path.compose_state is not None:
++            opened,packed,closed,record = path.compose_state
++            def word_step(word,rows,*rest):
++                if bool(rows.any()):
++                    events.append(('word',int(word[rows][0])))
++                return packed(word,rows,*rest)
++            path.compose_state = opened,word_step,closed,record
++        return run(path,arrive,stack)
+ 
+     look = SentenceLooks.mapped_look
+     def counted(*args, **kwargs):
+@@ -101,8 +109,8 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
+         return result
+ 
+     monkeypatch.setattr(chooser,'choose_interpret',optional)
+-    monkeypatch.setattr(ModelAttention,'observe_percept',brick)
+-    monkeypatch.setattr(SentenceField,'remember',word_step)
++    monkeypatch.setattr(ModelAttention,'packed_percept',brick)
++    monkeypatch.setattr(SentenceLooks.Looks,'run',watched_run)
+     monkeypatch.setattr(SentenceLooks,'mapped_look',counted)
+     try:
+         with torch.no_grad():
+@@ -167,16 +175,16 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path,
+         return draw
+ 
+     def traced(path, arrive, *args, **kwargs):
++        # Each round of the loop hands its word to the grammar
++        # (``Looks.compose_state``), at the round's look (``state.taken``).
+         words = []
+-        def word_step(index, rows, reading, fragment):
+-            stm = path.model.conceptualSpace.stm.model_state
+-            assert stm.look_history.occurrences is path.walk.history
+-            assert stm.look_history is path._look_inputs.history
+-            assert torch.equal(stm.look_history.decisions['action'][len(path.decisions)-1],
+-                               path.decisions[-1]['action'])
+-            words.append((len(path.decisions)-1, int(index)))
+-            return arrive(index, rows, reading, fragment)
+-        result = run(path, word_step, *args, **kwargs)
++        opened, packed, closed, record = path.compose_state
++        def word_step(word, rows, state, *rest):
++            if bool(rows.any()):
++                words.append((int(state.taken), int(word[rows][0])))
++            return packed(word, rows, state, *rest)
++        path.compose_state = opened, word_step, closed, record
++        result = run(path, arrive, *args, **kwargs)
+         paths.append(path)
+         arrivals.append(words)
+         return result

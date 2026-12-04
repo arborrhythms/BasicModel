@@ -1247,15 +1247,16 @@ class Grammar:
 
     def _read_compose_operators(self, section_dict):
         """The compose loop's operators declared in ``<compose>`` by
-        ``<operator>name</operator>``: ``attend`` and ``done``, one taken at
-        each round. They are not rules of the chart; the model holds both
-        whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``)."""
+        ``<operator>name</operator>``: ``attend``, ``done`` and ``next``, one
+        taken at each round. They are not rules of the chart; the model holds
+        each whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``,
+        ``LanguageSpace.TREE_OPERATORS``)."""
         if not isinstance(section_dict, dict):
             return
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done')
+        unknown = [name for name in names if name not in ('attend', 'done', 'next')
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
@@ -6200,6 +6201,43 @@ class MLPTransformChooser(nn.Module):
         # the random stream; the path cost of the load left teaches it.
         self.budget_projection = nn.Linear(BUDGET_WIDTH, self.hidden, bias=False, device='meta')
         self.budget_projection.weight = nn.Parameter(self.mlp[0].weight.new_zeros(self.hidden, BUDGET_WIDTH))
+        # The rows of the operators the tool table has none for (the menu's
+        # thought, tree and terminal operators) and of each choice of the
+        # generate walk, made when the language space names them
+        # (:meth:`extend`); a generate choice's features enter the first
+        # hidden layer through a projection that starts at zero, as the
+        # budget's does.
+        self.menu_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
+        self.generate_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
+        self.feature_projection = nn.Linear(GENERATE_FEATURES, self.hidden, bias=False, device='meta')
+        self.feature_projection.weight = nn.Parameter(self.mlp[0].weight.new_zeros(self.hidden, GENERATE_FEATURES))
+
+    def extend(self, menu, generate):
+        """Give the table ``menu`` rows for operators it has no row for and
+        ``generate`` rows for the generate walk's choices, drawn as the tool
+        table's own rows are and from a fork of the CPU stream, so that no
+        module built after draws differently. The parameters keep their
+        identity (their data is replaced), so that an owner that listed them
+        before still holds them."""
+        def rows(parameter, count):
+            with torch.random.fork_rng(devices=[]):
+                drawn = torch.randn(int(count), self.embed_dim, device='cpu')
+            parameter.data = (drawn * 0.02).to(self.tool_embedding)
+        rows(self.menu_embedding, menu)
+        rows(self.generate_embedding, generate)
+
+    def table(self):
+        """Every row: the tool table's, the menu's, then the generate walk's."""
+        return torch.cat((self.tool_embedding, self.menu_embedding, self.generate_embedding))
+
+    def score_menu(self, read, rows, *, extra=None):
+        """``[B, R]``: the score of each operator whose rows of :meth:`table`
+        are ``rows`` ``[R]``, all reading the same state ``read`` ``[B, D]``;
+        ``extra`` ``[B, R, H]`` is added to the first hidden layer."""
+        pos = self._pos_emb(1, read.device, read.dtype)
+        slot = read[:, None]
+        return self._score(slot, slot, self.table().index_select(0, rows), pos,
+                           extra=None if extra is None else extra[:, None])[:, 0]
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
@@ -6212,6 +6250,13 @@ class MLPTransformChooser(nn.Module):
                 state_dict[prefix + name] = torch.cat((saved, own.detach()[saved.shape[0]:].to(saved)))
         if prefix + 'budget_projection.weight' not in state_dict:
             state_dict[prefix + 'budget_projection.weight'] = torch.zeros_like(self.budget_projection.weight)
+        # A table saved before the menu's and the walk's rows lacks them:
+        # they keep their initial values.
+        for name, own in (('menu_embedding', self.menu_embedding), ('generate_embedding', self.generate_embedding),
+                          ('feature_projection.weight', self.feature_projection.weight)):
+            saved = state_dict.get(prefix + name)
+            if saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
+                state_dict[prefix + name] = own.detach().clone()
         if hasattr(self, 'reference_choice') and prefix + 'reference_choice.weight' not in state_dict:
             state_dict[prefix + 'reference_choice.weight'] = self.reference_choice.weight.detach().clone()
         if hasattr(self, 'reference_choice'):
@@ -6256,7 +6301,7 @@ class MLPTransformChooser(nn.Module):
         return pe[:, :self.pos_dim]
 
     def _score(self, slot, cand, tool_rows, pos, order_ctx=None,
-               order_projection=None, reference_ctx=None, budget=None):
+               order_projection=None, reference_ctx=None, budget=None, extra=None):
         """Score ``R`` candidates at each of ``Npos`` locations.
 
         ``slot`` / ``cand``: ``[B, Npos, D]`` (broadcast over R) or ``cand``
@@ -6281,6 +6326,8 @@ class MLPTransformChooser(nn.Module):
         projection = self.operand_order if order_projection is None else order_projection
         if budget is not None:
             hidden = hidden + self.budget_projection(budget.to(hidden.dtype))[:, None, None]
+        if extra is not None:
+            hidden = hidden + extra.to(hidden.dtype)
         if projection is not None and order_ctx is not None:
             hidden = hidden + projection(order_ctx).unsqueeze(2).to(hidden.dtype)
         if reference_ctx is not None:
@@ -6432,6 +6479,9 @@ def budget_code(encoding, rounds_left, batch, *, device, dtype):
 # or attention budget the model holds.
 BUDGET_CAPACITY = 256
 BUDGET_WIDTH = 4
+# The features of one generate choice: five of the menu's (inverse quality)
+# and three of formal argument occupation.
+GENERATE_FEATURES = 8
 
 
 def configured_operator_cost():
@@ -6468,6 +6518,33 @@ def configured_not_trying_cost():
 def operator_scores(logits, cost):
     """Every application pays once; the final STOP/wait pays nothing."""
     return torch.cat((logits[..., :-1] - cost, logits[..., -1:]), -1)
+
+
+# What an operator needs to be on a round's menu (plan 2026-12-03, 3.2), one
+# column each: nothing (``done``); a word left in the input (``attend``, a
+# fragment); one node on the vine (a unary rule, ``interpret``, a unary
+# thought operator, ``query``); two nodes on the vine (a binary rule, a binary
+# thought operator); a node a binary rule made (swap); and a node in the tree
+# (a generate rule, ``output``, ``name``, ``next``).
+NEED_NOTHING, NEED_WORD, NEED_END, NEED_PAIR, NEED_BINARY_NODE, NEED_TREE = range(6)
+NEEDS = 6
+
+
+def operator_needs(kinds, state, words_left, *, excluded=None):
+    """``[B, R]`` bool: which operators can be taken in each row. ``kinds``
+    ``[R, NEEDS]`` marks each operator's needs, any one of which suffices (an
+    operator with a compose and a generate face needs what either needs);
+    each need is a comparison on the row's STM tree ``state`` and the words
+    left in its input ``words_left`` ``[B]``. ``excluded`` ``[B, R]`` takes
+    operators off (a unary rule straight after its own inverse)."""
+    from Memory import STMChunks
+    depth = state[STMChunks.DEPTH]
+    held = STMChunks.held(state)
+    binary_node = (held & (state[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+    have = torch.stack((torch.ones_like(binary_node), torch.as_tensor(words_left, device=depth.device) > 0,
+                        depth >= 1, depth >= 2, binary_node, held.any(-1)), -1)
+    needs = (have[:, None, :] & kinds.to(have.device)[None]).any(-1)
+    return needs if excluded is None else needs & ~excluded
 
 
 class OperationSelectionLayer(nn.Module):
@@ -6549,6 +6626,78 @@ class OperationSelectionLayer(nn.Module):
         self.unary_names = list(unary_names) if unary_names is not None else None
         self.op_space_roles = list(op_space_roles) if op_space_roles is not None else None
         self.register_buffer('argument_inputs', torch.empty((self.r_reduce+self.r_apply, 2), dtype=torch.long), persistent=False)
+        # The menu: one row of the chooser's table for each operator, all
+        # read from the same state. Until a language space names its
+        # inventory (:meth:`LanguageSpace._configure_rule_availability`) it is
+        # the rules and the compose loop's operators, in the table's order.
+        offset = self.chooser.n_copy
+        rows = torch.cat((torch.arange(self.r_reduce + self.r_apply) + offset, self._look_operator_rows + offset))
+        self.configure_menu(rows, torch.arange(looks) + self.r_reduce + self.r_apply)
+        # What the chooser reads of the activations over symbols: each lit
+        # symbol's code weighed by its two lanes (:func:`RequestRead.lit_symbols`),
+        # projected to the chooser's width. Drawn by the layer's own
+        # initialiser from a fork of the CPU stream, so that no module built
+        # after draws differently.
+        with torch.random.fork_rng(devices=[]):
+            self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
+
+    def configure_menu(self, rows, look_columns, generate_rows=None):
+        """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
+        columns of ``attend``, ``done`` and each fragment (``look_columns``),
+        and the table rows of the generate walk's choices (``generate_rows``,
+        none where not given)."""
+        device = self._look_operator_rows.device
+        self.register_buffer('_menu_rows', torch.as_tensor(rows, dtype=torch.long, device=device), persistent=False)
+        self.register_buffer('_look_menu_columns', torch.as_tensor(look_columns, dtype=torch.long, device=device),
+                             persistent=False)
+        self.register_buffer('_generate_rows', torch.as_tensor(() if generate_rows is None else generate_rows,
+                             dtype=torch.long, device=device), persistent=False)
+
+    def tree_read(self, state, symbols=None):
+        """``[B, D]``, what the chooser reads for every operator: of a row's
+        STM tree ``state``, detached, the value at the end of the vine with
+        the mean of every held node's value (zeros where the tree is empty or
+        there is none); and of the activations over symbols, ``symbols`` =
+        ``(codes [B, K, Dc], lanes [B, K, 2])`` of the lit symbols, read by
+        index (:func:`RequestRead.lit_symbols`), each code weighed by each
+        lane, summed and projected (:attr:`symbol_projection`)."""
+        D = int(self.d_model)
+        read = self._read_tree(state)
+        if symbols is None:
+            return read
+        codes, lanes = symbols
+        codes = F.pad(codes.detach(), (0, max(0, D - codes.shape[-1])))[..., :D].to(self.symbol_projection.weight)
+        lanes = lanes.detach().to(codes)
+        held = torch.einsum('bkl,bkd->bld', lanes, codes).flatten(1)
+        return read.to(codes) + self.symbol_projection(held)
+
+    def _read_tree(self, state):
+        D = int(self.d_model)
+        if state is None:
+            return self._menu_rows.new_zeros(1, D, dtype=torch.float32)
+        from Memory import STMChunks
+        value = state[STMChunks.BUFFER].detach()
+        held = STMChunks.held(state)
+        end = STMChunks.at(state)
+        last = torch.where((end >= 0)[:, None], STMChunks.gather(value, end.clamp_min(0)), 0.)
+        mean = (value * held[..., None]).sum(1) / held.sum(-1, keepdim=True).clamp_min(1)
+        read = last + mean
+        return F.pad(read, (0, max(0, D - read.shape[-1])))[:, :D]
+
+    def menu_scores(self, read):
+        """``[B, R]``: every operator of the menu scored by the one chooser on
+        the same ``read`` ``[B, D]`` (:meth:`tree_read`)."""
+        return self.chooser.score_menu(read, self._menu_rows)
+
+    def generate_logits(self, top, features=None):
+        """``[B, C]``: the generate walk's choices (its binary rules, unary
+        rules and stop), each a row of the one chooser, reading the walk's
+        node ``top`` ``[B, D]``; each choice's ``features`` ``[B, C, 8]`` where
+        given enter the chooser's first hidden layer."""
+        read = top.detach()
+        read = F.pad(read, (0, max(0, self.d_model - read.shape[-1])))[:, :self.d_model]
+        extra = None if features is None else self.chooser.feature_projection(features.detach().to(read))
+        return self.chooser.score_menu(read, self._generate_rows, extra=extra)
 
     @staticmethod
     def variant_rules(rule_ids, layout):
@@ -6819,11 +6968,11 @@ class OperationSelectionLayer(nn.Module):
         returned words are read as one node, :mod:`FragmentRead`).
         ``attend`` and each fragment can be taken where ``can_attend`` ``[B]``
         (a word is left) and it runs; ``done`` can always be taken where it
-        runs. The grammar's unary scorer chooses among those that can be
-        taken, as it chooses interpretation (:meth:`choose_interpret`):
-        ``key`` ``[B, D]`` is the state the round reads, each operator its own
-        reserved row of the scorer's tool table, and none pays a cost: the
-        choice is the scorer's alone. Where one alone can be taken it is
+        runs. Their scores are their columns of the round's menu
+        (:meth:`menu_scores`), the one chooser scoring every operator on the
+        same state: ``key`` ``[B, D]`` is the state the round reads, the STM
+        tree's read (:meth:`tree_read`), and none pays a cost: the choice is
+        the scorer's alone. Where one alone can be taken it is
         taken; where none, ``done`` is.
 
         ``replay_action`` (``-1`` where none) takes the recorded action;
@@ -6847,11 +6996,7 @@ class OperationSelectionLayer(nn.Module):
         # The grammar sees the observed stack as given. Its learned
         # delimiter context receives credit from the following choice.
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
-        key = key[:, None]
-        rows = self._look_operator_rows
-        _, scores = self.chooser.score_unary(key, key[:, :, None].expand(-1, -1, len(rows), -1),
-                                             op_indices=rows)
-        scores = scores[:, 0]
+        scores = self.menu_scores(key).index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
                            can_attend[:, None] & fragments_run[None]), -1)
         # With none legal, done closes the sentence.
@@ -6926,13 +7071,16 @@ class OperationSelectionLayer(nn.Module):
         result['biased'] = biased
         return result
 
-    def thought_logits(self, active, requests):
+    def thought_logits(self, active, requests, *, operators=None, tree=None):
         """Thought locations use the compose scorer and its one categorical law.
 
         Each canonical role is an existing slot. The candidate's own role
-        contents carry its operator and arguments; numeric addresses are absent.
-        The reserved fourth bracket embedding identifies the thought phase,
-        not a separate policy or an operation-specific lookup table.
+        contents carry its arguments; numeric addresses are absent. Each
+        request is scored by its operator's row of the menu, ``operators``
+        naming each request's operator (its ``semantic_id``); a request whose
+        operator is not named is scored by the thought phase's reserved row.
+        ``tree`` ``[D]`` (:meth:`tree_read`), where given, is what the chooser
+        reads of the row's STM tree, added to every row of the state read.
         """
         if active.roles.shape[-1] != self.d_model:
             raise ValueError('thought and compose must share the conceptual width')
@@ -6951,14 +7099,22 @@ class OperationSelectionLayer(nn.Module):
             semantics = F.pad(semantics, (0, pad)).reshape(-1, self.d_model)
             return torch.cat((roles, poles, semantics), 0).detach()
         state = payload(active, metadata[0])[None]
+        if tree is not None:
+            state = state + tree.detach().to(state)[None, None]
         payloads = torch.stack([payload(meaning, semantics)
                                 for meaning, semantics in zip(meanings[1:], metadata[1:])])
         candidates = payloads.permute(1, 0, 2)[None]
         count = len(requests)
-        indices = torch.full((count,), self.r_reduce+self.r_apply+3,
-                             dtype=torch.long, device=state.device)
-        stop, scores = self.chooser.score_unary(state, candidates,
-            op_indices=indices)
+        phase = self.chooser.n_copy + self.r_reduce + self.r_apply + 3
+        owner = getattr(self, '_rule_owner', None)
+        names = () if owner is None else owner.rule_names
+        named = operators if operators is not None else (None,) * count
+        columns = torch.tensor([names.index(name) if name in names else -1 for name in named],
+                               dtype=torch.long, device=state.device)
+        rows = torch.where(columns >= 0, self._menu_rows.to(state.device).index_select(0, columns.clamp_min(0)), phase)
+        pos = self.chooser._pos_emb(state.shape[1], state.device, state.dtype)
+        stop = self.chooser._score(state, state, self.chooser.tool_embedding[:self.chooser.n_copy], pos)
+        scores = self.chooser._score(state, candidates, self.chooser.table().index_select(0, rows), pos)
         # Position features distinguish the roles; reduction pools scores,
         # never operands or references into a replacement conceptual object.
         def pooled(values):
@@ -6980,7 +7136,11 @@ class OperationSelectionLayer(nn.Module):
                 rounds_left=None, load_depth=None, reference_data=None,
                 previous_unary=None, stop_exact=None, operand_activations=None,
                 operand_content_activations=None, operand_identities=None, operand_orders=None, policy_grad=True,
-                expectation_prime=None, candidate_orders=None, closing=False, symbol_read=None):
+                expectation_prime=None, candidate_orders=None, closing=False, symbol_read=None, swap_ready=None):
+        """One choice over the rules at the end of the vine (plan 2026-12-03,
+        3.2 and 3.4): a binary rule needs the last two entries, a unary rule
+        the last, and swap a node a binary rule made anywhere in the tree
+        (``swap_ready`` ``[B]``, none where not given)."""
         B, N, D = x.shape
         if N < 1:
             raise ValueError("compose needs a nonempty static slab")
@@ -7014,7 +7174,9 @@ class OperationSelectionLayer(nn.Module):
         score_context = None if what_ctx is None else feature(what_ctx)
         # Only a sampled departure owns a policy graph. Other chooser
         # probabilities are observations; their selected operators still train.
-        with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad):
+        # ``policy_grad`` may be the round's tensor flag (a departure is at
+        # this round): the scores then keep their graph only where it holds.
+        with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad is not False):
             reference_contexts = ({}, {})
             if (reference_data is not None and reference_data.get('binding_choices')
                     and hasattr(self.chooser, 'reference_choice')):
@@ -7086,6 +7248,11 @@ class OperationSelectionLayer(nn.Module):
                 unary_scores = unary_scores + occupation.index_select(-1, unary_input)
             if op_prior is not None:
                 binary_scores = binary_scores + op_prior.index_select(-1, bi).detach().to(binary_scores)
+        policy_gate = torch.as_tensor(policy_grad, device=x.device)
+        def gated(value):
+            return None if value is None else torch.where(policy_gate, value, value.detach())
+        stop_scores, binary_scores, unary_scores, score_delta = (
+            gated(stop_scores), gated(binary_scores), gated(unary_scores), gated(score_delta))
         deadline = torch.zeros_like(depth, dtype=torch.bool)
         needs_reduction = torch.zeros_like(depth, dtype=torch.bool)
         if rounds_left is not None:
@@ -7112,21 +7279,29 @@ class OperationSelectionLayer(nn.Module):
                 ~owner.available_rules('compose_binary').index_select(0, bi)[None, None], -torch.inf)
             unary_scores = unary_scores.masked_fill(
                 ~owner.available_rules('compose_unary').index_select(0, ui)[None, None], -torch.inf)
-        binary_scores = binary_scores.masked_fill(~torch.where(binds[None,None],live.any(-1)[:,None,None],live[:,1:,None]),-torch.inf)
+        # Rules act at the end of the vine: a binary rule on its last two
+        # entries, bind on its last; swap needs a node a binary rule made.
+        ready = (torch.zeros_like(depth, dtype=torch.bool) if swap_ready is None
+                 else swap_ready.reshape(-1).to(device=x.device, dtype=torch.bool))
+        end_pair = live[:, 1:] & (positions[:, :-1] == depth[:, None] - 2)
+        occupied = torch.where(binds[None, None], live.any(-1)[:, None, None], end_pair[..., None])
+        occupied = torch.where(swaps[None, None], (ready[:, None] & (positions[:, :-1] == 0))[..., None], occupied)
+        binary_scores = binary_scores.masked_fill(~occupied, -torch.inf)
         binary_scores = binary_scores.masked_fill(binds[None,None] & deadline[:,None,None],-torch.inf)
         if closing and rounds_left is not None:
             # A relative field can close at three slots. A reduction to two
             # needs a further round to reach one, even though three fits now.
             stranded = (load == 3) & (torch.as_tensor(slots, device=x.device) == 3) & (rounds_left == 1)
             binary_scores = binary_scores.masked_fill(stranded[:, None, None] & (~swaps & ~binds)[None, None], -torch.inf)
-        # Transpose acts only on the newest pair and cannot meet a deletion deadline.
-        swap_legal = (positions[:, :-1] == depth[:,None]-2) & ~deadline[:,None]
+        # Swap cannot meet a deletion deadline.
+        swap_legal = ~deadline[:, None].expand(-1, N - 1)
         import UnaryHistory
         if previous_unary is not None:
             previous_rule = UnaryHistory.last(previous_unary)
             swap_legal &= ~((previous_rule[:,:-1] == -2) & (previous_rule[:,1:] == -2))
         binary_scores = binary_scores.masked_fill(swaps[None,None] & ~swap_legal[...,None], -torch.inf)
-        unary_scores = unary_scores.masked_fill(~live[..., None] | deadline[:, None, None], -torch.inf)
+        end = live & (positions == depth[:, None] - 1)
+        unary_scores = unary_scores.masked_fill(~end[..., None] | deadline[:, None, None], -torch.inf)
         if previous_unary is not None and self.r_apply:
             excluded = self._unary_inverse_pairs[previous_rule.clamp(0, self.r_apply - 1)]
             excluded = excluded & (previous_rule >= 0)[..., None]
@@ -11225,27 +11400,6 @@ _SYMBOLSPACE_FORWARD_WRITES = {
 
 
 
-class GeneratePolicy(nn.Linear):
-    """One policy reading inverse quality and formal argument occupation."""
-    def __init__(self,width,choices):
-        super().__init__(width,choices)
-        # Adding a scorer must not shift unrelated model initialization.
-        with torch.random.fork_rng(devices=[]):
-            self.menu_score=nn.Sequential(nn.Linear(5,8),nn.Tanh(),nn.Linear(8,1,bias=False))
-            self.occupation_score=nn.Linear(3,1,bias=False)
-        nn.init.zeros_(self.menu_score[-1].weight)
-        nn.init.zeros_(self.occupation_score.weight)
-
-    def forward(self,top,features=None):
-        logits=super().forward(top.detach())
-        if features is None:
-            return logits
-        features = features.detach()
-        logits = logits + self.menu_score(features[..., :5]).squeeze(-1)
-        return logits + self.occupation_score(features[..., 5:]).squeeze(-1)
-
-
-
 class LanguageSpace(nn.Module):
     """Scheduling owner for the grammar layer without owning a second copy.
 
@@ -11461,31 +11615,28 @@ class LanguageSpace(nn.Module):
                         for arity, ids in ((2, binary_ids), (1, unary_ids))
                         for rid in ids] + [0]) if cw else ()
         self._legacy_generate_rule_keys = tuple(legacy_keys)
-        n_choices = len(keys)
+        # The walk's choices are rows of the one chooser (the operation
+        # layer's), made with the menu (:meth:`_configure_rule_availability`).
+        self._generate_choices = len(keys) if cw else 0
         self._generate_policy_width = int(cw)
-        # Reconstruction owns this chooser in every numerical grammar.
-        self.generate_policy = (
-            GeneratePolicy(int(cw), n_choices) if cw else None)
-        if self.generate_policy is not None:
+        if cw:
             self.register_buffer("_generate_rule_keys", torch.tensor(keys, dtype=torch.long))
-            with torch.no_grad():
-                self.generate_policy.weight.mul_(0.1)
-                self.generate_policy.bias.zero_()
-                # Untrained, the policy completes constituents (stop): the
-                # output loop then emits the idea's slots as they are, and
-                # reconstruction learns the expansions.
-                self.generate_policy.bias[-1] = 2.0
         self._configure_rule_availability()
 
     # The compose loop's two operators: ``attend`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
     LOOK_OPERATORS = ('attend', 'done')
+    # The operators of the STM tree that are not rules: ``next`` moves a
+    # row's place one link on along the vine (:meth:`Memory.STMChunks.advance`).
+    # Every model holds it.
+    TREE_OPERATORS = ('next',)
 
     def _configure_rule_availability(self):
         """One running flag for each operator the model holds, by its name:
         the compose rules and the walk's generate rules (§19.135, 6), the
-        compose loop's ``attend`` and ``done``, ``interpret``, and each
-        thought operator of the grammar's ``<thought>`` section. An operator
+        compose loop's ``attend`` and ``done``, ``interpret``, each thought
+        operator of the grammar's ``<thought>`` section, and the tree's
+        ``next``. An operator
         that does not run is never taken: a rule is on neither the compose
         chooser's menu nor the walk's, ``attend`` and ``done`` are not chosen
         at a round, ``interpret`` is not taken at a look, and a thought
@@ -11518,7 +11669,7 @@ class LanguageSpace(nn.Module):
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
         base = tuple(n for n in grammar_names if n != 'name') + common
-        names = tuple(dict.fromkeys((*base, *delimiters, *self.generate_operators, *kinds)))
+        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, *delimiters, *self.generate_operators, *kinds)))
         # Positional checkpoints from before operator names were saved.
         self._pre_delimiter_rules = tuple(dict.fromkeys((*base, *kinds)))
         self._post_delimiter_rules = tuple(dict.fromkeys((*base, *kinds, *delimiters, *self.generate_operators)))
@@ -11567,6 +11718,106 @@ class LanguageSpace(nn.Module):
             # A reference, not a submodule: the buffer stays the language
             # space's alone in the state dict.
             object.__setattr__(operations, '_rule_owner', self)
+        self._configure_menu(names, fragments, operations)
+
+    def _configure_menu(self, names, fragments, operations):
+        """One menu of every operator of :attr:`rule_names`, scored by the one
+        chooser, and what each needs (plan 2026-12-03, 3.1 and 3.2). A rule
+        keeps its row of the chooser's tool table, and ``attend``, ``done``
+        and each fragment theirs; a name only the generate walk has takes the
+        row of its first choice; every other operator (``interpret`` where no
+        compose rule has it, each thought operator, ``output``, the
+        delimiters, ``next``) a row of its own."""
+        binary = tuple(rule.method_name for rule in self._compose_binary_rules)
+        unary = tuple(rule.method_name for rule in self._compose_unary_rules)
+        generate = (*getattr(self, '_generate_binary_names', ()), *getattr(self, '_generate_unary_names', ()))
+        kinds_of_fragments = tuple(kind for kind, _ in fragments)
+        kinds = torch.zeros(len(names), NEEDS, dtype=torch.bool)
+        arity = {getattr(operation, 'semantic_id', None): len(getattr(operation, 'operand_roles', ()) or ())
+                 for operation in getattr(TheGrammar, 'thought_operations', ())}
+        pair_rewrites = getattr(operations, 'pair_rewrites', ())
+        bind_rules = getattr(operations, 'bind_rules', ())
+        for i, name in enumerate(names):
+            if name in binary:
+                local = binary.index(name)
+                swap = local < len(pair_rewrites) and pair_rewrites[local]
+                bind = local < len(bind_rules) and bind_rules[local]
+                kinds[i, NEED_BINARY_NODE if swap else NEED_END if bind else NEED_PAIR] = True
+            if name in unary or name == 'interpret':
+                kinds[i, NEED_END] = True
+            if name in arity:
+                kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
+            if name in generate or name in self.generate_operators or name in self.TREE_OPERATORS:
+                kinds[i, NEED_TREE] = True
+            if name == 'attend' or name in kinds_of_fragments:
+                kinds[i, NEED_WORD] = True
+            if not kinds[i].any():
+                kinds[i, NEED_NOTHING] = True
+        self.register_buffer('_operator_needs', kinds, persistent=False)
+        self.register_buffer('_unary_menu_columns', torch.tensor([names.index(name) for name in unary],
+                             dtype=torch.long), persistent=False)
+        chooser = getattr(operations, 'chooser', None)
+        if chooser is None:
+            # A harness with no chooser has no menu to score.
+            return
+        offset = chooser.n_copy
+        looks = (operations._look_operator_rows + offset).tolist()
+        tools = len(chooser.tool_embedding)
+        own = [name for name in names
+               if name not in binary and name not in unary and name not in generate
+               and name not in ('attend', 'done') and name not in kinds_of_fragments]
+        choices = self._generate_choices
+        chooser.extend(len(own), choices)
+        first = {}
+        for c, name in enumerate(generate):
+            first.setdefault(name, c)
+        rows = []
+        for name in names:
+            if name in binary:
+                rows.append(offset + binary.index(name))
+            elif name in unary:
+                rows.append(offset + len(binary) + unary.index(name))
+            elif name == 'attend':
+                rows.append(looks[0])
+            elif name == 'done':
+                rows.append(looks[1])
+            elif name in kinds_of_fragments:
+                rows.append(looks[2 + kinds_of_fragments.index(name)])
+            elif name in first:
+                rows.append(tools + len(own) + first[name])
+            else:
+                rows.append(tools + own.index(name))
+        columns = [names.index('attend'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
+        operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own))
+
+    def needs(self, state, words_left, *, previous_unary=None):
+        """``[B, R]`` bool: the operators of :attr:`rule_names` on each row's
+        menu: those whose flag in :attr:`rule_available` is up and whose need
+        (:func:`operator_needs`) the row's STM tree ``state`` and its words
+        left ``words_left`` ``[B]`` meet. A unary rule is not on the menu
+        straight after its own inverse: ``previous_unary`` ``[B]`` is the
+        compose unary rule (its local index, ``-1`` none) that made the end of
+        the vine."""
+        excluded = None
+        operations = getattr(self.language_layer, 'operation_layer', None)
+        if previous_unary is not None and operations is not None and operations.r_apply:
+            inverse = operations._unary_inverse_pairs[previous_unary.clamp_min(0)] & (previous_unary >= 0)[:, None]
+            columns = F.one_hot(self._unary_menu_columns, len(self.rule_names)).to(inverse.device)
+            excluded = (inverse.long() @ columns.long()) > 0
+        needs = operator_needs(self._operator_needs, state, words_left, excluded=excluded)
+        return needs & self.rule_available.to(needs.device)
+
+    def menu(self, state, words_left, *, previous_unary=None, symbols=None):
+        """One round's menu: ``scores`` ``[B, R]`` of every operator of
+        :attr:`rule_names` by the one chooser, each reading the same state
+        of the row's STM tree and of the activations over symbols
+        ``symbols`` (:meth:`OperationSelectionLayer.tree_read`);
+        ``needs`` (:meth:`needs`); and ``logits``, the scores of the operators
+        that can be taken."""
+        operations = self.language_layer.operation_layer
+        scores = operations.menu_scores(operations.tree_read(state, symbols))
+        needs = self.needs(state, words_left, previous_unary=previous_unary)
+        return dict(scores=scores, needs=needs, logits=scores.masked_fill(~needs, -torch.inf))
 
     def get_extra_state(self):
         from IndependentComponents import _pack_state
@@ -11712,68 +11963,34 @@ class LanguageSpace(nn.Module):
         return int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], 'big') >> 1
 
     def migrate_generate_checkpoint(self, state, prefix, *, grammar_catalog=None):
-        """Align saved chooser rows by rule meaning, including legacy heads.
+        """A checkpoint whose generate walk had a linear layer of its own
+        (``generate_policy``) loads without it: the walk's choices are rows
+        of the one chooser, which keep their initial values. No row map."""
+        for key in [key for key in state if key.startswith(prefix + "generate_policy.")]:
+            state.pop(key)
+        if self._generate_choices:
+            state[prefix + "_generate_rule_keys"] = self._generate_rule_keys.detach().clone()
+        return {}
 
-        The returned row map also migrates optimizer moments. New generate
-        actions retain fresh weights and receive zero moments; stop survives.
-        """
-        weight_key = prefix + "generate_policy.weight"
-        marker = prefix + "_generate_rule_keys"
-        if self.generate_policy is None or weight_key not in state:
-            return {}
-        saved_keys = state.get(marker)
-        old = (saved_keys.tolist() if torch.is_tensor(saved_keys)
-               else list(self._legacy_generate_rule_keys))
-        new = self._generate_rule_keys.tolist()
-        if len(old) != int(state[weight_key].shape[0]) or len(set(old)) != len(old):
-            raise ValueError("generate-policy checkpoint has an invalid rule catalog")
-        rows = [old.index(key) if key in old else -1 for key in new]
-        # Earlier keys named the numerical host. The saved declaration
-        # catalogue disambiguates aliases such as universal and some, whose
-        # inverses have different extensions while sharing the lower kernel.
-        declared = None if grammar_catalog is None else set(grammar_catalog['rule_keys'])
-        candidates = {}
-        for dst, key in enumerate(getattr(self, '_host_generate_rule_keys', ())):
-            if rows[dst] < 0 and key in old and (declared is None or
-                    self._generate_rule_canonicals[dst] in declared):
-                candidates.setdefault(key, []).append(dst)
-        for key, destinations in candidates.items():
-            if len(destinations) != 1:
-                raise ValueError('generate alias migration requires its declared grammar catalogue')
-            rows[destinations[0]] = old.index(key)
-        rows = tuple(rows)
-        migrations = {}
-        for name, live in self.generate_policy.state_dict().items():
-            key = prefix + "generate_policy." + name
-            if name.startswith(('menu_score.', 'occupation_score.')):
-                if key not in state:
-                    state[key]=live.detach().clone()
-                elif state[key].shape!=live.shape:
-                    raise ValueError(f'generate menu feature shape changed: {key}')
-                continue
-            saved = state[key]
-            if tuple(saved.shape[1:]) != tuple(live.shape[1:]):
-                raise ValueError(f"generate-policy content width changed: {key}")
-            if old != new:
-                value = live.detach().to(saved).clone()
-                for dst, src in enumerate(rows):
-                    if src >= 0:
-                        value[dst].copy_(saved[src])
-                state[key] = value
-                migrations[key] = rows
-        state[marker] = self._generate_rule_keys.detach().clone()
-        return migrations
+    def generate_parameters(self):
+        """The parameters only the generate walk's choices own: their rows of
+        the one chooser and the projection of their features."""
+        operations = getattr(self.language_layer, 'operation_layer', None)
+        if operations is None or not self._generate_choices:
+            return ()
+        chooser = operations.chooser
+        return (chooser.generate_embedding, chooser.feature_projection.weight)
 
     def generate_policy_logits(self, top, features=None):
-        """``[B, R2 + R1 + 1]`` logits of the generate policy on the top
-        slot's content (binary rules, unary rules, stop); zeros (stop) when
-        the policy does not exist."""
+        """``[B, R2 + R1 + 1]`` logits of the generate walk's choices (binary
+        rules, unary rules, stop) on the walk's node ``top``, each a row of the
+        one chooser (:meth:`OperationSelectionLayer.generate_logits`); zeros
+        (stop) where the model has no walk."""
         B = int(top.shape[0])
-        if self.generate_policy is None:
+        if not self._generate_choices:
             return top.new_zeros(B, 1)
         cw = self._generate_policy_width
-        return (self.generate_policy(top[:, :cw]) if features is None else
-                self.generate_policy(top[:, :cw],features))
+        return self.language_layer.operation_layer.generate_logits(top[:, :cw], features)
 
     def choose_generate(self, logits, *, return_logits=False):
         """Charge each operator and return the choice and, when needed, its scores."""
@@ -12024,7 +12241,8 @@ class LanguageSpace(nn.Module):
             operand_content_activations=content_activations, operand_identities=state[4].gather(1, source),
             operand_orders=state[2].gather(1, source), policy_grad=policy_grad,
             previous_unary=(None if previous_unary is None else previous_unary.gather(1, source)),
-            op_prior=op_prior, grammar_context=structural_context, reference_data=references)
+            op_prior=op_prior, grammar_context=structural_context, reference_data=references,
+            swap_ready=(STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1))
         from ReferenceContext import composition_orders
         arguments['candidate_orders'] = composition_orders(
             state[2].gather(1, source), denotations,
@@ -12080,12 +12298,28 @@ class LanguageSpace(nn.Module):
                 .gather(1, route['action'].clamp_min(0)[:, None]).squeeze(1), 0.),
             route['proposal_inverse'], output_order, route.get('identity'))
         binding = route.get('bind',torch.zeros_like(choice.applied))
-        bound_chunk = route.get('chunk', torch.full_like(position, -1))
-        bound_order = STMChunks.gather(chunks[STMChunks.ORDERS], bound_chunk.clamp_min(0)[:, None])[:, 0]
-        bound_order = torch.where(bound_chunk >= 0, bound_order, state[2][:, 0])
+        # A bind's referent is a place of its menu (STMChunks.bind_menu): one
+        # of what MTM reaches (PrependedSymbols.reachable: the identities it
+        # holds, recent LTM, the words' concepts), else a named node of this
+        # sentence's tree. The menu's bank differs from this one only in its
+        # values.
+        from PrependedSymbols import reachable
+        _, held_ids, held_orders, held_timelines = reachable(
+            getattr(model, 'inputSpace', None), getattr(self, '_reference_bank', None), state[0])
+        P = held_ids.shape[1]
+        bound_place = route.get('chunk', torch.full_like(position, -1))
+        bound_chunk = torch.where(bound_place >= P, bound_place - P, -1)
+        in_tree = (STMChunks.gather(chunks[field], bound_chunk.clamp_min(0)[:, None])[:, 0]
+                   for field in (STMChunks.IDENTITY, STMChunks.ORDERS, STMChunks.TIMELINE))
+        def held(table, tree):
+            told = (table.gather(1, bound_place.clamp(0, P-1)[:, None])[:, 0] if P
+                    else torch.full_like(bound_place, -1))
+            return torch.where(bound_chunk >= 0, tree, torch.where(bound_place >= 0, told, -1))
+        tree_identity, tree_order, tree_timeline = in_tree
+        bound_order = torch.where(bound_place >= 0, held(held_orders, tree_order), state[2][:, 0])
         choice = choice._replace(position=torch.where(binding,0,choice.position),
             order=torch.where(binding,bound_order,choice.order),
-            stack_arity=torch.where(binding,1,2), chunk=route.get('chunk'),
+            stack_arity=torch.where(binding,1,2), chunk=bound_chunk,
             reference_witness=(None if 'resolved' not in route else
                 torch.cat((route['resolved'].long(), route['requested_orders']), -1)))
         operand_position = route['position'].clamp(0,n-1)
@@ -12093,11 +12327,17 @@ class LanguageSpace(nn.Module):
         second = held_refresh.gather(1,(operand_position+1).clamp_max(n-1)[:,None,None].expand(B,1,3))[:,0]
         first = torch.where(binding[:,None],held_refresh[:,-1],first)
         second = torch.where(((choice.kind == 1) & ~binding)[:,None],second,-1)
-        bind_identity = STMChunks.gather(chunks[STMChunks.IDENTITY],bound_chunk.clamp_min(0)[:,None])[:,0]
-        bind_timeline = STMChunks.gather(chunks[STMChunks.TIMELINE],bound_chunk.clamp_min(0)[:,None])[:,0]
-        bind_read = torch.stack((bound_chunk,bind_identity,bind_timeline),-1)
+        # A swap's position is the trace column of the binary rule that made
+        # the node it swaps (its head names that column's pair record:
+        # STMParse.apply), so that the reading replays it (ReadingIndex).
+        from Memory import RELATION
+        swapped = STMChunks.swap_node(chunks, choice.candidate)
+        made = STMChunks.gather(chunks[STMChunks.HEADS], swapped.clamp_min(0)[:, None])[:, 0]
+        made_column = torch.where((swapped >= 0) & (made[:, 0] == RELATION), (made[:, 1] - 1).div(2, rounding_mode='floor'), -1)
+        choice = choice._replace(position=torch.where(choice.kind == 3, made_column, choice.position))
+        bind_read = torch.stack((bound_chunk,held(held_ids,tree_identity),held(held_timelines,tree_timeline)),-1)
         choice = choice._replace(held_refresh=torch.stack((first,second),1),
-            held_bind=torch.where((binding & (bound_chunk >= 0))[:,None],bind_read,-1))
+            held_bind=torch.where((binding & (bound_place >= 0))[:,None],bind_read,-1))
         if reference_scope is not None and reference_scope.shape[-1] > 2:
             choice = self.chunk_journal.choice(reference_scope,choice)
         # Column zero of the journal's rule tables is each rule's head role.
@@ -13605,10 +13845,8 @@ class SymbolSpace(Space):
         # remain registered exactly once under SymbolSubSpace.
         self.languageSpace = LanguageSpace(self)
         # LanguageSpace is held by SymbolSpace, not listed in model.spaces.
-        # Its reconstruction choosers join this Space's explicit params
-        # before getOptimizer walks the owners.
-        if self.languageSpace.generate_policy is not None:
-            self.params.extend(self.languageSpace.generate_policy.parameters())
+        # Its generate walk's choices are rows of the operation layer's
+        # chooser, whose parameters this Space already owns.
         # SymbolSubSpace.__init__ pointed the home spaces' ``.symbolSpace``
         # back-ref at ITSELF (the coordinator); re-point them at THIS container so
         # ``perceptualSpace.symbolSpace is model.symbolSpace`` holds (the pipeline

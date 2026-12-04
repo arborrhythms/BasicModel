@@ -55,11 +55,14 @@ class View:
         return self
 
 
-def construct(batch, chunks, width, *, episodic_concepts):
-    # A thought can retain one bounded set of constituent ideas. The recent
-    # chunk count remains unchanged; these are its content and pair seats.
-    stores = tuple(tuple(STM0(width, 4*chunks, percept_width=0,
-        relation_capacity=4*chunks, episodic_concepts=episodic_concepts) for _ in range(chunks)) for _ in range(batch))
+def construct(batch, chunks, width, *, episodic_concepts, entries=None):
+    # A thought can retain one bounded set of constituent ideas: one store
+    # for each of the ``chunks`` places of the tree, each with four seats for
+    # each of the vine's ``entries`` (``chunks`` where not given) as its
+    # content and pair seats.
+    seats = 4 * int(chunks if entries is None else entries)
+    stores = tuple(tuple(STM0(width, seats, percept_width=0,
+        relation_capacity=seats, episodic_concepts=episodic_concepts) for _ in range(chunks)) for _ in range(batch))
     for row in stores:
         for store in row:
             store._thought_capacity_bound = store.capacity

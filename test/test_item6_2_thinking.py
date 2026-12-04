@@ -321,10 +321,10 @@ def test_answer_credit_moves_shared_chooser_toward_the_completed_chain(monkeypat
     # actual departure on which its score-function credit was computed.
     observed = []
     logits = chooser.thought_logits
-    def capture(active, requests):
+    def capture(active, requests, **reads):
         if len(requests) == len(menu) and all(request is not None for request in requests):
             observed.append((active.detached(), tuple(request.detached() for request in requests)))
-        return logits(active, requests)
+        return logits(active, requests, **reads)
     monkeypatch.setattr(chooser, 'thought_logits', capture)
     result=run(model,goal,work_budget=64,
             score=lambda result:float(has_open_slots(result.meaning)))

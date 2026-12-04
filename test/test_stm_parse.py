@@ -37,15 +37,17 @@ def reference(index, symbols):
     return pairs, sequence([heads[root] for root in index.roots])
 
 
+# A swap acts on a node of the STM tree chosen by content, which the action
+# replay does not see; it has its own test below.
 READINGS = [
     [(0, -1, 0)],
     [(0, -1, 0), (0, -1, 1), (0, -1, 2)],
     [(0, -1, 0), (0, -1, 1), (1, 0, -1), (0, -1, 2), (1, 0, -1)],
-    [(0, -1, 0), (0, -1, 1), (3, 0, -1), (1, 0, -1)],
+    [(0, -1, 0), (0, -1, 1), (1, 0, -1)],
     [(0, -1, 0), (0, -1, 1), (2, 0, 1), (1, 0, -1)],
-    [(0, -1, 0), (1, 1, -1), (0, -1, 1), (2, 0, 0), (3, 0, -1)],
+    [(0, -1, 0), (1, 1, -1), (0, -1, 1), (2, 0, 0)],
     [(0, -1, 0), (0, -1, 1), (1, 0, -1), (0, -1, 2), (0, -1, 3),
-     (1, 0, -1), (3, 0, -1), (1, 0, -1), (2, 0, 0)],
+     (1, 0, -1), (1, 0, -1), (2, 0, 0)],
 ]
 
 
@@ -64,7 +66,7 @@ def batch(device, *, compiled=False):
         step = torch.tensor([row[turn] if turn < len(row) else (-1, -1, -1)
                              for row in READINGS], device=device)
         kind, local, word = step.unbind(-1)
-        state, _ = STMChunks.deposit(state, state[0].new_ones(count, width), kind == 0, stack=True)
+        state, _ = STMChunks.deposit(state, state[0].new_ones(count, width), kind == 0)
         state = STMParse.push(state, word, kind == 0)
         active = kind > 0
         choice = LanguageOperationChoice(state[0].new_ones(count, width), kind, word.clamp_min(0),
@@ -79,7 +81,7 @@ def batch(device, *, compiled=False):
 
 
 @pytest.mark.parametrize('compiled', [False, True])
-def test_chooser_heads_match_replay_for_unequal_partial_and_transposed_rows(device, compiled):
+def test_chooser_heads_match_replay_for_unequal_partial_rows(device, compiled):
     state, pairs, order = batch(device, compiled=compiled)
     language = SimpleNamespace(_compose_binary_rules=[SimpleNamespace(method_name='sum'),
                                 SimpleNamespace(method_name='bind')])
@@ -110,6 +112,30 @@ def test_mixed_winners_keep_whole_parse_and_fork_restoration(device):
     for field in (STMChunks.HEADS, STMChunks.STACK):
         torch.testing.assert_close(kept[0][field][mask], saved[0][field][mask], rtol=0, atol=0)
     torch.testing.assert_close(kept[1][0][mask], saved[1][0][mask], rtol=0, atol=0)
+
+
+def test_swap_exchanges_the_pair_record_of_the_binary_node_it_swaps():
+    state = STMChunks.empty(1, 8, 3)
+    pairs = torch.zeros(1, 8, 2, 2, dtype=torch.long)
+    order = torch.full((1, 4), -1, dtype=torch.long)
+    symbols, binary, unary = torch.tensor([71, 72, 73]), torch.tensor([0, 1]), torch.tensor([2])
+    gate = torch.tensor([True])
+    for word in range(2):
+        state, _ = STMChunks.deposit(state, state[0].new_ones(1, 3), gate)
+        state = STMParse.push(state, torch.tensor([word]), gate)
+    def act(kind, column):
+        nonlocal state, pairs, order
+        choice = LanguageOperationChoice(state[0].new_ones(1, 3), torch.tensor([kind]), torch.tensor([0]),
+            torch.tensor([0]), gate, state[0].new_ones(1), torch.tensor([0]), gate,
+            head_role=torch.tensor([1]), stack_arity=torch.tensor([2]))
+        after = STMChunks.apply_choice(state, choice)
+        state, pairs, order = STMParse.apply(state, after, choice, torch.tensor([column]), pairs, order,
+                                             symbols, binary, unary)
+    act(1, 0)
+    before = pairs[0, 0].clone()
+    act(3, 1)
+    assert pairs[0, 0].tolist() == before.flip(0).tolist()
+    assert pairs[0, 0].tolist() == [[OCCURRENCE, 1], [OCCURRENCE, 0]]
 
 
 @pytest.mark.usefixtures('eager_reading')

@@ -9,11 +9,26 @@ from Memory import STMChunks
 
 def recorded(model, monkeypatch):
     """Each look's read in the sentences read after this: the inputs of
-    ``RequestRead.units`` and its result, and the stack each arrival left."""
+    ``RequestRead.units`` and its result, the stack each arrival left, the
+    stack each round's choice read, and the open looks. The open look
+    (``Looks.begin``, look zero) is no round of the loop: it runs no read
+    and consults no chooser, so it is in ``opened`` and not in ``reads``."""
+    import SentenceLooks
     from RequestRead import RequestRead
     from SentenceLooks import Looks
-    reads, arrivals = [], []
-    units, run = RequestRead.units, Looks.run
+    reads, arrivals, choices, opened = [], [], [], []
+    units, run, choose, attend = RequestRead.units, Looks.run, Looks._choose_round, SentenceLooks.attend
+
+    def chosen(self, state, rounds, inputs, held_stack):
+        result = choose(self, state, rounds, inputs, held_stack)
+        choices.append(dict(reads=len(reads), rows=result[3].detach().clone(),
+                            stack=None if held_stack is None else tuple(v.detach().clone() for v in held_stack)))
+        return result
+
+    def attended(model, given, *, open=False):
+        if open:
+            opened.append(dict(reads=len(reads), choices=len(choices)))
+        return attend(model, given, open=open)
 
     def read_units(self, x, state=None, stack=None):
         result = units(self, x, state, stack)
@@ -23,17 +38,25 @@ def recorded(model, monkeypatch):
         return result
 
     def looked(self, arrive, stack=None, **kwargs):
-        if stack is None:
-            return run(self, arrive, **kwargs)
+        if stack is None or self.compose_state is None:
+            return run(self, arrive, stack=stack, **kwargs)
+        # Each round of the loop hands its word to the grammar
+        # (``Looks.compose_state``); the STM it returns is the stack that
+        # arrival left.
+        opened, packed, closed, record = self.compose_state
         def arrived(*args):
-            arrive(*args)
-            arrivals.append((len(reads), tuple(v.detach().clone() for v in stack())))
+            advanced, receipt = packed(*args)
+            arrivals.append((len(reads), tuple(v.detach().clone() for v in advanced[2][0])))
+            return advanced, receipt
+        self.compose_state = opened, arrived, closed, record
         arrivals.append((0, tuple(v.detach().clone() for v in stack())))
-        return run(self, arrived, stack=stack, **kwargs)
+        return run(self, arrive, stack=stack, **kwargs)
 
     monkeypatch.setattr(RequestRead, 'units', read_units)
     monkeypatch.setattr(Looks, 'run', looked)
-    return reads, arrivals
+    monkeypatch.setattr(Looks, '_choose_round', chosen)
+    monkeypatch.setattr(SentenceLooks, 'attend', attended)
+    return reads, arrivals, choices, opened
 
 
 def same(a, b):
@@ -49,26 +72,36 @@ def request(model, x, state, stack):
 def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_path, monkeypatch):
     """(a) The stack each look's request reads is the STM stack as the
     arrivals before it left it (as the sentence begins at the first look);
-    the slots the looks keep are off the stack. Two
-    sentences that differ in the word reduced at the first look leave
-    different stacks; read with the same field, place and flag, they give
-    the same request while the stack's weight is zero and different
+    the slots the looks keep are off the stack. So is the stack each
+    round's choice reads. The open look is no round: it runs no read and no
+    choice, and the round that takes ``done`` makes no read. The model reads
+    with the taught cut (an untaught model reads a row as one word, one
+    look). Two sentences that differ in the word reduced at the first look
+    leave different stacks; read with the same field, place and flag, they
+    give the same request while the stack's weight is zero and different
     requests once it is not."""
+    from taught_cut import taught_cut
     from test_item17_looks import nominated_lesson
     from test_item18_expect import read
-    model = nominated_lesson(tmp_path, monkeypatch)
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
     try:
         reader = model.request_read
         stm = model.conceptualSpace.stm
         assert reader.stack == (stm.capacity, stm.concept_dim)
         assert reader.stack_weight.shape[1] == STMChunks.request_width(*reader.stack)
         assert not reader.stack_weight.any()
-        reads, arrivals = recorded(model, monkeypatch)
+        reads, arrivals, choices, opened = recorded(model, monkeypatch)
         stacks = {}
         for text in ('alpha gamma', 'beta gamma'):
-            reads.clear()
-            arrivals.clear()
+            for kept in (reads, arrivals, choices, opened):
+                kept.clear()
             read(model, text)
+            # One open look, before any round: no read and no choice yet.
+            assert opened == [dict(reads=0, choices=0)], opened
+            # A read is made where a round took a look, and at no other
+            # round: the round that takes done makes none.
+            looks = [c for c in choices if bool(c['rows'].any())]
+            assert len(reads) == len(looks) >= 2, (text, len(reads), len(looks))
             assert all(entry['stack'] is not None for entry in reads)
             # The stack read at each look is the last one an arrival left
             # before that look (at the first, the sentence's beginning). A
@@ -77,6 +110,10 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             for k, entry in enumerate(reads):
                 last = [held for at, held in arrivals if at <= k][-1]
                 assert torch.equal(STMChunks.request_view(entry['stack']), STMChunks.request_view(last)), (text, k)
+            # So is the stack each round's choice reads.
+            for c in choices:
+                last = [held for at, held in arrivals if at <= c['reads']][-1]
+                assert torch.equal(STMChunks.request_view(c['stack']), STMChunks.request_view(last)), (text, c['reads'])
             depths = [int(entry['stack'][STMChunks.DEPTH][0]) for entry in reads]
             print(text, 'depth read at each look', depths)
             assert depths[0] == 0 and depths[1] >= 1
@@ -115,7 +152,7 @@ def built_stack(values, orders):
     state = STMChunks.empty(1, 8, width)
     for value, order in zip(values, orders):
         state, _ = STMChunks.deposit(state, value[None], torch.ones(1, dtype=torch.bool),
-                                     order=order, grammar_order=order, activation=1., stack=True)
+                                     order=order, grammar_order=order, activation=1.)
     return state
 
 
@@ -159,7 +196,7 @@ def test_c_at_its_start_the_request_is_as_without_the_stack(tmp_path, monkeypatc
     model = nominated_lesson(tmp_path, monkeypatch)
     try:
         reader = model.request_read
-        reads, _ = recorded(model, monkeypatch)
+        reads, *_ = recorded(model, monkeypatch)
         for text in ('alpha delta beta', 'delta gamma beta alpha'):
             reads.clear()
             read(model, text)

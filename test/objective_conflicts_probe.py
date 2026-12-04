@@ -293,7 +293,7 @@ class Probe:
             ops += module_parameters(layer)
         opids, codeids = {id(p) for p in ops}, {id(p) for p in codes}
         chooser = [p for p in operation.parameters() if id(p) not in opids]
-        generate = module_parameters(getattr(model.languageSpace, 'generate_policy', None))
+        generate = list(model.languageSpace.generate_parameters())
         for op in (*model.languageSpace._generate_binary_ops, *model.languageSpace._generate_unary_ops):
             generate += module_parameters(getattr(op, 'gl', op))
         # Groups deliberately overlap when the same physical parameter serves

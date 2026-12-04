@@ -61,7 +61,7 @@ def test_mixing_delimiter_is_perceived_not_pushed_and_said_again(monkeypatch, un
         count = [0]
         choice = list(language._generate_binary_names).index('conjunction')
         def logits(top,features=None):
-            value = top.new_full((top.shape[0], language.generate_policy.out_features), -1000.)
+            value = top.new_full((top.shape[0], language._generate_choices), -1000.)
             value[:, choice if count[0] == 0 else -1] = 0.
             count[0] += 1
             return value

@@ -78,8 +78,9 @@ def _fake_word_body(self, word, p, gate_b_1, out_slot, active_host=True):
 
     contribution = torch.where(
         gate_b_1, idea, torch.zeros_like(idea))
-    out_slot[p] = contribution
-    self._per_word_percept_contributions[p] = contribution * 2.0
+    from Spaces import write_word_column
+    write_word_column(out_slot, p, contribution)
+    write_word_column(self._per_word_percept_contributions, p, contribution * 2.0)
     return cs.subspace, idea
 
 
@@ -119,8 +120,8 @@ def _harness(words, gates, *, chunk):
     model._compiled_word_chunk_step = (
         model._aligned_word_chunk2 if chunk else None)
     model._per_word_body_step = types.MethodType(_fake_word_body, model)
-    model._per_word_contributions = [None] * width
-    model._per_word_percept_contributions = [None] * width
+    model._per_word_contributions = torch.zeros(batch, width, dim)
+    model._per_word_percept_contributions = torch.zeros(batch, width, dim)
     return model
 
 
@@ -240,9 +241,10 @@ def test_chunk_views_keep_one_graph_across_part_and_bucket_widths():
             * isp._ar_word_part_mask[:, p, :].to(word.dtype)
             + isp._ar_word_part_offsets[:, p, :].to(word.dtype)
         ).sum(dim=-1, keepdim=True)
-        out_slot[p] = out_slot[p] + residual * 1e-6
-        self._per_word_percept_contributions[p] = (
-            self._per_word_percept_contributions[p] + residual * 1e-6)
+        from Spaces import word_column, write_word_column
+        write_word_column(out_slot, p, word_column(out_slot, p) + residual * 1e-6)
+        write_word_column(self._per_word_percept_contributions, p,
+            word_column(self._per_word_percept_contributions, p) + residual * 1e-6)
         return result
 
     model._per_word_body_step = types.MethodType(part_reading_body, model)
@@ -269,8 +271,8 @@ def test_chunk_views_keep_one_graph_across_part_and_bucket_widths():
         isp._ar_word_concept_orders = (
             torch.arange(n_words).view(1, n_words).expand(batch, -1) + 2)
         isp._word_last_slot_mask = isp._word_active_mask.clone()
-        model._per_word_contributions = [None] * n_words
-        model._per_word_percept_contributions = [None] * n_words
+        model._per_word_contributions = torch.zeros(batch, n_words, dim)
+        model._per_word_percept_contributions = torch.zeros(batch, n_words, dim)
 
     try:
         model._compiled_word_chunk_step = torch.compile(
@@ -1002,9 +1004,10 @@ def test_no_grad_fallback_retains_eager_stm_depth_semantics(
     for got, expected in zip(closing[1], closing[0]):
         for value, target in zip(got, expected):
             torch.testing.assert_close(value, target, rtol=0, atol=0)
-    assert chunked.conceptualSpace.stm._max_depth_host == 0
-    # A kept close retains its top chunk, off the empty parse stack.
+    # A kept close leaves the end of the vine as the tree's one node, the
+    # vine's one entry (STMChunks.keep_close).
+    assert chunked.conceptualSpace.stm._max_depth_host == 1
     stm = chunked.conceptualSpace.stm
-    assert stm.state[9].lt(0).all()
+    assert stm.state[9].ge(0).sum(-1).le(1).all()
     assert stm.state[10].gt(0).any()
     assert stm._buffer.any()

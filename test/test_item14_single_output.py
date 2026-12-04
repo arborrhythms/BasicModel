@@ -487,49 +487,54 @@ def forced_looks(monkeypatch):
     ``order[n]``. Empty, the model chooses."""
     from SentenceLooks import Looks
     forcing = {}
-    options, step = Looks._round_options, Looks.step
+    options, loop = Looks._round_options, Looks._run_compose_loop
 
     def forced_options(self, turn):
         if 'looks' not in forcing:
             return options(self, turn)
-        look = len(self.rounds) < forcing['looks']
-        return dict(replay_action=torch.full_like(self.present, 0 if look else 1, dtype=torch.long))
+        # The round's own count, a tensor: the loop's rounds are not counted
+        # on the host.
+        look = turn.reshape(()) < forcing['looks']
+        action = torch.where(look, 0, 1)
+        return dict(replay_action=torch.zeros_like(self.present, dtype=torch.long) + action)
 
     def forced_word(self, state):
-        order, at = forcing['order'], len(self.decisions)
-        return state.spans.new_full((len(self.present),), order[at] if at < len(order) else -1)
+        order = state.spans.new_tensor(list(forcing['order']) + [-1])
+        at = torch.as_tensor(state.taken, device=order.device).reshape(()).clamp(0, len(order) - 1)
+        return order.index_select(0, at.reshape(1)).expand(len(self.present))
 
-    def forced_step(self, arrive, stack=None):
+    def forced_loop(self):
         if 'order' in forcing and self.supplied is None:
             self.supplied = True
-        return step(self, arrive, stack)
+        return loop(self)
     monkeypatch.setattr(Looks, '_round_options', forced_options)
     monkeypatch.setattr(Looks, '_supplied', forced_word)
-    monkeypatch.setattr(Looks, 'step', forced_step)
+    monkeypatch.setattr(Looks, '_run_compose_loop', forced_loop)
     return forcing
 
 
 def test_i_every_look_is_a_slot_of_stm():
-    """A look's percepts are kept in a chunk of their own, or in the chunk
-    given (its word's), and the eight held are the newest looks'. A chunk a
-    look alone holds is a free chunk to the grammar (no read marked, nothing
+    """A look's percepts are kept in a place of their own, or in the place
+    given (its word's), and the places held are the newest looks'. A place a
+    look alone holds is a free place to the grammar (no read marked, nothing
     but its percepts), so an arrival takes it as it would take it empty; at
-    a sentence's opening the chunks a look alone held leave and the others'
+    a sentence's opening the places a look alone held leave and the others'
     percepts go (``Memory.STMChunks.hold``)."""
     from Memory import STMChunks
     state = STMChunks.empty(1, 8, 4, percepts=4)
+    places = STMChunks.nodes(8)
     gate = torch.tensor([True])
-    for n in range(10):
+    for n in range(places + 2):
         state, slot = STMChunks.hold(state, torch.tensor([[n, -1, -1, -1]]), torch.ones(1, 4),
                                      gate, opening=n == 0)
     percepts, activity, _ = STMChunks.held_percepts(state)
-    assert sorted(int(p) for p in percepts[0, :, 0]) == list(range(2, 10)), 'the newest eight'
+    assert sorted(int(p) for p in percepts[0, :, 0]) == list(range(2, places + 2)), 'the newest'
     assert (state[STMChunks.REFS][0, :, 0, 0] == STMChunks.LOOK).all()
     assert not state[STMChunks.READ].any() and not state[STMChunks.BUFFER].any()
     empty = STMChunks.empty(1, 8, 4, percepts=4)
     taken, index = STMChunks.allocate_chunk(state, gate)
-    assert int(index) == int(STMChunks.allocate_chunk(empty, gate)[1]), 'taken as a free chunk'
-    assert int((STMChunks.held_percepts(taken)[0][0, :, 0] >= 0).sum()) == 7
+    assert int(index) == int(STMChunks.allocate_chunk(empty, gate)[1]), 'taken as a free place'
+    assert int((STMChunks.held_percepts(taken)[0][0, :, 0] >= 0).sum()) == places - 1
     word = 3
     state, slot = STMChunks.hold(state, torch.tensor([[42, -1, -1, -1]]), torch.ones(1, 4),
                                  gate, torch.tensor([word]))

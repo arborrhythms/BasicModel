@@ -376,7 +376,7 @@ Standing rules:
      lane in both directions. Without the reduction, MTM can nominate separate Pi products
      for the for and against lanes it observed. One layout for both minds (Alec: "OK, one layout is fine"). His first
      formula, "(1+(x1-x2))/2 for one channel, (1+(x2-x1))/2 for the other", is set aside: a toy
-     found its half on an absent thing cannot be cancelled by unsigned weights. Basis is the mind
+     found its half on an absent thing cannot be cancelled by unsigned weights. Basic is the mind
      with Not; Erasmus the mind without it; Animus the mind without it that has concepts of order zero only
      ([Personalities](doc/Personalities.md)).
    - *The test case of what a mind without Not cannot do* (Alec: "Im not convinced we need to
@@ -428,7 +428,7 @@ Standing rules:
      negation: the Sigma is an unsigned matrix over a for and an against lane of each thing,
      with a number at or above zero for each of the four routes of a place; `Negate` (the
      exchange of a concept's two activations) and `Measure` (the collapse, today's reduction)
-     are unary operators of the grammar; one measure is taken, at a final read. Basis is the
+     are unary operators of the grammar; one measure is taken, at a final read. Basic is the
      same network using `Measure` too early. Open in the spec's section 6: the setting
      `notScale`, a concept's own weight, and negative perception at order zero. Failing until
      it is built: `test_order0_unions_alternative_percept_conjunctions`,
@@ -539,8 +539,8 @@ Standing rules:
    - **The personalities** ([Personalities](doc/Personalities.md); Alec, 2026-11-30: "move the
      personalities future work into 1.3 or 1.2, as best fits, as well as the math corpus tailored
      to each hypothesis"). Placed here because each is a setting of the Not, of the orders, or of
-     the grammar, which this item's operators work on. To build: the setting that holds every
-     weight above order zero at or above zero, as Erasmus; Animus as order zero alone;
+     the grammar, which this item's operators work on. To build: Erasmus with For and Against exchanged on a contrary read and the two sums
+     retained independently at every order, alongside Basic with For minus Against; Animus as order zero alone;
      Basho as a grammar whose sentences reduce to order zero; one way to select a personality, in
      place of the Shamatha Speech switch.
    - **A math corpus for each hypothesis.** The graded math corpus (`data/math`, item 1.1's

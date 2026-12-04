@@ -6,7 +6,8 @@ import torch
 
 
 def decoder(monkeypatch=None):
-    from Language import LanguageSpace,GeneratePolicy
+    from Language import LanguageSpace
+    from generation_fixtures import FixedChoices
     from Models import BasicModel
     if monkeypatch is not None:
         # This fixture tests the generic departure/replay kernel. Its toy
@@ -16,7 +17,7 @@ def decoder(monkeypatch=None):
         import Generative
         monkeypatch.setattr(LanguageSpace,'decoder_eligibility',staticmethod(all_available))
         monkeypatch.setattr(Generative,'selected_residual',lambda lang,parent,*a,**k:parent.new_zeros(len(parent),3))
-    policy = GeneratePolicy(2, 3)
+    policy = FixedChoices(2, 3)
     with torch.no_grad():
         policy.weight.zero_()
         policy.bias.copy_(torch.tensor([0., -1., 2.]))
@@ -26,7 +27,7 @@ def decoder(monkeypatch=None):
         _generate_unary_rule_ids=torch.tensor([1]), _generate_unary_names=('toy_negate',))
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
-    language.generate_policy_logits = MethodType(LanguageSpace.generate_policy_logits, language)
+    language.generate_policy_logits = policy
     from generation_fixtures import undeclared_arguments
     undeclared_arguments(language)
     def binary(parent, *args, return_status=False, **kwargs):

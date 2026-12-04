@@ -60,7 +60,8 @@ def test_compose_credit_reaches_live_semantics_and_its_three_writers_are_attribu
             chooser.stand_in.unary.fill_(.2)
             chooser.stand_in.stop.fill_(.1)
         _, value, route = chooser(theta, slots=1)
-        probability = route['probabilities'][:, 0, None]
+        # The binary rule on the last two entries of the vine: rules act at its end.
+        probability = route['probabilities'][:, 1, None]
         credit, _ = score_function(probability, torch.ones_like(probability),
             torch.ones_like(probability, dtype=torch.bool), probability.new_tensor([[.8,.3]]))
         costs = dict(reconstruction=(value-.4).square().sum(),
@@ -235,22 +236,27 @@ def test_native_sentence_counts_one_backward_and_step_and_preserves_band_gradien
 
 
 def test_thought_and_generate_features_stay_detached_when_compose_is_live():
-    from Language import OperationSelectionLayer, GeneratePolicy
+    from Language import OperationSelectionLayer
     from Meaning import ConceptualMeaning
     semantic=torch.nn.Parameter(torch.tensor([.2,.3,.7,.6]))
     layer=OperationSelectionLayer(d_model=4)
     layer.separate_chooser=False
+    # The generate walk's choices are rows of the same chooser, made with its
+    # menu before any step of it.
+    layer.chooser.extend(0,2)
+    layer.configure_menu(layer._menu_rows,layer._look_menu_columns,
+                         torch.arange(2)+len(layer.chooser.tool_embedding))
     active=ConceptualMeaning.from_description(semantic)
     request=ConceptualMeaning.from_description(semantic*.7)
     logits=layer.thought_logits(active,(request,None))
     (-logits.log_softmax(-1)[0,0]).backward()
     assert semantic.grad is None
     assert any(p.grad is not None and p.grad.abs().sum()>0 for p in layer.parameters())
-    policy=GeneratePolicy(4,2)
     features=torch.ones(1,2,8,requires_grad=True)
-    policy(semantic[None],features).square().sum().backward()
+    layer.zero_grad(set_to_none=True)
+    layer.generate_logits(semantic[None],features).square().sum().backward()
     assert semantic.grad is None and features.grad is None
-    assert policy.weight.grad.abs().sum()>0
+    assert layer.chooser.generate_embedding.grad.abs().sum()>0
 
 
 @pytest.mark.parametrize('width',[0,1])

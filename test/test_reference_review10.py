@@ -187,8 +187,8 @@ def test_thought_bind_is_credited_only_by_episode_advantage(monkeypatch, tmp_pat
     form_exposure(f.resolver, f.atoms[7], f.atoms[0])
     meaning = replace(site(f, f.atoms[0], predicate=f.atoms[4], cue=f.atoms[7]))
     chooser, original = f.model.shared_grammar, f.model.shared_grammar.thought_logits
-    def prefer_binding(active, requests):
-        logits = original(active, requests)
+    def prefer_binding(active, requests, **reads):
+        logits = original(active, requests, **reads)
         preferred = [request is None or f.registry.signature_for(
             request, verify_reference=False).operation.semantic_id == 'bind' for request in requests]
         return logits + logits.new_tensor(preferred)*(2*logits.detach().abs().sum()+1)

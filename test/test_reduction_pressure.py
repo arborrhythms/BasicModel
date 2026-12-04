@@ -46,15 +46,17 @@ def test_online_deadline_uses_full_depth_behind_the_two_slot_window():
     assert choice.kind.tolist() == [1]
     following = ConceptualSpace.apply_language_choice(state, choice)
     assert following[1].tolist() == [7]
-    model = SimpleNamespace(conceptualSpace=SimpleNamespace(
-        stm=SimpleNamespace(capacity=8, _depth=following[1])))
+    model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(state=following)))
     assert BasicModel._compose_admission(model, torch.tensor([[True]])).all()
 
 
 def test_full_stack_arrival_is_an_assertion_instead_of_dropping_the_word():
     from Models import BasicModel
-    model = SimpleNamespace(conceptualSpace=SimpleNamespace(
-        stm=SimpleNamespace(capacity=8, _depth=torch.tensor([8]))))
+    from chunk_fixtures import from_stack
+    full = from_stack(torch.ones(1, 8, 1), torch.tensor([8]), torch.zeros(1, 8, dtype=torch.long),
+                      torch.zeros(1, 8, dtype=torch.long), torch.full((1, 8), -1, dtype=torch.long),
+                      torch.ones(1, 8))
+    model = SimpleNamespace(conceptualSpace=SimpleNamespace(stm=SimpleNamespace(state=full)))
     with pytest.raises(RuntimeError, match='full stack'):
         BasicModel._compose_admission(model, torch.tensor([[True]]))
 
@@ -127,8 +129,9 @@ def test_temperature_does_not_enter_credit():
         step.temperature = temperature
         _, _, warm = step(x, slots=2, allowance=2, rounds_left=3)
         torch.testing.assert_close(warm['probabilities'], cold['probabilities'])
+    # The unary acts on the end of the vine only (the second entry).
     torch.testing.assert_close(cold['probabilities'], torch.tensor(
-        [[-step.operator_cost, -step.operator_cost, -step.operator_cost, 0.]]).softmax(-1))
+        [[-step.operator_cost, -torch.inf, -step.operator_cost, 0.]]).softmax(-1))
 
 
 def test_deadline_masks_unary_and_stop_in_the_credit_distribution():

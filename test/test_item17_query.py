@@ -56,7 +56,7 @@ class SimpleWorld:
                           extension=(Node(ConceptSet(torch.tensor(ids), torch.tensor([[1., 0.]] * len(ids)))),))
         if question:
             meaning = with_slots(meaning, (('referent', 2),), pair=(0., 0.))
-        return put(self.stm, meaning, row=0, pin=True)
+        return put(self.stm, meaning, row=0)
 
     def query(self, pattern):
         from QueryWork import QueryWorkBudget
@@ -127,7 +127,7 @@ def test_52d_nothing_on_the_stack_or_a_top_with_no_entry_pushes_nothing():
     # one: no entry, so no key.
     from Meaning import ConceptualMeaning
     from ThoughtChunks import put
-    put(w.stm, ConceptualMeaning.from_description(torch.ones(_B)), row=0, pin=True)
+    put(w.stm, ConceptualMeaning.from_description(torch.ones(_B)), row=0)
     depth = w.depth()
     found = w.query(field)
     assert not found['pushed'] and not found['frames']

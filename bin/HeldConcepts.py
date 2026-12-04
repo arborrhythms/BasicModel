@@ -37,7 +37,7 @@ class Concepts:
 
 def snapshot(state):
     from Memory import STMChunks as C
-    valid = (state[C.STACK] < 0) & (state[C.IDENTITY] >= 0)
+    valid = C.named(state) & (state[C.IDENTITY] >= 0)
     return Concepts(*(state[column].clone() for column in
         (C.BUFFER,C.IDENTITY,C.TIMELINE,C.WHERE,C.WHEN)), valid, torch.zeros_like(valid))
 
@@ -124,7 +124,7 @@ class Evaluation:
 
 
 def install(state, programs):
-    """Before the kept close, replace only surviving off-stack publications."""
+    """Before the kept close, replace only surviving publications the tree's named nodes hold."""
     from Memory import STMChunks as C
     values = state[C.BUFFER].clone()
     for stream,program in enumerate(programs):
@@ -132,7 +132,7 @@ def install(state, programs):
         if concepts is None:
             continue
         if len(concepts.written):
-            match = ((state[C.STACK][stream, :, None] < 0) & concepts.written
+            match = (C.named(state)[stream, :, None] & concepts.written
                      & (state[C.IDENTITY][stream, :, None] == concepts.identities)
                      & (state[C.TIMELINE][stream, :, None] == concepts.timelines))
             # In publication order a later written seat supersedes an earlier match.

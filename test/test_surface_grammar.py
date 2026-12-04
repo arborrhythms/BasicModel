@@ -215,7 +215,8 @@ def test_normal_batch_trains_supplied_grammar_lessons(tmp_path, monkeypatch, eag
     data.grammar_lessons = {"train": lessons}
     data.has_supervised_outputs = False
     chooser = model.languageSpace._tree_layer(2).chooser
-    generator = model.languageSpace.generate_policy
+    from types import SimpleNamespace
+    generator = SimpleNamespace(parameters=model.languageSpace.generate_parameters)
     surface = next(op.gl for op in model.languageSpace._tree_layer(2).ops
                    if getattr(getattr(op, "gl", op), "rule_name", None) == "surface")
     owners = (chooser, generator, surface.marker_map, surface.marker_prior)

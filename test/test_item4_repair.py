@@ -52,8 +52,9 @@ def test_native_compose_reads_dimmed_content_and_preserves_raw_candidates(gain,m
     torch.testing.assert_close(seen[0][0],raw)
     if gain:
         torch.testing.assert_close(seen[1][0],raw*(1-gain))
-    torch.testing.assert_close(state[0],values,rtol=0,atol=0)
-    assert state[5].tolist()==[[0.,pytest.approx(.7)]]
+    # The two entries supplied; the tree's other places stay free.
+    torch.testing.assert_close(state[0][:, :2],values,rtol=0,atol=0)
+    assert state[5][:, :2].tolist()==[[0.,pytest.approx(.7)]]
     # A new mixed value is not one of the raw bank keys.
     torch.testing.assert_close(seen[-1][1],seen[0][1])
 
@@ -97,8 +98,9 @@ def test_norm_and_leaf_coefficients_receive_one_explicit_gain_in_compose_view():
     torch.testing.assert_close(calls[0][1], torch.ones(1,1))
     torch.testing.assert_close(calls[1][0], torch.tensor([[.35]]))
     torch.testing.assert_close(calls[1][1], torch.tensor([[.5]]))
-    torch.testing.assert_close(state[0], keys[:,:2], atol=0, rtol=0)
-    torch.testing.assert_close(state[5], torch.tensor([[0.,.7]]), atol=0, rtol=0)
+    # The two entries supplied; the tree's other places stay free.
+    torch.testing.assert_close(state[0][:, :2], keys[:,:2], atol=0, rtol=0)
+    torch.testing.assert_close(state[5][:, :2], torch.tensor([[0.,.7]]), atol=0, rtol=0)
 
 
 def test_retention_surprise_counts_omission_but_not_empty_bank_padding():

@@ -304,7 +304,7 @@ def test_answer_path_modules_join_the_live_optimizer_and_move(loop_model):
     optimizer = m.getOptimizer(lr=.001)
     m.runBatch(train=True, optimizer=optimizer, batchSize=2, batch_override=_loop_batch(m))
     ids = [id(p) for group in optimizer.param_groups for p in group['params']]
-    policy = tuple(m.languageSpace.generate_policy.parameters())
+    policy = tuple(m.languageSpace.generate_parameters())
     assert all(ids.count(id(p)) == 1 for p in policy)
     groups = m.objective_parameter_groups(optimizer)
     assert {id(p) for p in policy} <= {id(p) for p in groups['output']}
@@ -413,14 +413,14 @@ def test_synthesized_answer_checkpoint_reloads_into_a_fresh_model(loop_model, tm
     m.runBatch(train=True, optimizer=m.getOptimizer(lr=.001), batchSize=2, batch_override=_loop_batch(m))
     path = tmp_path / 'common-reverse.ckpt'
     m.save_weights(str(path))
-    expected = {key: value.detach().clone() for key, value in m.languageSpace.generate_policy.state_dict().items()}
+    expected = [value.detach().clone() for value in m.languageSpace.generate_parameters()]
     loader = Models.BaseModel.load_weights
     fresh = _model(tmp_path, monkeypatch)
     monkeypatch.setattr(Models.BaseModel, 'load_weights', loader)
     try:
         assert fresh.load_weights(str(path), require_match=True)
-        for key, value in fresh.languageSpace.generate_policy.state_dict().items():
-            torch.testing.assert_close(value, expected[key], rtol=0, atol=0)
+        for value, saved in zip(fresh.languageSpace.generate_parameters(), expected, strict=True):
+            torch.testing.assert_close(value, saved, rtol=0, atol=0)
         assert not hasattr(fresh.conceptualSpace, 'synthesis_layer')
         assert not hasattr(fresh.perceptualSpace, 'synthesis_layer')
         with torch.no_grad():

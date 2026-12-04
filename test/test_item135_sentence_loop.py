@@ -11,20 +11,13 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     model = lesson(tmp_path, monkeypatch)
     model._attention_supplied_reading = SourceOrder()
     model.eval()
-    native_loop = torch.while_loop
     original = Looks.run
-    paths, trips = [], []
+    paths = []
 
     def capture(path, arrive, stack=None):
-        # Only this sentence loop selects the native higher-order operator.
-        with monkeypatch.context() as patch:
-            patch.setattr(util, 'TheCompileBackend', 'eager')
-            def watch(condition, body, initial):
-                result = native_loop(condition, body, initial)
-                if body.__qualname__.startswith('Looks._run_compose_loop.'):
-                    trips.append(int(result[0]) - int(initial[0]))
-                return result
-            patch.setattr(torch, 'while_loop', watch)
+        # The sentence's one loop: its rounds run through done, eager or
+        # compiled alike (a native while loop where compiled).
+        with monkeypatch.context():
             with torch.enable_grad():
                 result = original(path, arrive, stack)
                 # This choice followed the first shift. Its policy must still
@@ -42,7 +35,6 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
         with torch.no_grad():
             read(model, 'cat dog')
         path, = paths
-        assert trips == [path._field_count]
         assert path._compose_rounds.closed.all()
         assert path.rounds[-1]['action'].eq(1).all()
         assert path.source_orders() == ([0, 2],)

@@ -61,18 +61,18 @@ def test_residual_charges_each_step_and_unresolved_frontier_without_cancellation
 
 def test_certified_completion_only_has_priority_and_pending_improvement_gets_credit():
     from WalkTrials import finished_wins,generate_credit
-    from Language import GeneratePolicy,LanguageSpace
+    from Language import LanguageSpace
+    from generation_fixtures import FixedChoices
     from types import MethodType
     pending=torch.tensor([[True,False],[True,False],[True,True]])
     certified=torch.tensor([[False,False],[False,True],[False,False]])
     costs=torch.tensor([[.1,.2],[.1,10.],[.8,.3]])
     wins=finished_wins(costs,pending,certified=certified)
     assert wins.tolist()==[False,True,True]
-    policy=GeneratePolicy(2,2)
+    policy=FixedChoices(2,2)
     language=SimpleNamespace(generate_policy=policy,_generate_policy_width=2,
         _tree_layer=lambda arity: SimpleNamespace(exploration_fraction=.5, exploration_temperature=1.))
-    for name in ('generate_policy_logits',):
-        setattr(language,name,MethodType(getattr(LanguageSpace,name),language))
+    language.generate_policy_logits=policy
     from generation_fixtures import native_policy
     language._generate_binary_ops = ()
     language._generate_unary_ops = (SimpleNamespace(),)
@@ -87,7 +87,7 @@ def test_certified_completion_only_has_priority_and_pending_improvement_gets_cre
     loss.sum().backward()
     assert tops.grad is None and features.grad is None
     assert policy.weight.grad.abs().sum()>0
-    assert policy.menu_score[-1].weight.grad.abs().sum()>0
+    assert policy.feature_projection.weight.grad.abs().sum()>0
 
 
 def test_selected_residual_has_the_native_forward_gradient():
