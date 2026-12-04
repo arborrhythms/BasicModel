@@ -363,6 +363,7 @@ class Looks:
         self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
         self.look_credit = None
         self.open_forecast = None
+        self.open_look = None
         # This path's kept field (the unit delay): look zero, and at the
         # last look what was one step back, observed and primed.
         self.opening_primed = self.opening_before = None
@@ -824,9 +825,17 @@ class Looks:
         # Look zero is the open look: attend with attention fully open, the
         # part of a look before its interpretation (:meth:`_seen`). It
         # interprets nothing, consults no chooser and takes no round.
-        request = attend(model, self.present, open=True)
-        _, looked, lit = look(model, bank, request, own, open=True)
-        percepts, kept, place, where = self._seen(observation, bank, lit, looked, observation.last_where)
+        if self.prior is not None and getattr(self.prior, 'open_look', None) is not None:
+            percepts, kept, place, where, open_reading = self.prior.open_look
+            owner._open_read()
+            publish_look(owner, open_reading)
+        else:
+            request = attend(model, self.present, open=True)
+            _, looked, lit, open_reading = mapped_look(model, bank, request, own, open=True)
+            owner._open_read()
+            publish_look(owner, open_reading)
+            percepts, kept, place, where = self._seen(observation, bank, lit, looked, observation.last_where)
+            self.open_look = (percepts, kept, place, where, open_reading)
         observation.last_where = where
         self._look_inputs = LookInputs(own, memory, None if primed is None else primed[0], held,
                                        own.new_zeros(B, state.chooser.d_model), where,

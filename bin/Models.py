@@ -20814,13 +20814,18 @@ class BasicModel(BaseModel):
         # the sentence is not well formed, and its closing publishes no tree.
         from Interpret import well_formed
         sid_programs = programs.get(sid, (None,) * B)
+        lang_depths = lang[11]
         if any(entry is not None and not entry.interpret_forced for entry in sid_programs):
-            raw_depths = lang[11][:, sid].tolist()
+            raw_depths = lang_depths[:, sid].tolist()
+            cloned = False
             for b, entry in enumerate(sid_programs):
                 if (entry is not None and not entry.interpret_forced and raw_depths[b] > 0
                         and not well_formed(self.languageSpace, entry, len(entry.leaves), forced=False)):
-                    lang[11][b, sid] = -1
-        depths = lang[11][:, sid]
+                    if not admit and not cloned:
+                        lang_depths = lang_depths.clone()
+                        cloned = True
+                    lang_depths[b, sid] = -1
+        depths = lang_depths[:, sid]
         mask = active & (depths > 0)
         owners, word_owners, _ = self._compose_round_owners(lang[15])
         applied = (lang[28] >= 0) & (owners == sid)
@@ -22476,7 +22481,8 @@ class BasicModel(BaseModel):
                 if speculative:
                     native_carries.append((sub, sym))
                 return path
-            def score(path, alternative):
+            entry_state = None
+            def score(path, alternative, *, reuse=False):
                 self._sentence_field = field_trials[-1]
                 if not torch.compiler.is_compiling() and self._sentence_field is None and look_trials[-1] is not None:
                     self._sentence_read_order = look_trials[-1].source_orders()
@@ -22487,6 +22493,7 @@ class BasicModel(BaseModel):
                 if field_trials[-1] is not None:
                     self.inputSpace._ar_grammar_leaf_mask = field_trials[-1].grammar_leaves(source_leaf_mask)
                 meters = sentence_meters if greedy_attention is not None else None
+                shared_entry = entry_state if (not alternative or reuse) else None
                 if torch.compiler.is_compiling():
                     if greedy_attention is not None:
                         trial_looks = self._attention_meters
@@ -22495,7 +22502,8 @@ class BasicModel(BaseModel):
                         attention_work_trials.append(trial_looks)
                     result = finish_path(self, path, sid, present,
                         base=complete_paths[0] if alternative else None,
-                        draw=self._sentence_departure if alternative else None, trust=trust)
+                        draw=self._sentence_departure if alternative else None, trust=trust,
+                        entry_state=shared_entry)
                     if greedy_attention is not None:
                         self._attention_meters = sentence_meters
                 else:
@@ -22509,7 +22517,8 @@ class BasicModel(BaseModel):
                     try:
                         result = finish_path(self, path, sid, present,
                             base=complete_paths[0] if alternative else None,
-                            draw=self._sentence_departure if alternative else None, trust=trust)
+                            draw=self._sentence_departure if alternative else None, trust=trust,
+                            entry_state=shared_entry)
                         if meters is not None:
                             attention_work_trials.append(tuple({kind: count - original.counts.get(kind, 0)
                                 for kind, count in trial.counts.items()} for original, trial in zip(meters, trial_meters)))
@@ -22556,21 +22565,36 @@ class BasicModel(BaseModel):
                 return trial.active(self, B)
 
             try:
+                supervised_sentence = bool(self.inputSpace.data.has_supervised_outputs)
                 with trial_scope():
                     first = compose(cache, None)
+                    if supervised_sentence and single and self.explore_paths:
+                        from WalkTrials import ThoughtTrialState
+                        entry_state = ThoughtTrialState(self)
                     score(first, False)
+                fork_choices = []
                 if single and self.explore_paths:
                     from SentenceCredit import departure
                     eligible, menus = greedy_departures()
                     compose_slots = torch.arange(eligible.shape[1], device=words.device)
-                for path_index in range(self.explore_paths if single else 0):
+                    for _ in range(self.explore_paths):
+                        compose_round = fork.choose(draws)
+                        draws.append(departure(greedy_attention, eligible, active=present,
+                            sentence_ids=sentence_ids, sentence=sid, compose_round=compose_round,
+                            used=draws, **menus))
+                        fork_choices.append((fork.slot, fork.state, fork.latches,
+                                             fork.inverse_prefix, fork.word, fork.action))
+                reading_flags = (
+                    [True] * len(draws) if torch.compiler.is_compiling() or not draws
+                    else (torch.stack([(d['walk'] >= 0) & (d['walk'] < 3) for d in draws]).any(1)).tolist()
+                )
+                for path_index, draw in enumerate(draws):
                     if path_index:
                         self._publish_sentence_scratch(complete_paths[0].state)
-                    draw = departure(greedy_attention, eligible, active=present, sentence_ids=sentence_ids,
-                        sentence=sid, compose_round=fork.choose(draws), used=draws, **menus)
-                    draws.append(draw)
+                    (fork.slot, fork.state, fork.latches,
+                     fork.inverse_prefix, fork.word, fork.action) = fork_choices[path_index]
                     self._sentence_departure = draw
-                    reading = True if torch.compiler.is_compiling() else bool(((draw['walk'] >= 0) & (draw['walk'] < 3)).any())
+                    reading = reading_flags[path_index]
                     with trial_scope(reuse=not reading):
                         if reading:
                             candidate = compose(cache, first)
@@ -22587,7 +22611,7 @@ class BasicModel(BaseModel):
                             self._sentence_trial = 'explore'
                             if fork is not None:
                                 fork.start(dict(draw, narrowing=draw['narrowing']))
-                        score(candidate, True)
+                        score(candidate, True, reuse=not reading)
                 from SentenceCredit import path_comparison
                 parts = torch.stack(cost_parts, 1)
                 audit = path_comparison(parts, present)
@@ -22615,6 +22639,8 @@ class BasicModel(BaseModel):
                     for path_index, candidate in enumerate(complete_paths[1:], 1):
                         credit = schedule[path_index - 1]
                         draw = draws[path_index - 1]
+                        if candidate.trial is not None:
+                            candidate.trial.install(self)
                         self._sentence_departure = draw
                         self._sentence_cost_registry = candidate.registry
                         self._publish_sentence_scratch(candidate.state)
@@ -22789,8 +22815,9 @@ class BasicModel(BaseModel):
                 from SentenceField import publish, select_fields
                 field = select_fields([observation['record'].understanding_field
                                        for observation in observations], selected, indices=winner_indices)
-                from WalkTrials import ThoughtTrialState
-                ThoughtTrialState.keep([path.effects for path in complete_paths], selected, indices=winner_indices)
+                if any(path.effects is not None for path in complete_paths):
+                    from WalkTrials import ThoughtTrialState
+                    ThoughtTrialState.keep([path.effects for path in complete_paths], selected, indices=winner_indices)
                 self._sentence_order_zero_field = None
                 from WholePaths import keep_output, think_kept
                 if not self.inputSpace.data.has_supervised_outputs:

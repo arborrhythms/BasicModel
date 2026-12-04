@@ -4,6 +4,7 @@ Sentence and thought ideas share the model clock and RowTime ladder. A new
 deposit advances it once; reads and updates keep the original address.
 """
 from dataclasses import replace
+import struct
 import torch
 from architecture import WHERE_WIRES
 
@@ -52,11 +53,15 @@ def held(stm, row):
         ((read_t[row, idx] > 0).to(when_t.dtype)[:, None], when_t[row, idx]),
         dim=-1,
     ).tolist()
+    dtype_f32 = when_t.dtype == torch.float32
+    def _when_key(vals):
+        if dtype_f32:
+            return [struct.unpack('<f', struct.pack('<f', float(v)))[0] for v in vals]
+        return [int(v) if when_t.dtype in (torch.int64, torch.int32, torch.int16, torch.int8, torch.uint8) else float(v) for v in vals]
     matched = [
         (k, live_items[k][0], live_items[k][1])
         for k, row_meta in enumerate(meta_vals)
-        if row_meta[0] != 0.0
-        and row_meta[1:] == torch.tensor(live_items[k][1][0], dtype=when_t.dtype, device="cpu").tolist()
+        if row_meta[0] != 0.0 and row_meta[1:] == _when_key(live_items[k][1][0])
     ]
     if not matched:
         return ()
