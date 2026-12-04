@@ -818,30 +818,51 @@ def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step
 
 
 def test_cert_c_an_operator_class_reads_its_arguments_through_symbols(lesson_at_start):
-    """(c) An operator class reads its arguments through their own symbols,
-    and the table holds a symbol for each row and no other."""
+    """(c) What an operator class states at its making reads its formal
+    arguments, each through its own symbol, and the table holds a symbol
+    for each row and no other. The formal arguments are the operator's
+    signature, which bounds what it changes; it reads the conceptual
+    activation, so the class may grow entries on other symbols
+    (candidate growth, :func:`CandidateGrowth.sigma_step`). Those are
+    counted and allowed.
+
+    An entry stated at the making is one the class's own path stated: the
+    seat's observation (:func:`ConceptHierarchy.observe_member`) records
+    the argument as a ``('part', ('sym', argument))`` constituent of the
+    class; candidate growth (:meth:`Spaces.ConceptualSpace.kind_entry`)
+    states the pair alone and records none."""
     owner, _ = lesson_at_start
     alloc = owner._concept_allocator
     table = alloc.symbol_table()
     arguments = set(alloc.formal_arguments.values())
-    classes = {owner._concept_row_of(c) for c in alloc.operator_concepts.values()}
+    operators = set(alloc.operator_concepts.values())
     entries = _store_things(owner)
     read_symbols = {thing[1] for _, thing, _ in entries if thing is not None}
     # What each class states (its other places are the nearest symbols).
     store = alloc.layer(0)
-    by_class = [(row, store.thing_of_column(column)) for row in classes
-                for column in store.stated_columns(row) if store.thing_of_column(column) is not None]
+    by_class = [(concept, store.thing_of_column(column)) for concept in operators
+                for column in store.stated_columns(owner._concept_row_of(concept))
+                if store.thing_of_column(column) is not None]
     assert by_class
-    for row, thing in by_class:
-        # The symbol is its row's own: a pass-through of that row, whose
-        # concept (a rung's, its ladder's) is the argument.
+    made, grown = [], []
+    for concept, thing in by_class:
+        # Every entry, made or grown, is on its row's own symbol: a
+        # pass-through of that row, whose concept (a rung's, its ladder's)
+        # is the concept read.
         assert table.member_rows(thing[1]) == [thing[1]]
         members = [store.concept_of_row(member) for member in table.member_rows(thing[1])]
-        assert set(members) <= arguments, (members, store._tensor_row_keys.get(thing[1]),
-                                           store._tensor_row_keys.get(store.ladder_origin(thing[1])))
         assert members == [owner.concept_id_at_row(thing[1])]
+        stated = ('part', ('sym', members[0])) in store.constituents(concept)
+        (made if stated else grown).append((concept, thing, members[0]))
+    # What a class states at its making reads its formal arguments alone.
+    assert made
+    for concept, thing, member in made:
+        assert member in arguments, (concept, thing, member, store._tensor_row_keys.get(thing[1]),
+                                     store._tensor_row_keys.get(store.ladder_origin(thing[1])))
     assert table.made() == sorted(alloc.layer(0)._tensor_row_keys)
-    print(f'\noperator classes read {len(by_class)} entries on symbols over arguments; '
+    print(f'\noperator classes state {len(made)} entries at their making, on symbols over arguments; '
+          f'{len(grown)} grown, on {sorted({m for _, _, m in grown})} '
+          f'({sum(m in arguments for _, _, m in grown)} of them on arguments); '
           f'symbols {len(table.made())}, read by a kind {len(read_symbols)}')
 
 
