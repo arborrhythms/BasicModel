@@ -37,11 +37,21 @@ def _linears(module):
     return [layer for layer in module.mlp if isinstance(layer, nn.Linear)]
 
 
+# The rows of the one menu (item 1.4): the operators the tool table has no
+# row for, the generate walk's choices, and the reader of a generate choice's
+# features. They are empty or zero until the language space names its
+# operators (MLPTransformChooser.extend) and draw nothing at construction.
+MENU_STATE = ('menu_embedding', 'generate_embedding', 'feature_projection.weight')
+
+
 def _assert_same_state(actual, expected):
     actual, expected = actual.state_dict(), expected.state_dict()
-    assert list(actual) == list(expected)
-    for key in actual:
+    assert [key for key in actual if key not in MENU_STATE] == list(expected)
+    assert [key for key in actual if key in MENU_STATE] == list(MENU_STATE)
+    for key in expected:
         assert torch.equal(actual[key], expected[key]), key
+    for key in MENU_STATE:
+        assert not actual[key].numel() or not actual[key].any(), key
 
 
 @pytest.mark.parametrize("d_model", [4, 12])
@@ -105,6 +115,10 @@ def test_custom_grammar_capacity_shapes_and_all_hidden_gradients(depth):
         (2, 4, 1), (2, 4, 2), (2, 4, 1), (2, 3, 2)]
     sum(score.square().mean() + score.mean() for score in unary + binary).backward()
     for name, parameter in chooser.named_parameters():
+        if name in MENU_STATE:
+            # Read by the menu's and the generate walk's scores only.
+            assert parameter.grad is None, name
+            continue
         assert parameter.grad is not None, name
         assert torch.isfinite(parameter.grad).all(), name
         assert parameter.grad.abs().sum() > 0, name

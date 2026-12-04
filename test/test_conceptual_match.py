@@ -101,7 +101,11 @@ def word_menu(state, word, inputs, interpreter, *, word_source=-1):
     integers = torch.zeros(1, 2, dtype=torch.long)
     return prepare_operands(word[None, None].expand(1, 2, -1), integers+11, integers, integers,
         orders=integers, rules=(SimpleNamespace(method_name='bind'),), unary_rules=(),
-        bank=SimpleNamespace(interpreter=interpreter), live=None,
+        # bind reads what MTM reaches through the bank; here it holds no
+        # recent LTM and no resolved concepts.
+        bank=SimpleNamespace(interpreter=interpreter, valid=torch.zeros(1, 0, dtype=torch.bool),
+                             ids=torch.zeros(1, 0, dtype=torch.long), values=word.new_zeros(1, 0, len(word)),
+                             orders=None, types=None), live=None,
         active=torch.tensor([[True, False]]), chunk_state=state, source=integers,
         word_sources=integers+word_source, word_inputs=inputs, word_interpreter=interpreter)
 

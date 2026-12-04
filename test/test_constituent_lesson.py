@@ -226,7 +226,11 @@ def test_wait_lesson_trains_the_chooser_with_the_order_lesson_optimizer(tmp_path
         optimizer = model.getOptimizer(lr=.003)
         groups = model.objective_parameter_groups(optimizer)
         owned = {id(p) for p in groups['compose_lesson']}
-        assert owned == {id(p) for p in layer.chooser.parameters()}
+        # The one chooser's rows of the generate walk's choices and their
+        # features' projection are the walk's; the rest are the compose lesson's.
+        walk = {id(p) for p in model.languageSpace.generate_parameters()}
+        assert walk and walk == {id(p) for p in groups['generate_lesson']}
+        assert owned == {id(p) for p in layer.chooser.parameters()} - walk
         compose = next(o for o in optimizer.optimizers if getattr(o, 'objective_owner', None) == 'compose_lesson')
         attention = next(o for o in optimizer.optimizers if getattr(o, 'objective_owner', None) == 'attention')
         assert isinstance(compose._inner, torch.optim.Adam) and isinstance(attention._inner, torch.optim.Adam)

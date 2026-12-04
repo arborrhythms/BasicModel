@@ -1298,7 +1298,10 @@ def test_symbolic_space_owns_signal_router(_xor_model):
 
 def test_shared_operation_writes_the_caller_owned_stack(_xor_model):
     state, _ = _shared_compose(_xor_model)
-    rounds = 2 * state[0].shape[1]
+    from Memory import STMChunks
+    # Two closing rounds for each entry of the vine (stmCapacity), not for
+    # each place of the tree.
+    rounds = 2 * STMChunks.entries(state)
     for step in range(rounds):
         choice = _xor_model.languageSpace.choose_operation(
             state, torch.tensor([True]), slots=1, sample=False,
