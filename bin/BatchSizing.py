@@ -445,7 +445,9 @@ def calibrate_model_batch_size(
             if mem_b2 > mem_b1:
                 calibrated = calibrate_batch_size(fixed_bytes, mem_b1, mem_b2, batch_1, batch_2, budget)
             else:
-                calibrated = resolve_auto_batch_size(cfg, device=dev, memory_bytes=avail)
+                # The probes wrote their own batch into cfg (resize_streams),
+                # so the estimate is asked for directly, not through batchSize.
+                calibrated = estimate_auto_batch_size(cfg, device=dev, memory_bytes=avail)
     finally:
         for group, lr, wd in saved_groups:
             if lr is None:
@@ -590,7 +592,14 @@ def resolve_auto_batch_size(cfg: dict, device=None, *, memory_bytes: int | None 
         raise ValueError(f"training.batchSize must be non-negative (got {raw})")
     if raw > 0:
         return raw
+    return estimate_auto_batch_size(cfg, device, memory_bytes=memory_bytes)
 
+
+def estimate_auto_batch_size(cfg: dict, device=None, *, memory_bytes: int | None = None) -> int:
+    """The batch that fits ``training.batchMemoryShare`` of usable memory by the
+    configuration's estimated footprint, whatever ``training.batchSize`` holds."""
+    arch = cfg.get("architecture", cfg)
+    trn = arch.get("training", {})
     share = validate_batch_memory_share(float(trn.get("batchMemoryShare", 0.5)))
 
     avail = available_device_memory_bytes(device) if memory_bytes is None else max(1, int(memory_bytes))
