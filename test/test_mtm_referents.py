@@ -226,7 +226,7 @@ def test_content_association_requires_exact_containment_in_both_menus(case):
     assert (17 in choices) == allowed
     state = STMChunks.empty(1, 8, len(atoms))
     state, at = STMChunks.deposit(state, candidate[None], torch.tensor([True]),
-                                  identity=17, order=1, grammar_order=0)
+                                  identity=17, order=1, grammar_order=0, named=True)
     valid = STMChunks.bind_menu(state, mention[None,None])[-1]
     assert bool(valid[0,0,int(at)+1]) == allowed
 
@@ -236,6 +236,6 @@ def test_content_association_ignores_form_and_location():
     state = STMChunks.empty(1, 8, 6)
     candidate = torch.tensor([[1., 0., 1., 0., .2, .8]])
     mention = torch.tensor([[[0., 1., 0., 1., .2, 0.]]])
-    state, at = STMChunks.deposit(state, candidate, torch.tensor([True]), identity=17)
+    state, at = STMChunks.deposit(state, candidate, torch.tensor([True]), identity=17, named=True)
     codebook = SimpleNamespace(mereology=SimpleNamespace(percept_event_width=4))
     assert bool(STMChunks.bind_menu(state, mention, codebook=codebook)[-1][0,0,int(at)+1])

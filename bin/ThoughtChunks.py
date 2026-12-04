@@ -87,7 +87,7 @@ def read(stm, when, row):
     return with_slots(meaning, open_slots(meaning), pair=pair)
 
 
-def put(stm, meaning, when=None, row=0, *, pin=False, existing=False):
+def put(stm, meaning, when=None, row=0, *, existing=False):
     state = stm.state
     if meaning.roles.shape[-1] != state[0].shape[-1]:
         raise ValueError('thought content differs from the constructed STM width')
@@ -107,12 +107,14 @@ def put(stm, meaning, when=None, row=0, *, pin=False, existing=False):
             raise ValueError('a new thought idea takes its .when from model time')
         _, available = chunks.allocate_chunk(state, gate)
         if int(available[row]) < 0:
-            raise OverflowError('thought focus cannot exceed the constructed STM capacity')
+            # With every node of the tree held the new node is dropped: the
+            # idea is not placed and keeps no address in STM.
+            return meaning
         when = _next_when(stm, row)
         if int(chunks.locate(state, when, band=chunks.WHEN)[row]) >= 0:
             raise ValueError('thought .when address is already occupied; use existing=True to update')
         state, index = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
-            where=(-1.,) * WHERE_WIRES, when=when, truth=pair, stack=pin)
+            where=(-1.,) * WHERE_WIRES, when=when, truth=pair)
         if int(index[row]) < 0:
             raise OverflowError('thought focus cannot exceed the constructed STM capacity')
     meaning = retain(stm, meaning, when, row, int(index[row]), pair=pair)
@@ -143,30 +145,17 @@ def begin(memory, meaning, row):
     for reference in dict.fromkeys(meaning.role_refs):
         if reference is not None and reference[0] == 'chunk':
             read(stm, reference[1], row)
-    return bindings(put(stm, meaning, row=row, pin=True))['_chunk_when']
-
-
-def release(memory, when, row):
-    stm = getattr(memory, '_thought_stm', None)
-    if stm is None:
-        return
-    index = _index(stm, when, row)
-    state = stm.state
-    gate = torch.arange(len(index), device=index.device) == row
-    position = state[chunks.STACK][row, index[row]]
-    result = list(state)
-    result[chunks.STACK] = torch.where(gate[:, None] & (state[chunks.STACK] > position),
-                                      state[chunks.STACK] - 1, state[chunks.STACK])
-    result[chunks.STACK] = chunks.write(result[chunks.STACK], index, torch.full_like(index, -1), gate)
-    result[chunks.DEPTH] = (result[chunks.STACK] >= 0).sum(-1)
-    stm.set_state(tuple(result))
+    return bindings(put(stm, meaning, row=row)).get('_chunk_when')
 
 
 def _write_serial(context, value):
-    """Write the selected content into the episode's pinned focus."""
+    """Write the selected content into the episode's focus node; where the
+    focus was dropped (the tree held every node) the write is dropped."""
     stm, when, row = context.stm, context.focus_when, context.row
-    if stm is None or when is None:
+    if stm is None:
         raise ValueError('serial write requires an open addressed focus chunk')
+    if when is None:
+        return value
     if bindings(value).get('_producing_operation') == 'infer' and not open_slots(value):
         alternatives = []
         matching = []

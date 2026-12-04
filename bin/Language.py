@@ -1247,15 +1247,16 @@ class Grammar:
 
     def _read_compose_operators(self, section_dict):
         """The compose loop's operators declared in ``<compose>`` by
-        ``<operator>name</operator>``: ``attend`` and ``done``, one taken at
-        each round. They are not rules of the chart; the model holds both
-        whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``)."""
+        ``<operator>name</operator>``: ``attend``, ``done`` and ``next``, one
+        taken at each round. They are not rules of the chart; the model holds
+        each whatever the grammar declares (``LanguageSpace.LOOK_OPERATORS``,
+        ``LanguageSpace.TREE_OPERATORS``)."""
         if not isinstance(section_dict, dict):
             return
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done')
+        unknown = [name for name in names if name not in ('attend', 'done', 'next')
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
@@ -11482,12 +11483,17 @@ class LanguageSpace(nn.Module):
     # The compose loop's two operators: ``attend`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
     LOOK_OPERATORS = ('attend', 'done')
+    # The operators of the STM tree that are not rules: ``next`` moves a
+    # row's place one link on along the vine (:meth:`Memory.STMChunks.advance`).
+    # Every model holds it.
+    TREE_OPERATORS = ('next',)
 
     def _configure_rule_availability(self):
         """One running flag for each operator the model holds, by its name:
         the compose rules and the walk's generate rules (§19.135, 6), the
-        compose loop's ``attend`` and ``done``, ``interpret``, and each
-        thought operator of the grammar's ``<thought>`` section. An operator
+        compose loop's ``attend`` and ``done``, ``interpret``, each thought
+        operator of the grammar's ``<thought>`` section, and the tree's
+        ``next``. An operator
         that does not run is never taken: a rule is on neither the compose
         chooser's menu nor the walk's, ``attend`` and ``done`` are not chosen
         at a round, ``interpret`` is not taken at a look, and a thought
@@ -11520,7 +11526,8 @@ class LanguageSpace(nn.Module):
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
         base = tuple(n for n in grammar_names if n != 'name') + common
-        names = tuple(dict.fromkeys((*base, *delimiters, *self.generate_operators, *kinds)))
+        names = tuple(dict.fromkeys((*base, *delimiters, *self.generate_operators, *kinds,
+                                     *self.TREE_OPERATORS)))
         # Positional checkpoints from before operator names were saved.
         self._pre_delimiter_rules = tuple(dict.fromkeys((*base, *kinds)))
         self._post_delimiter_rules = tuple(dict.fromkeys((*base, *kinds, *delimiters, *self.generate_operators)))

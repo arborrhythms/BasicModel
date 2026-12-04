@@ -82,11 +82,11 @@ def word_case(paired):
     if paired:
         candidate[10:] = .8
     state = C.empty(1, 8, width)
-    state, seat = C.deposit(state, candidate[None], torch.tensor([True]), identity=7, order=1)
+    state, seat = C.deposit(state, candidate[None], torch.tensor([True]), identity=7, order=1, named=True)
     word = candidate.clone()
     word[:2] = torch.tensor([.9, .1])
     state, physical = C.deposit(state, word[None], torch.tensor([True]),
-        identity=11, order=0, stack=True, activation=torch.ones(1))
+        identity=11, order=0, activation=torch.ones(1))
     state = list(state)
     state[C.TRUTH][0, physical] = 1
     state = tuple(state)
@@ -133,7 +133,7 @@ def test_object_lookup_uses_the_same_timeline_and_reader_as_refresh():
     from ReferenceContext import bind_content
     from Memory import STMChunks as C
     state, physical, seat, word, candidate, inputs, interpreter = word_case(True)
-    state, held = C.deposit(state, (candidate*.5)[None], torch.tensor([True]), identity=5, order=1)
+    state, held = C.deposit(state, (candidate*.5)[None], torch.tensor([True]), identity=5, order=1, named=True)
     before = tuple(value.clone() for value in state)
     result = bind_content(word[None, None], torch.tensor([[0]]), word_source=torch.tensor([[-1]]),
         inputs=inputs, interpreter=interpreter, chunks=state, physical=physical[:, None])
@@ -183,12 +183,12 @@ def test_object_menu_preserves_code_presence_and_pair_gradients():
         assert a.any()
 
 
-def test_off_stack_symbol_reader_has_refresh_precedence():
+def test_named_symbol_reader_has_refresh_precedence():
     from Memory import STMChunks as C
     from ReferenceContext import bind_content
     state, physical, _, word, candidate, inputs, interpreter = word_case(True)
-    state, earlier = C.deposit(state, (candidate*.5)[None], torch.tensor([True]), identity=5, order=1)
-    state, preferred = C.deposit(state, (candidate*.75)[None], torch.tensor([True]), identity=5, order=1)
+    state, earlier = C.deposit(state, (candidate*.5)[None], torch.tensor([True]), identity=5, order=1, named=True)
+    state, preferred = C.deposit(state, (candidate*.75)[None], torch.tensor([True]), identity=5, order=1, named=True)
     state = list(state)
     state[C.REFS] = state[C.REFS].clone()
     state[C.REFS][0, int(earlier), 0, 0] = C.OCCURRENCE

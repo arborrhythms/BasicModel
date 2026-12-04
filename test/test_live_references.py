@@ -227,9 +227,9 @@ def test_operation_runs_on_the_selected_occurrence_eager_and_compiled():
         _model=SimpleNamespace(symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(when_start=None)))))
     from Memory import STMChunks as chunks
     state=chunks.empty(1,8,4)
-    state,_=chunks.deposit(state,prior[None],torch.tensor([True]),identity=5)
-    state,_=chunks.deposit(state,first[None],torch.tensor([True]),identity=5,order=1,stack=True)
-    state,_=chunks.deposit(state,second[None],torch.tensor([True]),order=1,stack=True)
+    state,_=chunks.deposit(state,prior[None],torch.tensor([True]),identity=5,named=True)
+    state,_=chunks.deposit(state,first[None],torch.tensor([True]),identity=5,order=1)
+    state,_=chunks.deposit(state,second[None],torch.tensor([True]),order=1)
     scope=torch.zeros(1,8,2,dtype=torch.long)
     scope[:,:,1]=-1
     scope[0,:2,1]=torch.tensor([3,5])

@@ -139,7 +139,7 @@ def entry_set(store, row):
 
 
 def held_rows(store, stm, row):
-    """The rows of ``store`` that a chunk on the stack of STM's stream ``row``
+    """The rows of ``store`` that a node of STM's tree for stream ``row``
     holds."""
     if stm is None or not hasattr(stm, 'state'):
         return ()
@@ -148,7 +148,7 @@ def held_rows(store, stm, row):
     if not 0 <= row < state[0].shape[0]:
         return ()
     refs, read = state[chunks.REFS][row, :, 0], state[chunks.READ][row]
-    stacked = state[chunks.STACK][row] >= 0
+    stacked = chunks.held(state)[row]
     held = []
     for (kind, name), count, on in zip(refs.tolist(), read.tolist(), stacked.tolist()):
         if count > 0 and on and kind == chunks.OCCURRENCE:

@@ -251,7 +251,7 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     # (sigma-pi §21, rule 60); the row is pushed above it.
     assert not store.meaning_of(row).extension
     from ThoughtChunks import put
-    put(owner.stm, question, row=0, pin=True)
+    put(owner.stm, question, row=0)
     opened = reader.query(question, max_records=8, work=QueryWorkBudget(128))
     assert opened['value'] is None and opened['pushed']
     from ThoughtChunks import read

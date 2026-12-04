@@ -424,7 +424,6 @@ def prepare_host_stage(model, batch_size):
 
 def _stage_tensor(model, state, present):
     """Compiled fullgraph tensor staging of prepended MTM symbols."""
-    from Memory import STMChunks as chunks
     isp = model.inputSpace
     entries = isp.symbol_entries
     store = model.symbolSpace.ltm_store
@@ -432,7 +431,6 @@ def _stage_tensor(model, state, present):
     stamp = model.present_code().to(state[0])
     B = state[0].shape[0]
     P = entries.prepend
-    device = state[0].device
     valid = entries._host_valid[:B] & present[:, None]
     ids = entries._host_ids[:B]
     rows = entries._host_rows[:B]
@@ -475,56 +473,15 @@ def _stage_tensor(model, state, present):
         tl_full = torch.cat((tl_full, entries.timelines[B:]), dim=0)
     entries.timelines = tl_full
 
-    staged0 = torch.zeros_like(state[chunks.READ], dtype=torch.bool)
-    stamp_b = stamp.expand(B, 4)
-    col_positions = torch.arange(state[0].shape[1], device=device)[None]
-
-    def cond(c, staged, *st):
-        return (c < P) & valid.index_select(1, c.clamp_max(P - 1).unsqueeze(0)).squeeze(1).any()
-
-    def body(c, staged, *st):
-        col = c.clamp_max(P - 1).unsqueeze(0)
-        gate = valid.index_select(1, col).squeeze(1)
-        val_c = values.index_select(1, col).squeeze(1)
-        where_c = wheres.index_select(1, col).squeeze(1)
-        id_c = ids.index_select(1, col).squeeze(1)
-        tl_c = timelines.index_select(1, col).squeeze(1)
-        order_c = orders.index_select(1, col).squeeze(1)
-        row_c = rows.index_select(1, col).squeeze(1)
-        ref_c = refs.index_select(1, col).squeeze(1)
-        match = ((st[chunks.IDENTITY] == id_c[:, None])
-                 & (st[chunks.TIMELINE] == tl_c[:, None])
-                 & (st[chunks.STACK] < 0)
-                 & ((st[chunks.REFS][:, :, 0, 0] == chunks.SYMBOL)
-                    | (st[chunks.REFS][:, :, 0, 0] == chunks.IDENTITY_REF)))
-        has_match = match.any(-1)
-        match_idx = match.long().argmax(-1)
-        gate_ex = gate & has_match
-        st_ex = list(st)
-        for field, member in ((chunks.BUFFER, val_c), (chunks.WHERE, where_c),
-                              (chunks.WHEN, stamp_b), (chunks.REFS, ref_c),
-                              (chunks.ORDERS, order_c), (chunks.ROWS, row_c)):
-            st_ex[field] = chunks.write(st_ex[field], match_idx, member, gate_ex)
-        st_ex = chunks.read(tuple(st_ex), match_idx, gate_ex)
-        gate_dep = gate & ~has_match
-        st_dep, dep_idx = chunks.deposit(
-            st_ex, val_c, gate_dep,
-            order=order_c, row=row_c, refs=ref_c, identity=id_c,
-            timeline=tl_c, where=where_c, when=stamp_b)
-        idx = torch.where(gate_ex, match_idx, torch.where(gate_dep, dep_idx, -1))
-        staged = staged | ((col_positions == idx[:, None]) & (idx[:, None] >= 0) & gate[:, None])
-        return (c + 1, staged, *st_dep)
-
-    _, staged, *state = torch.while_loop(cond, body, (torch.zeros((), dtype=torch.long, device=device), staged0, *state))
-    indices = col_positions.expand_as(staged)
-    return chunks.read(tuple(state), indices, staged)
+    # The field lives in the symbol entries; STM holds the tree alone.
+    return state
 
 
 def stage(model, state, present):
-    """Host boundary: prepend live identities, then deposit them off stack."""
+    """Host boundary: prepend live identities to the symbol entries. STM
+    holds the tree alone; nothing of the field is placed in it."""
     if torch.compiler.is_compiling():
         return _stage_tensor(model, state, present)
-    from Memory import STMChunks as chunks
     owner, isp = model._concept_owner(), model.inputSpace
     entries = isp.symbol_entries
     store, pool = model.symbolSpace.ltm_store, owner.mtm
@@ -538,7 +495,6 @@ def stage(model, state, present):
             setattr(entries, field, value)
         value[:, :entries.prepend].fill_(0 if value.is_floating_point() else -1)
     entries.timelines.zero_()
-    staged = torch.zeros_like(state[chunks.READ], dtype=torch.bool)
     for b in range(state[0].shape[0]):
         if not bool(present[b]):
             continue
@@ -557,8 +513,7 @@ def stage(model, state, present):
             continue
         batch_ids, batch_rows, batch_orders = [], [], []
         batch_values, batch_wheres = [], []
-        gate = torch.arange(len(present), device=state[0].device) == b
-        for column, (key, timeline) in enumerate(choices):
+        for key, timeline in choices:
             token = pool.entries[key]
             identity = token.symbol if token.symbol is not None else token.transient
             if identity is None:
@@ -579,32 +534,6 @@ def stage(model, state, present):
             batch_orders.append(order)
             batch_values.append(value)
             batch_wheres.append(where)
-            refs = state[chunks.REFS].new_zeros(len(present), 2, 2)
-            refs[:, 0, 0] = chunks.SYMBOL if token.symbol is not None else chunks.IDENTITY_REF
-            refs[:, 0, 1] = identity
-            refs[:, 1, 0] = chunks.IDENTITY_REF if token.order is not None else chunks.OCCURRENCE
-            refs[:, 1, 1] = key[-1]
-            # Copying the working value from MTM is an arrival/read. Merely
-            # enumerating the subsequent bind menu does not read this seat.
-            match = ((state[chunks.IDENTITY][b] == identity) & (state[chunks.TIMELINE][b] == timeline)
-                     & (state[chunks.STACK][b] < 0)
-                     & ((state[chunks.REFS][b, :, 0, 0] == chunks.SYMBOL)
-                        | (state[chunks.REFS][b, :, 0, 0] == chunks.IDENTITY_REF)))
-            if bool(match.any()):
-                index = torch.full((len(present),), int(match.long().argmax()), device=state[0].device)
-                result = list(state)
-                for field, member in ((chunks.BUFFER, value), (chunks.WHERE, where), (chunks.WHEN, stamp), (chunks.REFS, refs[b]),
-                        (chunks.ORDERS, state[chunks.ORDERS].new_tensor(order)),
-                        (chunks.ROWS, state[chunks.ROWS].new_tensor(row_id))):
-                    result[field] = chunks.write(result[field], index, member.expand(len(present), *member.shape), gate)
-                state = tuple(result)
-                state = chunks.read(state, index, gate)
-            else:
-                state, index = chunks.deposit(state, value.expand(len(present), -1), gate,
-                    order=order, row=row_id, refs=refs, identity=identity, timeline=timeline,
-                    where=where, when=stamp)
-            if int(index[b]) >= 0:
-                staged[b, index[b]] = True
         width_k = len(choices)
         ids_t = entries.concept_ids.new_tensor(batch_ids)
         rows_t = entries.concept_rows.new_tensor(batch_rows)
@@ -621,8 +550,4 @@ def stage(model, state, present):
         entries.lookup_atoms[b, :width_k] = torch.stack(batch_values, 0)
         entries.lookup_sentence_ids[b, :width_k] = model._open_sentence_slot
         entries.timelines[b, :width_k] = entries.timelines.new_tensor([tl for _, tl in choices])
-    # The leading field arrives at one boundary. Its order in the array is
-    # event order, not an artificial sequence of attention reads.
-    indices = torch.arange(state[0].shape[1],device=state[0].device)[None].expand_as(staged)
-    state = chunks.read(state,indices,staged)
     return state

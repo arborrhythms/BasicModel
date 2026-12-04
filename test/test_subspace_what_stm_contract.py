@@ -1242,7 +1242,8 @@ def _shared_compose(model):
              torch.zeros(1, 2, dtype=torch.long), torch.full((1, 2), -1, dtype=torch.long),
              torch.ones(1, 2))
     from chunk_fixtures import from_stack
-    state = from_stack(*state)
+    # Room in the tree for the node a rule makes over the two.
+    state = from_stack(*state, nodes=3)
     choice = model.languageSpace.choose_operation(state, torch.tensor([True]), slots=1, sample=False)
     return state, choice
 

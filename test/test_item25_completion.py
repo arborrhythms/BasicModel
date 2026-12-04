@@ -776,7 +776,7 @@ def test_compose_leaf_decisions_match_eager_and_compiled(tmp_path):
 
     def leaf(value, identity, order):
         state = chunks.empty(1, 4, 2)
-        state, _ = chunks.deposit(state, value, torch.tensor([True]), identity=identity, order=order, stack=True)
+        state, _ = chunks.deposit(state, value, torch.tensor([True]), identity=identity, order=order)
         scope = empty_scope(state[0])
         scope[0, 0, 1] = identity
         scope[0, 0, SOURCE] = -1

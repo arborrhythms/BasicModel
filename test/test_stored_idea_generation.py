@@ -192,7 +192,7 @@ def test_live_inverse_snapshot_is_bounded_detached_and_excludes_singletons():
     for n in (1, 2, 3, 4):
         value = words[:, :n].sum(1).requires_grad_()[:, None]
         from Memory import STMChunks as chunks
-        state,_ = chunks.deposit(chunks.empty(1,8,4),value[:,0],torch.tensor([True]),stack=True)
+        state,_ = chunks.deposit(chunks.empty(1,8,4),value[:,0],torch.tensor([True]))
         support = torch.zeros(1,8,4,dtype=torch.bool)
         support[:,0] = torch.tensor([i < n for i in range(4)])
         snapshot.observe(state, torch.tensor([True]), support)

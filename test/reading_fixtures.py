@@ -335,7 +335,7 @@ def commit_reading(language, registry, entry, store, *, discourse=None, sid=0,
     stm = STMChunks.empty(1,8,width,device=entry.leaves.device,dtype=entry.leaves.dtype)
     for index in reversed(range(3)):
         if bool(entry.end_state[index].ne(0).any()):
-            stm,_ = STMChunks.deposit(stm,entry.end_state[index:index+1],torch.tensor([True]),stack=True,order=0)
+            stm,_ = STMChunks.deposit(stm,entry.end_state[index:index+1],torch.tensor([True]),order=0)
     lang = [torch.zeros(1, 1) for _ in range(23)]
     lang[6] = torch.zeros(1, sid + 1, width)
     lang[10] = entry.end_state.reshape(1, 1, 3 * width).expand(1, sid + 1, -1).clone()

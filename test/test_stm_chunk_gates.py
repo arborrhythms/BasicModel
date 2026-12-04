@@ -53,7 +53,7 @@ def test_bind_menu_at_each_order_and_kept_mention_commit(monkeypatch,order):
     state = prepend(f,(),1)
     # §50: both eligible identities are parts of the mention's meaning.
     mention = (torch.eye(w)[0]+torch.eye(w)[1]).reshape(1,1,w)
-    state,_ = chunks.deposit(state,mention[:,0],torch.tensor([True]),stack=True,order=order)
+    state,_ = chunks.deposit(state,mention[:,0],torch.tensor([True]),order=order)
     age = state[chunks.READ].clone()
     bind = next(rule for rule in f.binary if rule.method_name == 'bind')
     menu = prepare_operands(mention.expand(1,2,w),torch.full((1,2),-1),torch.zeros(1,2,dtype=torch.long),
@@ -83,7 +83,7 @@ def test_bind_menu_at_each_order_and_kept_mention_commit(monkeypatch,order):
     assert item['written_node'].order == order
 
 
-def test_content_cue_reenters_shared_chunks_with_stored_stamp_and_identities():
+def test_content_cue_is_pushed_at_the_end_of_the_vine_with_stored_stamp_and_identities():
     from test_layout_removal import pending_chain
     from Memory import ShortTermMemory
     from Queries import ThoughtLTMCapability
@@ -93,7 +93,7 @@ def test_content_cue_reenters_shared_chunks_with_stored_stamp_and_identities():
     from clock_fixtures import for_stm
     clock = for_stm(owner.stm)
     for key in tuple(owner.mtm.entries):owner.mtm.forget(key)
-    for number in range(1,9):
+    for number in range(1,8):
         state,_ = chunks.deposit(owner.stm.state,torch.full((1,16),number/10),torch.tensor([True]))
         owner.stm.set_state(state)
     old = owner.stm.state[chunks.READ].clone()
@@ -106,14 +106,15 @@ def test_content_cue_reenters_shared_chunks_with_stored_stamp_and_identities():
     state = owner.stm.state
     when = clock.when_encoding.encode(clock.present())
     torch.testing.assert_close(store.entry_time(chain),stored_time,rtol=0,atol=0)
-    assert state[chunks.REFS][0,0,0].tolist() == [chunks.RELATION,chain[1]]
-    torch.testing.assert_close(state[chunks.WHEN][0,0],when,rtol=0,atol=0)
-    torch.testing.assert_close(state[0][0,0,store.when_start:store.when_start+4],when,rtol=0,atol=0)
-    assert state[chunks.READ][0,0] > old.max()
-    assert int(chunks.at(state)[0]) == 0
+    assert state[chunks.REFS][0,7,0].tolist() == [chunks.RELATION,chain[1]]
+    torch.testing.assert_close(state[chunks.WHEN][0,7],when,rtol=0,atol=0)
+    torch.testing.assert_close(state[0][0,7,store.when_start:store.when_start+4],when,rtol=0,atol=0)
+    assert state[chunks.READ][0,7] > old.max()
+    assert int(chunks.at(state)[0]) == 7
     assert all(owner.mtm.token_of(store.occurrence_of(row)) is not None for row in rows)
-    state,index = chunks.deposit(state,torch.full((1,16),.9),torch.tensor([True]),stack=True)
-    assert index.tolist() == [1]
+    # The tree now holds eight nodes; the next arrival is dropped.
+    state,index = chunks.deposit(state,torch.full((1,16),.9),torch.tensor([True]))
+    assert index.tolist() == [-1]
 
 
 def test_expired_and_promoted_transient_ids_cannot_alias_resident_chunks():
@@ -149,14 +150,14 @@ def test_unpublished_timeline_cannot_survive_as_a_recent_identity(monkeypatch):
     identity = f.cs.mtm.entries[key].transient
     state = chunks.empty(1,8,8)
     refs = torch.tensor([[[chunks.IDENTITY_REF,identity],[chunks.OCCURRENCE,key[-1]]]])
-    for stack in (False,True):
+    for named in (True,False):
         state,_ = chunks.deposit(state,torch.ones(1,8),torch.tensor([True]),
-            identity=identity,timeline=1,stack=stack,refs=refs)
+            identity=identity,timeline=1,refs=refs,named=named)
     result = f.cs.components.reference_close.committed_chunks(state,dict(items=()),{},stream=0)
+    # Every node of the tree keeps its question and loses the trial identity.
     assert result[chunks.IDENTITY].eq(-1).all()
     assert result[chunks.TIMELINE].eq(0).all()
-    assert result[chunks.READ][0,0] == 0
-    assert result[1].item() == 1 and result[0][0,1].eq(1).all()
+    assert result[1].item() == 2 and result[0][0,:2].eq(1).all()
 
 
 def test_prepend_transients_do_not_prime_or_place_and_promoted_symbol_registers(monkeypatch):
@@ -231,7 +232,7 @@ def test_retired_modules_and_transient_checkpoint_version():
         pool.restore(state)
 
 
-def test_restaging_reads_live_values_once_without_reading_the_menu(monkeypatch):
+def test_staging_fills_the_symbol_entries_and_leaves_the_tree(monkeypatch):
     from test_clause_acceptance import SentenceFixture
     f = SentenceFixture(monkeypatch)
     w = f.cs.nDim  # the fixture's concept width (_D)
@@ -244,19 +245,22 @@ def test_restaging_reads_live_values_once_without_reading_the_menu(monkeypatch):
         symbolSpace=SimpleNamespace(ltm_store=f.store),_open_sentence_slot=0)
     from clock_fixtures import install
     install(model)
-    state = stage(model,chunks.empty(1,8,w),torch.tensor([True]))
-    index = int((state[chunks.IDENTITY][0] >= 0).nonzero()[0])
+    empty = chunks.empty(1,8,w)
+    state = stage(model,empty,torch.tensor([True]))
+    identity = f.cs.mtm.entries[key].transient
+    assert int(entries.concept_ids[0,0]) == identity
+    torch.testing.assert_close(entries.lookup_atoms[0,0],f.store.slots[row].to(entries.lookup_atoms),rtol=0,atol=0)
+    # STM holds the tree alone: staging places nothing in it and reads nothing.
+    for before,after in zip(empty,state):
+        torch.testing.assert_close(after,before,rtol=0,atol=0)
     for i in range(1,8):
         state,_ = chunks.deposit(state,torch.full((1,w),i/10),torch.tensor([True]))
-    previous = state[chunks.READ].clone()
+    previous = tuple(value.clone() for value in state)
     state = stage(model,state,torch.tensor([True]))
-    assert state[chunks.READ][0,index] > previous.max()
-    torch.testing.assert_close(state[chunks.READ][0,1:],previous[0,1:],rtol=0,atol=0)
-    age = state[chunks.READ].clone()
-    chunks.bind_menu(state,torch.ones(1,1,w))
-    torch.testing.assert_close(state[chunks.READ],age,rtol=0,atol=0)
-    state,arrived = chunks.deposit(state,torch.ones(1,w),torch.tensor([True]),stack=True)
-    assert arrived.tolist() == [1]
+    for before,after in zip(previous,state):
+        torch.testing.assert_close(after,before,rtol=0,atol=0)
+    state,arrived = chunks.deposit(state,torch.ones(1,w),torch.tensor([True]))
+    assert arrived.tolist() == [7]
 
 
 @pytest.mark.parametrize('admission_order', ((0, 1, 2, 3), (3, 2, 1, 0)))
@@ -283,7 +287,8 @@ def test_prepend_breaks_equal_time_ties_by_admission_and_keeps_event_recency(mon
     state = stage(model, chunks.empty(1, 8, w), torch.tensor([True]))
     expected = [pool.entries[key].transient for key in admitted]
     assert entries.concept_ids[0, :4].tolist() == expected
-    assert chunks.bind_menu(state, torch.ones(1, 1, w))[1][0, 0, 1:5].tolist() == expected
+    # The field stays in the symbol entries; the tree offers none of it.
+    assert int(chunks.bind_menu(state, torch.ones(1, 1, w))[-1].sum()) == 1
 
     # A later event still outranks the tie; its older peers keep admission order.
     pool.event(admitted[-1], admitted[-1], verb=1, role=0, when=8)

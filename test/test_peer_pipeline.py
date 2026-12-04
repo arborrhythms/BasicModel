@@ -68,7 +68,8 @@ def test_language_chooses_and_conceptual_space_alone_applies_stm_update(monkeypa
              torch.tensor([[.9, .8, .7], [.6, 0., 0.]]))
     from chunk_fixtures import from_stack
     from Memory import STMChunks
-    state = from_stack(*state)
+    # Room in the tree for the nodes the rules make.
+    state = from_stack(*state, nodes=5)
     before = tuple(value.clone() for value in state)
     versions = tuple(value._version for value in state)
     gate = torch.tensor([True, False])
@@ -80,18 +81,18 @@ def test_language_chooses_and_conceptual_space_alone_applies_stm_update(monkeypa
     next_view = STMChunks.stack_view(next_state)
     for actual, expected in zip(state, before):
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
-    torch.testing.assert_close(next_view[0][0], torch.tensor([[4., 6.], [5., 6.], [0., 0.]]))
+    torch.testing.assert_close(next_view[0][0, :3], torch.tensor([[4., 6.], [5., 6.], [0., 0.]]))
     torch.testing.assert_close(next_view[1], torch.tensor([2, 1]))
-    torch.testing.assert_close(next_view[2][0], torch.tensor([2, 0, -1]))
-    torch.testing.assert_close(next_view[3][0], torch.tensor([5, 0, -1]))
-    torch.testing.assert_close(next_view[4][0], torch.tensor([-1, 10, -1]))
+    torch.testing.assert_close(next_view[2][0, :3], torch.tensor([2, 0, -1]))
+    torch.testing.assert_close(next_view[3][0, :3], torch.tensor([5, 0, -1]))
+    torch.testing.assert_close(next_view[4][0, :3], torch.tensor([-1, 10, -1]))
     with torch.no_grad():
         layer.stand_in.unary.fill_(-100)
     unary = language.choose_operation(next_state, gate, slots=1)
     assert unary.kind.tolist() == [2, 0]
     assert unary.position[0] == 1  # the older of the two slots
     final = STMChunks.stack_view(ConceptualSpace.apply_language_choice(next_state, unary))
-    torch.testing.assert_close(final[0][0], torch.tensor([[4., 6.], [-5., -6.], [0., 0.]]))
+    torch.testing.assert_close(final[0][0, :3], torch.tensor([[4., 6.], [-5., -6.], [0., 0.]]))
     torch.testing.assert_close(final[1], next_view[1])
     assert final[3][0, 1] == 1
 

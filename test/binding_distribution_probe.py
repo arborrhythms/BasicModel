@@ -31,7 +31,7 @@ def retained_bank_distributions(model):
             for index in range(count):
                 state,_ = chunks.deposit(state,points[index:index+1],active,
                     order=order,identity=ids[index:index+1])
-            state,_ = chunks.deposit(state,points[-1:],active,stack=True,order=order)
+            state,_ = chunks.deposit(state,points[-1:],active,order=order)
             from ReferenceContext import ReferenceBank
             bank = ReferenceBank(torch.full((1,1),-1,device=like.device),like.new_zeros(1,1,width),
                 torch.zeros(1,1,dtype=torch.bool,device=like.device),torch.zeros(1,1,dtype=torch.bool,device=like.device),

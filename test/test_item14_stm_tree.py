@@ -1,0 +1,231 @@
+"""STM as one rooted tree for each row (item 1.4, sections 3.3 and 3.4).
+
+Each test is one bullet: the vine counted from the head with the newest at
+the end, the circle, the push and its drop with eight held, a binary and a
+unary rule at the end of the vine, inorder reading, swap by content, the
+inverse of a unary, ``next`` round the circle, and the two resets.
+"""
+from types import SimpleNamespace
+
+import torch
+
+from Memory import STMChunks as C
+from Memory import ShortTermMemory
+
+WIDTH = 8
+
+
+def empty(batch=2):
+    return C.empty(batch, 8, WIDTH)
+
+
+def word(token, batch=2):
+    value = torch.zeros(batch, WIDTH)
+    value[:, token % WIDTH] = token
+    return value
+
+
+def push(state, token, gate):
+    return C.deposit(state, word(token, len(gate)), gate, order=token)[0]
+
+
+def choice(kind, gate, *, candidate=None, position=0, local_op=0):
+    batch = len(gate)
+    return SimpleNamespace(applied=gate, kind=torch.full((batch,), kind), position=torch.full((batch,), position),
+                           candidate=torch.zeros(batch, WIDTH) if candidate is None else candidate,
+                           order=None, head_role=None, stack_arity=torch.full((batch,), 2),
+                           identity=None, chunk=None, local_op=torch.full((batch,), local_op))
+
+
+def tokens(state, nodes):
+    """The order recorded at each node: a word's token."""
+    return [int(state[C.ORDERS][0, n]) for n in nodes]
+
+
+def read_order(state, row=0):
+    order = C.inorder(state)[row]
+    return [int(state[C.ORDERS][row, n]) for n in order.tolist() if n >= 0]
+
+
+def three(gate=None):
+    gate = torch.tensor([True, True]) if gate is None else gate
+    state = empty()
+    for token in (10, 11, 12):
+        state = push(state, token, gate)
+    return state
+
+
+def test_vine_counted_from_head_newest_at_end():
+    state = three()
+    head = C.at(state, int(state[C.DEPTH][0]) - 1)
+    assert int(state[C.DEPTH][0]) == 3
+    assert int(state[C.STACK][0, head[0]]) == 0
+    assert tokens(state, [int(head[0]), int(C.at(state)[0])]) == [10, 12]
+    assert int(state[C.STACK][0, C.at(state)[0]]) == 2
+    assert read_order(state) == [10, 11, 12]
+
+
+def test_end_links_to_head_and_walk_comes_round():
+    state = three()
+    links = C.links(state)
+    end, head = C.at(state)[0], C.at(state, 2)[0]
+    assert int(links[0, end]) == int(head)
+    seen, node = [], int(head)
+    for _ in range(4):
+        seen.append(int(state[C.ORDERS][0, node]))
+        node = int(links[0, node])
+    assert seen == [10, 11, 12, 10]
+
+
+def test_push_drops_new_node_with_eight_held():
+    state = empty()
+    gate = torch.tensor([False, True])
+    for token in range(20, 28):
+        state = push(state, token, gate)
+    assert int(C.held(state)[1].sum()) == 8
+    before = tuple(value.clone() for value in state)
+    state, index = C.deposit(state, word(28), gate, order=28)
+    assert int(index[1]) == -1
+    for field in (C.STACK, C.CHILDREN, C.ORDERS, C.DEPTH):
+        assert torch.equal(state[field], before[field])
+    assert read_order(state, 1) == list(range(20, 28))
+
+
+def test_binary_rule_leaves_one_node_over_the_last_two():
+    state = three()
+    end, previous = int(C.at(state)[0]), int(C.at(state, 1)[0])
+    state = C.apply_choice(state, choice(1, torch.tensor([True, False]), candidate=torch.ones(2, WIDTH)))
+    node = int(C.at(state)[0])
+    assert int(state[C.DEPTH][0]) == 2 and int(state[C.DEPTH][1]) == 3
+    assert state[C.CHILDREN][0, node].tolist() == [previous, end]
+    assert int(C.held(state)[0].sum()) == 4
+    assert torch.equal(state[C.BUFFER][0, node], torch.ones(WIDTH))
+    assert int(state[C.STACK][0, end]) == -1 and int(state[C.STACK][0, previous]) == -1
+    assert read_order(state) == [10, 11, 12]
+    assert int(C.links(state)[0, node]) == int(C.at(state, 1)[0])
+
+
+def test_unary_rule_replaces_the_last_entry():
+    state = three()
+    end = int(C.at(state)[0])
+    state = C.apply_choice(state, choice(2, torch.tensor([True, True])))
+    node = int(C.at(state)[0])
+    assert state[C.CHILDREN][0, node].tolist() == [end, -1]
+    assert int(state[C.DEPTH][0]) == 3
+    assert read_order(state) == [10, 11, 12]
+
+
+def test_whole_sentence_reduces_to_one_node_at_the_root():
+    state = three()
+    for _ in range(2):
+        state = C.apply_choice(state, choice(1, torch.tensor([True, True])))
+    root = int(C.at(state)[0])
+    assert int(state[C.DEPTH][0]) == 1 and int(state[C.STACK][0, root]) == 0
+    assert int(C.held(state)[0].sum()) == 5
+    assert read_order(state) == [10, 11, 12]
+
+
+def test_rule_with_eight_held_places_nothing():
+    state = empty()
+    gate = torch.tensor([True, True])
+    for token in range(20, 28):
+        state = push(state, token, gate)
+    before = tuple(value.clone() for value in state)
+    state = C.apply_choice(state, choice(1, gate))
+    for field in (C.STACK, C.CHILDREN, C.BUFFER, C.DEPTH, C.READ):
+        assert torch.equal(state[field], before[field])
+
+
+def test_swap_by_content_exchanges_the_sides_of_a_binary_node():
+    state = three()
+    state = C.apply_choice(state, choice(1, torch.tensor([True, True]), candidate=word(11) + word(12)))
+    state = C.apply_choice(state, choice(1, torch.tensor([True, True]), candidate=word(10)))
+    # The query matches the node over (11 12), not the root.
+    query = word(11) + word(12)
+    state = C.apply_choice(state, choice(3, torch.tensor([True, False]), candidate=query))
+    assert read_order(state, 0) == [10, 12, 11]
+    assert read_order(state, 1) == [10, 11, 12]
+    state = C.apply_choice(state, choice(3, torch.tensor([True, False]), candidate=query))
+    assert read_order(state, 0) == [10, 11, 12]
+
+
+def test_swap_with_no_binary_node_changes_nothing():
+    state = three()
+    after = C.apply_choice(state, choice(3, torch.tensor([True, True]), candidate=word(11)))
+    assert torch.equal(after[C.CHILDREN], state[C.CHILDREN])
+    assert read_order(after) == [10, 11, 12]
+
+
+def test_next_walks_from_head_round_the_circle():
+    state = three()
+    gate = torch.tensor([True, False])
+    seen = []
+    for _ in range(4):
+        state = C.advance(state, gate)
+        seen.append(int(state[C.ORDERS][0, state[C.PLACE][0]]))
+    assert seen == [10, 11, 12, 10]
+    assert int(state[C.PLACE][1]) == -1
+
+
+def test_next_follows_a_place_a_rule_took():
+    state = three()
+    gate = torch.tensor([True, True])
+    for _ in range(3):
+        state = C.advance(state, gate)
+    state = C.apply_choice(state, choice(1, gate))
+    assert int(state[C.PLACE][0]) == int(C.at(state)[0])
+    state = C.advance(state, gate)
+    assert int(state[C.PLACE][0]) == int(C.at(state, 1)[0])
+
+
+def test_next_with_an_empty_tree_keeps_no_place():
+    state = C.advance(empty(), torch.tensor([True, True]))
+    assert state[C.PLACE].tolist() == [-1, -1]
+
+
+def test_soft_reset_clears_the_tree():
+    state = three()
+    state = C.apply_choice(state, choice(1, torch.tensor([True, True])))
+    state = C.advance(state, torch.tensor([True, True]))
+    state = C.soft_reset_rows(state, torch.tensor([True, False]))
+    assert int(C.held(state)[0].sum()) == 0 and int(state[C.DEPTH][0]) == 0
+    assert int(state[C.PLACE][0]) == -1 and int((state[C.READ][0] > 0).sum()) == 0
+    assert int(C.held(state)[1].sum()) == 4
+
+
+def test_hard_reset_clears_the_tree_and_the_discourse():
+    stm = ShortTermMemory(batch=2, capacity=8, concept_dim=WIDTH)
+    stm.set_state(three())
+    told = ((0., 0., 0., 1.), None)
+    stm._thought_contents = ((told, *stm._thought_contents[0][1:]), stm._thought_contents[1])
+    stm.clear(hard=False)
+    assert int(C.held(stm.state).sum()) == 0
+    assert stm._thought_contents[0][0] == told
+    stm.set_state(three())
+    stm.clear()
+    assert int(C.held(stm.state).sum()) == 0
+    assert stm._thought_contents[0][0] is None
+
+
+def test_kept_close_leaves_one_node():
+    state = three()
+    refs = torch.zeros(2, 2, 2, dtype=torch.long)
+    state = C.keep_close(state, torch.tensor([True, True]), refs=refs)
+    assert int(C.held(state)[0].sum()) == 1 and int(state[C.DEPTH][0]) == 1
+    assert read_order(state) == [12]
+
+
+def test_next_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
+    from Language import Grammar, LanguageSpace
+    from test_item17_places import model_for
+    holder = SimpleNamespace(compose_operators=())
+    Grammar._read_compose_operators(holder, {'operator': ['attend', 'done', 'next']})
+    assert holder.compose_operators == ('attend', 'done', 'next')
+    assert 'next' in LanguageSpace.TREE_OPERATORS
+    model = model_for(tmp_path, monkeypatch)
+    try:
+        language = model.languageSpace
+        assert 'next' in language.rule_names
+        assert bool(language.runs('next'))
+    finally:
+        model.End()

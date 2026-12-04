@@ -7,7 +7,7 @@ import torch
 from Memory import MemoryStore, ShortTermMemory, MediumTermMemory, LTM0, LTM1, STMChunks as chunks
 from Meaning import ConceptualMeaning
 from architecture import WHERE_WIRES
-from ThoughtChunks import put, read, release
+from ThoughtChunks import put, read
 from ThoughtReferences import bindings, with_slots
 
 
@@ -39,16 +39,17 @@ def test_thought_deposits_advance_when_with_empty_where_on_one_model_clock():
     assert model.present() == 3
 
 
-def test_thought_eviction_is_absent_by_when_for_read_and_release():
+def test_thought_with_a_full_tree_is_dropped_and_a_cleared_idea_is_absent_by_when():
     stm = ShortTermMemory(capacity=1, concept_dim=8)
     from clock_fixtures import for_stm
     for_stm(stm)
     old = bindings(put(stm, idea(), row=0))['_chunk_when']
-    put(stm, idea(), row=0)
+    dropped = put(stm, idea(), row=0)
+    assert '_chunk_when' not in bindings(dropped)
+    torch.testing.assert_close(read(stm, old, 0).roles, idea().roles)
+    stm.clear(hard=False)
     with pytest.raises(ValueError, match=r'absent at its .when'):
         read(stm, old, 0)
-    with pytest.raises(ValueError, match=r'absent at its .when'):
-        release(SimpleNamespace(_thought_stm=stm), old, 0)
 
 
 def test_thought_clock_restores_with_the_trial_and_advances_only_on_deposit():
@@ -57,14 +58,14 @@ def test_thought_clock_restores_with_the_trial_and_advances_only_on_deposit():
     from clock_fixtures import for_stm
     model = for_stm(stm)
     trial = ThoughtTrialState(model)
-    key = bindings(put(stm, idea(), row=0, pin=True))['_chunk_when']
-    with pytest.raises(OverflowError, match='capacity'):
-        put(stm, idea(), row=0)
+    key = bindings(put(stm, idea(), row=0))['_chunk_when']
+    # With the tree full the new idea is dropped and takes no time.
+    assert '_chunk_when' not in bindings(put(stm, idea(), row=0))
     assert model.present() == 1
     trial.restore()
     assert model.present() == 0
-    assert bindings(put(stm, idea(), row=0, pin=True))['_chunk_when'] == key
-    release(SimpleNamespace(_thought_stm=stm), key, 0)
+    assert bindings(put(stm, idea(), row=0))['_chunk_when'] == key
+    stm.clear(hard=False)
     from RowTime import HORIZON
     model.when_time.fill_(HORIZON)
     with pytest.raises(OverflowError, match='model time'):

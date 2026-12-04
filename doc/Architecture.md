@@ -886,9 +886,9 @@ map starts small on every concept and is taught from what it reads; no
 concept is declared for it to ask for.
 `attend` reads four things and maps them to the request (`RequestRead`):
 the sentence's open field; the trace, which is what the looks before left
-("The look cycle" below); the place of the last look; and the whole STM
-stack as the last look's shift and reduces left it, each of its entries, the
-top first, with the depth (`STMChunks.request_view`). The stack is read
+("The look cycle" below); the place of the last look; and the vine of the STM
+tree as the last look's shift and reduces left it, each of its entries, the
+end first, with its length (`STMChunks.request_view`). The stack is read
 through a weight of its own that starts at zero (`RequestRead.stack_weight`),
 so before any teaching the request is what it is without the stack. Each
 path of a sentence reads its own STM. It asks for the word level in general
@@ -1462,9 +1462,8 @@ window's rows ("Recall and answers" below) and pushes the best row onto the top 
 one row a query, with the time it was stored with ("Query
 should be a match against the most recent STM. That allows it to match a
 question, if there, or any other idea. The result will push the top LTM result
-onto the STM stack"). A row that a chunk on the stack already holds is left out;
-an idea kept at the last close is held off the stack, is matched, and is moved
-to the top. Nothing is published as the stream's knowing and no percept is read
+onto the STM stack"). The row is pushed at the end of the STM tree's vine; a row
+that a node of the tree already holds is left out. Nothing is published as the stream's knowing and no percept is read
 again: thought reads the recalled row from the top of the stack. Other streams
 are untouched, and rows without slots match nothing.
 
@@ -2758,7 +2757,9 @@ At the kept sentence boundary, observed members are collected across active stre
 
 ## One memory file and thought time
 
-[Memory.py](../bin/Memory.py) owns `STMChunks`' constants and functional operations,
+[Memory.py](../bin/Memory.py) owns `STMChunks`' constants and functional operations
+over each row's STM tree (the vine counted from the head, the end linked to the
+head, `stmCapacity` nodes in all, nothing held off the tree; [STM](STM.md#1-stm-data-model)),
 `ShortTermMemory` and its live buffers and shift/reduce scorer,
 `MediumTermMemory` with `Name`, `Token`, `Timeline` and `Event`, and `LTM0` and
 `LTM1`. `OccurrenceRows`, `ClauseRows` and `EntryRead` are read/write mixins in
@@ -2912,7 +2913,7 @@ The mechanism is described under "When" in [One where, one when, many whats](#on
 
 - *System 1 supplies it and System 2 narrows it.* `EpisodicMemory.stage` fills the slots from the kept path's field of understanding: the set the kept compose tree's `compose_extend` calls leave over the sentence's activations, which the open attention pass (`FamiliarTier.open_sentence`) and the input's knowing supply ("Extend and the field of understanding" below). So a row's slots are a few concepts of knowing, as the sentence's operators left them, kept; which of them fill the slots is not settled, and they are not the most active.
 - *System 2's boundary keeps it.* `BasicModel._commit_sentence` hands the slots to `ClauseRows.write_clause` with the row its kept close writes; a kept thought's row fills its slots from its own extension (`EpisodicMemory.for_meaning`). A close that writes only an `LTM1` relation keeps no slot.
-- *System 2 returns to it, and what returns is System 1's state.* A recall by content in the thought loop (`ThoughtLTMCapability.query`) matches the top of the STM stack against the window's rows by their slots and pushes the best row onto the stack (`EntryRead.push_recalled`), with its stored stamp, where thought reads it. "Query should be a match against the most recent STM ... The result will push the top LTM result onto the STM stack."
+- *System 2 returns to it, and what returns is System 1's state.* A recall by content in the thought loop (`ThoughtLTMCapability.query`) matches the end of the STM tree's vine against the window's rows by their slots and pushes the best row at the end of the vine (`EntryRead.push_recalled`), with its stored stamp, where thought reads it. "Query should be a match against the most recent STM ... The result will push the top LTM result onto the STM stack."
 - *Memory is read by content and by reference* (the thought grammar's recall, `infer` over `LTM1`, the taxonomy, the minted concepts). No read selects rows by time: `.when` stays as model time and as content inside an idea, and only a row's slots come back as a field.
 - *No learning rides on a slot.* It is stored detached, and a review books no loss of its own.
 

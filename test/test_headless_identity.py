@@ -64,19 +64,23 @@ def test_bind_menu_excludes_kept_headless_root():
     assert not bool(available[indices == top[:, None, None]].any())
 
 
-def test_headless_result_does_not_inherit_left_identity_with_off_stack_field():
+def test_headless_result_does_not_inherit_left_identity_with_a_named_field_node():
     """§50 item103: inheriting the left's identity is also an invalid repair."""
     walk = Walk((SimpleNamespace(method_name='conjunction', head_role=0),), ())
     left, right = torch.tensor([[.2, .3]]), torch.tensor([[.4, .1]])
     state = walk.empty(left, 8)
+    # The field is a named node at the head of the vine, before the operands.
+    field = torch.tensor([[.9, .8]])
+    stm, field_index = chunks.deposit(state[0], field, torch.tensor([True]),
+        refs=torch.tensor([[[chunks.RELATION, 7], [0, 0]]]), order=1, named=True)
+    state = (stm, *state[1:])
     state = walk.shift(state, left, word=11, index=0, order=1)
     identity = state[1][:, 0, IDENTITY].clone()
     assert identity.item() >= 0
-    field = torch.tensor([[.9, .8]])
-    stm, field_index = chunks.deposit(state[0], field, torch.tensor([True]),
-        identity=identity, refs=torch.tensor([[[chunks.RELATION, 7], [0, 0]]]), order=1)
-    assert chunks.gather(stm[chunks.STACK], field_index[:, None]).item() == -1
-    state = (stm, *state[1:])
+    stm = list(state[0])
+    stm[chunks.IDENTITY] = chunks.write(stm[chunks.IDENTITY], field_index, identity, torch.tensor([True]))
+    assert chunks.gather(stm[chunks.STACK], field_index[:, None]).item() == 0
+    state = (tuple(stm), *state[1:])
     state = walk.shift(state, right, word=12, index=1, order=0)
     result = torch.maximum(left, right)
     state = walk.apply(state, choice(result, head=0, order=0),

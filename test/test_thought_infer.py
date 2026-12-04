@@ -48,7 +48,7 @@ def operands(model, registry, store, refs, *, premise_pair=(.8, .2), rule_pair=(
     return (put(stm, premise, row=0), put(stm, rule_meaning, row=0), rule)
 
 
-def test_chunk_truth_exact_address_clear_and_episode_pin():
+def test_chunk_truth_exact_address_clear_and_episode_focus_on_the_tree():
     model, registry, store, refs = setup()
     stm, memory = model.conceptualSpace.stm, model._what_memory()
     focus = memory.thought_state().focus_when
@@ -59,12 +59,15 @@ def test_chunk_truth_exact_address_clear_and_episode_pin():
     deposited = []
     for number in range(10, 35):
         deposited.append(put(stm, idea(registry, refs[0], (.6, .2)), row=0))
+    # The tree holds eight nodes; the ideas past them are dropped.
+    held = [value for value in deposited if '_chunk_when' in bindings(value)]
+    assert len(held) == 7 and int(chunks.held(stm.state).sum()) == 8
     assert int(chunks.locate(stm.state, focus, band=chunks.WHEN)[0]) == index
-    assert int(chunks.locate(stm.state, bindings(deposited[0])['_chunk_when'], band=chunks.WHEN)[0]) == -1
+    assert int(chunks.locate(stm.state, bindings(held[0])['_chunk_when'], band=chunks.WHEN)[0]) >= 0
     memory.finish_thought(memory.thought_state().contexts[0].meaning)
-    assert stm.state[chunks.STACK][0, index] == -1
-    for number in range(40, 50):
-        put(stm, idea(registry, refs[0]), row=0)
+    # The focus stays a node of the tree until the tree is cleared.
+    assert int(stm.state[chunks.STACK][0, index]) >= 0
+    stm.clear(hard=False)
     assert int(chunks.locate(stm.state, focus, band=chunks.WHEN)[0]) == -1
     state = chunks.clear(stm.state, torch.ones_like(stm.state[chunks.READ], dtype=torch.bool))
     assert not state[chunks.TRUTH].any()
@@ -80,12 +83,12 @@ def test_trial_restore_keeps_active_streams_inside_the_constructed_batch():
     from clock_fixtures import for_stm
     model = for_stm(stm)
     value = with_slots(ConceptualMeaning.from_description(torch.ones(8)), (), pair=(.7, .2))
-    put(stm, value, row=0, pin=True)
+    put(stm, value, row=0)
     before = tuple(t.clone() for t in stm.state)
     pointer = stm._live_chunk_truth.data_ptr()
     trial = ThoughtTrialState(model)
     stm.ensure_batch(2)
-    put(stm, value, row=1, pin=True)
+    put(stm, value, row=1)
     trial.restore()
     assert stm._active_batch == 1 and stm.snapshot().shape == (1, 1, 8)
     assert stm._live_buffer.shape == (3, 8, 8)
@@ -526,7 +529,7 @@ def test_replaced_thought_view_does_not_follow_its_time_into_another_chunk():
     saved = ThoughtTrialState(model)
     gate = torch.tensor([True])
     state, incoming = chunks.deposit(stm.state, registry._payload(refs[1])[None], gate,
-        when=model.when_encoding.encode(model._advance_when_time()), stack=True)
+        when=model.when_encoding.encode(model._advance_when_time()))
     assert int(incoming[0]) != original_index
     positions = torch.arange(state[chunks.READ].shape[1])[None]
     stm.set_state(chunks.clear(state, positions == original_index))

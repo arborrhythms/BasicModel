@@ -89,8 +89,9 @@ def test_committed_close_keeps_recent_chunks_beside_the_output_field():
     install(owner, tick=1)
     owner._sentence_ticks[0] = 1
     state = BasicModel._clause_end_state(owner, (stm, tuple(lang), ()), 0, (idea, relation), (10, 11), ({}, {}))
-    assert state[0][1].tolist() == [0, 0]
-    assert state[0][chunks.STACK].eq(-1).all()
+    # The kept close is the tree's one node, its idea.
+    assert state[0][1].tolist() == [1, 1]
+    assert state[0][chunks.STACK][:, 0].eq(0).all() and state[0][chunks.STACK][:, 1:].eq(-1).all()
     assert state[0][chunks.READ][:, 0].gt(0).all()
     torch.testing.assert_close(state[0][0][0, 0], idea.point)
     torch.testing.assert_close(state[0][0][1, 0], buffer[1, 0])

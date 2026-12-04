@@ -292,7 +292,7 @@ def test_compose_bind_filters_the_same_collection_order_before_choice():
     mention = torch.ones(1, 1, 12)
     for order in (0, 1):
         state, _ = chunks.deposit(state, mention[:, 0], torch.tensor([True]),
-            order=order, identity=101+order)
+            order=order, identity=101+order, named=True)
     ages = state[chunks.READ].clone()
     for order in (-1, 0, 1):
         menu = prepare_operands(mention.expand(1, 2, 12), torch.full((1, 2), -1),
@@ -328,18 +328,17 @@ def test_staged_pending_names_keep_their_member_order_on_arrival_and_refresh():
             symbolSpace=NS(ltm_store=store), _open_sentence_slot=0,
             when_encoding=encoder(), present=lambda: 1)
         __import__('clock_fixtures').install(model, 1)
-        state = stage(model, chunks.empty(1, 8, store.nDim), torch.tensor([True]))
-        index = (state[chunks.IDENTITY][0] == entry.transient).nonzero().item()
-        assert state[chunks.ORDERS][0, index] == order
+        # The staged name is an entry of the symbol array; STM holds the tree
+        # alone and staging places nothing in it.
+        empty = chunks.empty(1, 8, store.nDim)
+        state = stage(model, empty, torch.tensor([True]))
+        assert int(entries.concept_ids[0, 0]) == entry.transient
         assert entries.concept_orders[0, 0] == order
-        # A resident seat may still hold its pre-promotion/pre-link stamp.
-        # Refresh must update metadata together with its working value.
-        state[chunks.ORDERS][0, index] = 1-order
-        state[chunks.ROWS][0, index] = 999
+        assert entries.concept_rows[0, 0] == -1
+        assert not bool((state[chunks.IDENTITY] == entry.transient).any())
         refreshed = stage(model, state, torch.tensor([True]))
-        assert refreshed[chunks.ORDERS][0, index] == order
-        assert refreshed[chunks.ROWS][0, index] == -1
-        assert int((refreshed[chunks.IDENTITY] == entry.transient).sum()) == 1
+        assert entries.concept_orders[0, 0] == order
+        assert not bool((refreshed[chunks.IDENTITY] == entry.transient).any())
     receipt('staged-reference-order', dict(member_orders=[0], arrival_orders=[0],
         refreshed_orders=[0], duplicate_seats=0, stale_rows_after=0))
 

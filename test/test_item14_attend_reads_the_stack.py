@@ -115,7 +115,7 @@ def built_stack(values, orders):
     state = STMChunks.empty(1, 8, width)
     for value, order in zip(values, orders):
         state, _ = STMChunks.deposit(state, value[None], torch.ones(1, dtype=torch.bool),
-                                     order=order, grammar_order=order, activation=1., stack=True)
+                                     order=order, grammar_order=order, activation=1.)
     return state
 
 

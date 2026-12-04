@@ -297,9 +297,8 @@ def test_exclusion_occurrences_do_not_join_coordinate_counts_across_orders():
 def test_bind_chunk_menu_keeps_the_requests_order():
     from Memory import STMChunks as chunks
     state = chunks.empty(1,4,2)
-    state,_ = chunks.deposit(state,torch.tensor([[1.,0.]]),torch.tensor([True]),identity=1,order=0)
-    state,_ = chunks.deposit(state,torch.tensor([[1.,0.]]),torch.tensor([True]),identity=2,order=1)
-    state[chunks.STACK].fill_(-1)
+    state,_ = chunks.deposit(state,torch.tensor([[1.,0.]]),torch.tensor([True]),identity=1,order=0,named=True)
+    state,_ = chunks.deposit(state,torch.tensor([[1.,0.]]),torch.tensor([True]),identity=2,order=1,named=True)
     _,ids,_,available = chunks.bind_menu(state,torch.tensor([[[1.,0.]]]),orders=torch.tensor([[0]]))
     assert available[ids == 1].all()
     assert not available[ids == 2].any()

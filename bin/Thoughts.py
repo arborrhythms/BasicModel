@@ -851,11 +851,7 @@ class LevelledThoughtHistory:
             forced = True
         # Room for one cutoff if needed, all LIFO returns and one root finish.
         reserve = 0 if kind == "finish" else level + 1 + (not forced)
-        stored = self._store_thought_events(events, b=b, reserve=reserve)
-        if kind == 'finish':
-            from ThoughtChunks import release
-            release(self, state.focus_when, b)
-        return stored
+        return self._store_thought_events(events, b=b, reserve=reserve)
 
     def commit_thought(self, meaning, *, operation="refine", **kwargs):
         return self._thought_event("thought", meaning, operation=operation, **kwargs)

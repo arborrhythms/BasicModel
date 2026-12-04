@@ -284,7 +284,12 @@ def test_prepend_carries_candidates_with_live_gradient_and_rejects_recycled_tran
     pointers = {name:buffer.data_ptr() for name,buffer in entries.named_buffers()}
     state = stage(model,state,torch.tensor([True]))
     column = int((entries.concept_ids[0] == token.transient).nonzero()[0])
-    seat = int((state[chunks.IDENTITY][0] == token.transient).nonzero()[0])
+    # STM holds the tree alone; the staged identity is given to it as a
+    # named node, as a sentence's tree holds an identity it binds to.
+    refs = torch.tensor([[[chunks.IDENTITY_REF,token.transient],[chunks.IDENTITY_REF,key[-1]]]])
+    state,seat = chunks.deposit(state,entries.lookup_atoms[0,column][None].detach(),torch.tensor([True]),
+        identity=token.transient,refs=refs,order=1,named=True)
+    seat = int(seat[0])
     assert entries.concept_orders[0,column] == 1
     assert chunk_token(cs.mtm,store,state,0,seat) == key
     torch.testing.assert_close(entries.lookup_atoms[0,column],centroid(cs,token.support))

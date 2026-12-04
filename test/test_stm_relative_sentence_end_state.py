@@ -330,8 +330,9 @@ def test_absolute_sentence_still_collapses_to_depth_one():
     model = _build_model()
     abs_id = _forward_absolute_rule_id()
 
-    # (a) absolute rule selected -> depth 1.
-    B, _dim = _seed_stm(model, depths=[5, 4])
+    # (a) absolute rule selected -> depth 1. The tree holds eight nodes, the
+    # words and the nodes the rules make: four words reduce to one in seven.
+    B, _dim = _seed_stm(model, depths=[4, 3])
     _set_current_rules(model, abs_id, B, per_row=True)
     _S, post_depth = model._stm_reduce_to_single_S()
     assert post_depth.tolist() == [1, 1], (
@@ -340,7 +341,7 @@ def test_absolute_sentence_still_collapses_to_depth_one():
     # (b) no current_rules at all -> still depth 1 (the pre-Task-6a
     # default path; nothing is detected relative).
     model2 = _build_model()
-    B2, _ = _seed_stm(model2, depths=[6, 3])
+    B2, _ = _seed_stm(model2, depths=[4, 3])
     model2.symbolSpace.current_rules = {}
     _S2, post_depth2 = model2._stm_reduce_to_single_S()
     assert post_depth2.tolist() == [1, 1], (

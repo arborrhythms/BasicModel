@@ -434,12 +434,13 @@ def test_tensor_record_operands_direct_matches_stack_view():
     B, cap, W = 4, 4, 6
     dev = "cpu"
     base = STMChunks.empty(B, cap, 8, device=dev)
-    # Place distinct rows per stack depth 0, 1, 2, 4 across streams.
+    # Place distinct rows per vine length 0, 1, 2, 4 across streams; the
+    # vine counts from the head, so the last slot held is the newest.
     stack = torch.tensor([
         [-1, -1, -1, -1],
         [0, -1, -1, -1],
-        [1, 0, -1, -1],
-        [3, 2, 1, 0],
+        [0, 1, -1, -1],
+        [0, 1, 2, 3],
     ], dtype=torch.long, device=dev)
     rows = torch.tensor([
         [10, 11, 12, 13],
@@ -493,7 +494,8 @@ def test_deferred_round_log_matches_immediate_recording():
     base = STMChunks.empty(B, 4, 6, device=dev)
     b_list = list(base)
     b_list[STMChunks.DEPTH] = torch.tensor([2, 3], device=dev)
-    b_list[STMChunks.STACK] = torch.tensor([[1, 0, -1, -1], [2, 1, 0, -1]], dtype=torch.long, device=dev)
+    # The vine counts from the head: the last slot held is the newest.
+    b_list[STMChunks.STACK] = torch.tensor([[0, 1, -1, -1], [0, 1, 2, -1]], dtype=torch.long, device=dev)
     b_list[STMChunks.ROWS] = torch.tensor([[7, 8, -1, -1], [9, 10, 11, -1]], dtype=torch.long, device=dev)
     before_stm = tuple(b_list)
     after_stm = (before_stm[0], torch.tensor([1, 2], device=dev), *before_stm[2:])
@@ -832,7 +834,8 @@ def test_chunk_journal_percept_band_single_write_parity():
     s_l[STMChunks.WHERE] = torch.randn(B, cap, 12, device=dev)
     s_l[STMChunks.WHEN] = torch.randn(B, cap, 4, device=dev)
     s_l[STMChunks.DEPTH] = torch.tensor([2, 2], device=dev)
-    s_l[STMChunks.STACK] = torch.tensor([[1, 0, -1, -1], [1, 0, -1, -1]], dtype=torch.long, device=dev)
+    # The vine counts from the head: slot 0 is the older, slot 1 the end.
+    s_l[STMChunks.STACK] = torch.tensor([[0, 1, -1, -1], [0, 1, -1, -1]], dtype=torch.long, device=dev)
     stm = tuple(s_l)
 
     scope = ChunkJournal.empty_scope(stm[0])
@@ -859,12 +862,14 @@ def test_chunk_journal_percept_band_single_write_parity():
         column=torch.tensor([0, 0], dtype=torch.long, device=dev),
         free_ids=free_ids, clause_scope=scope_mod,
     )
-    # Slot 0 (binary head_role=1 -> older slot 0) receives WHERE[0] + WHEN[0] in [0:16] and cand[:, 16:] in [16:20].
-    # Slot 1 (unary pos=1 -> stack slot at position 1 = physical slot 0) also receives WHERE[0]+WHEN[0] in [0:16].
+    # The rule's new node (slot 2, the first free) receives the head's
+    # WHERE[0] + WHEN[0] in [0:16] and cand[:, 16:] in [16:20]: row 0's binary
+    # head (head_role=1) is the older, slot 0; row 1's unary at position 1
+    # reads slot 0 too.
     expected_head_0 = torch.cat((s_l[STMChunks.WHERE][0, 0], s_l[STMChunks.WHEN][0, 0], cand.detach()[0, 16:]), -1)
     expected_head_1 = torch.cat((s_l[STMChunks.WHERE][1, 0], s_l[STMChunks.WHEN][1, 0], cand.detach()[1, 16:]), -1)
-    torch.testing.assert_close(next_stm[0][0, 0], expected_head_0)
-    torch.testing.assert_close(next_stm[0][1, 0], expected_head_1)
+    torch.testing.assert_close(next_stm[0][0, 2], expected_head_0)
+    torch.testing.assert_close(next_stm[0][1, 2], expected_head_1)
     next_stm[0].sum().backward()
     # Gradient flows ONLY through tail [16:20] since [0:16] was overwritten by stamped WHERE+WHEN.
     assert cand.grad[:, :16].abs().sum().item() == 0.0

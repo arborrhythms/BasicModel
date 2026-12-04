@@ -1,7 +1,7 @@
 """Fixed choices through the production chunk and journal operations.
 
-The capacities come from each fixture's declared words/actions and eight
-shared chunks. These helpers retain no independent identity value bank.
+The capacities come from each fixture's declared words/actions and the
+tree's TREE_NODES nodes. These helpers retain no independent identity value bank.
 """
 from dataclasses import replace
 from types import SimpleNamespace
@@ -13,11 +13,17 @@ from ClauseScope import ClauseScope
 from Spaces import LanguageOperationChoice
 
 
+# The fixtures' trees hold every word and every node a rule made (STM is
+# one tree), so a sentence of several clauses needs more than the eight a
+# stack that freed its operands needed.
+TREE_NODES = 16
+
+
 def context(resolver, frames=()):
     if len(frames) == len(chunks.FIELDS) and torch.is_tensor(frames[0]):
         return frames
     store, pool = resolver.store, resolver.components.owner.mtm
-    state = chunks.empty(1,8,store.nDim,device=store.slots.device,dtype=store.slots.dtype)
+    state = chunks.empty(1,TREE_NODES,store.nDim,device=store.slots.device,dtype=store.slots.dtype)
     for frame in frames:
         if not hasattr(frame,'row_id'):
             frame = frame.read(store)
@@ -29,7 +35,7 @@ def context(resolver, frames=()):
             value = identity_point(resolver.components.owner,symbol)
             if value is not None:
                 state,_ = chunks.deposit(state,value[None],torch.tensor([True]),identity=symbol,
-                    refs=torch.tensor([[[chunks.SYMBOL,symbol],[0,0]]]),order=1)
+                    refs=torch.tensor([[[chunks.SYMBOL,symbol],[0,0]]]),order=1,named=True)
         location = store.location(getattr(frame,'occurrence',None))
         if location is None:
             continue
@@ -53,7 +59,7 @@ def context(resolver, frames=()):
             point = pool.value_of(token)
         identity = -1 if entry is None else entry.symbol if entry.symbol is not None else entry.transient
         state,_ = chunks.deposit(state,point[None],torch.tensor([True]),refs=references,
-            identity=identity,order=frame.order,when=store.entry_time(location))
+            identity=identity,order=frame.order,when=store.entry_time(location),named=identity >= 0)
         # An object participant is not the sentence's subject chunk. Recall
         # it into its own shared seat, as production query/prepend does.
         for reference, _, role in getattr(frame,'activations',()):
@@ -67,7 +73,7 @@ def context(resolver, frames=()):
             refs = torch.tensor([[[chunks.SYMBOL if entry.symbol is not None else chunks.IDENTITY_REF,identity],
                                   [chunks.OCCURRENCE,key[-1]]]])
             state,_ = chunks.deposit(state,pool.value_of(key)[None],torch.tensor([True]),refs=refs,
-                identity=identity,order=1,where=entry.where,when=store.entry_time(location))
+                identity=identity,order=1,where=entry.where,when=store.entry_time(location),named=True)
     return state
 
 
@@ -93,7 +99,21 @@ def prepend(f, frames, words):
     from clock_fixtures import install
     install(model)
     model._open_sentence_slot = 0
-    return stage(model,state,torch.tensor([True]))
+    state = stage(model,state,torch.tensor([True]))
+    # STM holds the tree alone: the identities a sentence binds to are named
+    # nodes of its tree, here each prepended identity pushed on the vine.
+    ids, rows, orders = entries.concept_ids[0], entries.concept_rows[0], entries.concept_orders[0]
+    for column in range(entries.prepend):
+        identity = int(ids[column])
+        if identity < 0:
+            continue
+        symbol = f.cs._concept_row_of(identity) is not None
+        refs = torch.tensor([[[chunks.SYMBOL if symbol else chunks.IDENTITY_REF,identity],[0,0]]])
+        state,_ = chunks.deposit(state,entries.lookup_atoms[0,column][None].to(state[0]),torch.tensor([True]),
+            identity=identity,timeline=int(entries.timelines[0,column]),refs=refs,
+            order=int(orders[column]),row=int(rows[column]),where=entries.symbol_where[0,column][None],
+            when=entries.symbol_when[0,column][None],named=True)
+    return state
 
 
 class Walk:
@@ -106,7 +126,7 @@ class Walk:
         self.journal.trial_limit = first_id+capacity+2*capacity
 
     def empty(self, like, columns, *, state=None):
-        state = chunks.empty(len(like),8,like.shape[-1],device=like.device,dtype=like.dtype) if state is None else state
+        state = chunks.empty(len(like),TREE_NODES,like.shape[-1],device=like.device,dtype=like.dtype) if state is None else state
         # Two references, six transaction fields, four timeline fields and
         # two twelve-column provenance records per declared action.
         records = torch.full((len(like),columns,RECORD_WIDTH),-1,dtype=torch.long,device=like.device)
@@ -116,7 +136,7 @@ class Walk:
         stm,scope,records,values = state
         active = torch.ones(len(value),dtype=torch.bool,device=value.device)
         word = torch.as_tensor(word,device=value.device).expand(len(value))
-        stm,_ = chunks.deposit(stm,value,active,order=order,grammar_order=0,stack=True)
+        stm,_ = chunks.deposit(stm,value,active,order=order,grammar_order=0)
         scope = self.scope.push(scope,active,word)
         stm,scope = push(stm,scope,active,word=word,index=torch.as_tensor(index,device=value.device),
             resolved=torch.as_tensor(resolved,device=value.device).expand(len(value)),free_ids=self.free,records=records,trial_base=self.journal.trial_base,trial_limit=self.journal.trial_limit)
@@ -287,9 +307,16 @@ def record(f,tree,*,frames=(),dummy_binds=(),branch_binds=(),bind_targets=None,n
     return result,inputs,handle
 
 
-def from_stack(buffer, depth, orders, grammar, rows, activations):
-    # The supplied B, K and D define the allocation; no live state is resized.
+def from_stack(buffer, depth, orders, grammar, rows, activations, *, nodes=None):
+    # The supplied B, K and D define the allocation, with ``nodes`` (K where
+    # not given) nodes in the tree; no live state is resized.
     batch, capacity, width = buffer.shape
+    spare = (capacity if nodes is None else int(nodes)) - capacity
+    if spare:
+        pad = lambda value, fill: torch.nn.functional.pad(value, (0, 0) * (value.ndim - 2) + (0, spare), value=fill)
+        buffer, orders, grammar, rows, activations = (pad(buffer, 0.), pad(orders, -1), pad(grammar, -1),
+                                                      pad(rows, -1), pad(activations, 0.))
+        capacity += spare
     state = list(chunks.empty(batch, capacity, width, device=buffer.device, dtype=buffer.dtype))
     positions = torch.arange(capacity, device=buffer.device)[None].expand(batch, -1)
     valid = positions < depth[:, None]
@@ -298,6 +325,7 @@ def from_stack(buffer, depth, orders, grammar, rows, activations):
     for field, value in ((chunks.ORDERS, orders), (chunks.GRAMMAR, grammar), (chunks.ROWS, rows)):
         state[field] = torch.where(valid, value, -1)
     state[chunks.ACTIVATIONS] = torch.where(valid, activations, 0)
-    state[chunks.STACK] = torch.where(valid, positions, -1)
+    # Slot i holds the vine's newest-first position i; the vine counts from the head.
+    state[chunks.STACK] = torch.where(valid, depth[:, None] - 1 - positions, -1)
     state[chunks.READ] = valid.long()
     return tuple(state)

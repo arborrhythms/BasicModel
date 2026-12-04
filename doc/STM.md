@@ -106,51 +106,84 @@ tensor-map contract. ConceptualSpace builds one at construction as
 `<ConceptualSpace><stmCapacity>N</stmCapacity></ConceptualSpace>`
 (`DEFAULT_CAPACITY = 8`). Eight sits inside Miller's $7 \pm 2$ band, the
 working-set size psycholinguistics ascribes to human short-term memory. The
-capacity is the number of chunks, fixed at construction. Compose reserves a
-free slot through the online reduction deadline before the next push, and an
-arrival when every chunk is on the stack raises instead of dropping a word;
-only the physical shifter of the ungated serial path (Section 2) rolls,
+capacity is the number of nodes of each row's tree, fixed at construction,
+those a rule made counted with the words. With every node held, a new node is
+dropped: an arrival is not placed and a rule changes nothing, and the round is
+spent. Only the physical shifter of the ungated serial path (Section 2) rolls,
 dropping the oldest.
 
-**Chunks.** The working set is `B x stmCapacity` chunks held in
-the fourteen `STMChunks.FIELDS` tensors; the stack is metadata over chunks,
-not a physical shift. A chunk holds a vector `[form | meaning]`, as an `LTM0`
-idea does, with its order, grammar order, concept row and activation; two
-tagged references `(tag, value)`, each `SYMBOL`, `IDENTITY_REF` (an MTM
-identity), `ACTION` (a journal column of this reading), `RELATION` (an `LTM1`
-handle) or `OCCURRENCE` (an `LTM0` address); the bound identity and its
-timeline; its stack position ($-1$ off the stack); the tick of its last read;
-its `.where` and `.when` bands; and its two truth lanes. An arrival takes a
-free chunk, else the least recently read off-stack chunk, and refuses when
-every chunk is on the stack. A chunk is read when it is a compose operand,
-when a bind to it is kept, when its value is refreshed into the window and
-when recall returns it; being offered in a menu is not a read, so attention
-chooses what is read and recency what stays. The physical shifter
-`_stm_shift_and_push` described below remains only on the ungated serial
-path.
+**STM is one tree.** The working set is `B x stmCapacity` nodes held in the
+`STMChunks.FIELDS` tensors. Each row's STM is one rooted tree, and it is the
+only place: nothing is held off it. Its right side is the vine. A node's
+`STACK` is its place on the vine counted from the head (0, the root, the first
+entry of the sentence) to the end (`DEPTH - 1`, the newest), $-1$ for a node off
+the vine. Each vine entry links to the entry made after it, and the end links
+back to the head, so the entries are a circular list (`STMChunks.links`).
+`CHILDREN` names a rule node's left and right ($-1$ none; a unary node has a left
+alone). A node is held when it is on the vine or a child of a held node
+(`STMChunks.held`). Readers address the vine newest first: position 0 is the end
+(`STMChunks.at`, `stack_indices`).
 
-A reduce writes its result into the head operand's chunk and frees the
-other. When both operands are resolved (a concept symbol, a bound identity
-with a value, or a compressed chunk) the result keeps its value and no
-references; otherwise it keeps `ACTION` references to the operands' journal
-columns, which is where the close finds the chain (Section 10). A composed
-chunk carries the identity of its head: a unary result its operand's, a
-headed binary result its head side's, and a bind its selected token, else its
-head's identity, else a fresh one. A determiner that opens an individual of
-order one also takes a fresh identity, and a clause carries its subject's. A
-headless binary result and a verb phrase carry no identity ($-1$): `refresh`
-reads such a chunk's own value, `bind_menu` never offers it as an
+A node holds a vector `[form | meaning]`, as an `LTM0` idea does, with its
+order, grammar order, concept row and activation; two tagged references
+`(tag, value)`, each `SYMBOL`, `IDENTITY_REF` (an MTM identity), `ACTION` (a
+journal column of this reading), `RELATION` (an `LTM1` handle) or `OCCURRENCE`
+(an `LTM0` address); the bound identity and its timeline; its place on the
+vine; the tick of its last read; its `.where` and `.when` bands; its two truth
+lanes; and its children. Each row also has its place, where it reads from
+(`PLACE`). An arrival takes a node no tree holds, the first never read, and is
+pushed at the end of the vine (`deposit`). A node is read when it is a compose
+operand, when a bind to it is kept, when its value is refreshed into the
+window and when recall returns it; being offered in a menu is not a read. The
+physical shifter `_stm_shift_and_push` described below remains only on the
+ungated serial path.
+
+**Rules act at the end of the vine.** A binary rule reads the last two entries
+of the vine and leaves one new node in their place whose left and right are
+the two it read; a unary rule (and `bind`) leaves a new node over the entry it
+reads, in its place (`apply_choice`). The new node starts as a copy of the
+grammatical head and takes the rule's value; what the rule read stays in the
+tree under it. So what a rule makes hangs to the left of the vine, the vine
+shortens by one for each binary rule, and a sentence wholly reduced is one
+node at the root, its idea. The tree is read inorder (`STMChunks.inorder`):
+each vine entry's subtree in the vine's order, each rule node's left before its
+right, which gives the words in the order they were read. The end is the only
+place a new node can join what is there: an entry inside the vine already has
+the entry after it on its right, and joining two inside entries would cross a
+link. Swap exchanges the left and right of one node a binary rule made, the
+one whose value best matches the choice's candidate (`STMChunks.swap_node`).
+`next` moves a row's place one link on along the vine, to the head after the
+end (`STMChunks.advance`), so a run along the vine followed by the head again
+is a rehearsal loop; it moves where the row reads from, not where it builds.
+
+When both operands are resolved (a concept symbol, a bound identity with a
+value, or a compressed node) the result keeps its value and no references;
+otherwise it keeps `ACTION` references to the operands' journal columns, which
+is where the close finds the chain (Section 10). A composed node carries the
+identity of its head: a unary result its operand's, a headed binary result its
+head side's, and a bind its selected token, else its head's identity, else a
+fresh one. A node that holds its identity's value is named (`NAMED`): the
+first publication of an identity names the mention at the end of the vine,
+which takes the identity's value under its own stamp, and a later publication
+writes the value into that node (`ChunkJournal.publish`). A named node stays in
+the tree under the nodes the rules make over it. `refresh` reads a node's
+identity from a named node other than itself, and `bind_menu` offers the named
+nodes. A headless binary result and a verb phrase carry no identity ($-1$):
+`refresh` reads such a node's own value, `bind_menu` never offers it as an
 antecedent, and it never inherits the left operand's identity
 (`ChunkJournal.apply`).
 
-At the kept close the sentence's top chunk stays off the stack as a recent
-entry, with a reference to the entry just written and that entry's stamp
-(`keep_close`); its other stacked chunks are freed. Recall loads a returned
-entry into a chunk with its references, vector, trust (as its two lanes) and
-stored `.when`, and returns its identities to MTM (`EntryRead.recall_chunks`). A
-concept entering STM is stamped now; a recalled entry keeps its stored stamp.
-Each path of a sentence owns its chunks until the paths are compared, and the
-kept path's chunks are what the close writes.
+**Resets.** At the kept close the end of the vine becomes the tree's one node,
+with a reference to the entry just written and that entry's stamp, and every
+other node is cleared (`keep_close`). A soft reset at a sentence's end clears
+the tree (`soft_reset_rows`); a hard reset at a document's end clears it and
+the discourse (`ShortTermMemory.clear`). Recall pushes a returned entry at the
+end of the vine with its references, vector, trust (as its two lanes) and
+stored `.when`, and returns its identities to MTM (`EntryRead.push_recalled`); an
+entry a node already holds is not pushed again. A concept entering STM is
+stamped now; a recalled entry keeps its stored stamp. Each path of a sentence
+owns its tree until the paths are compared, and the kept path's tree is what
+the close writes.
 
 **MTM in the compose window.** MTM's accessible identities and candidates are
 prepended to the symbol array that conceptual space reads, ahead of the
@@ -163,11 +196,11 @@ promoted) and has no codebook row; a promoted token's entry carries its
 symbol and row. The entry's form is its name's form, or the centroid of its
 mentions' forms, and its meaning is the token's current value. A token with
 an alternative timeline has a second entry carrying that timeline's value,
-and a modal continuation binds to it explicitly. Each entry is deposited as
-an off-stack chunk. `bind` is a binary compose operation (`BindLayer`): its
-left operand is the mention on the stack and its right an off-stack identity
-chunk, offered once per such chunk beside a dummy that keeps the mention's
-own content (`bind_menu`), at any order. It returns the identity's current
+and a modal continuation binds to it explicitly. The entries stay in the
+symbol array; none is placed in STM. `bind` is a binary compose operation
+(`BindLayer`): its left operand is the mention at the end of the vine and its
+right a named node of the tree, offered once per such node beside a
+dummy that keeps the mention's own content (`bind_menu`), at any order. It returns the identity's current
 value, and the kept close applies the kept binds to MTM once. `bind` is the
 only binder: a determiner is a cue input to it, and its content test is
 containment, not distance
@@ -190,7 +223,7 @@ What it gives is staged beside the tree in the path's `IdeaStack`, an `STM0`,
 so the sentence's idea has the layout of an `LTM0` row, and each row is named
 by the address of the tree node it comes from (`IdeaStack.name_for`): the
 idea and its tree share one index. The concepts held in
-STM, MTM's identities put off the stack at the sentence's start and what the
+STM, the nodes of the tree with an identity and what the
 sentence says of them, are read and written by comprehension as the read did.
 It starts from a copy of them taken when the sentence begins
 (`HeldConcepts.snapshot`); where the read refreshed an operand from one of
@@ -315,10 +348,8 @@ functional chunk operations (`deposit`, `apply_choice`, `keep_close`,
 consumes `stm.snapshot()` as its slab input.
 
 **Lifecycle.** At a sentence or document reset ConceptualSpace clears STM
-softly: the unfinished sentence's stacked operands go, and recalled
-identities and kept sentence entries stay off the stack until recency evicts
-them (`STMChunks.soft_reset_rows`). The epoch reset clears STM hard, freeing
-every chunk and expiring the thought stores (see "Memory module and thought
+softly: each row's tree is cleared (`STMChunks.soft_reset_rows`). The epoch
+reset clears STM hard, freeing every node and expiring the thought stores (see "Memory module and thought
 stamps" below and [Spaces.md](Spaces.md#reset-cascade-hard-vs-soft)).
 
 ---
@@ -763,11 +794,10 @@ perhaps least expected, or sentence dominant such as np, vp, ?"). Zero
 readings are absent. No place or pole pair is stored; the row's time
 supplies time. A close that writes only an `LTM1` relation writes no slot,
 and is counted. A recall matches the entry of concepts of the top of the STM
-stack against the rows' slots and pushes the best row onto the top of the
-requesting stream's stack (`EntryRead.push_recalled`), one row a query, at the
-row's own time; other streams are unchanged. A row held by a chunk on the stack
-is left out, and an idea kept at the last close, which is held off the stack, is
-matched and moved to the top. A slot's signed value $v$ stands for the pole pair
+stack against the rows' slots and pushes the best row at the end of the
+requesting stream's vine (`EntryRead.push_recalled`), one row a query, at the
+row's own time; other streams are unchanged. A row a node of the tree holds is
+left out. A slot's signed value $v$ stands for the pole pair
 $(\max(v, 0), \max(-v, 0))$; the signed value belongs to these stored
 references only. Forgetting carries the columns with their
 rows. The slots are
@@ -1044,17 +1074,15 @@ ideas at `(1, 0)`, a derivation's pair, a question chunk at `(0, 0)`. Thought
 operands and results name a chunk by its `.when` stamp through
 `STMChunks.locate(..., band=WHEN)` (exact match, $-1$ when absent; a duplicate
 occupied stamp raises in `ThoughtChunks`); a thought chunk has no place, its
-`.where` band being $-1$. The episode's focus chunk is pinned on the stack
-while the episode is open. The chunk's pair is the working copy the operators
+`.where` band being $-1$. The episode's focus is a node pushed at the end of
+the vine, and it stays on the tree until the tree is cleared. The chunk's pair is the working copy the operators
 read; the thought record keeps the pair in the history
 (`ThoughtRecord.support_true`, `support_false`), and its address is the chunk's
 stamp, which replay resolves the same way. A derivation's pair is the path
 minimum over premise $p$, match support $m^+$ (1 for a direct identity) and
 rule $r$, $(\min(p^+, m^+, r^+), \min(p^+, m^+, r^-))$, recomputed on replay.
-A new thought idea takes a free chunk or the least recently read off-stack one;
-an unpinned intermediate result evicted that way is a forgotten lemma,
-recovered by a query or by deriving it again, and a thought that finds every
-chunk on the stack raises. Trial restoration restores the active stream count
+A new thought idea is pushed at the end of the vine like any arrival, and a
+thought that finds every node of the tree held raises. Trial restoration restores the active stream count
 with the fixed buffers. See [Architecture](Architecture.md), "Retained
 grammatical occurrences".
 

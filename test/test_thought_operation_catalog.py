@@ -801,7 +801,7 @@ def test_live_tree_choice_keeps_the_same_structural_context_contract():
     from Memory import STMChunks as chunks
     state = chunks.empty(1,8,4)
     for value in buffer.unbind(1):
-        state,_ = chunks.deposit(state,value,torch.tensor([True]),stack=True)
+        state,_ = chunks.deposit(state,value,torch.tensor([True]))
     choice = language.choose_operation(
         state, torch.ones(1, dtype=torch.bool), slots=1)
     assert choice.candidate.shape == (1, 4)

@@ -105,9 +105,8 @@ class EntryRead:
         return tuple(dict.fromkeys(missing))
 
     def push_recalled(self, frame, *, work, stream=0):
-        """Push one returned row onto the top of the STM stack, retaining its
-        time. A row a chunk holds off the stack is that chunk, re-read and
-        pushed; a row a chunk on the stack holds is not pushed again."""
+        """Push one returned row at the end of the STM tree's vine, retaining
+        its time. A row a node of the tree holds is not pushed again."""
         missing = list(self.recall_identities((frame,),work=work,stream=stream))
         owner_ref = getattr(self,'_concept_owner',None)
         owner = owner_ref() if callable(owner_ref) else None
@@ -130,47 +129,29 @@ class EntryRead:
         refs = state[chunks.REFS].new_zeros(state[0].shape[0],2,2)
         refs[:,0,0], refs[:,0,1] = (chunks.RELATION if relation else chunks.OCCURRENCE),occurrence[-1]
         already = ((state[chunks.REFS][stream,:,0] == refs[stream,0]).all(-1)
-                   & (state[chunks.READ][stream] > 0)).nonzero().flatten()
-        if len(already) and int(state[chunks.STACK][stream, already[0]]) >= 0:
+                   & chunks.held(state)[stream]).nonzero().flatten()
+        if len(already):
             missing.append('held_in_stm')
             return tuple(dict.fromkeys(missing))
         # Only LTM0 owns an episodic time. A relation is a semantic read
         # whose STM view takes the time of that read, like a new thought.
         if relation:
-            if len(already):
-                when = state[chunks.WHEN][stream, already[0]].clone()
-            else:
-                from ThoughtChunks import _next_when
-                when = point.new_tensor(_next_when(stm, stream))
+            from ThoughtChunks import _next_when
+            when = point.new_tensor(_next_when(stm, stream))
         else:
             when = frame['time'].to(point)
         if self.when_start is not None:
             point[self.when_start:self.when_start+4] = when
-        if len(already):
-            index = state[chunks.STACK].new_zeros(len(gate))
-            index[stream] = already[0]
-            updated = list(state)
-            for column, value in ((chunks.BUFFER, point),
-                    (chunks.TRUTH, point.new_tensor(frame['evidence'])),
-                    (chunks.WHEN, when)):
-                updated[column] = chunks.write(state[column], index,
-                    value.expand(len(gate), *value.shape), gate)
-            stack = updated[chunks.STACK]
-            stack = torch.where(gate[:, None] & (stack >= 0), stack + 1, stack)
-            updated[chunks.STACK] = chunks.write(stack, index, torch.zeros_like(index), gate)
-            updated[chunks.DEPTH] = (updated[chunks.STACK] >= 0).sum(-1)
-            state = chunks.read(tuple(updated), index, gate)
-        else:
-            token = owner.mtm.token_of(occurrence)
-            entry = None if token is None else owner.mtm.entries[token]
-            identity = -1 if entry is None else entry.symbol if entry.symbol is not None else entry.transient
-            where = point.new_zeros(WHERE_WIRES) if self.when_start is None or self.when_start < WHERE_WIRES else point[self.when_start-WHERE_WIRES:self.when_start]
-            state,index = chunks.deposit(state,point.expand(state[0].shape[0],-1),gate,
-                refs=refs,order=frame['order'],identity=identity,where=where,when=when,
-                truth=frame['evidence'],stack=True)
-            if int(index[stream]) < 0:
-                missing.append('stm_all_chunks_on_stack')
-                return tuple(dict.fromkeys(missing))
+        token = owner.mtm.token_of(occurrence)
+        entry = None if token is None else owner.mtm.entries[token]
+        identity = -1 if entry is None else entry.symbol if entry.symbol is not None else entry.transient
+        where = point.new_zeros(WHERE_WIRES) if self.when_start is None or self.when_start < WHERE_WIRES else point[self.when_start-WHERE_WIRES:self.when_start]
+        state,index = chunks.deposit(state,point.expand(state[0].shape[0],-1),gate,
+            refs=refs,order=frame['order'],identity=identity,where=where,when=when,
+            truth=frame['evidence'])
+        if int(index[stream]) < 0:
+            missing.append('stm_tree_full')
+            return tuple(dict.fromkeys(missing))
         from dataclasses import replace
         from ThoughtChunks import retain
         meaning = frame['meaning']

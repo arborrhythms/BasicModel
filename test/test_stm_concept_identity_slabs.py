@@ -196,7 +196,7 @@ def test_capacity_growth_is_refused_and_full_push_fails_atomically():
         "activations": stm._concept_activations.clone(),
     }
 
-    with pytest.raises(RuntimeError, match="all chunks are on the stack"):
+    with pytest.raises(RuntimeError, match="the tree holds every node"):
         stm.push(
             0, torch.tensor([3.0, 30.0]),
             concept_row=13, concept_activation=0.3)

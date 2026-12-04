@@ -19027,10 +19027,12 @@ class BasicModel(BaseModel):
         return choice.applied
 
     def _compose_admission(self, gate):
+        """The rows whose word is placed: with every node of the tree held a
+        word is dropped."""
+        from Memory import STMChunks
         stm = self.conceptualSpace.stm
-        torch._assert_async((~gate.reshape(-1) | (stm._depth < int(stm.capacity))).all(),
-                            'compose admission reached a full stack despite its reduction deadline')
-        return gate
+        room = STMChunks.held(stm.state).sum(-1) < int(stm.capacity)
+        return gate & room.reshape(gate.shape)
 
     def _stm_word_rounds(self, gate, word):
         from Language import sentence_row_slots
@@ -19040,7 +19042,7 @@ class BasicModel(BaseModel):
             slots = sentence_row_slots(relative)
             applied = self._stm_operation_step(
                 protect_depth=slots, row_gate=active, trace_slot=3 * word + index,
-                allowance=int(self.conceptualSpace.stm.capacity) - 1, rounds_left=3 - index)
+                allowance=int(self.conceptualSpace.stm.capacity), rounds_left=3 - index)
             active = active & applied
 
     def _compose_masked_action(self, slot, like):
@@ -23420,8 +23422,8 @@ class BasicModel(BaseModel):
             if torch.is_tensor(grammar_leaf_mask) and not sentence_transactions:
                 commit = commit & _gather_word(grammar_leaf_mask, index).reshape_as(commit)
 
-            # The previous word's deadline reserved this slot. Overflow is a
-            # violated invariant, never permission to drop an incoming word.
+            # With every node of the tree held the word is dropped: it is not
+            # placed, and nothing of it is written.
             from Memory import STMChunks
             pre_state = current_stm
             pre_applied = torch.zeros_like(
@@ -23439,8 +23441,7 @@ class BasicModel(BaseModel):
             if torch.is_tensor(word_atoms) and torch.is_tensor(word_rows):
                 row = _gather_word(word_rows, index).reshape(B)
             grammar_order = torch.zeros_like(word_order)
-            torch._assert_async((~commit.reshape(B) | (pre_state[1] < capacity)).all(),
-                'compose admission reached a full stack despite its reduction deadline')
+            commit = commit & (STMChunks.held(pre_state).sum(-1) < capacity).reshape(commit.shape)
             pushed_word = ShortTermMemory.functional_push_step_masked(
                 pre_state, word_idea, commit, word_order, grammar_order,
                 row, activation)
@@ -23690,7 +23691,7 @@ class BasicModel(BaseModel):
                     op_slots = scope.slots(working_clause_state, before_stm[1])
                     op_allow = op_slots
                 else:
-                    op_slots = torch.full_like(before_stm[1], capacity - 1)
+                    op_slots = torch.full_like(before_stm[1], capacity)
                     op_allow = op_slots
                 proposal = choose_operation(
                     before_stm, working_active, slots=op_slots,
@@ -24003,9 +24004,9 @@ class BasicModel(BaseModel):
                     before = final_stm
                     journal_slot = index.new_full((), round_index)
                     proposal = choose_operation(
-                        before, round_active, slots=torch.full_like(before[1], capacity - 1),
+                        before, round_active, slots=torch.full_like(before[1], capacity),
                         sample=False,
-                        allowance=torch.full_like(before[1], capacity - 1), rounds_left=index.new_full((), 3 - round_index),
+                        allowance=torch.full_like(before[1], capacity), rounds_left=index.new_full((), 3 - round_index),
                         masked_action=self._compose_masked_action(slot, before[1]),
                         op_prior=self._chunk_structural_prior(wholes, B, before[0]),
                         reference_scope=clause_state if sentence_transactions else None,

@@ -140,7 +140,7 @@ def test_content_query_retains_entries_in_requesting_stm_and_preserves_perceptio
         from ThoughtChunks import put
         from Extension import Node
         from dataclasses import replace
-        put(owner.stm, replace(store.meaning_of(row), extension=(Node(entry_set(store, row)),)), row=0, pin=True)
+        put(owner.stm, replace(store.meaning_of(row), extension=(Node(entry_set(store, row)),)), row=0)
         query = ThoughtLTMCapability(store=weakref.ref(store), equal=lambda *args: 0., tau_id=.9, row=0)
         found = query.query(model._last_sentence_understanding.understanding_field,
             max_records=store.capacity, work=QueryWorkBudget(2048))

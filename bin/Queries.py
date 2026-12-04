@@ -1504,7 +1504,7 @@ class ThoughtLTMCapability:
         result = {name: value for name, value in found.items() if name not in
                   ('value', 'meaning', 'answer_operand', 'answer_candidates', 'binding_value', 'reference')}
         return dict(result, value=None, frames=frames, result_kind='set',
-            pushed=bool(frames) and 'held_in_stm' not in missing and 'stm_all_chunks_on_stack' not in missing,
+            pushed=bool(frames) and 'held_in_stm' not in missing and 'stm_tree_full' not in missing,
             incomplete=tuple(dict.fromkeys((*found.get('incomplete', ()), *missing))))
 
     def lookup(self, *args, **kwargs):
