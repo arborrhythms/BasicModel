@@ -3140,6 +3140,22 @@ class BaseModel(Mereology, nn.Module):
                 f"model={current}, codebooks={sorted(counts)}; no mask was "
                 "changed")
         target = min(capacity, 1 << (required - 1).bit_length())
+        cs0 = (getattr(self, "conceptualSpaces", None) or (None,))[0]
+        order_slice_fn = getattr(cs0, "order_slice", None)
+        if callable(order_slice_fn):
+            row_idx = required - 1
+            n_orders = int(getattr(self, "concept_layers", 0) or 0) or 8
+            for order in range(n_orders):
+                try:
+                    base, end = order_slice_fn(order)
+                except (IndexError, KeyError, TypeError, ValueError):
+                    break
+                if base <= row_idx < end:
+                    if order > 0 and base > 0:
+                        offset = required - base
+                        step = max(256, 1 << (offset - 1).bit_length())
+                        target = min(capacity, end, base + step)
+                    break
         target = max(current, target)
         for cb in codebooks:
             cb.vq.set_active_rows(target)

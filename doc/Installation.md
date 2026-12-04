@@ -122,7 +122,7 @@ compact grammar fixture) rather than the FineWeb default. Bench variables:
 | `REMOTE_COMPILE` | `auto` | `MODEL_COMPILE` value used on `bench_remote` |
 | `ARBOR_USER` | `arogers` | SSH user for the ArborStudio remote |
 | `ARBOR_HOST` | `ArborStudio.local` | ArborStudio hostname (LAN) |
-| `ARBOR_KEY` | `~/.ssh/id_ed25519_arborstudio` | SSH key for the remote |
+| `ARBOR_KEY` | `~/.ssh/id_ed25519` | SSH key for the remote |
 | `ARBOR_DEST` | `~/WikiOracle/basicmodel` | Remote working directory |
 | `ARBOR_TUNNEL` | `0` | Set to `1` to route off-LAN via the wikiOracle.org reverse tunnel instead of direct LAN SSH |
 

@@ -383,6 +383,8 @@ def symbol_activations(keys, values, occupied, lanes=None, *, identities=None, b
 
 # The nearest keys by the product form at which the direct distance is taken.
 MATCH_CANDIDATES = 8
+# Bound single-call torch.cdist / boolean match intermediates to ~64 MiB fp32.
+_MATCH_CDIST_MAX_ELEMS = 16 * 1024 * 1024
 
 
 def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=None,
@@ -398,20 +400,51 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
     its index are the direct form's.
     """
     values, keys = values.detach(), keys.detach()
-    distances = torch.cdist(values, keys, compute_mode='use_mm_for_euclid_dist')
-    if key_valid is not None:
-        distances = distances.masked_fill(~key_valid[:, None, :], torch.inf)
+    B_v, V_n, _ = values.shape
+    K = keys.shape[1]
+    top_k = min(MATCH_CANDIDATES, K)
+    orders = None
+    all_same = None
     if key_orders is not None:
         orders = key_orders[None] if key_orders.ndim == 1 else key_orders
-        same = ((orders == orders[:, :1]).all(-1)[:, None, None].expand_as(distances) if value_orders is None else
-                (value_orders[..., None] == orders[:, None]) & (value_orders[..., None] >= 0))
-        distances = distances.masked_fill(~same, torch.inf)
-    near = distances.topk(min(MATCH_CANDIDATES, distances.shape[-1]), -1, largest=False).indices
+        if value_orders is None:
+            all_same = (orders == orders[:, :1]).all(-1)
+
+    if B_v * V_n * K <= _MATCH_CDIST_MAX_ELEMS or K <= 256:
+        distances = torch.cdist(values, keys, compute_mode='use_mm_for_euclid_dist')
+        if key_valid is not None:
+            distances = distances.masked_fill(~key_valid[:, None, :], torch.inf)
+        if orders is not None:
+            same = (all_same[:, None, None].expand_as(distances) if value_orders is None else
+                    (value_orders[..., None] == orders[:, None]) & (value_orders[..., None] >= 0))
+            distances = distances.masked_fill(~same, torch.inf)
+        near_dist, near = distances.topk(top_k, -1, largest=False)
+    else:
+        chunk_k = max(256, _MATCH_CDIST_MAX_ELEMS // max(1, B_v * V_n))
+        cand_vals, cand_idxs = [], []
+        for start in range(0, K, chunk_k):
+            stop = min(K, start + chunk_k)
+            d = torch.cdist(values, keys[:, start:stop], compute_mode='use_mm_for_euclid_dist')
+            if key_valid is not None:
+                d = d.masked_fill(~key_valid[:, None, start:stop], torch.inf)
+            if orders is not None:
+                same = (all_same[:, None, None].expand_as(d) if value_orders is None else
+                        (value_orders[..., None] == orders[:, None, start:stop]) & (value_orders[..., None] >= 0))
+                d = d.masked_fill(~same, torch.inf)
+            val_c, idx_c = d.topk(min(top_k, stop - start), -1, largest=False)
+            cand_vals.append(val_c)
+            cand_idxs.append(idx_c + start)
+        all_vals = torch.cat(cand_vals, -1)
+        all_idxs = torch.cat(cand_idxs, -1)
+        sel_dist, sel = all_vals.topk(top_k, -1, largest=False)
+        near = all_idxs.gather(-1, sel)
+        near_dist = sel_dist
+
     D = keys.shape[-1]
     chosen = keys.expand(near.shape[0], -1, -1).gather(
         1, near.flatten(1)[..., None].expand(-1, -1, D)).reshape(*near.shape, D)
     direct = (values[..., None, :] - chosen).square().sum(-1).sqrt()
-    direct = torch.where(torch.isinf(distances.gather(-1, near)), torch.inf, direct)
+    direct = torch.where(torch.isinf(near_dist), torch.inf, direct)
     distance, position = direct.min(-1)
     index = near.gather(-1, position[..., None])[..., 0]
     matched = distance <= 1e-5
@@ -419,10 +452,25 @@ def match_symbols(keys, values, *, identities=None, bank_ids=None, key_valid=Non
         if bank_ids is None:
             raise ValueError('native handles require the bank address domain')
         ids = bank_ids[None] if bank_ids.ndim == 1 else bank_ids
-        equal = (identities[..., None] == ids[:, None, :]) & (ids[:, None, :] != -1)
         named = identities != -1
-        index = torch.where(named, equal.long().argmax(-1), index)
-        matched = torch.where(named, equal.any(-1), matched)
+        if B_v * V_n * K <= _MATCH_CDIST_MAX_ELEMS or K <= 256:
+            equal = (identities[..., None] == ids[:, None, :]) & (ids[:, None, :] != -1)
+            named_index = equal.long().argmax(-1)
+            named_matched = equal.any(-1)
+        else:
+            chunk_k = max(256, _MATCH_CDIST_MAX_ELEMS // max(1, B_v * V_n))
+            named_index = torch.zeros_like(index)
+            named_matched = torch.zeros(identities.shape, device=identities.device, dtype=torch.bool)
+            for start in range(0, K, chunk_k):
+                stop = min(K, start + chunk_k)
+                ids_c = ids[:, None, start:stop]
+                eq_c = (identities[..., None] == ids_c) & (ids_c != -1)
+                has_c = eq_c.any(-1)
+                take_c = has_c & ~named_matched
+                named_index = torch.where(take_c, eq_c.long().argmax(-1) + start, named_index)
+                named_matched = named_matched | has_c
+        index = torch.where(named, named_index, index)
+        matched = torch.where(named, named_matched, matched)
     return index, matched
 
 
