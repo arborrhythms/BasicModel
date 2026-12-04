@@ -322,8 +322,8 @@ def main():
         def fixed_storage():
             owner = model._concept_owner()
             pi, sigma = owner.basic_percepts.pi, owner.order_zero
-            arrays = [*(('pi.' + n, getattr(pi, n)) for n in ('col', 'crow', 'value', 'against')),
-                      *(('sigma.' + n, getattr(sigma, n)) for n in ('entry_input', 'entry_row'))]
+            arrays = [*(('pi.' + n, getattr(pi, n)) for n in ('col', 'crow', 'value') if hasattr(pi, n)),
+                      *(('sigma.' + n, getattr(sigma, n)) for n in ('table', 'value', 'contrary', 'entry_row', 'entry_input') if hasattr(sigma, n))]
             return {name: (tuple(t.shape), t.untyped_storage()._cdata) for name, t in arrays}
 
         try:
@@ -614,6 +614,8 @@ def main():
                         return func(*args, **kwargs)
 
                 saved_regions = getattr(model, '_compiled_sentence_regions', None)
+                journal = getattr(getattr(model, 'languageSpace', None), 'chunk_journal', None)
+                saved_journal_regions = getattr(journal, '_compiled_regions', None)
                 saved_cs_banks = [(cs, getattr(cs, '_compiled_cs_read_bank', None))
                                   for cs in (getattr(model, 'conceptualSpaces', None) or ())]
                 try:
@@ -621,6 +623,8 @@ def main():
                     # temporarily pause compiled regions during the untimed host-dispatch census.
                     if saved_regions is not None:
                         model._compiled_sentence_regions = None
+                    if saved_journal_regions is not None:
+                        journal._compiled_regions = None
                     for cs, _ in saved_cs_banks:
                         if getattr(cs, '_compiled_cs_read_bank', None) is not None:
                             cs._compiled_cs_read_bank = None
@@ -629,6 +633,8 @@ def main():
                 finally:
                     if saved_regions is not None:
                         model._compiled_sentence_regions = saved_regions
+                    if saved_journal_regions is not None:
+                        journal._compiled_regions = saved_journal_regions
                     for cs, prev in saved_cs_banks:
                         if prev is not None:
                             cs._compiled_cs_read_bank = prev

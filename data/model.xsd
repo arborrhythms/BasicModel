@@ -937,6 +937,9 @@
       <!-- Bound candidates per side of a lossy reconstruction search.
            Independent of word and STM capacity; pair work is at most K*K. -->
       <xs:element name="reconstructionBasisLimit" type="xs:positiveInteger" minOccurs="0"/>
+      <!-- Fixed power-of-two capacity for a sentence's primed symbol bank
+           (all sentence words plus the strongest opened concepts by evidence). -->
+      <xs:element name="primedSeenCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="outputInLoop" type="xs:boolean" minOccurs="0"/>
       <!-- Weight of sampled output-action credit from supplied supervised
            answer error. Input compose choices are not answer supervision;

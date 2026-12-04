@@ -145,9 +145,13 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
     undone first, as :meth:`Layers.SelectedSigma.reverse` undoes it.
     ``known``: the inputs whose values are given, taken out before the way
     back (:meth:`Layers.SelectedSigma.back_rows`)."""
-    R = len(rows)
-    if not R:
-        return concepts.new_zeros(R, *concepts.shape[1:-1])
+    if torch.is_tensor(rows):
+        if rows.shape[0] == 0:
+            return concepts.new_zeros(0, *concepts.shape[1:-1])
+    else:
+        R = len(rows)
+        if not R:
+            return concepts.new_zeros(R, *concepts.shape[1:-1])
     n = min(len(concepts), sigma.nOutput)
     every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
     if charted:
@@ -200,6 +204,21 @@ def rows_read(basic, bank):
     back by its weights over the where field (``where_back``); otherwise a
     conjunction, read through its members' rows, reads nothing here."""
     from BasicPercepts import held_at
+    meta = getattr(bank, 'rows_read_meta', None)
+    if meta is not None:
+        if bank.read_basis is None:
+            part, whole = held_at(bank, bank.table)
+            at = basic.place_factor(bank.table, bank.rows)
+        else:
+            part, whole, _, at = bank.read_basis
+        keep_mask, place_t, place_rows, through = meta
+        read = part * whole * at
+        if place_t is not None:
+            share = basic.where_share(bank.table, place_rows).to(read)
+            read = read.index_copy(0, place_t.to(read.device), share)
+        if not through:
+            read = basic.where_back(read, bank.rows, where_meta=getattr(bank, 'where_meta', None))
+        return read if keep_mask is None else read * keep_mask[:, None, None].to(read)
     if not bank.rows:
         return bank.table.new_zeros(0, *bank.token.shape)
     if bank.read_basis is None:
@@ -271,7 +290,10 @@ def salience(owner, bank, request, *, field=None, previous=None):
     occurrence whose sum is below zero is given nothing. With the field,
     each concept's both (:func:`both_of`) is added to what it is asked
     for."""
-    asked = asked_rows(owner, bank.rows, request, field, previous)
+    rows = getattr(bank, 'row_ids', None)
+    if rows is None:
+        rows = bank.rows
+    asked = asked_rows(owner, rows, request, field, previous)
     read = through_the_reading(rows_read(owner.basic_percepts, bank).to(asked), bank.token)
     events = (asked[:, :, None] * read).sum(0)
     return SalienceMap(torch.where(events >= 0, events, 0.), asked)

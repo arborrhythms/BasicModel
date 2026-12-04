@@ -6528,6 +6528,8 @@ class SelectedSigma(Layer):
         if not self.depth_lower:
             return None
         held = self._products
+        if held is False:
+            return None
         if held is None:
             kind = self.place_kind.tolist()
             source, target = self.place_source.tolist(), self.place_target.tolist()
@@ -6549,8 +6551,8 @@ class SelectedSigma(Layer):
                     if place is not None:
                         found.append((l, u, b, place))
             held = self._products = (torch.tensor(found, dtype=torch.long).reshape(-1, 4).T
-                                     if found else None)
-        if held is None:
+                                     if found else False)
+        if not torch.is_tensor(held):
             return None
         if held.device != torch.device(device):
             held = self._products = held.to(device)
@@ -8771,9 +8773,11 @@ class ConceptStore(Layer):
         bias, a concept one step back (each is read by a statement alone)
         and a symbol not made. The columns of a store whose columns are not things are
         all of order zero."""
-        key = self._column_key()
         held = self.__dict__.get('_column_orders')
         device = self.owners.device
+        if held is not None and torch.compiler.is_compiling():
+            return held[1].to(device)
+        key = self._column_key()
         if held is not None and held[0] == key and held[1].device == device:
             return held[1]
         if not self._thing_columns:
@@ -9205,11 +9209,14 @@ class ConceptStore(Layer):
         them), the Pi's entry on each (``-1``: none) and whether every
         member is a row made ``[room]``. Kept until a symbol or a row
         changes."""
+        held = self.__dict__.get('_symbol_members_held')
+        if held is not None and torch.compiler.is_compiling():
+            return held[1]
         table = self.symbol_table
         key = (id(table), table.revision, len(self._tensor_rows), getattr(self, '_record_revision', 0),
                self._room, torch.device(device))
-        held = self.__dict__.get('_symbol_members_held')
-        if held is not None and (held[0] == key or torch.compiler.is_compiling()):
+        if held is not None and held[0] == key:
+            self.__dict__['_symbol_covered'] = table.covered
             return held[1]
         room, K = int(self._room), table.ENTRIES_PER_ROW
         rows = [[-1] * K for _ in range(room)]
@@ -9234,6 +9241,7 @@ class ConceptStore(Layer):
                   torch.tensor(entries, dtype=torch.long, device=device).reshape(room, K),
                   torch.tensor(complete, dtype=torch.bool, device=device))
         self.__dict__['_symbol_members_held'] = key, result
+        self.__dict__['_symbol_covered'] = table.covered
         return result
 
     def column_lanes(self, lanes, delayed=None):
@@ -9248,7 +9256,10 @@ class ConceptStore(Layer):
         room, K = rows.shape
         trailing = lanes.shape[1:]
         ones = (1,) * len(trailing)
-        if self.symbol_table.covered:
+        covered = (self.__dict__['_symbol_covered']
+                   if torch.compiler.is_compiling() and '_symbol_covered' in self.__dict__
+                   else self.symbol_table.covered)
+        if covered:
             weights = self.symbol_table.weights().to(lanes)
             powers = torch.where(entries >= 0, weights[entries.clamp_min(0)], weights.new_ones(()))
             operands = lanes.index_select(0, rows.clamp_min(0).flatten()).reshape(room, K, *trailing)

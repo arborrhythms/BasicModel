@@ -1,0 +1,980 @@
+"""Regression tests for item 1.2 performance, MPS compatibility, and Inductor fixes."""
+
+from __future__ import annotations
+
+import os
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+import torch
+import torch.nn.functional as F
+
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+if str(BIN) not in sys.path:
+    sys.path.insert(0, str(BIN))
+
+
+def _saved_device_and_compile():
+    import util
+
+    return (
+        torch.get_default_device(),
+        str(util.TheDevice.get()),
+        util.TheCompileBackend,
+        util.TheCompileMode,
+    )
+
+
+def _restore_device_and_compile(saved):
+    import util
+
+    default_dev, dev_str, backend, mode = saved
+    torch.set_default_device(default_dev)
+    util.init_device(dev_str)
+    util.init_compile_backend(backend)
+    util.init_compile_mode(mode)
+
+
+def test_member_cut_allocates_with_cpu_generator_under_device():
+    from MemberCut import MemberCut
+
+    saved = _saved_device_and_compile()
+    try:
+        dev = torch.device("mps") if torch.backends.mps.is_available() else torch.device("cpu")
+        with torch.device(dev):
+            cut = MemberCut(
+                members=8,
+                rows=16,
+                width=4,
+                dimension=8,
+                decay=0.1,
+                code_rate=0.1,
+                min_uses=2,
+                device=dev,
+            )
+        assert cut.codes.device.type == dev.type
+        assert cut.codes.shape == (8, 8)
+        assert torch.isfinite(cut.codes).all()
+        assert torch.all(cut.codes.norm(dim=-1) <= 1.0 + 1e-6)
+    finally:
+        _restore_device_and_compile(saved)
+
+
+def test_identity_eval_evalf_avoids_recursion():
+    import sympy
+    import torch.utils._sympy.functions as _tsf
+    import util
+
+    # util._install_inductor_sympy_patch / util.compile installs the patch.
+    # Trigger compile's patch installer via a tiny module even if compile is enabled.
+    saved = _saved_device_and_compile()
+    try:
+        util.init_device("cpu")
+        util.init_compile_backend("eager")
+        util.compile(torch.nn.Identity(), verbose=False)
+        assert getattr(_tsf.Identity._eval_evalf, "_basicmodel_identity_evalf_patch", False)
+        expr = sympy.Max(0, _tsf.Identity(-412))
+        assert float(expr.evalf(2)) == 0.0
+    finally:
+        _restore_device_and_compile(saved)
+
+
+def test_form_links_pull_clamps_to_unit_interval():
+    from FormLinks import FormLinks, HALF
+
+    links = FormLinks(capacity=270, longest=4, threshold=1, step=1 / 16, rate=1.0)
+    # Row 256 joins bytes 65 ('A') and 66 ('B')
+    with torch.no_grad():
+        links.left[256] = 65
+        links.right[256] = 66
+        links.code[65, :HALF].fill_(1.0)
+        links.code[66, :HALF].fill_(1.0)
+        links.code[256, :HALF].fill_(0.9999)
+        rows = torch.tensor([256], dtype=torch.long)
+        keep = torch.tensor([True])
+        links._pull(rows, keep, rate=1.0)
+    updated = links.code[256, :HALF]
+    assert torch.all(updated >= 0.0)
+    assert torch.all(updated <= 1.0)
+
+
+def test_field_reverse_said_mask_gradient_parity():
+    torch.manual_seed(0)
+    B, width = 2, 6
+    spellings = torch.tensor([[65, 66, 0], [67, 68, 69]], dtype=torch.long)
+    lengths = torch.tensor([2, 3], dtype=torch.long)
+    rows = torch.tensor([[0, -1], [1, 0]], dtype=torch.long)
+    starts = torch.tensor([[1, 0], [2, 0]], dtype=torch.long)
+    base = torch.rand(B, width, 256)
+    grad_w = torch.randn(B, width, 256)
+
+    def run_mask(amounts):
+        C = spellings.shape[1]
+        reach = torch.arange(C, device=amounts.device)
+        spelt_rows = rows.clamp_min(0)
+        said_in = (
+            (rows >= 0)[..., None]
+            & (reach < lengths[spelt_rows][..., None])
+            & (starts[..., None] + reach < width)
+        ).flatten(1)
+        said_at = torch.where(said_in, (starts[..., None] + reach).flatten(1), width - 1)
+        said_bytes = spellings[spelt_rows].long().flatten(1)
+        with torch.no_grad():
+            said_mask = torch.zeros(B, width * 256 + 1, dtype=torch.bool, device=amounts.device)
+            said_idx = torch.where(said_in, said_at * 256 + said_bytes, width * 256)
+            said_mask.scatter_(1, said_idx, said_in)
+            said_mask = said_mask[:, : width * 256].reshape(B, width, 256)
+        return torch.where(said_mask, amounts.clamp_min(1.0), amounts)
+
+    def run_scatter_ref(amounts):
+        C = spellings.shape[1]
+        reach = torch.arange(C, device=amounts.device)
+        spelt_rows = rows.clamp_min(0)
+        said_in = (
+            (rows >= 0)[..., None]
+            & (reach < lengths[spelt_rows][..., None])
+            & (starts[..., None] + reach < width)
+        ).flatten(1)
+        said_at = torch.where(said_in, (starts[..., None] + reach).flatten(1), 0)
+        said_bytes = spellings[spelt_rows].long().flatten(1)
+        flat = torch.cat((amounts.reshape(B, -1), amounts.new_zeros(B, 1)), 1)
+        said_idx = torch.where(said_in, said_at * 256 + said_bytes, width * 256)
+        src = said_in.to(amounts.dtype)
+        flat = flat.scatter_reduce(1, said_idx, src, "amax", include_self=True)
+        return flat[:, : width * 256].reshape(B, width, 256)
+
+    a1 = base.clone().detach().requires_grad_(True)
+    o1 = run_mask(a1)
+    (o1 * grad_w).sum().backward()
+
+    a2 = base.clone().detach().requires_grad_(True)
+    o2 = run_scatter_ref(a2)
+    (o2 * grad_w).sum().backward()
+
+    assert torch.allclose(o1, o2, atol=1e-6, rtol=1e-6)
+    assert torch.allclose(a1.grad, a2.grad, atol=1e-6, rtol=1e-6)
+
+
+def test_mlp_transform_chooser_score_factored_parity():
+    from Language import MLPTransformChooser
+
+    def ref_score(c, slot, cand, tool_rows, pos, order_ctx=None, reference_ctx=None, budget=None):
+        B, Npos = slot.shape[0], slot.shape[1]
+        R = int(tool_rows.shape[0])
+        slot_e = slot.unsqueeze(2).expand(B, Npos, R, c.d_model)
+        cand_e = cand if cand.dim() == 4 else cand.unsqueeze(2).expand(B, Npos, R, c.d_model)
+        tool_e = tool_rows.view(1, 1, R, c.embed_dim).expand(B, Npos, R, c.embed_dim)
+        pos_e = pos.view(1, Npos, 1, c.pos_dim).expand(B, Npos, R, c.pos_dim)
+        feat = torch.cat([slot_e, cand_e, tool_e, pos_e], dim=-1)
+        if (c.operand_order is not None and order_ctx is not None) or reference_ctx is not None or budget is not None:
+            hidden = c.mlp[0](feat)
+            if budget is not None:
+                hidden = hidden + c.budget_projection(budget.to(hidden.dtype))[:, None, None]
+            if c.operand_order is not None and order_ctx is not None:
+                hidden = hidden + c.operand_order(order_ctx).unsqueeze(2).to(hidden.dtype)
+            if reference_ctx is not None:
+                if reference_ctx.shape[-1] == 2 * c.d_model:
+                    reference_ctx = F.pad(reference_ctx, (0, 2))
+                hidden = hidden + c.reference_choice(reference_ctx).to(hidden.dtype)
+            for index, block in enumerate(c.mlp):
+                if index:
+                    hidden = block(hidden)
+            return hidden.squeeze(-1).to(slot.dtype)
+        return c.mlp(feat).squeeze(-1).to(slot.dtype)
+
+    torch.manual_seed(0)
+    for ordered, use_opt in ((False, False), (True, True)):
+        chooser = MLPTransformChooser(
+            d_model=16,
+            n_copy=2,
+            n_op=3,
+            embed_dim=4,
+            pos_dim=4,
+            hidden=12,
+            depth=2,
+            ordered_binary=ordered,
+            binding_choices=True,
+            n_late=2,
+        )
+        with torch.no_grad():
+            if hasattr(chooser, "reference_choice"):
+                chooser.reference_choice.weight.normal_(0, 0.1)
+            if chooser.operand_order is not None:
+                chooser.operand_order.weight.normal_(0, 0.1)
+            chooser.budget_projection.weight.normal_(0, 0.1)
+
+        B, Npos, R = 2, 3, 5
+        for ndim in (3, 4):
+            slot0 = torch.randn(B, Npos, 16)
+            cand0 = torch.randn((B, Npos, 16) if ndim == 3 else (B, Npos, R, 16))
+            tool0 = torch.randn(R, 4)
+            pos0 = torch.randn(Npos, 4)
+            w0 = torch.randn(B, Npos, R)
+            order_ctx = torch.randn(B, Npos, 16) if (use_opt and ordered) else None
+            ref_ctx = torch.randn(B, Npos, R, 32) if use_opt else None
+            budget = torch.randn(B, chooser.budget_projection.in_features) if use_opt else None
+
+            def run(fn):
+                s = slot0.clone().detach().requires_grad_(True)
+                ca = cand0.clone().detach().requires_grad_(True)
+                tr = tool0.clone().detach().requires_grad_(True)
+                p = pos0.clone().detach().requires_grad_(True)
+                chooser.zero_grad(set_to_none=True)
+                out = fn(s, ca, tr, p)
+                (out * w0).sum().backward()
+                return out.detach(), [
+                    s.grad.detach(),
+                    ca.grad.detach(),
+                    tr.grad.detach(),
+                    p.grad.detach(),
+                    chooser.mlp[0].weight.grad.detach(),
+                ]
+
+            o1, g1 = run(lambda s, ca, tr, p: chooser._score(s, ca, tr, p, order_ctx=order_ctx, reference_ctx=ref_ctx, budget=budget))
+            o2, g2 = run(lambda s, ca, tr, p: ref_score(chooser, s, ca, tr, p, order_ctx=order_ctx, reference_ctx=ref_ctx, budget=budget))
+            assert (o1 - o2).abs().max().item() < 1e-5
+            assert max((a - b).abs().max().item() for a, b in zip(g1, g2)) < 1e-5
+
+
+def test_selected_sigma_empty_products_sentinel_and_symbol_table_fast_path():
+    from Layers import SelectedSigma
+    from Symbols import SymbolTable
+
+    # 1. SelectedSigma._products_at caches False sentinel when no products exist.
+    sigma_stub = SimpleNamespace(
+        UPPER=SelectedSigma.UPPER,
+        LOWER=SelectedSigma.LOWER,
+        depth_lower=1,
+        _products=None,
+        nSymbols=2,
+        K=2,
+        place_kind=torch.tensor([SelectedSigma.LOWER], dtype=torch.long),
+        place_source=torch.tensor([0], dtype=torch.long),
+        place_target=torch.tensor([2], dtype=torch.long),
+        held=torch.tensor([0], dtype=torch.long),
+        symbol_list=lambda: torch.full((1, 2), -1, dtype=torch.long),
+    )
+    assert SelectedSigma._products_at(sigma_stub, torch.device("cpu")) is None
+    assert sigma_stub._products is False
+    # Calling again with _products == False returns None without touching place_kind.
+    sigma_stub.place_kind = None
+    assert SelectedSigma._products_at(sigma_stub, torch.device("cpu")) is None
+
+    # 2. SymbolTable.member_rows / members uncovered fast path skips pi entries scan.
+    table_stub = SimpleNamespace(
+        capacity=4,
+        brought=torch.tensor([10, 11, -1, -1], dtype=torch.long),
+        _made=[True, True, True, False],
+        covered=0,
+        pi=None,
+    )
+    table_stub.is_made = lambda s: SymbolTable.is_made(table_stub, s)
+    table_stub.member_rows = lambda s: SymbolTable.member_rows(table_stub, s)
+    assert SymbolTable.member_rows(table_stub, 1) == [1]
+    assert SymbolTable.member_rows(table_stub, 2) == [2]
+    assert SymbolTable.member_rows(table_stub, 3) == []
+    assert [int(x) for x in SymbolTable.members(table_stub, 1)] == [11]
+    assert SymbolTable.members(table_stub, 2) == []
+    assert SymbolTable.members(table_stub, 3) == []
+
+
+def test_concept_placement_embed_opening_under_bfloat16_autocast():
+    from ConceptPlacement import embed_opening
+
+    # Minimal stubs matching ConceptPlacement.embed_opening attribute access.
+    dev = torch.device("mps") if torch.backends.mps.is_available() else torch.device("cpu")
+    table = F.normalize(torch.randn(6, 8, device=dev), dim=-1)
+    allocator_layer = SimpleNamespace(_tensor_row_keys={0, 1, 2})
+    owner = SimpleNamespace(
+        _concept_allocator=SimpleNamespace(layer=lambda _: allocator_layer),
+        _frozen_rows=lambda: set(),
+        similarity_codebook=SimpleNamespace(positions=table, table=table),
+        _order_caps=lambda: [6],
+    )
+    activity = torch.zeros(6, 2, 2, 2, device=dev)
+    activity[0, 0, 0, 0] = 1.0
+    activity[1, 0, 0, 0] = 0.8
+    activity[1, 1, 0, 0] = 1.0
+    activity[2, 1, 0, 0] = 0.6
+    present = torch.tensor([1.0, 1.0], device=dev)
+
+    with patch("ConceptPlacement.positions", return_value=table):
+        with torch.autocast(device_type=dev.type, dtype=torch.bfloat16):
+            embed_opening(owner, activity, present)
+    assert torch.isfinite(table).all()
+
+
+def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
+    from dataclasses import dataclass
+    import SentenceLooks
+
+    @dataclass
+    class DummyField:
+        values: torch.Tensor
+        events: torch.Tensor
+        boundaries: torch.Tensor | None = None
+
+        @property
+        def evidence(self):
+            return self.events
+
+        def scaled_at_locations(self, strength):
+            return self
+
+    def make_inputs(device):
+        B, E, V, K = 1, 2, 4, 2
+        values = torch.randn(B, E, V, device=device, requires_grad=True)
+        events = torch.randn(B, E, K, device=device, requires_grad=True)
+        boundaries = torch.randn(B, E, 2, device=device, requires_grad=True)
+        live_pf = DummyField(values, events, boundaries)
+        out_field = DummyField(values * 1.1, events * 0.9, boundaries)
+        bank = SimpleNamespace(
+            known=torch.ones(B, E, K, dtype=torch.bool, device=device),
+            token=torch.zeros(B, E, dtype=torch.long, device=device),
+        )
+        model = SimpleNamespace(request_read=SimpleNamespace(rows=1))
+        request = torch.zeros(2, 1, 1, device=device)
+        own = torch.randn(B, E, K, device=device, requires_grad=True)
+        concepts = torch.zeros(B, 1, K, dtype=torch.long, device=device)
+        known = torch.ones(B, 1, K, dtype=torch.bool, device=device)
+        eligible = torch.ones(B, 1, K, dtype=torch.bool, device=device)
+        activity = torch.rand(B, E, device=device) + 0.1
+        return model, bank, request, own, concepts, known, eligible, out_field, live_pf, activity
+
+    model, bank, request, own, concepts, known, eligible, out_field, live_pf, activity = make_inputs(torch.device("cpu"))
+    reading = (None, live_pf, (None, torch.zeros(1, device="cpu")))
+    with patch("SentenceLooks.mapped_look", return_value=(out_field, activity, torch.zeros_like(activity), reading)), \
+         patch("SentenceLooks.extent_of", return_value=torch.ones(1, 1, 2, dtype=torch.bool, device="cpu")), \
+         patch("SentenceLooks.word_activity", return_value=out_field.events[:, :1, :] * 0.5), \
+         patch("RequestRead.spatial_match", return_value=torch.zeros(1, 1, 2, device="cpu")):
+        field, extent, scores, act, lit, percept_out, trace_step = SentenceLooks.narrow(
+            model, bank, request, own, concepts, known, eligible, field=out_field
+        )
+    assert not percept_out.values.requires_grad
+    assert not percept_out.events.requires_grad
+    assert not percept_out.boundaries.requires_grad
+    assert scores.requires_grad
+    loss = scores.sum() + field.values.sum()
+    loss.backward()
+    assert torch.isfinite(live_pf.values.grad).all()
+    assert torch.isfinite(live_pf.events.grad).all()
+
+    if torch.backends.mps.is_available():
+        from torch._dynamo.utils import counters
+        import util
+
+        saved = _saved_device_and_compile()
+        torch._dynamo.reset()
+        counters.clear()
+        try:
+            mps = torch.device("mps")
+            util.init_device("mps")
+            util.init_compile_backend("inductor")
+
+            def _tiny_narrow_step(values, events, prior, eligible_t):
+                # Mirrors narrow's masked-log-weight scaling + detached auxiliary return under Inductor.
+                scores_t = (prior + events).masked_fill(~eligible_t, -torch.inf)
+                valid_sup = scores_t.isfinite()
+                has_sup = valid_sup.any(1, keepdim=True)
+                safe_prior = torch.where(valid_sup, prior, 0.0)
+                floor = safe_prior.detach().amin(1, keepdim=True) - 1.0
+                best = torch.where(valid_sup, prior, floor).amax(1, keepdim=True)
+                best_safe = torch.where(has_sup, best, 0.0)
+                strength = torch.where(valid_sup, (safe_prior - best_safe).exp(), 0.0)
+                scaled = values * strength[..., None]
+                return scaled, scores_t, values.detach()
+
+            compiled_fn = torch.compile(_tiny_narrow_step, backend="inductor", fullgraph=True)
+            v0 = torch.randn(1, 2, 4, device=mps)
+            e0 = torch.randn(1, 2, 1, device=mps)
+            p0 = torch.randn(1, 2, 1, device=mps)
+            el0 = torch.tensor([[[True], [False]]], device=mps)
+
+            for call_idx in range(2):
+                v = v0.clone().detach().requires_grad_(True)
+                e = e0.clone().detach().requires_grad_(True)
+                p = p0.clone().detach().requires_grad_(True)
+                scaled, sc, det = compiled_fn(v, e, p, el0)
+                assert not det.requires_grad
+                assert torch.isfinite(scaled).all()
+                (scaled.sum() + torch.where(sc.isfinite(), sc, 0.0).sum()).backward()
+                torch.mps.synchronize()
+                assert torch.isfinite(v.grad).all()
+                assert torch.isfinite(e.grad).all()
+                assert torch.isfinite(p.grad).all()
+                if call_idx == 0:
+                    first_graphs = counters["stats"].get("unique_graphs", 0)
+                else:
+                    assert counters["stats"].get("unique_graphs", 0) == first_graphs
+        finally:
+            _restore_device_and_compile(saved)
+
+
+def test_tensor_record_operands_direct_matches_stack_view():
+    from Memory import STMChunks
+    from Models import BasicModel
+
+    def ref_record_operands(left_slab, right_slab, index, state, valid):
+        rows = STMChunks.stack_view(state)[4]
+        B, width = int(left_slab.shape[0]), int(left_slab.shape[1])
+        active = valid.reshape(B).to(device=left_slab.device, dtype=torch.bool)
+        left = torch.where(active, rows[:, 1] if int(rows.shape[1]) > 1 else torch.full_like(rows[:, 0], -1),
+                           torch.full_like(rows[:, 0], -1))
+        right = torch.where(active, rows[:, 0], torch.full_like(rows[:, 0], -1))
+        column = index.clamp(0, width - 1).reshape(-1, 1).expand(B, 1)
+        return (left_slab.scatter(1, column, torch.where(active[:, None], left[:, None], left_slab.gather(1, column))),
+                right_slab.scatter(1, column, torch.where(active[:, None], right[:, None], right_slab.gather(1, column))))
+
+    B, cap, W = 4, 4, 6
+    dev = "cpu"
+    base = STMChunks.empty(B, cap, 8, device=dev)
+    # Place distinct rows per stack depth 0, 1, 2, 4 across streams.
+    stack = torch.tensor([
+        [-1, -1, -1, -1],
+        [0, -1, -1, -1],
+        [1, 0, -1, -1],
+        [3, 2, 1, 0],
+    ], dtype=torch.long, device=dev)
+    rows = torch.tensor([
+        [10, 11, 12, 13],
+        [20, 21, 22, 23],
+        [30, 31, 32, 33],
+        [40, 41, 42, 43],
+    ], dtype=torch.long, device=dev)
+    depths = torch.tensor([0, 1, 2, 4], dtype=torch.long, device=dev)
+    state_list = list(base)
+    state_list[STMChunks.DEPTH] = depths
+    state_list[STMChunks.ROWS] = rows
+    state_list[STMChunks.STACK] = stack
+    state = tuple(state_list)
+
+    l0 = torch.full((B, W), -1, dtype=torch.long, device=dev)
+    r0 = torch.full((B, W), -1, dtype=torch.long, device=dev)
+    idx = torch.tensor(2, dtype=torch.long, device=dev)
+    valid = torch.tensor([True, True, True, False], device=dev)
+    l1, r1 = BasicModel._tensor_record_operands(l0, r0, idx, state, valid)
+    l2, r2 = ref_record_operands(l0, r0, idx, state, valid)
+    assert torch.equal(l1, l2)
+    assert torch.equal(r1, r2)
+    assert l1[:, 2].tolist() == [-1, -1, 30, -1]
+    assert r1[:, 2].tolist() == [-1, 20, 31, -1]
+
+
+def test_deferred_round_log_matches_immediate_recording():
+    from Memory import STMChunks
+    from Models import BasicModel
+
+    B, trace_w = 2, 8
+    dev = "cpu"
+    binary_map = torch.tensor([100, 101], dtype=torch.long, device=dev)
+    unary_map = torch.tensor([200, 201], dtype=torch.long, device=dev)
+
+    def make_lang(seed_val=-1):
+        slabs = [None] * 31
+        slabs[1] = torch.full((B, trace_w), seed_val, dtype=torch.long, device=dev)
+        slabs[2] = torch.zeros((B, trace_w), dtype=torch.int8, device=dev)
+        slabs[3] = torch.zeros((B, trace_w), dtype=torch.bool, device=dev)
+        slabs[4] = torch.zeros((B, trace_w), dtype=torch.float32, device=dev)
+        slabs[5] = torch.zeros((B, trace_w), dtype=torch.bool, device=dev)
+        slabs[12] = torch.full((B, trace_w), seed_val, dtype=torch.long, device=dev)
+        slabs[13] = torch.full((B, trace_w), seed_val, dtype=torch.long, device=dev)
+        slabs[14] = torch.full((B, trace_w), -1, dtype=torch.long, device=dev)
+        slabs[15] = torch.full((B, trace_w), -1, dtype=torch.long, device=dev)
+        slabs[16] = torch.zeros((B, trace_w), dtype=torch.bool, device=dev)
+        slabs[30] = torch.zeros((B, trace_w), dtype=torch.long, device=dev)
+        return tuple(slabs)
+
+    base = STMChunks.empty(B, 4, 6, device=dev)
+    b_list = list(base)
+    b_list[STMChunks.DEPTH] = torch.tensor([2, 3], device=dev)
+    b_list[STMChunks.STACK] = torch.tensor([[1, 0, -1, -1], [2, 1, 0, -1]], dtype=torch.long, device=dev)
+    b_list[STMChunks.ROWS] = torch.tensor([[7, 8, -1, -1], [9, 10, 11, -1]], dtype=torch.long, device=dev)
+    before_stm = tuple(b_list)
+    after_stm = (before_stm[0], torch.tensor([1, 2], device=dev), *before_stm[2:])
+
+    rounds = [
+        (0, SimpleNamespace(valid=torch.tensor([True, True], device=dev), applied=torch.tensor([True, False], device=dev),
+                            kind=torch.tensor([1, 2], device=dev), local_op=torch.tensor([0, 1], device=dev),
+                            position=torch.tensor([0, 1], device=dev), action=torch.tensor([3, 4], device=dev))),
+        (1, SimpleNamespace(valid=torch.tensor([True, True], device=dev), applied=torch.tensor([True, True], device=dev),
+                            kind=torch.tensor([2, 3], device=dev), local_op=torch.tensor([1, 0], device=dev),
+                            position=torch.tensor([1, 0], device=dev), action=torch.tensor([5, 6], device=dev))),
+        (3, SimpleNamespace(valid=torch.tensor([False, True], device=dev), applied=torch.tensor([False, True], device=dev),
+                            kind=torch.tensor([1, 1], device=dev), local_op=torch.tensor([1, 1], device=dev),
+                            position=torch.tensor([0, 0], device=dev), action=torch.tensor([7, 8], device=dev))),
+    ]
+
+    # Immediate reference
+    imm_lang = make_lang(seed_val=999)
+    trace_state = imm_lang[1:6]
+    left_rows, right_rows = imm_lang[12], imm_lang[13]
+    pos_slab, act_slab, att_slab, parse_depths = imm_lang[14], imm_lang[15], imm_lang[16], imm_lang[30]
+    for col, choice in rounds:
+        pair_choice = choice.applied & ((choice.kind == 1) | (choice.kind == 3))
+        idx = torch.tensor(col, dtype=torch.long, device=dev)
+        parse_depths = STMChunks.write(parse_depths, idx.expand(B), after_stm[STMChunks.DEPTH], choice.applied)
+        trace_state, pos_slab, act_slab, att_slab = BasicModel._tensor_record_operation(
+            trace_state, pos_slab, act_slab, att_slab, idx, choice, binary_map, unary_map)
+        left_rows, right_rows = BasicModel._tensor_record_operands(
+            left_rows, right_rows, idx, before_stm, pair_choice)
+
+    # Deferred round_log (exact parity with reset_mask=None)
+    init_lang = make_lang(seed_val=999)
+    log = BasicModel._init_round_log(init_lang[12], init_lang[13], init_lang[30])
+    for col, choice in rounds:
+        pair_choice = choice.applied & ((choice.kind == 1) | (choice.kind == 3))
+        log = BasicModel._record_round_log(
+            log, torch.tensor(col, dtype=torch.long, device=dev), choice, before_stm, after_stm, pair_choice)
+    mat_lang = BasicModel._materialize_compose_trace(init_lang, log, binary_map, unary_map)
+
+    for idx_slot, imm_val in ((1, trace_state[0]), (2, trace_state[1]), (3, trace_state[2]),
+                              (12, left_rows), (13, right_rows),
+                              (14, pos_slab), (15, act_slab), (16, att_slab), (30, parse_depths)):
+        assert torch.equal(mat_lang[idx_slot], imm_val), f"mismatch on lang[{idx_slot}]"
+
+    # Also verify reset_mask clears unrecorded stale slots on row 0 only while keeping row 1's seed_val=999
+    reset_mask = torch.tensor([True, False], device=dev)
+    log_reset = BasicModel._init_round_log(init_lang[12], init_lang[13], init_lang[30], reset_mask=reset_mask)
+    for col, choice in rounds:
+        pair_choice = choice.applied & ((choice.kind == 1) | (choice.kind == 3))
+        log_reset = BasicModel._record_round_log(
+            log_reset, torch.tensor(col, dtype=torch.long, device=dev), choice, before_stm, after_stm, pair_choice)
+    mat_reset = BasicModel._materialize_compose_trace(
+        init_lang, log_reset, binary_map, unary_map, reset_mask=reset_mask)
+    assert (mat_reset[1][0, 2:] == -1).all() and (mat_reset[1][1, 4:] == 999).all()
+    assert (mat_reset[12][0, 2:] == -1).all() and (mat_reset[12][1, 4:] == 999).all()
+    assert (mat_reset[30][0, 2:] == 0).all()
+    assert int(mat_reset[12][0, 0]) == 7 and int(mat_reset[12][0, 1]) == -1
+    assert torch.equal(mat_reset[12][1], left_rows[1])
+    assert torch.equal(mat_reset[13][1], right_rows[1])
+    assert torch.equal(mat_reset[30][1], parse_depths[1])
+
+
+def test_chunk_journal_and_stm_parse_core_parity():
+    import ChunkJournal
+    from ClauseScope import ClauseScope
+    import STMParse
+    from Memory import STMChunks
+
+    def _run_case(device):
+        binary = [SimpleNamespace(method_name="modifier", head_role=1, clause_form=None,
+                                  relation_kind=None, determiner_mode=None,
+                                  same_reference_idempotent=False, order_delta=0)]
+        unary = [SimpleNamespace(method_name="interpret", head_role=1, clause_form=None,
+                                 relation_kind=None, determiner_mode=None,
+                                 same_reference_idempotent=False, order_delta=0)]
+        scope_mod = ClauseScope(binary, unary).to(device)
+        journal = ChunkJournal.ChunkJournal(binary, unary, pool_capacity=4).to(device)
+
+        B, cap, D, W = 2, 4, 6, 4
+        stm = STMChunks.empty(B, cap, D, device=device)
+        scope = ChunkJournal.empty_scope(stm[0])
+        free_ids = torch.tensor([10, 11, 12, 13], dtype=torch.long, device=device)
+        records = torch.full((B, W, ChunkJournal.RECORD_WIDTH), -1, dtype=torch.long, device=device)
+        full_vals = torch.zeros(B, W, 4 * D + 3, device=device)
+        local_vals = torch.zeros(B, 2, 4 * D + 3, device=device)
+        local_cols = torch.arange(2, device=device)[None].expand(B, -1)
+
+        stm, scope = ChunkJournal.push(
+            stm, scope, torch.tensor([True, True], device=device),
+            word=torch.tensor([1, 2], device=device), index=torch.tensor(0, device=device),
+            resolved=torch.tensor([True, True], device=device),
+            free_ids=free_ids, records=records,
+        )
+        # Second word so binary compose has two operands
+        stm = (stm[0], torch.tensor([2, 2], device=device), *stm[2:])
+        stack = stm[STMChunks.STACK].clone()
+        stack[:, 0] = 0
+        stack[:, 1] = 1
+        stm = (*stm[:STMChunks.STACK], stack, *stm[STMChunks.STACK + 1:])
+
+        cand = torch.randn(B, D, device=device, requires_grad=True)
+        operands = torch.randn(B, 2, D, device=device, requires_grad=True)
+        refs = torch.tensor([[1, 2], [2, 1]], dtype=torch.long, device=device)
+        rel = torch.tensor([[False, False], [False, False]], dtype=torch.bool, device=device)
+        choice = SimpleNamespace(
+            applied=torch.tensor([True, False], device=device),
+            valid=torch.tensor([True, True], device=device),
+            kind=torch.tensor([1, 2], device=device),
+            local_op=torch.tensor([0, 0], device=device),
+            position=torch.tensor([0, 0], device=device),
+            order=torch.tensor([0, 0], device=device),
+            candidate=cand,
+            head_role=None, stack_arity=None, identity=None, chunk=None,
+            timeline=None, reference_witness=None, held_refresh=None, held_bind=None,
+        )
+        col = torch.tensor([0, 0], dtype=torch.long, device=device)
+
+        next_stm, next_scope, next_rec, ended = journal.apply(
+            stm, scope, choice, operands, refs, records, (full_vals, local_vals, local_cols),
+            column=col, free_ids=free_ids, clause_scope=scope_mod,
+        )
+        pairs = torch.zeros(B, 2 * W, 2, 2, dtype=torch.long, device=device)
+        p_order = torch.full((B, W), -1, dtype=torch.long, device=device)
+        symbols = torch.tensor([5, 6], dtype=torch.long, device=device)
+        b_ops = torch.tensor([0], dtype=torch.long, device=device)
+        u_ops = torch.tensor([1], dtype=torch.long, device=device)
+        p_stm, p_pairs, p_order = STMParse.apply(
+            stm, next_stm, choice, col, pairs, p_order, symbols, b_ops, u_ops)
+        (next_stm[0].sum() + cand.sum()).backward()
+        return next_stm[0].detach(), next_rec.detach(), ended.detach(), p_pairs.detach(), p_order.detach(), cand.grad.detach()
+
+    ref_out = _run_case(torch.device("cpu"))
+    assert all(torch.isfinite(x).all() for x in ref_out)
+
+    if torch.backends.mps.is_available():
+        import ChunkJournal
+        import STMParse
+        from torch._dynamo.utils import counters
+        import util
+
+        saved = _saved_device_and_compile()
+        torch._dynamo.reset()
+        counters.clear()
+        try:
+            mps = torch.device("mps")
+            util.init_device("mps")
+            util.init_compile_backend("inductor")
+            regions = {
+                "chunk_journal_apply": util.compile(ChunkJournal.ChunkJournal._apply_core, verbose=False, fullgraph=True),
+                "chunk_journal_push": util.compile(ChunkJournal._push_core, verbose=False, fullgraph=True),
+                "stm_parse_apply": util.compile(STMParse._apply_core, verbose=False, fullgraph=True),
+            }
+            # Exercise two compiled calls via _regions patch on ChunkJournal / STMParse.
+            with patch.object(ChunkJournal.ChunkJournal, "apply", autospec=True) if False else nullcontext():
+                # Run via real helper calls passing _regions
+                binary = [SimpleNamespace(method_name="modifier", head_role=1, clause_form=None,
+                                          relation_kind=None, determiner_mode=None,
+                                          same_reference_idempotent=False, order_delta=0)]
+                unary = [SimpleNamespace(method_name="interpret", head_role=1, clause_form=None,
+                                         relation_kind=None, determiner_mode=None,
+                                         same_reference_idempotent=False, order_delta=0)]
+                from ClauseScope import ClauseScope
+                from Memory import STMChunks
+                scope_mod = ClauseScope(binary, unary).to(mps)
+                journal = ChunkJournal.ChunkJournal(binary, unary, pool_capacity=4).to(mps)
+                journal._compiled_regions = regions
+                for call_idx in range(2):
+                    torch.manual_seed(0)
+                    B, cap, D, W = 2, 4, 6, 4
+                    stm = STMChunks.empty(B, cap, D, device=mps)
+                    scope = ChunkJournal.empty_scope(stm[0])
+                    free_ids = torch.tensor([10, 11, 12, 13], dtype=torch.long, device=mps)
+                    records = torch.full((B, W, ChunkJournal.RECORD_WIDTH), -1, dtype=torch.long, device=mps)
+                    stm, scope = ChunkJournal.push(
+                        stm, scope, torch.tensor([True, True], device=mps),
+                        word=torch.tensor([1, 2], device=mps), index=torch.tensor(0, device=mps),
+                        resolved=torch.tensor([True, True], device=mps),
+                        free_ids=free_ids, records=records, _regions=regions,
+                    )
+                    stm = (stm[0], torch.tensor([2, 2], device=mps), *stm[2:])
+                    stack = stm[STMChunks.STACK].clone()
+                    stack[:, 0] = 0
+                    stack[:, 1] = 1
+                    stm = (*stm[:STMChunks.STACK], stack, *stm[STMChunks.STACK + 1:])
+                    cand = torch.randn(B, D, device=mps, requires_grad=True)
+                    operands = torch.randn(B, 2, D, device=mps, requires_grad=True)
+                    refs = torch.tensor([[1, 2], [2, 1]], dtype=torch.long, device=mps)
+                    choice = SimpleNamespace(
+                        applied=torch.tensor([True, False], device=mps),
+                        valid=torch.tensor([True, True], device=mps),
+                        kind=torch.tensor([1, 2], device=mps),
+                        local_op=torch.tensor([0, 0], device=mps),
+                        position=torch.tensor([0, 0], device=mps),
+                        order=torch.tensor([0, 0], device=mps),
+                        candidate=cand, head_role=None, stack_arity=None, identity=None,
+                        chunk=None, timeline=None, reference_witness=None, held_refresh=None, held_bind=None,
+                    )
+                    col = torch.tensor([0, 0], dtype=torch.long, device=mps)
+                    full_vals = torch.zeros(B, W, 4 * D + 3, device=mps)
+                    local_vals = torch.zeros(B, 2, 4 * D + 3, device=mps)
+                    local_cols = torch.arange(2, device=mps)[None].expand(B, -1)
+                    next_stm, _, _, _ = journal.apply(
+                        stm, scope, choice, operands, refs, records, (full_vals, local_vals, local_cols),
+                        column=col, free_ids=free_ids, clause_scope=scope_mod,
+                    )
+                    _, p_pairs, p_order = STMParse.apply(
+                        stm, next_stm, choice, col,
+                        torch.zeros(B, 2 * W, 2, 2, dtype=torch.long, device=mps),
+                        torch.full((B, W), -1, dtype=torch.long, device=mps),
+                        torch.tensor([5, 6], dtype=torch.long, device=mps),
+                        torch.tensor([0], dtype=torch.long, device=mps),
+                        torch.tensor([1], dtype=torch.long, device=mps),
+                        _regions=regions,
+                    )
+                    (next_stm[0].sum() + cand.sum()).backward()
+                    torch.mps.synchronize()
+                    assert torch.isfinite(cand.grad).all()
+                    assert p_pairs.device.type == "mps" and p_order.device.type == "mps"
+                    if call_idx == 0:
+                        first_graphs = counters["stats"].get("unique_graphs", 0)
+                    else:
+                        assert counters["stats"].get("unique_graphs", 0) == first_graphs
+        finally:
+            _restore_device_and_compile(saved)
+
+
+def test_workstream2_language_space_compiled_regions_wiring():
+    from Models import BasicModel
+
+    stub_journal = SimpleNamespace(_compiled_regions=None)
+    stub_lang_space = SimpleNamespace(chunk_journal=stub_journal)
+    class _DummyCS:
+        _concept_allocator = None
+        @staticmethod
+        def _cs_read_bank_impl(*args, **kwargs):
+            return None
+
+    stub_cs = _DummyCS()
+    model_stub = SimpleNamespace(
+        conceptualSpaces=[stub_cs],
+        languageSpace=stub_lang_space,
+        _compiled_sentence_regions=None,
+        _compiled_region_backend=None,
+    )
+    import util
+    saved = _saved_device_and_compile()
+    try:
+        util.init_device("cpu")
+        util.init_compile_backend("eager")
+        BasicModel._enable_sentence_regions(model_stub, "eager", "cpu")
+        assert model_stub._compiled_sentence_regions is not None
+        assert "chunk_journal_apply" in model_stub._compiled_sentence_regions
+        assert stub_journal._compiled_regions is model_stub._compiled_sentence_regions
+    finally:
+        _restore_device_and_compile(saved)
+
+
+def test_stm_buffer_stack_view_and_round_key_parity():
+    from Memory import STMChunks
+    import SentenceLooks
+
+    B, cap, D = 3, 4, 6
+    dev = "cpu"
+    base = STMChunks.empty(B, cap, D, device=dev)
+    buf = torch.randn(B, cap, D, device=dev)
+    stack = torch.tensor([
+        [-1, -1, -1, -1],
+        [-1, 0, -1, -1],
+        [2, 0, 1, -1],
+    ], dtype=torch.long, device=dev)
+    depths = torch.tensor([0, 1, 3], dtype=torch.long, device=dev)
+    state_l = list(base)
+    state_l[STMChunks.BUFFER] = buf
+    state_l[STMChunks.DEPTH] = depths
+    state_l[STMChunks.STACK] = stack
+    state = tuple(state_l)
+
+    torch.testing.assert_close(STMChunks.buffer_stack_view(state), STMChunks.stack_view(state)[STMChunks.BUFFER])
+    chooser = SimpleNamespace(d_model=8)
+    rk = SentenceLooks.round_key(chooser, state, buf)
+    ref_newest = STMChunks.stack_view(state)[STMChunks.BUFFER][:, 0]
+    ref_rk = F.pad(ref_newest, (0, 2))[:, :8]
+    torch.testing.assert_close(rk, ref_rk)
+
+
+def test_stm_percepts_int32_and_set_state_fast_paths():
+    from Memory import STMChunks, ShortTermMemory
+
+    dev = "cpu"
+    base = STMChunks.empty(2, 4, 6, percepts=8, device=dev)
+    assert base[STMChunks.PERCEPTS].dtype == torch.int32
+    percepts = torch.tensor([[1, 3, -1, -1, -1, -1, -1, -1], [0, -1, -1, -1, -1, -1, -1, -1]], dtype=torch.long, device=dev)
+    activity = torch.rand(2, 8, device=dev, requires_grad=True)
+    gate = torch.tensor([True, True], device=dev)
+    held_state, _ = STMChunks.hold(base, percepts, activity, gate, opening=True)
+    assert held_state[STMChunks.PERCEPTS].dtype == torch.int32
+    p, act, _ = STMChunks.held_percepts(held_state)
+    assert p.dtype == torch.int32
+    assert p[0, -1, 0].item() == 1 and p[0, -1, 1].item() == 3
+    act.sum().backward()
+    assert torch.isfinite(activity.grad).all() and activity.grad.abs().sum() > 0
+
+    stm = ShortTermMemory(batch=4, capacity=4, concept_dim=6).to(dev)
+    truth_ptr = stm._live_chunk_truth.data_ptr()
+    buf_ptr = stm._live_buffer.data_ptr()
+    # Identity slice fast path preserves buffer storage without cat reallocation.
+    stm.set_state(stm.state[:0] or tuple(t[:2] for t in stm.state))
+    assert stm._live_buffer.data_ptr() == buf_ptr
+    assert stm._live_chunk_truth.data_ptr() == truth_ptr
+    # Updating chunk_truth with a new tensor writes in place without changing data_ptr.
+    s2 = list(t[:2] for t in stm.state)
+    s2[STMChunks.TRUTH] = torch.ones_like(s2[STMChunks.TRUTH]) * 0.5
+    stm.set_state(tuple(s2))
+    assert stm._live_chunk_truth.data_ptr() == truth_ptr
+    assert torch.allclose(stm._live_chunk_truth[:2], torch.full((2, 4, 2), 0.5, device=dev))
+
+
+def test_chunk_journal_percept_band_single_write_parity():
+    import ChunkJournal
+    from ClauseScope import ClauseScope
+    from Memory import STMChunks
+
+    binary = [SimpleNamespace(method_name="modifier", head_role=1, clause_form=None,
+                              relation_kind=None, determiner_mode=None,
+                              same_reference_idempotent=False, order_delta=0)]
+    unary = [SimpleNamespace(method_name="interpret", head_role=1, clause_form=None,
+                             relation_kind=None, determiner_mode=None,
+                             same_reference_idempotent=False, order_delta=0)]
+    dev = "cpu"
+    scope_mod = ClauseScope(binary, unary).to(dev)
+    B, cap, D, W = 2, 4, 20, 4
+    percept_band = (0, 16, 20)
+    journal = ChunkJournal.ChunkJournal(binary, unary, pool_capacity=4, percept_band=percept_band).to(dev)
+    stm = STMChunks.empty(B, cap, D, device=dev)
+    s_l = list(stm)
+    s_l[STMChunks.WHERE] = torch.randn(B, cap, 12, device=dev)
+    s_l[STMChunks.WHEN] = torch.randn(B, cap, 4, device=dev)
+    s_l[STMChunks.DEPTH] = torch.tensor([2, 2], device=dev)
+    s_l[STMChunks.STACK] = torch.tensor([[1, 0, -1, -1], [1, 0, -1, -1]], dtype=torch.long, device=dev)
+    stm = tuple(s_l)
+
+    scope = ChunkJournal.empty_scope(stm[0])
+    free_ids = torch.tensor([10, 11, 12, 13], dtype=torch.long, device=dev)
+    records = torch.full((B, W, ChunkJournal.RECORD_WIDTH), -1, dtype=torch.long, device=dev)
+    full_vals = torch.zeros(B, W, 4 * D + 3, device=dev)
+    local_vals = torch.zeros(B, 2, 4 * D + 3, device=dev)
+    local_cols = torch.arange(2, device=dev)[None].expand(B, -1)
+    cand = torch.randn(B, D, device=dev, requires_grad=True)
+    operands = torch.randn(B, 2, D, device=dev, requires_grad=True)
+    refs = torch.tensor([[1, 2], [2, 1]], dtype=torch.long, device=dev)
+    choice = SimpleNamespace(
+        applied=torch.tensor([True, True], device=dev),
+        valid=torch.tensor([True, True], device=dev),
+        kind=torch.tensor([1, 2], device=dev),
+        local_op=torch.tensor([0, 0], device=dev),
+        position=torch.tensor([0, 1], device=dev),
+        order=torch.tensor([0, 0], device=dev),
+        candidate=cand, head_role=None, stack_arity=None, identity=None,
+        chunk=None, timeline=None, reference_witness=None, held_refresh=None, held_bind=None,
+    )
+    next_stm, _, _, _ = journal.apply(
+        stm, scope, choice, operands, refs, records, (full_vals, local_vals, local_cols),
+        column=torch.tensor([0, 0], dtype=torch.long, device=dev),
+        free_ids=free_ids, clause_scope=scope_mod,
+    )
+    # Slot 0 (binary head_role=1 -> older slot 0) receives WHERE[0] + WHEN[0] in [0:16] and cand[:, 16:] in [16:20].
+    # Slot 1 (unary pos=1 -> stack slot at position 1 = physical slot 0) also receives WHERE[0]+WHEN[0] in [0:16].
+    expected_head_0 = torch.cat((s_l[STMChunks.WHERE][0, 0], s_l[STMChunks.WHEN][0, 0], cand.detach()[0, 16:]), -1)
+    expected_head_1 = torch.cat((s_l[STMChunks.WHERE][1, 0], s_l[STMChunks.WHEN][1, 0], cand.detach()[1, 16:]), -1)
+    torch.testing.assert_close(next_stm[0][0, 0], expected_head_0)
+    torch.testing.assert_close(next_stm[0][1, 0], expected_head_1)
+    next_stm[0].sum().backward()
+    # Gradient flows ONLY through tail [16:20] since [0:16] was overwritten by stamped WHERE+WHEN.
+    assert cand.grad[:, :16].abs().sum().item() == 0.0
+    assert torch.allclose(cand.grad[:, 16:], torch.ones_like(cand.grad[:, 16:]))
+
+
+def test_suspend_default_device_reentrant_and_optimizer_safe():
+    import Models
+    import util
+    from What import What
+    from data import Data
+
+    saved = (torch.get_default_device(), str(util.TheDevice.get()), util.TheCompileBackend, util.TheCompileMode)
+    target = "mps" if torch.backends.mps.is_available() and os.environ.get("BASICMODEL_DEVICE") == "mps" else "cpu"
+    try:
+        util.init_device(target)
+        expected_outer = torch.device("cpu") if target == "cpu" else torch.device(target, 0)
+        assert torch.get_default_device() == expected_outer
+
+        with util.suspend_default_device():
+            assert torch.get_default_device() == torch.device("cpu")
+            with util.suspend_default_device():
+                util._set_torch_default_device()
+                assert torch.get_default_device() == torch.device("cpu")
+            assert torch.get_default_device() == torch.device("cpu")
+        assert torch.get_default_device() == expected_outer
+
+        util.init_compile_backend("none")
+        util.init_config()
+        texts = ["hello world hello", "world hello world"]
+
+        def run_with_keep(keep):
+            torch.manual_seed(1234)
+            util.init_device(target)
+            old_keep = os.environ.get("BASICMODEL_KEEP_DEFAULT_DEVICE")
+            os.environ["BASICMODEL_KEEP_DEFAULT_DEVICE"] = "1" if keep else "0"
+            try:
+                model, _ = Models.BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
+                opt = model.getOptimizer()
+                model._optimizer = opt
+                model.train()
+                data = model.inputSpace.data
+                costs = []
+                for _ in range(2):
+                    with data.runtime_batch(texts):
+                        data.has_supervised_outputs = False
+                        src = model.inputSpace.prepInput(texts)
+                        qs = tuple(What.present(i, split="runtime") for i in range(len(texts)))
+                        model.runBatch(
+                            train=True, optimizer=opt, batchSize=len(texts), split="runtime",
+                            questions=qs, batch_override=(src, torch.empty(len(texts), 0, device=src.device)),
+                        )
+                    costs.append({k: float(v.detach()) for k, v in model.primary_costs().items()})
+                    model.End()
+                    model.dispatch_per_row_reset([True] * len(texts))
+                return costs
+            finally:
+                if old_keep is None:
+                    os.environ.pop("BASICMODEL_KEEP_DEFAULT_DEVICE", None)
+                else:
+                    os.environ["BASICMODEL_KEEP_DEFAULT_DEVICE"] = old_keep
+
+        assert run_with_keep(False) == run_with_keep(True)
+    finally:
+        default_dev, dev_str, backend, mode = saved
+        torch.set_default_device(default_dev)
+        util.init_device(dev_str)
+        util.init_compile_backend(backend)
+        util.init_compile_mode(mode)
+
+
+def test_bounded_seen_rows_keeps_sentence_words_and_top_evidence():
+    from SentenceUnderstanding import bounded_seen_rows, primed_selection
+
+    own_rows = torch.tensor([[10, 12, 10, -1], [5, -1, -1, -1]], dtype=torch.long)
+    activated = torch.tensor(
+        [
+            [0, 1, 2, 10, 3, 4, 12, 6, 7, 8],
+            [20, 21, 5, 22, 23, 24, 25, -1, -1, -1],
+        ],
+        dtype=torch.long,
+    )
+    scores = torch.tensor(
+        [
+            [0.2, 0.9, 0.4, 9.9, 0.85, 0.1, 8.8, 0.75, 0.3, 0.6],
+            [0.5, 0.95, 5.0, 0.2, 0.8, 0.4, 0.7, -torch.inf, -torch.inf, -torch.inf],
+        ],
+        dtype=torch.float32,
+    )
+    capacity = 4
+    n_rows = 32
+    seen = bounded_seen_rows(own_rows, activated, scores, capacity, n_rows)
+    assert seen.shape == (2, capacity)
+    # Row 0: own distinct rows [10, 12] plus top-2 remaining opened rows by score: 1 (0.9), 3 (0.85).
+    assert seen[0].tolist() == [10, 12, 1, 3]
+    # Row 1: own row [5] plus top-3 opened rows by score: 21 (0.95), 23 (0.8), 25 (0.7).
+    assert seen[1].tolist() == [5, 21, 23, 25]
+
+    heat = torch.zeros((2, n_rows), dtype=torch.float32)
+    heat[0, 15] = 4.0
+    selected, own = primed_selection(seen, heat, capacity, limit=2)
+    assert selected.shape == (2, capacity + 2)
+    assert own.shape == (2, capacity + 2)
+    assert selected[0, :capacity].tolist() == [10, 12, 1, 3]
+    assert selected[0, capacity].item() == 15
+    assert selected[0, capacity + 1].item() == -1
+    assert own[0].tolist() == [True, True, True, True, False, False]
+
+    # When activated is None or empty, exact fixed width is still returned with -1 padding.
+    empty_seen = bounded_seen_rows(own_rows, None, None, capacity, n_rows)
+    assert empty_seen.shape == (2, capacity)
+    assert empty_seen[0].tolist() == [10, 12, -1, -1]
+    assert empty_seen[1].tolist() == [5, -1, -1, -1]

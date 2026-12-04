@@ -303,7 +303,7 @@ def _flow(graph, observed, percepts, depth, *, native=False, rise=None, mask=Non
     return source, up, down, fan, row
 
 
-def spread(owner, observed, *, percepts=None, structure_=None):
+def spread(owner, observed, *, percepts=None, structure_=None, native=None):
     """The expected value of every node, ``[N, B, 2]``, from the observed
     concepts ``observed`` ``[V, B, 2]`` (and, where given, the present
     parts of the first Pi ``percepts`` ``[P, B, 2]``): up once by the fan,
@@ -313,12 +313,40 @@ def spread(owner, observed, *, percepts=None, structure_=None):
     taught through it."""
     graph = structure(owner, observed.device) if structure_ is None else structure_
     depth = 4 * (len(owner._order_caps()) + 1)
+    is_native = (structure_ is None) if native is None else bool(native)
     with torch.no_grad():
-        _, up, down, _, _ = _flow(graph, observed, percepts, depth, native=structure_ is None)
+        _, up, down, _, _ = _flow(graph, observed, percepts, depth, native=is_native)
     return union(up, down), graph
 
 
-def prime(owner, concepts):
+def prepare_prime(owner, concepts_count, batch_size, device):
+    """Pre-build the spread structure and unit-delay edges on the host before
+    entering a compiled ``open_field`` region so Dynamo never traces
+    ``structure()`` (or float ``.tolist()`` in ``definition_depth``)."""
+    from dataclasses import replace
+    V = int(concepts_count)
+    B = int(batch_size)
+    graph = structure(owner, device)
+    delayed = _delayed_edges(owner, device)
+    if delayed is None:
+        return replace(graph, part_keys=()), True, None
+    rows, sources, value, adjustment = delayed
+    start = graph.size
+    _, _, weight, degree, routes = _sigma_edge(rows, start + sources, value, adjustment)
+    native = replace(graph,
+                     routes=_join_routes((graph.lane_edges(), routes)),
+                     parent=torch.cat((graph.parent, rows)),
+                     child=torch.cat((graph.child, start + sources)),
+                     weight=torch.cat((graph.weight, weight.to(graph.weight))),
+                     swap=torch.cat((graph.swap, degree.to(graph.swap))),
+                     parts=graph.parts + V,
+                     part_keys=(),
+                     upper_depth=None if graph.upper_depth is None else graph.upper_depth + 1)
+    before = owner.delayed_concepts(torch.arange(V, device=device), B, device)
+    return native, False, before
+
+
+def prime(owner, concepts, *, prepared=None):
     """The open pass's one priming round: every concept's values after it,
     ``[V, B, readings, 2]``, from ``concepts`` ``[V, B, readings, 2]`` (each
     reading apart). The spread (:func:`spread`) from every lit concept and,
@@ -331,26 +359,32 @@ def prime(owner, concepts):
     from dataclasses import replace
     V, B, E = concepts.shape[:3]
     observed = concepts.detach().clamp(0., 1.).reshape(V, B * E, 2)
-    percepts, native = None, None
-    delayed = _delayed_edges(owner, concepts.device)
-    if delayed is not None:
-        graph = structure(owner, concepts.device)
-        rows, sources, value, adjustment = delayed
-        start = graph.size
-        _, _, weight, degree, routes = _sigma_edge(rows, start + sources, value, adjustment)
-        graph = replace(graph,
-                        routes=_join_routes((graph.lane_edges(), routes)),
-                        parent=torch.cat((graph.parent, rows)),
-                        child=torch.cat((graph.child, start + sources)),
-                        weight=torch.cat((graph.weight, weight.to(graph.weight))),
-                        swap=torch.cat((graph.swap, degree.to(graph.swap))),
-                        parts=graph.parts + V,
-                        upper_depth=None if graph.upper_depth is None else graph.upper_depth + 1)
-        before = owner.delayed_concepts(torch.arange(V, device=concepts.device), B, concepts.device)
-        percepts = torch.cat((observed.new_zeros(graph.parts - V, B * E, 2),
-                              before.to(observed)[:, :, None].expand(V, B, E, 2).reshape(V, B * E, 2)))
-        native = graph
-    value, _ = spread(owner, observed, percepts=percepts, structure_=native)
+    percepts, native, is_native = None, None, None
+    if prepared is not None:
+        native, is_native, before = prepared
+        if before is not None:
+            percepts = torch.cat((observed.new_zeros(native.parts - V, B * E, 2),
+                                  before.to(observed)[:, :, None].expand(V, B, E, 2).reshape(V, B * E, 2)))
+    else:
+        delayed = _delayed_edges(owner, concepts.device)
+        if delayed is not None:
+            graph = structure(owner, concepts.device)
+            rows, sources, value, adjustment = delayed
+            start = graph.size
+            _, _, weight, degree, routes = _sigma_edge(rows, start + sources, value, adjustment)
+            graph = replace(graph,
+                            routes=_join_routes((graph.lane_edges(), routes)),
+                            parent=torch.cat((graph.parent, rows)),
+                            child=torch.cat((graph.child, start + sources)),
+                            weight=torch.cat((graph.weight, weight.to(graph.weight))),
+                            swap=torch.cat((graph.swap, degree.to(graph.swap))),
+                            parts=graph.parts + V,
+                            upper_depth=None if graph.upper_depth is None else graph.upper_depth + 1)
+            before = owner.delayed_concepts(torch.arange(V, device=concepts.device), B, concepts.device)
+            percepts = torch.cat((observed.new_zeros(graph.parts - V, B * E, 2),
+                                  before.to(observed)[:, :, None].expand(V, B, E, 2).reshape(V, B * E, 2)))
+            native = graph
+    value, _ = spread(owner, observed, percepts=percepts, structure_=native, native=is_native)
     reached = value[:V].reshape(V, B, E, 2).to(concepts)
     return concepts + reached * (1. - concepts)
 

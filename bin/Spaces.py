@@ -12625,6 +12625,131 @@ class ConceptualSpace(Space):
     """
     name = "Concepts"
     config_section = "ConceptualSpace"
+
+    def __setattr__(self, name, value):
+        if name in (
+            "wholeSpace_ref",
+            "perceptualSpace_ref",
+            "terminalSymbolSpace_ref",
+            "terminalConceptualSpace_ref",
+        ):
+            self.__dict__[f"_{name}_override"] = value
+            return
+        if name == "_mtm_placement_contexts":
+            mtm = self.__dict__.get("mtm")
+            if mtm is not None:
+                mtm.set_placement_contexts(value)
+            else:
+                self.__dict__["_mtm_placement_contexts_fallback"] = value
+            return
+        if name == "CSsub":
+            sub_ps = self._modules.get("_subspaceForPS")
+            if value is sub_ps:
+                self.__dict__.pop("_cs_sub_override", None)
+            elif isinstance(value, nn.Module):
+                self._modules["_subspaceForPS"] = value
+                self.__dict__.pop("_cs_sub_override", None)
+            else:
+                self.__dict__["_cs_sub_override"] = value
+            return
+        if name == "_subspaceForWS":
+            cs_sym = self._modules.get("CSsym")
+            self.__dict__.pop("_subspaceForWS", None)
+            if value is cs_sym:
+                self.__dict__.pop("_subspaceForWS_override", None)
+            else:
+                self.__dict__["_subspaceForWS_override"] = value
+            return
+        super().__setattr__(name, value)
+
+    @property
+    def CSsub(self):
+        if "_cs_sub_override" in self.__dict__:
+            return self.__dict__["_cs_sub_override"]
+        return self._modules.get("_subspaceForPS")
+
+    @property
+    def _subspaceForWS(self):
+        if "_subspaceForWS" in self.__dict__:
+            return self.__dict__["_subspaceForWS"]
+        if "_subspaceForWS_override" in self.__dict__:
+            return self.__dict__["_subspaceForWS_override"]
+        return self._modules.get("CSsym")
+
+    @_subspaceForWS.setter
+    def _subspaceForWS(self, value):
+        cs_sym = self._modules.get("CSsym")
+        self.__dict__.pop("_subspaceForWS", None)
+        if value is cs_sym:
+            self.__dict__.pop("_subspaceForWS_override", None)
+        else:
+            self.__dict__["_subspaceForWS_override"] = value
+
+    @property
+    def wholeSpace_ref(self):
+        if "_wholeSpace_ref_override" in self.__dict__:
+            return self.__dict__["_wholeSpace_ref_override"]
+        model = self.__dict__.get("_model")
+        return None if model is None else getattr(model, "wholeSpace", None)
+
+    @wholeSpace_ref.setter
+    def wholeSpace_ref(self, value):
+        self.__dict__["_wholeSpace_ref_override"] = value
+
+    @property
+    def perceptualSpace_ref(self):
+        if "_perceptualSpace_ref_override" in self.__dict__:
+            return self.__dict__["_perceptualSpace_ref_override"]
+        model = self.__dict__.get("_model")
+        return None if model is None else getattr(model, "perceptualSpace", None)
+
+    @perceptualSpace_ref.setter
+    def perceptualSpace_ref(self, value):
+        self.__dict__["_perceptualSpace_ref_override"] = value
+
+    @property
+    def terminalSymbolSpace_ref(self):
+        if "_terminalSymbolSpace_ref_override" in self.__dict__:
+            return self.__dict__["_terminalSymbolSpace_ref_override"]
+        model = self.__dict__.get("_model")
+        return None if model is None else getattr(model, "wholeSpace", None)
+
+    @terminalSymbolSpace_ref.setter
+    def terminalSymbolSpace_ref(self, value):
+        self.__dict__["_terminalSymbolSpace_ref_override"] = value
+
+    @property
+    def terminalConceptualSpace_ref(self):
+        if "_terminalConceptualSpace_ref_override" in self.__dict__:
+            return self.__dict__["_terminalConceptualSpace_ref_override"]
+        model = self.__dict__.get("_model")
+        if model is None:
+            return None
+        spaces = getattr(model, "conceptualSpaces", None)
+        return spaces[-1] if spaces else getattr(model, "conceptualSpace", None)
+
+    @terminalConceptualSpace_ref.setter
+    def terminalConceptualSpace_ref(self, value):
+        self.__dict__["_terminalConceptualSpace_ref_override"] = value
+
+    @property
+    def _mtm_placement_contexts(self):
+        mtm = self.__dict__.get("mtm")
+        if mtm is not None:
+            return mtm.placement_contexts()
+        return self.__dict__.setdefault("_mtm_placement_contexts_fallback", {})
+
+    @_mtm_placement_contexts.setter
+    def _mtm_placement_contexts(self, value):
+        mtm = self.__dict__.get("mtm")
+        if mtm is not None:
+            mtm.set_placement_contexts(value)
+        else:
+            self.__dict__["_mtm_placement_contexts_fallback"] = value
+
+    @property
+    def CSLang(self):
+        return self.stm
     # Legacy field retrieval retains its dot-product convention. Serial
     # derived codes use perceptual cosine for identity; no codebook EMA or
     # norm-as-certainty constraint applies to that path.
@@ -12833,11 +12958,8 @@ class ConceptualSpace(Space):
         for stores in self.stm._thought_stores:
             for store in stores:
                 store._external_memory = lambda: owner_ref()._closed_clause_store() if owner_ref() is not None else None
-        # CSLang is the ConceptualSpace-owned language transaction lane.  It
-        # is an ownership name for the existing STM, not a second registered
-        # module: LanguageSpace owns grammar/tree choice, while this CS-owned
-        # lane alone applies those immutable choices to the one physical STM.
-        object.__setattr__(self, "CSLang", self.stm)
+        # CSLang is the ConceptualSpace-owned language transaction lane,
+        # exposed as a property over ``self.stm`` (owner handle).
 
         # 2026-06-04 parallel-symbolic-substrate refactor: the per-stage
         # ConceptualSpace ``sigma_in`` / ``sigma_cs`` SigmaLayers are
@@ -12914,14 +13036,15 @@ class ConceptualSpace(Space):
         # Two explicit recurrent lanes.  They are runtime state, not two
         # conceptual parameter sets: CSsub is the PS/WS fold feedback and
         # CSsym is the completed conceptual snapshot consumed by SS/grammar.
-        # Compatibility aliases below keep legacy consumers working while all
-        # new peer scheduling obtains read-only ``.view()`` capabilities.
-        object.__setattr__(self, "CSsub", self._subspaceForPS)
+        # Both are @property views over child SubSpace modules, while peer
+        # scheduling obtains read-only ``.view()`` capabilities.
         self.CSsym = SubSpace(
             inputShape=(1, 1), outputShape=(1, 1),
             nInputDim=1, nOutputDim=1)
-        object.__setattr__(self.CSsub, '_owner_space', self)
+        object.__setattr__(self._subspaceForPS, '_owner_space', self)
         object.__setattr__(self.CSsym, '_owner_space', self)
+        self._peer_sub_published = False
+        self._peer_sym_published = False
         # Symbol-learning Layer: detached accumulator + MDL-flavored
         # promotion policy. Off by default; enabled via
         # ``<architecture><symbolLearning enabled="true"/>``. Owned by
@@ -13631,6 +13754,36 @@ class ConceptualSpace(Space):
         table = table.to(device)
         self._chunk_row_table = table
         return table
+
+    @property
+    def _chunk_prop_slab(self):
+        stm = self.__dict__.get("stm") or getattr(self, "_modules", {}).get("stm")
+        if stm is not None and "_chunk_prop_slab" in stm._buffers:
+            return stm._buffers["_chunk_prop_slab"]
+        return self.__dict__.get("_chunk_prop_slab_fallback")
+
+    @_chunk_prop_slab.setter
+    def _chunk_prop_slab(self, value):
+        stm = self.__dict__.get("stm") or getattr(self, "_modules", {}).get("stm")
+        if stm is not None and "_chunk_prop_slab" in stm._buffers:
+            stm._buffers["_chunk_prop_slab"] = value
+        else:
+            self.__dict__["_chunk_prop_slab_fallback"] = value
+
+    @property
+    def _chunk_prop_count(self):
+        stm = self.__dict__.get("stm") or getattr(self, "_modules", {}).get("stm")
+        if stm is not None and "_chunk_prop_count" in stm._buffers:
+            return stm._buffers["_chunk_prop_count"]
+        return self.__dict__.get("_chunk_prop_count_fallback")
+
+    @_chunk_prop_count.setter
+    def _chunk_prop_count(self, value):
+        stm = self.__dict__.get("stm") or getattr(self, "_modules", {}).get("stm")
+        if stm is not None and "_chunk_prop_count" in stm._buffers:
+            stm._buffers["_chunk_prop_count"] = value
+        else:
+            self.__dict__["_chunk_prop_count_fallback"] = value
 
     def ensure_chunk_proposal_state(self, batch, device):
         """Return ``(slab [B, P, 3], count [B])``: the pending phrase
@@ -15426,9 +15579,13 @@ class ConceptualSpace(Space):
         start = sum(caps[:order])
         return start, start + caps[order]
 
-    def _field_codes(self, dictionary, rows=None):
-        rows = self._field_inventory_rows(dictionary.device) if rows is None else rows.to(dictionary.device)
-        codes = dictionary[rows.clamp_min(0)].clone() * (rows >= 0)[..., None]
+    def _field_codes(self, dictionary=None, rows=None):
+        device = self.similarity_codebook.W.device if dictionary is None else dictionary.device
+        rows = self._field_inventory_rows(device) if rows is None else rows.to(device)
+        if dictionary is None:
+            codes = self.similarity_codebook.lookup_rows(rows.clamp_min(0), streams=True) * (rows >= 0)[..., None]
+        else:
+            codes = dictionary[rows.clamp_min(0)].clone() * (rows >= 0)[..., None]
         return codes.permute(1, 0, 2) if rows.ndim == 2 else codes
 
     def _concept_field_store(self, inventory_rows=None):
@@ -15601,36 +15758,43 @@ class ConceptualSpace(Space):
                 delayed = None if back is None else self._reached_one_step_back(*back, B, device, opening, previous)
                 return reachable_rows(active, rows_t, standing_t, sources_t, targets_t, rounds, S,
                                       delayed=delayed)
-            targets, sources, standing = [], [], []
-            back_targets, back_sources = [], []
-            bias = store.bias_column()
             behind = self._behind_of(store)
-            for row, column in zip(store._rows, store._cols):
-                if column == bias:
-                    standing.append(row)
-                    continue
-                if behind is not None and behind(column) is not None:
-                    back_targets.append(row)
-                    back_sources.append(behind(column))
-                    continue
-                for source in store.column_rows(column):
-                    targets.append(row)
-                    sources.append(source)
-            # A shortest path never revisits a row. Each intermediate row
-            # must both read and be read, even in a cyclic legacy definition.
-            parents = set(targets)
-            rounds = min(len(parents), 1 + len(parents.intersection(sources)))
-            levels = len(self._order_caps()) - 1
-            if rounds > levels:
-                orders = {row: self._row_order(row) for row in parents.union(sources)}
-                if all(orders[source] < orders[target] for source, target in zip(sources, targets)):
-                    rounds = levels
-            delayed = None
-            if back_sources:
-                delayed = self._reached_one_step_back(rows_t.new_tensor(back_sources),
-                                                      rows_t.new_tensor(back_targets), B, device, opening, previous)
-            return reachable_rows(active, rows_t, rows_t.new_tensor(standing),
-                                  rows_t.new_tensor(sources), rows_t.new_tensor(targets), rounds, S,
+            cache_key = (store._column_key(), len(store._rows), getattr(store, '_record_revision', 0),
+                         self._order_caps(), behind is not None, device)
+            cached = store.__dict__.get('_closure_plan_cached')
+            if cached is not None and cached[0] == cache_key:
+                standing_t, sources_t, targets_t, rounds, back = cached[1]
+            else:
+                targets, sources, standing = [], [], []
+                back_targets, back_sources = [], []
+                bias = store.bias_column()
+                for row, column in zip(store._rows, store._cols):
+                    if column == bias:
+                        standing.append(row)
+                        continue
+                    if behind is not None and behind(column) is not None:
+                        back_targets.append(row)
+                        back_sources.append(behind(column))
+                        continue
+                    for source in store.column_rows(column):
+                        targets.append(row)
+                        sources.append(source)
+                # A shortest path never revisits a row. Each intermediate row
+                # must both read and be read, even in a cyclic legacy definition.
+                parents = set(targets)
+                rounds = min(len(parents), 1 + len(parents.intersection(sources)))
+                levels = len(self._order_caps()) - 1
+                if rounds > levels:
+                    orders = {row: self._row_order(row) for row in parents.union(sources)}
+                    if all(orders[source] < orders[target] for source, target in zip(sources, targets)):
+                        rounds = levels
+                standing_t = rows_t.new_tensor(standing)
+                sources_t = rows_t.new_tensor(sources)
+                targets_t = rows_t.new_tensor(targets)
+                back = (rows_t.new_tensor(back_sources), rows_t.new_tensor(back_targets)) if back_sources else None
+                store.__dict__['_closure_plan_cached'] = (cache_key, (standing_t, sources_t, targets_t, rounds, back))
+            delayed = None if back is None else self._reached_one_step_back(*back, B, device, opening, previous)
+            return reachable_rows(active, rows_t, standing_t, sources_t, targets_t, rounds, S,
                                   delayed=delayed)
 
         reached = closure()
@@ -15723,6 +15887,9 @@ class ConceptualSpace(Space):
         unit delay on basic percepts (:meth:`delayed_percepts`)."""
         compiled = getattr(self, '_compiled_cs_read_bank', None)
         if compiled is not None and not torch.compiler.is_compiling():
+            alloc = getattr(self, '_concept_allocator', None)
+            if alloc is not None:
+                alloc.layer(0).column_orders()
             return compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep)
         return self._cs_read_bank_impl(bank, activity, publish=publish, fixation=fixation, keep=keep)
 
@@ -18857,7 +19024,7 @@ class ConceptualSpace(Space):
                     object.__setattr__(self, "_subspaceForWSDemux", ws_fb)
                 ws_fb.copy_context(CS_sub)
                 ws_fb.set_event(whole_stream)
-                object.__setattr__(self, "_subspaceForWS", ws_fb)
+                self._subspaceForWS = ws_fb
         return full
 
     def unbind(self, sub=None):
@@ -18917,6 +19084,38 @@ class ConceptualSpace(Space):
         return combine.reverse(carrier)
 
     # -- peer-pipeline lane commits -------------------------------------
+    def reset_peer_lanes(self):
+        """Clear published peer-lane latches at sentence start."""
+        self._peer_sub_published = False
+        self._peer_sym_published = False
+
+    def publish_peer_lanes(self, *, sub=False, sym=False):
+        """Mark conceptual recurrent peer lanes as published for the next tick."""
+        if sub:
+            self._peer_sub_published = True
+        if sym:
+            self._peer_sym_published = True
+
+    def peer_prev_sub_event(self):
+        """Return the prior CSsub event tensor when published, else None."""
+        if not self.__dict__.get("_peer_sub_published", False):
+            return None
+        return getattr(self.CSsub, "_event", None)
+
+    def peer_prev_sym_event(self):
+        """Return the prior CSsym event tensor when published, else None."""
+        if not self.__dict__.get("_peer_sym_published", False):
+            return None
+        return getattr(self.CSsym, "_event", None)
+
+    def peer_prev_sub_view(self):
+        """Return a read-only SubSpaceView over the prior CSsub event."""
+        return self.publish_peer_view(self.peer_prev_sub_event())
+
+    def peer_prev_sym_view(self):
+        """Return a read-only SubSpaceView over the prior CSsym event."""
+        return self.publish_peer_view(self.peer_prev_sym_event())
+
     def publish_peer_view(self, event_tensor, *, context=None):
         """Publish one completed CS event as a zero-copy read-only snapshot.
 
@@ -18953,7 +19152,7 @@ class ConceptualSpace(Space):
             self.accept_language_plan(language_plan)
         if event_tensor is not None:
             self.CSsym.commit_event(self, event_tensor)
-            object.__setattr__(self, "_subspaceForWS", self.CSsym)
+            self._subspaceForWS = self.CSsym
         object.__setattr__(self.CSsym, "_symbol_peer_event", symbol_event)
         object.__setattr__(self.CSsym, "_prior_symbolic_event",
                            prior_symbolic_event)

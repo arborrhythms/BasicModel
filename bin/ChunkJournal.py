@@ -4,10 +4,17 @@ There is no identity value bank here. Current values and alternative timelines
 are ordinary STM chunks; old numerical operands are the operation journal.
 Only a kept Reading is translated to the closing transaction's host record.
 """
+from collections import namedtuple
 import torch
 from torch import nn
 
+from ClauseScope import ClauseScope
 from Memory import STMChunks as chunks
+
+_CoreChoice = namedtuple('_CoreChoice', (
+    'applied', 'valid', 'kind', 'local_op', 'position', 'order',
+    'candidate', 'head_role', 'stack_arity', 'identity', 'chunk',
+))
 
 # The first two scope columns remain ClauseScope's flags/reference. The rest
 # describe grammatical heads, not a second store of their numerical values.
@@ -126,32 +133,46 @@ def fresh_identity(state, records, free_ids, *, trial_base=None, trial_limit=Non
     return torch.where(available.any(-1),candidate,fallback)
 
 
-def push(state, scope, gate, *, word, index, resolved, free_ids, records, trial_base=None, trial_limit=None, pending_ids=None, lexical_word=None):
-    """Give a shifted individual a trial identity without admitting a concept."""
+def _push_core(state, scope, gate, word, index, resolved, free_ids, records,
+               pending_ids, has_pending, trial_base, trial_limit, lexical_word, has_lexical):
+    """Pure-tensor core of ChunkJournal.push for whole-region compilation."""
     physical = chunks.at(state)
-    order = chunks.gather(state[chunks.ORDERS], physical.clamp_min(0)[:,None])[:,0]
-    pending = (torch.zeros_like(word, dtype=torch.bool) if pending_ids is None else
+    order = chunks.gather(state[chunks.ORDERS], physical.clamp_min(0)[:, None])[:, 0]
+    pending = (torch.zeros_like(word, dtype=torch.bool) if not has_pending else
                (word[:, None] == pending_ids[None]).any(-1) & word.ge(0))
     named = gate.reshape(-1).bool() & ((order == 1) | pending)
-    identity = fresh_identity(state, records, free_ids,trial_base=trial_base,trial_limit=trial_limit)
+    identity = fresh_identity(state, records, free_ids, trial_base=trial_base, trial_limit=trial_limit)
     torch._assert_async((~named | (identity >= 0)).all(), 'open reading exhausted its constructed transient id pool')
     identity = torch.where(pending, word, torch.where(named, identity, -1))
     resolved = resolved & ~pending
-    if lexical_word is not None:
+    if has_lexical:
         word = torch.where(pending & (lexical_word >= 0), lexical_word, word)
     result = list(state)
     result[chunks.IDENTITY] = chunks.write(state[chunks.IDENTITY], physical, identity, gate)
-    refs = state[chunks.REFS].new_zeros(len(word),2,2)
-    refs[:,0,0] = torch.where(resolved, chunks.SYMBOL, chunks.ACTION)
-    refs[:,0,1] = torch.where(resolved, word, -index.expand_as(word)-1)
+    refs = state[chunks.REFS].new_zeros(len(word), 2, 2)
+    refs[:, 0, 0] = torch.where(resolved, chunks.SYMBOL, chunks.ACTION)
+    refs[:, 0, 1] = torch.where(resolved, word, -index.expand_as(word) - 1)
     result[chunks.REFS] = chunks.write(state[chunks.REFS], physical, refs, gate)
-    member = scope.new_zeros(len(word), SCOPE_WIDTH-2)
-    for field,value in ((IDENTITY,identity),(VERB,word),(RESOLVED,resolved.long()),
-                        (WORD,word),(SOURCE,-index.expand_as(word)-1),(LEAVES,torch.ones_like(word)),
-                        (UNLOWERED,order)):
-        member[:,field-2] = value
-    metadata = torch.cat((member[:,None], scope[:, 1:, 2:]), 1)
-    return tuple(result), torch.cat((scope[:,:,:2], torch.where(gate[:,None,None],metadata,scope[:,:,2:])), -1)
+    member = scope.new_zeros(len(word), SCOPE_WIDTH - 2)
+    for field, value in ((IDENTITY, identity), (VERB, word), (RESOLVED, resolved.long()),
+                         (WORD, word), (SOURCE, -index.expand_as(word) - 1), (LEAVES, torch.ones_like(word)),
+                         (UNLOWERED, order)):
+        member[:, field - 2] = value
+    metadata = torch.cat((member[:, None], scope[:, 1:, 2:]), 1)
+    return tuple(result), torch.cat((scope[:, :, :2], torch.where(gate[:, None, None], metadata, scope[:, :, 2:])), -1)
+
+
+def push(state, scope, gate, *, word, index, resolved, free_ids, records, trial_base=None, trial_limit=None, pending_ids=None, lexical_word=None, _regions=None):
+    """Give a shifted individual a trial identity without admitting a concept."""
+    has_pending = pending_ids is not None
+    pending_t = word.new_full((0,), -1) if pending_ids is None else pending_ids
+    has_lexical = lexical_word is not None
+    lexical_t = torch.full_like(word, -1) if lexical_word is None else lexical_word
+    fn = (_regions['chunk_journal_push']
+          if _regions is not None and not torch.compiler.is_compiling()
+          else _push_core)
+    return fn(state, scope, gate, word, index.reshape(-1) if torch.is_tensor(index) else torch.full_like(word, int(index)),
+              resolved, free_ids, records, pending_t, has_pending, trial_base, trial_limit, lexical_t, has_lexical)
 
 
 class ChunkJournal(nn.Module):
@@ -207,182 +228,243 @@ class ChunkJournal(nn.Module):
         order = torch.where(post,unlowered,order)
         return selected._replace(order=order,timeline=torch.stack((timeline,modal.long(),head[:,EVENT],unlowered),-1))
 
-    def publish(self, state, identity, timeline, value, active, *, resolved=True, witness=False):
-        match = ((state[chunks.IDENTITY] == identity[:,None]) & (state[chunks.TIMELINE] == timeline[:,None])
-                 & (state[chunks.STACK] < 0) & (identity[:,None] >= 0))
-        field = match & ((state[chunks.REFS][:,:,0,0] == chunks.SYMBOL)
-                         | (state[chunks.REFS][:,:,0,0] == chunks.IDENTITY_REF))
-        match = torch.where(field.any(-1)[:,None],field,match)
+    @staticmethod
+    def _publish_core(state, identity, timeline, value, active, percept_band, *, witness=False):
+        match = ((state[chunks.IDENTITY] == identity[:, None]) & (state[chunks.TIMELINE] == timeline[:, None])
+                 & (state[chunks.STACK] < 0) & (identity[:, None] >= 0))
+        field = match & ((state[chunks.REFS][:, :, 0, 0] == chunks.SYMBOL)
+                         | (state[chunks.REFS][:, :, 0, 0] == chunks.IDENTITY_REF))
+        match = torch.where(field.any(-1)[:, None], field, match)
         found, index = match.max(-1)
         # A new identity inherits the mentioning head's percept stamp. A
         # refresh keeps the field entry's stamp; it does not enter STM again.
         head = chunks.at(state).clamp_min(0)
-        source = torch.where(found,index,head)
-        where = chunks.gather(state[chunks.WHERE],source[:,None])[:,0]
-        when = chunks.gather(state[chunks.WHEN],source[:,None])[:,0]
-        if self.percept_band is not None and value.shape[-1] == self.percept_band[2]:
-            start,end,_ = self.percept_band
-            value = torch.cat((value[:,:start],where,when,value[:,end:]),-1)
+        source = torch.where(found, index, head)
+        where = chunks.gather(state[chunks.WHERE], source[:, None])[:, 0]
+        when = chunks.gather(state[chunks.WHEN], source[:, None])[:, 0]
+        if percept_band is not None and value.shape[-1] == percept_band[2]:
+            start, end, _ = percept_band
+            value = torch.cat((value[:, :start], where, when, value[:, end:]), -1)
         result = list(state)
-        result[0] = chunks.write(state[0],index,value,active & found)
-        state = chunks.read(tuple(result),index,active & found)
-        refs = state[chunks.REFS].new_zeros(len(identity),2,2)
-        refs[:,0,0],refs[:,0,1] = chunks.IDENTITY_REF,identity
-        state, deposited = chunks.deposit(state,value,active & ~found & (identity >= 0),identity=identity,
-            timeline=timeline,refs=refs,order=torch.ones_like(identity),where=where,when=when)
+        result[0] = chunks.write(state[0], index, value, active & found)
+        state = chunks.read(tuple(result), index, active & found)
+        refs = state[chunks.REFS].new_zeros(len(identity), 2, 2)
+        refs[:, 0, 0], refs[:, 0, 1] = chunks.IDENTITY_REF, identity
+        state, deposited = chunks.deposit(state, value, active & ~found & (identity >= 0), identity=identity,
+            timeline=timeline, refs=refs, order=torch.ones_like(identity), where=where, when=when)
         if witness:
-            record = torch.stack((torch.where(found,index,deposited),identity,timeline,found.long()),-1)
-            return state, torch.where((active & (identity >= 0))[:,None],record,-1)
+            record = torch.stack((torch.where(found, index, deposited), identity, timeline, found.long()), -1)
+            return state, torch.where((active & (identity >= 0))[:, None], record, -1)
         return state
 
-    def apply(self, state, scope, selected, operands, references, records, values, *, column, free_ids, clause_scope):
-        """Apply one kept operation inside a trial and journal its transaction."""
-        batch,size = scope.shape[:2]
-        rule = self.rule(selected)
-        left,right = self.operands(scope,selected)
-        active = selected.applied & ((selected.kind == 1) | (selected.kind == 2))
-        # A transition into order one opens the same working identity as an
-        # order-one shift. Order zero remains an event, without a token.
-        bind = active & rule[:,2].bool()
-        determined = active & (rule[:,1].bool() | rule[:,9].bool()) & selected.order.eq(1)
-        pair = active & (selected.kind == 1) & ~bind
-        head = torch.where((rule[:,0] == 2)[:,None],right,left)
-        # A headless result has no identity to refresh or offer to bind.
-        # Keep the scope's absent reference (-1) beside its ordinary zero flags.
-        blank = empty_scope(scope[:,:1])[:,0]
-        blank[:,IDENTITY] = -1
-        parent = torch.where(((selected.kind == 2) | (rule[:,0] > 0))[:,None],head,blank)
-        chosen = torch.full_like(left[:,IDENTITY],-1) if selected.identity is None else selected.identity
-        fresh = fresh_identity(state,records,free_ids,trial_base=self.trial_base,trial_limit=self.trial_limit)
-        identity = torch.where(bind & (chosen > 0),chosen,
-                    torch.where(bind & (head[:,IDENTITY] >= 0),head[:,IDENTITY],fresh))
+    def publish(self, state, identity, timeline, value, active, *, resolved=True, witness=False):
+        return self._publish_core(state, identity, timeline, value, active, self.percept_band, witness=witness)
+
+    @classmethod
+    def _apply_core(cls, state, scope,
+                    applied, valid, kind, local_op, position, order, candidate,
+                    head_role, has_head_role, stack_arity, has_stack_arity,
+                    chosen_identity, has_identity, selected_chunk, has_chunk,
+                    selected_timeline, has_timeline,
+                    witness, has_witness, held_refresh, has_refresh, held_bind, has_bind,
+                    operands, references, records,
+                    full_values, local_values, local_columns,
+                    column, free_ids, pending_ids,
+                    binary_tbl, unary_tbl,
+                    cs_binary, cs_unary, cs_binary_det, cs_unary_det, cs_unary_interp, cs_binary_same_ref,
+                    percept_band, trial_base, trial_limit):
+        """Pure-tensor core of ChunkJournal.apply for whole-region compilation."""
+        batch, size = scope.shape[:2]
+        rule = torch.where((kind == 1)[:, None],
+            binary_tbl[local_op.clamp(0, len(binary_tbl) - 1)],
+            unary_tbl[local_op.clamp(0, len(unary_tbl) - 1)])
+        unary_scope = chunks.gather(scope, position.clamp(0, size - 1)[:, None])[:, 0]
+        pair_scope = kind == 1
+        if has_stack_arity:
+            pair_scope = pair_scope & (stack_arity == 2)
+        left = torch.where(pair_scope[:, None], scope[:, min(1, size - 1)], unary_scope)
+        right = torch.where(pair_scope[:, None], scope[:, 0], unary_scope)
+        active = applied & ((kind == 1) | (kind == 2))
+        bind = active & rule[:, 2].bool()
+        determined = active & (rule[:, 1].bool() | rule[:, 9].bool()) & order.eq(1)
+        pair = active & (kind == 1) & ~bind
+        head = torch.where((rule[:, 0] == 2)[:, None], right, left)
+        blank = empty_scope(scope[:, :1])[:, 0]
+        blank[:, IDENTITY] = -1
+        parent = torch.where(((kind == 2) | (rule[:, 0] > 0))[:, None], head, blank)
+        chosen = chosen_identity if has_identity else torch.full_like(left[:, IDENTITY], -1)
+        fresh = fresh_identity(state, records, free_ids, trial_base=trial_base, trial_limit=trial_limit)
+        identity = torch.where(bind & (chosen > 0), chosen,
+                    torch.where(bind & (head[:, IDENTITY] >= 0), head[:, IDENTITY], fresh))
         opening = bind | determined
         torch._assert_async((~opening | (identity >= 0)).all(), 'open reading exhausted its constructed transient id pool')
         parent = parent.clone()
-        parent[:,IDENTITY] = torch.where(opening,identity,parent[:,IDENTITY])
-        provenance = torch.cat((scope[:,:,2:],records[:,:,12:24],records[:,:,24:36]),1)
-        same = provenance[:,:,IDENTITY-2] == chosen[:,None]
-        known = (same & provenance[:,:,RESOLVED-2].eq(1)).any(-1)
-        changed_before = ((records[:,:,3] == chosen[:,None]) & records[:,:,7].eq(1)
-                          & records[:,:,11].eq(0)).any(-1)
-        staged_resolved = ~(chosen[:,None] == self.pending_ids[None]).any(-1)
-        resolved = torch.where(same.any(-1),known,staged_resolved) | changed_before
-        parent[:,RESOLVED] = torch.where(bind & (chosen > 0),resolved.long(),parent[:,RESOLVED])
-        parent[:,SOURCE] = column+1
-        parent[:,LEAVES] = torch.where(pair,left[:,LEAVES]+right[:,LEAVES],left[:,LEAVES])
-        timeline = head[:,TIMELINE]
-        if selected.chunk is not None:
-            selected_timeline = chunks.gather(state[chunks.TIMELINE],selected.chunk.clamp_min(0)[:,None])[:,0]
-            timeline = torch.where(bind & (selected.chunk >= 0),selected_timeline,timeline)
-        modal = head[:,MODAL]
-        origin = head[:,ORIGIN]
-        unlowered = selected.order
-        if selected.timeline is not None:
-            timeline = torch.where(bind,timeline,selected.timeline[:,0])
-            modal,unlowered = selected.timeline[:,1],selected.timeline[:,3]
+        parent[:, IDENTITY] = torch.where(opening, identity, parent[:, IDENTITY])
+        provenance = torch.cat((scope[:, :, 2:], records[:, :, 12:24], records[:, :, 24:36]), 1)
+        same = provenance[:, :, IDENTITY - 2] == chosen[:, None]
+        known = (same & provenance[:, :, RESOLVED - 2].eq(1)).any(-1)
+        changed_before = ((records[:, :, 3] == chosen[:, None]) & records[:, :, 7].eq(1)
+                          & records[:, :, 11].eq(0)).any(-1)
+        staged_resolved = ~(chosen[:, None] == pending_ids[None]).any(-1)
+        resolved = torch.where(same.any(-1), known, staged_resolved) | changed_before
+        parent[:, RESOLVED] = torch.where(bind & (chosen > 0), resolved.long(), parent[:, RESOLVED])
+        parent[:, SOURCE] = column + 1
+        parent[:, LEAVES] = torch.where(pair, left[:, LEAVES] + right[:, LEAVES], left[:, LEAVES])
+        timeline = head[:, TIMELINE]
+        if has_chunk:
+            selected_tl = chunks.gather(state[chunks.TIMELINE], selected_chunk.clamp_min(0)[:, None])[:, 0]
+            timeline = torch.where(bind & (selected_chunk >= 0), selected_tl, timeline)
+        modal = head[:, MODAL]
+        origin = head[:, ORIGIN]
+        unlowered = order
+        if has_timeline:
+            timeline = torch.where(bind, timeline, selected_timeline[:, 0])
+            modal, unlowered = selected_timeline[:, 1], selected_timeline[:, 3]
         reset = bind | determined
-        modal = torch.where(reset,0,modal)
-        vp = active & rule[:,3].bool()
-        parent[:,IDENTITY] = torch.where(vp,-1,parent[:,IDENTITY])
-        parent[:,VERB] = torch.where(vp,left[:,VERB],parent[:,VERB])
-        parent[:,OBJECT] = torch.where(vp,right[:,IDENTITY],parent[:,OBJECT])
-        parent[:,RESOLVED] = torch.where(vp,left[:,RESOLVED] & right[:,RESOLVED],parent[:,RESOLVED])
-        sentence = active & (rule[:,4].bool() | rule[:,5].bool() | rule[:,7].bool())
-        post = active & rule[:,8].bool() & (left[:,EVENT] > 0)
-        inherited = active & ~reset & ~sentence & (head[:,EVENT] > 0) & ((rule[:,0] > 0) | (selected.kind == 2))
-        # Ordinary surface attachment carries the event's provenance, not a
-        # new state change. Only a wrapper of an alternative updates that
-        # alternative, as the retired timeline owner did.
+        modal = torch.where(reset, 0, modal)
+        vp = active & rule[:, 3].bool()
+        parent[:, IDENTITY] = torch.where(vp, -1, parent[:, IDENTITY])
+        parent[:, VERB] = torch.where(vp, left[:, VERB], parent[:, VERB])
+        parent[:, OBJECT] = torch.where(vp, right[:, IDENTITY], parent[:, OBJECT])
+        parent[:, RESOLVED] = torch.where(vp, left[:, RESOLVED] & right[:, RESOLVED], parent[:, RESOLVED])
+        sentence = active & (rule[:, 4].bool() | rule[:, 5].bool() | rule[:, 7].bool())
+        post = active & rule[:, 8].bool() & (left[:, EVENT] > 0)
+        inherited = active & ~reset & ~sentence & (head[:, EVENT] > 0) & ((rule[:, 0] > 0) | (kind == 2))
         wrapped = inherited & (timeline > 0)
         event = sentence | post | wrapped
-        subject = torch.where(sentence,left[:,IDENTITY],head[:,IDENTITY])
-        obj = torch.where(rule[:,5].bool(),right[:,IDENTITY],right[:,OBJECT])
-        verb = right[:,VERB]
-        obj = torch.where(sentence,obj,head[:,OBJECT])
-        verb = torch.where(sentence,verb,head[:,VERB])
-        parent[:,IDENTITY] = torch.where(event,subject,parent[:,IDENTITY])
-        parent[:,OBJECT] = torch.where(event,obj,parent[:,OBJECT])
-        parent[:,VERB] = torch.where(event,verb,parent[:,VERB])
-        parent[:,RESOLVED] = torch.where(sentence,right[:,RESOLVED],parent[:,RESOLVED])
-        origin = torch.where(sentence,column+1,origin)
-        parent[:,EVENT] = torch.where(event,column+1,torch.where(reset,0,parent[:,EVENT]))
-        parent[:,ORIGIN] = origin
-        parent[:,TIMELINE],parent[:,MODAL],parent[:,UNLOWERED] = timeline,modal,unlowered
-        result_kind = torch.where(rule[:,7].bool(),5,torch.where(rule[:,5].bool(),4,2))
-        result = publication_value(result_kind, operands, selected.candidate, selected.candidate)
-        update = event & (subject >= 0) & parent[:,RESOLVED].bool()
-        state = chunks.apply_choice(state,selected,operand_actions=torch.stack((left[:,SOURCE],right[:,SOURCE]),-1))
-        physical = chunks.at(state,torch.where(pair,0,selected.position))
+        subject = torch.where(sentence, left[:, IDENTITY], head[:, IDENTITY])
+        obj = torch.where(rule[:, 5].bool(), right[:, IDENTITY], right[:, OBJECT])
+        verb = right[:, VERB]
+        obj = torch.where(sentence, obj, head[:, OBJECT])
+        verb = torch.where(sentence, verb, head[:, VERB])
+        parent[:, IDENTITY] = torch.where(event, subject, parent[:, IDENTITY])
+        parent[:, OBJECT] = torch.where(event, obj, parent[:, OBJECT])
+        parent[:, VERB] = torch.where(event, verb, parent[:, VERB])
+        parent[:, RESOLVED] = torch.where(sentence, right[:, RESOLVED], parent[:, RESOLVED])
+        origin = torch.where(sentence, column + 1, origin)
+        parent[:, EVENT] = torch.where(event, column + 1, torch.where(reset, 0, parent[:, EVENT]))
+        parent[:, ORIGIN] = origin
+        parent[:, TIMELINE], parent[:, MODAL], parent[:, UNLOWERED] = timeline, modal, unlowered
+        result_kind = torch.where(rule[:, 7].bool(), 5, torch.where(rule[:, 5].bool(), 4, 2))
+        result = publication_value(result_kind, operands, candidate, candidate)
+        update = event & (subject >= 0) & parent[:, RESOLVED].bool()
+        candidate_for_stm = candidate
+        if percept_band is not None and candidate.shape[-1] == percept_band[2]:
+            start, end, _ = percept_band
+            newest, older = chunks.at(state), chunks.at(state, 1)
+            chosen_slot = chunks.at(state, position)
+            head_r = head_role if has_head_role else torch.ones_like(newest)
+            bind_apply = applied.bool() & (kind == 1) & (stack_arity == 1) if has_stack_arity else torch.zeros_like(applied, dtype=torch.bool)
+            binary_apply = applied.bool() & (kind == 1) & ~bind_apply
+            target_slot = torch.where(binary_apply, torch.where(head_r == 2, newest, older),
+                                      torch.where(bind_apply, newest, chosen_slot))
+            source_slot = target_slot.clamp_min(0)[:, None]
+            where = chunks.gather(state[chunks.WHERE], source_slot)[:, 0]
+            when = chunks.gather(state[chunks.WHEN], source_slot)[:, 0]
+            candidate_for_stm = torch.cat((candidate[:, :start], where, when, candidate[:, end:]), -1)
+        choice_view = _CoreChoice(
+            applied, valid, kind, local_op, position, order, candidate_for_stm,
+            head_role if has_head_role else None,
+            stack_arity if has_stack_arity else None,
+            chosen_identity if has_identity else None,
+            selected_chunk if has_chunk else None,
+        )
+        state = chunks.apply_choice(state, choice_view, operand_actions=torch.stack((left[:, SOURCE], right[:, SOURCE]), -1))
+        physical = chunks.at(state, torch.where(pair, 0, position))
         changed = list(state)
-        if self.percept_band is not None and state[0].shape[-1] == self.percept_band[2]:
-            start,end,_ = self.percept_band
-            source = physical.clamp_min(0)[:,None]
-            value = chunks.gather(state[0],source)[:,0]
-            where = chunks.gather(state[chunks.WHERE],source)[:,0]
-            when = chunks.gather(state[chunks.WHEN],source)[:,0]
-            changed[0] = chunks.write(state[0],physical,
-                torch.cat((value[:,:start],where,when,value[:,end:]),-1),active)
-        for field,member in ((chunks.IDENTITY,parent[:,IDENTITY]),(chunks.TIMELINE,timeline)):
-            changed[field] = chunks.write(state[field],physical,member,active)
+        for field, member in ((chunks.IDENTITY, parent[:, IDENTITY]), (chunks.TIMELINE, timeline)):
+            changed[field] = chunks.write(state[field], physical, member, active)
         state = tuple(changed)
-        # An S modifier moves its covered actual event into a second chunk.
-        # The earlier operand remains in the operation journal, so rollback
-        # needs no live shadow/before value arrays.
-        prior = (left[:,EVENT]-1).clamp(0,records.shape[1]-1)
-        full_values,local_values,local_columns = values
-        prior_values = chunks.gather(full_values,prior[:,None])[:,0]
-        local_match = local_columns == prior[:,None]
-        local_prior = chunks.gather(local_values,local_match.long().argmax(-1)[:,None])[:,0]
-        prior_values = torch.where(local_match.any(-1)[:,None],local_prior,prior_values)
+        prior = (left[:, EVENT] - 1).clamp(0, records.shape[1] - 1)
+        prior_values = chunks.gather(full_values, prior[:, None])[:, 0]
+        local_match = local_columns == prior[:, None]
+        local_prior = chunks.gather(local_values, local_match.long().argmax(-1)[:, None])[:, 0]
+        prior_values = torch.where(local_match.any(-1)[:, None], local_prior, prior_values)
         prior_values = prior_values[:, :state[0].shape[-1]]
-        later_actual = ((torch.arange(records.shape[1],device=records.device)[None] > prior[:,None])
-            & (records[:,:,3] == subject[:,None]) & records[:,:,7].eq(1)
-            & records[:,:,9].eq(0) & records[:,:,11].eq(0)).any(-1)
-        state, restored = self.publish(state,subject,torch.zeros_like(timeline),
-            publication_value(1, operands, selected.candidate, prior_values),
-            post & (left[:,TIMELINE] == 0) & ~later_actual, witness=True)
-        suppress = (post | wrapped) & (head[:,EVENT] > 0)
-        mask = suppress[:,None] & (torch.arange(records.shape[1],device=records.device)[None] == head[:,EVENT,None]-1)
-        records = records.clone()
-        records[:,:,11] = torch.where(mask,1,records[:,:,11])
-        # Bind's result reads the chosen value. Publication joins the new
-        # description into that identity before the next operand refresh.
-        joined_kind = torch.where(bind & (chosen > 0) & (timeline == 0),3,2)
-        joined = publication_value(joined_kind, operands, selected.candidate, selected.candidate)
-        state, opened = self.publish(state,identity,timeline,joined,opening,witness=True)
-        state, updated = self.publish(state,subject,timeline,result,update,witness=True)
-        event_record = torch.stack((parent[:,IDENTITY],torch.where(event,subject,-1),
-            torch.where(event,obj,-1),torch.where(event,verb,-1),torch.where(bind,chosen,-1),update.long()),-1)
-        timeline_record = torch.stack((selected.order,timeline,origin,torch.zeros_like(origin)),-1)
-        publication = torch.where(opening,3,torch.where(rule[:,5].bool(),1,torch.where(rule[:,7].bool(),2,0)))
-        record = torch.cat((references,event_record,timeline_record,left[:,2:],right[:,2:],publication[:,None]),-1)
-        witness = selected.reference_witness
-        if witness is None:
-            witness = torch.cat((torch.zeros_like(references), torch.full_like(references,-1)), -1)
+        rec_pos = torch.arange(records.shape[1], device=records.device)[None]
+        later_actual = ((rec_pos > prior[:, None])
+            & (records[:, :, 3] == subject[:, None]) & records[:, :, 7].eq(1)
+            & records[:, :, 9].eq(0) & records[:, :, 11].eq(0)).any(-1)
+        state, restored = cls._publish_core(state, subject, torch.zeros_like(timeline),
+            publication_value(1, operands, candidate, prior_values),
+            post & (left[:, TIMELINE] == 0) & ~later_actual, percept_band, witness=True)
+        suppress = (post | wrapped) & (head[:, EVENT] > 0)
+        mask = suppress[:, None] & (rec_pos == head[:, EVENT, None] - 1)
+        suppressed_col = torch.where(mask, 1, records[:, :, 11]).unsqueeze(-1)
+        records = torch.cat((records[:, :, :11], suppressed_col, records[:, :, 12:]), -1)
+        joined_kind = torch.where(bind & (chosen > 0) & (timeline == 0), 3, 2)
+        joined = publication_value(joined_kind, operands, candidate, candidate)
+        state, opened = cls._publish_core(state, identity, timeline, joined, opening, percept_band, witness=True)
+        state, updated = cls._publish_core(state, subject, timeline, result, update, percept_band, witness=True)
+        event_record = torch.stack((parent[:, IDENTITY], torch.where(event, subject, -1),
+            torch.where(event, obj, -1), torch.where(event, verb, -1), torch.where(bind, chosen, -1), update.long()), -1)
+        timeline_record = torch.stack((order, timeline, origin, torch.zeros_like(origin)), -1)
+        publication = torch.where(opening, 3, torch.where(rule[:, 5].bool(), 1, torch.where(rule[:, 7].bool(), 2, 0)))
+        record = torch.cat((references, event_record, timeline_record, left[:, 2:], right[:, 2:], publication[:, None]), -1)
+        if not has_witness:
+            witness = torch.cat((torch.zeros_like(references), torch.full_like(references, -1)), -1)
         record = torch.cat((record, witness), -1)
-        previous = chunks.gather(records,column[:,None])[:,0]
-        refresh = selected.held_refresh
-        if refresh is None:
-            refresh = references.new_full((batch,2,3),-1)
-        bind_read = selected.held_bind
-        if bind_read is None:
-            bind_read = references.new_full((batch,3),-1)
+        previous = chunks.gather(records, column[:, None])[:, 0]
+        refresh = held_refresh if has_refresh else references.new_full((batch, 2, 3), -1)
+        bind_read = held_bind if has_bind else references.new_full((batch, 3), -1)
         writes = torch.stack((
-            torch.cat((restored,torch.ones_like(prior[:,None]),prior[:,None]),-1),
-            torch.cat((opened,joined_kind[:,None],torch.full_like(prior[:,None],-1)),-1),
-            torch.cat((updated,result_kind[:,None],torch.full_like(prior[:,None],-1)),-1)),1)
-        record = torch.cat((record,previous[:,PRE_REFRESH:PRE_REFRESH+6],
-                            refresh.reshape(batch,6),writes.reshape(batch,18),bind_read),-1)
-        records = chunks.write(records,column,record,selected.valid)
-        base,ended = clause_scope.apply(scope[:,:,:2],selected,column)
-        metadata = scope[:,:,2:]
-        rewritten = torch.where((active & ~pair)[:,None,None] &
-            (torch.arange(size,device=scope.device)[None,:,None] == selected.position[:,None,None]),parent[:,None,2:],metadata)
-        folded = torch.cat((parent[:,None,2:],metadata[:,2:],torch.zeros_like(metadata[:,:1])),1)[:,:size]
-        metadata = torch.where(pair[:,None,None],folded,rewritten)
-        swapped = torch.cat((scope[:,1:2,2:],scope[:,:1,2:],scope[:,2:,2:]),1)
-        metadata = torch.where((selected.applied & (selected.kind == 3))[:,None,None],swapped,metadata)
-        return state,torch.cat((base,metadata),-1),records,ended
+            torch.cat((restored, torch.ones_like(prior[:, None]), prior[:, None]), -1),
+            torch.cat((opened, joined_kind[:, None], torch.full_like(prior[:, None], -1)), -1),
+            torch.cat((updated, result_kind[:, None], torch.full_like(prior[:, None], -1)), -1)), 1)
+        record = torch.cat((record, previous[:, PRE_REFRESH:PRE_REFRESH + 6],
+                            refresh.reshape(batch, 6), writes.reshape(batch, 18), bind_read), -1)
+        records = chunks.write(records, column, record, valid)
+        base, ended = ClauseScope._apply_core(
+            scope[:, :, :2], cs_binary, cs_unary, cs_binary_det, cs_unary_det,
+            cs_unary_interp, cs_binary_same_ref, applied, kind, local_op, position,
+            stack_arity if has_stack_arity else None, column)
+        metadata = scope[:, :, 2:]
+        rewritten = torch.where((active & ~pair)[:, None, None] &
+            (torch.arange(size, device=scope.device)[None, :, None] == position[:, None, None]), parent[:, None, 2:], metadata)
+        folded = torch.cat((parent[:, None, 2:], metadata[:, 2:], torch.zeros_like(metadata[:, :1])), 1)[:, :size]
+        metadata = torch.where(pair[:, None, None], folded, rewritten)
+        swapped = torch.cat((scope[:, 1:2, 2:], scope[:, :1, 2:], scope[:, 2:, 2:]), 1)
+        metadata = torch.where((applied & (kind == 3))[:, None, None], swapped, metadata)
+        return state, torch.cat((base, metadata), -1), records, ended
+
+    def apply(self, state, scope, selected, operands, references, records, values, *, column, free_ids, clause_scope, _regions=None):
+        """Apply one kept operation inside a trial and journal its transaction."""
+        device = scope.device
+        regions = self.__dict__.get('_compiled_regions') if _regions is None else _regions
+        fn = (regions['chunk_journal_apply']
+              if regions is not None and not torch.compiler.is_compiling()
+              else self._apply_core)
+        full_values, local_values, local_columns = values
+        empty_1d = torch.full_like(selected.local_op, -1)
+        empty_tl = references.new_full((len(selected.local_op), 4), 0)
+        empty_w = torch.zeros_like(references)
+        empty_r = references.new_full((len(selected.local_op), 2, 3), -1)
+        empty_b = references.new_full((len(selected.local_op), 3), -1)
+        return fn(
+            state, scope,
+            selected.applied, selected.valid, selected.kind, selected.local_op,
+            selected.position, selected.order, selected.candidate,
+            empty_1d if selected.head_role is None else selected.head_role, selected.head_role is not None,
+            empty_1d if selected.stack_arity is None else selected.stack_arity, selected.stack_arity is not None,
+            empty_1d if selected.identity is None else selected.identity, selected.identity is not None,
+            empty_1d if selected.chunk is None else selected.chunk, selected.chunk is not None,
+            empty_tl if selected.timeline is None else selected.timeline, selected.timeline is not None,
+            empty_w if selected.reference_witness is None else selected.reference_witness, selected.reference_witness is not None,
+            empty_r if selected.held_refresh is None else selected.held_refresh, selected.held_refresh is not None,
+            empty_b if selected.held_bind is None else selected.held_bind, selected.held_bind is not None,
+            operands, references, records,
+            full_values, local_values, local_columns,
+            column, free_ids, self.pending_ids,
+            ClauseScope._table(self.binary, device),
+            ClauseScope._table(self.unary, device),
+            ClauseScope._table(clause_scope.binary, device),
+            ClauseScope._table(clause_scope.unary, device),
+            ClauseScope._table(clause_scope.binary_determined, device),
+            ClauseScope._table(clause_scope.unary_determined, device),
+            ClauseScope._table(clause_scope.unary_interpret, device),
+            ClauseScope._table(clause_scope.binary_same_reference, device),
+            self.percept_band, self.trial_base, self.trial_limit,
+        )
 
 
 def leaf_orders(scope,records,*,batch,positions,orders):

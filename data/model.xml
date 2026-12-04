@@ -482,6 +482,7 @@
       <symbolFieldLossWeight>0.1</symbolFieldLossWeight>
       <wordExpectation>true</wordExpectation>
       <reconstructionBasisLimit>16</reconstructionBasisLimit>
+      <primedSeenCapacity>512</primedSeenCapacity>
       <!-- graph | compiled | eager. -->
       <reconstructionPlacement>graph</reconstructionPlacement>
       <reconstructInLoop>false</reconstructInLoop>

@@ -307,9 +307,9 @@ def forms_in(radix, raw, valid):
     return rows.to(device)[kept], spelled[:, :width]
 
 
-def sentence_forms(radix, raw, valid, *, with_cover=False):
+def sentence_forms(radix, raw, valid, *, with_cover=False, forms=None):
     """Observed forms, optionally with their multiplicity at every target byte."""
-    rows, spellings, groups = store_forms(radix, raw.device)
+    rows, spellings, groups = store_forms(radix, raw.device) if forms is None else forms
     # At each length and hash tie a visible window names at most one row.
     # This bounds the gather even when the inventory contains many more rows
     # than there are possible substrings in this presentation.
@@ -456,11 +456,12 @@ def drawn(score, *, noise=None):
 def spelling_scores(held, kept, spelled):
     """Read the inverse Pi mixture and its spelling targets at the same opening."""
     what = torch.einsum('rbe,rw->bew', held, kept)
-    codes = kept.index_select(0, torch.tensor(spelled, device=kept.device))
+    spelled_idx = spelled.to(device=kept.device, dtype=torch.long) if torch.is_tensor(spelled) else torch.tensor(spelled, device=kept.device)
+    codes = kept.index_select(0, spelled_idx)
     return F.cosine_similarity(what[..., None, :], codes, dim=-1)        # [B, E, P]
 
 
-def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
+def _reverse_core(model, sub, field, rand_what=None, rand_where=None, prepared_basic=None):
     """The input's reconstruction leaf by leaf (rule 79; §19.133): each
     reading's own concept goes back through the order-zero Sigma and the
     first Pi to the basic percept it recreates; the percept is taken apart;
@@ -487,21 +488,28 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
     # takes) from every active concept: each order above zero undone by its
     # own inverse, then the order-zero Sigma's way back, then the first
     # Pi's: the recreated .what.
-    rows = list(range(len(basic.index)))
+    if prepared_basic is None:
+        rows = list(range(len(basic.index)))
+        held = reverse(cs, concepts, rows, charted=True)                       # [R, B, E]
+        kept = basic.kept_percept(rows)[0].to(held)                            # [R, width]
+        whats = torch.tensor([row not in basic.place_rows for row in rows], dtype=torch.bool, device=held.device)
+        spelled, table = codebook(basic)
+        has_rows = bool(len(rows))
+    else:
+        rows_t, kept_what, whats, spelled, table = prepared_basic
+        held = reverse(cs, concepts, rows_t, charted=True)                     # [R, B, E]
+        kept = kept_what.to(held)                                              # [R, width]
+        has_rows = bool(rows_t.shape[0])
     # Each row's presence, signed: a row below zero is not the greatest
     # where any row is above zero, and in the what's mixture it weighs
     # against its own code.
-    held = reverse(cs, concepts, rows, charted=True)                       # [R, B, E]
-    kept = basic.kept_percept(rows)[0].to(held)                        # [R, width]
     # A leaf's .what is present as its greatest row that keeps a what is,
     # through the chart (tanh); a place row gives back no .what.
-    whats = torch.tensor([row not in basic.place_rows for row in rows], dtype=torch.bool, device=held.device)
-    presence = (torch.tanh((held * whats[:, None, None]).amax(0)) if len(rows)
+    presence = (torch.tanh((held * whats[:, None, None]).amax(0)) if has_rows
                 else value.new_zeros(B, E))
     value = value[..., 0]
     # The .what against the percept codebook: each leaf's graded amount of
     # each byte at each offset of the percept it recreates.
-    spelled, table = codebook(basic)
     table = table.to(value.device)
     P, L = table.shape
     position = torch.arange(L, device=value.device)
@@ -562,8 +570,12 @@ def _reverse_core(model, sub, field, rand_what=None, rand_where=None):
                    & (starts[..., None] + reach < width)).flatten(1)
         said_at = torch.where(said_in, (starts[..., None] + reach).flatten(1), width - 1)
         said_bytes = decoder.spellings[spelt_rows].long().flatten(1)
-        amounts = amounts.flatten(1).scatter_reduce(1, said_at * 256 + said_bytes,
-            said_in.to(amounts), 'amax', include_self=True).reshape(B, width, 256)
+        with torch.no_grad():
+            said_mask = torch.zeros(B, width * 256 + 1, dtype=torch.bool, device=amounts.device)
+            said_idx = torch.where(said_in, said_at * 256 + said_bytes, width * 256)
+            said_mask.scatter_(1, said_idx, said_in)
+            said_mask = said_mask[:, :width * 256].reshape(B, width, 256)
+        amounts = torch.where(said_mask, amounts.clamp_min(1.0), amounts)
     # The decoded bytes: each leaf's greatest percept at its greatest place.
     rows_of = byte_rows(radix).to(value.device)
     with torch.no_grad():
@@ -626,11 +638,22 @@ def reverse(model, sub, field, *, _core_fn=None):
     basic = cs.basic_percepts
     B, E = field.where.shape[:2]
     dev = field.evidence.device
-    P = len(codebook(basic)[1])
+    alloc = getattr(cs, '_concept_allocator', None)
+    if alloc is not None:
+        alloc.layer(0)._symbol_members(dev)
+    rows_list = list(range(len(basic.index)))
+    rows_t = torch.arange(len(rows_list), dtype=torch.long, device=dev)
+    kept_what = basic.kept_percept(rows_list)[0]
+    whats = torch.tensor([row not in basic.place_rows for row in rows_list], dtype=torch.bool, device=dev)
+    spelled_raw, table = codebook(basic)
+    spelled_t = torch.tensor(spelled_raw, dtype=torch.long, device=dev)
+    table = table.to(dev)
+    P = len(spelled_raw)
     t0, t1 = registry._ranges['text']
     rand_what = torch.rand((B, E, P), device=dev) if P else None
     rand_where = torch.rand((B, E, t1 - t0), device=dev)
-    return _core_fn(model, sub, field, rand_what, rand_where)
+    return _core_fn(model, sub, field, rand_what, rand_where,
+                    (rows_t, kept_what, whats, spelled_t, table))
 
 
 def word_texts(surface, where):
