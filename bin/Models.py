@@ -20628,6 +20628,7 @@ class BasicModel(BaseModel):
             applied = (lang[28] >= 0) & (owners == sid)
             arrived = (lang[29][..., 0] >= 0) & (word_owners == sid)
             parse_costs = dict(application_count=applied.sum(-1) * mask,
+                arrival_count=arrived.sum(-1) * active,
                 memory_load=(torch.where(applied, lang[30], 0).sum(-1) +
                              torch.where(arrived, lang[29][..., 2], 0).sum(-1)) * mask)
             result = dict(payloads=None, depths=None, mask=mask, entries=(None,) * B,
@@ -20671,7 +20672,10 @@ class BasicModel(BaseModel):
         owners, word_owners, _ = self._compose_round_owners(lang[15])
         applied = (lang[28] >= 0) & (owners == sid)
         arrived = (lang[29][..., 0] >= 0) & (word_owners == sid)
+        # The words that arrived count as reading operators where no look
+        # reads them (WholePaths.operator_count).
         parse_costs = dict(application_count=applied.sum(-1) * mask,
+            arrival_count=arrived.sum(-1) * active,
             memory_load=(torch.where(applied, lang[30], 0).sum(-1) +
                          torch.where(arrived, lang[29][..., 2], 0).sum(-1)) * mask)
         # The host clause reader consumes one bounded depth per stream.
@@ -20862,10 +20866,13 @@ class BasicModel(BaseModel):
         errors = Error(row_mask=active)
         record = self._trial_understanding(state, sid, active)
         observation = self._sentence_observation(state, sid, active, record=record, incoming_trust=incoming_trust)
-        # A sentence whose trees did not reduce, or that left a word no rule
-        # took, is written as silence; its cost is booked, one a sentence.
+        # A sentence that read a word and whose trees did not reduce, or
+        # that left a word no rule took, is written as silence; its cost is
+        # booked, one a sentence. A sentence that read no word pays its
+        # operators, or, where it took none, the cost of not trying
+        # (WholePaths.not_trying).
         from Interpret import SilenceLayer
-        silent = SilenceLayer.silent(lang[11][:, sid], active)
+        silent = SilenceLayer.silent(lang[11][:, sid], active) & (observation['arrival_count'] > 0)
         if torch.compiler.is_compiling() or bool(silent.any()):
             errors.add('compose.silence', silent.to(root), category='reconstruction',
                        objective='reconstruction', side='R', kind='relative')
@@ -22230,6 +22237,8 @@ class BasicModel(BaseModel):
                               else None)
                 self._sentence_done_field = (self._sentence_open_fields.get(sid)
                                              if done_field is None else done_field)
+                # This path's compose loop as its cost reads it.
+                self._sentence_operators = None if looks is None else looks.operators()
                 attention_trials.append(reading)
                 if separate_closing:
                     # Closing has no word brick, even if the last source word

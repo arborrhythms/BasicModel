@@ -333,6 +333,12 @@ class LookInputs(NamedTuple):
     history: STMLookHistory
 
 
+class LoopOperators(NamedTuple):
+    """A path's compose loop as its cost reads it (:meth:`Looks.operators`)."""
+    looks: torch.Tensor
+    first_done: torch.Tensor
+
+
 class Looks:
     """One path's looks and grammar decisions; words arrive on demand."""
     def __init__(self, model, walk, sid, present, *, prior=None, draw=None, kept=None, hold=None):
@@ -668,6 +674,22 @@ class Looks:
     def rounds(self):
         """The recorded operators in path order, including the closing choice."""
         return tuple(self._compose_rounds.history.choice(i) for i in range(self._round_count))
+
+    def operators(self):
+        """What the cost of the path reads of its compose loop
+        (``WholePaths.operator_count``, ``WholePaths.not_trying``): the
+        looks taken in each row ``[B]`` (``attend`` or a fragment at a
+        round, a look that found nothing among them; ``done`` is no look),
+        and the probability the first round put on ``done`` ``[B]``, with
+        its gradient on the compose chooser's scores; zero where ``done``
+        was not chosen against another operator there. None where the
+        loop took no round."""
+        if self._compose_rounds is None:
+            return None
+        history = self._compose_rounds.history
+        looks = ((history.action == 0) | (history.action >= 2)).sum(0)
+        first = history.logits[0].softmax(-1)[:, 1]
+        return LoopOperators(looks, torch.where(history.eligible[0], first, 0.))
 
     def _round_options(self, turn):
         """What this round's choice replays of the path it departs from

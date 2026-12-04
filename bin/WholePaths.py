@@ -181,8 +181,11 @@ def answer_cost(model, construction, thoughts, questions, active, registry, *, s
     return cost
 
 
-def application_cost(language, observation, output_trace, like):
-    """Count this path's composed and generated applications, never STOPs."""
+def operator_count(language, observation, output_trace, like):
+    """The operators this path took, never ``done`` or a STOP: its reading
+    operators (each look of the compose loop, one that found nothing among
+    them, :meth:`SentenceLooks.Looks.operators`; where no look reads, each
+    word that arrived), its compose applications and its generated ones."""
     programs = observation.get('entries', ())
     count = observation.get('application_count')
     if count is None:
@@ -193,11 +196,35 @@ def application_cost(language, observation, output_trace, like):
                 count[row] = ((kinds >= 1) & (kinds <= 3)).sum()
     else:
         count = count.to(like)
+    loop = observation.get('operators')
+    reading = loop.looks if loop is not None else observation.get('arrival_count')
+    if reading is not None:
+        count = count + reading.to(count)
     if output_trace is not None:
         stop = len(language._generate_binary_ops) + len(language._generate_unary_ops)
         actions = output_trace[0]
         count = count + ((actions >= 0) & (actions < stop)).sum(-1).to(count)
-    return count * language.operator_cost
+    return count
+
+
+def application_cost(language, observation, output_trace, like):
+    """The production cost: C(O), ``operatorCost``, for each operator taken
+    (:func:`operator_count`)."""
+    return operator_count(language, observation, output_trace, like) * language.operator_cost
+
+
+def not_trying(language, observation, count, like):
+    """The cost of taking no operator, graded in the loop's choice. Its
+    value is MAX_N (``LanguageSpace.not_trying_cost``) where the path took
+    none (``count`` zero) and zero where it took one; its gradient is that
+    of MAX_N × the probability the compose loop's first round put on
+    ``done`` (:meth:`SentenceLooks.Looks.operators`), which is the
+    expected value of the first, so the gradient lowers the choice of
+    taking nothing."""
+    loop = observation.get('operators')
+    chance = like.new_zeros(len(like)) if loop is None else loop.first_done.to(like)
+    none = count.eq(0).to(like)
+    return language.not_trying_cost * (none + chance - chance.detach())
 
 
 def load_cost(model, observation, like):
@@ -267,8 +294,10 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None):
             from ReferenceClose import decision_tensors
             observation['bind_decisions'] = decision_tensors(
                 observation.get('reference_plans', ()), observation['record'].root)
-            # This path's field at done, for the single output (output).
+            # This path's field at done, for the single output (output),
+            # and its compose loop's operators, for its cost.
             observation['done_field'] = model.__dict__.get('_sentence_done_field')
+            observation['operators'] = model.__dict__.get('_sentence_operators')
         observation['incoming_trust'] = float(trust)
         # Reconstruction has its own operated field. Questions and the
         # answer reader start from what this sentence understood.
@@ -325,9 +354,14 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None):
         # A reused prefix may already hold this term. Replace its complete
         # count after the changed suffix, rather than charging the prefix twice.
         registry._terms.pop('operator.application', None)
-        registry.add('operator.application',
-            application_cost(model.languageSpace, observation, output_trace, observation['record'].root),
+        registry._terms.pop('compose.not_trying', None)
+        like = observation['record'].root.new_zeros(len(active))
+        count = operator_count(model.languageSpace, observation, output_trace, like)
+        registry.add('operator.application', count * model.languageSpace.operator_cost,
             category='reg', objective='reconstruction', side='R')
+        registry.add('compose.not_trying',
+            not_trying(model.languageSpace, observation, count, like) * active.to(like),
+            category='reconstruction', objective='reconstruction', side='R', kind='relative')
         registry._terms.pop('compose.load', None)
         registry.add('compose.load',
             load_cost(model, observation, observation['record'].root),

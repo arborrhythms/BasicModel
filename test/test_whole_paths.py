@@ -439,7 +439,9 @@ def test_output_departure_runs_only_the_last_stage(monkeypatch):
     model = NS(_what_memory=lambda: None, when_time=torch.tensor(7),
         when_encoding=NS(t=7), present=lambda: 7, _sentence_fields={}, _sentence_answer_predictions=None,
         inputSpace=NS(data=NS(has_supervised_outputs=True)),
-        languageSpace=NS(operator_cost=1., _generate_binary_ops=(), _generate_unary_ops=()))
+        # The stub path takes no operator; its cost of not trying is not
+        # what is measured here.
+        languageSpace=NS(operator_cost=1., not_trying_cost=0., _generate_binary_ops=(), _generate_unary_ops=()))
     __import__('clock_fixtures').install(model, 7)
     before = ThoughtTrialState(model)
     registry = Error(row_mask=active)
