@@ -9,8 +9,8 @@ The structure read, as edges from a row to what it reads (its inputs):
 * a concept of order zero reads the percept lanes through its Sigma;
 * a basic percept reads its parts (the first Pi's for entries), each at
   its weight;
-* each output lane of a symbol reads the member lanes selected by its Pi,
-  at their exponents;
+* each output lane of a symbol reads the lanes its Pi's entries select,
+  each at its entry's weight;
 * each input lane of a kind's Sigma contributes to the pile selected by
   that lane's coefficient, in proportion to its magnitude.
 
@@ -153,7 +153,9 @@ def _store_edges(owner, V, device):
         if T:
             table = store.symbol_table
             weights = table.weights().to(device)
-            power = torch.where(entries >= 0, weights[entries.clamp_min(0)], 1.)
+            # Each member is an entry of the symbol's Pi, carried by its
+            # weight: the principal's one, every other its learned weight.
+            power = weights.index_select(0, entries)
             edges.append(_product_edge(symbol, member, power, table.pi.member_routes(entries)))
             value = store.values.to(device).index_select(0, positions)
             adjustment = store.contrary_adjustments.to(device).index_select(0, positions)

@@ -31,7 +31,7 @@ def test_the_cone_holds_what_is_used_alike_and_keeps_out_what_is_not():
     holder = coded(owner, 0, [1, 1, 1, 1, 0, 0, 0, 0, 1, 1])
     table = alloc.symbol_table()
     symbol = table.of(name)
-    table.weigh(symbol, description, 1.)
+    table.admit(symbol, description, 1.)
     weights, against = table.cone(owner, symbol)
     print(dict(weights=weights[:10].tolist(), against=against[:10].tolist()))
     # The coordinates the two vary on have no weight.

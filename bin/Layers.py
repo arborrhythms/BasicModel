@@ -9204,10 +9204,10 @@ class ConceptStore(Layer):
 
     @torch.no_grad()
     def _symbol_members(self, device):
-        """Each symbol's members as its Pi weighs them: their rows ``[room,
-        K]`` (the principal, the symbol's own row, first; ``-1`` past
-        them), the Pi's entry on each (``-1``: none) and whether every
-        member is a row made ``[room]``. Kept until a symbol or a row
+        """Each symbol's entries read off its Pi: the rows they are on
+        ``[room, K]`` (the principal, the symbol's own row, first; ``-1``
+        past them), the Pi's entry on each (``-1``: none) and whether every
+        row read is a row made ``[room]``. Kept until a symbol or a row
         changes."""
         held = self.__dict__.get('_symbol_members_held')
         if held is not None and torch.compiler.is_compiling():
@@ -9223,11 +9223,9 @@ class ConceptStore(Layer):
         entries = [[-1] * K for _ in range(room)]
         complete = [False] * room
         pi = table.pi
-        weights = pi.w(occupied_only=True).tolist() if pi.nnz else []
         members = {}
         for entry, (symbol, member) in enumerate(pi._entry_pairs[:pi.nnz]):
-            if symbol == member or weights[entry] > 0:
-                members.setdefault(symbol, []).append((symbol != member, entry, member))
+            members.setdefault(symbol, []).append((symbol != member, entry, member))
         for symbol in range(room):
             found = sorted(members.get(symbol, ()))
             if not table.is_made(symbol) or not found or found[0][0]:
@@ -9237,7 +9235,7 @@ class ConceptStore(Layer):
             for k, (_, entry, member) in enumerate(found[:K]):
                 rows[symbol][k] = int(member)
                 entries[symbol][k] = entry
-        result =(torch.tensor(rows, dtype=torch.long, device=device).reshape(room, K),
+        result = (torch.tensor(rows, dtype=torch.long, device=device).reshape(room, K),
                   torch.tensor(entries, dtype=torch.long, device=device).reshape(room, K),
                   torch.tensor(complete, dtype=torch.bool, device=device))
         self.__dict__['_symbol_members_held'] = key, result

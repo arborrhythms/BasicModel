@@ -80,7 +80,7 @@ def make():
         ("Percept input to order-zero Sigma", ["lanes(row)", "current and one-step-back activity", "when perceptDelay is enabled"]),
     ))
     concept_end = class_box(body, MIDDLE, top, "Concept", "«row» addressed by concept ID", PURP, (
-        ("Identity · ConceptAllocator", ["('sym', cid)", "concepts, order_zero_members"]),
+        ("Identity · ConceptAllocator", ["('sym', cid)", "concepts, brought"]),
         ("Constituents · ConceptualAttentionLayer", ["constituents(cid)"]),
         ("Located evidence · ConceptualField", ["concept_ids, evidence", "where, when, percepts, wires"]),
         ("Unit delay · ConceptualSpace", ["current and previous observations", "kept priming trace → next request"]),

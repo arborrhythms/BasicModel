@@ -186,7 +186,7 @@ def test_3_a_concepts_ask_is_its_own_and_its_symbol_is_passed_only_from_above(tm
                  + Salience.salience(owner, bank, alone(place_row), field=field).events)
         torch.testing.assert_close(together, apart)
         table = _concept_alloc_of(owner).symbol_table()
-        table.weigh(what_row, table.brought[place_row], w)
+        table.admit(what_row, table.brought[place_row], w)
         try:
             asked = Salience.concepts_asked(owner, alone(what_row))
             print(dict(what=float(asked[what_row, 0, 0]), place=float(asked[place_row, 0, 0])))

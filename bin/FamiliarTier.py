@@ -82,15 +82,15 @@ def ranges(owner, concept, members, known=None):
 
 def held_members(owner):
     """Each concept above order zero with the concepts it reads, ``{concept:
-    (member, ...)}``: the constituents of each symbol on which its row has an
-    entry of weight above zero (an entry at zero, offered by part learning,
-    is not a member until it is learned)."""
+    (member, ...)}``: the concepts each symbol on which its row has an entry
+    covers, read off the Sigma's entries and the symbols' Pi, whatever their
+    weights."""
     alloc = owner._concept_allocator
     store, table = alloc.layer(0), alloc.symbol_table()
     bias = store.bias_column()
     found = {}
-    for (row, column), position in store._index.items():
-        if column == bias or float(store.values[position]) <= 0 or owner._row_order(row) == 0:
+    for row, column in store._index:
+        if column == bias or owner._row_order(row) == 0:
             continue
         # A concept one step back is no member: it is not a symbol's column.
         if getattr(store, 'delayed_of_column', None) is not None and store.delayed_of_column(column) is not None:

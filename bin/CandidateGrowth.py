@@ -355,7 +355,7 @@ def pair_layout(owner, held, names):
     ends = store.concept_rows(ids)
     order = torch.where((ends >= 0) & (ids > 0), symbols.orders[ends.clamp_min(0)], -1)
     blocked = torch.zeros(width + 1, width + 1, dtype=torch.bool, device=names.device)
-    member = seat_of(names, symbols.members[:len(alloc.symbol_table())])
+    member = seat_of(names, symbols.members(owner))
     blocked[member[:, :, None].expand(-1, -1, member.shape[1]),
             member[:, None, :].expand(-1, member.shape[1], -1)] = True
     promoted = seat_of(names, held.promoted_pairs())
@@ -463,7 +463,7 @@ def retained_things(owner, events):
             continue
         symbols = owner.mtm._candidate_relations
         symbols.read_symbols(owner)
-        members = symbols.members[:len(owner._concept_allocator.symbol_table())]
+        members = symbols.members(owner)
         values = torch.stack([value for _, value, _ in streams])
         ranks = torch.stack([rank for _, _, rank in streams])
         things, presence = present_things(names, values, ranks, members, symbols.thing_width)
@@ -507,7 +507,7 @@ def sigma_step(owner, present, expected, batch=None, *, things_read=None):
         rows, levels = torch.arange(start, len(levels), device=levels.device), levels[start:]
     kinds = symbols.kinds[rows]
     observed = F.pad(values, (0, 1))[seat_of(names, kinds)].to(held.activity)
-    member = symbols.members[:len(store.symbol_table)]
+    member = symbols.members(owner)
     if things_read is None:
         things_read = present_things(names, values, ranks, member, symbols.thing_width)
     things, presence = things_read

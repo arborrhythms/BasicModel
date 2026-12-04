@@ -145,9 +145,21 @@ Standing rules:
         so that its weights are not sparse for that input", with a learned weight. The Sigma the
         same: "we dont have a member list independent of the weights, we just add an edge to the
         sparse matrix (in this case the LDU)". The symbol table's member list and
-        `order_zero_members` go. The spread then carries a symbol's members by graded weights
-        (it carries each at one today); a binary salience, where one is needed, is made at the
-        perceptual input.
+        `order_zero_members` go. The spread then carries a symbol's members by graded weights;
+        a binary salience, where one is needed, is made at the perceptual input.
+        *Built so far* (plan §9.9): what a symbol covers is its Pi row's entries, whatever their
+        weights (`SymbolTable.member_rows`, `members`, `reading`); `brought` and `symbol_of`
+        name a row's concept only. An entry is admitted by `SymbolTable.admit`, begun at
+        `Layer.random_start` (at zero or more under the Pi's law) and learned, or at a weight
+        a statement or a checkpoint gives. MTM's offers read each symbol's members off the Pi
+        (`MTM1.members`), with no table of its own; a concept's members for the units across
+        modality are the Sigma's entries, whatever their weights (`FamiliarTier.held_members`).
+        The spread carries each member by its entry's weight. No list of order-zero
+        members is kept: the order-zero Sigma's members are its entries. *Left:* the pairs the candidates
+        promote (`MTMPairRows.pair_rows`) are a list of two concepts beside any weight, and the
+        spread reads each as a symbol at one (`ConceptSpread._pair_edges`): to be entries of a
+        sparse matrix they need a row of their own; nothing in `bin/` admits a symbol's
+        entry where a member is stated or observed, so every symbol is its principal alone.
      4. *The meta-concept* (plan §15.1, §9.6, §9.8). "the meta concept is a result of identity,
         when a implies b and b implies a (where that implication is a link)." Both get a parent
         above the greater of their orders; "if one was a superset of the other, then it is lowered

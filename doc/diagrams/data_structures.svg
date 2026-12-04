@@ -29,7 +29,7 @@
 <line x1='502' y1='143' x2='836' y2='143' stroke='#8e44ad' stroke-width='1'/>
 <text x='515' y='163' text-anchor='start' font-size='14' fill='#8e44ad' font-weight='bold'>Identity · ConceptAllocator</text>
 <text x='515' y='184' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>(&#x27;sym&#x27;, cid)</text>
-<text x='515' y='202' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>concepts, order_zero_members</text>
+<text x='515' y='202' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>concepts, brought</text>
 <line x1='502' y1='213' x2='836' y2='213' stroke='#8e44ad' stroke-width='1'/>
 <text x='515' y='233' text-anchor='start' font-size='14' fill='#8e44ad' font-weight='bold'>Constituents · ConceptualAttentionLayer</text>
 <text x='515' y='254' text-anchor='start' font-size='13' fill='#2c3e50' font-family='monospace'>constituents(cid)</text>

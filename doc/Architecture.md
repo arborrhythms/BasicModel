@@ -1946,7 +1946,9 @@ on a coordinate where the members differ, so the cone is over what the
 members share. A symbol's cone lies in the conceptual space of one order and
 is tested against that order's concepts alone, "because the concepts at
 every order live in spaces with different geometries". A symbol holds its
-principal concept and whatever others its Pi covers: a symbol of one
+principal concept and every other its Pi row has an entry on, whatever the
+entry's learned weight, with no list of members kept beside the entries
+(`Symbols.SymbolTable.member_rows`): a symbol of one
 concept "still defines a neighborhood of identity and enables us to reason
 over the concept (i.e. with other concepts)". The symbols are one for each
 concept, with its two lanes, and the same one step back; there are no

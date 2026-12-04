@@ -581,11 +581,14 @@ def test_6_a_symbol_has_no_vector_and_nothing_is_one_to_one():
     assert table.principal(0, 40) == 0
     with pytest.raises(ValueError, match='one symbol'):
         table.principal(3, 40)
-    table.weigh(0, 41, .5)
-    table.weigh(2, 41, 1.)
-    # A weight of zero is not in the receptive field: no entry is kept.
-    assert table.weigh(2, 40, 0.) is None
-    assert table.reading(41) == [0, 1, 2] and table.members(2) == [42, 41]
+    table.admit(0, 41, .5)
+    table.admit(2, 41, 1.)
+    # An entry at zero is kept: what a symbol covers is its Pi row's
+    # entries, whatever their weights.
+    entry = table.admit(2, 40, 0.)
+    assert table.pi.find(2, 0) == entry and float(table.weights()[entry]) == 0.
+    assert table.reading(41) == [0, 1, 2] and table.reading(40) == [0, 2]
+    assert table.members(2) == [42, 41, 40] and table.member_rows(2) == [2, 1, 0]
     # Read by the weights: (.8)^.5 on symbol 0, .5 * .8 * (.5)^0 on symbol 2.
     lanes = torch.tensor([[[.5, .25]], [[.8, .1]], [[.5, .5]]])
     read = table.read(lanes, [40, 41, 42])
@@ -596,7 +599,7 @@ def test_6_a_symbol_has_no_vector_and_nothing_is_one_to_one():
     # principals are made again from the rows.
     restored = SymbolTable(8)
     restored.restore(table.state(), {0: 40, 1: 41, 2: 42})
-    assert restored.made() == [0, 1, 2] and restored.members(2) == [42, 41]
+    assert restored.made() == [0, 1, 2] and restored.members(2) == [42, 41, 40]
     torch.testing.assert_close(restored.read(lanes, [40, 41, 42]), read, rtol=0, atol=1e-6)
     assert restored.pi.nOutput == 8 and restored.pi.nInput == 8
     # The way back (rule 78): each concept from its own symbol.
@@ -676,13 +679,13 @@ def test_71_a_checkpoint_keeps_the_coverage_and_makes_the_principals_from_the_ro
     saved = SymbolTable(8)
     for row, concept in ((3, 40), (5, 41), (6, 42)):
         saved.principal(row, concept)
-    saved.weigh(3, 41, .25)
-    saved.weigh(5, 42, 0.)
+    saved.admit(3, 41, .25)
+    saved.admit(5, 42, 0.)
     state = saved.state()
-    assert state == dict(version=2, coverage=[(3, 41, .25)])
+    assert state == dict(version=2, coverage=[(3, 41, .25), (5, 42, 0.)])
     table = SymbolTable(8)
     table.restore(state, {3: 40, 5: 41, 6: 42})
-    assert table.made() == [3, 5, 6] and table.members(3) == [40, 41] and table.members(5) == [41]
+    assert table.made() == [3, 5, 6] and table.members(3) == [40, 41] and table.members(5) == [41, 42]
     torch.testing.assert_close(table.weights()[:table.pi.nnz], saved.weights()[:saved.pi.nnz])
     # A row that names no concept (a ladder's rung, a tied concept) is made
     # again as a pass-through of itself.
@@ -883,7 +886,7 @@ def test_cert_d_green_things_collect_from_the_order_below():
     weigh(cs, cs.add_concept_edge(green, other), 1.)
     assert (green, store.delayed_column(other)) in store._index
     assert ('sym', other) not in {thing for row, thing, _ in _store_things(cs) if row == green}
-    table.weigh(felix, ids[1], 1.)
+    table.admit(felix, ids[1], 1.)
     with pytest.raises(ValueError, match='concepts of one order'):
         weigh(cs, cs.add_thing_edge(green, ('sym', felix)), 1.)
     # Felix's rung at order one has its symbol with the rows.
@@ -900,7 +903,7 @@ def test_cert_e_a_symbol_of_two_constituents_reads_their_product_once():
     table = store.symbol_table
     assert isinstance(table.pi, SparsePiLDU)
     symbol = rows[1]
-    table.weigh(symbol, ids[2], 1.)
+    table.admit(symbol, ids[2], 1.)
     kind = rows[3]
     weigh(cs, cs.add_thing_edge(kind, ('sym', symbol)), 1.)
     assert [thing for row, thing, _ in _store_things(cs) if row == kind] == [('sym', symbol)]
@@ -928,7 +931,7 @@ def test_cert_f_nothing_is_one_to_one():
     # A concept's symbol is its row's; a concept is in a second symbol
     # whose Pi covers it.
     assert symbol == cats
-    store.symbol_table.weigh(dogs, ids[1], .5)
+    store.symbol_table.admit(dogs, ids[1], .5)
     assert set(store.symbol_table.reading(ids[1])) == {symbol, dogs}
 
 
@@ -984,7 +987,7 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
     word, cats, dogs, green, other = rows
     weigh(cs, cs.add_concept_edge(cats, word), .5, negated=True)
     # The symbol of cats covers dogs at one: the product of the two.
-    store.symbol_table.weigh(cats, ids[2], 1.)
+    store.symbol_table.admit(cats, ids[2], 1.)
     write_entry(store, green, cats, .7)
     write_entry(store, other, store.bias_column(), .4)
     for pages in ([[word, cats, dogs, green, other], [cats, word, word, green, -1]],
@@ -1236,7 +1239,7 @@ def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_ano
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
     table = store.symbol_table
-    table.weigh(cats, ids[2], 1.)
+    table.admit(cats, ids[2], 1.)
     weigh(cs, cs.add_concept_edge(green, cats), 1.)
     plain = NotLayer.difference(torch.tensor([.8 * .5, .1 * .2]))
     at_one, _, entry = _covered_read(cs, store, rows, 1.)
