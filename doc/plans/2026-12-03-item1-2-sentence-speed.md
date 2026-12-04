@@ -10,9 +10,9 @@ and ~90% of brick wall time goes to CPU-side Python orchestration and GPU→CPU 
 (which stall Metal until the GPU finishes). Default test and training target: `B=8` with
 `MODEL_COMPILE=inductor` on `ArborStudio.local`, `data/BasicModel.xml`.
 
-## 1. What the code does today (updated 2026-12-04 at `3f816b5243`)
+## 1. What the code does today (updated 2026-12-04 after `77dfa7626c`)
 
-**Landed 1.2 structural foundation (`3f816b5243`).** Earlier 1.2 commits already landed:
+**Landed 1.2 structural foundation (`3f816b5243` + `77dfa7626c`).** Earlier commits already landed:
 - **One sentence per row & once-per-brick optimizer step:** `packSentences`, the inner
   `for sid` sentence loop, `SentenceCompose.saved_sentence_values`, and the
   thought-logits `saved_tensors_hooks` are removed; `ConceptualField.detached()` replaces
@@ -21,14 +21,16 @@ and ~90% of brick wall time goes to CPU-side Python orchestration and GPU→CPU 
   declare `<occurrenceCapacity>256</occurrenceCapacity>` (replacing `serialWordCapacity`);
   bricks size dynamically to their longest active occurrence row (`W <= occurrenceCapacity`);
   image occurrences join `PerceptBank` (`bin/BasicPercepts.py`, `bin/ImagePercepts.py`).
-- **Initial `_closure_plan` & `PerceptBank` partial moves:**
-  `ConceptualSpace._bind_attended_concepts` (`bin/Spaces.py`) now uses `_closure_plan` in
-  eager runs too; `PerceptBank` moved from `BasicModel` to `PartSpace` (`bin/Spaces.py`),
-  and `WholePaths.output_only` + `open_look` are batched/shared.
+- **Single look loop, `_closure_plan`, & `PerceptBank` partial moves:**
+  `ConceptualSpace._bind_attended_concepts` (`bin/Spaces.py`) uses `_closure_plan` in
+  eager runs too; `PerceptBank` moved from `BasicModel` to `PartSpace` (`bin/Spaces.py`);
+  `Looks._run_compose_loop` is now the single look path (`Looks.step` removed in `77dfa7626c`)
+  and `open_look` is shared.
 - **Runtime batch calibration & Fix #1 (`B=8` unblocked):** `bin/BatchSizing.py` adds
-  two-point runtime sizing with `<batchMemoryShare>0.5</batchMemoryShare>`;
-  `GenerateOccupation.bank` bucketing, `Expectation.match_symbols` `cdist` chunking, and
-  per-order active-row growth unblock `B=8` eager and Inductor within the 22.46 GiB MPS cap.
+  two-point runtime sizing with `estimate_auto_batch_size` fallback (`3b4c98e579`) and
+  `<batchMemoryShare>0.5</batchMemoryShare>`; `GenerateOccupation.bank` bucketing,
+  `Expectation.match_symbols` `cdist` chunking, and per-order active-row growth unblock `B=8`
+  eager and Inductor within the 22.46 GiB MPS cap.
 
 **What still blocks canonical GPU ownership, full-sentence compilation, and 20 sent/s:**
 1. **Non-canonical containers & copies still in hot paths.** State has not yet been
@@ -38,14 +40,20 @@ and ~90% of brick wall time goes to CPU-side Python orchestration and GPU→CPU 
    `dict` (`_sentence_banks`) via a monkey-patched attribute hook (`bin/Models.py`),
    `ConceptualMeaning` / `SentenceBoundary` rebuild metadata on the CPU, and remaining
    `Codebook.lookup_rows` callers still sit inside per-word/per-look execution.
-2. **A sentence still does not compile as one graph.** Under `MODEL_COMPILE=inductor`,
-   `Models._enable_sentence_regions` compiles only 8 small helper regions while 7 heavy
-   regions stay eager; `PartSpace._embed_ladder_word_major` still consumes learned span
-   endpoints on the host; and profiled runs still execute ~812–2,443 host reads/sentence
-   (`.tolist()`, `.item()`, `bool()`, `int()`).
-3. **Main compose `explorePaths` still serializes trials.** Although `WholePaths.output_only`
-   batches candidates, `BasicModel`'s main compose loop (`bin/Models.py`) still runs
-   `explorePaths` sequentially with `WalkTrials.ThoughtTrialState` save/restore.
+2. **A sentence still does not compile as one graph.** Since `77dfa7626c` removed `Looks.step`,
+   `Looks._run_compose_loop` runs all looks (`_read_round(..., scheduled=...)`), leaving the
+   four look regions in `Models._enable_sentence_regions` (`narrow`,
+   `look_interpret_and_spread`, `look_forecast_observe`, `occurrence_credit_observe`) unused
+   until ported or absorbed into full-loop capture
+   ([1.4→1.2 handoff §1](handoff/2026-12-04-item1-2-from-item1-4.md#1-the-compiled-sentence-regions-and-the-one-loop)).
+   `PartSpace._embed_ladder_word_major` still consumes learned span endpoints on the host, and
+   profiled runs still execute ~812–2,443 host reads/sentence (`.tolist()`, `.item()`,
+   `bool()`, `int()`).
+3. **Explore/exploit paths are still serialized.** `WholePaths.output_only` path-tiling was
+   removed in `37168ea0dd`, and `BasicModel`'s main compose loop (`bin/Models.py`) still runs
+   `explorePaths` sequentially with `WalkTrials.ThoughtTrialState` save/restore; a real
+   `paths × streams` axis belongs inside `Looks._run_compose_loop`'s carried state
+   ([1.4→1.2 handoff §2](handoff/2026-12-04-item1-2-from-item1-4.md#2-paths-one-process-and-where-a-path-axis-belongs)).
 4. **Live `torch.linalg` solves outside `<naive>true</naive>`.** `MeaningKernels.py` still
    uses `torch.linalg.solve_ex` on masked verb inversion, and `Language.py`, `Layers.py`,
    `IndependentComponents.py`, `PositiveEvidence.py`, and `Spaces.py` retain live
@@ -123,15 +131,19 @@ and ~90% of brick wall time goes to CPU-side Python orchestration and GPU→CPU 
      `_closure_plan` / `Memory.referent_of` / `ReferenceClose` / `Meaning.role_mask` /
      `Layers._sums` reads). Keep decisions on device as masks or integer indices and read any
      host telemetry once at sentence end.
-   - Replace the 8-region partial Inductor workaround (`Models._enable_sentence_regions`) and
-     per-brick `_bank_keys` recompiles with one shape-stable compiled sentence graph for forward
-     and backward with zero graph breaks on `ArborStudio.local` (`B=8`, `MODEL_COMPILE=inductor`).
+   - Replace the partial Inductor region workaround (`Models._enable_sentence_regions`, whose
+     four look regions became unused after `77dfa7626c` moved exclusively to
+     `Looks._run_compose_loop`) and per-brick `_bank_keys` recompiles with one shape-stable
+     compiled sentence graph for forward and backward with zero graph breaks on
+     `ArborStudio.local` (`B=8`, `MODEL_COMPILE=inductor`;
+     [1.4→1.2 handoff §1](handoff/2026-12-04-item1-2-from-item1-4.md#1-the-compiled-sentence-regions-and-the-one-loop)).
 
 3. **Parallel explore/exploit in the main compose loop.**
-   Move every write that a trial path makes during a sentence in `BasicModel`'s main compose loop
-   onto that path's own stream/trial rows so shared structures mutate only at sentence
-   boundaries, then batch greedy + `explorePaths` departures together without `ThoughtTrialState`
-   save/restore (matching `WholePaths.output_only` and
+   Move every write that a trial path makes during a sentence onto that path's own
+   `paths × streams` row inside `Looks._run_compose_loop`'s carried state so shared structures
+   mutate only at sentence boundaries, then run greedy + `explorePaths` departures in parallel
+   without `ThoughtTrialState` save/restore
+   ([1.4→1.2 handoff §2](handoff/2026-12-04-item1-2-from-item1-4.md#2-paths-one-process-and-where-a-path-axis-belongs),
    [the explore-paths batching spec](2026-11-14-item1-5.md#the-explore-paths-as-rows-of-the-batch-alec-2026-11-19)).
 
 4. **No live `torch.linalg` solves & solve-free SVD via Householder reflections.**
@@ -188,18 +200,18 @@ Item 1.2: canonical GPU structures, break-free sentence graph, solve-free Househ
 20 sent/s on M4 Max (doc/plans/2026-12-03-item1-2-sentence-speed.md).
 
 Target: B=8 with MODEL_COMPILE=inductor on ArborStudio.local, data/BasicModel.xml (math_chain).
-Foundation already landed (3f816b5243): one sentence per row, once-per-brick optimizer step,
-<occurrenceCapacity>=256 & runtime width, unified PerceptBank, _closure_plan in eager, Fix #1
-bucketing/chunking.
+Foundation already landed (3f816b5243 + 77dfa7626c): one sentence per row, once-per-brick
+optimizer step, <occurrenceCapacity>=256 & runtime width, unified PerceptBank, _closure_plan in
+eager, Looks._run_compose_loop (Looks.step removed), BatchSizing fallback, Fix #1 bucketing/chunking.
 
 Ordered remaining steps (commit locally after each with targeted tests on ArborStudio.local):
 1. Exclusive canonical GPU-resident structures (STM, MTM, LTM; PerceptualSpace,
    ConceptualSpace, SymbolSpace via SubSpace/SubSpaceView only; minimal BasicModel reading
    data/model.xml defaults) with zero data copies.
 2. Full compiled sentence graph under MODEL_COMPILE=inductor with zero .item()/.tolist()/host-read
-   or graph breaks (including PartSpace._embed_ladder_word_major and Python orchestration).
-3. Parallelize main compose explorePaths as batch rows (shared writes only at sentence end; drop
-   ThoughtTrialState save/restore).
+   or graph breaks (Looks._run_compose_loop + PartSpace._embed_ladder_word_major + Python loop).
+3. Parallelize explore/exploit paths as paths x streams rows in Looks._run_compose_loop's carried
+   state (shared writes only at sentence end; drop ThoughtTrialState save/restore).
 4. Eliminate live non-naive torch.linalg solves; implement Householder SVD W = Q_out D Q_in^T
    and solve-free reverse Q_in D+ Q_out^T (active coordinates when masked) for the temporal verb
    map, keeping torch.linalg only under <naive>true</naive> Sigma/Pi debugging and offline SVD

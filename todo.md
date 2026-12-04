@@ -582,7 +582,7 @@ Standing rules:
    the measurement; built before item 1.3 (Alec, 2026-12-03) and leaves alone the code that
    item 1.3 removes. Default test/training target: `B=8` with `MODEL_COMPILE=inductor` on
    `ArborStudio.local` using `data/BasicModel.xml`; reconstruction still runs on every sentence
-   ([speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md), [benchmark
+   ([speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md), [1.4→1.2 handoff](doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md), [benchmark
    log](doc/benchmarks/2026-12-03-sentence-speed-baseline.md)). Ordered execution sequence:
    1. **Step 1 — Use exclusively the canonical GPU-resident data structures (or their subfields), with zero data copies (Alec, 2026-12-04).**
       Builds on the standing data-ownership rule ([Componentization](doc/Componentization.md#data-ownership-and-preallocated-tensor-contract)):
@@ -594,10 +594,15 @@ Standing rules:
       Capture a full sentence graph (`torch.compile` / Inductor) with zero `.item()`, `.tolist()`,
       or other host-read / graph breaks (retiring the remaining Python orchestration in the
       sentence loop and host reads of learned span endpoints in
-      `PartSpace._embed_ladder_word_major`).
+      `PartSpace._embed_ladder_word_major`). Since item 1.4 integration (`77dfa7626c`),
+      `Looks._run_compose_loop` is the sole look path (`Looks.step` was removed), so the four
+      look regions in `_enable_sentence_regions` sit unused until ported or replaced by full-loop
+      capture ([1.4→1.2 handoff §1](doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md#1-the-compiled-sentence-regions-and-the-one-loop)).
    3. **Step 3 — Parallel explore/exploit in the main compose loop.** Keep shared-structure writes
-      between sentences so `explorePaths` runs in parallel as rows of the batch without
-      `ThoughtTrialState` save/restore (`WholePaths.output_only` is already batched).
+      between sentences so `explorePaths` runs in parallel as `paths × streams` rows inside
+      `Looks._run_compose_loop`'s carried state without `ThoughtTrialState` save/restore
+      (`WholePaths.output_only` tiling was removed in `37168ea0dd`;
+      [1.4→1.2 handoff §2](doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md#2-paths-one-process-and-where-a-path-axis-belongs)).
    4. **Step 4 — No live `torch.linalg` solves & solve-free SVD via Householder reflections (Alec, 2026-12-04).**
       Live non-`naive` forward, reverse, and training paths must not call `torch.linalg` solves
       (`solve`, `solve_ex`, `solve_triangular`, `pinv`, `lstsq`); `torch.linalg` is permitted
@@ -618,14 +623,15 @@ Standing rules:
       sweep limit since 1.4 if still reproducible, and time/address 1.4's untimed full/learned
       first Pi, un-sparsified Sigma with admission, and item 1 hot spots toward the 20 sent/s
       M4 Max goal.
-   - **Already landed in 1.2 (`3f816b5243`):** `_closure_plan` in eager runs; `PerceptBank` moved
-     to `PartSpace` and unified with image occurrences; one sentence per row (`packSentences`, the
-     sentence-position loop, `saved_sentence_values`, and thought-logits hooks removed; optimizer
-     steps once per brick); `<occurrenceCapacity>` + runtime brick width; `WholePaths.output_only`
-     batching & shared `open_look`; initial two-point `BatchSizing.py` + `resize_streams`; Fix #1
-     (`GenerateOccupation` power-of-two bucketing, chunked `match_symbols`, per-order active row
-     growth) unblocking `B=8` eager (`0.282 sent/s`) and Inductor (`0.249 sent/s`, 8 regions) on
-     `ArborStudio.local`.
+   - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
+     `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
+     (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits
+     hooks removed; optimizer steps once per brick); `<occurrenceCapacity>` + runtime brick width;
+     `Looks._run_compose_loop` single look loop (`Looks.step` removed) and shared `open_look`;
+     `BatchSizing.py` + `estimate_auto_batch_size` fallback (`3b4c98e579`) + `resize_streams`;
+     `RUN_LARGE` (`aa90bf9ca6`); Fix #1 (`GenerateOccupation` power-of-two bucketing, chunked
+     `match_symbols`, per-order active row growth) unblocking `B=8` eager (`0.282 sent/s`) and
+     Inductor (`0.249 sent/s`, pre-1.4-merge 8 regions) on `ArborStudio.local`.
    - **Carried from item 1.5 (unconfirmed residue):** wiring steps B, D, E
      ([zero-data-movement](doc/plans/2026-11-17-item1-6-zero-data-movement.md)); device percept
      lookup by form parts and the five profile steps / item 1.8 capture breaks
