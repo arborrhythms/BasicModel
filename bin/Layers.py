@@ -6398,6 +6398,7 @@ class SelectedSigma(Layer):
         # the entries keeps what it built from them until this moves.
         self._topology = 0
         self._host = None
+        self._compact = None
         self._place()
 
     # --- starts, factors and the slots ----------------------------------------
@@ -6491,6 +6492,7 @@ class SelectedSigma(Layer):
         if not self.negation.scale:
             self._pile_layout()
         self._changed()
+        self._compact = self._build_compact_layout()
 
     def _depth(self, kind):
         """The longest chain of the triangle's entries: each slot's level
@@ -6572,6 +6574,7 @@ class SelectedSigma(Layer):
     def _changed(self):
         self._topology += 1
         self._host = None
+        self._compact = None
 
     def _apply(self, fn, *args, **kwargs):
         result = super()._apply(fn, *args, **kwargs)
@@ -6580,6 +6583,7 @@ class SelectedSigma(Layer):
         if not self.negation.scale:
             self._pile_layout()
         self._changed()
+        self._compact = self._build_compact_layout()
         return result
 
     # --- the table and the entries ------------------------------------------
@@ -7108,31 +7112,226 @@ class SelectedSigma(Layer):
         x = unit_apply(x, source, target, torch.where(kind == self.UPPER, v, v.new_zeros(())))
         return x[self.nSymbols:]
 
+    @torch.no_grad()
+    def _build_compact_layout(self):
+        """Compact active places, slots, symbols, and outputs for sparse up evaluation."""
+        device = self.table.device
+        nS, nO = self.nSymbols, self.nOutput
+        flat_table = self.table.reshape(-1)
+        active_places = (flat_table >= 0).nonzero().flatten()
+        held_rows = (self.held >= 0).nonzero().flatten()
+
+        kind_all = self.place_kind
+        kind_act = kind_all.index_select(0, active_places)
+        kind_places = active_places[kind_act != self.NONE]
+        slot_parts = [nS + held_rows]
+        if kind_places.shape[0]:
+            slot_parts.append(self.place_source.index_select(0, kind_places))
+            slot_parts.append(self.place_target.index_select(0, kind_places))
+        if active_places.shape[0]:
+            slot_parts.append(nS + self.entry_row.index_select(0, active_places))
+        active_slots = (torch.unique(torch.cat(slot_parts), sorted=True)
+                        if any(p.shape[0] for p in slot_parts)
+                        else torch.zeros(0, dtype=torch.long, device=device))
+
+        sym_parts = []
+        if active_places.shape[0]:
+            sym_parts.append(flat_table.index_select(0, active_places) % nS)
+        if active_slots.shape[0]:
+            sym_slots_u = active_slots[active_slots < nS]
+            if sym_slots_u.shape[0]:
+                sym_parts.append(sym_slots_u)
+            row_slots_u = active_slots[active_slots >= nS] - nS
+            if row_slots_u.shape[0]:
+                h_u = self.held.index_select(0, row_slots_u)
+                sym_parts.append(h_u[h_u >= 0])
+        active_syms = (torch.unique(torch.cat(sym_parts), sorted=True)
+                       if any(p.shape[0] for p in sym_parts)
+                       else torch.zeros(0, dtype=torch.long, device=device))
+
+        out_slots = active_slots[active_slots >= nS]
+        act_out_rows = out_slots - nS
+        n_outs = int(act_out_rows.shape[0])
+        out_row_to_compact = torch.full((nO + 1,), n_outs, dtype=torch.long, device=device)
+        if n_outs:
+            out_row_to_compact[act_out_rows] = torch.arange(n_outs, dtype=torch.long, device=device)
+
+        if active_syms.shape[0] and active_slots.shape[0]:
+            sym_slots = self.symbol_slot.index_select(0, active_syms)
+            pos = torch.searchsorted(active_slots, sym_slots)
+            valid = ((pos < active_slots.shape[0])
+                     & (active_slots[pos.clamp(max=active_slots.shape[0] - 1)] == sym_slots))
+            sym_slot_src = valid.nonzero().flatten()
+            sym_slot_tgt = pos.index_select(0, sym_slot_src)
+        else:
+            sym_slot_src = sym_slot_tgt = torch.zeros(0, dtype=torch.long, device=device)
+
+        if active_places.shape[0]:
+            place_neg_act = self.place_negated.index_select(0, active_places)
+            place_sym_idx = torch.searchsorted(active_syms, flat_table.index_select(0, active_places) % nS)
+            place_out_idx = torch.searchsorted(act_out_rows, self.entry_row.index_select(0, active_places))
+            lower_pos = (kind_act == self.LOWER).nonzero().flatten()
+            upper_pos = (kind_act == self.UPPER).nonzero().flatten()
+            lower_places = active_places.index_select(0, lower_pos)
+            upper_places = active_places.index_select(0, upper_pos)
+            lower_src = torch.searchsorted(active_slots, self.place_source.index_select(0, lower_places))
+            lower_tgt = torch.searchsorted(active_slots, self.place_target.index_select(0, lower_places))
+            upper_src = torch.searchsorted(active_slots, self.place_source.index_select(0, upper_places))
+            upper_tgt = torch.searchsorted(active_slots, self.place_target.index_select(0, upper_places))
+            twin_pos = (kind_act == self.TWIN).nonzero().flatten()
+            twin_slot = torch.searchsorted(
+                active_slots, nS + self.entry_row.index_select(0, active_places.index_select(0, twin_pos)))
+        else:
+            empty = torch.zeros(0, dtype=torch.long, device=device)
+            place_neg_act = torch.zeros(0, dtype=torch.bool, device=device)
+            place_sym_idx = place_out_idx = empty
+            lower_pos = upper_pos = lower_src = lower_tgt = upper_src = upper_tgt = empty
+            twin_pos = twin_slot = empty
+
+        out_slot_idx = (torch.searchsorted(active_slots, out_slots)
+                        if n_outs else torch.zeros(0, dtype=torch.long, device=device))
+        if n_outs:
+            diag_global = self.slot_diagonal.index_select(0, act_out_rows)
+            has_diag = diag_global >= 0
+            if bool(has_diag.any()):
+                diag_slot = out_slot_idx[has_diag]
+                diag_pos = torch.searchsorted(active_places, diag_global[has_diag])
+            else:
+                diag_slot = diag_pos = torch.zeros(0, dtype=torch.long, device=device)
+        else:
+            diag_slot = diag_pos = torch.zeros(0, dtype=torch.long, device=device)
+
+        layout = dict(
+            device=device,
+            n_slots=int(active_slots.shape[0]),
+            n_syms=int(active_syms.shape[0]),
+            n_outs=n_outs,
+            active_places=active_places,
+            active_slots=active_slots,
+            active_syms=active_syms,
+            act_out_rows=act_out_rows,
+            out_row_to_compact=out_row_to_compact,
+            out_slot_idx=out_slot_idx,
+            sym_slot_src=sym_slot_src,
+            sym_slot_tgt=sym_slot_tgt,
+            place_kind_act=kind_act,
+            place_neg_act=place_neg_act,
+            place_sym_idx=place_sym_idx,
+            place_out_idx=place_out_idx,
+            lower_pos=lower_pos,
+            lower_src=lower_src,
+            lower_tgt=lower_tgt,
+            upper_pos=upper_pos,
+            upper_src=upper_src,
+            upper_tgt=upper_tgt,
+            diag_slot=diag_slot,
+            diag_pos=diag_pos,
+            twin_slot=twin_slot,
+            twin_pos=twin_pos,
+        )
+        if not self.negation.scale:
+            self._attach_compact_pile(layout)
+        return layout
+
+    @torch.no_grad()
+    def _attach_compact_pile(self, layout):
+        """Attach compact pile indices for two-pile accumulation to ``layout``."""
+        device = layout['device']
+        active_places = layout['active_places']
+        active_slots = layout['active_slots']
+        active_syms = layout['active_syms']
+        act_out_rows = layout['act_out_rows']
+        direct, lower, upper, diagonal, pairs, group = self._pile_layout()
+        direct_d = direct.to(device)
+        layout.update(
+            pile_direct_pos=(torch.searchsorted(active_places, direct_d)
+                             if direct_d.shape[0] else direct_d),
+            pile_lower_pos=(torch.searchsorted(active_places, lower.to(device))
+                            if lower.shape[0] else lower.to(device)),
+            pile_upper_pos=(torch.searchsorted(active_places, upper.to(device))
+                            if upper.shape[0] else upper.to(device)),
+            pile_diag_slot=(torch.searchsorted(active_slots, diagonal.to(device))
+                            if diagonal.shape[0] else diagonal.to(device)),
+            pile_pair_sym=(torch.searchsorted(active_syms, pairs[:, 0].to(device).contiguous())
+                           if pairs.shape[0] else pairs[:, 0].to(device)),
+            pile_pair_out=(torch.searchsorted(act_out_rows, pairs[:, 1].to(device).contiguous())
+                           if pairs.shape[0] else pairs[:, 1].to(device)),
+            pile_group=group.to(device),
+            pile_dir_kind=(self.place_kind.to(device).index_select(0, direct_d)
+                           if direct_d.shape[0] else direct_d),
+            pile_dir_src=(torch.searchsorted(active_slots, self.place_source.to(device).index_select(0, direct_d))
+                          if direct_d.shape[0] else direct_d),
+            pile_dir_tgt=(torch.searchsorted(active_slots, self.place_target.to(device).index_select(0, direct_d))
+                          if direct_d.shape[0] else direct_d),
+        )
+
+    def _compact_layout(self, device=None):
+        cached = getattr(self, '_compact', None)
+        if cached is None:
+            cached = self._compact = self._build_compact_layout()
+        if device is not None and cached['device'] != torch.device(device):
+            target = torch.device(device)
+            moved = {k: (v.to(target) if torch.is_tensor(v) else v) for k, v in cached.items()}
+            moved['device'] = target
+            return moved
+        return cached
+
+    def _factors_act(self, layout, unsigned=False):
+        ap = layout['active_places']
+        val = self.value.index_select(0, ap)
+        fl = (layout['place_kind_act'] == self.DIAGONAL).to(val) if CLAMPS['weights'] == 'forward' else 0.
+        v = weight_read(val, fl)
+        if unsigned:
+            return v
+        return v * self.negation.factor(layout['place_neg_act'], v)
+
+    def _compact_slot_d(self, v_act, layout):
+        d = v_act.new_ones(layout['n_slots'])
+        if layout['diag_slot'].shape[0]:
+            d = d.index_put((layout['diag_slot'],), v_act.index_select(0, layout['diag_pos']))
+        if layout['twin_slot'].shape[0]:
+            d = d.index_add(0, layout['twin_slot'], v_act.index_select(0, layout['twin_pos']))
+        return d
+
+    def _compact_up(self, s_act, layout):
+        """Compact ``s @ L @ D @ U`` over active symbols and slots only."""
+        v = self._factors_act(layout).to(s_act)
+        x = s_act.new_zeros(layout['n_slots'], s_act.shape[1])
+        if layout['sym_slot_src'].shape[0]:
+            x = x.index_add(0, layout['sym_slot_tgt'], s_act.index_select(0, layout['sym_slot_src']))
+        if self.depth_lower and layout['lower_pos'].shape[0]:
+            x = unit_apply(x, layout['lower_src'], layout['lower_tgt'], v.index_select(0, layout['lower_pos']))
+        x = x * self._compact_slot_d(v, layout)[:, None]
+        if layout['upper_pos'].shape[0]:
+            x = unit_apply(x, layout['upper_src'], layout['upper_tgt'], v.index_select(0, layout['upper_pos']))
+        return x.index_select(0, layout['out_slot_idx'])
+
     def _pile_layout(self):
         """Group all LDU terms by (source symbol, output), including fill-in."""
         cached = self._pile_indices
         if cached is not None and cached[0].device == self.value.device:
             return cached
-        symbols = self.symbol_list().flatten().tolist()
-        kinds = self.place_kind.tolist()
-        source = self.place_source.tolist()
-        target = self.place_target.tolist()
+        nz_tensor = (self.place_kind != self.NONE).nonzero().flatten()
         direct, lower, upper, diagonal, pairs = [], [], [], [], []
-        leaving = {}
-        for i, kind in enumerate(kinds):
-            if kind == self.NONE:
-                continue
-            direct.append(i)
-            pairs.append((symbols[i], i // self.K))
-            if kind == self.UPPER:
-                leaving.setdefault(source[i], []).append(i)
-        for i, kind in enumerate(kinds):
-            if kind == self.LOWER:
-                for j in leaving.get(target[i], ()):
-                    lower.append(i)
-                    upper.append(j)
-                    diagonal.append(target[i])
-                    pairs.append((symbols[i], j // self.K))
+        if nz_tensor.shape[0]:
+            nz = nz_tensor.tolist()
+            symbols = (self.table.reshape(-1).index_select(0, nz_tensor) % self.nSymbols).tolist()
+            kinds = self.place_kind.index_select(0, nz_tensor).tolist()
+            source = self.place_source.index_select(0, nz_tensor).tolist()
+            target = self.place_target.index_select(0, nz_tensor).tolist()
+            leaving = {}
+            for i, sym, kind, src in zip(nz, symbols, kinds, source):
+                direct.append(i)
+                pairs.append((sym, i // self.K))
+                if kind == self.UPPER:
+                    leaving.setdefault(src, []).append(i)
+            for i, sym, kind, tgt in zip(nz, symbols, kinds, target):
+                if kind == self.LOWER:
+                    for j in leaving.get(tgt, ()):
+                        lower.append(i)
+                        upper.append(j)
+                        diagonal.append(tgt)
+                        pairs.append((sym, j // self.K))
         device = self.value.device
         indices = torch.tensor(pairs, device=device, dtype=torch.long).reshape(-1, 2)
         unique, group = indices.unique(dim=0, return_inverse=True) if pairs else (indices, indices[:, 0])
@@ -7144,50 +7343,92 @@ class SelectedSigma(Layer):
         coordinates = weight_read(self.contrary, 0.)
         return coordinates[:, 0] - coordinates[:, 1]
 
-    def _pile_sums(self, symbols):
+    def _pile_sums(self, s_act, layout):
         """Group both effective scalar coefficients before assigning their piles."""
-        direct, lower, upper, diagonal, pairs, group = self._pile_layout()
-        factors = self._factors()
-        terms = torch.cat(((factors * self._scales(factors))[direct],
-                           factors[lower] * self._slot_d(factors)[diagonal] * factors[upper]))
-        zero = factors.new_zeros(len(pairs))
+        if 'pile_pair_sym' not in layout:
+            self._attach_compact_pile(layout)
+        pile_sym = layout['pile_pair_sym']
+        if not pile_sym.shape[0]:
+            return s_act.new_zeros(layout['n_outs'], *s_act.shape[1:])
+        v = self._factors_act(layout)
+        d = self._compact_slot_d(v, layout)
+        direct_pos = layout['pile_direct_pos']
+        scale_dir = v.new_ones(direct_pos.shape[0])
+        if direct_pos.shape[0]:
+            k = layout['pile_dir_kind']
+            scale_dir = torch.where(
+                k == self.UPPER, d.index_select(0, layout['pile_dir_src']),
+                torch.where(k == self.LOWER, d.index_select(0, layout['pile_dir_tgt']), scale_dir))
+        lower_pos = layout['pile_lower_pos']
+        upper_pos = layout['pile_upper_pos']
+        diag_slot = layout['pile_diag_slot']
+        terms = torch.cat((v.index_select(0, direct_pos) * scale_dir,
+                           v.index_select(0, lower_pos) * d.index_select(0, diag_slot) * v.index_select(0, upper_pos)))
+        group = layout['pile_group']
+        zero = v.new_zeros(pile_sym.shape[0])
         positive = zero.index_add(0, group, terms)
-        adjustment = zero.index_add(0, group[:len(direct)], self.contrary_adjustment()[direct])
-        read = symbols.index_select(0, pairs[:, 0])
+        c_raw = weight_read(self.contrary.index_select(0, layout['active_places'].index_select(0, direct_pos)), 0.)
+        adj_dir = c_raw[:, 0] - c_raw[:, 1]
+        adjustment = zero.index_add(0, group[:direct_pos.shape[0]], adj_dir)
+        read = s_act.index_select(0, pile_sym)
         weights = lane_coefficients(positive, adjustment).to(read)
-        weights = weights.reshape(len(pairs), *([1] * (read.ndim - 2)), 2)
-        return symbols.new_zeros(self.nOutput, *symbols.shape[1:]).index_add(
-            0, pairs[:, 1], counted_lanes(read, weights))
+        weights = weights.reshape(pile_sym.shape[0], *([1] * (read.ndim - 2)), 2)
+        return s_act.new_zeros(layout['n_outs'], *s_act.shape[1:]).index_add(
+            0, layout['pile_pair_out'], counted_lanes(read, weights))
 
-    def _reduced_sums(self, symbols):
+    def _reduced_sums(self, s_act, layout):
         """F-A with the submitted LDU evaluation order for the shared coefficient."""
-        return self._signed_read(NotLayer.difference(symbols), symbols[..., 1])
+        return self._signed_read(NotLayer.difference(s_act), s_act[..., 1], layout)
 
-    def _signed_read(self, signed, against):
-        reduced = self.up(signed.reshape(self.nSymbols, -1)).reshape(self.nOutput, *signed.shape[1:])
-        sources = self.symbol_list().flatten()
-        contrary = against.index_select(0, sources.clamp_min(0))
-        weight = torch.where(sources >= 0, self.contrary_adjustment(), 0.).to(against)
-        change = contrary * weight.reshape(-1, *([1] * (contrary.ndim - 1)))
-        return reduced.index_add(0, self.entry_row, change)
+    def _signed_read(self, signed_act, against_act, layout):
+        u_sym = layout['n_syms']
+        u_out = layout['n_outs']
+        reduced = self._compact_up(signed_act.reshape(u_sym, -1), layout).reshape(u_out, *signed_act.shape[1:])
+        ap = layout['active_places']
+        if ap.shape[0]:
+            c_raw = weight_read(self.contrary.index_select(0, ap), 0.)
+            weight = (c_raw[:, 0] - c_raw[:, 1]).to(against_act)
+            contrary = against_act.index_select(0, layout['place_sym_idx'])
+            change = contrary * weight.reshape(-1, *([1] * (contrary.ndim - 1)))
+            return reduced.index_add(0, layout['place_out_idx'], change)
+        return reduced
 
-    def read_lanes(self, lanes, inputs, rows, *, stream_rows=False, presence=False):
+    @torch.no_grad()
+    def _detached_column_magnitudes(self, values, found, batch_size, *, reduce_lanes=False):
+        B = int(batch_size)
+        P = values.shape[0]
+        v = NotLayer.difference(values.detach()) if reduce_lanes else values.detach()
+        mag = v.abs().reshape(P, B, -1).sum(-1)
+        col = mag.index_select(0, found.clamp(max=P - 1))
+        return torch.where((found < P)[:, None], col, col.new_zeros(()))
+
+    def read_lanes(self, lanes, inputs, rows, *, stream_rows=False, presence=False, observer_values=None):
         """Read both input lanes and optionally reduce their piles before charting."""
         if presence and self.negation.scale:
-            return signed_lanes(self._forward_signed(lanes[..., 0], inputs, rows, stream_rows, presence=True))
+            return signed_lanes(self._forward_signed(
+                lanes[..., 0], inputs, rows, stream_rows, presence=True, observer_values=observer_values))
         if presence:
             lanes = torch.stack((lanes[..., 0], torch.zeros_like(lanes[..., 0])), -1)
         found = self._sums(lanes, inputs, rows, stream_rows, piles=not self.negation.scale,
                            reduce_lanes=bool(self.negation.scale))
         if found is None:
             return lanes.new_zeros(self._read_shape(lanes, rows, stream_rows))
-        sums, values, symbols = found
+        sums, found_lookup = found
+        batch_size = int(sums.shape[1]) if stream_rows else 1
         if self.negation.scale:
-            if self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling():
-                self._observer(self, NotLayer.difference(values), NotLayer.difference(symbols), rows, sums)
+            if (self._observer is not None and found_lookup is not None
+                    and sums.requires_grad and not torch.compiler.is_compiling()):
+                obs = (observer_values if observer_values is not None else
+                       functools.partial(self._detached_column_magnitudes, lanes, found_lookup,
+                                         batch_size, reduce_lanes=True))
+                self._observer(self, obs, None, rows, sums)
             return signed_lanes(torch.tanh(sums) if self.nonlinear else clamp_activation(sums, -1., 1.))
-        if self._observer is not None and sums.requires_grad and not torch.compiler.is_compiling():
-            self._observer(self, values, symbols, rows, sums)
+        if (self._observer is not None and found_lookup is not None
+                and sums.requires_grad and not torch.compiler.is_compiling()):
+            obs = (observer_values if observer_values is not None else
+                   functools.partial(self._detached_column_magnitudes, lanes, found_lookup,
+                                     batch_size, reduce_lanes=False))
+            self._observer(self, obs, None, rows, sums)
         return self.negation.from_sums(sums, nonlinear=self.nonlinear)
 
     def back(self, a):
@@ -7225,8 +7466,7 @@ class SelectedSigma(Layer):
         return torch.where(den[:, None] > 0, num / torch.where(den > 0, den, 1.)[:, None], 0.)[:self.nInput]
 
     def _sums(self, values, inputs, rows, stream_rows, *, piles=False, reduce_lanes=False, signed_input=False):
-        """``(sums, each input's value, each symbol's value)`` of the way
-        up, or ``None`` where nothing is read."""
+        """``(sums, input lookup)`` of the compact way up, or ``None`` where nothing is read."""
         device = values.device
         inputs = torch.as_tensor(inputs, dtype=torch.long, device=device).reshape(-1)
         rows = torch.as_tensor(rows, dtype=torch.long, device=device)
@@ -7237,27 +7477,45 @@ class SelectedSigma(Layer):
             rows = rows.reshape(-1)
         if not rows.shape[0] or not len(inputs):
             return None
-        x = self._inputs_dense(values, inputs)                              # [nInput, *T]
-        s = self.symbol_values(x)                                           # [nSymbols, *T]
-        trailing = x.shape[1:]
-        if reduce_lanes:
-            y = self._reduced_sums(s)
-        elif signed_input:
-            y = self._signed_read(s, (-s).clamp_min(0))
-        elif piles:
-            y = self._pile_sums(s)
-        else:
-            y = self.up(s.reshape(self.nSymbols, -1)).reshape(self.nOutput, *trailing)
+        layout = self._compact_layout(device)
         live = (rows >= 0) & (rows < self.nOutput)
-        r = rows.clamp(0, self.nOutput - 1)
-        if stream_rows:
-            total = y[r, torch.arange(rows.shape[1], device=device)[None]]
+        if not torch.compiler.is_compiling():
+            if not layout['n_outs'] or not bool(live.any()):
+                return None
+        P = values.shape[0]
+        places = (self._places[:P].to(device) if P <= self._places.numel()
+                  else torch.arange(P, device=device))
+        at = torch.where((inputs >= 0) & (inputs < self.nInput), inputs, self.nInput)
+        found = inputs.new_full((self.nInput + 1,), P).scatter_reduce(0, at, places, 'amin')[:self.nInput]
+        active_syms = layout['active_syms']
+        if active_syms.shape[0]:
+            own = self.owners().to(device).index_select(0, active_syms) if self.floating else active_syms
+            has_owner = (own >= 0) & (own < self.nInput)
+            pos = found.index_select(0, own.clamp(0, self.nInput - 1))
+            valid = has_owner & (pos < P)
+            s_act = values.index_select(0, pos.clamp(0, P - 1))
+            s_act = torch.where(valid.reshape(-1, *([1] * (values.ndim - 1))), s_act, s_act.new_zeros(()))
         else:
-            total = y.index_select(0, r)
-        total = torch.where(live.reshape(*live.shape, *([1] * (total.ndim - live.ndim))), total, total.new_zeros(()))
-        return total, x, s
+            s_act = values.new_zeros(0, *values.shape[1:])
+        trailing = s_act.shape[1:]
+        if reduce_lanes:
+            y_act = self._reduced_sums(s_act, layout)
+        elif signed_input:
+            y_act = self._signed_read(s_act, (-s_act).clamp_min(0), layout)
+        elif piles:
+            y_act = self._pile_sums(s_act, layout)
+        else:
+            y_act = self._compact_up(s_act.reshape(layout['n_syms'], -1), layout).reshape(layout['n_outs'], *trailing)
+        y_pad = torch.cat((y_act, y_act.new_zeros(1, *y_act.shape[1:])), dim=0)
+        r = torch.where(live, rows, self.nOutput)
+        rc = layout['out_row_to_compact'].index_select(0, r.reshape(-1)).reshape(r.shape)
+        if stream_rows:
+            total = y_pad[rc, torch.arange(rows.shape[1], device=device)[None]]
+        else:
+            total = y_pad.index_select(0, rc)
+        return total, found
 
-    def forward(self, values, inputs, rows, *, stream_rows=False, paired=False, presence=False):
+    def forward(self, values, inputs, rows, *, stream_rows=False, paired=False, presence=False, observer_values=None):
         """With paired inputs return both output lanes. With scalar inputs return
         each of ``rows``' value (``-1`` reads zero), ``[R, ...]``, from the
         values ``values`` ``[P, ...]`` of inputs ``inputs`` ``[P]`` (each
@@ -7267,18 +7525,25 @@ class SelectedSigma(Layer):
         first place. With ``stream_rows``, ``rows`` ``[R, B]`` gives each
         stream's own output seats. Each value is from -1 to 1."""
         if paired:
-            return self.read_lanes(values, inputs, rows, stream_rows=stream_rows, presence=presence)
+            return self.read_lanes(values, inputs, rows, stream_rows=stream_rows, presence=presence,
+                                   observer_values=observer_values)
         if not self.negation.scale:
-            return self.read_lanes(signed_lanes(values), inputs, rows, stream_rows=stream_rows)[..., 0]
-        return self._forward_signed(values, inputs, rows, stream_rows)
+            return self.read_lanes(signed_lanes(values), inputs, rows, stream_rows=stream_rows,
+                                   observer_values=observer_values)[..., 0]
+        return self._forward_signed(values, inputs, rows, stream_rows, observer_values=observer_values)
 
-    def _forward_signed(self, values, inputs, rows, stream_rows, *, presence=False):
+    def _forward_signed(self, values, inputs, rows, stream_rows, *, presence=False, observer_values=None):
         found = self._sums(values, inputs, rows, stream_rows, signed_input=not presence)
         if found is None:
             return values.new_zeros(self._read_shape(values, rows, stream_rows))
-        total, x, s = found
-        if self._observer is not None and total.requires_grad and not torch.compiler.is_compiling():
-            self._observer(self, x, s, rows, total)
+        total, found_lookup = found
+        if (self._observer is not None and found_lookup is not None
+                and total.requires_grad and not torch.compiler.is_compiling()):
+            batch_size = int(total.shape[1]) if stream_rows else 1
+            obs = (observer_values if observer_values is not None else
+                   functools.partial(self._detached_column_magnitudes, values, found_lookup,
+                                     batch_size, reduce_lanes=False))
+            self._observer(self, obs, None, rows, total)
         return torch.tanh(total) if self.nonlinear else clamp_activation(total, -1., 1.)
 
     def sums(self, values, inputs, rows, *, piles=False, reduce_lanes=False, presence=False):
@@ -7691,7 +7956,10 @@ class OrderZeroWiring(nn.Module):
             rows = rows[:, None]
         B = rows.shape[1]
         sizes = sums.detach().abs().reshape(*rows.shape, -1).sum(-1)                      # [R, B]
-        inputs = values.detach().abs().reshape(sigma.nInput, B, -1).sum(-1)               # [nInput, B]
+        if callable(values):
+            inputs = values().to(sums.device)
+        else:
+            inputs = values.detach().abs().reshape(sigma.nInput, B, -1).sum(-1)           # [nInput, B]
         inputs = torch.where(self._admitted().to(inputs.device)[:, None], inputs, 0.)
         live = (rows >= 0) & (rows < sigma.nOutput)
         sizes = torch.where(live, sizes, 0.)
@@ -8968,9 +9236,10 @@ class ConceptStore(Layer):
         if held is None or held[0] != stamp:
             listed = torch.zeros(self.nSymbols + 1, dtype=torch.bool, device=self.owners.device)
             for sigma in self.orders:
-                symbols = sigma.symbol_list()
-                at = torch.where(symbols >= 0, symbols, self.nSymbols).reshape(-1)
-                listed[at.to(listed.device)] = True
+                ap = sigma._compact_layout()['active_places']
+                if ap.shape[0]:
+                    at = (sigma.table.reshape(-1).index_select(0, ap) % sigma.nSymbols).to(listed.device)
+                    listed[at] = True
             held = self.__dict__['_listed'] = (stamp, listed[:self.nSymbols])
         return held[1]
 
@@ -8994,48 +9263,82 @@ class ConceptStore(Layer):
         else:
             B = rows.shape[1]
         sizes = sums.detach().abs().reshape(*rows.shape, -1).sum(-1)                      # [R, B]
-        columns = values.detach().abs().reshape(self.nInput, B, -1).sum(-1)               # [nInput, B]
-        floating = symbols.detach().abs().reshape(self.nSymbols, B, -1).sum(-1)           # [nSymbols, B]
-        if self._thing_columns:
-            columns[self.bias_column()] = 0.
-            floating = torch.where((self.owners == self.bias_column())[:, None].to(floating.device),
-                                   0., floating)
         R = rows.shape[0]
         live = (rows >= 0) & (rows < sigma.nOutput)
         sizes = torch.where(live, sizes, 0.)
+        if not bool((sizes > 0).any()):
+            return
         local = rows.clamp(0, sigma.nOutput - 1)
+        if callable(values):
+            columns = values().to(sizes.device)
+        else:
+            columns = values.detach().abs().reshape(self.nInput, B, -1).sum(-1)           # [nInput, B]
+        if self._thing_columns:
+            columns = columns.clone()
+            columns[self.bias_column()] = 0.
+        if symbols is None:
+            owners = self.owners.to(columns.device)
+            floating = columns.index_select(0, owners.clamp(0, self.nInput - 1))
+            floating = torch.where((owners >= 0)[:, None], floating, 0.)
+        else:
+            floating = symbols.detach().abs().reshape(self.nSymbols, B, -1).sum(-1)       # [nSymbols, B]
+            if self._thing_columns:
+                floating = torch.where((self.owners == self.bias_column())[:, None].to(floating.device),
+                                       0., floating)
         # The wiring's positives.
         M = min(self.wiring.READ_SYMBOLS, self.nSymbols)
         top, held = floating.topk(M, dim=0)                                               # [M, B]
         weight = sizes[..., None] * top.T[None].to(sizes)
         concepts = (start + local)[..., None].expand(R, B, M)
         self.wiring.observe(concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1))
-        # The owners' evidence.
+        # The owners' evidence: accumulate only on active (r, b) and nonzero reader symbols.
         if not self._candidates_ready:
             self.refresh_candidates()
-        streams = torch.arange(B, device=sizes.device)
-        readers = sizes.new_zeros((self.nSymbols + 1) * B)
-        listed = sigma.symbol_list().index_select(0, local.reshape(-1)).reshape(R, B, sigma.K)
-        at = torch.where(listed >= 0, listed, self.nSymbols) * B + streams[None, :, None]
-        readers.index_add_(0, at.reshape(-1), sizes[..., None].expand(R, B, sigma.K).reshape(-1))
+        active_r, active_b = (sizes > 0).nonzero(as_tuple=True)
+        active_local = local[active_r, active_b]
+        active_sizes = sizes[active_r, active_b]
+        sym_parts, b_parts, w_parts = [], [], []
+        listed = sigma.symbol_list().to(sizes.device).index_select(0, active_local)        # [A, sigma.K]
+        listed_mask = listed >= 0
+        if bool(listed_mask.any()):
+            l_a, l_k = listed_mask.nonzero(as_tuple=True)
+            sym_parts.append(listed[l_a, l_k])
+            b_parts.append(active_b[l_a])
+            w_parts.append(active_sizes[l_a])
         K = min(sigma.K, self.nSymbols)
-        q = self.wiring.concepts.detach().index_select(0, (start + local).reshape(-1))
-        if q.shape[0] and K:
+        if K:
+            concept_ids = start + active_local
+            uniq_c, inv_c = concept_ids.unique(return_inverse=True)
+            q = self.wiring.concepts.detach().index_select(0, uniq_c.to(self.wiring.concepts.device))
             sym = self.wiring.symbols.detach()
             q_chunk = max(1, (1 << 22) // max(1, self.nSymbols))
-            near = torch.cat([
+            near_uniq = torch.cat([
                 torch.cdist(q[lo:lo + q_chunk], sym).topk(K, dim=1, largest=False).indices
                 for lo in range(0, q.shape[0], q_chunk)
-            ], dim=0).reshape(R, B, K)
-        else:
-            near = torch.empty((R, B, K), dtype=torch.long, device=sizes.device)
-        unlisted = ~self._in_lists()
-        near = torch.where(unlisted[near], near, self.nSymbols) * B + streams[None, :, None]
-        readers.index_add_(0, near.reshape(-1), sizes[..., None].expand(R, B, K).reshape(-1))
-        readers = readers.reshape(self.nSymbols + 1, B)[:self.nSymbols]                   # [nSymbols, B]
-        owners = columns.index_select(0, self.candidates.clamp_min(0).reshape(-1)).reshape(self.nSymbols, self.K, B)
-        owners = torch.where((self.candidates >= 0)[..., None], owners, 0.)
-        self.evidence += (owners * readers[:, None, :]).sum(-1).to(self.evidence)
+            ], dim=0)
+            near = near_uniq.index_select(0, inv_c.to(near_uniq.device)).to(sizes.device)  # [A, K]
+            unlisted = (~self._in_lists()).to(sizes.device)
+            near_mask = unlisted[near]
+            if bool(near_mask.any()):
+                n_a, n_k = near_mask.nonzero(as_tuple=True)
+                sym_parts.append(near[n_a, n_k])
+                b_parts.append(active_b[n_a])
+                w_parts.append(active_sizes[n_a])
+        if not sym_parts:
+            return
+        all_syms = torch.cat(sym_parts)
+        all_b = torch.cat(b_parts)
+        all_w = torch.cat(w_parts)
+        nz_syms = torch.unique(all_syms, sorted=True)
+        readers_nz = sizes.new_zeros(nz_syms.shape[0] * B)
+        pos = torch.searchsorted(nz_syms, all_syms) * B + all_b
+        readers_nz.index_add_(0, pos, all_w)
+        readers_nz = readers_nz.reshape(nz_syms.shape[0], B)                              # [U_nz, B]
+        cand_nz = self.candidates.index_select(0, nz_syms.to(self.candidates.device)).to(columns.device)
+        own = columns.index_select(0, cand_nz.clamp_min(0).reshape(-1)).reshape(nz_syms.shape[0], self.K, B)
+        own = torch.where((cand_nz >= 0)[..., None], own, 0.)
+        delta = (own * readers_nz[:, None, :]).sum(-1).to(self.evidence)
+        self.evidence.index_add_(0, nz_syms.to(self.evidence.device), delta)
 
     def wiring_loss(self):
         """The wiring space's loss (:meth:`WiringSpace.loss`) over the reads
@@ -9280,15 +9583,28 @@ class ConceptStore(Layer):
                    if torch.compiler.is_compiling() and '_symbol_covered' in self.__dict__
                    else self.symbol_table.covered)
         if covered:
-            weights = self.symbol_table.weights().to(lanes)
-            powers = torch.where(entries >= 0, weights[entries.clamp_min(0)], weights.new_ones(()))
-            operands = lanes.index_select(0, rows.clamp_min(0).flatten()).reshape(room, K, *trailing)
-            operands = self.symbol_table.pi.operands(operands, entries)
-            operands = torch.where((rows >= 0).reshape(room, K, *ones), operands, 1.)
-            symbols = operands.pow(powers.reshape(room, K, *ones)).prod(1)
+            made = complete.nonzero().flatten()
+            if made.shape[0] < room:
+                symbols = lanes.new_zeros(room, *trailing)
+                if made.shape[0]:
+                    weights = self.symbol_table.weights().to(lanes)
+                    sub_rows = rows.index_select(0, made)
+                    sub_entries = entries.index_select(0, made)
+                    powers = torch.where(sub_entries >= 0, weights[sub_entries.clamp_min(0)], weights.new_ones(()))
+                    operands = lanes.index_select(0, sub_rows.clamp_min(0).flatten()).reshape(
+                        made.shape[0], K, *trailing)
+                    operands = self.symbol_table.pi.operands(operands, sub_entries)
+                    operands = torch.where((sub_rows >= 0).reshape(made.shape[0], K, *ones), operands, 1.)
+                    symbols = symbols.index_add(0, made, operands.pow(powers.reshape(made.shape[0], K, *ones)).prod(1))
+            else:
+                weights = self.symbol_table.weights().to(lanes)
+                powers = torch.where(entries >= 0, weights[entries.clamp_min(0)], weights.new_ones(()))
+                operands = lanes.index_select(0, rows.clamp_min(0).flatten()).reshape(room, K, *trailing)
+                operands = self.symbol_table.pi.operands(operands, entries)
+                operands = torch.where((rows >= 0).reshape(room, K, *ones), operands, 1.)
+                symbols = operands.pow(powers.reshape(room, K, *ones)).prod(1)
         else:
-            symbols = lanes.index_select(0, rows[:, 0].clamp_min(0))
-        symbols = symbols * complete.reshape(room, *ones).to(lanes)
+            symbols = lanes.index_select(0, rows[:, 0].clamp_min(0)) * complete.reshape(room, *ones).to(lanes)
         bias = torch.zeros_like(lanes[:1])
         bias[..., 0] = 1.
         parts = [symbols, bias]
@@ -9299,6 +9615,121 @@ class ConceptStore(Layer):
                     *delayed.shape[:2], *((1,) * (len(trailing) - 2)), 2)
             parts.append(before)
         return torch.cat(parts)
+
+    @staticmethod
+    def _gather_field_rows(field, addresses, row_ids, room):
+        """Gather only ``row_ids`` from ``field`` at its last seats in ``addresses``."""
+        S, B = field.shape[:2]
+        if not S or not row_ids.shape[0]:
+            return field.new_zeros(row_ids.shape[0], *field.shape[1:])
+        addresses = addresses.to(field.device)
+        if addresses.ndim == 1:
+            addresses = addresses[:, None].expand(-1, B)
+        ids = addresses[:S].T
+        seats = torch.arange(ids.shape[1], device=ids.device).expand_as(ids)
+        inverse = ids.new_full((B, room + 1), -1).scatter_reduce(
+            1, torch.where((ids >= 0) & (ids < room), ids, room), seats, 'amax')[:, :room]
+        inv_sub = inverse.index_select(1, row_ids.to(ids.device))
+        pages = torch.arange(B, device=field.device)[:, None]
+        taken = field.transpose(0, 1)[pages, inv_sub.clamp_min(0)]
+        return (taken * (inv_sub >= 0)[..., None, None].to(taken)).transpose(0, 1)
+
+    def column_lanes_at(self, cols, field, addresses, delayed=None):
+        """Compute exact column lanes ``[len(cols), B, L, 2]`` only for ``cols``."""
+        device = field.device
+        cols = torch.as_tensor(cols, dtype=torch.long, device=device).reshape(-1)
+        trailing = field.shape[1:]
+        ones = (1,) * len(trailing)
+        if not cols.shape[0]:
+            return field.new_zeros(0, *trailing)
+        rows_tbl, entries_tbl, complete_tbl = self._symbol_members(device)
+        room, K = rows_tbl.shape
+        out = field.new_zeros(cols.shape[0], *trailing)
+        sym_pos = (cols < room).nonzero().flatten()
+        if sym_pos.shape[0]:
+            sym_cols = cols.index_select(0, sym_pos)
+            sub_rows = rows_tbl.index_select(0, sym_cols)
+            sub_comp = complete_tbl.index_select(0, sym_cols)
+            covered = (self.__dict__['_symbol_covered']
+                       if torch.compiler.is_compiling() and '_symbol_covered' in self.__dict__
+                       else self.symbol_table.covered)
+            if covered:
+                sub_entries = entries_tbl.index_select(0, sym_cols)
+                valid_rows = sub_rows[sub_rows >= 0]
+                if valid_rows.shape[0]:
+                    uniq_rows, inv = sub_rows.clamp_min(0).reshape(-1).unique(return_inverse=True)
+                    gathered = self._gather_field_rows(field, addresses, uniq_rows, room)
+                    operands = gathered.index_select(0, inv).reshape(sym_cols.shape[0], K, *trailing)
+                    weights = self.symbol_table.weights().to(field)
+                    powers = torch.where(sub_entries >= 0, weights[sub_entries.clamp_min(0)], weights.new_ones(()))
+                    operands = self.symbol_table.pi.operands(operands, sub_entries)
+                    operands = torch.where((sub_rows >= 0).reshape(sym_cols.shape[0], K, *ones), operands, 1.)
+                    sym_vals = (operands.pow(powers.reshape(sym_cols.shape[0], K, *ones)).prod(1)
+                                * sub_comp.reshape(sym_cols.shape[0], *ones).to(field))
+                else:
+                    sym_vals = field.new_zeros(sym_cols.shape[0], *trailing)
+            else:
+                prin_rows = sub_rows[:, 0]
+                uniq_rows, inv = prin_rows.clamp_min(0).unique(return_inverse=True)
+                gathered = self._gather_field_rows(field, addresses, uniq_rows, room)
+                sym_vals = gathered.index_select(0, inv) * sub_comp.reshape(sym_cols.shape[0], *ones).to(field)
+            out = out.index_add(0, sym_pos, sym_vals)
+        bias_pos = (cols == room).nonzero().flatten()
+        if bias_pos.shape[0]:
+            bias_val = field.new_zeros(bias_pos.shape[0], *trailing)
+            bias_val[..., 0] = 1.
+            out = out.index_add(0, bias_pos, bias_val)
+        if self.__dict__.get('_delayed_columns'):
+            del_pos = (cols > room).nonzero().flatten()
+            if del_pos.shape[0] and delayed is not None:
+                del_rows = cols.index_select(0, del_pos) - (room + 1)
+                valid = (del_rows >= 0) & (del_rows < delayed.shape[0])
+                d_val = delayed.to(field).index_select(0, del_rows.clamp(0, max(0, delayed.shape[0] - 1)))
+                d_val = (d_val * valid.reshape(-1, 1, 1).to(d_val)).reshape(
+                    del_pos.shape[0], delayed.shape[1], *((1,) * (len(trailing) - 2)), 2).expand(
+                    del_pos.shape[0], *trailing)
+                out = out.index_add(0, del_pos, d_val)
+        return out
+
+    @torch.no_grad()
+    def column_magnitudes(self, field, addresses, delayed=None, *, reduce_lanes=False):
+        """Detached per-stream magnitude ``[nInput, B]`` of every column without materializing dense ``column_lanes``."""
+        f = field.detach()
+        S, B, L, _ = f.shape
+        rows_tbl, entries_tbl, complete_tbl = self._symbol_members(f.device)
+        room = int(rows_tbl.shape[0])
+        out = f.new_zeros(self.nInput, B)
+        covered = (self.__dict__['_symbol_covered']
+                   if torch.compiler.is_compiling() and '_symbol_covered' in self.__dict__
+                   else self.symbol_table.covered)
+        if not covered:
+            if S:
+                f_red = NotLayer.difference(f) if reduce_lanes else f
+                f_mag = f_red.abs().reshape(S, B, -1).sum(-1)
+                addr = addresses.to(f.device)
+                if addr.ndim == 1:
+                    addr = addr[:, None].expand(-1, B)
+                ids = addr[:S].T
+                seats = torch.arange(S, device=ids.device).expand_as(ids)
+                inverse = ids.new_full((B, room + 1), -1).scatter_reduce(
+                    1, torch.where((ids >= 0) & (ids < room), ids, room), seats, 'amax')[:, :room]
+                pages = torch.arange(B, device=f.device)[:, None]
+                row_mag = (f_mag.T[pages, inverse.clamp_min(0)] * (inverse >= 0).to(f_mag)).T
+                out[:room] = row_mag.index_select(0, rows_tbl[:, 0].clamp_min(0)) * complete_tbl[:, None].to(out)
+        else:
+            made = complete_tbl.nonzero().flatten()
+            for lo in range(0, made.shape[0], 256):
+                chunk = made[lo:lo + 256]
+                vals = self.column_lanes_at(chunk, f, addresses, None)
+                v = NotLayer.difference(vals) if reduce_lanes else vals
+                out[chunk] = v.abs().reshape(chunk.shape[0], B, -1).sum(-1)
+        out[room] = float(L)
+        if self.__dict__.get('_delayed_columns') and delayed is not None:
+            d = delayed.detach().to(f)
+            d_red = NotLayer.difference(d) if reduce_lanes else d
+            d_mag = d_red.abs().reshape(d.shape[0], B, -1).sum(-1) * float(L)
+            out[room + 1:room + 1 + d.shape[0]] = d_mag
+        return out
 
     def column_of_thing(self, thing):
         """The column of ``thing`` (``None``: the bias; ``('delayed', r)``:

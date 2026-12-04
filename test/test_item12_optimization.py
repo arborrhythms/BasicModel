@@ -1575,3 +1575,176 @@ def test_step5_unified_percept_bank_holds_text_and_scene(tmp_path, monkeypatch):
         assert occ.shape[1] >= 2 and lanes.numel() > 0
     finally:
         model.End()
+
+
+def test_step5_selected_sigma_compact_matches_dense_and_gradients():
+    """Step 5: compact SelectedSigma forward and gradients match dense LDU reference."""
+    from Layers import NotLayer, SelectedSigma, lane_coefficients, counted_lanes, signed_lanes
+
+    def _dense_ref(sigma, values, inputs, rows, *, stream_rows=False, paired=False, reduce_lanes=False, piles=False):
+        x = sigma._inputs_dense(values, inputs)
+        s = sigma.symbol_values(x)
+        trailing = x.shape[1:]
+        if piles:
+            direct, lower, upper, diagonal, pairs, group = sigma._pile_layout()
+            factors = sigma._factors()
+            terms = torch.cat(((factors * sigma._scales(factors))[direct],
+                               factors[lower] * sigma._slot_d(factors)[diagonal] * factors[upper]))
+            zero = factors.new_zeros(len(pairs))
+            positive = zero.index_add(0, group, terms)
+            adjustment = zero.index_add(0, group[:len(direct)], sigma.contrary_adjustment()[direct])
+            read = s.index_select(0, pairs[:, 0])
+            weights = lane_coefficients(positive, adjustment).to(read).reshape(
+                len(pairs), *([1] * (read.ndim - 2)), 2)
+            y = s.new_zeros(sigma.nOutput, *s.shape[1:]).index_add(0, pairs[:, 1], counted_lanes(read, weights))
+        else:
+            signed = NotLayer.difference(s) if reduce_lanes else s
+            against = s[..., 1] if reduce_lanes else (-s).clamp_min(0)
+            reduced = sigma.up(signed.reshape(sigma.nSymbols, -1)).reshape(sigma.nOutput, *signed.shape[1:])
+            sources = sigma.symbol_list().flatten()
+            contrary = against.index_select(0, sources.clamp_min(0))
+            weight = torch.where(sources >= 0, sigma.contrary_adjustment(), 0.).to(against)
+            y = reduced.index_add(0, sigma.entry_row, contrary * weight.reshape(-1, *([1] * (contrary.ndim - 1))))
+        rows_t = torch.as_tensor(rows, dtype=torch.long)
+        live = (rows_t >= 0) & (rows_t < sigma.nOutput)
+        r = rows_t.clamp(0, sigma.nOutput - 1)
+        sums = y[r, torch.arange(rows_t.shape[1])[None]] if stream_rows else y.index_select(0, r)
+        sums = torch.where(live.reshape(*live.shape, *([1] * (sums.ndim - live.ndim))), sums, sums.new_zeros(()))
+        if piles:
+            out = sigma.negation.from_sums(sums, nonlinear=sigma.nonlinear)
+            return out if paired else out[..., 0]
+        act = torch.tanh(sums) if sigma.nonlinear else sums.clamp(-1., 1.)
+        return signed_lanes(act) if reduce_lanes else act
+
+    for floating in (False, True):
+        n_sym, n_in, n_out, K = 12, 6, 4, 3
+        sigma = SelectedSigma(n_in, n_out, K, nonlinear=True, symbols=(n_sym if floating else None))
+        if floating:
+            owners = torch.tensor([0, 1, 2, 3, 4, 5, 0, -1, 2, 1, 5, 4], dtype=torch.long)
+            sigma.owners = lambda o=owners: o
+        # Configure table/held to hit DIAGONAL, TWIN, UPPER, LOWER, and NONE together.
+        # Row 2 holds sym 0; row 0 holds sym 1; row 1 & 3 hold -1.
+        table = torch.tensor([
+            [1, 0, n_sym + 0],   # LOWER on sym 0 (slot 12+2=14 > target 12+0=12)
+            [-1, -1, -1],
+            [0, 1, n_sym + 0],   # DIAGONAL on sym 0, TWIN on n_sym + 0
+            [0, n_sym + 1, 2],   # UPPER on sym 0 (14 < 15) and sym 1 (12 < 15)
+        ], dtype=torch.long)
+        held = torch.tensor([1, -1, 0, -1], dtype=torch.long)
+        with torch.no_grad():
+            sigma.load_lists(
+                table,
+                torch.linspace(1.1, 2.3, n_out * K),
+                held,
+                torch.linspace(0.05, 0.45, n_out * K * 2).reshape(n_out * K, 2),
+            )
+        assert sigma.depth_lower > 0 and sigma.depth_upper > 0 and sigma._twins
+
+        for scale in (1.0, 0.0):
+            sigma.negation.scale = scale
+            # Non-streamed paired [P, 2, 2] on [0, 3, -1, 1]
+            v1 = torch.rand(4, 3, 2, requires_grad=True)
+            v1_ref = v1.detach().clone().requires_grad_(True)
+            ins = torch.tensor([2, 0, 5, 1])
+            rows_1 = torch.tensor([0, 3, -1, 1])
+            got1 = sigma(v1, ins, rows_1, paired=True)
+            ref1 = _dense_ref(sigma, v1_ref, ins, rows_1, paired=True,
+                              reduce_lanes=bool(scale), piles=(not scale))
+            torch.testing.assert_close(got1, ref1, atol=1e-5, rtol=1e-5)
+            g_got = torch.autograd.grad(got1.sum(), (v1, sigma.value, sigma.contrary), allow_unused=True)
+            g_ref = torch.autograd.grad(ref1.sum(), (v1_ref, sigma.value, sigma.contrary), allow_unused=True)
+            for a, b in zip(g_got, g_ref, strict=True):
+                torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)
+
+            # Streamed paired [P, B, L, 2] on rows[R, B]
+            v2 = torch.rand(5, 2, 3, 2, requires_grad=True)
+            v2_ref = v2.detach().clone().requires_grad_(True)
+            ins2 = torch.tensor([1, 0, 4, 2, 5])
+            rows_2 = torch.tensor([[3, 0], [-1, 2]])
+            got2 = sigma(v2, ins2, rows_2, stream_rows=True, paired=True)
+            ref2 = _dense_ref(sigma, v2_ref, ins2, rows_2, stream_rows=True, paired=True,
+                              reduce_lanes=bool(scale), piles=(not scale))
+            torch.testing.assert_close(got2, ref2, atol=1e-5, rtol=1e-5)
+            g_got2 = torch.autograd.grad(got2.sum(), (v2, sigma.value, sigma.contrary), allow_unused=True)
+            g_ref2 = torch.autograd.grad(ref2.sum(), (v2_ref, sigma.value, sigma.contrary), allow_unused=True)
+            for a, b in zip(g_got2, g_ref2, strict=True):
+                torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)
+
+
+def test_step5_concept_store_observe_and_column_lanes_at_parity():
+    """Step 5: column_lanes_at, column_magnitudes, and sparse ConceptStore._observe match dense."""
+    from Layers import NotLayer
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import weigh
+
+    cs = _cs(nS=16, order=3)
+    store = cs._concept_allocator.layer(0)
+    ids = [cs.new_concept() for _ in range(5)]
+    rows = [_mint_row(cs, order, cid) for order, cid in zip((0, 1, 1, 2, 2), ids)]
+    word, cats, dogs, green, other = rows
+    weigh(cs, cs.add_concept_edge(cats, word), 0.7, negated=True)
+    weigh(cs, cs.add_concept_edge(green, cats), 0.6)
+    store.symbol_table.weigh(cats, ids[2], 1.0)
+    store._delayed_columns = True
+
+    addresses = torch.tensor([[word, cats, dogs, green, other],
+                              [cats, word, -1, green, other]]).T.contiguous()
+    S, B = addresses.shape
+    field = torch.rand(S, B, 4, 2, requires_grad=True)
+    delayed = torch.rand(store.nOutput, B, 2, requires_grad=True)
+
+    # 1. column_lanes_at parity with dense _field_by_row + column_lanes.
+    lanes_dense = cs._field_by_row(field, addresses, int(store.nOutput))
+    dense_cols = store.column_lanes(lanes_dense, delayed)
+    cols = torch.tensor([word, cats, dogs, store.bias_column(), store.delayed_column(cats)], dtype=torch.long)
+    sub_cols = store.column_lanes_at(cols, field, addresses, delayed)
+    torch.testing.assert_close(sub_cols, dense_cols.index_select(0, cols), atol=1e-6, rtol=1e-6)
+    g_sub = torch.autograd.grad(sub_cols.sum(), (field, delayed), allow_unused=True)
+    g_den = torch.autograd.grad(dense_cols.index_select(0, cols).sum(), (field, delayed), allow_unused=True)
+    for a, b in zip(g_sub, g_den, strict=True):
+        torch.testing.assert_close(a, b, atol=1e-6, rtol=1e-6)
+
+    # 2. column_magnitudes parity for both reduce_lanes=True and reduce_lanes=False.
+    for reduce_lanes in (False, True):
+        expected_v = NotLayer.difference(dense_cols.detach()) if reduce_lanes else dense_cols.detach()
+        expected_mag = expected_v.abs().reshape(store.nInput, B, -1).sum(-1)
+        got_mag = store.column_magnitudes(field, addresses, delayed, reduce_lanes=reduce_lanes)
+        torch.testing.assert_close(got_mag, expected_mag, atol=1e-5, rtol=1e-5)
+
+    # 3. Sparse ConceptStore._observe matches dense tensor inputs and skips sizes == 0.
+    order = 1
+    sigma = store.order_sigma(order)
+    local_rows = torch.tensor([[cats - store.order_start(order), 0], [0, -1]], dtype=torch.long)
+    sums = torch.tensor([[[0.5]], [[0.0]], [[0.0]], [[0.0]]])[:2].expand(2, B, 1).clone()
+    sums[0, 1] = 0.0
+    sums[1, :] = 0.0
+    ev_before = store.evidence.clone()
+    store.wiring._reads.clear()
+
+    # Zero-sum call must be a fast no-op.
+    store._observe(order, sigma, lambda: dense_cols.detach().abs().reshape(store.nInput, B, -1).sum(-1),
+                   None, local_rows, torch.zeros_like(sums))
+    assert torch.equal(store.evidence, ev_before)
+    assert not store.wiring._reads
+
+    # Nonzero call: callable(values) + symbols=None vs dense (values, symbols).
+    store.evidence.copy_(ev_before)
+    dense_v = NotLayer.difference(dense_cols.detach())
+    dense_s = NotLayer.difference(sigma.symbol_values(dense_cols.detach()))
+    store._observe(order, sigma, dense_v, dense_s, local_rows, sums)
+    ev_dense = store.evidence.clone()
+    reads_dense = [(c.clone(), s.clone(), w.clone()) for c, s, w in store.wiring._reads]
+
+    store.evidence.copy_(ev_before)
+    store.wiring._reads.clear()
+    store._observe(
+        order, sigma,
+        lambda: store.column_magnitudes(field, addresses, delayed, reduce_lanes=True),
+        None, local_rows, sums,
+    )
+    ev_sparse = store.evidence.clone()
+    reads_sparse = store.wiring._reads
+    torch.testing.assert_close(ev_sparse, ev_dense, atol=1e-5, rtol=1e-5)
+    assert len(reads_sparse) == len(reads_dense) == 1
+    for a, b in zip(reads_sparse[0], reads_dense[0], strict=True):
+        torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)

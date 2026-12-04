@@ -16024,22 +16024,57 @@ class ConceptualSpace(Space):
             addresses = addresses.to(field.device)
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)
-            lanes = self._field_by_row(field, addresses, int(store.nOutput))
-            delayed = None
-            if store.__dict__.get('_delayed_columns'):
-                # A concept one step back reads the kept activations, not
-                # the field (item 1.4).
-                delayed = (previous if previous is not None else
-                           self.delayed_concepts(torch.arange(store.nOutput, device=field.device), B, field.device))
-            values = store.column_lanes(lanes, delayed)
-            columns = torch.arange(store.nInput, device=field.device)
             seats = addresses[start:end]
-            # Each seat is of one order, read through that order's Sigma.
-            total = field.new_zeros(width, *field.shape[1:])
+            compiling = torch.compiler.is_compiling()
+            per_order = []
+            col_parts = []
             for order, sigma in zip(store._order_of_sigma, store.orders):
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
-                total = total + sigma(values, columns, local, stream_rows=True, paired=True)
+                active = compiling or (bool(sigma.nnz) and bool((local >= 0).any()))
+                per_order.append((sigma, local))
+                if active:
+                    active_syms = sigma._compact_layout(field.device)['active_syms']
+                    if active_syms.shape[0]:
+                        own = (sigma.owners().to(field.device).index_select(0, active_syms)
+                               if sigma.floating else active_syms)
+                        own = own[(own >= 0) & (own < store.nInput)]
+                        if own.shape[0]:
+                            col_parts.append(own)
+            cols = (torch.unique(torch.cat(col_parts), sorted=True)
+                    if col_parts else torch.zeros(0, dtype=torch.long, device=field.device))
+            has_delayed = bool(store.__dict__.get('_delayed_columns'))
+            delayed_holder = [previous]
+
+            def _get_delayed():
+                if delayed_holder[0] is None and has_delayed:
+                    # A concept one step back reads the kept activations, not
+                    # the field (item 1.4).
+                    delayed_holder[0] = self.delayed_concepts(
+                        torch.arange(store.nOutput, device=field.device), B, field.device)
+                return delayed_holder[0]
+
+            delayed = _get_delayed() if (has_delayed and cols.shape[0]
+                                         and bool((cols > store.bias_column()).any())) else previous
+            values_sub = store.column_lanes_at(cols, field, addresses, delayed)
+            obs_cache = {}
+
+            def _obs_for(sigma_layer):
+                key = bool(sigma_layer.negation.scale)
+
+                def _fn():
+                    if key not in obs_cache:
+                        d = _get_delayed() if has_delayed else None
+                        obs_cache[key] = store.column_magnitudes(field, addresses, d, reduce_lanes=key)
+                    return obs_cache[key]
+
+                return _fn
+
+            # Each seat is of one order, read through that order's Sigma.
+            total = field.new_zeros(width, *field.shape[1:])
+            for sigma, local in per_order:
+                total = total + sigma(values_sub, cols, local, stream_rows=True, paired=True,
+                                      observer_values=_obs_for(sigma))
             return total
         if addresses.ndim == 2:
             return torch.cat([self._concept_rung_presence(field[:, b:b+1], start, end,
