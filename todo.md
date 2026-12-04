@@ -110,7 +110,11 @@ Standing rules:
         answer's place is to vary); the assessment raising the later operators; `name` as
         `interpret.reverse` and several outputs in the generate grammar; the compose loop as
         `torch.while_loop`. `attend` is in the compose grammar only; thought has no perceptual
-        attention (Alec, 2026-11-27).
+        attention (Alec, 2026-11-27). *The cost of not trying* (Alec, 2026-12-03; plan
+        §9.17.5.18): "ERR = (T-A)^2 + numOperators * C(O) + MAX_N * (numOperators < 1)", with
+        "MAX_N > MAX_O * C(O)" and the third term "gradual". As built a walk that takes no
+        operator and a walk whose every look misses pay the same silence, so nothing favours
+        trying. Not built.
      2. *Two kinds of input and two of output*, text and intensity, "and parameters on the model
         to specify which to enable" (plan §9.8). Today an intensity is an output only on the
         numeric stem (XOR), and the text model refuses one as an answer.
