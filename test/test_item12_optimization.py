@@ -760,12 +760,14 @@ def test_stm_buffer_stack_view_and_round_key_parity():
     B, cap, D = 3, 4, 6
     dev = "cpu"
     base = STMChunks.empty(B, cap, D, device=dev)
-    buf = torch.randn(B, cap, D, device=dev)
-    stack = torch.tensor([
+    # A row's tree is stored in 2 * capacity places (STMChunks.nodes).
+    places = STMChunks.nodes(cap)
+    buf = torch.randn(B, places, D, device=dev)
+    stack = F.pad(torch.tensor([
         [-1, -1, -1, -1],
         [-1, 0, -1, -1],
         [2, 0, 1, -1],
-    ], dtype=torch.long, device=dev)
+    ], dtype=torch.long, device=dev), (0, places - cap), value=-1)
     depths = torch.tensor([0, 1, 3], dtype=torch.long, device=dev)
     state_l = list(base)
     state_l[STMChunks.BUFFER] = buf
@@ -780,8 +782,10 @@ def test_stm_buffer_stack_view_and_round_key_parity():
     from Language import OperationSelectionLayer
     chooser = SimpleNamespace(d_model=8, _menu_rows=torch.zeros(1, dtype=torch.long))
     chooser.tree_read = MethodType(OperationSelectionLayer.tree_read, chooser)
+    chooser._read_tree = MethodType(OperationSelectionLayer._read_tree, chooser)
     rk = SentenceLooks.round_key(chooser, state, buf)
-    ref_newest = STMChunks.stack_view(state)[STMChunks.BUFFER][:, 0]
+    end = STMChunks.at(state)
+    ref_newest = torch.where((end >= 0)[:, None], STMChunks.gather(buf, end.clamp_min(0)), 0.)
     held = STMChunks.held(state)
     ref_mean = (buf * held[..., None]).sum(1) / held.sum(-1, keepdim=True).clamp_min(1)
     ref_rk = F.pad(ref_newest + ref_mean, (0, 2))[:, :8]
@@ -817,7 +821,7 @@ def test_stm_percepts_int32_and_set_state_fast_paths():
     s2[STMChunks.TRUTH] = torch.ones_like(s2[STMChunks.TRUTH]) * 0.5
     stm.set_state(tuple(s2))
     assert stm._live_chunk_truth.data_ptr() == truth_ptr
-    assert torch.allclose(stm._live_chunk_truth[:2], torch.full((2, 4, 2), 0.5, device=dev))
+    assert torch.allclose(stm._live_chunk_truth[:2], torch.full((2, STMChunks.nodes(4), 2), 0.5, device=dev))
 
 
 def test_chunk_journal_percept_band_single_write_parity():
@@ -838,11 +842,14 @@ def test_chunk_journal_percept_band_single_write_parity():
     journal = ChunkJournal.ChunkJournal(binary, unary, pool_capacity=4, percept_band=percept_band).to(dev)
     stm = STMChunks.empty(B, cap, D, device=dev)
     s_l = list(stm)
-    s_l[STMChunks.WHERE] = torch.randn(B, cap, 12, device=dev)
-    s_l[STMChunks.WHEN] = torch.randn(B, cap, 4, device=dev)
+    # A row's tree is stored in 2 * capacity places (STMChunks.nodes).
+    places = STMChunks.nodes(cap)
+    s_l[STMChunks.WHERE] = torch.randn(B, places, 12, device=dev)
+    s_l[STMChunks.WHEN] = torch.randn(B, places, 4, device=dev)
     s_l[STMChunks.DEPTH] = torch.tensor([2, 2], device=dev)
     # The vine counts from the head: slot 0 is the older, slot 1 the end.
-    s_l[STMChunks.STACK] = torch.tensor([[0, 1, -1, -1], [0, 1, -1, -1]], dtype=torch.long, device=dev)
+    s_l[STMChunks.STACK] = F.pad(torch.tensor([[0, 1, -1, -1], [0, 1, -1, -1]], dtype=torch.long, device=dev),
+                                 (0, places - cap), value=-1)
     stm = tuple(s_l)
 
     scope = ChunkJournal.empty_scope(stm[0])
@@ -869,14 +876,15 @@ def test_chunk_journal_percept_band_single_write_parity():
         column=torch.tensor([0, 0], dtype=torch.long, device=dev),
         free_ids=free_ids, clause_scope=scope_mod,
     )
-    # The rule's new node (slot 2, the first free) receives the head's
-    # WHERE[0] + WHEN[0] in [0:16] and cand[:, 16:] in [16:20]: row 0's binary
-    # head (head_role=1) is the older, slot 0; row 1's unary at position 1
-    # reads slot 0 too.
+    # The head's WHERE[0] + WHEN[0] in [0:16] and cand[:, 16:] in [16:20] are
+    # written to the binary rule's new node in row 0 (slot 2, the first free;
+    # its head, head_role=1, is the older, slot 0), and in row 1 to the entry
+    # the unary at position 1 read, slot 0, rewritten in place: a unary rule
+    # adds no node.
     expected_head_0 = torch.cat((s_l[STMChunks.WHERE][0, 0], s_l[STMChunks.WHEN][0, 0], cand.detach()[0, 16:]), -1)
     expected_head_1 = torch.cat((s_l[STMChunks.WHERE][1, 0], s_l[STMChunks.WHEN][1, 0], cand.detach()[1, 16:]), -1)
     torch.testing.assert_close(next_stm[0][0, 2], expected_head_0)
-    torch.testing.assert_close(next_stm[0][1, 2], expected_head_1)
+    torch.testing.assert_close(next_stm[0][1, 0], expected_head_1)
     next_stm[0].sum().backward()
     # Gradient flows ONLY through tail [16:20] since [0:16] was overwritten by stamped WHERE+WHEN.
     assert cand.grad[:, :16].abs().sum().item() == 0.0
