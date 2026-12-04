@@ -4909,6 +4909,16 @@ Measured in a toy (two unsigned poles, unsigned weights, four concepts in the mi
 
 **The compose loop is one while loop (Alec, 2026-12-03).** A walk runs its rounds one of two ways (`Looks.run`): as one `torch.while_loop` (`Looks._run_compose_loop`) where the model is canonical (`Models._tensor_peer_while_ready`, which hands the walk `compose_state`) and compiled (`TheCompileBackend` not `none`); otherwise as a Python loop of `Looks.step`, one round a call, the word handed to the grammar by `Models`' `arrival` one word column at a time. His words: "make the while loop the only path". Tried on branch `item14-one-loop-wip` (commit `51e4f58f1d`): `run` takes the rounds in `_run_compose_loop` alone, through `Models._reconstruction_while_loop` (the operator where the model compiles, the same body trip by trip where it does not); `step` and the Python loop's branches go; every walk gets the loop's arrival; the unit delay is given to `narrow` as `previous`; MTM is shown each look after the loop. Canonical models read as before (`test_item14_one_step`, `test_item135_sentence_loop` with its fullgraph capture, `test_item135_look_history`, `test_item14_single_output`, `test_item14_unmuxed_read` pass). Two things in `Models` take one word for every row, where the loop gives each row its own: (1) the numeric models' per-word body, `stage_cs_sub` → `_per_word_body_step(w, p)` and `_peer_stage_b(result, p)` with `p = int(index)` and the list `_per_word_contributions[p]` (`test_whole_paths` numeric tests: "only one element tensors can be converted"); (2) `compose_word`'s eager branch, `slots = (3 * index + torch.arange(3)).expand(B, -1)` and `fork.round_visits(index, …)`, where only its compiled branch (its own nested while loops) takes a word a row (`test_native_attention_field`, explore paths). Not merged; open, for Alec: (a) make both take a word a row (the per-word body's column as a tensor, `_per_word_contributions` a tensor `[W, B, …]`; `compose_word`'s compiled branch its only branch, run eagerly by `_reconstruction_while_loop`), a pass in `Models` beside item 1.2's; (b) require every model that reads by looks to be canonical, the numeric per-word body kept for models with no reading walk, with (2) still to do; (c) let the loop's arrival read the grammar one word column at a time, `for w in range(W)` with each column's rows masked, as the compiled Python loop did, at W times the work of a round.
 
+**STM is one tree (Alec, 2026-12-03).** On the questions of the single-stage spec
+(`doc/plans/2026-12-03-item1-4-single-stage-grammar.md`, where the answers are kept whole):
+"STM needs to be one place. It can be a vine with 8 nodes, or a tree with depth 8. Traversal
+is inorder, and new nodes go at the end (and are dropped at depth 8)" and "So, the change is,
+stm is a single rooted tree structure, where the stack form as a vine on the right side". The
+slot `querySTM` takes is found by content; the entries are joined by M1 links into a circular
+list from a head node; there is one idea to generate from, "A tree composed of ideas and
+relations lives at position 0"; swap is "on any pair within a binary operator"; a soft reset
+clears it at a sentence's end as today.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.

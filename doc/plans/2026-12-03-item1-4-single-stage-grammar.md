@@ -66,6 +66,28 @@ on words, and others do not require words. Things that do not require words, onl
 attend(), query() on LTM for a concept similar to that found with attend(), output(),
 next() ..." and "make the while loop the only path".
 
+Later the same day, on the questions this spec first asked:
+
+"1. Slot querySTM takes: by content (best match to the chooser's state) / by position (the
+chooser names one of the eight)
+Content. So the sequence builds with a head node (the first node in the list), and as nodes
+are inserted, they get an M1 link between entries (making a circular list ).
+2. Push on a full stack: every push drops the last item / only querySTM does.
+STM needs to be one place. It can be a vine with 8 nodes, or a tree with depth 8. Traversal
+is inorder, and new nodes go at the end (and are dropped at depth 8)
+3. The copy's .when: the source's / the round it is copied.
+The sources. But if there are no clients of it, we should just use the network and teach it
+to answer before()/after()
+4. Idea to generate from: there is only one
+A tree composed of ideas and relations lives at position 0
+5. Swap on any pair within a binary operator, no double operator is fine
+6. Sentence's end: soft reset clears the stack as today
+7. Thought operators limited to eight with an open slot at the root:
+NA after move to tree structure
+
+So, the change is, stm is a single rooted tree structure, where the stack form as a vine on
+the right side"
+
 ## 3. The design
 
 ### 3.1 One loop, one menu
@@ -78,7 +100,7 @@ chooser gives a score to every operator of `rule_names`, and one is taken:
 - every compose rule, binary and unary;
 - every thought operator;
 - every generate rule, `output` and `name`;
-- `querySTM` (3.3).
+- `querySTM` and `next` (3.4).
 
 The three compose rounds after a word, the closing rounds, the one thought episode at the
 sentence's end and the generate walk go: each is the loop choosing those operators at the
@@ -96,58 +118,77 @@ operators, no deadline.
 
 | Operator | Needs |
 | --- | --- |
-| a binary rule | two items on the stack (`DEPTH` 2 or more) |
-| a unary rule, `interpret` | one item on the stack |
+| a binary rule | two nodes on the vine |
+| a unary rule, `interpret` | one node on the vine |
+| swap | a node made by a binary rule, anywhere in the tree |
 | `attend` | an occurrence left in the input |
-| a thought operator | the items it reads: one for a unary, two for a binary; `query` one, its key |
-| a generate rule, `output`, `name` | an idea: one item on the stack, which it generates from |
-| `querySTM` | one slot held, on the stack or off it |
+| a thought operator | the nodes it reads: one for a unary, two for a binary; `query` one, its key |
+| a generate rule, `output`, `name` | the tree: one node or more |
+| `querySTM` | one node in the tree |
 | `done` | nothing |
 
-"Words in STM" is read as items on the stack, whatever made them: a word read, a look's
-concepts, a frame recalled from LTM, a copy made by `querySTM`. So a row with no word read
-can `attend`, `query`, and `output` what it found.
+"Words in STM" is read as nodes of the tree, whatever made them: a word read, a look's
+concepts, a frame recalled from LTM. So a row with no word read can `attend`, `query`, and
+`output` what it found.
+
+A unary rule is not taken straight after its own inverse, as today. The thought operators'
+limit at an open slot goes: the tree has no open slot apart from its end.
 
 An operator whose flag in `rule_available` is down is on no menu, as today; the trial runs
 with every flag up (`rulesAvailable` of `* *Fragment`).
 
-### 3.3 `querySTM`
+### 3.3 STM is one tree
 
-`querySTM` copies one held slot to the top of the stack.
+STM is one rooted tree for each row, at position 0. It is the only place: there is no
+stack beside it and no slot held off it.
 
-- **The slot** is chosen by content: the chooser's state at the round is matched against
-  each held slot's content, and the best match is taken (a score for each of the
-  `stmCapacity` slots, as `bind_menu` scores slots today).
-- **The push.** Every item on the stack moves one position deeper and the copy takes
-  position 0. Where the stack is full the item at the last position leaves the stack; its
-  slot stays held off the stack until a later push takes it.
-- **The copy** has the source's content, `.where`, `.when`, identity and timeline, and its
-  read count raised by one. It is the same event, held again.
+- **The vine.** The stack is the right side of the tree. The root is the head node, the
+  first entry of the sentence; each entry's right link leads to the entry made after it;
+  the end of the vine is the newest. The right link is a relation (M1) between two ideas
+  (M0), the same relation `LTM1` keeps between kept ideas (`ideaTransitions`).
+- **The circle.** The end's link leads back to the head, so the entries are a circular
+  list. A walk along the links from any entry passes every entry and comes round.
+- **A push** puts a new node at the end of the vine. The vine holds `stmCapacity` nodes (8).
+  A node that would sit deeper is dropped: it is not placed, and the round is spent.
+- **A binary rule** reads the last two nodes of the vine and leaves one node in their
+  place, whose left and right are the two it read. A unary rule replaces the last node by
+  one over it. So what a rule makes hangs to the left of the vine, the vine shortens by
+  one for each binary rule, and a sentence wholly reduced is one node at the root: its
+  idea.
+- **Order.** The tree is read inorder. Inorder gives the words in the order they were
+  read, whatever rules have been taken.
+- **The idea.** There is one idea to generate from: the tree, from its root. Generate
+  walks it inorder.
+- **Swap** exchanges the left and right of one node made by a binary rule. The node is
+  chosen by content, as `querySTM` chooses (3.4).
+- **Resets.** A soft reset at a sentence's end clears the tree, as it clears the stack
+  today. A hard reset clears it and the discourse.
 
-Worked on a stack of four positions, newest first:
+Today's `STMChunks` already holds what this needs: a slot's `REFS` name the slots it was
+made from, and `STACK` is its place on the stack. The change is that the place is counted
+from the head, the newest is at the end, the end links to the head, and nothing is held off
+the tree.
 
-| Before | Call | After | Left the stack |
-| --- | --- | --- | --- |
-| `c b a -` | `querySTM` → `a` | `a c b a` | nothing |
-| `d c b a` | `querySTM` → `a` | `a d c b` | `a`, the original |
-| `d c b a` | `querySTM` → `c` | `c d c b` | `a` |
+### 3.4 `querySTM`
 
-The second row is the rehearsal loop: the start event comes back to the top and the stack
-turns by one. A hard reset clears the stack as it does today; a soft reset at a sentence's
-end clears the slots on the stack as it does today.
+`querySTM` finds one node by content: the chooser's state at the round is matched against
+each node's content, and the best match is taken (a score for each node, as `bind_menu`
+scores slots today). The node found becomes the place the row is at in the list.
 
-### 3.4 What changes in STM
+From that place the links are followed: `next` (an alias of `whole`, one forward step)
+moves to the entry the link leads to. Rehearsal is `querySTM` on the start event and then
+`next`, round the circle, for as long as the loop chooses it. Nothing is copied, so no
+entry is lost to rehearsal, and there is no copy to give a `.when`.
 
-A push on a full stack drops the last item, for every push and not for `querySTM` alone, so
-that `attend` on a full stack is not a round that does nothing. The allowance of capacity
-less one, and the mask that holds STOP while the stack is over it, go.
+`.when`: step 0 lists what reads a slot's `.when` today. If nothing does once the vine
+holds the order, the field goes, and before and after are taught as questions the network
+answers from the links.
 
 ### 3.5 Costs and budget
 
-- One budget for the loop: `MAX_O`, the sum of today's budgets, so the trial has the same
-  room as `main`.
+- One budget for the loop (section 6, question 5).
 - Each operator taken pays `operatorCost`; taking none pays `MAX_N`; the answer pays its
-  error; what is left on the stack at `done` pays `compose.load`. All as built.
+  error; what is left on the vine beyond one node at `done` pays `compose.load`. All as built.
 - Reconstruction is taken at every sentence, as built.
 
 ### 3.6 Training
@@ -159,7 +200,7 @@ teaches is learned:
 2. two words, both read, both said back in order;
 3. a word and a rule (a binary rule taken where two items are held);
 4. a sentence of the math corpus answered;
-5. rehearsal: a sentence longer than the stack answered about its first word.
+5. rehearsal: a sentence answered about its first word, by `querySTM` and `next`.
 
 Each lesson has a supervised answer, so the answer's error is what rewards reading.
 
@@ -174,16 +215,20 @@ Against `main`, on the same sentences and the same number of them:
 
 ## 4. Steps
 
-0. A toy of the stack: the push that drops the last item, `querySTM`, the two resets, and
-   the masks of 3.2 on a hand-written run. In `doc/plans/` beside this file.
-1. STM: the push that drops the last item; `querySTM` and its slot scores; tests on the
-   three rows of 3.3 and on both resets.
-2. The menu: every operator scored at every round by the one chooser; the masks of 3.2;
+0. A toy of the tree: the vine and its circle, the push and its drop at depth 8, a binary
+   and a unary rule, swap, inorder reading, `querySTM` and `next`, the two resets, and the
+   needs of 3.2, on a hand-written run. In `doc/plans/` beside this file. With it, the
+   list of what reads `.when` and `STACK` today.
+1. STM as the tree: the vine counted from the head, the link from the end to the head,
+   the push that drops at depth 8, nothing held off the tree; `querySTM`, `next` and swap
+   by content. Tests on each bullet of 3.3 and on both resets.
+2. The menu: every operator scored at every round by the one chooser; the needs of 3.2;
    the generate rows in the chooser. A test for each row of the table.
 3. The loop: the compose rounds, the closing, the thought episode and the generate walk
-   removed; the loop's budget `MAX_O`; `done` the one end. Each row of the brick at its own
-   word (the two places in `bin/Models.py` that give every row one word: the numeric
-   models' per-word step and the eager branch of `compose_word`).
+   removed; the loop's budget; `done` the one end. Generate reads the tree from its root.
+   Each row of the brick at its own word (the two places in `bin/Models.py` that give
+   every row one word: the numeric models' per-word step and the eager branch of
+   `compose_word`).
 4. The lessons of 3.6, and the measures of 3.7 written to `doc/benchmarks/`.
 
 ## 5. Rules
@@ -198,20 +243,24 @@ Against `main`, on the same sentences and the same number of them:
 
 ## 6. Open with Alec
 
-1. **The slot `querySTM` takes.** By content, as in 3.3 (Claude's reading of "with the
-   content of stm 8"), or by position, the chooser naming one of the eight?
-2. **A push on a full stack.** Every push drops the last item, as in 3.4, or `querySTM`
-   alone, the others held as today?
-3. **The copy's `.when`.** The source's, as in 3.3, or the round at which it is copied?
-4. **An idea to generate from.** One item on the stack, as in 3.2, or only an item that a
-   rule has reduced?
-5. **The rules that stay.** Swap on the newest pair only, and no unary after its own
-   inverse, are kept in 3.2's spirit as needs of the operator, or go with the rest?
-6. **The sentence's end.** A soft reset clears the stack at each sentence as today, or the
-   stack carries across sentences until a hard reset, which rehearsal across sentences
-   would need?
-7. **The thought operators' limits.** With an open slot at the root only eight are
-   candidates today. Kept as a need, or gone?
+Each is Claude's reading of the answers of section 2; the first choice is what section 3
+builds.
+
+1. **What is dropped at depth 8.** The new node, as in 3.3 ("new nodes go at the end (and
+   are dropped at depth 8)"), or the head, so that the vine keeps the newest eight?
+2. **The bound.** Eight nodes on the vine, each holding whatever a rule has made of it (the
+   eight slots of today), or a tree eight deep with more nodes than eight?
+3. **`querySTM` copies nothing.** It moves the row's place to the node found, and `next`
+   walks the circle, as in 3.4. Or it still copies the node to the end of the vine, as
+   first asked?
+4. **Where the rules act.** Binary and unary rules act at the end of the vine, as the
+   stack does today, or at the place `querySTM` and `next` have moved to?
+5. **The budget.** A look keeps 0.45 to 0.7 GiB until the backward pass in the test
+   models, so `MAX_O` (1,072) rounds cannot be kept. A budget of `attentionBudget` (32) for
+   the trial, or the looks recomputed in the backward pass first?
+6. **A word read against.** On `main` a word the look reads against stays "left", and an
+   untaught walk repeats the miss to the end of its budget. In the one loop: left as
+   learned (`done` graded at every round), or the word counted as passed over?
 
 ## 7. Text for the implementer
 
@@ -230,7 +279,7 @@ _sentence_path_cost), bin/ThoughtClosing.py, bin/ThoughtStream.py, bin/WholePath
 A question of section 6 not yet answered: build the choice written in section 3, list it
 in the report, and go on.
 
-Tests: one for each row of the tables of 3.2 and 3.3, each lesson of 3.6 read until
+Tests: one for each row of the table of 3.2 and each bullet of 3.3 and 3.4, each lesson of 3.6 read until
 learned, and the files test/test_item14_one_step.py, test/test_item135_sentence_loop.py,
 test/test_item17_looks.py, test/test_reading_curriculum.py moved to the one loop.
 
