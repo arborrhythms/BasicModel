@@ -1041,3 +1041,55 @@ def test_calibrate_batch_size_two_point_slope():
     budget = fixed + slope * 6 + 500
     assert calibrate_batch_size(fixed, mem_b1, mem_b3, 1, 3, budget) == 6
     assert calibrate_batch_size(fixed, mem_b1, mem_b3, 1, 3, fixed) == 1
+
+
+def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monkeypatch):
+    from Meaning import ConceptualMeaning
+    from ThoughtReferences import open_slots
+    from Layers import SelectedSigma
+    from Spaces import ConceptualSpace
+
+    # 1. Constructing ConceptualMeaning from Python mask + reading role_mask_flags / open_slots
+    # must perform zero tensor.tolist() / item() / bool() / int() calls on role_mask.
+    roles = torch.zeros(3, 4, dtype=torch.float32)
+    roles[0] = 1.0
+    roles[1] = 0.5
+    meaning = ConceptualMeaning(
+        roles=roles,
+        role_mask=[True, True, False],
+        polarity=True,
+        role_refs=(('sym', 0), ('sym', 1), None),
+        sentence_kind='relation',
+    )
+
+    calls = []
+    orig_tolist = torch.Tensor.tolist
+
+    def tracked_tolist(self, *a, **kw):
+        calls.append(self.shape)
+        return orig_tolist(self, *a, **kw)
+
+    monkeypatch.setattr(torch.Tensor, "tolist", tracked_tolist)
+    assert meaning.role_mask_flags() == (True, True, False)
+    assert open_slots(meaning) == (('referent', 2),)
+    # Second call hits cached _open_slots_default without touching role_mask or recomputing.
+    assert open_slots(meaning) == (('referent', 2),)
+    assert calls == []
+
+    # 2. ConceptualSpace._prepare_closure_plan_host stores the 5-tuple in _closure_plan
+    # and eager closure() reuses that exact _closure_plan instead of _closure_plan_cached.
+    import Models
+    from data import Data
+    from Spaces import _concept_alloc_of
+    model, _ = Models.BaseModel.from_config(str(ROOT / "data/xor.xml"), data=Data())
+    cs = model.conceptualSpaces[0]
+    store = _concept_alloc_of(cs).layer()
+    cs._prepare_closure_plan_host(torch.device("cpu"))
+    first_plan = store.__dict__.get("_closure_plan")
+    assert isinstance(first_plan, tuple) and len(first_plan) == 5
+    assert "_closure_plan_cached" not in store.__dict__
+    rows_t = torch.arange(min(4, int(store.nOutput)), dtype=torch.long)
+    active = torch.ones((rows_t.numel(), 1), dtype=torch.bool)
+    _ = cs._bind_attended_concepts(active, rows_t)
+    assert store.__dict__.get("_closure_plan") is first_plan
+    assert "_closure_plan_cached" not in store.__dict__

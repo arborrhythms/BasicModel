@@ -161,10 +161,22 @@ def _freeze_metadata(value):
     if value is None:
         return value
     kind = type(value)
-    if kind is tuple or kind is list:
-        return tuple(map(_freeze_metadata, value))
     if kind is str or kind is bool or kind is int:
         return value
+    if kind is tuple:
+        known = _owned_metadata.get()
+        if not value or (known is not None and known.get(id(value)) is value):
+            return value
+        if all(x is None or type(x) in (str, bool, int) for x in value):
+            return value
+        return tuple(map(_freeze_metadata, value))
+    if kind is list:
+        return tuple(map(_freeze_metadata, value))
+    if kind is dict:
+        for key in value:
+            if type(key) is not str and not isinstance(key, str):
+                raise TypeError("semantic metadata mapping keys must be strings")
+        return tuple((key, _freeze_metadata(item)) for key, item in sorted(value.items()))
     if isinstance(value, Mapping):
         if any(not isinstance(key, str) for key in value):
             raise TypeError("semantic metadata mapping keys must be strings")
@@ -236,10 +248,23 @@ class ConceptualMeaning:
     def __post_init__(self):
         if not torch.is_tensor(self.roles) or self.roles.ndim != 2 or self.roles.shape[0] != 3:
             raise ValueError("canonical meaning roles must have shape [3, concept_dim]")
-        roles, mask = _role_layout(self.roles, 3, "infix", self.role_mask)
+        raw_mask = self.role_mask
+        if raw_mask is None:
+            host_flags = (True, True, True)
+        elif not torch.is_tensor(raw_mask) and hasattr(raw_mask, "__len__") and len(raw_mask) == 3:
+            host_flags = tuple(bool(x) for x in raw_mask)
+        elif torch.is_tensor(raw_mask) and raw_mask.device.type == "cpu" and raw_mask.shape == (3,):
+            host_flags = tuple(bool(x) for x in raw_mask.tolist())
+        else:
+            host_flags = None
+        roles, mask = _role_layout(self.roles, 3, "infix", raw_mask)
         roles = torch.where(mask[:, None], roles, torch.zeros_like(roles))
         require_sentence_tensor(torch.isfinite(roles).all(), "non-finite occupied meaning role", FloatingPointError)
-        require_sentence_tensor(mask.any(), "a conceptual meaning requires an occupied role")
+        if host_flags is not None:
+            if not any(host_flags):
+                raise ValueError("a conceptual meaning requires an occupied role")
+        else:
+            require_sentence_tensor(mask.any(), "a conceptual meaning requires an occupied role")
         if self.sentence_kind not in (None, 'idea', 'relation'):
             raise ValueError('sentence kind must be idea, relation or unspecified')
         refs = _owned_tuple(self.role_refs)
@@ -247,7 +272,11 @@ class ConceptualMeaning:
             raise ValueError("role references must contain three canonical entries")
         for index, ref in enumerate(refs):
             if ref is not None:
-                require_sentence_tensor(mask[index], "an absent role cannot carry a semantic reference")
+                if host_flags is not None:
+                    if not host_flags[index]:
+                        raise ValueError("an absent role cannot carry a semantic reference")
+                else:
+                    require_sentence_tensor(mask[index], "an absent role cannot carry a semantic reference")
         object.__setattr__(self, "roles", roles)
         object.__setattr__(self, "role_mask", mask)
         object.__setattr__(self, "polarity", bool(self.polarity))
@@ -259,12 +288,23 @@ class ConceptualMeaning:
                or child.roles.shape[-1] != roles.shape[-1] for child in children):
             raise ValueError("constituents must be complete meanings of the same width")
         object.__setattr__(self, "constituents", children)
+        object.__setattr__(self, "_role_mask_host", host_flags)
+        object.__setattr__(self, "_open_slots_default", None)
+
+    def role_mask_flags(self) -> tuple[bool, bool, bool]:
+        """Cached host boolean occupancy flags for the three canonical roles."""
+        flags = self.__dict__.get("_role_mask_host")
+        if flags is None:
+            flags = tuple(bool(x) for x in self.role_mask.tolist())
+            object.__setattr__(self, "_role_mask_host", flags)
+        return flags
 
     def annotated(self, *, bindings=None, extension=...):
         """Attach closing metadata to the same, already formed numerical operands."""
         result = copy(self) if _owned_metadata.get() is not None else replace(self)
         if bindings is not None:
             object.__setattr__(result, 'bindings', _owned_tuple(bindings))
+            object.__setattr__(result, '_open_slots_default', None)
         if extension is not ...:
             object.__setattr__(result, 'extension', extension)
         return result
@@ -272,7 +312,12 @@ class ConceptualMeaning:
     def snapshot(self):
         """Give a published reader independent storage for the established operands."""
         if _owned_metadata.get() is None:
-            return replace(self)
+            result = replace(self)
+            if "_role_mask_host" in self.__dict__:
+                object.__setattr__(result, "_role_mask_host", self.__dict__["_role_mask_host"])
+            if "_open_slots_default" in self.__dict__:
+                object.__setattr__(result, "_open_slots_default", self.__dict__["_open_slots_default"])
+            return result
         result = copy(self)
         object.__setattr__(result, 'roles', self.roles.clone())
         object.__setattr__(result, 'role_mask', self.role_mask.clone())
@@ -281,7 +326,10 @@ class ConceptualMeaning:
     @classmethod
     def from_payload(cls, payload, *, depth, layout, role_mask=None, **metadata):
         roles, occupied = _role_layout(payload, depth, layout, role_mask)
-        return cls(roles, occupied, **metadata)
+        result = cls(roles, occupied, **metadata)
+        if role_mask is None:
+            object.__setattr__(result, "_role_mask_host", tuple(i < int(depth) for i in range(3)))
+        return result
 
     @classmethod
     def from_description(cls, value, **metadata):

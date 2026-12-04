@@ -554,10 +554,21 @@ class ReferenceClose(nn.Module):
                 width = min(native_a.numel(), native_b.numel())
                 initial = torch.maximum(self.coordinates(native_a)[:width],
                                         self.coordinates(native_b)[:width])
-                def new_support(member):
-                    value = member['content'][:width]
-                    return bool(((value >= .3) & (initial[:value.numel()] < .3)).any())
-                newer_a, newer_b = [x for x in a if new_support(x)], [x for x in b if new_support(x)]
+                def _filter_new_support(members):
+                    if not members:
+                        return []
+                    by_w = {}
+                    for idx_m, member in enumerate(members):
+                        val = member['content'][:width]
+                        by_w.setdefault(val.numel(), []).append((idx_m, val))
+                    keep = [False] * len(members)
+                    for w, items in by_w.items():
+                        stacked = torch.stack([v for _, v in items], dim=0)
+                        flags = ((stacked >= .3) & (initial[:w] < .3)).any(-1).tolist()
+                        for (idx_m, _), flag in zip(items, flags):
+                            keep[idx_m] = flag
+                    return [m for m, k in zip(members, keep) if k]
+                newer_a, newer_b = _filter_new_support(a), _filter_new_support(b)
                 common = any(any(bool(coverage == 1) for coverage in
                     match(x['match_value'], y['match_value'], codebook=owner.similarity_codebook))
                     and predicate(x) == predicate(y) for x in newer_a for y in newer_b)

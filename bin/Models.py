@@ -8778,6 +8778,10 @@ class BasicModel(BaseModel):
     def _refresh_compiled_host_stage(self, batch_size, device, input_data=None):
         """Refresh host staging and lookup caches used by compiled regions/graphs."""
         _ensure_grad_anchors(device)
+        _where_reg = getattr(self, 'where_registry', None)
+        if _where_reg is not None:
+            _ = _where_reg.grid
+            _where_reg._box_table(device)
         owner = self._concept_owner()
         if owner is not None and getattr(owner, 'definitions', None) is not None:
             owner.definitions._ensure()
@@ -8890,6 +8894,10 @@ class BasicModel(BaseModel):
                             _exp = getattr(getattr(self, 'symbolSpace', None), 'expectation', None)
                             if _exp is not None:
                                 stage_symbol_bank(self, _exp)
+                            _where_reg = getattr(self, 'where_registry', None)
+                            if _where_reg is not None:
+                                _ = _where_reg.grid
+                                _where_reg._box_table(input_data.device)
                             if _compiling_exec:
                                 self._refresh_compiled_host_stage(
                                     len(input_data), input_data.device, input_data=input_data)

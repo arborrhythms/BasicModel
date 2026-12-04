@@ -180,13 +180,6 @@ def _build_model_and_data(model_path: Path, dataset: str, seed: int, cut_cache: 
         model, _ = BaseModel.from_config(cfg_resolved, data=TheData)
         _ensure_cut(model)
 
-    reg = getattr(model, "where_registry", None)
-    if reg is not None:
-        _ = reg.grid
-        param_dev = next((p.device for p in model.parameters()), target_device)
-        reg._box_table(target_device)
-        reg._box_table(param_dev)
-
     if util.TheCompileBackend != "none":
         model.enable_compiled_step()
     optimizer = model.getOptimizer()

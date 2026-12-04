@@ -12,7 +12,7 @@ import re
 import torch
 from architecture import WHERE_WIRES
 
-from Meaning import ConceptualMeaning
+from Meaning import ConceptualMeaning, _owned_metadata, require_sentence_tensor
 from AccessibleMind import Subsystem as Mind, check_access
 from QueryWork import QueryWorkBudget, QueryWorkExhausted, capture_limits
 from Taxonomy import capture_taxonomy, concept_reference
@@ -2334,8 +2334,7 @@ class GrammaticalThoughtRegistry:
             return predicate_point(relation, shape)
         row = _existing_row(self.space, reference)
         value = _payload_row(self.space, row)
-        if not bool(torch.isfinite(value).all()):
-            raise FloatingPointError('grammatical thought native payload must be finite')
+        require_sentence_tensor(torch.isfinite(value).all(), 'grammatical thought native payload must be finite', FloatingPointError)
         return value
 
     @staticmethod
@@ -2517,7 +2516,9 @@ class GrammaticalThoughtRegistry:
         from ThoughtReferences import open_slots
         slot = self._slot_for_operand(role)
         for source in sources:
-            if (not bool(source.role_mask[slot]) or
+            mask_flags = (source.role_mask_flags() if isinstance(source, ConceptualMeaning)
+                          else tuple(bool(x) for x in source.role_mask.tolist()))
+            if (not mask_flags[slot] or
                     any(open_role == slot for _, open_role in open_slots(source))):
                 # A pending site can retain a percept vector and occupancy.
                 # That placeholder is not a fixed operand of a new request.
@@ -2538,9 +2539,11 @@ class GrammaticalThoughtRegistry:
                     continue
             elif kind not in ('concept', 'meaning'):  # pragma: no cover - descriptor validation
                 raise AssertionError(f'unknown thought operand kind {kind!r}')
-            if (not torch.is_tensor(value) or value.ndim != 1
-                    or not bool(torch.isfinite(value).all())):
+            if not torch.is_tensor(value) or value.ndim != 1:
                 continue
+            if not (isinstance(source, ConceptualMeaning) and _owned_metadata.get() is not None):
+                if not bool(torch.isfinite(value).all()):
+                    continue
             return value, reference
         return None
 
@@ -2758,7 +2761,8 @@ class GrammaticalThoughtRegistry:
         """Recover one checked operation from a canonical VP and role mask."""
         if not isinstance(meaning, ConceptualMeaning):
             raise ValueError('thought execution requires a completed meaning')
-        if not bool(meaning.role_mask[1]):
+        mask_flags = meaning.role_mask_flags()
+        if not mask_flags[1]:
             raise ValueError('thought meaning has no grammatical VP')
         reference = concept_reference(meaning.role_refs[1])
         identity = next((identity for identity in self.identities
@@ -2771,11 +2775,11 @@ class GrammaticalThoughtRegistry:
         operation = self.operation_spec(semantic_id)
         occupied = tuple(
             role for role in operation.operand_roles
-            if bool(meaning.role_mask[self._slot_for_operand(role)]))
+            if mask_flags[self._slot_for_operand(role)])
         allowed_slots = {1} | {self._slot_for_operand(role)
                               for role in operation.operand_roles}
-        if any(bool(meaning.role_mask[index]) and index not in allowed_slots
-               for index in range(len(meaning.role_mask))):
+        if any(mask_flags[index] and index not in allowed_slots
+               for index in range(len(mask_flags))):
             raise ValueError('thought meaning has occupancy outside its structural role contract')
         signature = ThoughtSignature(operation, self.descriptors[semantic_id], occupied)
         open_reference_kind = 'chunk' if semantic_id == 'infer' else 'sym'

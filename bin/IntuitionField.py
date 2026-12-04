@@ -58,8 +58,9 @@ def read(owner, *, row, work):
     model._intuited[row] = prediction
     field = knowing(model)
     rows = inventory(owner)
-    ids = field.concept_ids.new_tensor([owner.concept_id_at_row(r) for r in rows])
-    lookup = {int(cid): index for index, cid in enumerate(ids)}
+    row_cids = [int(owner.concept_id_at_row(r)) for r in rows]
+    ids = field.concept_ids.new_tensor(row_cids)
+    lookup = {cid: index for index, cid in enumerate(row_cids)}
     evidence = field.evidence.new_zeros(len(rows), *field.evidence.shape[1:])
     # Preserve every existing order and stream; only this stream's basic
     # block receives the new independent evidence.

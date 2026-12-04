@@ -15600,11 +15600,15 @@ class ConceptualSpace(Space):
         store = alloc.layer()
         if getattr(store, '_thing_columns', False):
             store._symbol_members(device)
+        behind = self._behind_of(store)
+        cache_key = (store._column_key(), len(store._rows), getattr(store, '_record_revision', 0),
+                     self._order_caps(), behind is not None, device)
+        if store.__dict__.get('_closure_plan_key') == cache_key and '_closure_plan' in store.__dict__:
+            return
         S = int(store.nOutput)
         bias = store.bias_column()
         targets, sources, standing = [], [], []
         back_targets, back_sources = [], []
-        behind = self._behind_of(store)
         for row, column in zip(store._rows, store._cols):
             if column == bias:
                 standing.append(row)
@@ -15616,6 +15620,14 @@ class ConceptualSpace(Space):
             for source in store.column_rows(column):
                 targets.append(row)
                 sources.append(source)
+        # Compute closure round bound before fixed-shape padding.
+        parents = set(targets)
+        rounds = min(len(parents), 1 + len(parents.intersection(sources)))
+        levels = max(0, len(self._order_caps()) - 1)
+        if rounds > levels:
+            orders = {row: self._row_order(row) for row in parents.union(sources)}
+            if all(orders[source] < orders[target] for source, target in zip(sources, targets)):
+                rounds = levels
         # Fixed preallocation, so the staged plan keeps one shape between
         # sentences: a padded entry reads row S, which is never active.
         cap_s = max(16, int(self.nVectors))
@@ -15639,8 +15651,8 @@ class ConceptualSpace(Space):
         standing_t = torch.tensor(standing, dtype=torch.long, device=device)
         sources_t = torch.tensor(sources, dtype=torch.long, device=device)
         targets_t = torch.tensor(targets, dtype=torch.long, device=device)
-        rounds = max(0, len(self._order_caps()) - 1)
         store.__dict__['_closure_plan'] = (standing_t, sources_t, targets_t, rounds, delayed)
+        store.__dict__['_closure_plan_key'] = cache_key
 
     def _behind_of(self, store):
         """The store's :meth:`delayed_of_column` where the unit delay is on
@@ -15751,46 +15763,19 @@ class ConceptualSpace(Space):
 
         def closure():
             from FieldProjection import reachable_rows
-            if torch.compiler.is_compiling() and '_closure_plan' in store.__dict__:
-                standing_t, sources_t, targets_t, rounds, back = store.__dict__['_closure_plan']
-                delayed = None if back is None else self._reached_one_step_back(*back, B, device, opening, previous)
-                return reachable_rows(active, rows_t, standing_t, sources_t, targets_t, rounds, S,
-                                      delayed=delayed)
-            behind = self._behind_of(store)
-            cache_key = (store._column_key(), len(store._rows), getattr(store, '_record_revision', 0),
-                         self._order_caps(), behind is not None, device)
-            cached = store.__dict__.get('_closure_plan_cached')
-            if cached is not None and cached[0] == cache_key:
-                standing_t, sources_t, targets_t, rounds, back = cached[1]
+            held = store.__dict__.get('_closure_plan')
+            if torch.compiler.is_compiling() and held is not None:
+                standing_t, sources_t, targets_t, rounds, back = held
             else:
-                targets, sources, standing = [], [], []
-                back_targets, back_sources = [], []
-                bias = store.bias_column()
-                for row, column in zip(store._rows, store._cols):
-                    if column == bias:
-                        standing.append(row)
-                        continue
-                    if behind is not None and behind(column) is not None:
-                        back_targets.append(row)
-                        back_sources.append(behind(column))
-                        continue
-                    for source in store.column_rows(column):
-                        targets.append(row)
-                        sources.append(source)
-                # A shortest path never revisits a row. Each intermediate row
-                # must both read and be read, even in a cyclic legacy definition.
-                parents = set(targets)
-                rounds = min(len(parents), 1 + len(parents.intersection(sources)))
-                levels = len(self._order_caps()) - 1
-                if rounds > levels:
-                    orders = {row: self._row_order(row) for row in parents.union(sources)}
-                    if all(orders[source] < orders[target] for source, target in zip(sources, targets)):
-                        rounds = levels
-                standing_t = rows_t.new_tensor(standing)
-                sources_t = rows_t.new_tensor(sources)
-                targets_t = rows_t.new_tensor(targets)
-                back = (rows_t.new_tensor(back_sources), rows_t.new_tensor(back_targets)) if back_sources else None
-                store.__dict__['_closure_plan_cached'] = (cache_key, (standing_t, sources_t, targets_t, rounds, back))
+                behind = self._behind_of(store)
+                cache_key = (store._column_key(), len(store._rows), getattr(store, '_record_revision', 0),
+                             self._order_caps(), behind is not None, device)
+                if held is None or store.__dict__.get('_closure_plan_key') != cache_key:
+                    self._prepare_closure_plan_host(device)
+                    held = store.__dict__.get('_closure_plan')
+                if held is None:
+                    return active.new_zeros((S, B), dtype=torch.bool)
+                standing_t, sources_t, targets_t, rounds, back = held
             delayed = None if back is None else self._reached_one_step_back(*back, B, device, opening, previous)
             return reachable_rows(active, rows_t, standing_t, sources_t, targets_t, rounds, S,
                                   delayed=delayed)

@@ -82,8 +82,16 @@ def candidates(registry, root, active, current, records, descriptions=(), *, stm
     owner = getattr(registry, '_rule_owner', None)
     if owner is None:
         return requests
-    running = {name for name in dict.fromkeys(request.semantic_id for request in requests)
-               if bool(owner.runs(name))}
+    names = list(dict.fromkeys(request.semantic_id for request in requests))
+    if not names:
+        return ()
+    if hasattr(owner, 'rule_available') and hasattr(owner, 'rule_names'):
+        idx_t = owner.rule_available.new_tensor(
+            [owner.rule_names.index(name) for name in names], dtype=torch.long)
+        flags = owner.rule_available.index_select(0, idx_t).tolist()
+        running = {name for name, flag in zip(names, flags) if flag}
+    else:
+        running = {name for name in names if bool(owner.runs(name))}
     return tuple(request for request in requests if request.semantic_id in running)
 
 
@@ -111,7 +119,9 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
                      and not has_open_slots(item.request))]
     if 'output' in registry.executable_operation_ids:
         for operand in (*operands, *meanings, current):
-            if not has_open_slots(operand) and int(operand.role_mask.sum()) in (1, 3):
+            mask_len = (sum(operand.role_mask_flags()) if hasattr(operand, 'role_mask_flags')
+                        else int(operand.role_mask.sum()))
+            if not has_open_slots(operand) and mask_len in (1, 3):
                 requests.append(ThoughtOperationCandidate(registry.operation_spec('output'),
                     registry.form('output', operand)))
     if 'infer' in registry.executable_operation_ids:

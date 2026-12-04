@@ -41,16 +41,21 @@ def _index(stm, when, row):
 def held(stm, row):
     """Enumerating a menu neither reads nor retains an evicted chunk."""
     state = stm.state
+    live_items = [(index, item) for index, item in enumerate(stm._thought_contents[row]) if item is not None]
+    if not live_items:
+        return ()
+    read_t = state[chunks.READ]
+    idx = torch.tensor([i for i, _ in live_items], dtype=torch.long, device=read_t.device)
+    read_vals = (read_t[row, idx] > 0).tolist()
+    when_vals = state[chunks.WHEN][row, idx].tolist()
+    truth_vals = state[chunks.TRUTH][row, idx].tolist()
     result = []
-    for index, item in enumerate(stm._thought_contents[row]):
-        if item is None:
-            continue
-        when, view = item
-        stamp = state[chunks.WHEN].new_tensor(when)
-        if bool(state[chunks.READ][row, index] > 0) and torch.equal(state[chunks.WHEN][row, index], stamp):
+    for k, (_index, (when, view)) in enumerate(live_items):
+        stamp = [int(v) for v in when]
+        if read_vals[k] and when_vals[k] == stamp:
             meaning = view.read()
             result.append((when, with_slots(meaning, open_slots(meaning),
-                pair=state[chunks.TRUTH][row, index].tolist())))
+                pair=truth_vals[k])))
     return tuple(result)
 
 

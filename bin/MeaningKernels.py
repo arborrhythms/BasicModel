@@ -313,10 +313,6 @@ class MeaningAction(nn.Module):
         # Eager evaluation need not build a dense matrix for that masked path.
         # The compiled path retains the tensor-only general expression.
         neutral_basis = object_value is None and group is None
-        if not torch.compiler.is_compiling() and not self.modifier:
-            neutral_basis = ((object_value is None or
-                (object_present is not None and not bool(object_present.any())))
-                and (group is None or not bool((group >= 0).any())))
         if not self.modifier and neutral_basis:
             w = self.spectrum(verb)
             lanes = value.unflatten(-1, (2, -1))
