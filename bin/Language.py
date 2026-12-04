@@ -12322,6 +12322,14 @@ class LanguageSpace(nn.Module):
         second = held_refresh.gather(1,(operand_position+1).clamp_max(n-1)[:,None,None].expand(B,1,3))[:,0]
         first = torch.where(binding[:,None],held_refresh[:,-1],first)
         second = torch.where(((choice.kind == 1) & ~binding)[:,None],second,-1)
+        # A swap's position is the trace column of the binary rule that made
+        # the node it swaps (its head names that column's pair record:
+        # STMParse.apply), so that the reading replays it (ReadingIndex).
+        from Memory import RELATION
+        swapped = STMChunks.swap_node(chunks, choice.candidate)
+        made = STMChunks.gather(chunks[STMChunks.HEADS], swapped.clamp_min(0)[:, None])[:, 0]
+        made_column = torch.where((swapped >= 0) & (made[:, 0] == RELATION), (made[:, 1] - 1).div(2, rounding_mode='floor'), -1)
+        choice = choice._replace(position=torch.where(choice.kind == 3, made_column, choice.position))
         bind_read = torch.stack((bound_chunk,held(held_ids,tree_identity),held(held_timelines,tree_timeline)),-1)
         choice = choice._replace(held_refresh=torch.stack((first,second),1),
             held_bind=torch.where((binding & (bound_place >= 0))[:,None],bind_read,-1))

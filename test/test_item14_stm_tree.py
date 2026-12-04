@@ -7,6 +7,7 @@ inverse of a unary, ``next`` round the circle, and the two resets.
 """
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from Memory import STMChunks as C
@@ -262,3 +263,37 @@ def test_next_is_an_operator_of_the_inventory_and_runs(tmp_path, monkeypatch):
         assert bool(language.runs('next'))
     finally:
         model.End()
+
+
+def test_reading_replays_a_swap_of_the_node_it_names():
+    from ReadingIndex import ReadingIndex
+    language = SimpleNamespace(_compose_binary_rules=(SimpleNamespace(method_name='join'),))
+    # Shift 0, shift 1, join (action 2), shift 2, join (action 4), swap the
+    # node of action 2: the inner node, not the newest pair.
+    actions = torch.tensor([[0, -1, 0], [0, -1, 1], [1, 0, -1], [0, -1, 2], [1, 0, -1], [3, 0, 2]])
+    reading = ReadingIndex(actions, 3, language)
+    assert reading.operands[2] == (1, 0)
+    assert reading.operands[4] == (2, 3)
+    assert reading.roots == (4,)
+    assert reading.steps[5] == (3, 0, 2)
+    with pytest.raises(ValueError, match='binary rule made'):
+        ReadingIndex(torch.tensor([[0, -1, 0], [3, 0, 0]]), 1, language)
+
+
+def test_recorded_program_names_the_swapped_rule_by_its_action():
+    from ReadingIndex import recorded_program
+    # One sentence of two words, each with three rounds (columns 3w to
+    # 3w+2): the join at word 1's second round (column 4), and a swap at its
+    # third (column 5) naming the join's column.
+    W, S = 2, 3 * 2 + 2
+    kind = torch.full((1, S), -1)
+    op = torch.full((1, S), -1)
+    offsets = torch.full((1, S), -1)
+    kind[0, 4], op[0, 4] = 1, 0
+    kind[0, 5], op[0, 5], offsets[0, 5] = 3, 0, 4
+    active = torch.tensor([[True, True]])
+    words, actions, targets, columns = recorded_program(
+        torch.tensor([[0, 1]]), active, torch.zeros(1, W, dtype=torch.long), active, kind, op, offsets,
+        torch.zeros(1, S, dtype=torch.bool), 2, 1, 2, 8, None, False)
+    steps = [tuple(row) for row in actions[0].tolist() if row[0] >= 0]
+    assert steps[2][0] == 1 and steps[3] == (3, 0, 2)
