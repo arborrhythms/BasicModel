@@ -111,6 +111,24 @@ class PerceptBank:
         object.__setattr__(self, 'where_meta', None)
         object.__setattr__(self, 'rows_read_meta', None)
 
+    def lookup_rows(self, rows, *, valid=None):
+        """Read held percept codes for ``rows`` from this sentence bank (no fallback)."""
+        from Meaning import require_sentence_tensor
+        rows = torch.as_tensor(rows, device=self.codes.device, dtype=torch.long)
+        valid = (torch.ones_like(rows, dtype=torch.bool) if valid is None
+                 else valid.to(device=rows.device, dtype=torch.bool))
+        if not self.rows:
+            require_sentence_tensor(~valid.any(), 'missing basic percept in sentence bank')
+            return self.codes.new_zeros(*rows.shape, self.width)
+        names = self.row_ids.to(device=rows.device)
+        codes_table = self.codes.to(device=rows.device)
+        if len(self.rows) > 1 and any(a > b for a, b in zip(self.rows, self.rows[1:])):
+            names, order = torch.sort(names)
+            codes_table = codes_table.index_select(0, order)
+        at = torch.searchsorted(names, rows.contiguous()).clamp_max(names.shape[0] - 1)
+        require_sentence_tensor((~valid | (names[at] == rows)).all(), 'missing basic percept in sentence bank')
+        return torch.where(valid[..., None], codes_table[at], 0.)
+
 
 @dataclass(frozen=True)
 class Attended:
@@ -2631,8 +2649,14 @@ class BasicPercepts(nn.Module):
                 lanes[n] = self.pi(torch.stack(lanes), (row,), members)[0]
         return torch.stack(lanes)
 
-    def lookup_rows(self, rows, *, valid=None, candidates=None):
+    def lookup_rows(self, rows, *, valid=None, candidates=None, from_bank=False):
         from Meaning import require_sentence_tensor
+        if from_bank:
+            bank_fn = getattr(self, '_active_sentence_bank_fn', None)
+            bank = None if bank_fn is None else bank_fn()
+            if bank is None or bank.codes is None:
+                raise ValueError('no active sentence percept bank')
+            return bank.lookup_rows(rows, valid=valid)
         rows = torch.as_tensor(rows, device=self.value_codes.device, dtype=torch.long)
         valid = torch.ones_like(rows, dtype=torch.bool) if valid is None else valid
         require_sentence_tensor((~valid | ((rows >= 0) & (rows < len(self.index)))).all(),

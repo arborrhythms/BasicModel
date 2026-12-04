@@ -35,7 +35,7 @@ def opened_bank(model, monkeypatch, text):
         read(model, text)
     model.End()
     bank = banks[-1]
-    model._sentence_bank = bank
+    model.perceptualSpace.set_sentence_bank(bank)
     return bank
 
 

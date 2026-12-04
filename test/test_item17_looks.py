@@ -56,7 +56,7 @@ def held_banks(monkeypatch):
     banks, opened = [], FamiliarTier.open_sentence
     def recorded(model, sid, present, **kwargs):
         result = opened(model, sid, present, **kwargs)
-        banks.append(model._sentence_bank)
+        banks.append(model.perceptualSpace.sentence_bank(sid))
         return result
     monkeypatch.setattr(FamiliarTier, 'open_sentence', recorded)
     return banks
@@ -313,7 +313,7 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
         banks = held_banks(monkeypatch)
         read(model, 'alpha gamma')
         owner, bank = model._concept_owner(), banks[-1]
-        model._sentence_bank = bank   # the look reads the bank it is given
+        model.perceptualSpace.set_sentence_bank(bank)   # the look reads the bank it is given
         perception = owner.basic_percepts.read_bank(bank)
         alpha, gamma = word_rows(model, 'alpha', 'gamma')
         # Every concept of order zero reads its own row alone: its weights
@@ -420,7 +420,7 @@ def test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree(tmp
         banks = held_banks(monkeypatch)
         read(model, 'alpha gamma')
         owner, bank = model._concept_owner(), banks[-1]
-        model._sentence_bank = bank   # the look reads the bank it is given
+        model.perceptualSpace.set_sentence_bank(bank)   # the look reads the bank it is given
         perception = owner.basic_percepts.read_bank(bank)
         concepts = model._attention_word_concepts[:, :2]
         # The request is taken as a leaf.
@@ -652,7 +652,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         banks = held_banks(monkeypatch)
         read(model, 'qzv alpha xwpt')
         owner, bank = model._concept_owner(), banks[-1]
-        model._sentence_bank = bank
+        model.perceptualSpace.set_sentence_bank(bank)
         perception = owner.basic_percepts.read_bank(bank)
         # Its units: three runs of letters and the two delimiters between.
         stem = model.perceptualSpace._forward_input
@@ -801,7 +801,7 @@ def _short_in_long(model, banks, text, word, at, longer, holding):
     from test_item18_expect import read
     read(model, text)
     owner, bank = model._concept_owner(), banks[-1]
-    model._sentence_bank = bank
+    model.perceptualSpace.set_sentence_bank(bank)
     basic = owner.basic_percepts
     units = model.perceptualSpace._forward_input['unit_spans'][0]
     count = int((units[:, 1] > units[:, 0]).sum())

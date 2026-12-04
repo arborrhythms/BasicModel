@@ -7774,6 +7774,30 @@ class Space(SpaceCarrierMixin, nn.Module):
     activation   = None
     config_section = None  # set by subclasses
 
+    def set_sentence_bank(self, bank, sid=None):
+        """Store the active sentence PerceptBank on the perceptual space."""
+        self._sentence_bank = bank
+        if sid is not None and bank is not None:
+            self._sentence_banks[int(sid)] = bank
+        return bank
+
+    def sentence_bank(self, sid=None):
+        """Return the held sentence PerceptBank for ``sid`` or the active sentence."""
+        if sid is not None:
+            return self._sentence_banks.get(int(sid))
+        return self._sentence_bank
+
+    def release_sentence_banks(self):
+        """Release and drop all held sentence PerceptBanks."""
+        from BasicPercepts import BasicPercepts
+        seen = set()
+        for bank in list(self._sentence_banks.values()) + [self._sentence_bank]:
+            if bank is not None and id(bank) not in seen:
+                seen.add(id(bank))
+                BasicPercepts.release(bank)
+        self._sentence_banks = {}
+        self._sentence_bank = None
+
     def __init__(self, inputShape, spaceShape, outputShape, customVQ=True):
         """Initialize Space; allocate state for the class contract.
 
@@ -7832,6 +7856,8 @@ class Space(SpaceCarrierMixin, nn.Module):
             return inherit if raw == 0 else raw
         self.nInputDim = _resolve_io_dim("nInputDim", inputShape[1])
         self.nOutputDim = _resolve_io_dim("nOutputDim", outputShape[1])
+        self._sentence_bank = None
+        self._sentence_banks = {}
 
         self.reversible   = True
         self.processSymbols = TheXMLConfig.get("architecture.processSymbols")
@@ -10781,6 +10807,7 @@ class PartSpace(Space):
                 int(TheXMLConfig.space(section, 'basicPerceptCapacity', default=self.nVectors)))
         else:
             object.__setattr__(self, 'basic_percepts', self.percept_store.basic_percepts)
+        object.__setattr__(self.basic_percepts, '_active_sentence_bank_fn', self.sentence_bank)
         # The table of forms, by two links a row; text models only.
         self.form_links = None
         if self.percept_store is not None:

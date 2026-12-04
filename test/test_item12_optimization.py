@@ -1102,3 +1102,59 @@ def test_meaning_flags_open_slots_zero_tensor_reads_and_shared_closure_plan(monk
     _ = cs._bind_attended_concepts(active, rows_t)
     assert store.__dict__.get("_closure_plan") is first_plan
     assert "_closure_plan_cached" not in store.__dict__
+
+
+def test_perceptual_space_owns_sentence_bank_and_lookup_rows():
+    import Models
+    from BasicPercepts import PerceptBank
+    from data import Data
+
+    model, _ = Models.BaseModel.from_config(str(ROOT / "data/xor.xml"), data=Data())
+    ps = model.perceptualSpace
+    assert ps.sentence_bank() is None
+    assert "_sentence_bank" not in model.__dict__
+    assert "_sentence_banks" not in model.__dict__
+
+    # Build a synthetic PerceptBank and verify Space lifecycle + PerceptBank.lookup_rows.
+    codes = torch.tensor([[1.0, 0.25], [0.5, 0.75]], dtype=torch.float32)
+    bank = PerceptBank(
+        rows=(2, 5),
+        codes=codes,
+        span=torch.zeros((1, 2, 2), dtype=torch.long),
+        token=torch.zeros((1, 2), dtype=torch.long),
+        time=torch.zeros((1, 2), dtype=torch.long),
+        table=torch.zeros((1, 2, 4), dtype=torch.float32),
+        activity=torch.ones((1, 2), dtype=torch.float32),
+        where=torch.zeros((1, 1, 2), dtype=torch.long),
+        when=torch.zeros((1, 1, 2), dtype=torch.long),
+        width=2,
+        identity_width=1,
+    )
+    ps.set_sentence_bank(bank, sid=3)
+    assert ps.sentence_bank() is bank
+    assert ps.sentence_bank(3) is bank
+    assert "_sentence_bank" not in model.__dict__
+    assert "_sentence_banks" not in model.__dict__
+
+    # Direct bank.lookup_rows and BasicPercepts.lookup_rows(..., from_bank=True) read held bank cleanly.
+    got = bank.lookup_rows(torch.tensor([5, 2], dtype=torch.long))
+    assert torch.allclose(got, torch.tensor([[0.5, 0.75], [1.0, 0.25]], dtype=torch.float32))
+    got_bp = ps.basic_percepts.lookup_rows(torch.tensor([5, 2], dtype=torch.long), from_bank=True)
+    assert torch.allclose(got_bp, got)
+
+    # Missing row under bank lookup / from_bank=True must fail loudly (no fallback).
+    with pytest.raises(ValueError, match="missing basic percept in sentence bank"):
+        bank.lookup_rows(torch.tensor([99], dtype=torch.long))
+    with pytest.raises(ValueError, match="missing basic percept in sentence bank"):
+        ps.basic_percepts.lookup_rows(torch.tensor([99], dtype=torch.long), from_bank=True)
+
+    # Default from_bank=False resolves inventory/dictionary rows outside the held sentence bank.
+    if len(ps.basic_percepts.index):
+        inv_got = ps.basic_percepts.lookup_rows(torch.tensor([0], dtype=torch.long))
+        assert inv_got.shape == (1, ps.basic_percepts.width)
+
+    ps.release_sentence_banks()
+    assert ps.sentence_bank() is None
+    assert ps.sentence_bank(3) is None
+    with pytest.raises(ValueError, match="no active sentence percept bank"):
+        ps.basic_percepts.lookup_rows(torch.tensor([2], dtype=torch.long), from_bank=True)

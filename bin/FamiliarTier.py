@@ -500,12 +500,12 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     whole_spans = getattr(ws, '_staged_word_property_spans', None)
     analysed, _ = ws.concept_evidence_layout(raw, ws.inputShape[0])
     whole_spans = analysed if whole_spans is None else whole_spans.reshape(raw.shape[0], -1, 2)
+    ps.set_sentence_bank(None)
     bank = owner.cs_lookup((native.get('native_indices', native['indices']),
         native.get('native_part_spans', native['part_spans']),
         ws.subspace.what.primitive_properties, raw, whole_spans), brackets)
-    # The sentence's one lookup, held for its looks.
-    model.__dict__.setdefault('_sentence_banks', {})[int(sid)] = bank
-    model._sentence_bank = bank
+    # The sentence's one lookup, held in the perceptual space for its looks.
+    ps.set_sentence_bank(bank, sid=sid)
     # A row's image, where the batch has one, is read with the sentence.
     from ImagePercepts import read as read_opening
     field = read_opening(model, sid, bank)

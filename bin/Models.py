@@ -2270,6 +2270,8 @@ class BaseModel(Mereology, nn.Module):
             # per-order sparse weight Parameters grow (mirrors codebook growth).
             object.__setattr__(_cs, '_model', self)
             object.__setattr__(_cs, '_basic_percepts', self.perceptualSpace.basic_percepts)
+            object.__setattr__(self.perceptualSpace.basic_percepts, '_active_sentence_bank_fn',
+                               self.perceptualSpace.sentence_bank)
             _cs.basic_percepts.bind(self.wholeSpace.subspace.what)
             _cs.install_order_zero()
             # The definition store is a module of the space from its
@@ -14933,8 +14935,8 @@ class BasicModel(BaseModel):
         self._kept_path_output = None
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
-        self.__dict__.pop("_sentence_banks", None)
-        self._sentence_bank = None
+        if getattr(self, "perceptualSpace", None) is not None:
+            self.perceptualSpace.release_sentence_banks()
         self._sentence_episodes = {}
         self._input_reconstructions = {}
         self._last_sentence_understanding = None
@@ -16131,11 +16133,13 @@ class BasicModel(BaseModel):
             for space in self.spaces:
                 if hasattr(space, 'Reset'):
                     space.Reset()
+            if getattr(self, "perceptualSpace", None) is not None:
+                self.perceptualSpace.release_sentence_banks()
             # Release ended-document per-batch scratch dicts/lists and transient
             # unregistered tensors from BasicModel.__dict__.
             for _scratch_key in (
                 "_sentence_fields", "_sentence_understandings", "_sentence_open_fields",
-                "_sentence_banks", "_sentence_episodes", "_input_reconstructions",
+                "_sentence_episodes", "_input_reconstructions",
                 "_sentence_reconstructions", "_sentence_look_fields", "_sentence_done_fields",
                 "_sentence_departure", "_sentence_trial_costs", "_sentence_winners",
                 "_omission_targets", "_sentence_gradient_objectives",
@@ -21949,7 +21953,7 @@ class BasicModel(BaseModel):
                 # surface. A joined modality has its own coordinate range.
                 native = self.perceptualSpace._forward_input
                 surface = native.get('sentence_bytes')
-                bank = getattr(self, '_sentence_bank', None)
+                bank = self.perceptualSpace.sentence_bank()
                 # The open field snapshots these brackets. join() appends a
                 # reading when it adds a modality with its own coordinate range.
                 text_only = (bank is not None and self._concept_owner()._cs_field_where is bank.where
@@ -22865,11 +22869,7 @@ class BasicModel(BaseModel):
                     GrowthTrial.commit(growth, winner_indices)
             observations.clear()
             # Later reads of a retained bank must use current where/when entries.
-            from BasicPercepts import BasicPercepts
-            for bank in self._sentence_banks.values():
-                BasicPercepts.release(bank)
-            self._sentence_banks = {}
-            self._sentence_bank = None
+            self.perceptualSpace.release_sentence_banks()
             self._open_sentence_slot = None
             store = getattr(self.symbolSpace, 'ltm_store', None)
             if store is not None:

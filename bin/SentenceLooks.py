@@ -752,7 +752,7 @@ class Looks:
         self._compose_rounds, self._look_inputs, self._round_count = None, None, 0
         owner = model._concept_owner()
         opened = model._sentence_open_fields[self.sid]
-        bank = model._sentence_bank = model.__dict__.get('_sentence_banks', {}).get(self.sid)
+        bank = model.perceptualSpace.set_sentence_bank(model.perceptualSpace.sentence_bank(self.sid))
         concepts = model._attention_word_concepts[:, :state.known.shape[1]]
         B, W = state.known.shape
         live = (state.spans[..., 1] > state.spans[..., 0]) & self.present[:, None]

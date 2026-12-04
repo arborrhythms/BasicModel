@@ -45,17 +45,18 @@ def held(stm, row):
     if not live_items:
         return ()
     read_t = state[chunks.READ]
+    when_t = state[chunks.WHEN]
     idx = torch.tensor([i for i, _ in live_items], dtype=torch.long, device=read_t.device)
-    # Single int64 sync for read flag + 4 exact timestamp coordinates.
+    # Single native-dtype sync for read flag + 4 exact timestamp coordinates.
     meta_vals = torch.cat(
-        ((read_t[row, idx] > 0).to(torch.int64)[:, None],
-         state[chunks.WHEN][row, idx].to(torch.int64)),
+        ((read_t[row, idx] > 0).to(when_t.dtype)[:, None], when_t[row, idx]),
         dim=-1,
     ).tolist()
     matched = [
         (k, live_items[k][0], live_items[k][1])
         for k, row_meta in enumerate(meta_vals)
-        if row_meta[0] and row_meta[1:] == [int(v) for v in live_items[k][1][0]]
+        if row_meta[0] != 0.0
+        and row_meta[1:] == torch.tensor(live_items[k][1][0], dtype=when_t.dtype, device="cpu").tolist()
     ]
     if not matched:
         return ()
