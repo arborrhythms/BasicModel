@@ -100,9 +100,11 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
     results = slots(records)
     meanings = tuple(result.evidence.get('meaning') for result in results)
     meanings = tuple(value for value in meanings if value is not None)
+    premises = ()
     if stm is not None and hasattr(stm, 'state'):
         from ThoughtChunks import held
-        resident = dict(held(stm, getattr(registry, '_thought_row', 0)))
+        premises = held(stm, getattr(registry, '_thought_row', 0))
+        resident = dict(premises)
         meanings = tuple(resident[when] if when in resident else value
             for value in meanings
             if (when := bindings(value).get('_chunk_when')) is None
@@ -125,8 +127,6 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
                 requests.append(ThoughtOperationCandidate(registry.operation_spec('output'),
                     registry.form('output', operand)))
     if 'infer' in registry.executable_operation_ids:
-        from ThoughtChunks import held
-        premises = () if stm is None or not hasattr(stm, 'state') else held(stm, getattr(registry, '_thought_row', 0))
         for where, premise in premises:
             from Intuition import held_terms
             terms = held_terms(premise)

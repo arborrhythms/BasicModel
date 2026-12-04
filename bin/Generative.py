@@ -110,8 +110,6 @@ def propose_actions(language, basis, valid, *, groups=None, terminal_valid=None,
         obj, has_object, group = torch.zeros_like(value), torch.zeros_like(direct), context['group']
         best = value.new_full(direct.shape, torch.inf)
         for op in vp_ops:
-            if not torch.compiler.is_compiling() and not bool((~direct & available[:, i]).any()):
-                continue
             verb, candidate, found = language._bounded_binary_reconstruction(
                 op, value, torch.zeros_like(value), direct, torch.zeros_like(direct),
                 codes, available & (~direct & available[:, i])[:, None], limit,

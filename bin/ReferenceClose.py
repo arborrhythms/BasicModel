@@ -536,6 +536,18 @@ class ReferenceClose(nn.Module):
         # distinguishing content can reconcile two initial names. Mere common
         # kind content at mint time supplies no such evidence.
         keys = list(groups)
+        _base_ge_cache = {}
+        _mem_ge_cache = {}
+        def _base_ge(key):
+            if key not in _base_ge_cache:
+                nat = baseline(key)
+                _base_ge_cache[key] = (None if nat is None else (self.coordinates(nat) >= .3).tolist())
+            return _base_ge_cache[key]
+        def _mem_ge(member):
+            mid = id(member)
+            if mid not in _mem_ge_cache:
+                _mem_ge_cache[mid] = (member['content'] >= .3).tolist()
+            return _mem_ge_cache[mid]
         for offset, left in enumerate(keys):
             if left not in groups:
                 continue
@@ -548,26 +560,16 @@ class ReferenceClose(nn.Module):
                 # collection contract that its selected identity will commit.
                 if len(contracts(left, a) | contracts(right, b)) != 1:
                     continue
-                native_a, native_b = baseline(left), baseline(right)
-                if native_a is None or native_b is None:
+                base_a, base_b = _base_ge(left), _base_ge(right)
+                if base_a is None or base_b is None:
                     continue
-                width = min(native_a.numel(), native_b.numel())
-                initial = torch.maximum(self.coordinates(native_a)[:width],
-                                        self.coordinates(native_b)[:width])
+                width = min(len(base_a), len(base_b))
+                init_ge = tuple(ba or bb for ba, bb in zip(base_a[:width], base_b[:width]))
                 def _filter_new_support(members):
-                    if not members:
-                        return []
-                    by_w = {}
-                    for idx_m, member in enumerate(members):
-                        val = member['content'][:width]
-                        by_w.setdefault(val.numel(), []).append((idx_m, val))
-                    keep = [False] * len(members)
-                    for w, items in by_w.items():
-                        stacked = torch.stack([v for _, v in items], dim=0)
-                        flags = ((stacked >= .3) & (initial[:w] < .3)).any(-1).tolist()
-                        for (idx_m, _), flag in zip(items, flags):
-                            keep[idx_m] = flag
-                    return [m for m, k in zip(members, keep) if k]
+                    return [
+                        member for member in members
+                        if any(mv and not iv for mv, iv in zip(_mem_ge(member)[:width], init_ge))
+                    ]
                 newer_a, newer_b = _filter_new_support(a), _filter_new_support(b)
                 common = any(any(bool(coverage == 1) for coverage in
                     match(x['match_value'], y['match_value'], codebook=owner.similarity_codebook))

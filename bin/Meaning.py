@@ -339,7 +339,12 @@ class ConceptualMeaning:
         Callers holding physical STM must use ``from_payload(layout='stm')``.
         """
         if isinstance(value, cls):
-            return replace(value, **metadata) if metadata else value
+            if not metadata:
+                return value
+            out = replace(value, **metadata)
+            if '_role_mask_host' in value.__dict__ and 'role_mask' not in metadata:
+                object.__setattr__(out, '_role_mask_host', value.__dict__['_role_mask_host'])
+            return out
         payload = value if torch.is_tensor(value) else torch.as_tensor(value, dtype=torch.float32)
         if payload.ndim == 1:
             payload = payload[None]

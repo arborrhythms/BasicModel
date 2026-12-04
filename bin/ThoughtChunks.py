@@ -46,16 +46,26 @@ def held(stm, row):
         return ()
     read_t = state[chunks.READ]
     idx = torch.tensor([i for i, _ in live_items], dtype=torch.long, device=read_t.device)
-    read_vals = (read_t[row, idx] > 0).tolist()
-    when_vals = state[chunks.WHEN][row, idx].tolist()
-    truth_vals = state[chunks.TRUTH][row, idx].tolist()
+    # Single int64 sync for read flag + 4 exact timestamp coordinates.
+    meta_vals = torch.cat(
+        ((read_t[row, idx] > 0).to(torch.int64)[:, None],
+         state[chunks.WHEN][row, idx].to(torch.int64)),
+        dim=-1,
+    ).tolist()
+    matched = [
+        (k, live_items[k][0], live_items[k][1])
+        for k, row_meta in enumerate(meta_vals)
+        if row_meta[0] and row_meta[1:] == [int(v) for v in live_items[k][1][0]]
+    ]
+    if not matched:
+        return ()
+    truth_idx = torch.tensor([slot_i for _, slot_i, _ in matched], dtype=torch.long, device=read_t.device)
+    truth_vals = state[chunks.TRUTH][row, truth_idx].tolist()
     result = []
-    for k, (_index, (when, view)) in enumerate(live_items):
-        stamp = [int(v) for v in when]
-        if read_vals[k] and when_vals[k] == stamp:
-            meaning = view.read()
-            result.append((when, with_slots(meaning, open_slots(meaning),
-                pair=truth_vals[k])))
+    for t_i, (_, _, (when, view)) in enumerate(matched):
+        meaning = view.read()
+        result.append((when, with_slots(meaning, open_slots(meaning),
+            pair=truth_vals[t_i])))
     return tuple(result)
 
 
