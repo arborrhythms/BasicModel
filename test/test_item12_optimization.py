@@ -266,15 +266,22 @@ def test_selected_sigma_empty_products_sentinel_and_symbol_table_fast_path():
     sigma_stub.place_kind = None
     assert SelectedSigma._products_at(sigma_stub, torch.device("cpu")) is None
 
-    # 2. SymbolTable.members uncovered fast path skips pi entries scan.
+    # 2. SymbolTable.member_rows / members uncovered fast path skips pi entries scan.
     table_stub = SimpleNamespace(
         capacity=4,
         brought=torch.tensor([10, 11, -1, -1], dtype=torch.long),
+        _made=[True, True, True, False],
         covered=0,
         pi=None,
     )
+    table_stub.is_made = lambda s: SymbolTable.is_made(table_stub, s)
+    table_stub.member_rows = lambda s: SymbolTable.member_rows(table_stub, s)
+    assert SymbolTable.member_rows(table_stub, 1) == [1]
+    assert SymbolTable.member_rows(table_stub, 2) == [2]
+    assert SymbolTable.member_rows(table_stub, 3) == []
     assert [int(x) for x in SymbolTable.members(table_stub, 1)] == [11]
     assert SymbolTable.members(table_stub, 2) == []
+    assert SymbolTable.members(table_stub, 3) == []
 
 
 def test_concept_placement_embed_opening_under_bfloat16_autocast():
