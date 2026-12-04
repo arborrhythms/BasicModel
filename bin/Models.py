@@ -6675,7 +6675,7 @@ class BasicModel(BaseModel):
         instance handles the call (subclass dispatch); the actual
         construction logic lives in ``BaseModel.create_from_config``.
         """
-        return super().create_from_config(config_path, model_type=model_type, data=data)
+        return super().create_from_config(config_path, model_type=model_type, data=data, target_device=target_device)
 
     def create(self, nInput, nPercepts, nConcepts, nSymbols, nWords=16, nOutput=32,
                bindingDepth=1,
