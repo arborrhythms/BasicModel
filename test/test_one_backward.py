@@ -241,16 +241,17 @@ def test_thought_and_generate_features_stay_detached_when_compose_is_live():
     semantic=torch.nn.Parameter(torch.tensor([.2,.3,.7,.6]))
     layer=OperationSelectionLayer(d_model=4)
     layer.separate_chooser=False
+    # The generate walk's choices are rows of the same chooser, made with its
+    # menu before any step of it.
+    layer.chooser.extend(0,2)
+    layer.configure_menu(layer._menu_rows,layer._look_menu_columns,
+                         torch.arange(2)+len(layer.chooser.tool_embedding))
     active=ConceptualMeaning.from_description(semantic)
     request=ConceptualMeaning.from_description(semantic*.7)
     logits=layer.thought_logits(active,(request,None))
     (-logits.log_softmax(-1)[0,0]).backward()
     assert semantic.grad is None
     assert any(p.grad is not None and p.grad.abs().sum()>0 for p in layer.parameters())
-    # The generate walk's choices are rows of the same chooser.
-    layer.chooser.extend(0,2)
-    layer.configure_menu(layer._menu_rows,layer._look_menu_columns,
-                         torch.arange(2)+len(layer.chooser.tool_embedding))
     features=torch.ones(1,2,8,requires_grad=True)
     layer.zero_grad(set_to_none=True)
     layer.generate_logits(semantic[None],features).square().sum().backward()
