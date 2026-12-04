@@ -356,12 +356,15 @@
          stem's input, a row's scene and its value beside the words), text
          out (an answer of bytes) and intensity out (an answer of values,
          the field's readout, OutputSpace.read_field). A kind whose key is
-         0 is refused: an input at prepInput, an answer when it is scored,
-         and at construction a stem that reads or answers only that kind.
-         A key at 1 lets the model read or answer the kind where its stem
-         has it: the numeric stem reads and answers intensities; a text
-         model reads words, and a scene or a value where it is given one,
-         and answers bytes and values. -->
+         0 is absent: words are read as no words, a scene or a value beside
+         them is not kept, a numeric input is read as no light (zeros); an
+         answer has no bytes (its values alone) or no values (the output
+         has no readout, and reads zeros), and a kind asked of an answer
+         that does not hold it is scored against nothing. A key at 1 lets
+         the model read or answer the kind where its stem has it: the
+         numeric stem reads and answers intensities; a text model reads
+         words, and a scene or a value where it is given one, and answers
+         bytes and values. -->
     <inputText>1</inputText>
     <inputIntensity>1</inputIntensity>
     <outputText>1</outputText>

@@ -126,8 +126,20 @@ Standing rules:
         operator and a walk whose every look misses pay the same silence, so nothing favours
         trying. Not built.
      2. *Two kinds of input and two of output*, text and intensity, "and parameters on the model
-        to specify which to enable" (plan §9.8). Today an intensity is an output only on the
-        numeric stem (XOR), and the text model refuses one as an answer.
+        to specify which to enable" (plan §9.8). *Built:* `inputText`, `inputIntensity`,
+        `outputText`, `outputIntensity` under `architecture` in `data/model.xml`, each 1 by
+        default. A kind whose key is 0 is absent, not refused: words are read as no words, no
+        scene or value is kept, a numeric input reads as no light; with `outputText` 0 the answer
+        is its values alone (`Output.values_only`), with `outputIntensity` 0 the output has no
+        readout and its values are zeros; a kind asked of an answer that does not hold it is
+        scored against nothing. A text model answers an intensity by the numeric stem's readout
+        (`OutputSpace.read_field`) and its squared error, and learns one
+        (`test_item14_text_and_intensity`). *Left:* the output's own `.where`, where an answer may
+        hold text at some places and intensities at others (plan §9.18, 2); the XOR of two
+        stated intensities answered by a text model; a row with nothing read in it (no words and
+        no scene) fails in the forward's readout (`pooled_over_readings`, a field of no concepts).
+        `test_item14_meta_concept` B scores the intensity as the word's answer; it fails next on
+        the intensity answered with the word, the meta-concept's part.
      3. *Membership read off the matrices* (plan §9.9). No one in the symbol table: "the spares PI
         matrix that operates on the symbols at every turn should have its weight matrix adjusted
         so that its weights are not sparse for that input", with a learned weight. The Sigma the

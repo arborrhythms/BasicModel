@@ -205,7 +205,7 @@
       <xs:element name="sceneShape" type="xs:string" minOccurs="0"/>
       <!-- The kinds a model reads and answers, each 0 or 1: text in,
            intensity in, text out, intensity out. A kind whose key is 0 is
-           refused, with a message that names the key. -->
+           absent from what the model reads or answers. -->
       <xs:element name="inputText" type="xs:boolean" minOccurs="0"/>
       <xs:element name="inputIntensity" type="xs:boolean" minOccurs="0"/>
       <xs:element name="outputText" type="xs:boolean" minOccurs="0"/>

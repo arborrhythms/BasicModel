@@ -13,6 +13,7 @@ def _sentence(supplied):
     root = chooser * codes
     class Head:
         field_readout = True
+        reads_field = True
         inputShape = (3, 2)
         def __init__(self):
             self.weight = torch.nn.Parameter(torch.ones(6))
@@ -43,7 +44,6 @@ def _sentence(supplied):
     model._forward_head = MethodType(BasicModel._forward_head, model)
     # As a built model with data/model.xml's outputText and outputIntensity of 1.
     model.answers_text = model.answers_intensity = True
-    model._refuse_answer_kinds = MethodType(BasicModel._refuse_answer_kinds, model)
     return model, ((), lang, ()), (codes, chooser, head.weight)
 
 

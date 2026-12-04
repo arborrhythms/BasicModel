@@ -515,7 +515,10 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
     ranks = {index: rank for rank, index in enumerate(used)}
     owners = owners.new_tensor([ranks.get(index, 0) for index in range(len(outputs))])[owners]
     def stack(name):
-        return select_padded([getattr(outputs[i], name) for i in used], owners)
+        # A part an answer does not hold (an answer of values alone has no
+        # bytes, concepts or percepts) is absent from the kept answer.
+        values = [getattr(outputs[i], name) for i in used]
+        return None if any(value is None for value in values) else select_padded(values, owners)
     derivation = rows[0].derivation
     if derivation is not None:
         derivations = [value.derivation for value in rows]
@@ -536,7 +539,7 @@ def keep_output(model, paths, selected, sid, *, active_winners=None):
     from SentenceField import select_fields
     result = AnswerConstruction(actual=stack('actual'), derivation=derivation,
         concepts=stack('concepts'), percepts=stack('percepts'), surface=stack('surface'),
-        byte_amounts=stack('byte_amounts') if rows[0].byte_amounts is not None else None,
+        byte_amounts=stack('byte_amounts'),
         trace=rows[0].trace, texts=tuple(value.texts[row] for row, value in enumerate(rows)),
         answer_field=(select_fields(answer_fields, owners) if all(f is not None for f in answer_fields)
                       else None))
