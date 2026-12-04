@@ -11809,6 +11809,14 @@ class LanguageSpace(nn.Module):
             if name in arity:
                 declare(i, thought_writes(name) or ())
         self.register_buffer('_operator_writes', writes, persistent=False)
+        # Every operator of the grammar is bound to the one place it reads
+        # and writes, opened by a round of the loop (``OperatorStores``).
+        from OperatorStores import OperatorStores
+        self.operator_stores = OperatorStores()
+        for adapter in (*getattr(operations, 'ops', ()), *getattr(operations, 'unary_ops', ())):
+            operator = getattr(adapter, 'gl', adapter)
+            if isinstance(operator, GrammarLayer):
+                operator.stores = self.operator_stores
         self.register_buffer('_unary_menu_columns', torch.tensor([names.index(name) for name in unary],
                              dtype=torch.long), persistent=False)
         chooser = getattr(operations, 'chooser', None)

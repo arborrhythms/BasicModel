@@ -2558,6 +2558,9 @@ class GrammarLayer(Layer):
     arity            = 1
     invertible       = False
     lossy            = False
+    # The stores the operator reads and writes where it is, bound by the
+    # language space (``OperatorStores``); none until then.
+    stores           = None
     space_role             = 'SS'
     reads_activation = False
 
@@ -3228,6 +3231,43 @@ class GrammarLayer(Layer):
                 f"{type(self).__name__}: expected last dim >= 2 "
                 f"(the .what bivector poles); got shape "
                 f"{tuple(x.shape)}")
+
+    def __call__(self, *operands, **options):
+        """With no operands the operator reads the end of the vine where it
+        is and writes its node there (:meth:`in_place`); with operands, its
+        kernel on them."""
+        if not operands and not options:
+            return self.in_place()
+        return super().__call__(*operands, **options)
+
+    def in_place(self):
+        """The operator with no operands (item 1.4; Alec, 2026-12-04): read
+        what it needs at the end of the vine of the stores it is bound to and
+        write its node there. A binary rule reads the last two entries, a
+        unary rule the last; where what it needs does not stand, nothing is
+        written. Returns ``[B]``, the rows written."""
+        stores = self.stores
+        if stores is None or not stores.is_open:
+            raise RuntimeError(f'{self.rule_name or type(self).__name__} has no open stores to write: '
+                               'a round of the loop opens them')
+        from OperatorStores import BINARY, SWAP, UNARY
+        if self.rule_name == 'bind':
+            # A referent is chosen among what MTM reaches, by the menu.
+            raise NotImplementedError('bind takes its referent from the round that chose it')
+        head = int(getattr(self, 'head_role', 0) or 0) or None
+        if int(self.arity) == 1:
+            value, present = stores.end()
+            made = self.compose_blocks(self.compose, value[:, None])[:, 0]
+            return stores.write(made, UNARY, present=present, arity=1)
+        if getattr(self, 'preserves_pair', False):
+            # Swap exchanges the sides of a node a binary rule made, wherever
+            # it is in the tree: the one whose value best matches what stands
+            # at the end of the vine.
+            value, _ = stores.end()
+            return stores.write(value, SWAP, present=stores.binary_node(), head_role=head)
+        older, newest, present = stores.pair()
+        made = self.compose_blocks(self.compose, older[:, None], newest[:, None])[:, 0]
+        return stores.write(made, BINARY, present=present, head_role=head)
 
     def compose(self, *operands):
         """Combine child operand(s) into a parent vector.

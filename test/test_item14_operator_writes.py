@@ -198,3 +198,85 @@ def test_a_compose_rule_applied_writes_the_tree_it_is_given_and_no_store(built):
         applied.append((name, kind))
     print('applied', applied)
     assert len(applied) == len(cases)
+
+
+def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(built):
+    """Called with no operands a rule reads the end of the vine of the stores
+    a round opened and writes its node there: the same tree as the rule's
+    kernel on the operands handed to it and its choice applied
+    (``STMChunks.apply_choice``), which is the path of the compose rounds.
+    No store of the model changes; the tree is where it was opened."""
+    language = built.languageSpace
+    layer = language.language_layer.operation_layer
+    stores = language.operator_stores
+    width = layer.d_model
+    generator = torch.Generator().manual_seed(2)
+    written_in_place = []
+    cases = [(rule.method_name, adapter, 3 if layer.pair_rewrites[i] else 1, layer.bind_rules[i])
+             for i, (rule, adapter) in enumerate(zip(language._compose_binary_rules, layer.ops, strict=True))]
+    cases += [(rule.method_name, adapter, 2, False)
+              for rule, adapter in zip(language._compose_unary_rules, layer.unary_ops, strict=True)]
+    for name, adapter, kind, bind in cases:
+        operator = adapter.gl
+        assert operator.stores is stores and not stores.is_open
+        given = list(tree(width, 2, (1,) if kind == 3 else ()))
+        # Two different entries (or the node a rule made) at the end.
+        given[C.BUFFER] = torch.rand(given[C.BUFFER].shape, generator=generator)
+        given = tuple(given)
+        kept = tuple(value.clone() for value in given)
+        before = snapshot(built)
+        stores.open(given)
+        try:
+            if bind or name == 'compound':
+                # bind's referent and compound's cases come from the round
+                # that chose them; neither is written here.
+                with pytest.raises((NotImplementedError, ValueError)):
+                    operator()
+                continue
+            with torch.no_grad():
+                rows = operator()
+        finally:
+            made = stores.close()
+        assert rows.tolist() == [True], name
+        assert not written(before, snapshot(built)), name
+        assert same(given, kept), f'{name} wrote the tree it was opened on'
+        # The path of the compose rounds: the kernel on the operands, then
+        # the choice applied.
+        newest, older = (C.gather(given[C.BUFFER], C.at(given, back)[:, None]) for back in (0, 1))
+        with torch.no_grad():
+            # Swap's value is what stands at the end of the vine: it names
+            # the binary node to exchange by content.
+            candidate = (newest if kind == 3 else adapter(older, newest) if kind == 1 else adapter(newest))[:, 0]
+        head = int(getattr(operator, 'head_role', 0) or 0) or None
+        expected = C.apply_choice(given, SimpleNamespace(
+            applied=torch.tensor([True]), kind=torch.tensor([kind]), position=torch.tensor([0]),
+            candidate=candidate, order=None, head_role=None if head is None else torch.tensor([head]),
+            stack_arity=torch.tensor([1 if kind == 2 else 2]), identity=None, chunk=None))
+        assert same(made, expected), name
+        assert not same(made, given), name
+        written_in_place.append(name)
+    print('written in place', written_in_place)
+    assert len(written_in_place) == len(cases) - 2
+
+
+def test_an_operator_with_no_operands_writes_nothing_where_what_it_reads_is_absent(built):
+    language = built.languageSpace
+    layer = language.language_layer.operation_layer
+    stores = language.operator_stores
+    width = layer.d_model
+    binary = next(adapter.gl for rule, adapter in zip(language._compose_binary_rules, layer.ops)
+                  if rule.method_name == 'part')
+    unary = next(adapter.gl for rule, adapter in zip(language._compose_unary_rules, layer.unary_ops)
+                 if rule.method_name == 'non')
+    for operator, words in ((binary, 1), (binary, 0), (unary, 0)):
+        given = tree(width, words)
+        stores.open(given)
+        try:
+            with torch.no_grad():
+                rows = operator()
+        finally:
+            made = stores.close()
+        assert rows.tolist() == [False] and same(made, given)
+    # No round has opened the stores: the operator refuses.
+    with pytest.raises(RuntimeError, match='no open stores'):
+        binary()

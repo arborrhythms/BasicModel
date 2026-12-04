@@ -46,7 +46,16 @@ Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item1
    percept store), and asserts that only the declared ones changed. The declared set per
    operator is one table in the code beside `operator_needs` (`bin/Language.py`, about line
    6535), read by the test.
-3. **Operators take no operands** (same ruling; not started): the operators in
+3. **Operators take no operands** (same ruling; Alec, 2026-12-04: "I like the operators writing in
+   place"). Begun: an operator of the grammar called with no operands (`GrammarLayer.__call__`,
+   `in_place`) reads the end of the vine of the stores it is bound to (`bin/OperatorStores.py`,
+   `LanguageSpace.operator_stores`) and writes its node there; a round opens the stores on the
+   row's tree and takes the tree back, so the loop's capture sees no tensor mutated. Checked
+   equal to the kernel on handed operands and its choice applied, for every compose rule but
+   `bind` and `compound` (their referent and cases come from the round that chose them). No
+   production caller uses it yet: the compose rounds still hand operands. It is called by the
+   loop in item 4; the operand face of each family goes once its callers are moved. Before:
+   the operators in
    `bin/Language.py` (`forward(self, left, right)`, `reverse(self, parent, ...)`) read the
    end of the vine and the conceptual activation where they are and write there. One
    operator family a commit (unary, binary compose, the generate side, the thought
