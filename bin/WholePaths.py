@@ -224,7 +224,9 @@ def not_trying(language, observation, count, like):
     loop = observation.get('operators')
     chance = like.new_zeros(len(like)) if loop is None else loop.first_done.to(like)
     none = count.eq(0).to(like)
-    return language.not_trying_cost * (none + chance - chance.detach())
+    # The difference is taken first: it is exactly zero, so the value is
+    # MAX_N or nothing with no rounding from the chance.
+    return language.not_trying_cost * (none + (chance - chance.detach()))
 
 
 def load_cost(model, observation, like):
