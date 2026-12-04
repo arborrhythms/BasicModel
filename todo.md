@@ -579,67 +579,67 @@ Standing rules:
      simple forgetting are this item's too, and it is likely to be split in two for two LLMs
      (Alec, 2026-12-01). To specify.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
-   the measurement. It is built before item 1.3 (Alec, 2026-12-03: "I think it makes most
-   sense to do 1.2 before 1.3"), and leaves alone the code that item 1.3 removes. Known at this entry: one worker of the default sweep crosses its 8 GiB limit
-   since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
-   and learned and the Sigma to be made sparse with admission, neither yet timed; the levers and
-   hot spots listed under item 1.
-   - **Solve-free SVD via Householder reflections (Alec, 2026-12-04).** For the temporal
-     verb map, parameterize the two orthogonal factors of `W = Q_out D Q_inᵀ` as
-     Householder products and learn the diagonal gains. Reverse with the same reflections
-     and `D⁺` (reciprocate nonzero gains and leave zero gains at zero). When support is
-     masked, construct both factors within the same active coordinates. The hypothesis is
-     better inversion than the solve-free LDU pass. Compare predecessor reconstruction
-     and forward prediction on the same held-out transitions, together with runtime and
-     peak memory. Include masked inputs. Use an SVD pseudoinverse as the numerical
-     reference on small blocks. [Temporal verb map](doc/plans/2026-12-04-new-proposal-for-language.md#learn-the-vp-across-changes)
-   - **Twenty sentences a second** (Alec, 2026-12-03; to be completed by Gemini;
-     [the speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md)). Training runs at about
-     2 sentences a second on this machine, and the time goes to host code, not arithmetic.
-     After a fresh profile, the steps are:
-     1. a whole sentence on the GPU without breaks, the immediate requirement ("we are working
-        on sentence compilation on gpu without breaks"). This includes the removal of Python
-        from the traced reading loop ("schedule it"): `closure()` in
-        `ConceptualSpace._bind_attended_concepts` uses `_closure_plan` in eager runs too, and
-        `test_basicmodel::test_xor_weights_change_after_one_epoch` and
-        `test_objective_ownership` fail until it does;
-     2. percepts looked up once and held by the perceptual space for the sentence;
-     3. the shared structures changed only between sentences, then the explore and exploit
-        paths run in parallel;
-     4. one sentence per row ("we probably want just one sentence per row"): `packSentences`,
-        the loop over sentence positions and the frozen copies of weights go, and the
-        optimizer steps once per brick;
-     5. a column of the brick as one occurrence of any modality ("Yes, occurrences"), a word
-        unit or a pixel alike, with the image's occurrences in the sentence's bank;
-     6. the batch chosen at runtime from an estimate of the memory footprint.
-
-     Reconstruction still runs on every sentence ("it's pretty important, so let's not do
-     this").
-   - **Moved from item 1.5** (Alec, 2026-11-28), computation by wiring, then lookups as one
-     matmul, whole/part folds as scatters, the percept pass per sentence
-     ([plan](doc/plans/2026-11-14-item1-5.md)); before item 1, which compiles what this builds.
-   - The priority set on 2026-11-26 (Alec): make exploration faster in ordinary training and
-     testing: one percept read per sentence; the opening bank and greedy prefix shared across a
-     sentence's alternatives; each path's parse and provisional memory private; one clock per
-     sentence; only the winner committed. First experiment, status not confirmed: four sentences
-     with three explorations each, the twelve lanes run together against the same departures run
-     serially; revert if it needs much bookkeeping or gives no speedup
-     ([plan](doc/plans/2026-11-14-item1-5.md#the-explore-paths-as-rows-of-the-batch-alec-2026-11-19)).
-   - Open since 2026-11-24: the input ladder reads learned span endpoints on the host, which
-     prevents whole-sentence capture ([handoff](doc/plans/2026-11-24-item1-5-handoff.md); [remaining
-     gates](doc/plans/2026-11-25-item1-5-claude-completion.md)). Item 1.4 now learns the cut, so the
-     ladder's endpoints are learned in more of its runs.
-   - Paused, status not confirmed: part 1, wiring steps B, D and E
-     ([document](doc/plans/2026-11-17-item1-6-zero-data-movement.md)); the five steps from the
-     profile, with item 1.8's list of capture breaks
-     ([plan](doc/plans/2026-11-14-item1-5.md#where-a-sentences-time-goes-and-five-steps-for-it-added-2026-11-19));
-     the percept lookup on the device by the set of a form's parts
-     ([plan](doc/plans/2026-11-14-item1-5.md#the-radix-trie-as-a-tensor-and-the-pi-in-its-place-alecs-question-2026-11-18));
-     item 1.75's part, test speed, looked at again now that item 1.6's second modality is in.
-   - Paused, status not confirmed: part 2, lookups, folds and the percept pass. Gates: `fullgraph`
-     compile of every rewritten brick, equal results against the current path, one before/after
-     timing on lesson-13 and the math chain with the July baseline retaken, no resize
-     ([FutureWork](doc/FutureWork.md#throughput-levers-for-the-serial-loop)).
+   the measurement; built before item 1.3 (Alec, 2026-12-03) and leaves alone the code that
+   item 1.3 removes. Default test/training target: `B=8` with `MODEL_COMPILE=inductor` on
+   `ArborStudio.local` using `data/BasicModel.xml`; reconstruction still runs on every sentence
+   ([speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md), [1.4→1.2 handoff](doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md), [benchmark
+   log](doc/benchmarks/2026-12-03-sentence-speed-baseline.md)). Ordered execution sequence:
+   1. **Step 1 — Use exclusively the canonical GPU-resident data structures (or their subfields), with zero data copies (Alec, 2026-12-04).**
+      Builds on the standing data-ownership rule ([Componentization](doc/Componentization.md#data-ownership-and-preallocated-tensor-contract)):
+      - *Memories:* `STM`, `MTM`, `LTM`.
+      - *Cognition:* percepts in perceptual space (`PerceptualSpace`), concepts in conceptual space (`ConceptualSpace`), and symbols in symbolic space (`SymbolSpace`), allowing access to their codebooks only through a `SubSpace` wrapper (`SubSpace` / `SubSpaceView`).
+      - *Model & defaults:* `BasicModel` holds minimal runtime state and reads the model file; `data/model.xml` stores all defaults for derived model files.
+      - *GPU-resident tensors only:* no data copies — read and write exclusively to preallocated tensors that stay on the GPU (retiring `PartSpace._sentence_banks` dict / monkey-patched lookup hook and remaining loose Python containers).
+   2. **Step 2 — Full compiled graph of a sentence without breaks (Alec, 2026-12-03/04).**
+      Capture a full sentence graph (`torch.compile` / Inductor) with zero `.item()`, `.tolist()`,
+      or other host-read / graph breaks (retiring the remaining Python orchestration in the
+      sentence loop and host reads of learned span endpoints in
+      `PartSpace._embed_ladder_word_major`). Since item 1.4 integration (`77dfa7626c`),
+      `Looks._run_compose_loop` is the sole look path (`Looks.step` was removed), so the four
+      look regions in `_enable_sentence_regions` sit unused until ported or replaced by full-loop
+      capture ([1.4→1.2 handoff §1](doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md#1-the-compiled-sentence-regions-and-the-one-loop)).
+   3. **Step 3 — Parallel explore/exploit in the main compose loop.** Keep shared-structure writes
+      between sentences so `explorePaths` runs in parallel as `paths × streams` rows inside
+      `Looks._run_compose_loop`'s carried state without `ThoughtTrialState` save/restore
+      (`WholePaths.output_only` tiling was removed in `37168ea0dd`;
+      [1.4→1.2 handoff §2](doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md#2-paths-one-process-and-where-a-path-axis-belongs)).
+   4. **Step 4 — No live `torch.linalg` solves & solve-free SVD via Householder reflections (Alec, 2026-12-04).**
+      Live non-`naive` forward, reverse, and training paths must not call `torch.linalg` solves
+      (`solve`, `solve_ex`, `solve_triangular`, `pinv`, `lstsq`); `torch.linalg` is permitted
+      only under the `<naive>true</naive>` Sigma/Pi debugging option and offline small-block SVD
+      unit-test references. Parameterize the temporal verb map as `W = Q_out D Q_inᵀ` using
+      Householder products and learned diagonal gains, reversing with `Q_in D⁺ Q_outᵀ`
+      (constructing both factors within the same active coordinates when masked; replacing
+      `MeaningKernels.py`'s `torch.linalg.solve_ex`) and comparing runtime, peak memory,
+      predecessor reconstruction, and forward prediction against small-block SVD in unit tests
+      — then head-to-head against 1.3's solve-free LDU once item 1.3 lands
+      ([Temporal verb map](doc/plans/2026-12-04-new-proposal-for-language.md#learn-the-vp-across-changes)).
+      Audit and retire remaining live non-`naive` `torch.linalg` solve/inverse sites
+      (`Language.py`, `Layers.py`, `IndependentComponents.py`, `PositiveEvidence.py`, `Spaces.py`).
+   5. **Step 5 — Runtime batch calibration fix & remaining memory/hotspot work.** Fix two-point
+      Brick-0 calibration (`bin/BatchSizing.py`) so it reflects the post-expansion codebook
+      footprint (`32768 -> 127082` rows; also resolve `data/model.xml` `<batchSize>64</batchSize>`
+      vs `data/BasicModel.xml` `<batchSize>0</batchSize>`). Trace the untraced 8 GiB worker
+      sweep limit since 1.4 if still reproducible, and time/address 1.4's untimed full/learned
+      first Pi, un-sparsified Sigma with admission, and item 1 hot spots toward the 20 sent/s
+      M4 Max goal.
+   - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
+     `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
+     (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits
+     hooks removed; optimizer steps once per brick); `<occurrenceCapacity>` + runtime brick width;
+     `Looks._run_compose_loop` single look loop (`Looks.step` removed) and shared `open_look`;
+     `BatchSizing.py` + `estimate_auto_batch_size` fallback (`3b4c98e579`) + `resize_streams`;
+     `RUN_LARGE` (`aa90bf9ca6`); Fix #1 (`GenerateOccupation` power-of-two bucketing, chunked
+     `match_symbols`, per-order active row growth) unblocking `B=8` eager (`0.282 sent/s`) and
+     Inductor (`0.249 sent/s`, pre-1.4-merge 8 regions) on `ArborStudio.local`.
+   - **Carried from item 1.5 (unconfirmed residue):** wiring steps B, D, E
+     ([zero-data-movement](doc/plans/2026-11-17-item1-6-zero-data-movement.md)); device percept
+     lookup by form parts and the five profile steps / item 1.8 capture breaks
+     ([item 1.5 plan](doc/plans/2026-11-14-item1-5.md)); item 1.75 test speed with the second
+     modality; gates (`fullgraph` compile, parity, before/after timing, no resize per
+     [FutureWork](doc/FutureWork.md#throughput-levers-for-the-serial-loop)); and open handoff
+     surfaces ([handoff](doc/plans/2026-11-24-item1-5-handoff.md),
+     [gates](doc/plans/2026-11-25-item1-5-claude-completion.md)).
 - **1.1. More work on the synthetic and multimodal math corpus** (Alec, 2026-11-28;
    [brief](doc/plans/2026-11-28-item1-1-math-corpus.md)). Builds on
    what item 1.6 landed (done and integrated; its design is in [the item 1.6
