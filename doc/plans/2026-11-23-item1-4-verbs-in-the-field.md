@@ -4929,6 +4929,10 @@ Asked: "May an operator class grow entries on things other than its formal argum
 
 Reading (Claude's, to be confirmed): the formal arguments are the operator's signature, and the signature bounds what the operator can change. An operator reads the conceptual activation, so an operator class may grow entries on symbols that are no formal argument. Certificate (c) of item 1.7 therefore holds for what a class states at its making, and for what its operator writes.
 
+Alec, later the same day:
+
+> It may be better to remove all arguments from the signature, and enforce the contract that they touch only certain datastructures by a unit test.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
