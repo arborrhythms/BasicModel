@@ -7978,6 +7978,23 @@ class Space(SpaceCarrierMixin, nn.Module):
         self.layers = nn.ModuleList()   # layer instances for paramUpdate() delegation
         self._register_requirements()
 
+    @torch.no_grad()
+    def resize_streams(self, batch):
+        """Reallocate per-stream buffers on their current device for ``batch`` streams."""
+        if '_priming_seen' not in self._buffers:
+            return
+        batch = int(batch)
+        if batch < 1:
+            raise ValueError(f'nStreams must be positive (got {batch})')
+        if batch == self.nStreams:
+            return
+        dev, dt = self._priming_seen.device, self._priming_seen.dtype
+        self.nStreams = batch
+        self.register_buffer('_priming_seen', torch.ones(batch, int(self.nVectors), device=dev, dtype=dt), persistent=False)
+        self.register_buffer('_expected_knowing', torch.zeros(batch, int(self.nVectors), 2, device=dev, dtype=dt), persistent=False)
+        self.register_buffer('_observed_knowing', torch.zeros(batch, int(self.nVectors), 2, device=dev, dtype=dt), persistent=False)
+        self.register_buffer('_desire', torch.zeros(batch, int(self.nVectors), device=dev, dtype=dt), persistent=False)
+
     def _adopt_subspace_modules(self):
         """Move durable Basis/Encoding registration from SubSpace to Space.
 
@@ -13008,6 +13025,22 @@ class ConceptualSpace(Space):
             self.concept_source_readout.concept_bias.zero_()
         self.layers.append(self.concept_source_readout)
         self.params += list(self.concept_source_readout.parameters())
+
+    @torch.no_grad()
+    def resize_streams(self, batch):
+        """Reallocate space stream buffers, STM, seen-row ledger, and delay stores for ``batch``."""
+        batch = int(batch)
+        if batch < 1:
+            raise ValueError(f'nStreams must be positive (got {batch})')
+        super().resize_streams(batch)
+        seen_cap = int(self.nVectors)
+        dev = self._priming_seen.device
+        if int(self._sentence_seen_rows.shape[0]) != batch:
+            self.register_buffer('_sentence_seen_rows', torch.full(
+                (batch, seen_cap), -1, dtype=torch.long, device=dev), persistent=False)
+        self.stm.resize_streams(batch, device=dev)
+        if self.percept_delay or self._delay_state('concept') is not None or self._delay_state('percept') is not None:
+            self.prepare_delay(batch, self.similarity_codebook.W.device)
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):

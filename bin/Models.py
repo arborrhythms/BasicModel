@@ -6667,6 +6667,62 @@ class BasicModel(BaseModel):
             dtype=torch.bool, device=TheDevice.get())
         return result
 
+    @torch.no_grad()
+    def resize_streams(self, batch):
+        """Resize all stream-allocated spaces, STM, SentenceStrata, and config for ``batch``."""
+        batch = int(batch)
+        if batch < 1:
+            raise ValueError(f'batchSize must be positive (got {batch})')
+        owner = self._concept_owner()
+        if (hasattr(owner, 'nStreams') and int(owner.nStreams) == batch
+                and int(self.cfg['architecture']['training']['batchSize']) == batch):
+            self._resolved_batch_size = batch
+            return
+        from Memory import ShortTermMemory
+        for mod in self.modules():
+            if mod is not self and not isinstance(mod, ShortTermMemory) and hasattr(mod, 'resize_streams'):
+                mod.resize_streams(batch)
+        owner = self._concept_owner()
+        dev = owner._priming_seen.device if hasattr(owner, '_priming_seen') else TheDevice.get()
+        cs = getattr(self, 'conceptualSpace', None)
+        for _cs in (*getattr(self, 'conceptualSpaces', ()), *([cs] if cs is not None else [])):
+            if hasattr(_cs, '_cs_open_field'):
+                object.__setattr__(_cs, '_cs_open_field', None)
+        isp = getattr(self, 'inputSpace', None)
+        ss = getattr(self, 'symbolSpace', None)
+        if cs is not None and isp is not None and ss is not None and hasattr(self, 'occurrence_capacity'):
+            _stage_words = int(self.occurrence_capacity)
+            from SentenceStrata import SentenceStrata
+            strata = SentenceStrata(
+                owner.nStreams, _stage_words, cs.stm.capacity,
+                cs.stm.concept_dim,
+                ss.ltm_store.percept_width,
+                relation_capacity=owner._concept_allocator.parts.capacity,
+                paths=1 + self.explore_paths,
+                episodic_concepts=ss.ltm_store.episodic_capacity,
+            )
+            if hasattr(strata, 'to'):
+                strata = strata.to(dev)
+            object.__setattr__(cs.stm, 'strata', strata)
+            from ThoughtStrata import bound_to_sentence
+            bound_to_sentence(cs.stm._thought_stores, _stage_words, cs.stm.strata.operators)
+            if hasattr(isp, 'configure_symbol_entries'):
+                isp.configure_symbol_entries(
+                    owner.nStreams, _stage_words,
+                    int(TheXMLConfig.space('ConceptualSpace', 'mtmPrepend', default=64)),
+                    cs.stm.concept_dim)
+                for _name in ('_symbol_entry_concepts', '_symbol_entry_positions', '_symbol_entry_streams'):
+                    _buf = getattr(isp, _name, None)
+                    if torch.is_tensor(_buf) and _buf.device != dev:
+                        setattr(isp, _name, _buf.to(dev))
+        self._answer_silence_mask = torch.zeros(owner.nStreams, dtype=torch.bool, device=dev)
+        if hasattr(self, '_clear_recall_history'):
+            self._clear_recall_history()
+        self.cfg['architecture']['training']['batchSize'] = batch
+        self._resolved_batch_size = batch
+        if isinstance(TheXMLConfig.data, dict) and 'architecture' in TheXMLConfig.data:
+            TheXMLConfig.data['architecture']['training']['batchSize'] = batch
+
     def _make_input_space(self, rawInputShape, spaceShape, inputShape, model_type):
         return InputSpace(rawInputShape, spaceShape, inputShape, model_type=model_type, data=self.data)
 
@@ -16239,6 +16295,14 @@ class BasicModel(BaseModel):
         Returns (output_loss, reconstruction_loss, all_predictions, last_reconstruction).
         """
         training = optimizer is not None
+
+        if (training and not getattr(self, "_preflight_active", False)
+                and (int(batchSize) == 0
+                     or (getattr(self, "_auto_batch_size", False)
+                         and not getattr(self, "_batch_size_calibrated", False)
+                         and int(batchSize) == int(getattr(self, "_resolved_batch_size", batchSize))))):
+            from BatchSizing import calibrate_model_batch_size
+            batchSize = calibrate_model_batch_size(self, optimizer, split=split)
 
         # LTM consolidation FU (Change 3, 2026-06-18): provision the unified
         # LTM from the XML <truthSet> LAZILY at the first runEpoch -- by which
@@ -26577,6 +26641,10 @@ class ModelFactory:
         if errors:
             raise ValueError(
                 "XML config inconsistencies:\n  - " + "\n  - ".join(errors))
+        _trn_cfg = arch.get("training", {}) if isinstance(arch, dict) else {}
+        if isinstance(_trn_cfg, dict) and "batchMemoryShare" in _trn_cfg:
+            from BatchSizing import validate_batch_memory_share
+            validate_batch_memory_share(float(_trn_cfg["batchMemoryShare"]))
 
         # Fire any requirements registered above at validate_config time, so
         # they surface as config errors *before* model construction, alongside

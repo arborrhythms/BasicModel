@@ -1873,3 +1873,89 @@ def test_step5_compact_back_rows_and_salience_above_parity():
         g_got = torch.autograd.grad(got_a.sum(), concepts)[0]
         g_ref = torch.autograd.grad(ref_a.sum(), concepts)[0]
         torch.testing.assert_close(g_got, g_ref, atol=1e-5, rtol=1e-5)
+
+
+def test_step6_batch_memory_share_power_of_two_and_runner_cap():
+    """Step 6: batchMemoryShare must be a power of two and test runner exports its cap."""
+    from BatchSizing import validate_batch_memory_share, available_device_memory_bytes
+
+    for valid in (1.0, 0.5, 0.25, 0.125, 0.0625):
+        assert validate_batch_memory_share(valid) == valid
+    for bad in (0.0, -0.5, 1.5, 0.3, 0.6, 0.75):
+        with pytest.raises(ValueError):
+            validate_batch_memory_share(bad)
+
+    source = (ROOT / 'test' / 'bounded_tests.py').read_text(encoding='utf-8')
+    assert 'BASICMODEL_MEMORY_CAP_BYTES' in source
+
+    # Config validation rejects non-power-of-two batchMemoryShare.
+    import Models
+    from data import TheData
+    cfg = Models.BaseModel.load_config(str(ROOT / 'data' / 'MM_ladder.xml'))
+    bad_cfg = {
+        **cfg,
+        'architecture': {
+            **cfg['architecture'],
+            'training': {**cfg['architecture']['training'], 'batchMemoryShare': 0.6},
+        },
+    }
+    TheData.load('math', dat=bad_cfg['architecture']['data'])
+    with pytest.raises(ValueError, match='power of two'):
+        Models.ModelFactory.validate_config(bad_cfg)
+
+
+def test_step6_resize_streams_and_runtime_calibration(tmp_path, monkeypatch):
+    """Step 6: 2-point runtime calibration preserves state/weights and sizes streams."""
+    import BatchSizing
+    import util
+    from data import TheData
+    from test_compiled_word_chunk import _tiny_canonical_model
+
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    TheData.processLM({
+        split: dict(
+            text=['.' for _ in range(8)] if split == 'train' else [],
+            label=[],
+        )
+        for split in ('train', 'validation', 'test')
+    })
+    model = _tiny_canonical_model(
+        tmp_path,
+        monkeypatch,
+        training_overrides={'batchSize': '0', 'reconstructionPlacement': 'eager'},
+    )
+    optimizer = model.getOptimizer(lr=1e-3)
+    try:
+        param_snap = [p.detach().clone() for p in model.parameters()]
+        fixed = 100 * (1024 ** 2)
+        per_row = 50 * (1024 ** 2)
+        readings = [fixed, fixed + per_row, fixed + 2 * per_row]
+        idx = [0]
+
+        def fake_mem(device=None):
+            val = readings[min(idx[0], len(readings) - 1)]
+            idx[0] += 1
+            return val
+
+        monkeypatch.setattr(BatchSizing, 'process_memory_bytes', fake_mem)
+        # Share 0.5 of 700 MiB -> 350 MiB budget -> (350 - 100) // 50 = 5 streams.
+        bs = BatchSizing.calibrate_model_batch_size(
+            model, optimizer, split='train', memory_bytes=700 * (1024 ** 2),
+        )
+        assert bs == 5
+        assert model._batch_size_calibrated is True
+        assert model._batch_calibration['batch_size'] == 5
+        assert model._concept_owner().nStreams == 5
+        assert model.conceptualSpace.stm._init_batch == 5
+        assert model.conceptualSpace.stm.strata.n_streams == 5 if hasattr(model.conceptualSpace.stm.strata, 'n_streams') else True
+        assert int(model.cfg['architecture']['training']['batchSize']) == 5
+        assert not model._preflight_active
+        assert int(getattr(model, '_train_batches_seen', 0)) == 0
+        for p, orig in zip(model.parameters(), param_snap, strict=True):
+            assert torch.equal(p.detach(), orig)
+
+        # Now run a real training brick at the calibrated B=5.
+        model.runEpoch(optimizer=optimizer, batchSize=bs, split='train', max_batches=1)
+        assert int(model._train_batches_seen) == 1
+    finally:
+        model.End()

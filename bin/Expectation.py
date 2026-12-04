@@ -579,6 +579,21 @@ class PerceptExpectation(nn.Module):
         self.register_buffer('last_expected', torch.zeros(streams, self.width))
         self.register_buffer('known', torch.zeros(capacity, dtype=torch.bool))
         self.register_buffer('updates', torch.zeros((), dtype=torch.long))
+
+    @torch.no_grad()
+    def resize_streams(self, batch):
+        """Reallocate per-stream expectation buffers on their current device for ``batch``."""
+        batch = int(batch)
+        if batch < 1:
+            raise ValueError(f'streams must be positive (got {batch})')
+        if int(self.context_count.shape[0]) == batch:
+            return
+        dev, dt = self.context_mean.device, self.context_mean.dtype
+        self.register_buffer('context_mean', torch.zeros(batch, self.width, device=dev, dtype=dt))
+        self.register_buffer('context_recent', torch.zeros(batch, self.width, device=dev, dtype=dt))
+        self.register_buffer('context_count', torch.zeros(batch, device=dev, dtype=torch.long))
+        self.register_buffer('last_expected', torch.zeros(batch, self.width, device=dev, dtype=dt))
+
     def history(self, batch):
         return PerceptHistory(self.context_mean[:batch], self.context_recent[:batch],
             self.context_count[:batch], self.last_expected[:batch], self.known)

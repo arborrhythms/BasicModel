@@ -6218,13 +6218,16 @@ class SparsePiLDU(SparseLDULayer):
         out_rows = torch.as_tensor(out_rows, dtype=torch.long, device=device).reshape(-1)
         compiling = torch.compiler.is_compiling()
         S = self.slot_diagonal.numel() if compiling else self._slots
-        if not S or (not compiling and not out_rows.shape[0]):
+        if not S or not out_rows.shape[0]:
             return torch.zeros(0, dtype=torch.long, device=device), y_sub.new_zeros(0, *y_sub.shape[1:])
         at = self.output_slot.to(device).index_select(0, out_rows.clamp(0, max(0, self.nOutput - 1)))
         live_out = (out_rows >= 0) & (out_rows < self.nOutput) & (at >= 0)
         x = y_sub.new_zeros(S + 1, *y_sub.shape[1:]).index_add(0, torch.where(live_out, at, S), y_sub)[:S]
         back = self.back(x) if compiling or self.nnz else torch.zeros_like(x)
         slots_in = self.slot_input[:S].to(device)
+        if compiling:
+            live_in = slots_in >= 0
+            return slots_in, torch.where(live_in.reshape(-1, *([1] * (back.ndim - 1))), back, 0.)
         held_slots = (slots_in >= 0).nonzero().flatten()
         if not held_slots.shape[0]:
             return torch.zeros(0, dtype=torch.long, device=device), y_sub.new_zeros(0, *y_sub.shape[1:])

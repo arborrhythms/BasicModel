@@ -111,7 +111,7 @@ def above(owner, concepts, *, charted=False, previous=None):
             continue
         layout = sigma._compact_layout(device)
         act_rows = layout['act_out_rows']
-        if not compiling and not act_rows.shape[0]:
+        if not act_rows.shape[0]:
             continue
         lo = store.order_start(order)
         target_act = values.index_select(0, lo + act_rows)
@@ -121,12 +121,16 @@ def above(owner, concepts, *, charted=False, previous=None):
         active_syms = layout['active_syms']
         if active_syms.shape[0]:
             own = sigma.owners().to(device).index_select(0, active_syms) if sigma.floating else active_syms
-            own = own[(own >= 0) & (own < store.nInput)]
-            cols = torch.unique(own, sorted=True) if own.shape[0] else torch.zeros(0, dtype=torch.long, device=device)
+            if compiling:
+                cols = torch.where((own >= 0) & (own < store.nInput), own, store.bias_column())
+            else:
+                own = own[(own >= 0) & (own < store.nInput)]
+                cols = (torch.unique(own, sorted=True) if own.shape[0]
+                        else torch.zeros(0, dtype=torch.long, device=device))
         else:
             cols = torch.zeros(0, dtype=torch.long, device=device)
         delayed_cur = (_get_delayed() if (has_delayed and cols.shape[0]
-                                          and bool((cols > store.bias_column()).any()))
+                                          and (compiling or bool((cols > store.bias_column()).any())))
                        else previous)
         lanes_sub = store.column_lanes_of(cols, values, delayed_cur)
         stand_act = sigma.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
@@ -142,9 +146,9 @@ def above(owner, concepts, *, charted=False, previous=None):
         difference = torch.where(active_act, difference, 0.)
         changed_cols, changed_vals = sigma.back_sparse(difference)
         mask = changed_cols < room
-        c_cols = changed_cols[mask]
-        c_vals = changed_vals[mask]
-        if not compiling and not c_cols.shape[0]:
+        c_cols = torch.where(mask, changed_cols, store.bias_column()) if compiling else changed_cols[mask]
+        c_vals = torch.where(mask.reshape(-1, *([1] * (changed_vals.ndim - 1))), changed_vals, 0.) if compiling else changed_vals[mask]
+        if not c_cols.shape[0]:
             continue
         # The change of each active column's value given to its lanes.
         held_sub = store.column_lanes_of(c_cols, values, None)
@@ -154,9 +158,17 @@ def above(owner, concepts, *, charted=False, previous=None):
         logs_sub = torch.log(given_sub.clamp_min(tiny)) - torch.log(held_sub.clamp_min(tiny))
         in_rows, moved_sub = pi.back_logs_at(c_cols, logs_sub)
         if in_rows.shape[0]:
-            own_sub = values.index_select(0, in_rows)
-            upd_sub = torch.where(moved_sub == 0, own_sub, torch.exp(torch.log(own_sub.clamp_min(tiny)) + moved_sub))
-            values = values.index_put((in_rows,), upd_sub)
+            if compiling:
+                valid = (in_rows >= 0) & (in_rows < room)
+                moved_full = values.new_zeros(room + 1, *values.shape[1:]).index_add(
+                    0, torch.where(valid, in_rows, room), moved_sub)[:room]
+                own = values[:room]
+                updated = torch.where(moved_full == 0, own, torch.exp(torch.log(own.clamp_min(tiny)) + moved_full))
+                values = torch.cat((updated, values[room:]))
+            else:
+                own_sub = values.index_select(0, in_rows)
+                upd_sub = torch.where(moved_sub == 0, own_sub, torch.exp(torch.log(own_sub.clamp_min(tiny)) + moved_sub))
+                values = values.index_put((in_rows,), upd_sub)
     return values
 
 
