@@ -4919,6 +4919,16 @@ list from a head node; there is one idea to generate from, "A tree composed of i
 relations lives at position 0"; swap is "on any pair within a binary operator"; a soft reset
 clears it at a sentence's end as today.
 
+#### 9.17.5.19 What an operator's arguments are for (Alec, 2026-12-04)
+
+Asked: "May an operator class grow entries on things other than its formal arguments?"
+
+> the answer here is twofold.
+> In some sense, the only point of the arguments is to display the restricted scope of the operators function. We hope the compiler will optimize it away.
+> SO, e.g., the operator should be reading from conceptual activation and writing to conceptual activation. that doesn't require an argument at all. but we want to restrict ourselves to a particular signature of what they can change.
+
+Reading (Claude's, to be confirmed): the formal arguments are the operator's signature, and the signature bounds what the operator can change. An operator reads the conceptual activation, so an operator class may grow entries on symbols that are no formal argument. Certificate (c) of item 1.7 therefore holds for what a class states at its making, and for what its operator writes.
+
 ### 9.17.6 Four further answers (Alec, 2026-11-27)
 
 Claude asked four things; Alec's answers in his words.
