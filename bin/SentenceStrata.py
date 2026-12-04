@@ -3,7 +3,7 @@ from dataclasses import replace
 import weakref
 
 import torch
-from architecture import WHERE_WIRES
+from architecture import WHERE_WIRES, WHEN_WIRES
 from torch import nn
 
 from Memory import STM0, OCCURRENCE, SYMBOL, RELATION
@@ -249,7 +249,7 @@ class Tree:
             # A row's .where and .when bands are its claims of place and
             # time: the reading's, or none (zero). A leaf's code holds other
             # values in those wires, which are no claim.
-            for band, offset, width in ((where, start - WHERE_WIRES, WHERE_WIRES), (when, start, 4)):
+            for band, offset, width in ((where, start - WHERE_WIRES, WHERE_WIRES), (when, start, WHEN_WIRES)):
                 if band is None:
                     points[:, offset:offset + width] = 0.
                 else:
