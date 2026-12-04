@@ -655,9 +655,24 @@ representation to an object, for which there is no initial basis."
   object-concept (page 112; one of the books attached to the author's ORCID
   record, [0000-0002-6570-7571](https://orcid.org/0000-0002-6570-7571)). In
   the model the two are tied concepts, each reading the other, with no
-  concept above them: `Interpret.define` states the reading, the dictionary
-  below is `DefinitionIndex`, read from the store's graph, and the sibling
-  search is `InterpretLayer.denotations`.
+  concept above them: the meta-concept is that mutual reading. "the meta
+  concept is a result of identity, when a implies b and b implies a (where
+  that implication is a link)" (Alec, 2026-11-27). A link "a implies b" is
+  an entry of b on a's column (`ConceptualSpace.implies`); where a is of
+  b's order or above, b's ladder is raised to one order above a and that
+  rung reads it, so two concepts that imply each other each read the other
+  through a rung one order above the greater of their orders
+  (`ConceptStore.mutual`). A link is stated (`Interpret.define` states both
+  at once) or learned: a sentence answered under supervision offers, for
+  each concept read in the field it answered from, the link from that
+  concept to the concept its answer names (the word of a text answer, the
+  order-zero concept of the level of an answer of one value), on trial in
+  MTM (`MediumTermMemory.imply`); one offered as often as MTM's promotion
+  count (`conceptMintCount`) is stated at the sentence's end
+  (`ConceptualSpace.observe_implications`). Conditioning in both
+  directions, the word answered by its object and the object by its word,
+  so ties the two. The dictionary below is `DefinitionIndex`, read from the
+  store's graph, and the sibling search is `InterpretLayer.denotations`.
 - **A symbol of one concept.** "The symbol of a single concept is admissible,
   and perhaps necessary for a zero-D thing."
 - **Who makes a symbol.** Symbols are held apart from concepts and have no
@@ -680,7 +695,7 @@ representation to an object, for which there is no initial basis."
   word-object meta-concepts, because those are concsistently associated.
   there isnt a statistic that will magically produce identity across
   independent tokens." (The meta-concept is, in the model, the tie of word
-  and object.) Helen Keller could feel the letters w-a-t-e-r spelled
+  and object, learned from links offered by answered sentences, above.) Helen Keller could feel the letters w-a-t-e-r spelled
   into her hand, and she could feel water; for weeks the two were unrelated.
   At the well-house the word was spelled into one hand while water ran over
   the other, and the two became one thing (Keller 1903; Percy 1975). The word
