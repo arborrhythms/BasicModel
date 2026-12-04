@@ -1304,6 +1304,16 @@ code must use the `rp_*` primitives.
 **Role.** Receives the raw source buffer and lifts it into the model's
 internal working dimensionality.
 
+**Two kinds of input.** A row is text (its words) and intensities (the
+numeric stem's input, a scene and a value beside the words), each read
+where its key is 1: `architecture.inputText` and
+`architecture.inputIntensity` (`reads_text`, `reads_intensity`). A kind
+whose key is 0 is not read: `prepInput` reads the row as no words, keeps no
+scene and no value, and reads a numeric input as no light (zeros). Where
+both are read, a word and a scene's pixels are read into the opening's one
+field, the word along x from (1, 0, 0) and the scene in its box off the
+axes (`ImagePercepts`).
+
 **Text mode forward.** Delegates tokenization to `Lex`, producing a span table
 of `(start, end, type)`. Each span $\to$ a vector with two components:
 
@@ -1776,8 +1786,23 @@ See [Mereology](Mereology.md#percept-code), [Logic.md](Logic.md) and
 
 ## OutputSpace
 
-**Role.** Maps symbolic (or syntactic) vectors to task targets. Four
-branches, selected at construction ([`bin/Spaces.py`](../bin/Spaces.py)):
+**Role.** Maps symbolic (or syntactic) vectors to task targets.
+
+**Two kinds of output.** An answer is text (its bytes, the field reversed
+to the percepts) and intensities (its values, the field's readout), each
+made where its key is 1: `architecture.outputText` and
+`architecture.outputIntensity`. A text model's answer carries the field it
+is made from (`AnswerConstruction.answer_field`), and the kind asked
+chooses what is scored (`BasicModel._output_target_cost`): a text against
+the bytes, values against the readout, each by the error the numeric stem
+and the text answer already use. With `outputText` 0 no bytes are made and
+the answer is its values alone (`Output.values_only`, trace
+`output:values`); with `outputIntensity` 0 there is no readout and the
+answer's values are zeros. A kind asked of an answer that does not hold it
+is scored against nothing: a text against no bytes put back, values
+against zeros; neither cost reaches a weight.
+
+Four branches, selected at construction ([`bin/Spaces.py`](../bin/Spaces.py)):
 
 - **Field readout** (`self.field_readout`), on every grammar file except
   one that declares the `pi` and `sigma` folds and no examination or
@@ -1786,7 +1811,9 @@ branches, selected at construction ([`bin/Spaces.py`](../bin/Spaces.py)):
   each evidence lane, and a bias, all zero at construction (`read_field`).
   A retired row's weights are zeroed (`retire_field_row`). The XOR proofs
   read 0 and 1 this way, as $x_1 + x_2 - 2\,(x_1 \wedge x_2)$ with signed
-  weights. With this branch `forward` is not used.
+  weights. With this branch `forward` is not used. The layer is made where
+  `architecture.outputIntensity` is 1; with 0 the output reads the field
+  (`reads_field`) and has no values: `read_field` gives zeros.
 - **Nonlinear / activation mode** (`<nonlinear>` on `<OutputSpace>`,
   `self.nonlinear_output`): an `InvertibleLinearLayer` acts on the scalar
   SYMBOL ACTIVATION vector (`[B, nSymbols] -> [B, nOutput]`), wrapped with
