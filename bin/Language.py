@@ -6267,16 +6267,14 @@ class MLPTransformChooser(nn.Module):
         R = int(tool_rows.shape[0])
         if R == 0 or Npos == 0:
             return slot.new_zeros(B, Npos, R)
-        # Factor the first linear projection over its four feature slices so we
-        # never allocate/compute the [B, Npos, R, D_in] concatenated GEMM.
-        w_slot, w_cand, w_tool, w_pos = self.mlp[0].weight.split(
-            (self.d_model, self.d_model, self.embed_dim, self.pos_dim), dim=1)
-        hidden = (
-            F.linear(slot, w_slot, self.mlp[0].bias).unsqueeze(2)
-            + (F.linear(cand, w_cand) if cand.dim() == 4 else F.linear(cand, w_cand).unsqueeze(2))
-            + F.linear(tool_rows, w_tool).view(1, 1, R, -1)
-            + F.linear(pos, w_pos).view(1, Npos, 1, -1)
-        )
+        slot_e = slot.unsqueeze(2).expand(B, Npos, R, self.d_model)
+        cand_e = (cand if cand.dim() == 4
+                  else cand.unsqueeze(2).expand(B, Npos, R, self.d_model))
+        tool_e = tool_rows.view(1, 1, R, self.embed_dim).expand(
+            B, Npos, R, self.embed_dim)
+        pos_e = pos.view(1, Npos, 1, self.pos_dim).expand(
+            B, Npos, R, self.pos_dim)
+        hidden = self.mlp[0](torch.cat([slot_e, cand_e, tool_e, pos_e], dim=-1))
         # Cast to the slot dtype so the computed path and the degenerate
         # zero fallbacks agree even under autocast (the MLP may emit
         # bf16/fp16; the fallbacks keep the input dtype).
