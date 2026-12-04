@@ -7761,7 +7761,7 @@ class WiringSelector:
         if not k:
             return result
         active_owners = owners.index_select(0, placed_idx)
-        chunk = max(1, min(self.CHUNK, (1 << 22) // max(1, int(placed_idx.numel()))))
+        chunk = max(1, (1 << 22) // max(1, int(placed_idx.numel())))
         for lo in range(0, S, chunk):
             hi = min(S, lo + chunk)
             d = torch.cdist(symbols[lo:hi], active_owners).square()
@@ -9061,17 +9061,14 @@ class ConceptStore(Layer):
         if held is not None and held[0] == key and held[1].device == device:
             return held[1]
         if not self._thing_columns:
-            orders = [0] * self.nInput
+            result = torch.zeros(self.nInput, dtype=torch.long, device=device)
         else:
-            orders = [-1] * self.nInput
-            for col in range(self.nInput):
-                thing = self.thing_of_column(col)
-                if thing is None or thing[0] != 'sym':
-                    continue
-                rows = self.thing_rows(thing)
+            orders = torch.full((self.nInput,), -1, dtype=torch.long)
+            for col in self.symbol_table.made():
+                rows = self.thing_rows(('sym', col))
                 if rows:
                     orders[col] = max(self.row_order(r) for r in rows)
-        result = torch.tensor(orders, dtype=torch.long, device=device)
+            result = orders.to(device)
         self.__dict__['_column_orders'] = (key, result)
         return result
 
@@ -9086,19 +9083,16 @@ class ConceptStore(Layer):
         device = self.owners.device
         if held is not None and held[0] == key and held[1].device == device:
             return held[1]
-        rows = [-1] * self.nInput
+        rows = torch.full((self.nInput,), -1, dtype=torch.long)
         if self._thing_columns:
-            for col in range(self.nInput):
-                thing = self.thing_of_column(col)
-                if thing is None:
-                    continue
-                if thing[0] == 'delayed':
-                    rows[col] = int(thing[1])
-                    continue
-                found = self.thing_rows(thing)
+            delayed = bool(self.__dict__.get('_delayed_columns'))
+            for col in self.symbol_table.made():
+                found = self.thing_rows(('sym', col))
                 if found:
                     rows[col] = int(found[0])
-        result = torch.tensor(rows, dtype=torch.long, device=device)
+                if delayed:
+                    rows[self._room + 1 + col] = col
+        result = rows.to(device)
         self.__dict__['_column_concepts'] = (key, result)
         return result
 
@@ -9542,27 +9536,25 @@ class ConceptStore(Layer):
             self.__dict__['_symbol_covered'] = table.covered
             return held[1]
         room, K = int(self._room), table.ENTRIES_PER_ROW
-        rows = [[-1] * K for _ in range(room)]
-        entries = [[-1] * K for _ in range(room)]
-        complete = [False] * room
+        rows = torch.full((room, K), -1, dtype=torch.long)
+        entries = torch.full((room, K), -1, dtype=torch.long)
+        complete = torch.zeros(room, dtype=torch.bool)
         pi = table.pi
         weights = pi.w(occupied_only=True).tolist() if pi.nnz else []
         members = {}
         for entry, (symbol, member) in enumerate(pi._entry_pairs[:pi.nnz]):
             if symbol == member or weights[entry] > 0:
                 members.setdefault(symbol, []).append((symbol != member, entry, member))
-        for symbol in range(room):
+        for symbol in table.made():
             found = sorted(members.get(symbol, ()))
-            if not table.is_made(symbol) or not found or found[0][0]:
+            if not found or found[0][0]:
                 continue
             # A member of the Pi is a row: input i is row i.
             complete[symbol] = all(table.is_made(member) for _, _, member in found)
             for k, (_, entry, member) in enumerate(found[:K]):
-                rows[symbol][k] = int(member)
-                entries[symbol][k] = entry
-        result =(torch.tensor(rows, dtype=torch.long, device=device).reshape(room, K),
-                  torch.tensor(entries, dtype=torch.long, device=device).reshape(room, K),
-                  torch.tensor(complete, dtype=torch.bool, device=device))
+                rows[symbol, k] = int(member)
+                entries[symbol, k] = entry
+        result = (rows.to(device), entries.to(device), complete.to(device))
         self.__dict__['_symbol_members_held'] = key, result
         self.__dict__['_symbol_covered'] = table.covered
         return result

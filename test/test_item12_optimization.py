@@ -1748,3 +1748,15 @@ def test_step5_concept_store_observe_and_column_lanes_at_parity():
     assert len(reads_sparse) == len(reads_dense) == 1
     for a, b in zip(reads_sparse[0], reads_dense[0], strict=True):
         torch.testing.assert_close(a, b, atol=1e-5, rtol=1e-5)
+
+    # 4. Unmade delayed columns stay -1 in column_concepts (nan owner position); made ones resolve.
+    from Layers import ConceptStore
+    sq = ConceptStore.square(8, symbols=8, delayed=True, blocks=(4, 4))
+    sq.symbol_table.principal(0, 10)
+    col_c = sq.column_concepts()
+    col_o = sq.column_orders()
+    pos = sq.owner_positions()
+    assert int(col_c[0]) == 0 and int(col_c[sq.delayed_column(0)]) == 0
+    assert int(col_c[5]) == -1 and int(col_c[sq.delayed_column(5)]) == -1
+    assert bool(torch.isnan(pos[sq.delayed_column(5)]).all())
+    assert int(col_o[0]) == sq.row_order(0) and int(col_o[5]) == -1
