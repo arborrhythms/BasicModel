@@ -400,6 +400,13 @@ Standing rules:
    basic phenomena from a point that need have no stored concept row: *the unicorn ran* is
    `extend(run(unicorn))`. It builds on item 1.4's field of concepts ([Extend](doc/Extend.md) is the
    operation as it stands; `compose_extend`, `generate_extend`, `ConceptSpread`, `Extension`).
+   - **New Proposal for Language (Alec, 2026-12-04).** Work through the distinct
+     [NP and VP learning proposal](doc/plans/2026-12-04-new-proposal-for-language.md).
+     Learn the NP across observed events and the VP through the expectation network that
+     predicts the selected participant’s symbols at T1 from its state at T0. Keep the noun
+     hierarchy at one time. Test automatic application on a held-out noun–verb pairing by
+     changing the verb or the selected participant and reading the predicted symbols from
+     the field. Use item 1.2’s solve-free verb factorization for the inversion comparison.
    - **To consider before implementation: verbs as operations**, moved from item 1.4 (Alec,
      2026-11-29: "The 'verbs as operations' part of this item should move to 1.3, as its work may
      change the way that verbs work"; [the item 1.4
@@ -577,6 +584,15 @@ Standing rules:
    since the item 1.4 builds, which stops the sweep (untraced); item 1.4 leaves the first Pi full
    and learned and the Sigma to be made sparse with admission, neither yet timed; the levers and
    hot spots listed under item 1.
+   - **Solve-free SVD via Householder reflections (Alec, 2026-12-04).** For the temporal
+     verb map, parameterize the two orthogonal factors of `W = Q_out D Q_inᵀ` as
+     Householder products and learn the diagonal gains. Reverse with the same reflections
+     and `D⁺` (reciprocate nonzero gains and leave zero gains at zero). When support is
+     masked, construct both factors within the same active coordinates. The hypothesis is
+     better inversion than the solve-free LDU pass. Compare predecessor reconstruction
+     and forward prediction on the same held-out transitions, together with runtime and
+     peak memory. Include masked inputs. Use an SVD pseudoinverse as the numerical
+     reference on small blocks. [Temporal verb map](doc/plans/2026-12-04-new-proposal-for-language.md#learn-the-vp-across-changes)
    - **Twenty sentences a second** (Alec, 2026-12-03; to be completed by Gemini;
      [the speed plan](doc/plans/2026-12-03-item1-2-sentence-speed.md)). Training runs at about
      2 sentences a second on this machine, and the time goes to host code, not arithmetic.
