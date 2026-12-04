@@ -15475,77 +15475,6 @@ class ConceptualSpace(Space):
             self._refresh_frozen_values_hook()
         return stated is not None
 
-    def note_answered(self, field, answers):
-        """A sentence answered under supervision: the field it answered from
-        (its field at ``done``) and the answer each stream was given, kept
-        until the sentence's end (:meth:`observe_implications`). Nothing is
-        read from the device here."""
-        self._answered = None if field is None else (field, tuple(answers))
-
-    def _answer_concept(self, value):
-        """The concept an answer names: a text answer's word
-        (:meth:`Interpret.InterpretLayer.word_for_form`); an answer of one
-        value the order-zero concept that the basic percept of its level
-        brought (:meth:`BasicPercepts.BasicPercepts.fall`). ``None`` where
-        there is none."""
-        if torch.is_tensor(value) and value.is_floating_point():
-            if value.numel() != 1:
-                return None
-            basic = getattr(self, 'basic_percepts', None)
-            if basic is None:
-                return None
-            level = int(basic.fall(value.reshape(())))
-            if not int(basic.level_seats[level]):
-                return None
-            row = _concept_alloc_of(self).brought.get(int(basic.atom(level)))
-            return None if row is None else self.concept_id_at_row(row)
-        if torch.is_tensor(value):
-            value = bytes(int(v) for v in value.reshape(-1).tolist() if 0 < int(v) < 256)
-        if isinstance(value, bytes):
-            value = value.decode('latin1')
-        if not isinstance(value, str) or not value:
-            return None
-        return self.interpret.word_for_form(value)
-
-    @torch.no_grad()
-    def observe_implications(self):
-        """The sentence's end: each concept read in the field a stream
-        answered from (its for lane above zero at some reading) is observed
-        to imply the concept its answer names, a link on trial in MTM
-        (:meth:`Memory.MediumTermMemory.imply`), unless the link is already
-        an entry. A link whose count reaches MTM's promotion count is
-        stated (:meth:`implies`). Two concepts each of which implies the
-        other read each other: tied (:meth:`Layers.ConceptStore.mutual`), a
-        word and its object where one is a word
-        (:class:`Definitions.DefinitionIndex`)."""
-        held, self._answered = self.__dict__.get('_answered'), None
-        if held is None or getattr(self, '_online_learning_frozen', False):
-            return
-        field, answers = held
-        ids = field.concept_ids.reshape(-1).tolist()
-        # Each concept's for lane at its strongest reading ``[concepts, B]``.
-        read = (field.evidence[..., 0].amax(-1) > 0).tolist()
-        store = _concept_alloc_of(self).layer(0)
-        for b, answer in enumerate(answers):
-            if answer is None or not read or b >= len(read[0]):
-                continue
-            consequent = self._answer_concept(answer)
-            row = None if consequent is None else self._concept_row_of(consequent)
-            if row is None:
-                continue
-            links = store.ladder_reads().get(store.ladder_origin(row), ())
-            antecedents = dict.fromkeys(
-                cid for cid, seen in zip(ids, read) if seen[b] and cid >= 0 and cid != consequent
-                and self._concept_row_of(cid) is not None
-                and store.ladder_origin(self._concept_row_of(cid)) not in links)
-            for antecedent in antecedents:
-                if self.mtm.imply(antecedent, consequent):
-                    try:
-                        self.implies(antecedent, consequent)
-                    except ConceptRowCapacityError:
-                        drops = self.__dict__.setdefault('_concept_admission_drops', {})
-                        drops['implication'] = drops.get('implication', 0) + 1
-
     def kind_entry(self, kind, member):
         """MTM's making from a statement of kind ("Felix is a cat"): the
         kind's pair with the member's own symbol (:meth:`things_reading`),
@@ -16010,7 +15939,6 @@ class ConceptualSpace(Space):
         store = None if alloc is None else alloc._layers.get(0)
         if store is not None and hasattr(store, 'admit_pending'):
             store.admit_pending()
-            self.observe_implications()
 
     def cs_read_percept_field(self, perception, *, publish=True, keep=True):
         """The order-zero concepts of the current open-attention percept field.

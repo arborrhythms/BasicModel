@@ -1750,9 +1750,6 @@ class MediumTermMemory(MemoryStore):
         self.mint_count = int(mint_count)
         # The readings of each form not yet nominated, by reading.
         self.sightings = {}
-        # The implications on trial (:meth:`imply`): ``{(antecedent,
-        # consequent): count}``, in the order offered.
-        self.implications = {}
         if (self.field_width < 1 or self.mint_count < 1
                 or (self.match_part is not None and not 0 < self.match_part <= 1)):
             raise ValueError('invalid familiar-tier construction bounds')
@@ -2562,30 +2559,10 @@ class MediumTermMemory(MemoryStore):
                             for timeline in entry.timelines)) for key, entry in self.entries.items()),
             names=tuple((mention, name.token, name.reading) for mention, name in self.names.items()),
             sightings=tuple((key, tuple(readings)) for key, readings in self.sightings.items()),
-            implications=tuple(self.implications.items()),
             word_pool=None if getattr(self, 'word_pool', None) is None else dict(
                 threshold=self.word_pool.threshold,
                 tensors={name: snapshot(value) for name, value in self.word_pool.state_dict().items()}),
             word_ties=None if getattr(self, 'word_ties', None) is None else self.word_ties.state())
-
-    def imply(self, antecedent, consequent):
-        """One observation that concept ``antecedent`` implies concept
-        ``consequent``: a candidate link on trial, counted. Returns whether
-        the count has reached the pool's promotion count (``mint_count``),
-        the link then leaving the trial to be stated. The pool holds at most
-        ``architecture.candidateCapacity`` links; a new one takes the place
-        of the least counted, the oldest of those first."""
-        key = int(antecedent), int(consequent)
-        count = self.implications.get(key, 0) + 1
-        if count >= self.mint_count:
-            self.implications.pop(key, None)
-            return True
-        if key not in self.implications:
-            room = int(TheXMLConfig.get('architecture.candidateCapacity'))
-            if len(self.implications) >= room:
-                del self.implications[min(self.implications, key=self.implications.get)]
-        self.implications[key] = count
-        return False
 
     def sight(self, key, reading):
         """Record one reading of a form not yet nominated; the number of
@@ -2608,7 +2585,6 @@ class MediumTermMemory(MemoryStore):
             self.word_pool.to(device=device)
         self.sightings = {} if state is None else {
             key: set(readings) for key, readings in state.get('sightings', ())}
-        self.implications = {} if state is None else dict(state.get('implications', ()))
         held = None if state is None else state.get('word_ties')
         if held is None:
             self.__dict__.pop('word_ties', None)

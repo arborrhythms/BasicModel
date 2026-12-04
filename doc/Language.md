@@ -663,15 +663,8 @@ representation to an object, for which there is no initial basis."
   rung reads it, so two concepts that imply each other each read the other
   through a rung one order above the greater of their orders
   (`ConceptStore.mutual`). A link is stated (`Interpret.define` states both
-  at once) or learned: a sentence answered under supervision offers, for
-  each concept read in the field it answered from, the link from that
-  concept to the concept its answer names (the word of a text answer, the
-  order-zero concept of the level of an answer of one value), on trial in
-  MTM (`MediumTermMemory.imply`); one offered as often as MTM's promotion
-  count (`conceptMintCount`) is stated at the sentence's end
-  (`ConceptualSpace.observe_implications`). Conditioning in both
-  directions, the word answered by its object and the object by its word,
-  so ties the two. The dictionary below is `DefinitionIndex`, read from the
+  at once). A word and its object are not associated by a parse; that
+  association is to come from sequence learning (item 1.3). The dictionary below is `DefinitionIndex`, read from the
   store's graph, and the sibling search is `InterpretLayer.denotations`.
 - **A symbol of one concept.** "The symbol of a single concept is admissible,
   and perhaps necessary for a zero-D thing."

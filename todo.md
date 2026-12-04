@@ -170,19 +170,20 @@ Standing rules:
         entry on a's column (`ConceptualSpace.implies`), the reader raised one order above what
         it reads, so two concepts that imply each other read each other through rungs one order
         above the greater of their orders; `createMetaConcepts` and its setting are gone. A link
-        is stated (`Interpret.define`, both ways) or learned: a sentence answered under
-        supervision offers, from each concept read in its field at `done`, the link to the
-        concept its answer names (a text answer's word; an answer of one value, the order-zero
-        concept of its level), on trial in MTM (`MediumTermMemory.imply`), stated at the
-        sentence's end once offered `conceptMintCount` times
-        (`ConceptualSpace.observe_implications`). Stages A and C pass; in B the alternation ties
-        the word and the intensity (round 2 of 6). *Left:* B's answer to the intensity is `''`:
-        a sentence with no word read (the intensity alone) has no clause, so its sentence state
-        is none, the answer has no meaning and the generate walk emits nothing, tied or not
-        (`WholePaths.fields`; the same after `define` and six answered rounds). A scene's reading
-        as an idea, which `interpret.reverse` would then name, is to be built. Every concept read
-        in an answered field is offered, the place concepts too, so a place comes to imply the
-        answers given at it.
+        is stated (`Interpret.define`, both ways). Stages A and C pass. *Left, waiting on item
+        1.3:* a link is not learned from a parse (Alec, 2026-12-03: "'Learning a link' right now
+        should come from sequence learning. Which is implicit (no MTM) ... word-object
+        association cannot depend on that, and explicit creation of part relationships should
+        probably be deferred until it is actually possible (which means that objects must be
+        identified and understood in the intensity field"), so stage B, the word and the
+        intensity tied by conditioning, waits on the sequence learning of item 1.3. *Thought
+        without words* (Alec, 2026-12-03; plan §9.17.5.18): a sentence with no word read (an
+        intensity alone) has no clause today, so its sentence state is none and nothing is
+        emitted (`WholePaths.fields`). The operators that need concepts and no words: `attend`;
+        `query` on LTM for a concept like the one `attend` found; `output`; `next`, "running one
+        system1 intuit step", probably an alias of `whole`, the end of the sequence an `exit`
+        from the routine; and `part`, the inverse step, "not necessarily an operator in animal
+        cognition". Not built.
      5. *Behaviour from LTM by way of the basic level* (plan §9.3). Moved to item 1.3 (Alec,
         2026-12-01), where it is the sequence learning over LTM. "LTM can be used to train the
         basic level network, and ... recursive application (with some measure of previous state
