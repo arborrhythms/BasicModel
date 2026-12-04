@@ -61,7 +61,32 @@ Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item1
    operator family a commit (unary, binary compose, the generate side, the thought
    operators), each checked equal to the commit before. The grammar's argument concepts
    (`PartsOfSpeech.formal_arguments`) are not part of this.
-4. **Compose rules applied by the loop (D5 parts i to iii):** the loop's rounds are the
+4. **Compose rules applied by the loop (D5 parts i to iii).** Read 2026-12-04, not built. What
+   a compose round does today is more than the rule: after the choice
+   (`choose_operation`) it writes the clause scope, the chunk journal
+   (`ChunkJournal.apply`), the case flow, the occupation flow, the provenance of wholes, the
+   parse pairs (`STMParse.apply`) and the trace slabs reconstruction and credit read
+   (`operation_values`, `action_slab`, `position_slab`, the log-probability slab), about thirty
+   carried tensors, in `stage_cs_lang` (`bin/Models.py`, the rounds from about line 23700).
+   The compiled path already has one round as a function, `_apply_round_step(round_idx, slot,
+   j_col_idx, carry, closing_flag=..., ...)` (about line 23514); the eager path beside it
+   repeats the same steps inline. The way in that keeps every reader:
+   - the round's choice (`OperationSelectionLayer.choose_look`, `bin/Language.py`) scores the
+     look operators only (`_look_menu_columns`); give it the compose rules' columns of the same
+     menu, held back by `LanguageSpace.needs`;
+   - where a row takes a compose rule, the loop's body (`Looks._run_compose_loop`) runs one
+     round of the existing machinery with that rule forced (`replay_action`), through a new
+     entry of `Looks.compose_state` beside `arrive`; the rule's node is written by the
+     operator's operand-free call (item 3), the bookkeeping by the round as today;
+   - an arrival deposits its word and takes no round (the three rounds after a word go), and
+     the closing rounds go; `done` ends the row;
+   - the trace keeps its layout while its readers are moved: a rule taken after word `w`
+     arrives is recorded in `w`'s next free slot of its three, a rule taken after the last
+     word in the closing slots. A row with no free slot is offered no compose rule: a limit
+     beyond the needs of spec 3.2, to go when reconstruction and credit read one action a
+     round.
+   Results will differ from the commit before by design (the model chooses when to compose);
+   it is accepted on lessons 1 to 3 of spec 3.6. Before: the loop's rounds are the
    budget (`attentionBudget`) with `done` ending a row by mask; the closing rounds join the
    same rounds; STOP goes.
 5. **Generate's choices as rounds of the loop (D3):** `_reconstruction_while_loop` in
