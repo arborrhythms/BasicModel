@@ -9348,8 +9348,10 @@ class ConceptStore(Layer):
         with torch.no_grad():
             view = self.bind(range(size))
             targets, columns = view._indices(device)
-            result = (view._inventory_edges.to(device), targets, columns,
-                      view._thing_seats.to(device), view._thing_complete.to(device))
+            # The view's addresses share one storage; a compiled loop takes
+            # no two inputs that alias, so each is held apart.
+            result = tuple(t.to(device).clone() for t in (
+                view._inventory_edges, targets, columns, view._thing_seats, view._thing_complete))
         self.__dict__['_inventory_indices'] = parent_rows, self.symbol_table, self._tensor_rows, stamp, result
         self.__dict__['_inventory_entries'] = result[0], view._thing_entries.to(device)
         self.__dict__.pop('_spread_indices', None)
@@ -9375,6 +9377,45 @@ class ConceptStore(Layer):
                       self._inventory_entries[1][columns, members])
             cached = self.__dict__['_spread_indices'] = topology[0], result
         return cached[1]
+
+    def priority_spread(self, inventory_rows, seat_priority, size):
+        """``|W| @ thing priority`` at the seats of each column of
+        ``inventory_rows`` (``[S, N]``, ``-1`` for none), as
+        :meth:`bind` of that column followed by :func:`thing_priorities`
+        and ``forward_linear_abs`` would give it: a thing's priority is its
+        member seats' greatest, nothing where its principal is not seated,
+        and an entry reads only where its row is seated (a repeated row at
+        its last seat). Read off the bound inventory of ``size`` rows
+        (:meth:`inventory_indices`) by tensor operations alone."""
+        S, N = seat_priority.shape
+        compiling = torch.compiler.is_compiling()
+        if (not self._thing_columns or self.values is None
+                or not (self.values.numel() if compiling else self.nnz)):
+            return seat_priority.new_zeros(S, N)
+        device = seat_priority.device
+        edges, rows, columns, members, complete = self.inventory_indices(size, device)
+        addresses = inventory_rows.to(device)
+        if addresses.ndim == 1:
+            addresses = addresses[:, None].expand(-1, N)
+        # Each row's seat in each column; row ``size`` stands for none.
+        valid = (addresses >= 0) & (addresses < size)
+        seats = torch.arange(S, device=device)[:, None].expand(-1, N)
+        seat_of_row = addresses.new_full((size + 1, N), -1).scatter_reduce(
+            0, torch.where(valid, addresses, size), torch.where(valid, seats, -1), reduce='amax')
+        T, K = members.shape
+        member_seats = seat_of_row.index_select(
+            0, torch.where(members >= 0, members, size).reshape(-1)).reshape(T, K, N)
+        padded = torch.cat((seat_priority, seat_priority.new_zeros(1, N)))
+        read = padded.gather(0, torch.where(member_seats >= 0, member_seats, S).reshape(T * K, N))
+        # A thing is read where it is whole and its principal is seated;
+        # the last column (the bias, or a concept one step back) reads none.
+        seated = complete[:, None] & (member_seats[:, 0] >= 0)
+        pole = torch.cat((read.reshape(T, K, N).amax(1) * seated.to(read), read.new_zeros(1, N)))
+        entry_seats = seat_of_row.index_select(0, rows)
+        weight = self.values.to(device).index_select(0, edges).abs().to(pole)
+        contrib = weight[:, None] * pole.index_select(0, columns) * (entry_seats >= 0).to(pole)
+        return seat_priority.new_zeros(S + 1, N).scatter_add(
+            0, torch.where(entry_seats >= 0, entry_seats, S), contrib)[:S]
 
 
     def bind(self, inventory_rows):

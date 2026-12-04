@@ -16319,7 +16319,6 @@ class ConceptualSpace(Space):
     def _compose_at_rows(self, a_0, caps, inventory, *, packed, previous=None):
         """Read each higher order at the seats selected for this look."""
         from ConceptEvidence import symbols
-        from Layers import thing_priorities
         ly = _concept_alloc_of(self).layer(0)
         S, B, L = sum(caps), a_0.shape[1], a_0.shape[2]
         n0 = int(a_0.shape[0])
@@ -16360,16 +16359,10 @@ class ConceptualSpace(Space):
             score = None
             if p_rel is not None:
                 with torch.no_grad():
-                    addresses = inventory
-                    hops = []
-                    for b in range(B):
-                        bound = self._concept_field_store(addresses[:, b] if addresses.ndim == 2 else addresses)
-                        # Each thing's priority is its concepts' greatest.
-                        pole = thing_priorities(bound, p_rel[:, b:b+1])
-                        pole = torch.cat((pole, pole.new_zeros(1, 1)))
-                        hop = bound.forward_linear_abs(pole)
-                        hops.append(hop)
-                    hop = torch.cat(hops, 1)
+                    # Each thing's priority is its concepts' greatest,
+                    # spread over the definitions' magnitudes, every row's
+                    # own seats at once.
+                    hop = ly.priority_spread(inventory, p_rel, int(self.nVectors))
                     score = p_rel[start:end] + hop[start:end]
                 rank = rank * (1 + score)
             _, topi = torch.topk(rank, min(int(caps[k]), count), dim=0)
