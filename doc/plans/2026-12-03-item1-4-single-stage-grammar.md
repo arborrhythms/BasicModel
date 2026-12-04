@@ -125,6 +125,19 @@ discourse):
 
 "Both choices are fine. 2 in particular suggests that recent LTM, STM entities that have been registered, and concepts are all available/accessible to MTM."
 
+On 2026-12-04, on what an operator's arguments are for (asked whether an operator class may
+grow entries on things other than its formal arguments):
+
+"the answer here is twofold. In some sense, the only point of the arguments is to display the restricted scope of the operators function. We hope the compiler will optimize it away. SO, e.g., the operator should be reading from conceptual activation and writing to conceptual activation. that doesn't require an argument at all. but we want to restrict ourselves to a particular signature of what they can change."
+
+"It may be better to remove all arguments from the signature, and enforce the contract that they touch only certain datastructures by a unit test."
+
+"that would ensure things were not copied around."
+
+Asked whether this means the operators' own call arguments (`forward(left, right)`,
+`reverse(parent, ...)`), built on this branch with the one loop: "(a) yes, on the trial
+branch with the one loop".
+
 ## 3. The design
 
 ### 3.1 One loop, one menu
@@ -297,6 +310,9 @@ Against `main`, on the same sentences and the same number of them:
    every row one word: the numeric models' per-word step and the eager branch of
    `compose_word`).
 4. The lessons of 3.6, and the measures of 3.7 written to `doc/benchmarks/`.
+
+Where each step stands, and the order of what is left, is in
+`doc/plans/handoff/2026-12-04-item1-4-handoff.md`.
 
 ### 4.1 Step 0: the toy, and what reads `.when` and `STACK`
 
