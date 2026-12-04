@@ -6635,6 +6635,13 @@ class OperationSelectionLayer(nn.Module):
         offset = self.chooser.n_copy
         rows = torch.cat((torch.arange(self.r_reduce + self.r_apply) + offset, self._look_operator_rows + offset))
         self.configure_menu(rows, torch.arange(looks) + self.r_reduce + self.r_apply)
+        # What the chooser reads of the activations over symbols: each lit
+        # symbol's code weighed by its two lanes (:func:`RequestRead.lit_symbols`),
+        # projected to the chooser's width. Drawn by the layer's own
+        # initialiser from a fork of the CPU stream, so that no module built
+        # after draws differently.
+        with torch.random.fork_rng(devices=[]):
+            self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
 
     def configure_menu(self, rows, look_columns, generate_rows=None):
         """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
@@ -6648,10 +6655,25 @@ class OperationSelectionLayer(nn.Module):
         self.register_buffer('_generate_rows', torch.as_tensor(() if generate_rows is None else generate_rows,
                              dtype=torch.long, device=device), persistent=False)
 
-    def tree_read(self, state):
-        """``[B, D]``, what the chooser reads of a row's STM tree ``state``,
-        detached: the value at the end of the vine with the mean of every
-        held node's value; zeros where the tree is empty or there is none."""
+    def tree_read(self, state, symbols=None):
+        """``[B, D]``, what the chooser reads for every operator: of a row's
+        STM tree ``state``, detached, the value at the end of the vine with
+        the mean of every held node's value (zeros where the tree is empty or
+        there is none); and of the activations over symbols, ``symbols`` =
+        ``(codes [B, K, Dc], lanes [B, K, 2])`` of the lit symbols, read by
+        index (:func:`RequestRead.lit_symbols`), each code weighed by each
+        lane, summed and projected (:attr:`symbol_projection`)."""
+        D = int(self.d_model)
+        read = self._read_tree(state)
+        if symbols is None:
+            return read
+        codes, lanes = symbols
+        codes = F.pad(codes.detach(), (0, max(0, D - codes.shape[-1])))[..., :D].to(self.symbol_projection.weight)
+        lanes = lanes.detach().to(codes)
+        held = torch.einsum('bkl,bkd->bld', lanes, codes).flatten(1)
+        return read.to(codes) + self.symbol_projection(held)
+
+    def _read_tree(self, state):
         D = int(self.d_model)
         if state is None:
             return self._menu_rows.new_zeros(1, D, dtype=torch.float32)
@@ -11780,14 +11802,15 @@ class LanguageSpace(nn.Module):
         needs = operator_needs(self._operator_needs, state, words_left, excluded=excluded)
         return needs & self.rule_available.to(needs.device)
 
-    def menu(self, state, words_left, *, previous_unary=None):
+    def menu(self, state, words_left, *, previous_unary=None, symbols=None):
         """One round's menu: ``scores`` ``[B, R]`` of every operator of
         :attr:`rule_names` by the one chooser, each reading the same state
-        of the row's STM tree (:meth:`OperationSelectionLayer.tree_read`);
+        of the row's STM tree and of the activations over symbols
+        ``symbols`` (:meth:`OperationSelectionLayer.tree_read`);
         ``needs`` (:meth:`needs`); and ``logits``, the scores of the operators
         that can be taken."""
         operations = self.language_layer.operation_layer
-        scores = operations.menu_scores(operations.tree_read(state))
+        scores = operations.menu_scores(operations.tree_read(state, symbols))
         needs = self.needs(state, words_left, previous_unary=previous_unary)
         return dict(scores=scores, needs=needs, logits=scores.masked_fill(~needs, -torch.inf))
 

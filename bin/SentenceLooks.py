@@ -913,12 +913,13 @@ class Looks:
                 arrive(word, interpreted & (index == word), reading, fragment_leaf)
 
     def _choose_round(self, state, rounds, inputs, held_stack):
+        from RequestRead import lit_symbols
         s = self._walk_state
         left = (self.present & ~rounds.closed & (state.limit > rounds.turn)
                 & (s.live & ~state.accepted).any(-1))
         chooser = state.chooser
         rounds, operator, rows = rounds.choose(
-            chooser, round_key(chooser, held_stack, s.held), left,
+            chooser, round_key(chooser, held_stack, s.held, lit_symbols(s.owner, inputs.current)), left,
             delimiter_context=inputs.delimiter_context, fragments=s.fragments,
             **self._round_options(rounds.turn))
         return rounds, left, operator['fragment'], rows
@@ -1178,6 +1179,9 @@ class Looks:
             self.model.conceptualSpace.stm.model_state.look_history = None
         else:
             s.observation.last_where = self._look_inputs.where
+            # The field's activation as the looks left it: what every chooser
+            # read after the looks reads of the activations over symbols.
+            s.observation.field_activation = self._look_inputs.current.detach()
             history = self._look_inputs.history
             if self._field_count and self.model.training and s.forecasts is not None:
                 s.observation.look_costs = history.errors, history.active
@@ -1358,12 +1362,13 @@ def beside(field, opened, start):
                        cat(field.wires, opened.wires))
 
 
-def round_key(chooser, stack, like):
+def round_key(chooser, stack, like, symbols=None):
     """The state one round of the compose loop reads, ``[B, D]`` at the
-    chooser's width: what the chooser reads of the STM tree, the same for
-    every operator of its menu (:meth:`Language.OperationSelectionLayer.tree_read`);
-    zeros where there is no tree. ``like`` ``[B, ...]`` gives the rows and the
-    device."""
-    if stack is None:
+    chooser's width: what the chooser reads of the STM tree and of the
+    activations over symbols ``symbols`` (:func:`RequestRead.lit_symbols`),
+    the same for every operator of its menu
+    (:meth:`Language.OperationSelectionLayer.tree_read`); zeros where there is
+    neither. ``like`` ``[B, ...]`` gives the rows and the device."""
+    if stack is None and symbols is None:
         return like.new_zeros(len(like), int(chooser.d_model))
-    return chooser.tree_read(stack).to(like)
+    return chooser.tree_read(stack, symbols).to(like).expand(len(like), -1)

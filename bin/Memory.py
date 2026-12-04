@@ -826,6 +826,9 @@ class ModelState(torch.nn.Module):
         self.last_where = None
         self.look_history = None
         self.look_costs = None
+        # The field's activation over symbols as the last sentence's looks
+        # left it, ``[B, V, 2]`` detached (``Looks.end``).
+        self.field_activation = None
 
         # A tick names one durable head per stream. Signed names use the
         # same occurrence/relation convention as the sentence-close result.

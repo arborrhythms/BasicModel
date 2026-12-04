@@ -152,6 +152,35 @@ def spatial_match(bank, direction, *, readings=None, choose_extent=True):
     return score + (end * extent[:, None]).sum(-1) if choose_extent else score
 
 
+def lit_symbols(owner, field):
+    """The activations over symbols as the chooser reads them, by index:
+    of a field ``[B, V, 2]`` (each symbol's two lanes), the
+    ``attendedPercepts`` most active symbols' codes ``[B, K, Dc]`` (the
+    codebook's rows, read by index and detached) and their lanes ``[B, K,
+    2]``, zero where a symbol is not lit. None where there is no field or no
+    codebook."""
+    codebook = getattr(owner, 'similarity_codebook', None)
+    if field is None or codebook is None or getattr(codebook, 'W', None) is None:
+        return None
+    from BasicPercepts import attended_capacity
+    lanes = field.detach()
+    K = min(attended_capacity(), lanes.shape[1])
+    strength, rows = lanes.amax(-1).topk(K, -1)
+    lit = strength > 0
+    with torch.no_grad():
+        codes = codebook.lookup_rows(rows.flatten(), streams=True).reshape(*rows.shape, -1)
+    lanes = lanes.gather(1, rows[..., None].expand(-1, -1, 2)) * lit[..., None]
+    return codes * lit[..., None], lanes
+
+
+def field_symbols(model):
+    """:func:`lit_symbols` of the field's activation as the sentence's looks
+    left it (``Looks.end``), None where no look has set it."""
+    observation = getattr(getattr(getattr(model, 'conceptualSpace', None), 'stm', None), 'model_state', None)
+    field = getattr(observation, 'field_activation', None)
+    return None if field is None else lit_symbols(model._concept_owner(), field)
+
+
 def at_rows(rows, field, V, B, index=None):
     """A field's concepts at their inventory rows ``rows`` (``[S]`` or ``[S,
     B]``), ``[B, V, 2]``: each concept's greatest reading on each lane, in 0

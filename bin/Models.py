@@ -5986,9 +5986,10 @@ class BasicModel(BaseModel):
         # Each request is scored by its operator's row, and the chooser reads
         # the row's STM tree as it does for every operator.
         operators = tuple(None if a is None else a.semantic_id for a in actions)
+        from RequestRead import field_symbols
         stm = getattr(getattr(self, 'conceptualSpace', None), 'stm', None)
         tree = (None if stm is None or not hasattr(stm, 'state')
-                else chooser.tree_read(stm.state)[min(int(row), stm.state[0].shape[0] - 1)])
+                else chooser.tree_read(stm.state, field_symbols(self))[min(int(row), stm.state[0].shape[0] - 1)])
         with torch.set_grad_enabled(torch.is_grad_enabled() and policy_grad), \
                 torch.autograd.graph.saved_tensors_hooks(lambda tensor: tensor.clone(), lambda tensor: tensor):
             logits = chooser.thought_logits(viewed, requests, operators=operators, tree=tree)

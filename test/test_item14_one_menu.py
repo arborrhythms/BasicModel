@@ -225,3 +225,51 @@ def test_thought_operators_are_not_limited_at_an_open_slot():
                                executable_operation_ids=())
     result = candidates(registry, root, meaning, meaning, (), stm=None)
     assert [item.semantic_id for item in result] == ['part', 'implies', 'query']
+
+
+def test_lit_symbols_reads_the_codebook_by_the_lit_symbols_indices():
+    from RequestRead import lit_symbols
+    W = torch.arange(24.).reshape(6, 4)
+    reads = []
+
+    def lookup_rows(rows, streams=False):
+        reads.append(rows.clone())
+        return W[rows]
+    owner = SimpleNamespace(similarity_codebook=SimpleNamespace(W=W, lookup_rows=lookup_rows))
+    field = torch.zeros(1, 6, 2)
+    field[0, 4] = torch.tensor([.5, 0.])
+    field[0, 1] = torch.tensor([0., .25])
+    codes, lanes = lit_symbols(owner, field)
+    # Only the indices the codebook is read at; every unlit symbol reads zero.
+    assert len(reads) == 1 and reads[0].numel() == codes.shape[1]
+    lit = lanes.abs().sum(-1) > 0
+    assert int(lit.sum()) == 2
+    torch.testing.assert_close(codes[lit], torch.stack((W[4], W[1])))
+    torch.testing.assert_close(lanes[lit], torch.tensor([[.5, 0.], [0., .25]]))
+    assert not codes[~lit].any()
+
+
+def test_every_operator_reads_the_tree_and_the_activations_over_symbols(built):
+    language = built.languageSpace
+    ops = language.language_layer.operation_layer
+    width = ops.d_model
+    state = C.empty(1, 8, width)
+    state, _ = C.deposit(state, torch.randn(1, width), torch.tensor([True]), order=0)
+    # The projection is the layer's own initialiser, not a stated value.
+    assert ops.symbol_projection.weight.abs().sum() > 0
+    codes = torch.randn(1, 3, width)
+    lanes = torch.tensor([[[1., 0.], [0., 1.], [0., 0.]]])
+    plain = ops.tree_read(state)
+    read = ops.tree_read(state, (codes, lanes))
+    assert not torch.equal(read, plain)
+    # A symbol not lit adds nothing.
+    torch.testing.assert_close(ops.tree_read(state, (codes[:, :2], lanes[:, :2])), read)
+    scores = language.menu(state, torch.tensor([1]), symbols=(codes, lanes))['scores']
+    torch.testing.assert_close(ops.menu_scores(read), scores, rtol=0, atol=0)
+    assert not torch.equal(scores, language.menu(state, torch.tensor([1]))['scores'])
+    # The scores train the projection; the field and the tree are read detached.
+    codes.requires_grad_(True)
+    ops.zero_grad(set_to_none=True)
+    ops.menu_scores(ops.tree_read(state, (codes, lanes))).sum().backward()
+    assert ops.symbol_projection.weight.grad is not None and ops.symbol_projection.weight.grad.abs().sum() > 0
+    assert codes.grad is None
