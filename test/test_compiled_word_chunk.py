@@ -363,10 +363,8 @@ def _tiny_canonical_model(
     # BasicModel's production Teacher configuration deliberately disables the
     # retired prediction head. This fixture tests the production HOP
     # parity, so opt that auxiliary back in explicitly.
-    _set(
-        "./architecture/serialWordCapacity",
-        max(int(value) for value in str(word_buckets).split(",")))
-    _set("./architecture/serialWordBuckets", word_buckets)
+    _occ_cap = max(int(value) for value in str(word_buckets).split(","))
+    _set("./architecture/occurrenceCapacity", _occ_cap)
     _set("./architecture/weightsPath", tmp_path / "unused.ckpt")
     if grammar is not None:
         _set("./SymbolSpace/language/grammar", grammar)
@@ -477,7 +475,7 @@ def test_real_aligned_loop_matches_prior_compiled_semantics_across_chunks(
             == legacy.conceptualSpace.stm._max_depth_host)
 
     from PrependedSymbols import lookup_view, word_view
-    capacity = int(chunked.serial_word_capacity)
+    capacity = int(chunked.occurrence_capacity)
     entries = chunked.inputSpace.symbol_entries
     assert entries.lookup_rows.shape[1] == entries.prepend + 2 * capacity
     lookup_rows = lookup_view(chunked.inputSpace, 'lookup_rows')

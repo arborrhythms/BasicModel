@@ -39,8 +39,8 @@ def reader(tmp_path, monkeypatch):
 
 
 def bank_of(reader, scene):
-    """The image's bank of ``scene`` with its things, as the image's reader
-    makes it (``ImagePercepts.image_bank``, ``BasicPercepts.with_things``),
+    """The image's bank of ``scene`` with its things, as value perception and
+    ``BasicPercepts.with_things`` make it,
     and the intensity of each pixel's occurrence ``[1, A]``."""
     model, table = reader
     registry = model.where_registry

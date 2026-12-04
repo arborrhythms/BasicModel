@@ -9,7 +9,7 @@
     <conceptBinding>aligned</conceptBinding><syntacticOrder>0</syntacticOrder>
     <mereologyRaise>true</mereologyRaise><serialObjectMeta>true</serialObjectMeta>
     <sentenceProtocol>false</sentenceProtocol>
-    <serialWordCapacity>128</serialWordCapacity><serialWordBuckets>16,32,64,128</serialWordBuckets>
+    <occurrenceCapacity>128</occurrenceCapacity>
     <serialResidualPartCapacity>64</serialResidualPartCapacity>
     <!-- Long lessons may present many previously learned things in one look.
          Allow up to the course's conceptual vector count. -->

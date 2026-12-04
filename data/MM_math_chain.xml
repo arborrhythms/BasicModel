@@ -12,8 +12,7 @@
     <mereologyRaise>true</mereologyRaise>
     <serialObjectMeta>true</serialObjectMeta>
     <sentenceProtocol>false</sentenceProtocol>
-    <serialWordCapacity>16</serialWordCapacity>
-    <serialWordBuckets>16</serialWordBuckets>
+    <occurrenceCapacity>16</occurrenceCapacity>
     <serialResidualPartCapacity>64</serialResidualPartCapacity>
     <sigmaPi>butterfly</sigmaPi>
     <answerSynthesis>true</answerSynthesis>

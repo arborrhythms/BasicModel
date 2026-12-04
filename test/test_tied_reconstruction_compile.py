@@ -159,8 +159,7 @@ def test_reconstruction_compile_retains_buffers_for_joint_gradient_reads(tmp_pat
     monkeypatch.setenv("BASICMODEL_RECON_PLACEMENT", "compiled")
     _ensure_grad_anchors(torch.device("cpu"))
     model = _build_ladder_variant(tmp_path, "retained_recon", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>32</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>32</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>32</occurrenceCapacity>"),
         ("<training>", "<training>\n      <reconstructInLoop>true</reconstructInLoop>")])
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None

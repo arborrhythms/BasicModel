@@ -381,22 +381,14 @@
            via the §6c prelude's gist/intent. Independent of <mereologyRaise>.
            Default false keeps the legacy per-slot path. -->
       <xs:element name="serialObjectMeta" type="xs:boolean" minOccurs="0"/>
-      <!-- Maximum number of surface words traversed by the OUTER serial
-           sentence loop. Independent of PartSpace/WholeSpace field width and
-           ConceptualSpace STM capacity: grammar reductions keep the bounded
-           STM live while this loop may traverse a much longer sentence. -->
-      <xs:element name="serialWordCapacity" type="xs:positiveInteger" minOccurs="0"/>
+      <!-- Maximum power-of-two number of occurrences (word units plus image
+           pixels) per row of a brick. Runtime bricks size their word width to
+           the longest row in the brick rather than to this upper bound. -->
+      <xs:element name="occurrenceCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Fixed raw radix-residual extent P presented to the compiled word
            loop. It is an input layout, not PartSpace's live field width. -->
       <xs:element name="serialResidualPartCapacity"
                   type="xs:positiveInteger" minOccurs="0"/>
-      <!-- Comma-separated staging capacities for serial traversal. The eager
-           InputSpace stem selects the smallest width that contains the
-           longest sentence in the batch; serialWordCapacity remains the hard
-           maximum. A tensor while-loop configuration may provide only that
-           maximum (for example "256"): runtime execution then stops at the
-           final live column without compiling smaller shapes. -->
-      <xs:element name="serialWordBuckets" type="xs:string" minOccurs="0"/>
       <!-- Truth / Ideas routing is structural, not flag-gated: accepted
            relative relations reduce to WS META when both entity operands snap
            to existing WS codebook rows; otherwise the composed-idea relation is

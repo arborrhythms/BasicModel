@@ -22,7 +22,7 @@ def default_model():
 def test_default_pinned_banks_use_the_declared_word_bound(default_model):
     strata = default_model.conceptualSpace.stm.strata
     recent = default_model.conceptualSpace.stm.capacity
-    assert default_model.serial_word_capacity == strata.words == 256
+    assert default_model.occurrence_capacity == strata.words == 256
     assert recent == 8
     assert len(strata._traces) == 3 * default_model._concept_owner().nStreams
     assert strata.words + strata.operators == 256 + 3*256 + 2*recent == 1040
@@ -66,14 +66,14 @@ def test_construction_requires_the_word_bound_in_config_or_defaults(tmp_path, mo
     from data import TheData
     tree = ET.parse('data/model.xml')
     architecture = tree.getroot().find('architecture')
-    architecture.remove(architecture.find('serialWordCapacity'))
+    architecture.remove(architecture.find('occurrenceCapacity'))
     own, defaults = tmp_path/'own.xml', tmp_path/'defaults.xml'
     tree.write(own); tree.write(defaults)
     initialize = Models.init_config
     monkeypatch.setattr(Models, 'init_config', lambda path=None, defaults_path=None:
         initialize(path=path, defaults_path=str(defaults)))
     TheData.load('xor')
-    with pytest.raises(ValueError, match='<serialWordCapacity>'):
+    with pytest.raises(ValueError, match='<occurrenceCapacity>'):
         Models.BaseModel.from_config(str(own), data=TheData)
     receipt('required-sentence-bound', dict(own_declared=False,
-        defaults_declared=False, raised=True, element='serialWordCapacity'))
+        defaults_declared=False, raised=True, element='occurrenceCapacity'))

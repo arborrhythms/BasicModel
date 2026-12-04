@@ -76,8 +76,7 @@
          seam as the word recursion; otherwise it would reintroduce a hidden
          136 -> 1032 coordinate pad before the aligned loop begins. -->
     <sentenceProtocol>false</sentenceProtocol>
-    <serialWordCapacity>32</serialWordCapacity>
-    <serialWordBuckets>32</serialWordBuckets>
+    <occurrenceCapacity>32</occurrenceCapacity>
     <!-- Fixed compiler input extent; words remain complete and PS still
          reduces them into its configured eight live locations. P64 means at
          most 64 radix/subword integer IDs per cold spelling, not 64 dense byte

@@ -28,23 +28,29 @@ def _surface(n):
 def test_smallest_fixed_word_bucket_is_selected():
     inp = SimpleNamespace()
     ps = SimpleNamespace()
-    widths = (16, 32, 64, 128, 256)
-    for n, expected in ((1, 16), (16, 16), (17, 32), (33, 64),
-                        (65, 128), (129, 256), (256, 256)):
+    for n in (1, 16, 17, 33, 65, 129, 256):
         sub = SimpleNamespace(_host_tokens=[[_surface(n)]])
-        got = InputSpace.select_word_loop_bucket(
-            inp, sub, widths, perceptual_space=ps)
-        assert got == expected
-        assert inp._serial_word_capacity == expected
-        assert ps._serial_word_capacity == expected
-        assert inp._serial_word_count_host == n
+        got = InputSpace.select_occurrence_width(
+            inp, sub, 256, perceptual_space=ps)
+        assert got == n
+        assert inp._occurrence_width == n
+        assert ps._occurrence_width == n
+        assert inp._occurrence_count_host == n
+        assert inp._word_count_host == n
 
 
 def test_overlong_sentence_is_rejected_not_clipped():
     inp = SimpleNamespace()
     sub = SimpleNamespace(_host_tokens=[[_surface(257)]])
     with pytest.raises(ValueError, match="rather than clipping"):
-        InputSpace.select_word_loop_bucket(inp, sub, (16, 32, 64, 128, 256))
+        InputSpace.select_occurrence_width(inp, sub, 256)
+    # Scene pixels count together with word units against occurrenceCapacity.
+    inp_scene = SimpleNamespace(_scenes=[[(0, 0, 0, 1.0)] * 4])
+    sub_scene = SimpleNamespace(_host_tokens=[[_surface(13)]])
+    with pytest.raises(ValueError, match="rather than clipping"):
+        InputSpace.select_occurrence_width(inp_scene, sub_scene, 16)
+    assert InputSpace.select_occurrence_width(inp_scene, sub_scene, 32) == 13
+    assert inp_scene._occurrence_count_host == 17
 
 
 def test_single_dynamic_capacity_accepts_short_and_long_complete_sentences():
@@ -52,18 +58,19 @@ def test_single_dynamic_capacity_accepts_short_and_long_complete_sentences():
     ps = SimpleNamespace()
     for n in (1, 64, 65, 128, 256):
         sub = SimpleNamespace(_host_tokens=[[_surface(n)]])
-        assert InputSpace.select_word_loop_bucket(
-            inp, sub, (256,), perceptual_space=ps) == 256
-        assert inp._serial_word_count_host == n
+        assert InputSpace.select_occurrence_width(
+            inp, sub, 256, perceptual_space=ps) == n
+        assert inp._word_count_host == n
     with pytest.raises(ValueError, match="rather than clipping"):
-        InputSpace.select_word_loop_bucket(
-            inp, SimpleNamespace(_host_tokens=[[_surface(257)]]), (256,))
+        InputSpace.select_occurrence_width(
+            inp, SimpleNamespace(_host_tokens=[[_surface(257)]]), 256)
 
 
 def test_basicmodel_declares_one_dynamic_capacity_and_independent_inventories():
     root = ET.parse(ROOT / "data" / "BasicModel.xml").getroot()
-    assert root.findtext("./architecture/serialWordBuckets") == "256"
-    assert int(root.findtext("./architecture/serialWordCapacity")) == 256
+    assert root.find("./architecture/serialWordBuckets") is None
+    assert root.find("./architecture/serialWordCapacity") is None
+    assert int(root.findtext("./architecture/occurrenceCapacity")) == 256
     ps = int(root.findtext("./PartSpace/nVectors"))
     assert root.find("./PartSpace/maxVectors") is None
     cs = int(root.findtext("./ConceptualSpace/nVectors"))

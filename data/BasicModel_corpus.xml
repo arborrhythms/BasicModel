@@ -8,8 +8,7 @@
     <mereologyRaise>true</mereologyRaise>
     <serialObjectMeta>true</serialObjectMeta>
     <sentenceProtocol>false</sentenceProtocol>
-    <serialWordCapacity>256</serialWordCapacity>
-    <serialWordBuckets>256</serialWordBuckets>
+    <occurrenceCapacity>256</occurrenceCapacity>
     <serialResidualPartCapacity>64</serialResidualPartCapacity>
     <sigmaPi>butterfly</sigmaPi>
     <transformChooserHidden>0</transformChooserHidden>

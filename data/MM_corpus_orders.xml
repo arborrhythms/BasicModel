@@ -8,7 +8,7 @@
     <conceptBinding>aligned</conceptBinding><syntacticOrder>0</syntacticOrder>
     <mereologyRaise>true</mereologyRaise><serialObjectMeta>true</serialObjectMeta>
     <sentenceProtocol>false</sentenceProtocol>
-    <serialWordCapacity>32</serialWordCapacity><serialWordBuckets>32</serialWordBuckets>
+    <occurrenceCapacity>32</occurrenceCapacity>
     <serialResidualPartCapacity>64</serialResidualPartCapacity>
     <sigmaPi>butterfly</sigmaPi>
     <answerSynthesis>true</answerSynthesis><attentionBudget>32</attentionBudget>

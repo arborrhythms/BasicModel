@@ -2152,18 +2152,19 @@ class BaseModel(Mereology, nn.Module):
         # stmCapacity is not a sentence-length limit.
         self.serial_object_meta = bool(TheXMLConfig.get(
             "architecture.serialObjectMeta"))
-        _word_cap = TheXMLConfig.get(
-            "architecture.serialWordCapacity", default=None)
-        if _word_cap in (None, ""):
-            raise ValueError("<serialWordCapacity> must declare the sentence word bound")
+        _occ_cap = TheXMLConfig.get(
+            "architecture.occurrenceCapacity", default=None)
+        if _occ_cap in (None, ""):
+            raise ValueError("<occurrenceCapacity> must declare the sentence occurrence bound")
         try:
-            self.serial_word_capacity = int(_word_cap)
-            if self.serial_word_capacity < 1:
+            self.occurrence_capacity = int(_occ_cap)
+            if (self.occurrence_capacity < 1
+                    or (self.occurrence_capacity & (self.occurrence_capacity - 1)) != 0):
                 raise ValueError
         except (TypeError, ValueError):
             raise ValueError(
-                "<serialWordCapacity> must be a positive integer; got "
-                f"{_word_cap!r}")
+                "<occurrenceCapacity> must be a positive power of two; got "
+                f"{_occ_cap!r}")
         from WordSurfaces import capacity as surface_capacity
         self.word_surface_capacity = surface_capacity(
             TheXMLConfig.get('architecture.wordSurfaceCapacity', default=64))
@@ -2179,37 +2180,6 @@ class BaseModel(Mereology, nn.Module):
             raise ValueError(
                 "<serialResidualPartCapacity> must be >= 3; got "
                 f"{self.serial_residual_part_capacity}")
-        _bucket_raw = TheXMLConfig.get(
-            "architecture.serialWordBuckets")
-        if _bucket_raw in (None, ""):
-            self.serial_word_buckets = (
-                (int(self.serial_word_capacity),)
-                if self.serial_word_capacity is not None else ())
-        else:
-            try:
-                if isinstance(_bucket_raw, (list, tuple)):
-                    _bucket_values = [int(v) for v in _bucket_raw]
-                else:
-                    _bucket_values = [
-                        int(v.strip()) for v in str(_bucket_raw).split(",")
-                        if v.strip()]
-                self.serial_word_buckets = tuple(sorted(set(_bucket_values)))
-            except (TypeError, ValueError):
-                raise ValueError(
-                    "<serialWordBuckets> must be a comma-separated list of "
-                    f"positive integers; got {_bucket_raw!r}")
-            if (not self.serial_word_buckets
-                    or any(v < 1 for v in self.serial_word_buckets)):
-                raise ValueError(
-                    "<serialWordBuckets> must contain positive integers; "
-                    f"got {_bucket_raw!r}")
-            if (self.serial_word_capacity is not None
-                    and self.serial_word_buckets[-1]
-                    != int(self.serial_word_capacity)):
-                raise ValueError(
-                    "the largest <serialWordBuckets> width must equal "
-                    f"<serialWordCapacity> ({self.serial_word_buckets[-1]} "
-                    f"!= {self.serial_word_capacity})")
 
         # Model-level trust in incoming assertions/testimony. Personal
         # experience remains the model's own evidence; third-party words enter
@@ -2317,9 +2287,9 @@ class BaseModel(Mereology, nn.Module):
             # capturable word-index / per-word commit tensors only when on).
             object.__setattr__(self.inputSpace, '_serial_object_meta',
                                bool(self.serial_object_meta))
-            # Every model pins sentences within the declared word bound.
+            # Every model pins sentence strata within the declared occurrence bound.
             # Perceptual field width and recent STM depth are separate sizes.
-            _stage_words = max(int(self.serial_word_capacity), *self.serial_word_buckets)
+            _stage_words = int(self.occurrence_capacity)
             from FieldReverse import NativeDecode
             _radix = self.perceptualSpace.percept_store
             if hasattr(_radix, 'bytes_for'):
@@ -2359,20 +2329,14 @@ class BaseModel(Mereology, nn.Module):
             self.languageSpace.chunk_journal.trial_limit = int(_pool.transient_ids[-1])+1+_trial_ids
             if self.word_brackets and self.serial_object_meta:
                 # Sentence traversal and grammatical workspace are distinct.
-                _word_capacity = self.serial_word_capacity
+                _occ_capacity = int(self.occurrence_capacity)
                 object.__setattr__(self.inputSpace,
-                                   '_serial_word_capacity', _word_capacity)
-                object.__setattr__(
-                    self.inputSpace, '_serial_word_buckets',
-                    tuple(self.serial_word_buckets or (_word_capacity,)))
+                                   '_occurrence_width', _occ_capacity)
                 _ps = getattr(self, 'perceptualSpace', None)
                 if _ps is not None:
                     object.__setattr__(_ps, '_serial_object_meta', True)
                     object.__setattr__(_ps,
-                                       '_serial_word_capacity', _word_capacity)
-                    object.__setattr__(
-                        _ps, '_serial_word_buckets',
-                        tuple(self.serial_word_buckets or (_word_capacity,)))
+                                       '_occurrence_width', _occ_capacity)
 
         # DOCTRINE (Task 4, doc/plans/2026-05-29-stm-serial-parallel-modes.md
         # §"Serial mode = attentional filtering"): serial mode **is** the
@@ -7722,82 +7686,8 @@ class BasicModel(BaseModel):
         object.__setattr__(ws, 'compute_word_property_event', compile_fn(
             ws.compute_word_property_event, verbose=True, fullgraph=True))
 
-    def _configure_lazy_fullgraph_word_loops(self, compile_fn, buckets):
-        """Install, but do not lower, one fullgraph sentence loop per capacity.
-
-        The staged word capacity and masked residual-constituent layout are
-        static graph shapes. The peer recurrence itself is a tensor
-        ``while_loop`` whose device-side trip count is the last live word plus
-        one CSSym drain, one CSLang drain, and one grammar-register drain.
-        Capturing the complete callable makes all three cross-word stages
-        compiler-visible without Python-unrolling W. Lowering is deferred until
-        a capacity is first observed. BasicModel uses only W=512, so a run pays
-        one specialization while short batches still stop at their real
-        length; multiple capacities remain supported for compatibility.
-
-        Separately-defined source functions are deliberate. Dynamo keys
-        the Python code object in addition to shapes; a closure factory would
-        otherwise turn W=32 into a recompile of the W=16 graph.
-        """
-        widths = tuple(sorted(set(int(width) for width in buckets)))
-        required = (16, 32, 64, 128, 256, 512)
-        unsupported = tuple(width for width in widths
-                            if width not in required)
-        if unsupported:
-            raise ValueError(
-                "canonical fullgraph word loops support "
-                "W=16,32,64,128,256,512; "
-                f"got unsupported {list(unsupported)}")
-
-        def _forward_W16(input_data):
-            slab = self.inputSpace._ar_embedded_N
-            if slab is None or int(slab.shape[1]) != 16:
-                raise RuntimeError("fullgraph W=16 loop received a non-W=16 slab")
-            # The complete word loop consumes the eager-staged InputSpace
-            # slab, never the raw text tensor.  Keeping that variable-width
-            # lexer tensor in the compiled callable's signature gave Dynamo a
-            # second (unrelated) shape guard after the W loop had lowered.
-            return self._forward_with_compiled_sentence_state(None)
-
-        def _forward_W32(input_data):
-            slab = self.inputSpace._ar_embedded_N
-            if slab is None or int(slab.shape[1]) != 32:
-                raise RuntimeError("fullgraph W=32 loop received a non-W=32 slab")
-            return self._forward_with_compiled_sentence_state(None)
-
-        def _forward_W64(input_data):
-            slab = self.inputSpace._ar_embedded_N
-            if slab is None or int(slab.shape[1]) != 64:
-                raise RuntimeError("fullgraph W=64 loop received a non-W=64 slab")
-            return self._forward_with_compiled_sentence_state(None)
-
-        def _forward_W128(input_data):
-            slab = self.inputSpace._ar_embedded_N
-            if slab is None or int(slab.shape[1]) != 128:
-                raise RuntimeError("fullgraph W=128 loop received a non-W=128 slab")
-            return self._forward_with_compiled_sentence_state(None)
-
-        def _forward_W256(input_data):
-            slab = self.inputSpace._ar_embedded_N
-            if slab is None or int(slab.shape[1]) != 256:
-                raise RuntimeError("fullgraph W=256 loop received a non-W=256 slab")
-            return self._forward_with_compiled_sentence_state(None)
-
-        def _forward_W512(input_data):
-            slab = self.inputSpace._ar_embedded_N
-            if slab is None or int(slab.shape[1]) != 512:
-                raise RuntimeError(
-                    "fullgraph W=512 loop received a non-W=512 slab")
-            return self._forward_with_compiled_sentence_state(None)
-
-        object.__setattr__(self, "_compiled_word_step_sources", {
-            16: _forward_W16,
-            32: _forward_W32,
-            64: _forward_W64,
-            128: _forward_W128,
-            256: _forward_W256,
-            512: _forward_W512,
-        })
+    def _configure_lazy_fullgraph_word_loops(self, compile_fn):
+        """Install lazy fullgraph sentence-loop compilation keyed by brick width ``W``."""
         self._compiled_word_steps = {}
         self._compiled_word_loop_compile = compile_fn
         self._compiled_word_loop_fullgraph = True
@@ -7941,21 +7831,28 @@ class BasicModel(BaseModel):
         return public
 
     def _ensure_lazy_fullgraph_word_loop(self, width):
-        """Return the one complete fullgraph loop for the active W bucket."""
-        width = int(width)
+        """Return the complete fullgraph loop compiled for runtime brick width ``width``."""
+        width = max(1, int(width))
         steps = self._compiled_word_steps
         compiled = steps.get(width)
         if compiled is not None:
             return compiled
-        source = getattr(self, "_compiled_word_step_sources", {}).get(width)
         compile_fn = getattr(self, "_compiled_word_loop_compile", None)
-        if source is None or compile_fn is None:
+        if compile_fn is None:
             raise RuntimeError(
-                f"no lazy fullgraph word-loop source is configured for W={width}")
+                f"no lazy fullgraph word-loop compiler is configured for W={width}")
+
+        def _forward_for_width(input_data):
+            slab = self.inputSpace._ar_embedded_N
+            if slab is None or int(slab.shape[1]) != width:
+                raise RuntimeError(
+                    f"fullgraph W={width} loop received a non-W={width} slab")
+            return self._forward_with_compiled_sentence_state(None)
+
         TheMessage(
             "Canonical fullgraph lowering: compiling complete "
-            f"W={width} recurrent word loop (one-time cost for this bucket)")
-        compiled = compile_fn(source, verbose=True, fullgraph=True)
+            f"W={width} recurrent word loop")
+        compiled = compile_fn(_forward_for_width, verbose=True, fullgraph=True)
         steps[width] = compiled
         return compiled
 
@@ -8240,8 +8137,6 @@ class BasicModel(BaseModel):
             TheMessage(
                 "fullgraph relaxed: host-island config (full-router grammar "
                 "or sparse indexed codebook is a tolerated graph break)")
-        _word_buckets = tuple(
-            int(v) for v in getattr(self, "serial_word_buckets", ()) or ())
         self._compiled_word_chunk_step = None
         self._compiled_word_chunk_active = False
         self._compiled_word_chunk_replaying = False
@@ -8320,7 +8215,7 @@ class BasicModel(BaseModel):
                 os.environ.setdefault("BASICMODEL_MPS_IOBUF", "8")
                 os.environ.setdefault("BASICMODEL_MPS_FUSE", "16")
                 os.environ.setdefault("BASICMODEL_MPS_REALIZE", "4")
-            self._configure_lazy_fullgraph_word_loops(_compile, _word_buckets)
+            self._configure_lazy_fullgraph_word_loops(_compile)
             self._compiled_step = self.forward
             TheMessage(
                 "Canonical fullgraph compile: lazy fused tensor word-loop "
@@ -8398,84 +8293,6 @@ class BasicModel(BaseModel):
                 "Peer pipeline: static PS/WS stage bodies compiled separately; "
                 "legacy compatibility scheduler remains outside fullgraph "
                 "capture")
-        elif (_serial_per_word and len(_word_buckets) > 1):
-            # Four DISTINCT CODE OBJECTS give Dynamo/Inductor four stable,
-            # packed static loop graphs. A closure factory is insufficient:
-            # its products share ``__code__``, so Dynamo treats W=32 as a
-            # recompile of W=16 even if their function identities/names differ.
-            self._compiled_word_steps = {}
-
-            def _forward_W16(input_data):
-                slab = self.inputSpace._ar_embedded_N
-                if slab is not None and int(slab.shape[1]) != 16:
-                    raise RuntimeError(
-                        f"compiled W=16 bucket received a W="
-                        f"{int(slab.shape[1])} staged slab")
-                return self.forward(input_data)
-
-            def _forward_W32(input_data):
-                slab = self.inputSpace._ar_embedded_N
-                if slab is not None and int(slab.shape[1]) != 32:
-                    raise RuntimeError(
-                        f"compiled W=32 bucket received a W="
-                        f"{int(slab.shape[1])} staged slab")
-                return self.forward(input_data)
-
-            def _forward_W64(input_data):
-                slab = self.inputSpace._ar_embedded_N
-                if slab is not None and int(slab.shape[1]) != 64:
-                    raise RuntimeError(
-                        f"compiled W=64 bucket received a W="
-                        f"{int(slab.shape[1])} staged slab")
-                return self.forward(input_data)
-
-            def _forward_W128(input_data):
-                slab = self.inputSpace._ar_embedded_N
-                if slab is not None and int(slab.shape[1]) != 128:
-                    raise RuntimeError(
-                        f"compiled W=128 bucket received a W="
-                        f"{int(slab.shape[1])} staged slab")
-                return self.forward(input_data)
-
-            def _forward_W256(input_data):
-                slab = self.inputSpace._ar_embedded_N
-                if slab is not None and int(slab.shape[1]) != 256:
-                    raise RuntimeError(
-                        f"compiled W=256 bucket received a W="
-                        f"{int(slab.shape[1])} staged slab")
-                return self.forward(input_data)
-
-            def _forward_W512(input_data):
-                slab = self.inputSpace._ar_embedded_N
-                if slab is not None and int(slab.shape[1]) != 512:
-                    raise RuntimeError(
-                        f"compiled W=512 bucket received a W="
-                        f"{int(slab.shape[1])} staged slab")
-                return self.forward(input_data)
-
-            _fixed_sources = {
-                16: _forward_W16,
-                32: _forward_W32,
-                64: _forward_W64,
-                128: _forward_W128,
-                256: _forward_W256,
-                512: _forward_W512,
-            }
-            unsupported = [
-                width for width in _word_buckets
-                if width not in _fixed_sources]
-            if unsupported:
-                raise ValueError(
-                    "compiled serialWordBuckets supports exactly widths "
-                    f"16,32,64,128,256,512; got unsupported {unsupported}")
-            object.__setattr__(
-                self, "_compiled_word_step_sources", _fixed_sources)
-            for _width in _word_buckets:
-                self._compiled_word_steps[int(_width)] = _compile(
-                    _fixed_sources[int(_width)], verbose=True,
-                    fullgraph=_fullgraph)
-            self._compiled_step = self._compiled_word_steps[
-                max(_word_buckets)]
         elif not _serial_per_word:
             # The whole-sentence adapter publishes native identity memberships
             # after the numerical head. Those dictionary reads are host work;
@@ -10124,7 +9941,7 @@ class BasicModel(BaseModel):
         self._last_output_walk_trace=(walk[4],alternatives,output_truncated,
             walk[3],walk[-5], walk[6] if (walk_options or {}).get('return_candidates') else None,
             walk[-2],walk[-1])
-        kept = max(2, 2 * int(self.serial_word_capacity))
+        kept = max(2, 2 * int(self.occurrence_capacity))
         if int(words.shape[1]) > kept:       # the realised slab keeps 2W words
             output_truncated = torch.logical_or(output_truncated, n_emitted > kept)
             words = words[:, :kept]
@@ -12188,16 +12005,12 @@ class BasicModel(BaseModel):
         cb = getattr(owner, "similarity_codebook", None)
         lookup = getattr(cb, "lookup_rows", None)
         if callable(lookup):
-            # Keep this bank width invariant across the configured W buckets
-            # so the same K=2 graph serves 16/32/64/128-word slabs.  Padding
+            # Size the contextual sentence bank to the brick's runtime width W
+            # (2 * W slots: W word positions + W object positions). Padding
             # rows gather row zero and are explicitly zero-masked. Contextual
             # dictionary rows remain read-only; their one owner updates them
             # only through the post-sentence reduction below.
-            bank_width = max(
-                int(rows.shape[1]),
-                int(getattr(self, "serial_word_capacity", 0) or 0),
-                max(tuple(int(v) for v in
-                          (getattr(self, "serial_word_buckets", ()) or (0,)))))
+            bank_width = int(rows.shape[1])
             bank_rows = torch.full(
                 (int(rows.shape[0]), 2 * bank_width), -1,
                 dtype=torch.long, device=rows.device)
@@ -13195,7 +13008,7 @@ class BasicModel(BaseModel):
 
     def _derivation_trace_capacity(self):
         """All recorded input pops, three folds per word and closing rounds."""
-        W = int(getattr(self, "serial_word_capacity", 0) or 8)
+        W = int(getattr(self, "occurrence_capacity", 0) or 8)
         cap = int(getattr(getattr(self.conceptualSpace, "stm", None), "capacity", 0) or 0)
         return max(2, 4 * W + max(1, 2 * cap))
 
@@ -14156,20 +13969,18 @@ class BasicModel(BaseModel):
                                  "_serial_object_meta", False)))
         # Both bindings traverse analysis units. The mixing binding uses
         # its already configured PS word slots; native binding keeps its
-        # explicit serialWordCapacity/buckets. Identity publication is still
+        # explicit occurrenceCapacity. Identity publication is still
         # controlled solely by the binding, not by this input representation.
         ps = self.perceptualSpace
         object.__setattr__(ps, '_serial_reading', bool(self.word_brackets))
         if self.word_brackets and not self.serial_object_meta:
-            object.__setattr__(ps, '_serial_word_capacity', int(ps.outputShape[0]))
+            object.__setattr__(ps, '_occurrence_width', int(ps.outputShape[0]))
         in_sub, concepts_in = self.inputSpace.forward(x)
         if (getattr(self, "word_brackets", False)
                 and getattr(self, "serial_object_meta", False)):
-            self.inputSpace.select_word_loop_bucket(
+            self.inputSpace.select_occurrence_width(
                 in_sub,
-                tuple(self.serial_word_buckets
-                      or (int(getattr(
-                          self.inputSpace, "_serial_word_capacity", 1)),)),
+                int(self.occurrence_capacity),
                 perceptual_space=self.perceptualSpace)
         self._staged_concepts_in = concepts_in
         # Dual-towers: an ALL-ZERO unity is NO unity -- validity is decided
@@ -15213,7 +15024,7 @@ class BasicModel(BaseModel):
                         # census.
                         object.__setattr__(
                             _ss, "_target_cursor_length", int(getattr(
-                                self.inputSpace, "_active_word_bucket", 0) or 0))
+                                self.inputSpace, "_occurrence_width", 0) or 0))
                     _cs_owner = getattr(self, "conceptualSpace", None)
                     if _cs_owner is not None:
                         _cs_owner.reset_peer_lanes()
@@ -15255,7 +15066,7 @@ class BasicModel(BaseModel):
                             torch._dynamo.mark_dynamic(
                                 _part_tensor, 2, min=_part_min, max=_part_max)
                     _word_width = max(1, int(getattr(
-                        self.inputSpace, "_active_word_bucket", 1) or 1))
+                        self.inputSpace, "_occurrence_width", 1) or 1))
                     _flat_min = _part_min * _word_width
                     _flat_max = _part_max * _word_width
                     _ps_forward = getattr(
@@ -15273,7 +15084,7 @@ class BasicModel(BaseModel):
                                 torch._dynamo.mark_dynamic(
                                     _value, 2, min=_part_min, max=_part_max)
                 _active_bucket = int(getattr(
-                    self.inputSpace, "_active_word_bucket", 0) or 0)
+                    self.inputSpace, "_occurrence_width", 0) or 0)
                 if _fullgraph_word_loop:
                     self._active_compiled_step = (
                         self._ensure_lazy_fullgraph_word_loop(_active_bucket))
@@ -16544,7 +16355,7 @@ class BasicModel(BaseModel):
             and text_input
             and not byte_lexer
             and getattr(self, "_tensor_peer_while_enabled", False)
-            and int(getattr(self, "serial_word_capacity", 0) or 0) > 0)
+            and int(getattr(self, "occurrence_capacity", 0) or 0) > 0)
 
         if use_byte_cursor:
             # InputSpace.outputShape[0] (= ``nIdeas``) is the byte-buffer
@@ -16591,7 +16402,7 @@ class BasicModel(BaseModel):
             self._install_unit_span_fn()
             sentence_next = partial(
                 ds.next_tick,
-                max_words=int(self.serial_word_capacity),
+                max_words=int(self.occurrence_capacity),
                 word_counter=self.inputSpace.sentence_unit_count,
                 max_bytes=int(self.inputSpace.data.inputLength),
             )
@@ -16666,6 +16477,7 @@ class BasicModel(BaseModel):
             step = int(getattr(self, '_epoch_batches_seen', 0)) * B_eff if resuming_corpus else 0
             batches_run = 0
             sentences_run = 0
+            max_brick_w = 0
             self.reset_word_unit_stats()
             epoch_started = time.monotonic()
             while True:
@@ -16835,6 +16647,9 @@ class BasicModel(BaseModel):
                 step += B_step
                 batches_run += 1
                 sentences_run += batch_sentences
+                max_brick_w = max(
+                    max_brick_w,
+                    int(getattr(self.inputSpace, "_occurrence_width", 0) or 0))
                 if (training and split == "train"
                         and not getattr(self, "_preflight_active", False)):
                     self._train_batches_seen += 1
@@ -16878,7 +16693,7 @@ class BasicModel(BaseModel):
                 f"{elapsed:.3f}s = "
                 f"{sentences_run / elapsed:.3f} sentences/s "
                 f"({batches_run} optimizer bricks, "
-                f"B={B_eff}, W={self.serial_word_capacity}{_wu_text}).")
+                f"B={B_eff}, W={max_brick_w or self.occurrence_capacity}{_wu_text}).")
 
         if training and split == "train" and cursor_all_done:
             self._epoch_batches_seen = 0
@@ -17357,7 +17172,7 @@ class BasicModel(BaseModel):
                 # on <conceptIndexRead> so every existing config keeps
                 # byte-identical shapes.
                 _explicit_word_traversal = TheXMLConfig.get(
-                    "architecture.serialWordCapacity", default=None)
+                    "architecture.occurrenceCapacity", default=None)
                 if (_serial_requested or bool(TheXMLConfig.get(
                         "architecture.conceptIndexRead"))
                         or _explicit_word_traversal not in (None, "")):
@@ -19074,7 +18889,7 @@ class BasicModel(BaseModel):
             _n_levels = min(_n_levels, _syn)
         _grammar_boundary_demand = bool(
             getattr(self, "serial_object_meta", False)
-            and getattr(self, "serial_word_capacity", None) is not None)
+            and getattr(self, "occurrence_capacity", None) is not None)
         _trace_word_slab = getattr(self.inputSpace, "_ar_embedded_N", None)
         _trace_word_count = (
             int(_trace_word_slab.shape[1])
@@ -19265,7 +19080,7 @@ class BasicModel(BaseModel):
                     if torch.is_tensor(_word_slab)
                     and _word_slab.dim() == 3
                     else int(getattr(
-                        self.inputSpace, "_serial_word_capacity",
+                        self.inputSpace, "_occurrence_width",
                         self.inputSpace.outputShape[0])))
         if self.symbolSpace is not None:
             object.__setattr__(
@@ -26622,7 +26437,7 @@ class ModelFactory:
                     f"{cs_n}x{cs_dim_e}.")
         if is_embedding_mode and _serial_word_major:
             # The outer word traversal is configured independently by
-            # <serialWordCapacity>.  PS/CS remain the canonical instantaneous
+            # <occurrenceCapacity>.  PS/CS remain the canonical instantaneous
             # field and STM workspace, so their slot counts stay aligned with
             # STM capacity rather than expanding to the surface-word cap.
             _stm_cap = int(gsp(cfg, "ConceptualSpace", "stmCapacity"))
@@ -26632,7 +26447,7 @@ class ModelFactory:
                     f"PartSpace.nOutput={ps_n} and "
                     f"ConceptualSpace.nOutput={cs_n} must both equal "
                     f"stmCapacity={_stm_cap}. The independent outer sentence "
-                    "limit belongs in <serialWordCapacity>.")
+                    "limit belongs in <occurrenceCapacity>.")
 
         # ---- Recurrent WS input and direct CS->OS head (fail-loud) ---
         # dimensional-governance Task C1 (doc/specs/2026-06-05-dimensional-

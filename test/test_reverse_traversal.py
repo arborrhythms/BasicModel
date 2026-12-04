@@ -266,8 +266,7 @@ def test_sentence_trace_records_pre_fold_operand_rows_at_every_binary(tmp_path, 
     """Codex item 4: real endings retain the operands of the fold,
     including a known leaf beside a composite, before reducing the stack."""
     m = _build_ladder_variant(tmp_path, "operand_rows", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>32</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>32</serialWordBuckets>")])
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>32</occurrenceCapacity>")])
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None
     m._install_unit_span_fn()
@@ -380,8 +379,7 @@ def test_sentence_rows_reconstruct_separately(tmp_path):
     """Requirement 3: one traversal per completed sentence; independent rows keep
     separate per-sentence costs with identical eager/compiled decoding."""
     m = _build_ladder_variant(tmp_path, "recon16", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<training>", "<training>\n      <reconstructInLoop>true</reconstructInLoop>")])
     m._tensor_peer_while_eager = True
     m._chart_compose_per_word = lambda: None

@@ -536,8 +536,7 @@ def test_rows_are_laid_out_in_units_of_the_ladder(tmp_path):
     the stem's alignment check passes."""
     from taught_cut import taught
     m = taught(lambda: _build_ladder_variant(tmp_path, "w16", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>")]))
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>")]))
     isp = m.inputSpace
     m._install_unit_span_fn()
     assert isp._unit_span_fn is not None
@@ -548,8 +547,8 @@ def test_rows_are_laid_out_in_units_of_the_ladder(tmp_path):
         m._lex_embed_stem(x)                     # the alignment check passes
     assert isp._sentence_present_mask.tolist() == [True, True]
     active = isp._word_active_mask
-    assert active[0].tolist() == [True] * 11 + [False] * 5
-    assert active[1].tolist() == [True] * 3 + [False] * 13
+    assert active[0].tolist() == [True] * 11
+    assert active[1].tolist() == [True] * 3 + [False] * 8
     units = m.perceptualSpace._forward_input["word_texts"]
     assert units[0] == ["12", " ", "+", " ", "1", " ", "3", " ", "+", " ", "4"]
     # A sentence that does not fit in units is refused, not clipped.

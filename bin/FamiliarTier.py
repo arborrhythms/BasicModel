@@ -504,11 +504,12 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     bank = owner.cs_lookup((native.get('native_indices', native['indices']),
         native.get('native_part_spans', native['part_spans']),
         ws.subspace.what.primitive_properties, raw, whole_spans), brackets)
+    # A row's image, where the batch has one, joins the one PerceptBank.
+    from ImagePercepts import attach as attach_image
+    bank = attach_image(model, sid, bank)
     # The sentence's one lookup, held in the perceptual space for its looks.
     ps.set_sentence_bank(bank, sid=sid)
-    # A row's image, where the batch has one, is read with the sentence.
-    from ImagePercepts import read as read_opening
-    field = read_opening(model, sid, bank)
+    field = owner.cs_read_bank(bank)
     from SentenceField import open_field
     owner._cs_last_a0 = field.detach()
     # The sentence's opening, look zero of its looks: with the unit delay

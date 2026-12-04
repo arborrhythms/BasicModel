@@ -363,11 +363,11 @@ def main(argv=None):
         corpus_hard_eos = []
         if args.pack_words:
             configured = int(getattr(
-                model.inputSpace, "_serial_word_capacity", 0) or 0)
+                model, "occurrence_capacity", 0) or 0)
             if int(args.pack_words) != configured:
                 raise ValueError(
                     f"--pack-words={args.pack_words} must match the model's "
-                    f"compiled serialWordCapacity={configured}")
+                    f"occurrenceCapacity={configured}")
             dataset = loader.dataset
 
             def word_count(sentence):
@@ -529,7 +529,7 @@ def main(argv=None):
         "packed_word_capacity": int(args.pack_words),
         "width": args.width,
         "staged_capacity": int(getattr(
-            model.inputSpace, "_active_word_bucket", 0) or 0),
+            model.inputSpace, "_occurrence_width", 0) or 0),
         "runtime_trip_count": runtime_trip,
         "measured_batch_max_words": measured_batch_max_words,
         "measured_sentence_counts": measured_sentence_counts,

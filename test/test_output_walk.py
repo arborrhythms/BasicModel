@@ -997,8 +997,7 @@ def test_packed_recall_observes_captured_sentence_programs(tmp_path, eager_readi
     from test_reverse_traversal import _stage_packed
     from test_meronomy_ladder import _build_ladder_variant
     m = _build_ladder_variant(tmp_path, "owned_packed", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<training>", "<training>\n      <outputInLoop>true</outputInLoop>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>")])
     m._tensor_peer_while_eager = True

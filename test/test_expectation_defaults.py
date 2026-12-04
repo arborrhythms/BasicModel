@@ -53,8 +53,7 @@ def test_native_runtime_reports_pairs_without_accumulating_or_updating(tmp_path,
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setenv("MODEL_COMPILE", "none")
     model = _build_ladder_variant(tmp_path, "runtime_expectation", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
         ("<symbolFieldLossWeight>0.0</symbolFieldLossWeight>", "<symbolFieldLossWeight>0.1</symbolFieldLossWeight>"),
     ])
@@ -105,8 +104,7 @@ def test_enable_after_disabled_construction_joins_optimizer_and_off_keeps_input_
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setenv("MODEL_COMPILE", "none")
     model = _build_ladder_variant(tmp_path, "toggle_expectation", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<symbolFieldLossWeight>0.0</symbolFieldLossWeight>", "<symbolFieldLossWeight>0.1</symbolFieldLossWeight>"),
         ("<training>", "<training><wordExpectation>false</wordExpectation>"),
     ])
@@ -159,8 +157,7 @@ def test_expectation_off_keeps_every_sentence_closing_in_ltm(tmp_path, monkeypat
     monkeypatch.setenv("MODEL_COMPILE", "none")
     model = _build_ladder_variant(tmp_path, "off_packed_memory", [
         ("<architecture>", "<architecture><ltmConsolidation>true</ltmConsolidation>"),
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
     ])
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False  # Input/storage probe has no answer target.

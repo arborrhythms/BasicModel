@@ -8935,7 +8935,7 @@ class SymbolSubSpace(SubSpace):
         # configured word capacity needs four trace slots per position.
         try:
             trace_words = int(TheXMLConfig.get(
-                "architecture.serialWordCapacity", default=16) or 16)
+                "architecture.occurrenceCapacity", default=16) or 16)
         except (TypeError, ValueError):
             trace_words = 16
         self.reconstruction_stack = ReconstructionStack(

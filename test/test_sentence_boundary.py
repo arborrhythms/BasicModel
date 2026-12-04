@@ -12,8 +12,7 @@ def test_every_entry_writes_once_with_one_trial_and_no_optimizer(tmp_path, monke
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _build_ladder_variant(tmp_path, 'single_boundary', [
         ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
-        ('<serialWordCapacity>8</serialWordCapacity>', '<serialWordCapacity>16</serialWordCapacity>'),
-        ('<serialWordBuckets>8</serialWordBuckets>', '<serialWordBuckets>16</serialWordBuckets>')])
+        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>')])
     model._tensor_peer_while_eager = True
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)

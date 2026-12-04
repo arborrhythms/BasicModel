@@ -9491,8 +9491,8 @@ class InputSpace(Space):
         self._word_active_mask = None
         self._word_index_N = None
         self._word_last_slot_mask = None
-        self._active_word_bucket = int(
-            getattr(self, "_serial_word_capacity", 0) or 0)
+        self._occurrence_width = int(
+            getattr(self, "_occurrence_width", 0) or 0)
 
     def Reset(self, batch=None, hard=True):
         """Per-document teardown for AR state.
@@ -9544,8 +9544,8 @@ class InputSpace(Space):
         self._word_active_mask = None
         self._word_index_N = None
         self._word_last_slot_mask = None
-        self._active_word_bucket = int(
-            getattr(self, "_serial_word_capacity", 0) or 0)
+        self._occurrence_width = int(
+            getattr(self, "_occurrence_width", 0) or 0)
         self._cached_embedding = None
         self._clear_sentence_layout()
         # _end_of_stream is a host-side ``list[bool]`` under the
@@ -10004,49 +10004,57 @@ class InputSpace(Space):
         object.__setattr__(sub, "_word_part_offsets", part_offsets)
         return sub
 
-    def select_word_loop_bucket(self, sub, buckets, *, perceptual_space=None):
-        """Choose the smallest compiled W bucket that contains this batch.
+    def select_occurrence_width(self, sub, capacity, *, perceptual_space=None):
+        """Set runtime brick width to the batch's longest row, bounded by ``capacity``.
 
-        Selection is eager and host-side, before PartSpace builds its
-        rectangular word-major tensors.  A row must fit a configured bucket:
-        silently dropping its tail would corrupt the recurrent sentence
-        state, so an overlong row is rejected before representation emission.
+        Each row counts its word units plus any image pixels against
+        ``capacity`` (raising :class:`SentenceTooLong` rather than clipping).
+        The brick's word-loop width ``W`` is sized at runtime to the longest
+        row in the batch rather than padded up to ``capacity``.
         """
-        widths = tuple(sorted(set(int(v) for v in buckets)))
-        if not widths or widths[0] < 1:
-            raise ValueError("serial word-loop buckets must be positive")
+        capacity = int(capacity)
+        if capacity < 1:
+            raise ValueError("occurrenceCapacity must be positive")
         host_tokens = getattr(sub, "_host_tokens", None)
+        scenes = getattr(self, "_scenes", None)
+        batch_rows = max(
+            len(host_tokens) if host_tokens is not None else 0,
+            len(scenes) if scenes is not None else 0,
+        )
         max_words = 0
-        if host_tokens is not None:
+        max_occurrences = 0
+        if batch_rows:
             import Meronomy
-            for row in host_tokens:
-                raw = b"".join(
-                    (text.encode("utf-8") if isinstance(text, str)
-                     else bytes(text))
-                    for text in row if text is not None)
-                fn = getattr(self, "_unit_span_fn", None)
-                max_words = max(max_words, len(fn(raw)) if fn is not None
-                                else len(Meronomy.percept_spans(raw)))
-        needed = max(1, int(max_words))
-        if needed > widths[-1]:
+            fn = getattr(self, "_unit_span_fn", None)
+            for b in range(batch_rows):
+                words_b = 0
+                if host_tokens is not None and b < len(host_tokens):
+                    raw = b"".join(
+                        (text.encode("utf-8") if isinstance(text, str)
+                         else bytes(text))
+                        for text in host_tokens[b] if text is not None)
+                    words_b = len(fn(raw)) if fn is not None else len(
+                        Meronomy.percept_spans(raw))
+                pixels_b = (
+                    len(scenes[b])
+                    if scenes is not None and b < len(scenes) and scenes[b] is not None
+                    else 0
+                )
+                max_words = max(max_words, words_b)
+                max_occurrences = max(max_occurrences, words_b + pixels_b)
+        if max_occurrences > capacity:
             raise SentenceTooLong(
-                "sentence has %d units but the largest configured serial "
-                "word bucket is W=%d; add a bucket before training rather "
-                "than clipping the sentence" % (needed, widths[-1]))
-        chosen = widths[-1]
-        for width in widths:
-            if needed <= width:
-                chosen = width
-                break
-        self._active_word_bucket = int(chosen)
-        self._serial_word_capacity = int(chosen)
-        self._serial_word_count_host = int(max_words)
+                "sentence has %d occurrences exceeding occurrenceCapacity=%d; "
+                "increase <occurrenceCapacity> before training rather "
+                "than clipping the sentence" % (max_occurrences, capacity))
+        width = max(1, int(max_words))
+        self._occurrence_width = int(width)
+        self._occurrence_count_host = int(max_occurrences)
+        self._word_count_host = int(max_words)
         if perceptual_space is not None:
             object.__setattr__(
-                perceptual_space, "_serial_word_capacity", int(chosen))
-            object.__setattr__(
-                perceptual_space, "_active_word_bucket", int(chosen))
-        return int(chosen)
+                perceptual_space, "_occurrence_width", int(width))
+        return int(width)
 
     def word_part_ids_at(self, p):
         """Return word ``p``'s local PartSpace percept ids ``[B, P]``."""
@@ -11000,7 +11008,7 @@ class PartSpace(Space):
         """Canonical meronomy stem (fold ladder, Phase 1)."""
         if ((getattr(self, "_serial_object_meta", False)
                  or getattr(self, "_serial_reading", False))
-                and int(getattr(self, "_serial_word_capacity", 0) or 0) > 0):
+                and int(getattr(self, "_occurrence_width", 0) or 0) > 0):
             return self._embed_ladder_word_major(upstream_vspace)
         return self._embed_radix(upstream_vspace)
 
@@ -11040,7 +11048,7 @@ class PartSpace(Space):
             raise RuntimeError(
                 "PartSpace._embed_ladder_word_major: upstream what is empty")
         batch = int(what_buf.shape[0])
-        W = int(getattr(self, "_serial_word_capacity", 0) or 0)
+        W = int(getattr(self, "_occurrence_width", 0) or 0)
         if W < 1:
             raise RuntimeError(
                 "serial word-major ladder requires a positive outer word "

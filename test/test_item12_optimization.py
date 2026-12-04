@@ -1004,12 +1004,12 @@ def test_auto_batch_size_scales_with_memory_and_caps_at_one(monkeypatch):
     big_bs = resolve_auto_batch_size(cfg, memory_bytes=64 * (1024 ** 3))
     assert big_bs > 1
 
-    # Respects batchMemoryShare and smaller serialWordCapacity.
+    # Respects batchMemoryShare and smaller occurrenceCapacity.
     cfg_small_w = {
         **cfg,
         "architecture": {
             **cfg["architecture"],
-            "serialWordCapacity": 16,
+            "occurrenceCapacity": 16,
             "training": {**cfg["architecture"]["training"], "batchMemoryShare": 0.5},
         },
     }
@@ -1343,8 +1343,7 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _build_ladder_variant(tmp_path, 'step4_cross_brick', [
         ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
-        ('<serialWordCapacity>8</serialWordCapacity>', '<serialWordCapacity>16</serialWordCapacity>'),
-        ('<serialWordBuckets>8</serialWordBuckets>', '<serialWordBuckets>16</serialWordBuckets>'),
+        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>'),
     ])
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
@@ -1480,3 +1479,99 @@ def test_step4_sentence_boundary_detached_avoids_conceptual_field_clone():
 
     # Already detached ConceptualField is returned unchanged by released().
     assert SentenceBoundary.released(r_cf) is r_cf
+
+
+def test_step5_runtime_brick_width_varies_with_longest_row(tmp_path, monkeypatch):
+    """Step 5: brick width W matches longest row at runtime, not occurrenceCapacity."""
+    from PrependedSymbols import lookup_view
+    from taught_cut import taught
+    from test_meronomy_ladder import _build_ladder_variant
+    import util
+
+    monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    model = taught(lambda: _build_ladder_variant(tmp_path, 'step5_runtime_w', [
+        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>'),
+    ]))
+    model._install_unit_span_fn()
+    optimizer = model.getOptimizer(lr=1e-4)
+
+    for text, expected_w in (('one two', 3), ('one two three four five', 9)):
+        sub = model.inputSpace.prepInput([text])
+        model.runBatch(train=True, optimizer=optimizer, batchSize=1,
+                       batch_override=(sub, torch.empty(1, 0)))
+        assert int(model.inputSpace._occurrence_width) == expected_w
+        assert tuple(model.inputSpace._ar_embedded_N.shape[:2]) == (1, expected_w)
+        assert tuple(model.inputSpace._word_active_mask.shape) == (1, expected_w)
+        assert tuple(lookup_view(model.inputSpace, 'lookup_rows').shape) == (1, 2 * expected_w)
+        model.flush_word_buffers()
+        model.dispatch_sentence_soft_reset([True])
+        model.dispatch_per_row_reset([True])
+        model.dispatch_soft_reset()
+        model.post_tick_compact()
+    model.End()
+
+
+def test_step5_occurrence_capacity_power_of_two_and_over_capacity(tmp_path, monkeypatch):
+    """Step 5: occurrenceCapacity must be a power of two and rejects words+pixels > cap."""
+    import xml.etree.ElementTree as ET
+    import Models
+    from Spaces import SentenceTooLong
+    from data import TheData
+    from test_meronomy_ladder import _build_ladder_variant
+
+    # Non-power-of-two occurrenceCapacity is rejected at construction.
+    tree = ET.parse(ROOT / 'data' / 'MM_ladder.xml')
+    tree.getroot().find('./architecture/occurrenceCapacity').text = '12'
+    bad_cfg = tmp_path / 'bad_occ.xml'
+    tree.write(bad_cfg, encoding='unicode')
+    Models.init_config(path=str(bad_cfg), defaults_path=str(ROOT / 'data' / 'model.xml'))
+    TheData.load('math', dat=Models.BaseModel.load_config(str(bad_cfg))['architecture']['data'])
+    with pytest.raises(ValueError, match='power of two'):
+        Models.BaseModel.from_config(str(bad_cfg), data=TheData)
+
+    # Words + scene pixels exceeding occurrenceCapacity raise SentenceTooLong.
+    model = _build_ladder_variant(tmp_path, 'step5_over_cap', [])
+    assert int(model.occurrence_capacity) == 8
+    sub = model.inputSpace.prepInput(['one two three'])
+    in_sub, _ = model.inputSpace.forward(sub)
+    saved_scenes = model.inputSpace._scenes
+    try:
+        model.inputSpace._scenes = [[(0, 0, 0, 1.0)] * 8]  # >= 1 word unit + 8 pixels >= 9 > 8
+        with pytest.raises(SentenceTooLong, match='rather than clipping'):
+            model.inputSpace.select_occurrence_width(in_sub, int(model.occurrence_capacity))
+    finally:
+        model.inputSpace._scenes = saved_scenes
+    model.End()
+
+
+def test_step5_unified_percept_bank_holds_text_and_scene(tmp_path, monkeypatch):
+    """Step 5: scene occurrences join the one sentence PerceptBank in perceptualSpace."""
+    import ImagePercepts
+    from test_item16_scene_field import Opening, scene_model, present
+    from reading_fixtures import use_eager_reading
+
+    assert not hasattr(ImagePercepts, 'image_bank')
+    assert not hasattr(ImagePercepts, 'joined')
+    model = scene_model(tmp_path, monkeypatch)
+    use_eager_reading(monkeypatch)
+    try:
+        scene = [[1, 2, 0, 200], [2, 2, 0, 200]]
+        row = dict(text='three is black', scene=scene)
+        for _ in range(model._concept_owner().concept_mint_count + 1):
+            present(model, [row])
+        captured = []
+        Opening(monkeypatch, during=lambda m, e, f, r: captured.append(m.perceptualSpace.sentence_bank(0)))
+        present(model, [row], train=False)
+        assert len(captured) == 1
+        bank = captured[0]
+        assert bank is not None
+        assert bank.image_offset is not None
+        O_text, K_text, R_text = bank.image_offset
+        assert O_text > 0 and bank.token.shape[1] > O_text
+        assert bank.where.shape[1] > K_text
+        assert bank.values is not None and (bank.values[:, :O_text] == 0).all()
+        assert (bank.values[:, O_text:] > 0).any()
+        occ, lanes = ImagePercepts.relations(bank)
+        assert occ.shape[1] >= 2 and lanes.numel() > 0
+    finally:
+        model.End()

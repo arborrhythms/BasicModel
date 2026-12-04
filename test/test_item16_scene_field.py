@@ -183,6 +183,7 @@ def test_c1_text_as_it_was(tmp_path, monkeypatch):
 
 def test_c2_one_not(model, monkeypatch):
     from test_item17_places import nominate
+    import FamiliarTier
     import ImagePercepts
     rows, _, _ = category(2)[0]
     row = rows[0]
@@ -191,21 +192,21 @@ def test_c2_one_not(model, monkeypatch):
     owner = model._concept_owner()
     basic = owner.basic_percepts
     calls, opening = [], []
-    order_zero_field, read = owner.order_zero_field, ImagePercepts.read
+    order_zero_field, open_fn = owner.order_zero_field, FamiliarTier.open_sentence
 
     def counted(lanes, inputs, rows_):
         if opening:
             calls.append((tuple(int(i) for i in inputs), tuple(lanes.shape)))
         return order_zero_field(lanes, inputs, rows_)
 
-    def reading(model_, sid, bank):
+    def opened(model_, sid, present_, **kw):
         opening.append(sid)
         try:
-            return read(model_, sid, bank)
+            return open_fn(model_, sid, present_, **kw)
         finally:
             opening.pop()
     monkeypatch.setattr(owner, 'order_zero_field', counted)
-    monkeypatch.setattr(ImagePercepts, 'read', reading)
+    monkeypatch.setattr(FamiliarTier, 'open_sentence', opened)
     present(model, [row], train=False)
     assert len(calls) == 1, calls
     inputs, shape = calls[0]
@@ -248,11 +249,20 @@ def test_c3_in_the_field(model, monkeypatch):
                              if any(bool(read_for[c, e]) for c, cid in enumerate(ids) if cid in wanted)]
         found[name] = dict(readings=[tuple(w) for w, i in zip(where.tolist(), inside.tolist()) if i],
                            value=at(values), place=at(places), reads=bool((read_for & inside[None]).any()))
-    # One batch of the three, as the image's bank has it.
+    # One batch of the three, joined directly onto a unified sentence bank.
     saved = model.inputSpace._scenes
     model.inputSpace._scenes = [model.inputSpace.scene_pixels(s) for s in (row['scene'], None, [])]
     try:
-        bank, _ = ImagePercepts.image_bank(model)
+        owner = model._concept_owner()
+        raw_empty = torch.zeros(3, 1, dtype=torch.long)
+        empty_bank = owner.cs_lookup(
+            (torch.full((3, 0), -1, dtype=torch.long),
+             torch.zeros(3, 0, 2, dtype=torch.long),
+             model.wholeSpace.subspace.what.primitive_properties,
+             raw_empty,
+             torch.zeros(3, 0, 2, dtype=torch.long)),
+            torch.zeros(3, 0, 2, dtype=torch.long))
+        bank = ImagePercepts.attach(model, 0, empty_bank)
     finally:
         model.inputSpace._scenes = saved
     batch = [[tuple(w) for w in readings if w[1] > w[0]] for readings in bank.where.tolist()]

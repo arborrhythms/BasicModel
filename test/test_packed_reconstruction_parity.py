@@ -33,10 +33,8 @@ def build_model(tmp_path, *, active_vectors=None, word_capacity=32,
         source = source.replace("<activeVectors>4096</activeVectors>",
                                 f"<activeVectors>{active_vectors}</activeVectors>", 1)
     for old, new in (
-        ("<serialWordCapacity>8</serialWordCapacity>",
-         f"<serialWordCapacity>{word_capacity}</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>",
-         f"<serialWordBuckets>{word_capacity}</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>",
+         f"<occurrenceCapacity>{word_capacity}</occurrenceCapacity>"),
         ("<training>", "<training><reconstructInLoop>true</reconstructInLoop>"),
     ):
         assert old in source

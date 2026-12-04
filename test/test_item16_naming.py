@@ -27,7 +27,7 @@ and ``is`` with every image.
 The test's configuration, beside the scene's keys: for N7, room for
 category 1 and 2's words, values and places at order zero and their units at
 order one (``ConceptualSpace.nVectors``, :data:`CORPUS_ROWS`), and for
-what one opening reads (``architecture.serialWordBuckets``,
+what one opening reads (``architecture.occurrenceCapacity``,
 :data:`CORPUS_BUCKETS`).
 """
 import os
@@ -40,10 +40,10 @@ import torch
 
 #: The concept rows of the model of N7 (the echo test's model has 64).
 CORPUS_ROWS = 512
-#: The serial word buckets of the model of N7 (the echo test's model has
-#: '8'): an opening registers every concept it reads, and an image reads
+#: The occurrence capacity of the model of N7 (the echo test's model has
+#: 8): an opening registers every concept it reads, and an image reads
 #: the concepts of the values known below its own, against.
-CORPUS_BUCKETS = '8,256'
+CORPUS_BUCKETS = 256
 
 #: The word with a value, the word met with every image, and a word with none.
 WORD, EVERY, OTHER_WORD = 'three', 'is', 'five'

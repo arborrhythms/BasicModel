@@ -132,7 +132,7 @@ def make_model(folder, patch):
         'ConceptualSpace/nOutputDim':240,'ConceptualSpace/meaningWidth':128,
         'WholeSpace/nInputDim':240,'OutputSpace/nInputDim':240,
         'SymbolSpace/ltmCapacity':8192,
-        'architecture/serialWordCapacity':64,'architecture/serialWordBuckets':64,
+        'architecture/occurrenceCapacity':64,
         'architecture/weightsPath':folder/'unused.ckpt',
         'architecture/training/batchSize':4,'architecture/training/numWorkers':0,
         'architecture/training/branchDiagnosticsEvery':0,

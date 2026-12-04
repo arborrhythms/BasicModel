@@ -1,29 +1,31 @@
 """An image of intensities read with its sentence.
 
 At a sentence's opening a row that carries an image (``InputSpace._scenes``)
-has an image's bank: each pixel an occurrence of the basic percept of
-intensity whose region holds it, at its place of the box ``scene``. Its
-values are perceived and its places met, as the numeric stem does. The
-image's rows, read by the Pi over values
-(:meth:`BasicPercepts.BasicPercepts.read_values`), and
-the sentence's, read by the first Pi over forms
-(:meth:`BasicPercepts.BasicPercepts.read_bank`), stand in one table of
-lanes, the image's readings after the sentence's: a row of one reads
-nothing at a reading of the other. The table goes to the one Not and the
-Sigma of order zero in one call (``cs_read_percept_field``).
+adds its occurrences directly to the sentence's percept bank before the bank
+is held by ``perceptualSpace``: each pixel an occurrence of the basic percept
+of intensity whose region holds it, at its place of the box ``scene``, and
+each multi-pixel thing beside it. Its values are perceived and its places met,
+as the numeric stem does. The image's rows, read by the Pi over values
+(:meth:`BasicPercepts.BasicPercepts.read_values`), and the sentence's, read by
+the first Pi over forms (:meth:`BasicPercepts.BasicPercepts.read_bank`), stand
+in one table of lanes from that unified bank, the image's readings after the
+sentence's: a row of one reads nothing at a reading of the other. The table
+goes to the one Not and the Sigma of order zero in one call
+(``cs_read_bank``).
 
-The image's readings are the places its pixels hold, each a place of the
-box, the bracket over the box, and each thing's, the box of adjacent
-atoms within the aperture, of a run of touching places that are not
-background. A row with no image has none: its
-columns are empty brackets. An empty image has the bracket alone.
+The image's readings are the places its pixels hold, each a place of the box,
+the bracket over the box, and each thing's, the box of adjacent atoms within
+the aperture, of a run of touching places that are not background. A row with
+no image has none: its columns are empty brackets. An empty image has the
+bracket alone.
 
 At the opening's reconstruction the image is put back from the field alone
 (:func:`put_back`) and charged against what was felt (:func:`charge`).
 """
+from dataclasses import replace
+
 import torch
 from torch.nn import functional as F
-from PerceptField import PerceptField
 
 
 def imaged(model, sid):
@@ -31,44 +33,6 @@ def imaged(model, sid):
     in which some row carries one."""
     scenes = model.inputSpace._scenes
     return int(sid) == 0 and scenes is not None and any(scene is not None for scene in scenes)
-
-
-def image_bank(model):
-    """The images of the batch as one bank (:meth:`value_bank`), with the
-    intensity of each occurrence ``[B, A]``: each row's pixels in the order
-    of their addresses, padded with places that hold nothing; the bracket of
-    a row with an image is the box, of a row with none an empty one."""
-    owner = model._concept_owner()
-    registry = model.where_registry
-    basic = owner.basic_percepts
-    lo, hi = registry.slices['scene']
-    origin = registry.boxes['scene'][0]
-    scenes = model.inputSpace._scenes
-    device = owner.similarity_codebook.W.device
-    B, A = len(scenes), max(1, max(len(scene) for scene in scenes if scene is not None))
-    values = torch.zeros(B, A, device=device, dtype=basic.value_codes.dtype)
-    addresses = torch.full((B, A), lo, device=device, dtype=torch.long)
-    ends = addresses.clone()
-    for b, scene in enumerate(scenes):
-        if not scene:
-            continue
-        at = registry.address(torch.tensor([[o + p for o, p in zip(origin, (x, y, z))]
-                                            for x, y, z, _ in scene], device=device))
-        order = at.argsort()
-        n = len(scene)
-        addresses[b, :n] = at[order]
-        ends[b, :n] = at[order] + 1
-        values[b, :n] = torch.tensor([value for *_, value in scene], device=device,
-                                     dtype=values.dtype)[order]
-    places = torch.stack((addresses, ends), -1)
-    bank = basic.value_bank(values, places, registry=registry, when_encoding=model.when_encoding,
-                            time=model.present(), observed=ends > addresses)
-    has = torch.tensor([scene is not None for scene in scenes], device=device)
-    bracket = torch.where(has[:, None], torch.tensor([lo, hi], device=device), lo)
-    from dataclasses import replace
-    where = torch.cat((bank.where[:, :-1], bracket[:, None]), 1)
-    # Every reading of an image is at the moment it is felt.
-    return replace(bank, where=where, when=torch.full_like(where, int(model.present()))), values
 
 
 def perceive(model, bank, values):
@@ -83,7 +47,6 @@ def perceive(model, bank, values):
     observed = bank.token >= 0
     percepts = basic.perceive_intensities(values, observed)
     # Admission can turn an unknown intensity into a particular percept.
-    from dataclasses import replace
     what = basic.intensity_what(values) * observed[..., None]
     bank = replace(bank, table=torch.cat((what, bank.table[..., basic.width:]), -1))
     nominate(owner, percepts, 'value')
@@ -114,64 +77,86 @@ def image_rows(model):
     return [row for row in promoted if row in own]
 
 
-def joined(model, bank, sentence, image, values):
-    """The sentence's percept field (``sentence``, of the sentence's
-    ``bank``) and the image's (of its bank ``image`` of the intensities
-    ``values``) in one table of lanes, and each reading's ``.where`` wires:
-    the image's readings after the sentence's, a row of one space reading
-    nothing at a reading of the other."""
-    from dataclasses import replace
-    from Places import readings
-    basic = model._concept_owner().basic_percepts
-    rows = image_rows(model)
-    # The opening has no map: every occurrence of the image at its own activity.
-    image = replace(image, rows=tuple(rows), codes=basic.bank_codes(rows).to(values.device))
-    events = basic.value_events(image) if rows else image.table.new_zeros(0, *image.token.shape, 2)
-    lanes = basic.read_values(image, events)                                          # [R, B, Ki, 2]
-    own = set(rows)
-    keys = tuple(sentence.keys) + tuple(('bp', row) for row in rows if ('bp', row) not in sentence.keys)
-    N, B, K = len(keys), sentence.values.shape[1], sentence.values.shape[2]
-    Ki, Oi = lanes.shape[2], events.shape[2]
-    kept = torch.tensor([key[1] not in own for key in sentence.keys], device=lanes.device)
-    position = torch.tensor([keys.index(('bp', row)) for row in rows], device=lanes.device, dtype=torch.long)
-    pad = lambda x, n: F.pad(x, (0, 0, 0, 0, 0, 0, 0, n))
-    value = torch.cat((pad(sentence.values * kept[:, None, None, None].to(sentence.values), N - len(sentence.keys)),
-                       lanes.new_zeros(N, B, Ki, 2).index_copy(0, position, lanes.to(sentence.values))), 2)
-    event = torch.cat((pad(sentence.events * kept[:, None, None, None].to(sentence.events), N - len(sentence.keys)),
-                       events.new_zeros(N, B, Oi, 2).index_copy(0, position, events.to(sentence.events))), 2)
-    boundaries = None if sentence.boundaries is None else F.pad(
-        sentence.boundaries * kept[None, :, None, None, None].to(sentence.boundaries),
-        (0, 0, 0, Ki, 0, 0, 0, N - len(sentence.keys)))
-    when_band = None if sentence.when_band is None else torch.cat(
-        (sentence.when_band, model.when_encoding.encode(image.when[..., 0]).to(sentence.when_band)), 1)
-    occurrence = torch.arange(Oi, device=image.token.device)[None] + bank.token.shape[1]
-    real = image.token >= 0
-    perception = PerceptField(keys, value, event, torch.cat((sentence.spans, image.span.to(sentence.spans)), 1),
-        torch.cat((sentence.where, image.where.to(sentence.where)), 1),
-        torch.cat((sentence.when, image.when.to(sentence.when)), 1),
-        sentence.percept_where, when_band, boundaries, sentence.parts,
-        torch.cat((sentence.reading, torch.where(real, image.token + K, -1)), 1),
-        torch.cat((sentence.index, torch.where(real, occurrence, -1)), 1))
-    wires = torch.cat((readings(bank)[0], readings(image)[0].to(bank.table)), 1)
-    return perception, wires
+def attach(model, sid, bank):
+    """Attach a batch's scene image occurrences directly onto ``bank``.
 
-
-def read(model, sid, bank):
-    """The order-zero concepts of a sentence's opening: of its bank alone
-    (``cs_read_bank``) where no row of the batch has an image; otherwise of
-    its bank and the image's, joined before the one Not."""
-    owner = model._concept_owner()
+    Returns ``bank`` unchanged when no row carries an image at this opening.
+    Otherwise perceives pixel intensities, meets scene places, perceives
+    things, nominates new basic percepts, and returns a single unified
+    :class:`BasicPercepts.PerceptBank` holding text and image occurrences
+    together so ``perceptualSpace`` and ``cs_read_bank`` own one bank.
+    """
     if not imaged(model, sid):
-        return owner.cs_read_bank(bank)
-    # The image is perceived before either is read: a row it nominates is
-    # written before the reading that holds it.
-    image, values = image_bank(model)
+        return bank
+    owner = model._concept_owner()
+    registry = model.where_registry
+    basic = owner.basic_percepts
+    lo, hi = registry.slices['scene']
+    origin = registry.boxes['scene'][0]
+    scenes = model.inputSpace._scenes
+    device = owner.similarity_codebook.W.device
+    B, A = len(scenes), max(1, max(len(scene) for scene in scenes if scene is not None))
+    values = torch.zeros(B, A, device=device, dtype=basic.value_codes.dtype)
+    addresses = torch.full((B, A), lo, device=device, dtype=torch.long)
+    ends = addresses.clone()
+    for b, scene in enumerate(scenes):
+        if not scene:
+            continue
+        at = registry.address(torch.tensor([[o + p for o, p in zip(origin, (x, y, z))]
+                                            for x, y, z, _ in scene], device=device))
+        order = at.argsort()
+        n = len(scene)
+        addresses[b, :n] = at[order]
+        ends[b, :n] = at[order] + 1
+        values[b, :n] = torch.tensor([value for *_, value in scene], device=device,
+                                     dtype=values.dtype)[order]
+    places = torch.stack((addresses, ends), -1)
+    image = basic.value_bank(values, places, registry=registry, when_encoding=model.when_encoding,
+                             time=model.present(), observed=ends > addresses)
+    has = torch.tensor([scene is not None for scene in scenes], device=device)
+    bracket = torch.where(has[:, None], torch.tensor([lo, hi], device=device), lo)
+    where = torch.cat((image.where[:, :-1], bracket[:, None]), 1)
+    # Every reading of an image is at the moment it is felt.
+    image = replace(image, where=where, when=torch.full_like(where, int(model.present())))
+    # The image is perceived before the unified bank is read: a row it nominates
+    # is written before the reading that holds it.
     image = perceive(model, image, values)
-    opened = owner.basic_percepts.read_bank(bank)
-    perception, wires = joined(model, bank, opened, image, values)
-    field = owner.cs_read_percept_field(perception)
-    object.__setattr__(owner, '_cs_field_wires', wires)
-    return field
+    img_rows = tuple(image_rows(model))
+    O_text = bank.token.shape[1]
+    K_text = bank.where.shape[1]
+    R_text = len(bank.rows)
+    all_rows = tuple(bank.rows) + tuple(r for r in img_rows if r not in bank.rows)
+    codes = basic.bank_codes(all_rows).to(bank.table.device)
+    img_token = torch.where(image.token >= 0, image.token + K_text, -1).to(bank.token)
+    when_band = (
+        None if bank.when_band is None else torch.cat(
+            (bank.when_band, model.when_encoding.encode(image.when[..., 0]).to(bank.when_band)), 1)
+    )
+    values_all = torch.cat((image.values.new_zeros(bank.token.shape[0], O_text), image.values), 1)
+    things_all = (
+        None if image.things is None else tuple(
+            tuple((o + O_text, tuple((off, p + O_text) for off, p in members))
+                  for o, members in stream)
+            for stream in image.things
+        )
+    )
+    return replace(
+        bank,
+        rows=all_rows,
+        codes=codes,
+        span=torch.cat((bank.span, image.span.to(bank.span)), 1),
+        token=torch.cat((bank.token, img_token), 1),
+        time=torch.cat((bank.time, image.time.to(bank.time)), 1),
+        table=torch.cat((bank.table, image.table.to(bank.table)), 1),
+        activity=torch.cat((bank.activity, image.activity.to(bank.activity)), 1),
+        where=torch.cat((bank.where, image.where.to(bank.where)), 1),
+        when=torch.cat((bank.when, image.when.to(bank.when)), 1),
+        when_band=when_band,
+        things=things_all,
+        values=values_all,
+        image_rows=img_rows,
+        image_offset=(O_text, K_text, R_text),
+    )
 
 
 def _given_back(model, field):
@@ -249,7 +234,9 @@ def relations(bank):
     registry = bank.registry
     B = bank.token.shape[0]
     device = bank.span.device
-    real = bank.span[..., 1] > bank.span[..., 0]
+    lo, hi = registry.slices['scene']
+    real = ((bank.span[..., 1] > bank.span[..., 0])
+            & (bank.span[..., 0] >= lo) & (bank.span[..., 1] <= hi))
     found = []
     for b in range(B):
         composite = dict(bank.things[b]) if bank.things else {}

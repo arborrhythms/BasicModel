@@ -110,7 +110,7 @@ def test_runbatch_staging_declares_p3_and_flattened_3w_minima(
 
     input_space = serial_model.inputSpace
     forward_input = serial_model.perceptualSpace._forward_input
-    word_width = int(input_space._active_word_bucket)
+    word_width = int(input_space._occurrence_width)
 
     part_views = (
         input_space._ar_word_part_ids,

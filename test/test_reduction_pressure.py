@@ -172,8 +172,7 @@ def test_native_packed_unary_preference_still_records_every_sentence(tmp_path, m
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _build_ladder_variant(tmp_path, 'unary_pressure_memory', [
         ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
-        ('<serialWordCapacity>8</serialWordCapacity>', '<serialWordCapacity>16</serialWordCapacity>'),
-        ('<serialWordBuckets>8</serialWordBuckets>', '<serialWordBuckets>16</serialWordBuckets>'),
+        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>'),
     ])
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False  # Input/storage probe has no answer target.

@@ -110,8 +110,7 @@ def test_word_and_closing_leave_inactive_rows_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _build_ladder_variant(tmp_path, 'row_isolation', [
         ('<architecture>', '<architecture><composeTemperature>0.2</composeTemperature>'),
-        ('<serialWordCapacity>8</serialWordCapacity>', '<serialWordCapacity>16</serialWordCapacity>'),
-        ('<serialWordBuckets>8</serialWordBuckets>', '<serialWordBuckets>16</serialWordBuckets>')])
+        ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>')])
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model._install_unit_span_fn()

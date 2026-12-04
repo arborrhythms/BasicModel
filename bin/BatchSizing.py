@@ -122,7 +122,7 @@ def estimate_footprint_bytes(cfg: dict) -> tuple[int, int]:
     # Per-stream persistent buffers across spaces plus forward/backward tape proportional to W * paths * cs_dim
     stream_buf_bytes = 6 * 4 * sum(nvectors.values())
     trn = arch.get("training", {}) if isinstance(arch, dict) else {}
-    word_cap = max(1, int(arch.get("serialWordCapacity", 256) or 256))
+    word_cap = max(1, int(arch.get("occurrenceCapacity", 256) or 256))
     explore = max(0, int(arch.get("explorePaths", 1) or 0))
     # Calibrated to Step 0 BasicModel.xml (W=256, explore=1, cs_dim=1008 -> ~2.71 GiB/row)
     activation_bytes = 5632 * word_cap * (1 + explore) * cs_dim

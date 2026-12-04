@@ -57,8 +57,7 @@ def test_real_packed_runbatch_trains_prediction_and_representation_with_teacher(
 
     monkeypatch.setenv("MODEL_COMPILE", "none")
     m = _build_ladder_variant(tmp_path, "joint_prediction", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
         ("<symbolFieldLossWeight>0.0</symbolFieldLossWeight>", "<symbolFieldLossWeight>0.1</symbolFieldLossWeight>"),
         ("<training>", "<training><teacherReconstruction>true</teacherReconstruction>"),
@@ -313,8 +312,7 @@ def test_answer_path_operators_are_independently_owned_and_keep_learning(monkeyp
 def test_real_sentence_roots_and_final_ends_have_same_canonical_roles(tmp_path, eager_reading):
     from test_meronomy_ladder import _build_ladder_variant
     model = _build_ladder_variant(tmp_path, "closing_layout", [
-        ("<serialWordCapacity>8</serialWordCapacity>", "<serialWordCapacity>16</serialWordCapacity>"),
-        ("<serialWordBuckets>8</serialWordBuckets>", "<serialWordBuckets>16</serialWordBuckets>"),
+        ("<occurrenceCapacity>8</occurrenceCapacity>", "<occurrenceCapacity>16</occurrenceCapacity>"),
         ("<sentenceExpectation>false</sentenceExpectation>", "<sentenceExpectation>true</sentenceExpectation>"),
     ])
     # This probes the closing layout on a completed derivation. Select one
