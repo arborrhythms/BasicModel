@@ -113,6 +113,13 @@ there is probably a word read *for* in that field, also, and the chooser can fin
 again). That is part of the reason we maintain heterogenous evidence for a word; even if it
 is told against by a slightly wrong window size, we will be able to infer it."
 
+And on how far a step reaches back, and what the chooser reads:
+
+"point 5: t-1 is in delayed symbols in the tree, even
+
+point 6: pretty much all chooser operations should be looking at STM and possibly the
+activations over symbols."
+
 ## 3. The design
 
 ### 3.1 One loop, one menu
@@ -133,7 +140,8 @@ rounds it likes. The loop ends when `done` is taken or its budget is spent. STOP
 the compose rounds; `done` is the one end.
 
 The generate layer (`GeneratePolicy`) goes into the chooser as rows of it, so one network
-scores the whole menu.
+scores the whole menu. What it reads is the same for every operator: the STM tree and the
+activations over symbols (section 6).
 
 ### 3.2 What an operator needs
 
@@ -288,9 +296,11 @@ A word a look reads against is not marked or passed over. Every word is in the c
 field with its evidence for and against; the chooser finds the word read for there, or
 looks again.
 
-Open with Alec: how far the backward pass reaches. With only the tree and the activation
-held, a decision's gradient reaches its own step and the step before it (T-1), or the
-activation carries its graph through every step of the sentence.
+The step before (T-1) is held as the delayed symbols, in the field and in the tree, so
+nothing older than the step is kept beside them: a decision's gradient reaches its own
+step, and what came before reaches it as the values the tree and the activation carry.
+
+The chooser reads the STM tree and the activations over symbols, for every operator.
 
 ## 7. Text for the implementer
 
@@ -306,8 +316,10 @@ _choose_round, _read_round), bin/Models.py (compose_word, word_step, _output_gen
 _sentence_path_cost), bin/ThoughtClosing.py, bin/ThoughtStream.py, bin/WholePaths.py
 (finish, output, operator_count, not_trying), bin/ClauseScope.py.
 
-A question of section 6 not yet answered: build the choice written in section 3, list it
-in the report, and go on.
+Before step 3, the repair of section 6: the Sigma's passes at a look by the lit rows'
+indices, the tables' index arrays built once, each look's result exactly equal to today's.
+
+A choice the spec does not make: take the simplest, list it in the report, and go on.
 
 Tests: one for each row of the table of 3.2 and each bullet of 3.3 and 3.4, each lesson of 3.6 read until
 learned, and the files test/test_item14_one_step.py, test/test_item135_sentence_loop.py,
