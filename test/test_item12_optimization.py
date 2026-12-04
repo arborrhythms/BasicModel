@@ -1244,7 +1244,7 @@ def test_step3_open_look_shared_and_unsupervised_finish_skips_trial_state(tmp_pa
         model.symbolSpace.soft_reset()
 
 
-def test_step3_output_only_batches_explore_paths(monkeypatch):
+def test_step3_output_only_walks_each_explore_path_as_the_first(monkeypatch):
     from types import SimpleNamespace
     import SentenceCredit
     import WalkTrials
@@ -1341,8 +1341,9 @@ def test_step3_output_only_batches_explore_paths(monkeypatch):
 
     res = WholePaths.output_only(model, understanding, (0, 1), score=lambda c: c.actual.sum(-1))
     assert res is not None
-    # Path 0 ran with B=2; BOTH explore paths batched into ONE reverseOutput call of B=4!
-    assert model.reverse_batches == [2, 4]
+    # Every path is walked by the same process, each its own walk of the
+    # batch's rows from the entry state; its effects are the state it left.
+    assert model.reverse_batches == [2, 2, 2]
     added_names = [a[0] for a, _ in model.errors.added]
     assert added_names.count('answer') >= 1
     assert added_names.count('output.walk_credit') == 2

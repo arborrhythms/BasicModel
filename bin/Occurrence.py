@@ -149,8 +149,8 @@ def source_at(model, batch, slot):
 
 def relative_positions(model, active):
     """Stamp every occupied word with the current sentence tick."""
-    now = model.when_time.to(device=active.device)
-    tick = model._sentence_ticks.get(0, now)
+    now = model.when_time.to(device=active.device, dtype=torch.long)
+    tick = torch.as_tensor(model._sentence_ticks.get(0, now), device=active.device, dtype=torch.long)
     mask = active if active.dtype == torch.bool else (active >= 0)
     return torch.where(mask, tick, 0)
 
