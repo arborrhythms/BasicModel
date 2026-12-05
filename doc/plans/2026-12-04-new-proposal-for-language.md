@@ -301,3 +301,25 @@ The December 4 CPU education run stopped at the held-out segmentation
 lesson. The boundary learner separated the space in *Add All* and also
 split letters within *After*. The runner therefore produced no checkpoint
 for assessing the learned modal vocabulary or comparing the four profiles.
+
+### Word–object prediction from successive openings
+
+A word and an image presented separately can occupy consecutive openings
+without ever becoming consecutive arrivals in the grammatical STM. On
+item1-3, the shared symbol predictor also reads the existing conceptual
+unit delay at look zero. The source is the previous opening and the
+target is the current opening at the same stream's native bank addresses.
+The two evidence lanes supply independent likelihood targets. The kept
+sentence charges this loss once. A stream without a previous observation,
+an empty arrival, and padding supply no target.
+
+The [two-pair experiment](../../test/test_item13_opening_transitions.py)
+presents the words *two* and *five* and the pixel intensities 50/255 and
+125/255. After both pairs have been presented in both directions, the
+experiment trains the predictor on the four recorded transitions for
+1,200 optimizer steps. Fresh presentations of the same cues are used for
+scoring. All four predicted fields were closest to the corresponding
+observed partner field. This measures recall of those particular fields.
+The [ordinary six-round naming lesson](../../test/test_item14_meta_concept.py)
+also requires the intensity to elicit the word and interpretation of the
+word to return the intensity. That criterion remains unmet.

@@ -14807,6 +14807,7 @@ class BasicModel(BaseModel):
         self._kept_path_output = None
         self._sentence_understandings = {}
         self._sentence_open_fields = {}
+        self._sentence_opening_costs = {}
         self._sentence_look_fields = {}
         self._sentence_done_fields = {}
         self._sentence_done_field = None
@@ -22700,6 +22701,12 @@ class BasicModel(BaseModel):
                 from FragmentRead import leaf_positions
                 self._sentence_fragment_leaves = leaf_positions(self, look_trials, selected)
                 chosen = self._commit_sentence(chosen, sid, present, observations, selected)
+                opening_cost = self._sentence_opening_costs.pop(int(sid), None)
+                if opening_cost is not None:
+                    loss, observed = opening_cost
+                    close_errors.error('expectation.opening_symbols', loss, math.log(2),
+                                       mask=present & observed, weight=self.symbol_field_loss_weight,
+                                       category='expectation')
                 from ConceptSpread import complete
                 complete(self, present, close_errors)
                 for look in dict.fromkeys(look_trials):

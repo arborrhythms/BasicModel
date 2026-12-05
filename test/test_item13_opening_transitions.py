@@ -1,0 +1,53 @@
+"""Predict the observed partner field of an admitted word or intensity."""
+import torch
+
+from ModelAttention import stage_symbol_bank
+from SymbolField import opening_transition_loss
+from reading_fixtures import use_eager_reading
+from test_item16_naming import naming_model
+from test_item16_scene_field import known, present
+
+
+@torch.random.fork_rng(devices=[])
+def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, monkeypatch):
+    torch.manual_seed(13)
+    model = naming_model(tmp_path, monkeypatch)
+    use_eager_reading(monkeypatch)
+    cases = [dict(text='two', scene=None), dict(text='', scene=[[3, 2, 0, 50]]),
+             dict(text='five', scene=None), dict(text='', scene=[[3, 2, 0, 125]])]
+    owner = model._concept_owner()
+
+    def presentations():
+        previous, arrivals = [], []
+        for first, second in ((0, 1), (1, 0), (2, 3), (3, 2)):
+            present(model, [cases[first]], train=False)
+            previous.append(owner._concept_delay_opening.detach().clone())
+            present(model, [cases[second]], train=False)
+            arrivals.append(owner._concept_delay_opening.detach().clone())
+        return torch.cat(previous, 1), torch.cat(arrivals, 1)
+
+    try:
+        for case in cases:
+            known(model, [case])
+        train_before, train_after = presentations()
+        cue, observed = presentations()
+        predictor = model.symbolSpace.expectation
+        stage_symbol_bank(model, predictor)
+        active = torch.ones(train_before.shape[1], dtype=torch.bool, device=train_before.device)
+        optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
+        # Replay only the two observed fields. No labels or referents enter the objective.
+        for _ in range(1200):
+            loss, live = opening_transition_loss(predictor, train_before, train_after, active)
+            optimizer.zero_grad()
+            loss[live].mean().backward()
+            optimizer.step()
+        with torch.no_grad():
+            seats = predictor._bank_addresses
+            forecast = predictor.predict_sequence(cue[seats].transpose(0, 1), 1)[:, 0]
+            candidates = observed[seats].transpose(0, 1)
+            distance = torch.cdist(forecast.flatten(1), candidates.flatten(1))
+        for i in range(len(cases)):
+            alternatives = torch.arange(len(cases), device=distance.device) != i
+            assert distance[i, i] < distance[i, alternatives].min()
+    finally:
+        model.End()

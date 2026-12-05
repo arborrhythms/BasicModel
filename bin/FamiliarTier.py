@@ -515,6 +515,14 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     # The sentence's opening, look zero of its looks: with the unit delay
     # its field is kept as the opening's (plan §9.5).
     acts = owner.cs_forward_content(field, publish=True)
+    # Sample once at look zero, before any speculative look changes the delay.
+    if (owner.percept_delay and getattr(model, '_sentence_training', False)
+            and model.symbol_field_loss_weight > 0):
+        from SymbolField import opening_transition_loss
+        cost = opening_transition_loss(model.symbolSpace.expectation,
+            owner._concept_delay_previous, owner._concept_delay_opening, present)
+        if cost is not None:
+            model._sentence_opening_costs[int(sid)] = cost
     if getattr(owner, '_mereology_raise', False) and owner._percept_field is not None:
         owner._refinement_field = owner.refinement_field(owner._percept_field)
     regions = getattr(model, '_compiled_sentence_regions', None)

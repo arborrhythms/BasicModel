@@ -176,6 +176,28 @@ class SymbolField:
         return torch.where(active[:, None], losses, 0.).sum(0) / active.sum().clamp_min(1)
 
 
+def opening_transition_loss(predictor, previous, current, present):
+    """Teach the shared predictor successive perceived fields at native symbol addresses.
+
+    The delay is indexed by concept seat, while the predictor is indexed by
+    bank position. Padding and the first opening after a reset have no pair.
+    """
+    if predictor is None or not predictor.expectation_enabled or not len(predictor._bank_keys):
+        return None
+    seats = predictor._bank_addresses
+    valid = (seats >= 0) & (seats < len(current))
+    index = seats.clamp(0, len(current) - 1)
+    def reading(field):
+        return (field.detach().index_select(0, index).transpose(0, 1)
+                * valid[None, :, None]).clamp(0., 1.)
+    before, after = reading(previous), reading(current)
+    active = present & before.ne(0).any((1, 2)) & after.ne(0).any((1, 2))
+    logits = predictor.sequence_logits(before)
+    # Score each pole independently, including conflicting evidence.
+    loss = torch.nn.functional.binary_cross_entropy_with_logits(logits, after, reduction='none')
+    return (loss * valid[None, :, None]).sum((1, 2)) / (2 * valid.sum().clamp_min(1)), active
+
+
 def replay_transitions(owner, store, batch_size):
     """Teach next-symbol expectation from explicitly linked retained M0s.
 
