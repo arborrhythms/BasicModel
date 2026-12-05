@@ -309,8 +309,9 @@ def train_cut(model, output, epochs):
                     # Preserve the same two padding positions as the model's stem.
                     extent = max(len(text.encode()) for text in batch)
                     width = 1 << (extent + 1).bit_length()
-                    model.wholeSpace.stage_analysis_spans(raw[..., :width],
-                                                         padded=model.word_brackets)
+                    window = raw[..., :width]
+                    model.wholeSpace.stage_analysis_spans(window, padded=model.word_brackets)
+                    model.wholeSpace.observe_boundaries(window)
                     model.wholeSpace.Reset()
                 finally:
                     model.End()
