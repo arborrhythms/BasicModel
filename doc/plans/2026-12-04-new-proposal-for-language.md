@@ -241,3 +241,22 @@ grammatical compose or learned sentence readout. Swapping the selected lamp
 should move the predicted change; swapping *brightened* for *dimmed* should
 reverse its direction. Either cue alone should leave the missing information
 unresolved in this matched test.
+
+### Two-pass lamp experiment
+
+The [recurrent lamp experiment](../../test/test_item13_recurrent_lamps.py) uses
+one existing Π–Σ stage twice with shared weights at both lamp locations. The
+first pass receives the verb cue. The second receives its output, the selected
+participant, and both lamps’ initial intensities. The later percept supplies
+the training target. Training withholds *dim the second lamp* across all nine
+initial scenes. With that pairing held out, the mean absolute error on each
+intensity lane was below 0.027 at the selected lamp and below 0.003 at its
+neighbor (CPU, seed 13). Swapping the verb changed predicted support at the
+selected lamp by 0.487 against a target difference of 0.500. Clearing feedback
+made the two verb predictions identical. Swapping the selected participant
+moved the predicted decrease to the other lamp.
+
+The experiment supplies the binding and shares weights across locations by
+construction. Its intensity targets use complementary evidence lanes. Learning
+the binding, distinguishing conflict from missing evidence, and obtaining the
+same effect through the ordinary STM/expectation loop remain separate tests.
