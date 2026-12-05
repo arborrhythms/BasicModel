@@ -50,7 +50,7 @@ def probe(args):
                 def capture(state, sid, active, **kwargs):
                     result = original(state, sid, active, **kwargs)
                     if kwargs.get('admit'):
-                        positions = model._derivation_program(int(sid))[0]
+                        positions = model._parse_program(int(sid))[0]
                         for b, program in enumerate(result['entries']):
                             order = positions[b][positions[b] >= 0].argsort()
                             view = SimpleNamespace(**{name: getattr(program, name).detach().index_select(0, order)

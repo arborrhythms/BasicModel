@@ -748,6 +748,22 @@ hung: 16 minutes alone. Still left of the three rounds: the three-slots-a-word l
 (steps 2 to 5 of "Removing the three rounds a word"), the `kept` trial no caller makes,
 `compose`'s unused `cached`, and three dead `_protect` computations in the per-word bodies.
 
+**The program by column position removed (2026-12-05; step 2 of "Removing the three rounds a
+word", first part).** `ReadingIndex.recorded_program`, `_derivation_program` and
+`_derivation_targets` read each word's three columns and then the closing's. No code under
+`bin/` called them: a sentence's program is `_parse_program`, ordered by the stamps
+(`STMParse.program`). They are deleted; the measurement scripts and the tests that used them
+as a tool call `_parse_program`. Deleted as built only on the position order:
+`test_compose_records` (`test_retained_trial…`, `test_older_slot_unary…`,
+`test_invalid_unary_position…`, `test_unknown_recorded_operation…`), `test_generation_budget`
+(`test_recorded_derivation_keeps_full_capacity…`, `…fails_if_the_declared_geometry…`),
+`test_sentence_journal::test_deep_sentence_derivation_preserves_exact_postorder`,
+`test_item14_stm_tree::test_recorded_program_names_the_swapped_rule_by_its_action`, and the
+old-against-new comparison inside `test_stm_parse::test_live_sentence_uses_heads…`. Still
+reading the columns by position: `SentenceField.move_support`, `GrammarLessons.sentence`,
+`_compose_round_owners`, `SentenceFork`, `compose_slots` and `SentenceCredit`,
+`Language.operator_ceiling`, `bin/eval_nanochat_grammar.py`.
+
 **Whole suite.** The recorder run is the first whole-suite run on the branch: 7633 passed,
 137 failed, 1 error, in 2 h 16 min. It ran with the recorder plugin (which is known to
 break `test_medium_term_memory::test_complete_forward_body…[False]`) and there is no

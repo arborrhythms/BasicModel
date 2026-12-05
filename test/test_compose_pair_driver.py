@@ -181,7 +181,7 @@ def test_evaluation_repeats_the_same_program_without_an_explore_trial(monkeypatc
             with warnings.catch_warnings():
                 warnings.filterwarnings('ignore')
                 m.runBatch(train=False, batchSize=4, batch_override=batch)
-            programs.append(m._derivation_program()[1].detach().clone())
+            programs.append(m._parse_program()[1].detach().clone())
             m.End()
             m.symbolSpace.soft_reset()
         assert calls == [(False, False), (False, False)]

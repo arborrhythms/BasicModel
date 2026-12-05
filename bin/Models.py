@@ -13154,99 +13154,6 @@ class BasicModel(BaseModel):
         keep = pos < d.reshape(B, 1)
         return torch.where(keep.unsqueeze(-1), gathered, torch.zeros_like(gathered))
 
-    def _derivation_program(self, t=None, budget=None, *, padded=False):
-        """The recorded derivation of sentence slot ``t`` (``None``: the
-        row's last sentence) as owned compose tensors:
-        ``positions [B, n]`` (the sentence's words as
-        absolute word indices, -1 padded), ``actions [B, L, 3]`` (forward
-        order, ``(kind, local op, word/position)``: kind 0 pushes the word,
-        1 folds the two tops, 2 rewrites the selected position counted from
-        the top, and 3 transposes the two tops; -1 padded) and
-        ``targets [B, T]`` (reconstruction's reverse
-        order: the endings last applied first, then per word latest
-        first its unary, post-binary, pop and pre-binary, in the walk's
-        action ids: a binary local id, ``R2 +`` a unary local id,
-        ``R2 + R1`` = pop; -1 once exhausted). Training consumes the padded tensors directly.
-        Diagnostic callers can request the compact occupied extent."""
-        trace = self._reconstruction_stack()
-        language = getattr(self, "languageSpace", None)
-        isp = getattr(self, "inputSpace", None)
-        active = getattr(isp, "_word_active_mask", None)
-        if trace is None or language is None or not torch.is_tensor(active):
-            return None
-        try:
-            rule_ids, _arities, mask = trace.choices()
-        except Exception:
-            return None
-        if not (torch.is_tensor(rule_ids) and torch.is_tensor(mask)
-                and rule_ids.dim() == 2 and int(rule_ids.shape[0]) == int(active.shape[0])):
-            return None
-        B, W = int(active.shape[0]), int(active.shape[1])
-        S = int(rule_ids.shape[1])
-        binary_map = getattr(language, "_cs_binary_rule_ids", None)
-        unary_map = getattr(language, "_cs_unary_rule_ids", None)
-        R2 = int(binary_map.numel()) if torch.is_tensor(binary_map) else 0
-        R1 = int(unary_map.numel()) if torch.is_tensor(unary_map) else 0
-        stop = R2 + R1
-        flat = rule_ids.reshape(-1)
-        local_b, known_b = language.local_op_from_rule_ids(flat, binary_map)
-        local_u, known_u = language.local_op_from_rule_ids(flat, unary_map)
-        recorded = mask.reshape(-1).to(torch.bool)
-        from Meaning import require_sentence_tensor
-        require_sentence_tensor((~recorded | known_b | known_u).all(),
-                                'compose trace contains an unknown recorded operation')
-        kind = torch.where(known_b, torch.ones_like(local_b),
-                           torch.where(known_u, torch.full_like(local_b, 2),
-                                       torch.full_like(local_b, -1)))
-        pairs = language.language_layer.operation_layer.pair_rewrites
-        if any(pairs):
-            pair = torch.tensor(pairs, device=flat.device, dtype=torch.bool)
-            kind = torch.where(known_b & pair[local_b.clamp(0,len(pairs)-1)], 3, kind)
-        kind = torch.where(recorded, kind, torch.full_like(kind, -1)).reshape(B, S)
-        op = torch.where(known_b, local_b, torch.where(
-            known_u, local_u, torch.full_like(local_b, -1))).reshape(B, S)
-        cap = int(getattr(self.conceptualSpace.stm, "capacity", 0) or 0)
-        closing_width = max(1, 2 * cap)
-        ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
-                          torch.full_like(active, -1, dtype=torch.long))
-        offsets = getattr(trace, '_choice_positions', None)
-        if not torch.is_tensor(offsets):
-            offsets = torch.zeros_like(op)
-        leaves = getattr(isp, '_ar_grammar_leaf_mask', None)
-        if not torch.is_tensor(leaves):
-            leaves = active
-        field = getattr(self, '_sentence_field', None)
-        if field is not None and hasattr(field, 'source_columns'):
-            order = field.source_columns()
-        else:
-            source = ([field.source_order(b) for b in range(B)] if field is not None
-                      else getattr(self, '_sentence_read_order', None))
-            if source is None:
-                order = torch.arange(W, device=active.device).expand(B, W)
-            elif torch.is_tensor(source):
-                order = source
-            else:
-                width = max(1, max(map(len, source), default=0))
-                order = active.new_tensor([list(row) + [-1] * (width - len(row)) for row in source],
-                                          dtype=torch.long)
-        catalog = getattr(language, '_compose_binary_rules', ())
-        binds = [rule.method_name == 'bind' for rule in catalog]
-        bind = torch.zeros_like(kind, dtype=torch.bool)
-        if any(binds):
-            table = torch.tensor(binds, device=kind.device)
-            declared = known_b & (local_b >= 0) & (local_b < len(binds))
-            bind = (declared & table[local_b.clamp(0, len(binds) - 1)]).reshape(B, S)
-        from ReadingIndex import recorded_program
-        target_width = int(budget) if budget is not None else self._derivation_trace_capacity()
-        result = recorded_program(order, active, ids, leaves, kind, op, offsets, bind, closing_width,
-                                  R2, stop, target_width, t, budget is None)
-        if padded:
-            return result
-        positions, actions, targets, columns = result
-        counts = torch.stack(((positions >= 0).sum(1), (actions[..., 0] >= 0).sum(1)))
-        words, length = counts.amax(1).clamp_min(1).tolist()
-        return positions[:, :words], actions[:, :length], targets, columns[:, :length]
-
     def _parse_program(self, sentence=None):
         """The chooser's event stamps and execution columns beside its parse."""
         trace, language = self._reconstruction_stack(), self.languageSpace
@@ -13267,12 +13174,6 @@ class BasicModel(BaseModel):
         return program(trace._parse_word_events, trace._parse_order, kind, local,
             trace._choice_positions, word_owners, owners, last if sentence is None else sentence,
             n_binary, n_binary + language._cs_unary_rule_ids.numel(), self._derivation_trace_capacity())
-
-    def _derivation_targets(self, t=None, budget=None):
-        """``[B, T]`` teacher actions of the recorded derivation (see
-        ``_derivation_program``); ``None`` without a trace."""
-        program = self._derivation_program(t, budget)
-        return None if program is None else program[2]
 
     def _capture_sentence_end_states(self):
         """Current sentence field already fixed by its ending."""
