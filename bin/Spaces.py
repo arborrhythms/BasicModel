@@ -9125,8 +9125,6 @@ class InputSpace(Space):
         self.nOutputDim = -1
         self.subspace._nInputDim = -1
         self.subspace._nOutputDim = -1
-        self.doc_spans = []
-        self.doc_sources = []
         # 2026-06-07: the ``_peer_perceptual`` back-ref to PartSpace is
         # RETIRED. InputSpace is a pure RAW lexer; PartSpace owns all
         # tokenization + codebook work and is driven by the forward pipeline,
@@ -10466,6 +10464,16 @@ class PartSpace(Space):
     # byte \x00); consumers reference it as ``PartSpace.NULL_PERCEPT_KEY``.
     NULL_PERCEPT_KEY = "__NULL_PERCEPT__"
 
+    @property
+    def doc_spans(self):
+        lexical_basis = getattr(getattr(self, 'subspace', None), 'what', None)
+        return lexical_basis.doc_spans if isinstance(lexical_basis, Embedding) else []
+
+    @property
+    def doc_sources(self):
+        lexical_basis = getattr(getattr(self, 'subspace', None), 'what', None)
+        return lexical_basis.doc_sources if isinstance(lexical_basis, Embedding) else []
+
     def __init__(self, inputShape, spaceShape, outputShape, model_type=None):
 
         """Initialize PartSpace; allocate state for the class contract.
@@ -10528,12 +10536,6 @@ class PartSpace(Space):
         self._make_perceptual_codebook_learnable()
 
         lexical_basis = self.subspace.what
-        if isinstance(lexical_basis, Embedding):
-            self.doc_spans = lexical_basis.doc_spans
-            self.doc_sources = lexical_basis.doc_sources
-        else:
-            self.doc_spans = []
-            self.doc_sources = []
         # <chunking> was renamed <synthesis>; fail loudly on old configs.
         try:
             _legacy_chunking = TheXMLConfig.space(section, "chunking")

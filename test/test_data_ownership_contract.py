@@ -407,3 +407,62 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert stm1.find((OCCURRENCE, 0), (OCCURRENCE, 1)) is not None
     torch.testing.assert_close(stm0.slots[:3].cpu(), stm._live_buffer[0, :3].cpu(), rtol=0, atol=0)
     assert abs(stm0.trust[0].item() - 0.8) < 1e-6
+
+
+def test_doc_spans_single_owner_and_transient_reset():
+    from Models import BaseModel
+    from data import Data
+    import util
+
+    saved = (torch.get_default_device(), str(util.TheDevice.get()), util.TheCompileBackend, util.TheCompileMode)
+    util.init_device("cpu")
+    util.init_compile_backend("none")
+    util.init_config()
+    try:
+        model, _ = BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
+        ps = model.perceptualSpace
+        ispace = model.inputSpace
+        assert "doc_spans" not in ps.__dict__
+        assert "doc_sources" not in ps.__dict__
+        assert "doc_spans" not in ispace.__dict__
+        assert "doc_sources" not in ispace.__dict__
+        assert ps.doc_spans == [] and ps.doc_sources == []
+        from Spaces import Embedding
+        if isinstance(ps.subspace.what, Embedding):
+            assert ps.doc_spans is ps.subspace.what.doc_spans
+            assert ps.doc_sources is ps.subspace.what.doc_sources
+        else:
+            class _FakeEmb(Embedding):
+                def __init__(self):
+                    torch.nn.Module.__init__(self)
+                    self.doc_spans = [[("a", (0, 1))]]
+                    self.doc_sources = [torch.tensor([1], dtype=torch.uint8)]
+            fake = _FakeEmb()
+            orig_what = ps.subspace.what
+            try:
+                ps.subspace.what = fake
+                assert ps.doc_spans is fake.doc_spans
+                assert ps.doc_sources is fake.doc_sources
+            finally:
+                ps.subspace.what = orig_what
+
+        for name in (
+            "_last_sentence_field", "_last_field_cost", "_last_sentence_understanding",
+            "_last_output_walk_trace", "_last_output_comparison",
+            "_last_thought_comparison", "_last_answer_target",
+        ):
+            setattr(model, name, object())
+        model.dispatch_per_row_reset([True])
+        assert model._last_sentence_field is None
+        for name in (
+            "_last_field_cost", "_last_sentence_understanding",
+            "_last_output_walk_trace", "_last_output_comparison",
+            "_last_thought_comparison", "_last_answer_target",
+        ):
+            assert name not in model.__dict__
+    finally:
+        default_dev, dev_str, backend, mode = saved
+        torch.set_default_device(default_dev)
+        util.init_device(dev_str)
+        util.init_compile_backend(backend)
+        util.init_compile_mode(mode)
