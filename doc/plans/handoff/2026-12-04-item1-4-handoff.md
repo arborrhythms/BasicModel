@@ -304,10 +304,17 @@ The order of work, and where it stands:
      the turn limit and one more, the journal's window one column; (4) the fork's reservoir
      keeps the round, and `compose_round` of the draw names a round; (5) the slot counters,
      `word_rounds` / `closing_rounds`, the closing budget and their term of MAX_O go.
-   - For Alec before step (3): the compose choice reads `rounds_left` (three less the round,
-     or the closing budget less the round) as a code and as the closing's deadline, and the
-     closing's `stranded` case reads it too. With no budget of rounds it can be the turns
-     left, or go.
+   - `rounds_left`, **ruled by Alec, 2026-12-04:** with no budget of rounds the compose choice
+     reads the turns left in the sentence ("Turns left sounds useful in its decision"). To
+     apply at step (3), when the columns move: the code the chooser reads (`budget_code`)
+     takes the row's turns left (`walk.limit` less the round), in the round and in the
+     reading of what a round could take. Not yet settled by the ruling: the closing's
+     deadline and its `stranded` case compare the same number with what the tree must still
+     reduce; with turns left they would force a reduction only at the row's last turns.
+   - Still owed from the ruling on `done`: `done` pays no operator cost
+     (`WholePaths.operator_count` counts "never `done` or a STOP"), which the ruling supposes
+     ("otherwise it would be cheaper not to call it (with the operation penalty)"). Counting
+     it also touches `not_trying`, which charges MAX_N where the count is zero.
    - Measured with the limit in place (2026-12-04, the small canonical model of
      `test_item18_expect.lesson`, the taught cut, greedy path, turn limit 32):
 
