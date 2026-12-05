@@ -428,6 +428,25 @@ driver. Tests: the files that call `_run_public_thought`, `think_about`, `reason
 **Step 7. The answer of several outputs.** Hand-off item 5; with it `output` is on the
 menu of every presentation and `generateBudget` goes.
 
+Ruled by Alec for this step, 2026-12-05 (added after the plan was written): "Calling
+output if it has not been called has an extra operator cost. But it is the only way to emit
+behavioral sequences." The relaying session's reading, not his words:
+- `output` is an operator of the loop's menu, charged as any other, and the only way
+  anything is emitted. The answer the pipeline makes after the loop without a choice
+  (`WholePaths.output` wherever there is a supervised answer, and `Output.single_output`)
+  goes with this step; there is no second way to answer.
+- A row that has not taken `output` by its last action is forced to it before its forced
+  `done`, so every path has an answer and the gradient of its error. The forced `output`
+  pays the operator's cost and one more `operatorCost` (twice a chosen one): no new
+  constant, and the chooser has a reason to take it itself.
+- Silence scored as an output of zeros (`Models._output_target_cost`, the branch for no
+  bytes made) cannot then occur and is retired with the step if nothing else reaches it.
+- `Language.operator_ceiling` counts the forced `output` at its doubled cost, so MAX_N and
+  the answer's weight (`WholePaths.answer_part`) stay above the most a path can pay.
+- In the order of learning `output` opens at 1.0 (`data/lessons/age-chart.json`, the first
+  row's `opens`), which stands; before it opens a row cannot choose it and pays the forced
+  one's cost on every path alike.
+
 **After every step:** the set of files the hand-off lists under "Picking this up", and one
 note in the hand-off of what was built and what differs.
 
