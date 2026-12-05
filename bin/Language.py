@@ -6619,6 +6619,23 @@ def operator_needs(kinds, state, words_left, *, excluded=None):
     return needs if excluded is None else needs & ~excluded
 
 
+_HASH_COEFF_CACHE = {}
+
+
+def _hash_coeffs(width: int, device: torch.device):
+    """Cached deterministic odd int64 multipliers on ``device`` for exact-check hashing."""
+    key = (width, device)
+    cached = _HASH_COEFF_CACHE.get(key)
+    if cached is None:
+        idx = torch.arange(1, width + 1, device=device, dtype=torch.int64)
+        c1 = (idx * 6364136223846793005 + 1442695040888963407) | 1
+        c2 = (idx * 2862933555777941757 + 3037000493) | 1
+        cached = (c1, c2)
+        if not torch.compiler.is_compiling():
+            _HASH_COEFF_CACHE[key] = cached
+    return cached
+
+
 class OperationSelectionLayer(nn.Module):
     """One global categorical choice over operations at all live locations.
 
@@ -6885,6 +6902,37 @@ class OperationSelectionLayer(nn.Module):
         return counts, category, positions, payload, unchanged
 
     @staticmethod
+    def _exact_distinct_representatives(content, int_keys, allowed, ids):
+        """Batched GPU exact deduplication: two odd int64 bit-hashes + direct value check."""
+        B, A, W = content.shape
+        all_keys = torch.cat([k.to(torch.int64) for k in int_keys], -1)
+        K = all_keys.shape[-1]
+        has_nan = torch.isnan(content).any(-1)
+        # Map -0.0 -> +0.0 before bitwise viewing so IEEE-equal floats share identical bits.
+        p0 = content + 0.0
+        if p0.dtype == torch.float32:
+            bits = p0.contiguous().view(torch.int32).to(torch.int64)
+        elif p0.dtype == torch.float64:
+            bits = p0.contiguous().view(torch.int64)
+        elif p0.dtype in (torch.float16, torch.bfloat16):
+            bits = p0.contiguous().view(torch.int16).to(torch.int64)
+        else:
+            bits = p0.to(torch.int64)
+        c1, c2 = _hash_coeffs(W, content.device)
+        kc1, kc2 = _hash_coeffs(K, content.device)
+        h1 = (bits * c1).sum(-1) + (all_keys * kc1).sum(-1)
+        h2 = (bits * c2).sum(-1) + (all_keys * kc2).sum(-1)
+        cand = (h1[:, :, None] == h1[:, None, :]) & (h2[:, :, None] == h2[:, None, :])
+        earlier = (ids[None, :] < ids[:, None])[None] & allowed[:, None, :] & allowed[:, :, None]
+        cand = cand & earlier & ~has_nan[:, :, None] & ~has_nan[:, None, :]
+        has_cand = cand.any(-1)
+        j_first = cand.to(torch.int8).argmax(-1)
+        exact_content = (content == content.gather(1, j_first[:, :, None].expand(B, A, W))).all(-1)
+        exact_keys = (all_keys == all_keys.gather(1, j_first[:, :, None].expand(B, A, K))).all(-1)
+        is_dup = has_cand & exact_content & exact_keys
+        return allowed & ~is_dup
+
+    @staticmethod
     def _distinct_departures(x, depth, candidates, logits, reference, n_binary, n_unary,
                              r_reduce, r_apply, stop_exact=None, reference_ids=None, pair_rewrites=None, field_binds=None,
                              order_deltas=None):
@@ -6921,21 +6969,22 @@ class OperationSelectionLayer(nn.Module):
             allowed = torch.isfinite(logits) & ~(unary[None] & unchanged)
             if stop_exact is not None:
                 allowed &= ~((ids == A-1)[None] & stop_exact[:, None])
-            representatives = []
-            for row in range(B):
-                _, content_group = torch.unique(payload[row], dim=0, return_inverse=True)
-                keys = (counts[row, :, None], category[row, :, None],
-                        positions[row, :, None], content_group[:, None])
-                if reference_ids is not None:
-                    keys += (reference_ids[row],)
-                if order_state is not None:
-                    keys += (order_state,)
-                _, group = torch.unique(torch.cat(keys, -1), dim=0, return_inverse=True)
-                permitted = allowed[row] & (group != group[reference[row].clamp(0, A-1)])
-                first = torch.full_like(ids, A).scatter_reduce(0, group,
-                    torch.where(permitted, ids, A), reduce='amin', include_self=True)
-                representatives.append(permitted & (ids == first[group]))
-            return torch.stack(representatives)
+            ref = reference.clamp(0, A - 1)
+            same_ref = (
+                (counts == counts.gather(1, ref[:, None]))
+                & (category == category.gather(1, ref[:, None]))
+                & (positions == positions.gather(1, ref[:, None]))
+                & (payload == payload.gather(1, ref[:, None, None].expand(B, 1, D))).all(-1)
+            )
+            int_keys = [counts[:, :, None], category[:, :, None], positions[:, :, None]]
+            if reference_ids is not None:
+                same_ref = same_ref & (reference_ids == reference_ids.gather(1, ref[:, None, None].expand(B, 1, reference_ids.shape[-1]))).all(-1)
+                int_keys.append(reference_ids)
+            if order_state is not None:
+                same_ref = same_ref & (order_state[None] == order_state[ref][:, None]).all(-1)
+                int_keys.append(order_state[None].expand(B, A, -1))
+            permitted = allowed & ~same_ref
+            return OperationSelectionLayer._exact_distinct_representatives(payload, int_keys, permitted, ids)
         columns = torch.arange(N, device=x.device)
         source = columns[None] + (binary[:, None] & (columns[None] > position[:, None])).long()
         states = x[:, None].expand(B, A, N, D).gather(2,
@@ -6975,23 +7024,13 @@ class OperationSelectionLayer(nn.Module):
             same_reference = same_reference & (reference_ids == ref_ids).all(-1)
         allowed = allowed & ~same_reference
         if A > 128 and not torch.compiler.is_compiling():
-            # Group exact numerical states once, instead of comparing every
-            # pair of reference variants. Integer addresses remain integer:
-            # converting them to the content dtype would merge distinct IDs.
-            representatives = []
-            for row in range(B):
-                _, content_group = torch.unique(states[row].flatten(1), dim=0,
-                                                 return_inverse=True)
-                keys = (content_group[:, None], counts[row, :, None])
-                if order_state is not None:
-                    keys += (order_state,)
-                if reference_ids is not None:
-                    keys += (reference_ids[row],)
-                _, group = torch.unique(torch.cat(keys, -1), dim=0, return_inverse=True)
-                first = torch.full_like(ids, A).scatter_reduce(0, group,
-                    torch.where(allowed[row], ids, A), reduce='amin', include_self=True)
-                representatives.append(allowed[row] & (ids == first[group]))
-            return torch.stack(representatives)
+            int_keys = [counts[:, :, None]]
+            if order_state is not None:
+                int_keys.append(order_state[None].expand(B, A, -1))
+            if reference_ids is not None:
+                int_keys.append(reference_ids)
+            return OperationSelectionLayer._exact_distinct_representatives(
+                states.flatten(2), int_keys, allowed, ids)
         representatives = []
         for first in range(0, A, 16):
             same = (states[:, first:first + 16, None] == states[:, None]).all(-1).all(-1)
@@ -7327,11 +7366,19 @@ class OperationSelectionLayer(nn.Module):
                 unary_scores = unary_scores + occupation.index_select(-1, unary_input)
             if op_prior is not None:
                 binary_scores = binary_scores + op_prior.index_select(-1, bi).detach().to(binary_scores)
-        policy_gate = torch.as_tensor(policy_grad, device=x.device)
-        def gated(value):
-            return None if value is None else torch.where(policy_gate, value, value.detach())
-        stop_scores, binary_scores, unary_scores, score_delta = (
-            gated(stop_scores), gated(binary_scores), gated(unary_scores), gated(score_delta))
+        if policy_grad is True:
+            pass
+        elif policy_grad is False:
+            stop_scores = None if stop_scores is None else stop_scores.detach()
+            binary_scores = None if binary_scores is None else binary_scores.detach()
+            unary_scores = None if unary_scores is None else unary_scores.detach()
+            score_delta = None if score_delta is None else score_delta.detach()
+        else:
+            policy_gate = policy_grad if torch.is_tensor(policy_grad) and policy_grad.device == x.device else torch.as_tensor(policy_grad, device=x.device)
+            def gated(value):
+                return None if value is None else torch.where(policy_gate, value, value.detach())
+            stop_scores, binary_scores, unary_scores, score_delta = (
+                gated(stop_scores), gated(binary_scores), gated(unary_scores), gated(score_delta))
         deadline = torch.zeros_like(depth, dtype=torch.bool)
         needs_reduction = torch.zeros_like(depth, dtype=torch.bool)
         if rounds_left is not None:
@@ -7339,9 +7386,11 @@ class OperationSelectionLayer(nn.Module):
             # to the entire STM. Parallel candidates already see that depth.
             load = depth if load_depth is None else load_depth
             limit = slots if allowance is None else allowance
-            required = (load - torch.as_tensor(limit, device=x.device)).clamp_min(0)
+            limit_v = limit.to(x.device) if torch.is_tensor(limit) else limit
+            rounds_v = rounds_left.to(x.device) if torch.is_tensor(rounds_left) else rounds_left
+            required = (load - limit_v).clamp_min(0)
             needs_reduction = required > 0
-            deadline = required >= torch.as_tensor(rounds_left, device=x.device)
+            deadline = required >= rounds_v
         if reference_data is None:
             binary_scores = binary_scores.masked_fill(self._needs_cases[None, None], -torch.inf)
             unary_scores = unary_scores.masked_fill(self._reference_leaf.index_select(0, ui)[None, None], -torch.inf)
@@ -7370,7 +7419,8 @@ class OperationSelectionLayer(nn.Module):
         if closing and rounds_left is not None:
             # A relative field can close at three slots. A reduction to two
             # needs a further round to reach one, even though three fits now.
-            stranded = (load == 3) & (torch.as_tensor(slots, device=x.device) == 3) & (rounds_left == 1)
+            slots_eq_3 = (slots.to(x.device) == 3) if torch.is_tensor(slots) else (slots == 3)
+            stranded = (load == 3) & slots_eq_3 & ((rounds_left.to(x.device) if torch.is_tensor(rounds_left) else rounds_left) == 1)
             binary_scores = binary_scores.masked_fill(stranded[:, None, None] & (~swaps & ~binds)[None, None], -torch.inf)
         # Swap cannot meet a deletion deadline.
         swap_legal = ~deadline[:, None].expand(-1, N - 1)
@@ -7387,10 +7437,10 @@ class OperationSelectionLayer(nn.Module):
             excluded = excluded.index_select(-1, ui)
             unary_scores = unary_scores.masked_fill(excluded, -torch.inf)
         stop = (stop_scores.squeeze(-1) * live).sum(-1) / depth.clamp_min(1)
-        limit = torch.as_tensor(slots, device=x.device)
+        limit_stop = slots.to(x.device) if torch.is_tensor(slots) else slots
         # In a small STM a relative row can fit while the next-word slot is
         # still occupied. Early STOP must also satisfy the phase allowance.
-        stop = stop.masked_fill((depth > limit) | needs_reduction | deadline, -torch.inf)
+        stop = stop.masked_fill((depth > limit_stop) | needs_reduction | deadline, -torch.inf)
         logits = torch.cat((binary_scores.reshape(B, -1),
                             unary_scores.reshape(B, -1), stop[:, None]), -1)
         # Credit always uses the model's own distribution over legal actions.

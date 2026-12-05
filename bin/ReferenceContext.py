@@ -479,10 +479,24 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
     def offer(point, identity, relative, valid, found=None, resolved=None, order=None):
         # The witness accompanies the variant at its producer. It describes
         # a value read, not whether the resulting address differs afterwards.
-        return (point, identity, relative, valid,
-                torch.zeros_like(valid) if found is None else found,
-                torch.zeros_like(valid) if resolved is None else torch.as_tensor(resolved, device=valid.device).expand_as(valid),
-                torch.full_like(identity, -1) if order is None else torch.as_tensor(order, device=identity.device).expand_as(identity))
+        found_t = torch.zeros_like(valid) if found is None else found
+        if resolved is None:
+            resolved_t = torch.zeros_like(valid)
+        elif torch.is_tensor(resolved) and resolved.device == valid.device:
+            resolved_t = resolved.expand_as(valid)
+        elif isinstance(resolved, bool):
+            resolved_t = torch.full_like(valid, resolved)
+        else:
+            resolved_t = torch.as_tensor(resolved, device=valid.device).expand_as(valid)
+        if order is None:
+            order_t = torch.full_like(identity, -1)
+        elif torch.is_tensor(order) and order.device == identity.device:
+            order_t = order.expand_as(identity)
+        elif isinstance(order, int):
+            order_t = torch.full_like(identity, order)
+        else:
+            order_t = torch.as_tensor(order, device=identity.device).expand_as(identity)
+        return (point, identity, relative, valid, found_t, resolved_t, order_t)
 
     def symbolic_options(value, ids, scope, pos, stamp, rule, role, valid):
         order, mode = binding_spec(rule, role, stamp, implicit=interpreter is not None)
@@ -730,30 +744,34 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
             if discourse_places:
                 ranks = torch.where(place < discourse_places,
                                     held[2].gather(1, place.clamp(0, discourse_places - 1)), ranks)
-            for column in range(points.shape[2]):
-                binary_ops.append(operation)
-                binary_dummy.append(column == 0)
-                lefts.append(mention)
-                rights.append(points[:,:,column])
-                brefs.append(torch.stack((own,ids[:,:,column]),-1))
-                bresolved.append(torch.stack((torch.zeros_like(own,dtype=torch.bool),
-                    torch.full_like(own,column > 0,dtype=torch.bool)),-1))
-                target_order = mention_order if column == 0 else ranks[:,column-1:column]
-                borders.append(torch.cat((mention_order,target_order),-1)[:,None])
-                bchoices.append(torch.stack((torch.full_like(own,-1),chunks[:,:,column]),-1))
-                bfound.append(torch.stack((torch.zeros_like(own,dtype=torch.bool),available[:,:,column] & (column > 0)),-1))
-                # The description keeps its actual clause kind, including
-                # when the dummy returns it unchanged. Field identities on
-                # the right carry working points, not relative addresses.
-                brels.append(torch.stack((own_relative,torch.zeros_like(own_relative)),-1))
+            K = points.shape[2]
+            if K > 0:
+                binary_ops.extend([operation] * K)
+                binary_dummy.append(True)
+                binary_dummy.extend([False] * (K - 1))
+                non_dummy = torch.arange(K, device=own.device) > 0
+                non_dummy_b = non_dummy[None, None].expand(B, 1, K)
+                lefts.append(mention[:, :, None, :].expand(B, 1, K, D))
+                rights.append(points)
+                brefs.append(torch.stack((own[:, :, None].expand(B, 1, K), ids), -1))
+                bresolved.append(torch.stack((torch.zeros_like(ids, dtype=torch.bool), non_dummy_b), -1))
                 # A known mention order constrains its reference. Otherwise
                 # the chosen referent supplies the order; an unknown dummy
                 # cannot close. The kept close retains this trial's choice.
-                result_order = target_order
-                bvalid.append(available[:,:,column] & active.any(-1)[:,None]
-                    & (result_order >= 0) & ((content.order < 0) | (column == 0) |
-                                            (result_order == content.order)))
-                case_weights.append(window.new_zeros(B,N-1,case_count,2))
+                target_orders = mention_order if K == 1 else torch.cat((mention_order, ranks), -1)
+                target_orders_3d = target_orders[:, None, :]
+                borders.append(torch.stack((mention_order[:, :, None].expand(B, 1, K), target_orders_3d), -1))
+                bchoices.append(torch.stack((torch.full_like(chunks, -1), chunks), -1))
+                bfound.append(torch.stack((torch.zeros_like(available), available & non_dummy[None, None]), -1))
+                # The description keeps its actual clause kind, including
+                # when the dummy returns it unchanged. Field identities on
+                # the right carry working points, not relative addresses.
+                brels.append(torch.stack((own_relative[:, :, None].expand(B, 1, K),
+                                          torch.zeros_like(available)), -1))
+                bvalid.append(available & active.any(-1)[:, None, None]
+                    & (target_orders_3d >= 0) & ((content.order[:, :, None] < 0) | ~non_dummy[None, None]
+                                                 | (target_orders_3d == content.order[:, :, None])))
+                case_weights.append(window.new_zeros(B, N - 1, K, case_count, 2))
             continue
         left_options = propose(window[:, :-1], identities[:, :-1], flags[:, :-1], positions[:, :-1],
                        orders[:, :-1], rule, 'argin1', active[:, :-1] & active[:, 1:])
@@ -763,15 +781,15 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
             for right in right_options:
                 binary_ops.append(operation)
                 binary_dummy.append(False)
-                lefts.append(left[0])
-                rights.append(right[0])
-                brefs.append(torch.stack((left[1], right[1]), -1))
-                bresolved.append(torch.stack((left[5], right[5]), -1))
-                borders.append(torch.stack((left[6], right[6]), -1))
+                lefts.append(left[0][:, :, None])
+                rights.append(right[0][:, :, None])
+                brefs.append(torch.stack((left[1], right[1]), -1)[:, :, None])
+                bresolved.append(torch.stack((left[5], right[5]), -1)[:, :, None])
+                borders.append(torch.stack((left[6], right[6]), -1)[:, :, None])
                 bchoices.append(torch.stack((choice_tag(left[1], rule, 'argin1', orders[:, :-1], identities[:, :-1]),
-                                             choice_tag(right[1], rule, 'argin2', orders[:, 1:], identities[:, 1:])), -1))
-                bfound.append(torch.stack((found(left), found(right)), -1))
-                brels.append(torch.stack((left[2], right[2]), -1))
+                                             choice_tag(right[1], rule, 'argin2', orders[:, 1:], identities[:, 1:])), -1)[:, :, None])
+                bfound.append(torch.stack((found(left), found(right)), -1)[:, :, None])
+                brels.append(torch.stack((left[2], right[2]), -1)[:, :, None])
                 valid = left[3] & right[3]
                 weights = window.new_zeros(B, N-1, case_count, 2)
                 case_head = getattr(rule, 'case_head_role', 0)
@@ -784,8 +802,8 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
                         selection = select_cases(case_bank, modifier, head)
                         weights = selection.weights
                         valid = valid & selection.available
-                case_weights.append(weights)
-                bvalid.append(valid)
+                case_weights.append(weights[:, :, None])
+                bvalid.append(valid[:, :, None])
     values, urefs, urels, uvalid, unary_ops = [], [], [], [], []
     own_values, record_values, identity_choices = [], [], []
     for operation, rule in enumerate(unary_rules):
@@ -844,16 +862,19 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
 
     def stack(items, width, tail=(), *, dtype=None):
         return torch.stack(items, 2) if items else torch.zeros((B, width, 0, *tail), device=window.device, dtype=dtype or window.dtype)
+    def cat_dim2(items, width, tail=(), *, dtype=None):
+        return torch.cat(items, 2) if items else torch.zeros((B, width, 0, *tail), device=window.device, dtype=dtype or window.dtype)
     return dict(binary_ops=tuple(binary_ops), unary_ops=tuple(unary_ops),
                 binary_bind_dummy=tuple(binary_dummy),
                 unary_own=stack(own_values, N, (D,)), unary_record=stack(record_values, N, (D,)),
                 unary_identity=stack(identity_choices, N, dtype=torch.long),
                 binding_choices=interpreter is not None,
-                case_bank=case_bank, case_weights=stack(case_weights, N-1, (case_count, 2)), left=stack(lefts, N-1, (D,)), right=stack(rights, N-1, (D,)), unary=stack(values, N, (D,)),
-                binary_refs=stack(brefs, N-1, (2,), dtype=torch.long), unary_refs=stack(urefs, N, (2,), dtype=torch.long),
-                binary_choices=stack(bchoices, N-1, (2,), dtype=torch.long), unary_choices=stack(uchoices, N, (2,), dtype=torch.long),
-                binary_found=stack(bfound, N-1, (2,), dtype=torch.bool), unary_found=stack(ufound, N, (2,), dtype=torch.bool),
-                binary_resolved=stack(bresolved, N-1, (2,), dtype=torch.bool), unary_resolved=stack(uresolved, N, (2,), dtype=torch.bool),
-                binary_requested_orders=stack(borders, N-1, (2,), dtype=torch.long), unary_requested_orders=stack(uorders, N, (2,), dtype=torch.long),
-                binary_relations=stack(brels, N-1, (2,), dtype=torch.bool), unary_relations=stack(urels, N, (2,), dtype=torch.bool),
-                binary_valid=stack(bvalid, N-1, dtype=torch.bool), unary_valid=stack(uvalid, N, dtype=torch.bool))
+                case_bank=case_bank, case_weights=cat_dim2(case_weights, N-1, (case_count, 2)),
+                left=cat_dim2(lefts, N-1, (D,)), right=cat_dim2(rights, N-1, (D,)), unary=stack(values, N, (D,)),
+                binary_refs=cat_dim2(brefs, N-1, (2,), dtype=torch.long), unary_refs=stack(urefs, N, (2,), dtype=torch.long),
+                binary_choices=cat_dim2(bchoices, N-1, (2,), dtype=torch.long), unary_choices=stack(uchoices, N, (2,), dtype=torch.long),
+                binary_found=cat_dim2(bfound, N-1, (2,), dtype=torch.bool), unary_found=stack(ufound, N, (2,), dtype=torch.bool),
+                binary_resolved=cat_dim2(bresolved, N-1, (2,), dtype=torch.bool), unary_resolved=stack(uresolved, N, (2,), dtype=torch.bool),
+                binary_requested_orders=cat_dim2(borders, N-1, (2,), dtype=torch.long), unary_requested_orders=stack(uorders, N, (2,), dtype=torch.long),
+                binary_relations=cat_dim2(brels, N-1, (2,), dtype=torch.bool), unary_relations=stack(urels, N, (2,), dtype=torch.bool),
+                binary_valid=cat_dim2(bvalid, N-1, dtype=torch.bool), unary_valid=stack(uvalid, N, dtype=torch.bool))
