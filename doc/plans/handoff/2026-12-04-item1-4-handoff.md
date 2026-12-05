@@ -81,6 +81,13 @@ Failing, with what is known:
   `test_sentence_expectation::test_real_provisioning…`. `todo.md` marks some as waiting on
   item 1.3. `test_compiled_word_chunk::test_cuda…` needs CUDA.
 - From item 1.4, not traced: `test_item18_trust::test_52`.
+- Seen once, likely from step 4 (iii), not traced:
+  `test_loop_of_looks::test_10_interpret_departure_keeps_the_focus_that_reached_its_word`
+  failed in one run of the set with `credited departures require a positive finite proposal
+  correction` (`SentenceCredit.score_function`: a departure credited at a round or look whose
+  explored path recorded no proposal there), and passed 12 of 12 times run alone and in every
+  other run of the set. A departure's proposal at a round is drawn since (iii) where it was
+  one before; an explored path whose round has no alternative records none.
 - Varies from run to run, more since step 4 (iii):
   `test_item12_optimization::test_step4_cross_brick_memory_carries_across_successive_bricks`
   (the count of situation references after a brick). Run alone it failed 1 of 12 times at
@@ -353,19 +360,53 @@ The order of work, and where it stands:
    loop (`test_item14_loop_takes_rules::test_a_model_without_native_support…`). What still
    writes a word's three rounds inside its arrival, and so still stands before the three
    rounds a word can go:
-   - a sentence with no reading walk (`model._attention_open` None: `for word in range(W):
-     arrival(word, rows)` in `_run_sentence_word_bricks`, and the close's rounds after it);
-     no test of the set reaches it;
-   - the pipeline outside sentence transactions (`run_cs_lanes_banked`, where the model has
-     no `_sentence_ends`); one test of the set reaches it
-     (`test_output_walk::test_reverseoutput_evaluation_uses_its_policy_with_input_trace_present`);
-   - the whole call `test_item14_round_ranges` makes beside the pieces.
-   The set after the removal: 460 passed, 3 failed: the two known ones and the test that
-   varies (see "Failing, with what is known").
-   Which tests outside the set reach these two is not known (no full sweep). Left unused
-   by the removal and not yet deleted: the branches of `Looks._read_round` and
+   - **A sentence with no reading walk: cannot follow the loop; for Alec.** It is one
+     configuration, `attentionBudget` 0 ("the ordinary-composition control: no bracket walk
+     or thought read is performed", `ModelAttention.stage_input`), and one test reaches it:
+     `test_math_chain::test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention`,
+     which requires that every word arrives and is composed while no attention is spent
+     (`_attention_words` None, every meter's `spent` 0). The loop's turns are the attention
+     budget and a word arrives by a look, so at budget 0 the loop has no round and no word
+     arrives. Its words still arrive in order, each with three rounds inside its arrival, and
+     its close runs the closing's (`for word in range(W): arrival(word, rows)` in
+     `_run_sentence_word_bricks`). To decide: what budget 0 means under the one loop (a loop
+     whose words arrive in order with no look, on a turn limit of its own; or the control
+     goes). Not changed.
+   - The pipeline outside sentence transactions (`run_cs_lanes_banked`: a forward with no
+     sentence, as the tensor body alone or the standalone compiled kernel): done, 2026-12-04.
+     Outside a sentence there is no loop, and a rule is taken only by a round of the loop, so
+     the stage it is handed runs no round (`word_rounds` and `closing_rounds` `(0, 0)`). The
+     two tests found to reach it (`test_output_walk::test_reverseoutput_evaluation…`,
+     `test_medium_term_memory::test_complete_forward_body_does_not_access_the_pool`) tried and
+     applied no rule there before the change either: no word is admitted without a sentence
+     (1.8 §68.89). Whether some configuration admitted words there and composed is not known;
+     if one did, it no longer composes. Decided by me, to be confirmed
+     (`test_item14_loop_takes_rules::test_outside_a_sentence…`).
+   - The whole call `test_item14_round_ranges` makes beside the pieces: a test's own call,
+     which goes when the whole call does.
+   The set with the 28 files after this step: 731 passed, 13 failed: the two known ones,
+   the two that vary (`test_item12_optimization::test_step4…`, `test_loop_of_looks::test_10…`,
+   see "Failing, with what is known") and the nine listed below as failing before step 4.
+   Left unused by the removal and not yet deleted: the branches of `Looks._read_round` and
    `Looks._step_round` for a round not scheduled by the loop (`scheduled is None`), and
    `arrival()`'s branch by a word's number where a reading walk exists.
+   **A regression of step 4 (iii) found outside the set and repaired here.** Where the compose
+   choice is a compiled brick (a model not in training, the compile backend on), the round for
+   one rule and the reading of what a round could take are graphs of their own, and the
+   compile guard refused the recompilation (`Unexpected model recompilation in
+   choose_operation`). `CompileGuard.compose_choice_phase` now names them. Seen in
+   `test_tied_operator_reconstruction::test_snapshot_preserves_backward…` and
+   `test_runtime_split_ingestion::…::test_store_truths_records_truths`, which pass again. The
+   set of "Picking this up" does not reach a compiled compose choice; the 28 files run for
+   this step (those naming the tensor pipeline or a zero budget) are worth adding to it.
+   Of those files, failing at the commit before step 4 as well (c5d2f930f9), not traced:
+   `test_query_phase_permissions::test_checked_executor_is_masked…[generate]`,
+   `test_peer_pipeline` (two: `test_functional_stm_push_matches…`,
+   `test_functional_stm_state_is_fullgraph…`), `test_item4_review::test_native_s_gain…` (two),
+   `test_compiled_word_chunk::test_cuda…` (needs CUDA),
+   `test_word_store::test_missing_surface_snapshot…`,
+   `test_math_chain_section14::test_forced_c_e_closings…`,
+   `test_sweep_repairs::test_noncanonical_forward_preserves_staged_symbol_slab_views`.
 2. **The operator write test** (Alec, 2026-12-04; begun 2026-12-04: the table
    `Language.STORES` / `LanguageSpace.writes` and `test/test_item14_operator_writes.py` run every
    compose rule's kernel and its application to a tree; the thought operators, `attend`, `next`,

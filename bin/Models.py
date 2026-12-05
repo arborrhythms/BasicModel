@@ -24369,6 +24369,11 @@ class BasicModel(BaseModel):
                 stage_cs_sub, stage_cs_sym, canonical,
                 stage_cs_lang, incoming_trust=trust, word_sources=source_fold)
         else:
+            # Outside a sentence there is no loop of rounds, and a compose
+            # rule is taken only by a round of the loop: the words are
+            # perceived and carried, and the grammar's stage runs no round.
+            from functools import partial
+            stage_cs_lang = partial(stage_cs_lang, word_rounds=(0, 0), closing_rounds=(0, 0))
             (final_stm, final_cs_sub, final_cs_sym, final_cs_lang,
              feedback, trip_count) = (
                 TensorPeerWhilePipeline().run_cs_lanes_banked(

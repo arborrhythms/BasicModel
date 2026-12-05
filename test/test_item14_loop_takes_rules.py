@@ -8,6 +8,7 @@ import pytest
 import torch
 
 import Language
+import Models
 
 
 class Add(torch.nn.Module):
@@ -368,3 +369,39 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
             assert (call['closing_rounds'] if call['at_close'] else call['word_rounds']) == (0, 0), call
     finally:
         model.End()
+
+
+def test_outside_a_sentence_no_compose_rule_is_taken(tmp_path, monkeypatch):
+    """A compose rule is taken only by a round of the loop. A forward with
+    no sentence (the tensor body alone, the pipeline of
+    ``run_cs_lanes_banked``) has no loop: the grammar's stage it is handed
+    runs no round of a word's or of the closing's, and its trace holds no
+    operation tried or applied. (In this forward no word is admitted to STM
+    either, so the trace was empty before as well; what is new is that the
+    stage cannot run a round there.)"""
+    from test_compiled_word_chunk import _tiny_canonical_model, _stage_fullgraph_tensor_peer
+    model = _tiny_canonical_model(tmp_path, monkeypatch)
+    _stage_fullgraph_tensor_peer(model, ['alpha beta gamma delta', 'epsilon zeta'])
+    banked = Models.TensorPeerWhilePipeline.run_cs_lanes_banked
+    ran = []
+
+    def watched(self, *args, **kwargs):
+        result = banked(self, *args, **kwargs)
+        ran.append((kwargs['stage_cs_lang'], result))
+        return result
+
+    monkeypatch.setattr(Models.TensorPeerWhilePipeline, 'run_cs_lanes_banked', watched)
+    try:
+        assert not getattr(model, '_sentence_ends', False)
+        with torch.no_grad():
+            model._forward_body(model._staged_in_sub, return_sentence_state=True)
+        assert ran, 'the forward did not take the pipeline outside sentences'
+        stage, result = ran[-1]
+        assert stage.keywords == dict(word_rounds=(0, 0), closing_rounds=(0, 0))
+        lang = result[3]
+        # No round was tried (the attempted slab) and no rule applied (the
+        # trace's mask).
+        assert not bool(lang[16].any()) and not bool(lang[3].any())
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
