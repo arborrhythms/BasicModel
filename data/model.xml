@@ -267,6 +267,7 @@
     <serialObjectMeta>false</serialObjectMeta>
     <serialResidualPartCapacity>16</serialResidualPartCapacity>
     <sigmaPi>butterfly</sigmaPi>
+    <sigmaPiVersion>4</sigmaPiVersion>
     <stateless>true</stateless>
     <!-- Parse-tree depth cap of the serial reduction; 0 = unbounded. -->
     <syntacticOrder>0</syntacticOrder>

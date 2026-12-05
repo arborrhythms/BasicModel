@@ -568,7 +568,12 @@ class Looks:
             self.begin(stack)
             if self._walk_state is not None:
                 if self.compose_state is not None:
-                    self._native_field_caps = self._walk_state.owner._look_field_caps(self._walk_state.bank.rows)
+                    owner = self._walk_state.owner
+                    rows = self._walk_state.bank.rows
+                    self._native_field_caps = (
+                        owner._bucketed_look_field_caps(rows)
+                        if getattr(model, '_compiled_sentence_regions', None)
+                        else owner._look_field_caps(rows))
                     self._run_compose_loop()
                 else:
                     # Without the packed grammar each round is taken in turn,
@@ -974,6 +979,7 @@ class Looks:
             definition_depth(_store, _V, _store.inventory_indices(_V, own.device))
             owner._oz_keyed_rows(own.device)
             owner._mark_bank_dynamic(bank)
+            owner._mark_owner_sparse_dynamic()
             if own.ndim >= 2 and own.shape[1] >= 2:
                 torch._dynamo.maybe_mark_dynamic(own, 1)
         target = None

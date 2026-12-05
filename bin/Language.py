@@ -3903,11 +3903,19 @@ class _MarkerKernel(GrammarLayer):
 
     def __init__(self, layout, index, hidden, pairs):
         super().__init__(layout[1], layout[1])
-        from SigmaPiStack import SigmaPiStack
+        from util import TheXMLConfig
         self.meaning_layout = layout
         self.kernel_index = index
-        self.stack = SigmaPiStack(layout[0], layout[1]-layout[0],
-                                 hidden=hidden, pairs=pairs, seed=index)
+        if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
+            from SigmaPi4 import SigmaPi4Stack
+            self.stack = SigmaPi4Stack(
+                layout[0], layout[1] - layout[0],
+                hidden=hidden, pairs=pairs, seed=index, reduce_output=True,
+                naive=bool(TheXMLConfig.get('architecture.naive', default=False)))
+        else:
+            from SigmaPiStack import SigmaPiStack
+            self.stack = SigmaPiStack(layout[0], layout[1]-layout[0],
+                                      hidden=hidden, pairs=pairs, seed=index)
 
     def content_operand(self, value):
         return value

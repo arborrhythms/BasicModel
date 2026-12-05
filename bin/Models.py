@@ -8069,7 +8069,7 @@ class BasicModel(BaseModel):
             import torch._functorch.config as _aot_config
             _aot_config.donated_buffer = False
             if device_type == "mps":
-                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "24")
+                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "16")
                 os.environ.setdefault("BASICMODEL_MPS_FUSE", "64")
                 os.environ.setdefault("BASICMODEL_MPS_REALIZE", "8")
             from CompilerEffects import compile_inductor, retained_backward_compiler
@@ -8095,18 +8095,16 @@ class BasicModel(BaseModel):
             if _alloc is not None:
                 _tbl = _alloc.symbol_table()
                 _tbl.pi.to(device_type)
-            _cs._compiled_cs_read_bank = (None if _is_inductor
-                                          else _compile_region(type(_cs)._cs_read_bank_impl))
-        _maybe_compile = (lambda fn: fn) if _is_inductor else _compile_region
+            _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
         self._compiled_sentence_regions = {
-            'narrow': _maybe_compile(SentenceLooks.narrow),
-            'look_interpret_and_spread': _maybe_compile(SentenceLooks.Looks._look_interpret_and_spread_core),
+            'narrow': _compile_region(SentenceLooks.narrow),
+            'look_interpret_and_spread': _compile_region(SentenceLooks.Looks._look_interpret_and_spread_core),
             'look_forecast_observe': _compile_region(LookForecast._look_observe_core),
             'occurrence_credit_observe': _compile_region(LookForecast._occurrence_observe_core),
-            'field_reverse': _maybe_compile(FieldReverse._reverse_core),
-            'sentence_charge': _maybe_compile(SentenceField.charge),
-            'sentence_reconstruct': _maybe_compile(SentenceField._reconstruct_core),
-            'sentence_open_field': _maybe_compile(SentenceField.open_field),
+            'field_reverse': _compile_region(FieldReverse._reverse_core),
+            'sentence_charge': _compile_region(SentenceField.charge),
+            'sentence_reconstruct': _compile_region(SentenceField._reconstruct_core),
+            'sentence_open_field': _compile_region(SentenceField.open_field),
             'symbol_field_anticipate': _compile_region(SymbolField._anticipate_core),
             'symbol_field_read': _compile_region(SymbolField._read_core),
             'symbol_field_arrive': _compile_region(SymbolField._arrive_core),
@@ -8118,7 +8116,7 @@ class BasicModel(BaseModel):
         _journal = None if _lang is None else getattr(_lang, "chunk_journal", None)
         if _journal is not None:
             _journal._compiled_regions = self._compiled_sentence_regions
-        _compiled_count = 8 if _is_inductor else len(self._compiled_sentence_regions)
+        _compiled_count = len(self._compiled_sentence_regions)
         TheMessage(
             f"Whole-sentence region compile ({compile_backend} on {device_type}): "
             f"{_compiled_count} fullgraph tensor regions enabled")
@@ -21825,6 +21823,7 @@ class BasicModel(BaseModel):
                     _radix = self.perceptualSpace.percept_store
                     _raw_dev = opened.where.device
                     _prepared_forms = (byte_rows(_radix).to(_raw_dev), store_forms(_radix, _raw_dev))
+                    self._concept_owner()._mark_tree_dynamic(_prepared_forms)
                     self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
                         self._sentence_order_zero_reverse, opened, present, hidden=False, text_width=text_width,
                         prepared_forms=_prepared_forms)

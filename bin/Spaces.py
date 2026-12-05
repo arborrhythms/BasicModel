@@ -12727,10 +12727,17 @@ class ConceptualSpace(Space):
         # concepts. Each of its rows starts on a few concepts.
         intuit_hidden = int(TheXMLConfig.space(section, 'intuitHidden'))
         intuit_pairs = int(TheXMLConfig.space(section, 'intuitLayers'))
-        self.intuit_map = (SigmaPiStack(self._order_caps()[0], self._order_caps()[0],
+        _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
+        _naive = bool(TheXMLConfig.get('architecture.naive', default=False))
+        if _sp_ver >= 4:
+            from SigmaPi4 import SigmaPi4Stack
+            _stack_cls = lambda inp, out, **kw: SigmaPi4Stack(inp, out, reduce_output=True, naive=_naive, **kw)
+        else:
+            _stack_cls = SigmaPiStack
+        self.intuit_map = (_stack_cls(self._order_caps()[0], self._order_caps()[0],
             hidden=intuit_hidden, pairs=intuit_pairs, few=self.INTUIT_ROW_START)
             if owns_concepts and intuit_hidden else None)
-        self.idea_stack = (SigmaPiStack(self._order_caps()[0], self.outputShape[-1],
+        self.idea_stack = (_stack_cls(self._order_caps()[0], self.outputShape[-1],
             hidden=int(TheXMLConfig.space(section, 'ideaHidden', 64)),
             pairs=int(TheXMLConfig.space(section, 'ideaLayers', 1)))
             if owns_concepts and comprehends_sentences else None)
@@ -14843,8 +14850,14 @@ class ConceptualSpace(Space):
         # With the unit delay each basic percept has a second input, its
         # activation one step back (:meth:`delayed_percepts`).
         rows = capacity * (2 if self.percept_delay else 1)
-        sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
-                              nonlinear=self.nonlinear)
+        if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
+            from SigmaPi4 import SparseSigma4
+            sigma = SparseSigma4(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
+                                 nonlinear=self.nonlinear,
+                                 naive=bool(TheXMLConfig.get('architecture.naive', default=False)))
+        else:
+            sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
+                                  nonlinear=self.nonlinear)
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         wiring = OrderZeroWiring(sigma, self._order_zero_admitted, self._order_zero_rows)
@@ -15622,6 +15635,21 @@ class ConceptualSpace(Space):
             start = end
         return tuple(caps) + (0,) * (orders - len(caps))
 
+    def _bucketed_look_field_caps(self, percepts):
+        """Power-of-two bucketed look field caps for stable compiled tensor shapes."""
+        raw = self._look_field_caps(percepts)
+        blocks = self._order_caps()[:len(raw)]
+        bucketed = []
+        for order, (count, block) in enumerate(zip(raw, blocks)):
+            if count <= 0:
+                bucketed.append(0)
+            else:
+                floor = 256 if order == 0 else 64
+                target = max(floor, int(count))
+                cap = 1 << (target - 1).bit_length()
+                bucketed.append(min(int(block), max(int(count), cap)))
+        return tuple(bucketed)
+
     def _bind_attended_concepts(self, active, rows_t, *, opening=True, previous=None, live_caps=None):
         """Gather every definition reachable from active native percept poles.
 
@@ -15723,14 +15751,14 @@ class ConceptualSpace(Space):
         meet(self, bank, promoted=rows)
         return basic.prepare(bank)
 
-    def _cs_read_bank_impl(self, bank, activity=None, *, publish=True, fixation=None, keep=True):
+    def _cs_read_bank_impl(self, bank, activity=None, *, publish=True, fixation=None, keep=True, field_caps=None):
         if fixation is not None:
             percepts = self.basic_percepts.read_bank(bank, activity, fixation=fixation)
         else:
             # Every occurrence; at the opening, which has no map, each at
             # its own activity.
             percepts = self.basic_percepts.read_bank(bank, activity)
-        field = self.cs_read_percept_field(percepts, publish=publish, keep=keep)
+        field = self.cs_read_percept_field(percepts, publish=publish, keep=keep, live_caps=field_caps)
         if publish:
             object.__setattr__(self, '_cs_field_wires', self._reading_wires(bank, fixation))
         return field
@@ -15763,8 +15791,40 @@ class ConceptualSpace(Space):
                 _md(t, 0)
                 _md(t, 2)
         meta = getattr(bank, 'rows_read_meta', None)
-        if meta is not None and len(meta) >= 1:
-            _md(meta[0], 0)
+        if meta is not None:
+            for item in meta:
+                _md(item, 0)
+
+    @staticmethod
+    def _mark_tree_dynamic(obj):
+        if torch.is_tensor(obj):
+            if obj.ndim >= 1 and obj.shape[0] >= 2:
+                torch._dynamo.maybe_mark_dynamic(obj, 0)
+        elif isinstance(obj, (tuple, list)):
+            for item in obj:
+                ConceptualSpace._mark_tree_dynamic(item)
+
+    @staticmethod
+    def _mark_sparse_sigma_dynamic(sigma):
+        if sigma is None:
+            return
+        for name in ('upper_places', 'lower_places', 'live_places', 'upper_between'):
+            t = getattr(sigma, name, None)
+            if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
+                torch._dynamo.maybe_mark_dynamic(t, 0)
+        compact = getattr(sigma, '_compact', None)
+        if isinstance(compact, dict):
+            for t in compact.values():
+                if torch.is_tensor(t) and t.ndim >= 1 and t.shape[0] >= 2:
+                    torch._dynamo.maybe_mark_dynamic(t, 0)
+
+    def _mark_owner_sparse_dynamic(self):
+        self._mark_sparse_sigma_dynamic(getattr(self, 'order_zero', None))
+        alloc = getattr(self, '_concept_allocator', None)
+        layer0 = None if alloc is None else alloc._layers.get(0)
+        if layer0 is not None:
+            for order in getattr(layer0, 'orders', ()):
+                self._mark_sparse_sigma_dynamic(order)
 
     def cs_read_bank(self, bank, activity=None, *, publish=True, fixation=None, keep=True):
         """The order-zero concepts of a bank's readings, each event present
@@ -15778,7 +15838,10 @@ class ConceptualSpace(Space):
                 alloc.layer(0).column_orders()
             self._oz_keyed_rows(bank.table.device)
             self._mark_bank_dynamic(bank)
-            out = compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep)
+            self._mark_owner_sparse_dynamic()
+            field_caps = self._bucketed_look_field_caps(bank.rows)
+            out = compiled(self, bank, activity, publish=publish, fixation=fixation, keep=keep,
+                           field_caps=field_caps)
             if publish:
                 pf = self.__dict__.get('_percept_field')
                 if pf is not None and not pf.keys and getattr(bank, 'row_keys', ()):
@@ -15819,7 +15882,7 @@ class ConceptualSpace(Space):
         if store is not None and hasattr(store, 'admit_pending'):
             store.admit_pending()
 
-    def cs_read_percept_field(self, perception, *, publish=True, keep=True):
+    def cs_read_percept_field(self, perception, *, publish=True, keep=True, live_caps=None):
         """The order-zero concepts of the current open-attention percept field.
 
         In each reading the Sigma of order zero reads each basic percept's
@@ -15834,7 +15897,7 @@ class ConceptualSpace(Space):
             object.__setattr__(self, '_cs_field_when', perception.when)
             object.__setattr__(self, '_cs_field_wires', None)
             rows, active = self._active_order_zero_rows(perception)
-            self._publish_binding(self._bind_attended_concepts(active, rows, opening=keep))
+            self._publish_binding(self._bind_attended_concepts(active, rows, opening=keep, live_caps=live_caps))
         n0 = self._field_caps()[0] if publish else self._order_caps()[0]
         addresses = (self._field_inventory_rows() if publish else
                      torch.arange(self.nVectors, device=perception.values.device))
@@ -16699,7 +16762,7 @@ class ConceptualSpace(Space):
         addresses = self._field_inventory_rows(field.device)
         both = field.amin(-1)
         residual = both.amax(-1) if both.shape[-1] else both.new_zeros(both.shape[:2])
-        ready = torch.zeros(store.nOutput, field.shape[1], dtype=torch.bool)
+        ready = torch.zeros(store.nOutput, field.shape[1], dtype=torch.bool, device='cpu')
         current = torch.zeros_like(ready)
         step = int(getattr(getattr(self, '_model', None), '_training_step_count', 0))
         # One observation per definition per completed optimizer step. Batch
@@ -16709,8 +16772,9 @@ class ConceptualSpace(Space):
             bound = addresses[:, batch] if addresses.ndim == 2 else addresses
             for slot, row in enumerate(bound.tolist()):
                 if row >= 0:
-                    by_row[row] = max(by_row.get(row, 0.), float(residual[slot, batch]))
-                    current[row, batch] = residual[slot, batch] > 0
+                    val = float(residual[slot, batch])
+                    by_row[row] = max(by_row.get(row, 0.), val)
+                    current[row, batch] = val > 0
         for row, error in by_row.items():
             if error == 0:
                 store.refinement_best[row] = float('inf')

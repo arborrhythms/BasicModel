@@ -54,7 +54,14 @@ class SymbolTable:
         self._made = [False] * capacity
         self._count = 0
         self.revision = 0
-        self.pi = SparsePiLDU(capacity, capacity, capacity * self.ENTRIES_PER_ROW)
+        from util import TheXMLConfig
+        if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
+            from SigmaPi4 import SparsePi4
+            self.pi = SparsePi4(
+                capacity, capacity, capacity * self.ENTRIES_PER_ROW,
+                naive=bool(TheXMLConfig.get('architecture.naive', default=False)))
+        else:
+            self.pi = SparsePiLDU(capacity, capacity, capacity * self.ENTRIES_PER_ROW)
 
     def __len__(self):
         """The symbols' room: one for each row of the store."""

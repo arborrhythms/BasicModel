@@ -8876,9 +8876,15 @@ class ConceptStore(Layer):
         # Each column's value from its two lanes (:meth:`NotLayer.difference`);
         # each order's Sigma reads it and its not-value.
         self.negation = NotLayer(self.nInput)
+        _sp_ver = int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4))
+        _naive = bool(TheXMLConfig.get('architecture.naive', default=False))
         for order, width in enumerate(blocks):
             if order and width:
-                sigma = SelectedSigma(self.nInput, width, self.K, symbols=self.nSymbols)
+                if _sp_ver >= 4:
+                    from SigmaPi4 import SparseSigma4
+                    sigma = SparseSigma4(self.nInput, width, self.K, symbols=self.nSymbols, naive=_naive)
+                else:
+                    sigma = SelectedSigma(self.nInput, width, self.K, symbols=self.nSymbols)
                 # Saved and restored with the records (:meth:`orders_state`).
                 sigma._sidecar_owned = True
                 sigma.owners = functools.partial(getattr, self, 'owners')
@@ -20497,9 +20503,27 @@ _MOVED_TO_LANGUAGE = frozenset({
     'GRAMMAR_LAYER_CLASSES',
 })
 
+_SIGMA_PI4_EXPORTS = frozenset({
+    'GivensButterflyOrthogonal',
+    'OrthogonalSVDLinear',
+    'Pi4',
+    'SequentialHouseholder',
+    'Sigma4',
+    'SigmaPi4Layer',
+    'SigmaPi4Stack',
+    'SparsePi4',
+    'SparseSigma4',
+    'cgls_solve_free',
+    'householder_masked_pcg',
+    'unit_apply_t',
+})
+
 def __getattr__(name):
     if name in _MOVED_TO_LANGUAGE:
         import Language
         return getattr(Language, name)
+    if name in _SIGMA_PI4_EXPORTS:
+        import SigmaPi4
+        return getattr(SigmaPi4, name)
     raise AttributeError(
         f"module 'Layers' has no attribute {name!r}")
