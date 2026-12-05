@@ -55,18 +55,72 @@ class View:
         return self
 
 
+class StoreRow:
+    """One row's thought stores, one for each place of its tree, each made
+    when its place first keeps a thought: a pool of many places holds few
+    thoughts. Read by place (``row[place]``); iterated, it gives the stores
+    made, in the order of their places."""
+
+    def __init__(self, places, make):
+        self.places, self._make, self._made, self._bound = int(places), make, {}, None
+        self._setup = []
+
+    def __len__(self):
+        return self.places
+
+    def __getitem__(self, place):
+        place = int(place)
+        if not -self.places <= place < self.places:
+            raise IndexError('thought store place is outside the tree')
+        place %= self.places
+        store = self._made.get(place)
+        if store is None:
+            store = self._made[place] = self._make()
+            store._thought_capacity_bound = store.capacity if self._bound is None else self._bound
+            if self._device is not None:
+                store.to(self._device)
+            for setup in self._setup:
+                setup(store)
+        return store
+
+    def each(self, setup):
+        """Apply ``setup`` to every store of the row, made or not yet."""
+        self._setup.append(setup)
+        for store in self:
+            setup(store)
+
+    _device = None
+
+    def __iter__(self):
+        return (self._made[place] for place in sorted(self._made))
+
+    def items(self):
+        return tuple((place, self._made[place]) for place in sorted(self._made))
+
+    def to(self, device):
+        self._device = device
+        for store in self:
+            store.to(device)
+        return self
+
+    def bind(self, bound):
+        """The bound of every store of the row, made or not yet."""
+        for store in self:
+            if len(store) or bound < store.capacity:
+                raise ValueError('thought structure bound must be set before use and cover the initial store')
+            store._thought_capacity_bound = bound
+        self._bound = bound
+
+
 def construct(batch, chunks, width, *, episodic_concepts, entries=None):
     # A thought can retain one bounded set of constituent ideas: one store
     # for each of the ``chunks`` places of the tree, each with four seats for
     # each of the vine's ``entries`` (``chunks`` where not given) as its
     # content and pair seats.
     seats = 4 * int(chunks if entries is None else entries)
-    stores = tuple(tuple(STM0(width, seats, percept_width=0,
-        relation_capacity=seats, episodic_concepts=episodic_concepts) for _ in range(chunks)) for _ in range(batch))
-    for row in stores:
-        for store in row:
-            store._thought_capacity_bound = store.capacity
-    return stores
+    def make():
+        return STM0(width, seats, percept_width=0, relation_capacity=seats, episodic_concepts=episodic_concepts)
+    return tuple(StoreRow(chunks, make) for _ in range(batch))
 
 
 def bound_to_sentence(stores, words, operators):
@@ -78,10 +132,7 @@ def bound_to_sentence(stores, words, operators):
     """
     bound = 4 * (int(words) + int(operators))
     for row in stores:
-        for store in row:
-            if len(store) or bound < store.capacity:
-                raise ValueError('thought structure bound must be set before use and cover the initial store')
-            store._thought_capacity_bound = bound
+        row.bind(bound)
 
 
 def _resize(store, capacity):
@@ -154,20 +205,22 @@ def write(store, meaning, *, key):
 
 
 def snapshot(stores):
+    # Each row's stores by place: a store not yet made holds nothing.
     if torch.compiler.is_compiling():
-        return tuple(tuple(None for _ in row) for row in stores)
-    return tuple(tuple(None if not len(store) else (
+        return tuple({} for _ in stores)
+    return tuple({place: (
         {name:value.clone() for name,value in store.state_dict().items()},
         {name:value.clone() for name,value in store.parts.state_dict().items()},
         {'working': deepcopy(store.working)},
-        store.generation) for store in row) for row in stores)
+        store.generation) for place, store in row.items() if len(store)} for row in stores)
 
 
 def restore(stores, saved):
     if torch.compiler.is_compiling():
         return
     for row, snapshots in zip(stores, saved, strict=True):
-        for store, state in zip(row, snapshots, strict=True):
+        for place in sorted(set(snapshots) | {made for made, _ in row.items()}):
+            store, state = row[place], snapshots.get(place)
             if state is None:
                 if len(store): store.expire()
                 continue

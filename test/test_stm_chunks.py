@@ -239,7 +239,8 @@ def test_metadata_prefix_writes_preserve_the_constructed_stream_extent():
     from Memory import ShortTermMemory
     from ChunkJournal import empty_scope
     memory = ShortTermMemory(batch=4,capacity=8,concept_dim=4)
-    # A vine of eight entries is stored in sixteen places.
+    # The places of the tree: the pool (stmNodes).
+    P = memory.nodes
     # The deepest depth is a scalar read on the host only when asked for
     # (bed4be1fee): a tensor until then, and no stream's extent.
     def extents():
@@ -247,13 +248,13 @@ def test_metadata_prefix_writes_preserve_the_constructed_stream_extent():
                 if name.startswith('_live_') and torch.is_tensor(value) and name != '_live_max_depth_host'}
     shapes = extents()
     memory._clause_state = empty_scope(memory._buffer)+7
-    memory._wholes = torch.full((4,16,5),9,dtype=torch.long)
-    memory._last_unary = torch.full((4,16),11,dtype=torch.long)
+    memory._wholes = torch.full((4,P,5),9,dtype=torch.long)
+    memory._last_unary = torch.full((4,P),11,dtype=torch.long)
     memory._unary_history_depth = torch.full((4,),3,dtype=torch.long)
     memory.begin_forward(3)
-    memory._clause_state = torch.zeros(3,16,2,dtype=torch.long)
-    memory._wholes = torch.zeros(3,16,3,dtype=torch.long)
-    memory._last_unary = torch.zeros(3,16,dtype=torch.long)
+    memory._clause_state = torch.zeros(3,P,2,dtype=torch.long)
+    memory._wholes = torch.zeros(3,P,3,dtype=torch.long)
+    memory._last_unary = torch.zeros(3,P,dtype=torch.long)
     memory._unary_history_depth = torch.zeros(3,dtype=torch.long)
     assert memory._live_clause_state[3].eq(7).all() == False  # reference column began at -1
     assert memory._live_clause_state[3,:,1].eq(6).all()
@@ -261,8 +262,8 @@ def test_metadata_prefix_writes_preserve_the_constructed_stream_extent():
     assert memory._live_last_unary[3].eq(11).all()
     assert memory._live_unary_history_depth[3] == 3
     memory.begin_forward(4)
-    assert memory.ensure_clause_state().shape == (4,16,2)
-    assert memory.ensure_whole_state().shape == (4,16,3)
+    assert memory.ensure_clause_state().shape == (4,P,2)
+    assert memory.ensure_whole_state().shape == (4,P,3)
     assert shapes == extents()
     with pytest.raises(ValueError,match='provenance width'):
-        memory._clause_state = torch.zeros(4,16,15,dtype=torch.long)
+        memory._clause_state = torch.zeros(4,P,15,dtype=torch.long)

@@ -228,7 +228,8 @@ def test_soft_reset_clears_the_tree():
 
 
 def test_hard_reset_clears_the_tree_and_the_discourse():
-    stm = ShortTermMemory(batch=2, capacity=8, concept_dim=WIDTH)
+    # A memory of the hand-built tree's own places (a model's pool is stmNodes).
+    stm = ShortTermMemory(batch=2, capacity=8, concept_dim=WIDTH, nodes=C.nodes(8))
     stm.set_state(three())
     told = ((0., 0., 0., 1.), None)
     stm._thought_contents = ((told, *stm._thought_contents[0][1:]), stm._thought_contents[1])

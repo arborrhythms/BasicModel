@@ -722,7 +722,14 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
             points, ids, chunks, available = STMChunks.bind_menu(chunk_state,content.value,
                 discourse=held, orders=content.order,
                 exclusions=getattr(bank,'exclusions',None), codebook=codebook)
-            ranks = torch.cat((held[2], chunk_state[STMChunks.ORDERS]), 1)
+            # Each column's order, read at its place: the discourse's places
+            # first, then the named node's own place in the tree.
+            discourse_places = held[2].shape[1]
+            place = chunks[:, 0, 1:]
+            ranks = chunk_state[STMChunks.ORDERS].gather(1, (place - discourse_places).clamp_min(0))
+            if discourse_places:
+                ranks = torch.where(place < discourse_places,
+                                    held[2].gather(1, place.clamp(0, discourse_places - 1)), ranks)
             for column in range(points.shape[2]):
                 binary_ops.append(operation)
                 binary_dummy.append(column == 0)

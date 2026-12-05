@@ -12773,9 +12773,10 @@ class ConceptualSpace(Space):
         import weakref
         self.mtm._owner = weakref.ref(self)
         owner_ref = weakref.ref(self)
+        def external(store):
+            store._external_memory = lambda: owner_ref()._closed_clause_store() if owner_ref() is not None else None
         for stores in self.stm._thought_stores:
-            for store in stores:
-                store._external_memory = lambda: owner_ref()._closed_clause_store() if owner_ref() is not None else None
+            stores.each(external)
         # CSLang is the ConceptualSpace-owned language transaction lane,
         # exposed as a property over ``self.stm`` (owner handle).
 

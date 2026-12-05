@@ -821,7 +821,7 @@ def test_stm_percepts_int32_and_set_state_fast_paths():
     s2[STMChunks.TRUTH] = torch.ones_like(s2[STMChunks.TRUTH]) * 0.5
     stm.set_state(tuple(s2))
     assert stm._live_chunk_truth.data_ptr() == truth_ptr
-    assert torch.allclose(stm._live_chunk_truth[:2], torch.full((2, STMChunks.nodes(4), 2), 0.5, device=dev))
+    assert torch.allclose(stm._live_chunk_truth[:2], torch.full((2, stm.nodes, 2), 0.5, device=dev))
 
 
 def test_chunk_journal_percept_band_single_write_parity():

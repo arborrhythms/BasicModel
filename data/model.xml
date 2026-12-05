@@ -766,6 +766,9 @@
     <activeVectors>0</activeVectors>
     <!-- The live depth of the reducing STM, not a sentence-length limit. -->
     <stmCapacity>8</stmCapacity>
+    <!-- The places of each row's STM tree, a power of two: every word and
+         every operator applied keeps its node until the tree is computed. -->
+    <stmNodes>512</stmNodes>
     <mtmCapacity>64</mtmCapacity>
     <mtmHorizon>16</mtmHorizon>
     <orderAllocation>geometric</orderAllocation>
