@@ -3339,9 +3339,9 @@ be enhanced via STM rehersal".
 Each of these is a behaviour the model without symbols should show, and so
 a test of it.
 
-- **Sequences without nesting.** Tamarins habituated to strings of the
-  pattern (AB)ⁿ notice a violation, and habituated to AⁿBⁿ do not (Fitch and
-  Hauser 2004). Alec taught rats A²B². The two agree. A²B² with n fixed is a
+- **Sequences without nesting.** Tamarins familiarized with strings of the
+  pattern (AB)ⁿ notice a violation, and familiarized with AⁿBⁿ do not (Fitch
+  and Hauser 2004). Alec taught rats A²B². The two agree. A²B² with n fixed is a
   finite set of strings, and can be told from ABAB by a repeated element, by
   what begins and ends the string, or by a count of two; rats learn
   patterns of this kind over three elements (Murphy, Mondragón and Murphy
@@ -3354,8 +3354,8 @@ a test of it.
   the unbounded one.
 - **Chunks.** Pigeons taught a list of five in order group its members
   (Terrace 1987), and in the striatum of a rat that has learned a run the
-  activity marks its beginning and its end, the run having become one unit
-  (Graybiel 1998).
+  activity comes to mark its beginning and its end (Jog et al. 1999), the
+  run having become one unit (Graybiel 1998).
 - **Replay.** At rest the place cells of a rat's hippocampus fire again in
   the order of a path just run, compressed, forward and in reverse (Foster
   and Wilson 2006; Diba and Buzsáki 2007). Alec: reverse replay "happens
@@ -3397,7 +3397,9 @@ and Murphy, V. A. (2008), "Rule learning by rats", *Science* 319:
 1849--1851. Terrace, H. S. (1987), "Chunking by a pigeon in a serial
 learning task", *Nature* 325: 149--151. Graybiel, A. M. (1998), "The basal
 ganglia and chunking of action repertoires", *Neurobiology of Learning and
-Memory* 70: 119--136. Foster, D. J. and Wilson, M. A. (2006), "Reverse
+Memory* 70: 119--136. Jog, M. S., Kubota, Y., Connolly, C. I., Hillegaart,
+V. and Graybiel, A. M. (1999), "Building neural representations of habits",
+*Science* 286: 1745--1749. Foster, D. J. and Wilson, M. A. (2006), "Reverse
 replay of behavioural sequences in hippocampal place cells during the awake
 state", *Nature* 440: 680--683. Diba, K. and Buzsáki, G. (2007), "Forward
 and reverse hippocampal place-cell sequences during ripples", *Nature
@@ -3412,8 +3414,7 @@ of attention: variations in the associability of stimuli with
 reinforcement", *Psychological Review* 82: 276--298. Pearce, J. M. and Hall,
 G. (1980), "A model for Pavlovian learning: variations in the effectiveness
 of conditioned but not of unconditioned stimuli", *Psychological Review* 87:
-532--552. The references were written from memory on
-2026-12-05 and have not been checked against the sources.
+532--552.
 
 ## Self (Alec, 2026-12-05)
 
@@ -3480,12 +3481,12 @@ References: Gallup, G. G. (1970), "Chimpanzees: self-recognition", *Science*
 "Self-recognition in an Asian elephant", *PNAS* 103: 17053--17057. Prior,
 H., Schwarz, A. and Güntürkün, O. (2008), "Mirror-induced behavior in the
 magpie (*Pica pica*): evidence of self-recognition", *PLoS Biology* 6: e202.
-Kohda, M. et al. (2019), "If a fish can pass the mark test, what are the
+Kohda, M., Hotta, T., Takeyama, T., Awata, S., Tanaka, H., Asai, J. and
+Jordan, A. L. (2019), "If a fish can pass the mark test, what are the
 implications for consciousness and self-awareness testing in animals?",
-*PLoS Biology* 17: e3000021. Broom, D. M., Sena, H. and Moynihan, K. L.
+*PLOS Biology* 17: e3000021. Broom, D. M., Sena, H. and Moynihan, K. L.
 (2009), "Pigs learn what a mirror image represents and use it to obtain
-information", *Animal Behaviour* 78: 1037--1041. Written from memory on
-2026-12-05 and not checked against the sources.
+information", *Animal Behaviour* 78: 1037--1041.
 
 ## Summary
 
