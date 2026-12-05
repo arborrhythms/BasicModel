@@ -1,0 +1,26 @@
+{
+  "counting and order": [
+    {"context": ["I have one apple. You give me one apple."], "text": "How many apples do I have?", "answer": "two"},
+    {"text": "What number follows four?", "answer": "five"},
+    {"text": "What is two plus three?", "answer": "five"},
+    {"text": "Which is more, three or five?", "answer": "five"}
+  ],
+  "denial and evidence": [
+    {"text": "What is three minus three?", "answer": "zero"},
+    {"text": "Are two and three equal?", "answer": "no"},
+    {"context": ["Lee says the lamp is lit.", "Jo says the lamp is dark."], "text": "Is there testimony on both sides?", "answer": "yes"},
+    {"context": ["Lee and Jo say nothing about the lamp."], "text": "Is there testimony on both sides?", "answer": "no"}
+  ],
+  "bare differences": [
+    {"text": "What is three minus five?", "answer": "negative two"},
+    {"text": "What is one minus four?", "answer": "negative three"}
+  ],
+  "felt losses": [
+    {"context": ["I have three coins. I must pay five coins."], "text": "How many coins am I short?", "answer": "two"},
+    {"context": ["I have one coin. I must pay four coins."], "text": "How many coins am I short?", "answer": "three"}
+  ],
+  "events and relations": [
+    {"context": ["The lamp lit up. The screen stayed dark."], "text": "What lit up?", "answer": "the lamp"},
+    {"context": ["Every lamp is a light. This is a lamp."], "text": "What kind of thing is this?", "answer": "a light"}
+  ]
+}

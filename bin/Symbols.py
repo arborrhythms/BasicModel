@@ -1,4 +1,5 @@
-"""Symbols above order zero: no vector, no place; two unsigned rows of a Pi.
+"""Symbols above order zero have two unsigned Pi rows. Their row numbers locate
+them on the subjective Z-axis in WhereRegistry.
 
 Every row of the concept store has its symbol: symbol ``r`` is row ``r``,
 made when the row is made, a pass-through of that row at weight one. A

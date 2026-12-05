@@ -141,6 +141,13 @@ def passage_questions():
                    for row in rows] for part, rows in passages.items()}
 
 
+def personality_questions():
+    """Matched held-out questions given to each personality."""
+    groups = json.loads((ROOT/'data/math/personality-comparison.json').read_text())
+    return {group: [Question(row['text'], row['answer'], context=tuple(row.get('context', ())))
+                    for row in rows] for group, rows in groups.items()}
+
+
 def final_transfer(config, checkpoint, output):
     from Models import BaseModel
     from data import Data
@@ -153,6 +160,9 @@ def final_transfer(config, checkpoint, output):
         for stage, splits in graded_cohorts('exercises.jsonl', LEVELS):
             report[stage] = _text_row(reader, splits.get('transfer', splits['test']))
         report['passage-transfer'] = _text_row(reader, passage_questions()['test'])
+        comparisons = {group: _text_row(reader, cases) for group, cases in personality_questions().items()}
+        (output/'personality-comparison.json').write_text(json.dumps(
+            dict(personality=reader.personality, groups=comparisons), indent=2) + '\n')
         (output/'final-transfer.json').write_text(json.dumps(report, indent=2) + '\n')
         return all(result['status'] == 'passed' for result in report.values())
     finally:

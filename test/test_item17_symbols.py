@@ -466,7 +466,7 @@ def test_the_sparse_sigma_reads_and_learns_as_the_read_it_replaced(denied):
 # Rule 9, in part (certificate 6's first clause is not yet met: the store's
 # columns are still the two lanes of each concept row, read as its symbol).
 
-def test_a_concept_row_is_the_concepts_alone_and_a_symbol_has_no_address(lesson_at_start):
+def test_a_concept_row_is_the_concepts_alone_and_the_symbol_has_a_distinct_address(lesson_at_start):
     owner, _ = lesson_at_start
     model = owner._model
     store = owner._concept_allocator.layer(0)
@@ -475,7 +475,7 @@ def test_a_concept_row_is_the_concepts_alone_and_a_symbol_has_no_address(lesson_
     assert keys and all(isinstance(key, tuple) and key[0] in ('concept', store.LADDER, store.TIED)
                         for key in keys)
     assert not hasattr(owner, '_csw_row_of') and not hasattr(owner, '_csw_rows_of')
-    assert 'symbols' not in model.where_registry.slices
+    assert model.where_registry.slices['symbols'] != model.where_registry.slices['concepts']
 
 
 def test_the_concept_a_row_brought_is_recorded_at_its_nomination(lesson_at_start):

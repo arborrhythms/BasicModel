@@ -89,7 +89,7 @@ class OperatorStores:
         tree = self._held()
         return (STMChunks.held(tree) & (tree[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
 
-    def write(self, value, kind, *, present, head_role=None, arity=2, operator=None):
+    def write(self, value, kind, *, present, head_role=None, arity=2, operator=None, truth_action=None):
         """Write a rule's node at the end of the vine in the open rows where
         what it read stands (``present``): a binary rule's node takes the
         place of the two entries it read, a unary rule rewrites the entry it
@@ -103,5 +103,7 @@ class OperatorStores:
             candidate=value, order=None,
             head_role=None if head_role is None else torch.full_like(like, int(head_role)),
             stack_arity=torch.full_like(like, int(arity)), identity=None, chunk=None, operator=operator)
+        if truth_action is not None:
+            choice.truth_action = torch.full_like(like, truth_action)
         self.tree = STMChunks.apply_choice(tree, choice)
         return rows

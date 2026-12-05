@@ -106,9 +106,20 @@ def model(tmp_path):
         torch._dynamo.reset()
 
 
-def test_a_symbol_has_no_address_in_the_where_registry(model):
-    # A symbol has no dimensions and does not live in any space (rule 9).
-    assert 'symbols' not in model.where_registry.slices
+def test_subjective_store_rows_have_disjoint_z_addresses(model):
+    registry = model.where_registry
+    last = 0
+    for name in ('conceptual', 'concepts', 'symbols', 'mtm', 'ltm'):
+        lo, hi = registry.slices[name]
+        assert hi > lo
+        indices = torch.tensor([0, hi - lo - 1])
+        start = registry.intervals(name, indices)[:, 0]
+        positions = registry.place(start)
+        assert not positions[:, :2].any()
+        assert positions[0, 2] > last
+        assert positions[1, 2] - positions[0, 2] == hi - lo - 1
+        last = positions[1, 2]
+    assert registry.slices['symbols'][1] - registry.slices['symbols'][0] == model._concept_owner().nVectors
 
 
 def test_repeated_percept_occurrences_use_input_starts_and_one_time(model):

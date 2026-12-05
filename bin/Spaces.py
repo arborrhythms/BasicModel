@@ -12629,12 +12629,18 @@ class ConceptualSpace(Space):
         self._order_limit = (max(1, int(TheXMLConfig.get(
             'architecture.conceptLayers'))-1)
             if order_limit is None else int(order_limit))
+        self._zero_order_only = TheXMLConfig.personality() == 'animus'
+        if self._zero_order_only:
+            self._order_limit = 0
+            order_reservations = (sum(order_reservations),)
         self._order_reservations = tuple(int(value) for value in order_reservations)
         self._order_allocation = str(TheXMLConfig.space(
             section, 'orderAllocation')).strip()
         self.object_start_neighbours = int(TheXMLConfig.space(section, 'objectStartNeighbours', 3))
         if self.object_start_neighbours < 1:
             raise ValueError('objectStartNeighbours must be positive')
+        if self._zero_order_only:
+            self._order_allocation = 'geometric'
         self._order_caps()  # Freeze the partition before any reader or graph sees it.
         from Memory import NULL_CONCEPT
         self.null_concept_id = NULL_CONCEPT
@@ -14813,7 +14819,7 @@ class ConceptualSpace(Space):
     def order_zero_reading(self, rows, percepts):
         """Each word's entry of the order-zero Sigma on its basic percept's
         row, ``[..., 1]``: the effective signed weight at it (its weight on
-        the value less ``notScale`` times its weight on the not-value); zero
+        the value less ``prematureMeasuring`` times its weight on the not-value); zero
         where either is absent."""
         sigma = self.order_zero
         rows = torch.as_tensor(rows, dtype=torch.long, device=sigma.value.device)
@@ -16863,6 +16869,7 @@ class ConceptualSpace(Space):
         are ordinary mutable concept seats, not frozen primitive meanings.
         The complete declaration must fit before any identity is allocated.
         """
+        order = 0 if self._zero_order_only else order
         arguments = tuple(arguments)
         if any(not isinstance(name, str) or not name for name in arguments) or len(set(arguments)) != len(arguments):
             raise ValueError('formal argument declarations require distinct names')

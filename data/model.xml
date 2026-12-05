@@ -322,7 +322,8 @@
     <sigmaStartScale>0.0625</sigmaStartScale>
     <!-- With Not on, the selected Sigma returns its signed value split into
          two lanes. At zero its for and against sums are charted separately. -->
-    <notScale>1</notScale>
+    <personality>Basic</personality>
+    <prematureMeasuring>1</prematureMeasuring>
     <floatingSymbolsPerColumn>4</floatingSymbolsPerColumn>
     <wiringDim>4</wiringDim>
     <wiringPeriod>1024</wiringPeriod>

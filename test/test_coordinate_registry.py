@@ -12,8 +12,8 @@ def test_where_ranges_are_fixed_and_owned_by_the_model(tmp_path):
     first, _ = grounded_model(tmp_path)
     layout = first.where_registry
     inputs, parts, wholes = [layout.slices[key] for key in ('text', 'parts', 'wholes')]
-    # A symbol has no address (rule 9): no slice follows the wholes'.
-    assert 'symbols' not in layout.slices
+    assert layout.boxes['symbols'][0][:2] == (0, 0)
+    assert layout.slices['symbols'][0] >= layout.slices['conceptual'][1]
     assert inputs[0] == 0 and inputs[1] == layout.slices['numeric'][0]
     assert layout.slices['numeric'][1] == layout.slices['scalar'][0]
     assert layout.slices['scalar'][1] == parts[0]

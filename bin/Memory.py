@@ -788,6 +788,12 @@ class STMChunks:
                 continue
             member = STMChunks.gather(value, source.clamp_min(0)[:, None])[:, 0]
             result[field] = STMChunks.write(value, node, member, valid)
+        truth_action = getattr(choice, 'truth_action', None)
+        if truth_action is not None:
+            from FieldLogic import scoped_truth
+            poles = STMChunks.gather(state[STMChunks.TRUTH], source.clamp_min(0)[:, None])[:, 0]
+            result[STMChunks.TRUTH] = STMChunks.write(result[STMChunks.TRUTH], node,
+                scoped_truth(poles, truth_action), unary)
         # The node reads its identity's value from a named node; what a
         # binary rule read keeps its own (a named operand stays the identity's),
         # and the entry a unary rule read gives its name up to the rule's node.

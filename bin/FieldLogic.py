@@ -2,6 +2,18 @@
 import torch
 
 
+# Dispatch shared by the tensor journal and direct grammatical reductions.
+TRUTH_ACTION = {'not': 1, 'measure': 2, 'non': 3}
+
+
+def scoped_truth(poles, action):
+    action = action[..., None]
+    swapped = torch.where(action == TRUTH_ACTION['not'], poles.flip(-1), poles)
+    measured = reduce(poles, operation='measure')
+    return torch.where(action == TRUTH_ACTION['non'], 0.,
+                       torch.where(action == TRUTH_ACTION['measure'], measured, swapped))
+
+
 def measured_difference(positive, negative):
     """Subtract evidence in the unbounded chart; equal saturated poles cancel."""
     denominator = (1 - positive) + positive * (1 - negative)

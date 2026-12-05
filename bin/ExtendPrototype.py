@@ -638,15 +638,15 @@ class TemporalVerbPiNotSigma(nn.Module):
                     picks = torch.randperm(2 * self.n_concepts)[:4]
                     raw[lane, picks, sym] = 0.25
             self.pi.raw.copy_(raw + 0.0625)
-        self.sigma = SigmaLayer3(n_sym, n_verbs, scale=0.25)
-        with torch.no_grad():
-            self.sigma.weight.sub_(0.125)
+        from Sigma4 import Sigma4
+        self.sigma = Sigma4(n_sym, n_verbs)
 
     def forward(self, before_pt: torch.Tensor, now_pt: torch.Tensor) -> torch.Tensor:
         pair = torch.cat((before_pt, now_pt), dim=-1)
         pi_out = self.pi(pair)
-        sym = NotLayer.difference(pi_out.transpose(-1, -2))
-        return sym @ self.sigma.weight
+        sums = self.sigma.sums(pi_out)
+        # The classifier takes a final signed logit after composing both lanes.
+        return sums[..., 0, :] - sums[..., 1, :]
 
 
 # ---------------------------------------------------------------------------

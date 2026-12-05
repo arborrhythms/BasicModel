@@ -8,12 +8,13 @@ from collections import namedtuple
 import torch
 from torch import nn
 
+from FieldLogic import TRUTH_ACTION
 from ClauseScope import ClauseScope
 from Memory import STMChunks as chunks
 
 _CoreChoice = namedtuple('_CoreChoice', (
     'applied', 'valid', 'kind', 'local_op', 'position', 'order',
-    'candidate', 'head_role', 'stack_arity', 'identity', 'chunk',
+    'candidate', 'head_role', 'stack_arity', 'identity', 'chunk', 'truth_action',
 ))
 
 # The first two scope columns remain ClauseScope's flags/reference. The rest
@@ -196,7 +197,8 @@ class ChunkJournal(nn.Module):
                 getattr(rule,'relation_kind',None) in ('part','whole'),
                 rule.method_name == 'modifier',
                 bool(getattr(rule, 'order_delta', 0)),
-            ) for rule in rules] or [(0,)*10], dtype=torch.long)
+                TRUTH_ACTION.get(rule.method_name, 0),
+            ) for rule in rules] or [(0,)*11], dtype=torch.long)
         self.register_buffer('binary',table(binary),persistent=False)
         self.register_buffer('unary',table(unary),persistent=False)
 
@@ -375,7 +377,7 @@ class ChunkJournal(nn.Module):
             head_role if has_head_role else None,
             stack_arity if has_stack_arity else None,
             chosen_identity if has_identity else None,
-            selected_chunk if has_chunk else None,
+            selected_chunk if has_chunk else None, rule[:, 10],
         )
         state = chunks.apply_choice(state, choice_view, operand_actions=torch.stack((left[:, SOURCE], right[:, SOURCE]), -1))
         physical = chunks.at(state, torch.where(pair, 0, position))

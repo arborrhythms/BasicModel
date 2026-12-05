@@ -74,7 +74,8 @@ sub-elements `<training>` and `<data>` (see below).
 | `conceptBinding` | string | `"mixing"`; BasicModel `aligned` | PS/WS concept-formation mode. `aligned` preserves location and fuses every non-raw cumulative fold from both towers, without allocating `ConceptualCombine`; exact ordered paths ride on the concept, and its order is read from the block its row lies in. `mixing` keeps the learned `ConceptualCombine` matrix as the parallel-path alternative. |
 | `processSymbols` | bool | `false` | Apply extra symbolic processing after Sigma. |
 | `monotonic` | bool | `false` | Constrain invertible Sigma / Pi to $W \ge 0$ so the lift / lower chain is order-preserving on the parthood cone. |
-| `notScale` | 0 or 1 | `1` | At 1 the selected Sigma splits its signed charted sum into two unsigned lanes. At 0 its for and against sums are charted separately and both enter the next order. |
+| `personality` | Basic, Erasmus, Animus, Basho | `Basic` | Erasmus carries both evidence lanes. Animus also limits concept formation to order zero. Basho grounds sentence output through the order-zero field. |
+| `prematureMeasuring` | 0 or 1 | `1` | At 1 the selected Sigma splits its signed charted sum into two unsigned lanes. At 0 its for and against sums are charted separately and both enter the next order. |
 | `ergodic` | bool | `false` | Ergodic exploration: eligible layers use `W_eff = bias * W + var * noise`; `bias`/`var` are gradient-energy buffers, not Adam parameters. See [Ergodic.md](Ergodic.md). |
 | `naive` | bool | `false` | Materialise `W_eff` densely in `InvertibleLinearLayer`. Slower; debugging only. `false` uses sequential L / D / U triangular solves. |
 | `attentionBudget` | nonnegative int | `32` | One allowance for sentence looks, symbol recall and thought attention. Each `attend` spends one unit. The compiled native memory reader runs a `torch.while_loop` until the active streams finish or spend their allowance. The sentence grammar that shifts and reduces words on the STM stack still uses a fixed number of rounds when compiled, masking each stream after `done`. Grammatical word composition itself costs no look. Zero disables looks and thought work while retaining ordinary word composition for the VP-only control. |
@@ -1000,7 +1001,9 @@ is the later one, both as occurrence references. Ideas of
 different streams are not linked. A stream's last idea is held across
 sentences and batches; a hard reset of the stream begins a new chain. A link
 does not keep its ideas from being forgotten: when a row is forgotten its
-links are dropped with it. Nothing counts, reads or promotes the links. There
+links are dropped with it. With expectation training enabled, the predictor
+replays directed links using the earlier idea and its retained symbols to
+forecast the later idea’s symbol evidence. There
 is one `LTM1` (Alec: "relations in LTM1 should not be a part of a different
 store"): the idea store's `parts` is the concept taxonomy's own, so a link is
 written there and takes a concept id as its handle. A link is told apart from

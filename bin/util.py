@@ -1897,6 +1897,11 @@ class XMLConfig:
         Retired architecture knobs are rejected at ingestion.
         """
         architecture = data.get("architecture", {}) or {}
+        if "notScale" in architecture:
+            previous = architecture.pop("notScale")
+            if "prematureMeasuring" in architecture and architecture["prematureMeasuring"] != previous:
+                raise ValueError(f"{source_path}: conflicting notScale and prematureMeasuring")
+            architecture["prematureMeasuring"] = previous
         for retired in ('subsymbolicNoop', 'conceptualWidth', 'subsymbolicOrder', 'symbolicOrder', 'subsymbolicLoop', 'serial', 'modeSchedule', 'readingAttention', 'globalAttention', 'globalAttentionConsume', 'selectedThoughtBudget', 'thinkingBudget'):
             if retired in architecture:
                 raise ValueError(f'{source_path}: <{retired}> is retired; '
@@ -1912,6 +1917,12 @@ class XMLConfig:
         for retired in ('interLossWeight','armaScale','interContrastiveWeight','selectedThoughtPolicyWeight'):
             if retired in training:
                 raise ValueError(f'{source_path}: <{retired}> is retired; use per-level expectation and the ordinary paired grammar credit')
+
+    def personality(self):
+        name = str(self.get('architecture.personality', default='Basic')).casefold()
+        if name not in ('basic', 'erasmus', 'animus', 'basho'):
+            raise ValueError(f'unknown architecture.personality {name!r}')
+        return name
 
     def reload(self):
         """Re-parse all previously loaded sources in order.

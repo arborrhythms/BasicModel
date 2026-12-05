@@ -13,7 +13,7 @@ def test_composed_of_ones(reduce, tmp_path, monkeypatch):
     use_eager_reading(monkeypatch)
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=5, input_width=32,
         word_buckets="8", training_overrides={"reconstructionPlacement": "eager"},
-        architecture_overrides={"sceneShape": "3 1 1", "notScale": int(reduce), "intensityPartSigma": 0})
+        architecture_overrides={"sceneShape": "3 1 1", "prematureMeasuring": int(reduce), "intensityPartSigma": 0})
     try:
         # Define one predicate. Its two readings come from the image itself.
         owner = model._concept_owner()

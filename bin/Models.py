@@ -1666,6 +1666,8 @@ class BaseModel(Mereology, nn.Module):
         allocation = str(TheXMLConfig.space('ConceptualSpace', 'orderAllocation')).strip()
         if allocation != 'geometric':
             return int(configured) + sum(reservations[1:])
+        if self.personality == 'animus':
+            return int(configured) + sum(reservations)
         from Spaces import ConceptualSpace
         return ConceptualSpace.inventory_rows(configured, self.concept_order_limit, reservations)
 
@@ -10121,10 +10123,14 @@ class BasicModel(BaseModel):
                                        None if understanding.execution is None else understanding.execution[2])
             self._last_answer_construction = construction
             return construction
-        if derivation.sentence_states and self.languageSpace.answers_once():
+        grounded_speech = getattr(self, 'personality', 'basic') == 'basho'
+        if derivation.sentence_states and (grounded_speech or self.languageSpace.answers_once()):
             from Output import single_output, with_field
             if field is None:
                 field = self._kept_field_at_done(understanding.sentence_records[-1].sentence)
+            if grounded_speech:
+                from SentenceField import descended
+                field = descended(self, field)
             construction = with_field(self, single_output(self, derivation, field), field)
             self._last_answer_construction = construction
             return construction
@@ -10552,6 +10558,16 @@ class BasicModel(BaseModel):
             if owner is not None:
                 errors.add(f"first_pi_l1.{name}", entries.distance((name,)), weight=self.basic_full_l1,
                            space="PartSpace", category="reg", objective=owner)
+
+    def _transition_loss(self, errors):
+        if self.idea_transitions and self.symbol_field_loss_weight > 0:
+            from SymbolField import replay_transitions
+            predictor = getattr(self.symbolSpace, 'expectation', None)
+            if predictor is not None:
+                replay = replay_transitions(predictor, self.symbolSpace.ltm_store, predictor._batch)
+                if replay is not None:
+                    errors.add('expectation.ltm_transitions', replay,
+                               weight=self.symbol_field_loss_weight, category='expectation')
 
     def _wiring_loss(self, errors):
         """The wiring space's loss of order zero
@@ -15543,6 +15559,7 @@ class BasicModel(BaseModel):
                 self._first_pi_l1(self.errors)
             if train and not self._single_sentence_steps:
                 self._wiring_loss(self.errors)
+                self._transition_loss(self.errors)
             if lossRev is not None:
                 if gradient_objectives is not None:
                     gradient_objectives["reconstruction"] = (
@@ -16926,7 +16943,9 @@ class BasicModel(BaseModel):
         self.bindingDepth = bindingDepth
         self.attention_budget = int(TheXMLConfig.get('architecture.attentionBudget',default=32))
         if self.attention_budget < 0:raise ValueError('attentionBudget must be nonnegative')
-        self.concept_order_limit = max(0,int(TheXMLConfig.get('architecture.conceptLayers'))-1)
+        self.personality = TheXMLConfig.personality()
+        self.concept_order_limit = (0 if self.personality == 'animus' else
+                                    max(0, int(TheXMLConfig.get('architecture.conceptLayers')) - 1))
 
         # Monotonic SigmaLayer weights (W >= 0). Mirrors PiLayer's monotonic
         # flag; when True, invertible SigmaLayers use NonNegativeInvertibleLinearLayer.
@@ -22702,6 +22721,7 @@ class BasicModel(BaseModel):
                     if self.basic_full_l1:
                         self._first_pi_l1(close_errors)
                     self._wiring_loss(close_errors)
+                    self._transition_loss(close_errors)
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs
                     self._sentence_cost_registry = close_errors

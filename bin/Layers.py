@@ -3260,7 +3260,9 @@ class GrammarLayer(Layer):
         if int(self.arity) == 1:
             value, present = stores.end()
             made = self.compose_blocks(self.compose, value[:, None])[:, 0]
+            from FieldLogic import TRUTH_ACTION
             return stores.write(made, UNARY, present=present, arity=1,
+                                truth_action=TRUTH_ACTION.get(self.rule_name),
                                 operator=stores.concept(UNARY, self.menu_place))
         if getattr(self, 'preserves_pair', False):
             # Swap exchanges the sides of a node a binary rule made, wherever
@@ -5191,9 +5193,12 @@ class NotLayer(Layer):
     def __init__(self, things, scale=None):
         super().__init__(int(things), 2 * int(things))
         self.things = int(things)
-        self.scale = float(TheXMLConfig.get('architecture.notScale') if scale is None else scale)
-        if scale is None and self.scale not in (0., 1.):
-            raise ValueError('architecture.notScale must be 0 or 1')
+        if scale is None:
+            scale = (0 if TheXMLConfig.personality() in ('erasmus', 'animus') else
+                     TheXMLConfig.get('architecture.prematureMeasuring'))
+            if float(scale) not in (0., 1.):
+                raise ValueError('architecture.prematureMeasuring must be 0 or 1')
+        self.scale = float(scale)
         if not 0. <= self.scale <= 1.:
             raise ValueError('the Not\'s scale is from 0 to 1')
 
@@ -6373,7 +6378,7 @@ class SelectedSigma(Layer):
     concept may read a thing's value, its not-value, or both, ``K`` reads in
     all. By linearity the LDU reads a place on a not-value through the Not's
     factor (:meth:`_factors`), so W (:meth:`w`) is the effective signed
-    matrix, a weight on a value less ``notScale`` times one on a not-value,
+    matrix, a weight on a value less ``prematureMeasuring`` times one on a not-value,
     and the way back is the LDU's on it. A diagonal is on its symbol's
     value. Every concept's value is from -1 to 1, below zero only where
     something present is read by its not-value. The inputs of order zero's

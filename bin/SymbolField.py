@@ -174,3 +174,57 @@ class SymbolField:
         active = torch.stack(self.loss_turns)
         losses = torch.stack(self.losses)
         return torch.where(active[:, None], losses, 0.).sum(0) / active.sum().clamp_min(1)
+
+
+def replay_transitions(owner, store, batch_size):
+    """Teach next-symbol expectation from explicitly linked retained M0s.
+
+    A retained extension can light several symbols and both lanes of one
+    symbol. An addressed symbol also contributes its signed row trust.
+    Sample only directed occurrence links, never adjacent physical slots.
+    """
+    from Memory import SYMBOL
+    if store is None or owner is None or not owner.expectation_enabled or not len(owner._bank_keys):
+        return None
+    links = sorted(store.parts.transition_rows())
+    if not links or batch_size < 1:
+        return None
+    if len(links) > batch_size:
+        links = [links[i] for i in torch.randperm(len(links))[:batch_size].tolist()]
+    pairs = []
+    for left, right in store.parts.reference_pairs(links).values():
+        before, after = store.index_of_row(left[1]), store.index_of_row(right[1])
+        if before is not None and after is not None:
+            pairs.append((before, after))
+    if not pairs:
+        return None
+    before, after = store.row_names.new_tensor(pairs).T
+    bank = owner._bank_keys
+    keys = bank.expand(len(pairs), -1, -1)
+    def reading(rows):
+        tag, referent = store.referent[rows].unbind(-1)
+        ids = torch.cat((torch.where(tag == SYMBOL, referent, -1)[:, None],
+                         store.episodic_concepts[rows]), -1).to(bank.device)
+        signed = torch.cat((store.trust[rows, None], store.episodic_values[rows]), -1).to(bank)
+        sorted_ids, permutation = owner._bank_ids.sort()
+        col = torch.searchsorted(sorted_ids, ids).clamp_max(len(sorted_ids) - 1)
+        known = (ids >= 0) & (sorted_ids[col] == ids)
+        lanes = torch.stack((signed.relu(), (-signed).relu()), -1) * known[..., None]
+        seat = permutation[col][..., None].expand_as(lanes)
+        return bank.new_zeros(len(pairs), len(bank), 2).scatter_reduce(1, seat, lanes, 'amax')
+
+    source, target = reading(before), reading(after)
+    # Keep the completed idea available even when it has no named symbol.
+    point = store.slots[before].detach().to(bank)
+    context = bank.new_zeros(len(point), owner._bank_order_count, 2 * owner.concept_dim)
+    if point.shape[-1] == owner.concept_dim:
+        context[:, 0] = torch.cat((point, point), -1)
+    # At replay, relative ages are measured at the original forecast time.
+    stamp = store.time.index_select(0, before)
+    inputs = owner._prediction_inputs((keys, context, source, stamp), orders=owner._bank_orders)
+    logits = owner.word_predictor(*inputs)
+    valid = target.ne(0).any(dim=(1, 2))
+    if point.shape[-1] != owner.concept_dim:
+        valid = valid & source.ne(0).any(dim=(1, 2))
+    error = (logits.sigmoid() - target).square().mean(dim=(1, 2))
+    return (error * valid).sum() / valid.sum().clamp_min(1)

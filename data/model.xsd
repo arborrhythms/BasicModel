@@ -179,7 +179,13 @@
            is divided by the square root of the inputs its unit reads. -->
       <xs:element name="sigmaStartScale" type="xs:double" minOccurs="0"/>
       <!-- Global reduction of concept evidence: 1 reduces the two piles, 0 carries both. -->
-      <xs:element name="notScale" minOccurs="0" default="1">
+      <xs:element name="personality" minOccurs="0" default="Basic">
+        <xs:simpleType><xs:restriction base="xs:string">
+          <xs:enumeration value="Basic"/><xs:enumeration value="Erasmus"/>
+          <xs:enumeration value="Animus"/><xs:enumeration value="Basho"/>
+        </xs:restriction></xs:simpleType>
+      </xs:element>
+      <xs:element name="prematureMeasuring" minOccurs="0" default="1">
         <xs:simpleType><xs:restriction base="xs:integer">
           <xs:enumeration value="0"/><xs:enumeration value="1"/>
         </xs:restriction></xs:simpleType>

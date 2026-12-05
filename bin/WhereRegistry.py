@@ -240,11 +240,20 @@ def install_where_registry(model):
     # intensities, beyond them on y.
     if model.inputSpace.scene_shape:
         ranges.append(('scene', model.inputSpace.scene_shape, (1, y, 1)))
+    # Append the internal stores after the existing address ranges so a
+    # scene keeps its addresses. These are physical rows on the subjective
+    # axis. An occurrence still carries the place of the percept it read.
+    owner = model._concept_owner()
+    durable = model.symbolSpace.ltm_store
+    for name, count in (('concepts', owner.nVectors), ('symbols', owner.nVectors),
+                        ('mtm', owner.mtm.capacity), ('ltm', durable.capacity if durable is not None else 0)):
+        shape, origin = line_on_z(count, z)
+        ranges.append((name, shape, origin))
+        z += count
     registry = WhereRegistry(ranges)
     registry.grid  # Built here, so a captured reader meets a plain attribute.
     parts.where_offset = registry.slices['parts'][0]
     whole.where_offset = registry.slices['wholes'][0]
-    # A symbol has no dimensions and no address: it has no slice here.
     for basis in (parts, whole):
         if callable(getattr(basis, 'freeze_capacity', None)) and not getattr(basis, '_capacity_frozen', False):
             basis.freeze_capacity('perceptual nVectors')
