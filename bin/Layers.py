@@ -6576,7 +6576,8 @@ class SelectedSigma(Layer):
             return torch.full((self.nSymbols,), -1, dtype=torch.long)
         args = getattr(owners_fn, 'args', ())
         if (getattr(owners_fn, 'func', None) is getattr and len(args) == 2
-                and args[1] == 'owners' and hasattr(args[0], '_cpu_buf')):
+                and args[1] == 'owners' and hasattr(args[0], '_cpu_buf')
+                and hasattr(args[0], 'owners')):
             return args[0]._cpu_buf('owners')
         try:
             o = owners_fn()
@@ -6773,10 +6774,21 @@ class SelectedSigma(Layer):
         self._topology += 1
         self._host = None
         self._compact = None
+        if not torch.compiler.is_compiling() and hasattr(self, 'place_kind'):
+            self._compact = self._build_compact_layout()
 
     def _apply(self, fn, *args, **kwargs):
+        prev_cache = self.__dict__.pop('_cpu_buf_cache', None)
         result = super()._apply(fn, *args, **kwargs)
-        self.__dict__.pop('_cpu_buf_cache', None)
+        if prev_cache:
+            rebuilt = {}
+            for name, (_old_buf, _ver, cpu_t) in prev_cache.items():
+                new_buf = getattr(self, name, None)
+                if (torch.is_tensor(new_buf) and not new_buf.is_floating_point()
+                        and new_buf.shape == cpu_t.shape and new_buf.dtype == cpu_t.dtype):
+                    rebuilt[name] = (new_buf, new_buf._version, cpu_t)
+            if rebuilt:
+                self.__dict__['_cpu_buf_cache'] = rebuilt
         self._products = None
         self._pile_indices = None
         if not self.negation.scale:
