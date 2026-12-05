@@ -88,7 +88,7 @@ Whole-suite results on ArborStudio (folders under `~/WikiOracle/item14-runs/`):
 | `main` baseline, `base-c2da3aab78` | 96 | 54 | 7534 |
 | `branch-dfac023728` | 129 | 52 | 7511 |
 | `branch-83c0b850c2` | 125 | 55 | 7493 |
-| `branch-4aae5c446a` (with the fixes of section 3.1) | not finished when this was written | | |
+| `branch-4aae5c446a` (with the fixes of section 3.1) | 110 | 55 | 7508 |
 
 The 54 errors of the baseline are almost all one setup failure (46 with
 `subprocess.CalledProcessError: Command '['git', …`, the export has no `.git`) and one
@@ -96,10 +96,46 @@ collection failure; they are not the branch's.
 
 ## 3. The failures to fix
 
-The list is from the run at `83c0b850c2`: 41 tests fail there that do not fail on the
-`main` baseline. The fixes committed after it were each checked by running the single test,
-not the whole suite, so the first thing to do is take `branch-4aae5c446a/branch.xml` (or
-run the suite at the head) and confirm section 3.1.
+The newest whole-suite run is at `4aae5c446a`: **25 tests fail there that do not fail on
+the `main` baseline** (41 at `83c0b850c2`, before the fixes of section 3.1). They are
+listed in 3.0, which is the list to work from. Sections 3.1 to 3.3 were written from the
+earlier run and from the fixing agents' reports; a test named there and absent from 3.0
+passed in the newest run, which for an intermittent test proves little.
+
+One commit after `4aae5c446a` changes code and has not had a whole-suite run:
+`eab9cfa80b` (the answer's weight in a path's cost; `bin/WholePaths.py` and two test
+files). Its own files' tests were run. Run the suite at the head first and work from that
+list if it differs.
+
+### 3.0 Failing at `4aae5c446a` and passing on the `main` baseline (25)
+
+| Test | Message |
+|---|---|
+| `test_definition_integrity::test_new_definitions_do_not_alias_later_sentence_identities` | `ValueError: TruthSet input did not produce a selected grammatical closing` |
+| `test_form_subspaces::test_native_lesson_certificate` | `AssertionError: Tensor-likes are not close!` |
+| `test_grammar_object_leaves::test_grammar_deposits_each_word_with_its_own_code[aligned]` | `AssertionError: every real word must be deposited once; observed 4 word leaves` |
+| `test_interleave_lifecycle::test_failed_open_read_leaves_the_input_and_teacher_address` | `assert tensor(1) == 3` |
+| `test_interleave_lifecycle::test_input_encoder_bytes_and_sentence_boundaries` | `assert 2 == 4` |
+| `test_interpret_bias::test_fresh_reader_interprets_each_word_once` | `assert (1 == 1 and 32 < 32)` |
+| `test_item12_optimization::test_step4_cross_brick_memory_carries_across_successive_bricks` | `AssertionError: assert 1 == 2` |
+| `test_item135_look_history::test_compose_round_history_records_the_grammar_choice_through_done` | `torch._dynamo.exc.UncapturedHigherOrderOpError: This higher order operator doesn't work un` |
+| `test_item14_unmuxed_read::test_2_a_words_symbol_returns_its_rows_and_no_others` | `AssertionError: no row of a form found only in another word` |
+| `test_item16_things::test_e7_put_back_with_a_sentence` | `assert False` |
+| `test_item17_echo::test_echo_a_word_and_its_mark_with_its_own_looks` | `Spaces.ConceptRowCapacityError: concept order 2 capacity exhausted` |
+| `test_item17_echo::test_the_state_is_enough_for_two_words` | `AssertionError: short of two words (value, needed): {'leaves under the idea': (1, 2), "ans` |
+| `test_item17_in_order::test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_not` | `assert ([False] == [True]` |
+| `test_item17_looks::test_38a_every_word_is_read_once` | `AssertionError: ('alpha gamma', [1, 2])` |
+| `test_item18_perceptual_scalar::test_intervals_generalize_their_percepts_and_have_distinct_codes` | `AssertionError: assert set() == {'alpha', 'beta'}` |
+| `test_item18_reduction::test_43_kept_sentence_field_retains_its_occurrence_reference` | `AssertionError: assert (SentenceEndState(meaning=ConceptualMeaning(polarity=True, role_ref` |
+| `test_item20_round5_repair::test_default_pinned_banks_use_the_declared_word_bound` | `assert (256 + 32) == ((256 + (3 * 256)) + (2 * 8))` |
+| `test_loop_of_looks::test_10_interpret_departure_keeps_the_focus_that_reached_its_word` | `assert 1 >= 2` |
+| `test_ltm_consolidation.TestProvisioning::test_provisioned_rows_are_real_encodings` | `ValueError: TruthSet input did not produce a selected grammatical closing` |
+| `test_native_attention_field::test_native_reads_one_supported_word_and_charges_only_kept_trial` | `assert [[True, False...False, False]] == [[True, False... False, True]]` |
+| `test_one_attention::test_native_attention_keeps_every_complete_letter_run` | `AssertionError: {'forms': <WordConceptPool.WordLabels object at 0x12c331d90>, 'accepted':` |
+| `test_reading_curriculum::test_curriculum_gate_counts_one_word_only_for_active_rows` | `AssertionError: assert ['red', 'blue'] == ['red', 'blue green']` |
+| `test_reading_curriculum::test_order_lesson_gate_reports_list_inverse_separately` | `assert [[0], [0]] == [[0, 2], [0, 2]]` |
+| `test_sentence_fullgraph_regions::test_whole_sentence_forward_fullgraph_no_breaks` | `torch._dynamo.exc.UncapturedHigherOrderOpError: This higher order operator doesn't work un` |
+| `test_whole_path_repairs::test_two_explore_paths_credit_their_own_compose_and_attention_state` | `AssertionError: the fixture must expose two legal compose departures` |
 
 ### 3.1 Fixed after that run (confirm, do not redo)
 
