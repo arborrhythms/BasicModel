@@ -745,8 +745,11 @@ class Looks:
         if self.model.training and s.forecasts is not None:
             stages = getattr(s.owner, '_expectation_stages', None) or {}
             last = (walk.history.turn - 1).clamp_min(0).reshape(1)
+            # The stages are measures, recorded detached at each look; the
+            # loop's carry (``_carries_with_grad``) gives the column a graph,
+            # which the measure kept past the sentence must not hold.
             s.owner._expectation_stages = dict(stages, **{name: torch.where(walk.history.turn > 0,
-                columns[name].index_select(0, last)[0], stages.get(name, columns[name].new_zeros(())))
+                columns[name].index_select(0, last)[0], stages.get(name, columns[name].new_zeros(()))).detach()
                 for name in ('concepts', 'symbols', 'percepts')})
         if self.look_credit is not None and 'scored' in columns:
             self.look_credit.terms.extend(zip(*(columns[name][:walk.taken].unbind()
