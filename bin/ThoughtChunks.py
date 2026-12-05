@@ -26,58 +26,88 @@ def attach(memory, stm):
     memory._thought_stm = stm
 
 
-def _index(stm, when, row):
+def _when_key_fn(dtype):
+    if dtype == torch.float32:
+        return lambda vals: [struct.unpack('<f', struct.pack('<f', float(v)))[0] for v in vals]
+    is_int = dtype in (torch.int64, torch.int32, torch.int16, torch.int8, torch.uint8)
+    return lambda vals: [int(v) if is_int else float(v) for v in vals]
+
+
+def _row_meta_host(stm, row):
+    """Return cached (read_bools, when_keys, truth_pairs, when_dtype) for ``row``."""
     state = stm.state
-    target = torch.as_tensor(when, device=state[chunks.WHEN].device,
-                             dtype=state[chunks.WHEN].dtype).expand(state[chunks.WHEN].shape[0], 4)
-    matches = (state[chunks.WHEN][row] == target[row]).all(-1) & (state[chunks.READ][row] > 0)
+    read_t = state[chunks.READ]
+    when_t = state[chunks.WHEN]
+    truth_t = state[chunks.TRUTH]
+    can_cache = (
+        not torch.compiler.is_compiling()
+        and not read_t.is_inference()
+        and not when_t.is_inference()
+        and not truth_t.is_inference()
+    )
+    key = (
+        (id(read_t), read_t._version, id(when_t), when_t._version, id(truth_t), truth_t._version)
+        if can_cache else None
+    )
+    cache = stm.__dict__.setdefault('_thought_meta_cache', {})
+    if can_cache:
+        entry = cache.get(row)
+        if entry is not None and entry[0] == key:
+            return entry[1], entry[2], entry[3], when_t.dtype
+    if when_t.dtype == truth_t.dtype:
+        meta = torch.cat(
+            ((read_t[row] > 0).to(when_t.dtype)[:, None], when_t[row], truth_t[row]),
+            dim=-1,
+        ).tolist()
+        read_bools = [r[0] != 0.0 for r in meta]
+        when_keys = [r[1:5] for r in meta]
+        truth_pairs = [r[5:7] for r in meta]
+    else:
+        meta = torch.cat(((read_t[row] > 0).to(when_t.dtype)[:, None], when_t[row]), dim=-1).tolist()
+        read_bools = [r[0] != 0.0 for r in meta]
+        when_keys = [r[1:5] for r in meta]
+        truth_pairs = truth_t[row].tolist()
+    if can_cache:
+        cache[row] = (key, read_bools, when_keys, truth_pairs)
+    return read_bools, when_keys, truth_pairs, when_t.dtype
+
+
+def _index_with_slot(stm, when, row):
+    state = stm.state
     index = chunks.locate(state, when, band=chunks.WHEN)
-    match_count, found_idx = torch.stack((matches.sum(), index[row])).tolist()
-    if match_count > 1:
+    read_bools, when_keys, _truth_pairs, when_dtype = _row_meta_host(stm, row)
+    target_key = _when_key_fn(when_dtype)(when)
+    matches = [i for i, (r, wk) in enumerate(zip(read_bools, when_keys)) if r and wk == target_key]
+    if len(matches) > 1:
         raise ValueError('multiple thought chunks occupy the same .when address')
-    if found_idx < 0:
+    if not matches:
         raise ValueError('thought chunk is absent at its .when address')
-    return index
+    return index, matches[0]
+
+
+def _index(stm, when, row):
+    return _index_with_slot(stm, when, row)[0]
 
 
 def held(stm, row):
     """Enumerating a menu neither reads nor retains an evicted chunk."""
-    state = stm.state
     live_items = [(index, item) for index, item in enumerate(stm._thought_contents[row]) if item is not None]
     if not live_items:
         return ()
-    read_t = state[chunks.READ]
-    when_t = state[chunks.WHEN]
-    truth_t = state[chunks.TRUTH]
-    idx = torch.tensor([i for i, _ in live_items], dtype=torch.long, device=read_t.device)
-    same_dtype = when_t.dtype == truth_t.dtype
-    cols = ((read_t[row, idx] > 0).to(when_t.dtype)[:, None], when_t[row, idx])
-    if same_dtype:
-        cols = (*cols, truth_t[row, idx])
-    # Single native-dtype sync for read flag + 4 timestamp coordinates (+ truth pair when dtypes match).
-    meta_vals = torch.cat(cols, dim=-1).tolist()
-    dtype_f32 = when_t.dtype == torch.float32
-    def _when_key(vals):
-        if dtype_f32:
-            return [struct.unpack('<f', struct.pack('<f', float(v)))[0] for v in vals]
-        return [int(v) if when_t.dtype in (torch.int64, torch.int32, torch.int16, torch.int8, torch.uint8) else float(v) for v in vals]
+    read_bools, when_keys, truth_pairs, when_dtype = _row_meta_host(stm, row)
+    when_key = _when_key_fn(when_dtype)
     matched = [
-        (k, live_items[k][0], live_items[k][1])
-        for k, row_meta in enumerate(meta_vals)
-        if row_meta[0] != 0.0 and row_meta[1:5] == _when_key(live_items[k][1][0])
+        (slot_i, item)
+        for slot_i, item in live_items
+        if read_bools[slot_i] and when_keys[slot_i] == when_key(item[0])
     ]
     if not matched:
         return ()
-    if same_dtype:
-        truth_vals = [meta_vals[k][5:7] for k, _, _ in matched]
-    else:
-        truth_idx = torch.tensor([slot_i for _, slot_i, _ in matched], dtype=torch.long, device=read_t.device)
-        truth_vals = truth_t[row, truth_idx].tolist()
     result = []
-    for t_i, (_, _, (when, view)) in enumerate(matched):
+    for slot_i, (when, view) in matched:
         meaning = view.read()
         result.append((when, with_slots(meaning, open_slots(meaning),
-            pair=truth_vals[t_i])))
+            pair=truth_pairs[slot_i])))
     return tuple(result)
 
 
@@ -102,13 +132,13 @@ def recalled(stm, row):
 
 
 def read(stm, when, row):
-    index = _index(stm, when, row)
-    item = stm._thought_contents[row][int(index[row])]
+    index, slot_idx = _index_with_slot(stm, when, row)
+    item = stm._thought_contents[row][slot_idx]
     if item is None or item[0] != tuple(when):
         raise ValueError('thought chunk has no retained semantic reference')
     state = stm.state
     gate = torch.arange(len(index), device=index.device) == row
-    pair = state[chunks.TRUTH][row, index[row]].tolist()
+    pair = _row_meta_host(stm, row)[2][slot_idx]
     stm.set_state(chunks.read(state, index, gate))
     meaning = item[1].read()
     return with_slots(meaning, open_slots(meaning), pair=pair)
@@ -123,13 +153,12 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
     # Working content is the occupied ideas' union. Relations remain references.
     value = meaning.roles[meaning.role_mask].amax(0).detach().to(state[0])
     if existing:
-        index = _index(stm, when, row)
+        index, slot_idx = _index_with_slot(stm, when, row)
         result = list(state)
         for field, member in ((chunks.BUFFER, value), (chunks.TRUTH, state[0].new_tensor(pair))):
             result[field] = chunks.write(state[field], index,
                 member.expand(state[0].shape[0], *member.shape), gate)
         state = chunks.read(tuple(result), index, gate)
-        slot_idx = int(index[row])
     else:
         if when is not None:
             raise ValueError('a new thought idea takes its .when from model time')
@@ -139,7 +168,9 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
             # idea is not placed and keeps no address in STM.
             return meaning
         when = _next_when(stm, row)
-        if int(chunks.locate(state, when, band=chunks.WHEN)[row]) >= 0:
+        read_bools, when_keys, _truth_pairs, when_dtype = _row_meta_host(stm, row)
+        target_key = _when_key_fn(when_dtype)(when)
+        if any(r and wk == target_key for r, wk in zip(read_bools, when_keys)):
             raise ValueError('thought .when address is already occupied; use existing=True to update')
         state, index = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
             where=(-1.,) * WHERE_WIRES, when=when, truth=pair)

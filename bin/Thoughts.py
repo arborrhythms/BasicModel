@@ -11,7 +11,9 @@ import collections
 from collections.abc import Mapping
 import math
 
-from Meaning import ConceptualMeaning, _freeze_metadata
+import torch
+
+from Meaning import ConceptualMeaning, _freeze_metadata, require_sentence_tensor
 from Queries import ThoughtResult
 from What import LTMSlot, WhatSlotOperation
 
@@ -37,6 +39,13 @@ class ThoughtRecord:
     result: ThoughtResult | None = None
     address: tuple | None = None
     opened_by_chooser: bool = False
+
+    def __getattribute__(self, name):
+        value = object.__getattribute__(self, name)
+        if name == "semantic_delta" and torch.is_tensor(value):
+            value = float(value)
+            object.__setattr__(self, "semantic_delta", value)
+        return value
 
     def __post_init__(self):
         for name in ("id", "episode", "level", "cost", "budget"):
@@ -73,7 +82,11 @@ class ThoughtRecord:
             )
         if not math.isfinite(float(self.pressure)) or self.pressure < 0:
             raise ValueError("thought pressure must be finite and non-negative")
-        if not math.isfinite(float(self.semantic_delta)) or self.semantic_delta < 0:
+        raw_delta = object.__getattribute__(self, "semantic_delta")
+        if torch.is_tensor(raw_delta):
+            require_sentence_tensor(torch.isfinite(raw_delta) & (raw_delta >= 0),
+                                    "thought semantic delta must be finite and non-negative")
+        elif not math.isfinite(float(raw_delta)) or raw_delta < 0:
             raise ValueError("thought semantic delta must be finite and non-negative")
         if self.evidence_kind not in (
             "unverified",
@@ -802,7 +815,7 @@ class LevelledThoughtHistory:
             meaning is not None
             and state.contexts[-1].meaning.roles.shape == meaning.roles.shape
         ):
-            delta = float(
+            delta = (
                 (meaning.roles.detach() - state.contexts[-1].meaning.roles.detach())
                 .square()
                 .mean()
@@ -895,6 +908,7 @@ class LevelledThoughtHistory:
                     )
                     continue
                 value = dict(record.__dict__)
+                value["semantic_delta"] = float(record.semantic_delta)
                 meaning = value.pop("meaning")
                 result = value.pop("result")
                 value["meaning"] = (

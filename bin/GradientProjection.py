@@ -40,8 +40,24 @@ def metric(optimizer, parameter, like, rows=None):
     group = next(g for g in optimizer.param_groups if any(p is parameter for p in g['params']))
     state = optimizer.state.get(parameter, {})
     step = state.get('step', 0)
-    if 'betas' not in group or not step or 'exp_avg_sq' not in state:
+    if 'betas' not in group or 'exp_avg_sq' not in state:
         return torch.ones_like(like)
+    if torch.is_tensor(step):
+        if step.device.type == 'cpu':
+            step_val = float(step)
+            if not step_val:
+                return torch.ones_like(like)
+            denom = 1 - group['betas'][1] ** step_val
+            step_active = None
+        else:
+            step_active = step > 0
+            beta2 = like.new_tensor(group['betas'][1])
+            denom = (1 - beta2.pow(step.to(like))).clamp_min(torch.finfo(like.dtype).tiny)
+    else:
+        if not step:
+            return torch.ones_like(like)
+        denom = 1 - group['betas'][1] ** float(step)
+        step_active = None
     variance = state['exp_avg_sq']
     if rows is not None:
         selected = torch.zeros_like(like)
@@ -52,7 +68,8 @@ def metric(optimizer, parameter, like, rows=None):
         selected = torch.zeros_like(like)
         selected[:variance.shape[0]] = variance.to(selected)
         variance = selected
-    return ((variance.to(like) / (1 - group['betas'][1] ** float(step))).sqrt() + group['eps']).reciprocal()
+    result = ((variance.to(like) / denom).sqrt() + group['eps']).reciprocal()
+    return result if step_active is None else torch.where(step_active, result, 1.0)
 
 
 def project(reconstruction, answer, weight, *, per_row=False):

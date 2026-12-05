@@ -144,12 +144,29 @@ def _role_layout(payload, depth, layout, role_mask, concept_dim=None):
         value = F.pad(value, (0, 0, 0, 3 - depth))
     if role_mask is None:
         occupied = torch.arange(3, device=value.device) < depth
+        if not torch.compiler.is_compiling():
+            occupied._role_mask_host = (depth >= 1, depth >= 2, depth >= 3)
     else:
+        if not torch.is_tensor(role_mask) and hasattr(role_mask, "__len__") and len(role_mask) == 3:
+            host_flags = tuple(bool(x) for x in role_mask)
+        elif torch.is_tensor(role_mask) and role_mask.device.type == "cpu" and role_mask.shape == (3,):
+            host_flags = tuple(bool(x) for x in role_mask.tolist())
+        elif torch.is_tensor(role_mask) and not torch.compiler.is_compiling():
+            cached_flags = getattr(role_mask, "_role_mask_host", None)
+            host_flags = cached_flags if isinstance(cached_flags, tuple) and len(cached_flags) == 3 else None
+        else:
+            host_flags = None
         occupied = torch.as_tensor(role_mask, device=value.device, dtype=torch.bool).clone()
+        if host_flags is not None and not torch.compiler.is_compiling():
+            occupied._role_mask_host = host_flags
         if occupied.shape != (3,):
             raise ValueError("canonical role mask must have shape [3]")
         if depth < 3:
-            require_sentence_tensor(~occupied[depth:].any(), "occupied role has no supplied payload")
+            if host_flags is not None:
+                if any(host_flags[depth:]):
+                    raise ValueError("occupied role has no supplied payload")
+            else:
+                require_sentence_tensor(~occupied[depth:].any(), "occupied role has no supplied payload")
     return value, occupied
 
 
@@ -255,9 +272,14 @@ class ConceptualMeaning:
             host_flags = tuple(bool(x) for x in raw_mask)
         elif torch.is_tensor(raw_mask) and raw_mask.device.type == "cpu" and raw_mask.shape == (3,):
             host_flags = tuple(bool(x) for x in raw_mask.tolist())
+        elif torch.is_tensor(raw_mask) and not torch.compiler.is_compiling():
+            cached_flags = getattr(raw_mask, "_role_mask_host", None)
+            host_flags = cached_flags if isinstance(cached_flags, tuple) and len(cached_flags) == 3 else None
         else:
             host_flags = None
         roles, mask = _role_layout(self.roles, 3, "infix", raw_mask)
+        if host_flags is not None and not torch.compiler.is_compiling():
+            mask._role_mask_host = host_flags
         roles = torch.where(mask[:, None], roles, torch.zeros_like(roles))
         require_sentence_tensor(torch.isfinite(roles).all(), "non-finite occupied meaning role", FloatingPointError)
         if host_flags is not None:
@@ -295,7 +317,13 @@ class ConceptualMeaning:
         """Cached host boolean occupancy flags for the three canonical roles."""
         flags = self.__dict__.get("_role_mask_host")
         if flags is None:
-            flags = tuple(bool(x) for x in self.role_mask.tolist())
+            cached = getattr(self.role_mask, "_role_mask_host", None)
+            if isinstance(cached, tuple) and len(cached) == 3:
+                flags = cached
+            else:
+                flags = tuple(bool(x) for x in self.role_mask.tolist())
+                if not torch.compiler.is_compiling():
+                    self.role_mask._role_mask_host = flags
             object.__setattr__(self, "_role_mask_host", flags)
         return flags
 
@@ -327,7 +355,11 @@ class ConceptualMeaning:
             return result
         result = copy(self)
         object.__setattr__(result, 'roles', self.roles.clone())
-        object.__setattr__(result, 'role_mask', self.role_mask.clone())
+        cloned_mask = self.role_mask.clone()
+        host_flags = self.__dict__.get("_role_mask_host")
+        if host_flags is not None and not torch.compiler.is_compiling():
+            cloned_mask._role_mask_host = host_flags
+        object.__setattr__(result, 'role_mask', cloned_mask)
         return result
 
     @classmethod

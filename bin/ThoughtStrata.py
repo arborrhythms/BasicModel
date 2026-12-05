@@ -29,7 +29,6 @@ class View:
             if '_role_mask' in metadata:
                 contents = [head, *contents]
             raw_mask = tuple(bool(x) for x in metadata.get('_role_mask', metadata.get('_roles')))
-            mask = torch.tensor(raw_mask, dtype=torch.bool, device=roles.device)
             occupied = [i for i, v in enumerate(raw_mask) if v]
             for role, member in zip(occupied, contents[:len(occupied)], strict=True):
                 roles[role] = store.point_of_row(('ltm', store.address_domain, member[1]))

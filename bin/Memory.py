@@ -1218,11 +1218,34 @@ class Memory(MemoryStore, nn.Module):
             if not self.episodic_capacity or not len(self):
                 return False
             column = self.episodic_concepts
-            if not torch.compiler.is_compiling():
+            n = len(self)
+            if not torch.compiler.is_compiling() and not column.is_inference():
                 empty = self._empty_episode_version
                 if empty is not None and empty[0]() is column and empty[1] == column._version:
                     return False
-            return bool(column[:len(self)].eq(symbol).any())
+                present_cache = self.__dict__.get('_episode_present_cache')
+                if (present_cache is not None and present_cache[0] is column
+                        and present_cache[1] == column._version and present_cache[2] == n):
+                    return symbol in present_cache[3]
+                present = frozenset(v for v in column[:n].reshape(-1).tolist() if v >= 0)
+                self._episode_present_cache = (column, column._version, n, present)
+                return symbol in present
+            return bool(column[:n].eq(symbol).any())
+
+        def _names_issued_value(self) -> int:
+            cached = self.__dict__.get('_names_issued_cache')
+            if (not torch.compiler.is_compiling() and not self.names_issued.is_inference()
+                    and cached is not None and cached[0] is self.names_issued
+                    and cached[1] == self.names_issued._version):
+                return cached[2]
+            val = int(self.names_issued)
+            if not torch.compiler.is_compiling() and not self.names_issued.is_inference():
+                self.__dict__['_names_issued_cache'] = (self.names_issued, self.names_issued._version, val)
+            return val
+
+        def _record_names_issued(self, value: int):
+            if not torch.compiler.is_compiling() and not self.names_issued.is_inference():
+                self.__dict__['_names_issued_cache'] = (self.names_issued, self.names_issued._version, int(value))
 
         def _occupied_names(self):
             """Rebuild after checkpoint restore, compaction, or external writes."""
@@ -1269,6 +1292,7 @@ class Memory(MemoryStore, nn.Module):
                 setattr(self, name, None)
             self.__dict__.pop('_referent_cache', None)
             self.__dict__.pop('_next_row_name', None)
+            self.__dict__.pop('_names_issued_cache', None)
 
         def _occupied_referents(self):
             column = self.referent
@@ -2007,7 +2031,9 @@ class Memory(MemoryStore, nn.Module):
                     temporal().forget_heads(indices, relations=True)
                 # An expiring trial has no retained dependencies. Reset the
                 # physical rows and publish the known empty order directly.
-                if self._index_version == self._topology_revision:
+                if not len(self):
+                    removed_symbol = False
+                elif self._index_version == self._topology_revision:
                     removed_symbol = any(right[0] == SYMBOL for _, right in self._endpoints.values())
                 else:
                     removed_symbol = bool((self.ref_kinds[:, 1] == SYMBOL).any())
@@ -5291,6 +5317,7 @@ class STM0(IdeaRows):
             relation_capacity=relation_capacity,read_capacity=capacity,relation_type=STM1)
         self.working={}
         self.generation=0
+        self._next_row_name=0
 
     def _write_point(self,row,point):
         # Functional replacement retains the live graph of the pinned tree.
@@ -5298,9 +5325,11 @@ class STM0(IdeaRows):
             self.slots=self.slots.index_copy(0,self.count.new_full((1,),row),point[None])
         name = self.__dict__.get('_next_row_name')
         if name is None:
-            name = int(self.names_issued)
+            name = self._names_issued_value()
         self._write_name(row, name)
+        new_issued = max(self._names_issued_value(), name + 1)
         self.names_issued.clamp_min_(name + 1)
+        self._record_names_issued(new_issued)
         self._next_row_name = name + 1
 
     def _keep_working(self,row,meaning,reference):
@@ -5355,3 +5384,4 @@ class STM0(IdeaRows):
         self.working.clear()
         self.parts.expire()
         self.generation+=1
+        self._next_row_name=0

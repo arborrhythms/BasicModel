@@ -328,9 +328,16 @@ class LookFields(Sequence):
         turn, columns = index - 1, self.columns
         ids, evidence = columns['ids'][turn], columns['evidence'][turn]
         if not torch.compiler.is_compiling():
-            seats = int(columns['seats'][turn])
+            host_meta = self.__dict__.get('_host_meta')
+            if host_meta is None:
+                host_meta = torch.stack((
+                    columns['seats'].long(),
+                    columns['shared'].long(),
+                ), -1).tolist()
+                self._host_meta = host_meta
+            seats, is_shared = host_meta[turn]
             ids, evidence = ids[:seats], evidence[:seats]
-            if bool(columns['shared'][turn]):
+            if is_shared:
                 ids = ids[:, 0]
         field = ConceptualField(ids, evidence, self.where, self.when, None, self.wires)
         surprise = columns.get('surprise')

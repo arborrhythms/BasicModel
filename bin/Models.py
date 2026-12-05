@@ -5812,6 +5812,32 @@ class BasicModel(BaseModel):
         registry = _boundary_registry(self)
         concept_owner = registry.space if registry is not None else self.conceptualSpace
         from ConceptSpread import rule_order
+        if torch.is_tensor(primed):
+            target = (concept_owner._priming_target()
+                      if hasattr(concept_owner, '_priming_target')
+                      and not torch.compiler.is_compiling() else None)
+            if (target is not None and not torch.compiler.is_compiling()
+                    and not primed.is_inference()):
+                desire = target._desire
+                expected = target._expected_knowing
+                key = (id(desire), desire._version,
+                       id(expected), expected._version,
+                       bool(getattr(target, '_serial_concept_path', False)),
+                       row)
+                cache = self.__dict__.setdefault('_cached_primed_lists', {})
+                _primed_list = cache.get(key)
+                if _primed_list is None:
+                    cache.clear()
+                    _primed_list = (primed.reshape(-1) > 1.).nonzero().reshape(-1).tolist()
+                    cache[key] = _primed_list
+            else:
+                _p_cache = getattr(self, '_cached_primed_list', None)
+                if _p_cache is None or _p_cache[0] != id(primed) or _p_cache[1] != primed._version:
+                    _p_cache = (id(primed), primed._version, (primed.reshape(-1) > 1.).nonzero().reshape(-1).tolist())
+                    self._cached_primed_list = _p_cache
+                _primed_list = _p_cache[2]
+        else:
+            _primed_list = ()
         return ThoughtGrammarContext(
             word_stream=freeze(stream),
             conceptual_space=ThoughtConceptualCapability(
@@ -5824,8 +5850,7 @@ class BasicModel(BaseModel):
                 reference_close=getattr(getattr(concept_owner, 'components', None), 'reference_close', None),
                 reference_decisions=reference_decisions,
                 expected=rule_order(concept_owner, row),
-                primed=((primed.reshape(-1) > 1.).nonzero().reshape(-1).tolist()
-                        if torch.is_tensor(primed) else ())),
+                primed=_primed_list),
             taxonomy=ThoughtTaxonomyCapability(concept_owner),
             work=work, continuation=continuation,
             stm=getattr(self._what_memory(), '_thought_stm', None),
@@ -5837,7 +5862,7 @@ class BasicModel(BaseModel):
     def _completed_query_rows(understanding):
         """Read completed field ownership, independent of sentence staging."""
         return tuple(row for row, field in enumerate(understanding.sentence_states)
-                     if field is not None and bool(field.meaning.role_mask.any()))
+                     if field is not None and any(field.meaning.role_mask_flags()))
 
     @staticmethod
     def _selected_thought_context(root, active=None, candidate=None, *, level,
@@ -6105,14 +6130,21 @@ class BasicModel(BaseModel):
         chosen, probability, valid, proposal_inverse = chooser.select_logits(logits,
             structural=(True,)*len(actions), masked_action=masked, replay_action=replay,
             departure_eligible=torch.isfinite(logits), alternative_logits=free_logits, return_proposal=True)
-        index = int(chosen[0])
-        if not bool(valid[0]):
+        if masked is not None:
+            _dt = torch.float64 if chosen.device.type != 'mps' else torch.float32
+            index_f, valid_f, inv_f = torch.stack((
+                chosen[0].to(_dt), valid[0].to(_dt), proposal_inverse[0].to(_dt))).tolist()
+            index, is_valid, alt_val = int(index_f), bool(valid_f), float(inv_f)
+        else:
+            index_i, valid_i = torch.stack((chosen[0].long(), valid[0].long())).tolist()
+            index, is_valid, alt_val = int(index_i), bool(valid_i), len(actions) - 1
+        if not is_valid:
             raise RuntimeError('thought selected an illegal operation')
         if walk is not None:
             walk['actions'].append(index)
             walk['eligible'].append(len(actions)>1)
             walk.setdefault('choices', []).append(dict(
-                probability=probability[0,index], alternatives=(float(proposal_inverse[0]) if masked is not None else len(actions)-1),
+                probability=probability[0,index], alternatives=alt_val,
                 active=active.detached(), requests=tuple(None if a is None else a.request.detached() for a in actions),
                 action=index))
         return actions[index]

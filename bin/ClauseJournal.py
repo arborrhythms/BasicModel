@@ -161,20 +161,37 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             if not node['has_point']:
                 return None
         return node['value']
+    _ev_cache = [None]
+    _orders_cache = [None]
+    _case_selected_cache = [None]
+    def _case_selected_at(action):
+        cached = _case_selected_cache[0]
+        if cached is None:
+            cs = number('case_selected')
+            cached = _case_selected_cache[0] = False if cs is None else cs.detach().cpu().tolist()
+        return False if cached is False else bool(cached[action])
     def input_evidence(words):
         # These are input identification poles, never the source's authority.
         evidence = control.leaf_evidence
         if evidence is None:
             return (0., 0.)
-        selected = evidence[list(words)]
-        known = selected > 0
-        minimum = torch.where(known, selected, torch.inf).amin(0)
-        return tuple(torch.where(known.any(0), minimum, 0.).detach().tolist())
+        rows = _ev_cache[0]
+        if rows is None:
+            rows = _ev_cache[0] = evidence.detach().cpu().tolist()
+        p_vals = [rows[w][0] for w in words if rows[w][0] > 0]
+        m_vals = [rows[w][1] for w in words if rows[w][1] > 0]
+        return (min(p_vals) if p_vals else 0., min(m_vals) if m_vals else 0.)
 
     def metadata(words):
         # A closed field has a percept point even when a leaf concept is
         # unwitnessed; only this field schema coerces its absent order to 0.
-        order = 0 if orders is None else max(0, int(orders[list(words)].max()))
+        if orders is None:
+            order = 0
+        else:
+            o_rows = _orders_cache[0]
+            if o_rows is None:
+                o_rows = _orders_cache[0] = orders.detach().cpu().tolist()
+            order = max(0, max(o_rows[w] for w in words))
         return dict(order=order, evidence=input_evidence(words))
     # The local ``native`` above tests a reference; the forest reader keeps
     # its own name so that the operand loop below still reaches that test.
@@ -525,8 +542,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
             alternative=node.get('timeline', False), modifiers=tuple(modifiers),
             timeline_order=number('timeline_actions') is not None,
             timeline_values=number('timeline_values'),
-            case_value=(number('case_values')[action] if action is not None and number('case_selected') is not None
-                       and bool(number('case_selected')[action]) else None),
+            case_value=(number('case_values')[action] if action is not None and _case_selected_at(action) else None),
             leaf_count=len(node['leaves']),
             origins=program.identity_origins, ids=program.identity_ids, values=number('identity_values'))
 

@@ -106,8 +106,14 @@ class Structure:
 
 
 def rule_order(owner, row):
-    value = owner._expected_knowing[row].detach().amax(-1)
-    return tuple(value.argsort(descending=True, stable=True).tolist())
+    expected = owner._expected_knowing
+    row_i = int(row)
+    cache = getattr(owner, '_rule_order_cache', None)
+    if cache is None or cache[0] != id(expected) or cache[1] != expected._version or cache[2] != row_i:
+        value = expected[row_i].detach().amax(-1)
+        cache = (id(expected), expected._version, row_i, tuple(value.argsort(descending=True, stable=True).tolist()))
+        owner._rule_order_cache = cache
+    return cache[3]
 
 
 def definition_depth(store, size, topology):

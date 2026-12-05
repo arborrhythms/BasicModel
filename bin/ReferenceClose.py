@@ -1488,7 +1488,38 @@ class ReferenceClose(nn.Module):
         replacements, terms = {}, {}
         minted, anonymous = {}, set()
         attached = {}
-        for item in plan['items']:
+        _req_host = {}
+        _req_flat = []
+        for idx_item, item in enumerate(plan['items']):
+            request = item['node'].reference_request
+            for fname in ('cue', 'content', 'predicate'):
+                t = request.get(fname)
+                if t is not None:
+                    flat = t.detach().reshape(-1)
+                    _req_flat.append((idx_item, fname, tuple(t.shape), flat))
+        if _req_flat:
+            # Group by dtype so a single device->host transfer converts every request vector without changing values.
+            by_dtype = {}
+            for entry in _req_flat:
+                by_dtype.setdefault(entry[3].dtype, []).append(entry)
+            for group in by_dtype.values():
+                joined = torch.cat([e[3] for e in group], 0).detach().cpu().tolist()
+                off = 0
+                for idx_item, fname, shape, flat in group:
+                    n = flat.numel()
+                    vals = joined[off:off + n]
+                    off += n
+                    if len(shape) == 1:
+                        _req_host[(idx_item, fname)] = vals
+                    elif len(shape) == 0:
+                        _req_host[(idx_item, fname)] = vals[0]
+                    elif len(shape) == 2:
+                        cols = shape[1]
+                        _req_host[(idx_item, fname)] = [vals[r * cols:(r + 1) * cols] for r in range(shape[0])]
+                    else:
+                        orig = plan['items'][idx_item]['node'].reference_request[fname]
+                        _req_host[(idx_item, fname)] = orig.detach().cpu().tolist()
+        for idx_item, item in enumerate(plan['items']):
             node, selected = item['node'], item['selected']
             reference = None if isinstance(selected, tuple) and selected[:1] == ('new',) else selected
             if not preview:
@@ -1504,9 +1535,9 @@ class ReferenceClose(nn.Module):
             resolved_bind = (request.get('compose_bind', 0) > 0 and not unresolved
                              and (kind is not None or alias is not None or token is not None))
             site = dict(role=item['role'], leaves=item['leaves'], member_order=item.get('member_order'),
-                cue=None if request.get('cue') is None else request['cue'].detach().cpu().tolist(),
-                content=None if request.get('content') is None else request['content'].detach().cpu().tolist(),
-                predicate=None if request.get('predicate') is None else request['predicate'].detach().cpu().tolist())
+                cue=_req_host.get((idx_item, 'cue')),
+                content=_req_host.get((idx_item, 'content')),
+                predicate=_req_host.get((idx_item, 'predicate')))
             meaning = replace(node.meaning, bindings=dict(bindings(node.meaning), _reference_sites=((0, site),)))
             named = request.get('forward_identity') is not None and not resolved_bind
             if resolved_bind:
@@ -1584,17 +1615,18 @@ class ReferenceClose(nn.Module):
                 # enclosing relation's same role as well. Preserve the
                 # predicate/complement when thought asks for that referent.
                 meaning = value.meaning
+                meaning_flags = meaning.role_mask_flags()
                 data = bindings(meaning)
                 forwards = dict(data.get('_forward_references', ()))
                 sites = dict(data.get('_reference_sites', ()))
                 opened = list(data.get('_open_references', ()))
                 for role, ref in enumerate(refs):
                     if (value.relation is None or role not in (0, 2)
-                            or not bool(meaning.role_mask[role])
+                            or not meaning_flags[role]
                             or not (isinstance(ref, tuple) and ref[:1] == ('clause',))):
                         continue
                     child = children[ref[1]].meaning
-                    if int(child.role_mask.sum()) != 1 or not bool(child.role_mask[0]):
+                    if child.role_mask_flags() != (True, False, False):
                         continue
                     marks = bindings(child)
                     name = dict(marks.get('_forward_references', ())).get(0)

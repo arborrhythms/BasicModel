@@ -13036,9 +13036,8 @@ class LanguageSpace(nn.Module):
                     values[slot] = leaves[item]
                     refs[slot] = ("sym", int(native_ids[item]))
             result = ConceptualMeaning(
-                torch.stack(values), torch.tensor(
-                    ["argin1" in operation.operand_roles, True, "argin2" in operation.operand_roles],
-                    device=leaves.device),
+                torch.stack(values),
+                ("argin1" in operation.operand_roles, True, "argin2" in operation.operand_roles),
                 role_refs=tuple(refs), constituents=tuple(children))
             return result
 

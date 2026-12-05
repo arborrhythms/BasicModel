@@ -6727,8 +6727,10 @@ class SelectedSigma(Layer):
         kept until the table or an owner changes."""
         held = self._host
         if held is None or held[0] != self._topology:
-            flat = self.owner_table().reshape(-1).tolist()
-            negated = self.place_negated.tolist()
+            flat_t = self.owner_table().reshape(-1).long()
+            neg_t = self.place_negated.reshape(-1).long()
+            flat, negated_raw = torch.stack((flat_t, neg_t)).tolist()
+            negated = [bool(v) for v in negated_raw]
             K = self.K
             live = [e for e, i in enumerate(flat) if i >= 0]
             pairs = [(e // K, flat[e]) for e in live]
@@ -7420,11 +7422,8 @@ class SelectedSigma(Layer):
         if n_outs:
             diag_global = self.slot_diagonal.index_select(0, act_out_rows)
             has_diag = diag_global >= 0
-            if bool(has_diag.any()):
-                diag_slot = out_slot_idx[has_diag]
-                diag_pos = torch.searchsorted(active_places, diag_global[has_diag])
-            else:
-                diag_slot = diag_pos = torch.zeros(0, dtype=torch.long, device=device)
+            diag_slot = out_slot_idx[has_diag]
+            diag_pos = torch.searchsorted(active_places, diag_global[has_diag])
         else:
             diag_slot = diag_pos = torch.zeros(0, dtype=torch.long, device=device)
 
@@ -7463,9 +7462,13 @@ class SelectedSigma(Layer):
             if (active_syms.shape[0] and n_act_owners)
             else torch.zeros(active_syms.shape[0], dtype=torch.long, device=device)
         )
-        act_max_owner = int(act_uniq_owners[-1].item()) if n_act_owners else -1
         bias_col = getattr(self, '_bias_column', None)
-        act_has_delayed = bool(bias_col is not None and act_max_owner > bias_col)
+        if bias_col is not None and n_act_owners:
+            act_max_owner = int(act_uniq_owners[-1].item())
+            act_has_delayed = act_max_owner > bias_col
+        else:
+            act_max_owner = -1
+            act_has_delayed = False
 
         held_live_idx = (
             ((sym_owners.index_select(0, held_syms) >= 0)
@@ -9666,7 +9669,8 @@ class ConceptStore(Layer):
         R = rows.shape[0]
         live = (rows >= 0) & (rows < sigma.nOutput)
         sizes = torch.where(live, sizes, 0.)
-        if not bool((sizes > 0).any()):
+        active_r, active_b = (sizes > 0).nonzero(as_tuple=True)
+        if not active_r.shape[0]:
             return
         local = rows.clamp(0, sigma.nOutput - 1)
         if callable(values):
@@ -9694,14 +9698,12 @@ class ConceptStore(Layer):
         # The owners' evidence: accumulate only on active (r, b) and nonzero reader symbols.
         if not self._candidates_ready:
             self.refresh_candidates()
-        active_r, active_b = (sizes > 0).nonzero(as_tuple=True)
         active_local = local[active_r, active_b]
         active_sizes = sizes[active_r, active_b]
         sym_parts, b_parts, w_parts = [], [], []
         listed = sigma.symbol_list().to(sizes.device).index_select(0, active_local)        # [A, sigma.K]
-        listed_mask = listed >= 0
-        if bool(listed_mask.any()):
-            l_a, l_k = listed_mask.nonzero(as_tuple=True)
+        l_a, l_k = (listed >= 0).nonzero(as_tuple=True)
+        if l_a.shape[0]:
             sym_parts.append(listed[l_a, l_k])
             b_parts.append(active_b[l_a])
             w_parts.append(active_sizes[l_a])
@@ -9718,9 +9720,8 @@ class ConceptStore(Layer):
             ], dim=0)
             near = near_uniq.index_select(0, inv_c.to(near_uniq.device)).to(sizes.device)  # [A, K]
             unlisted = (~self._in_lists()).to(sizes.device)
-            near_mask = unlisted[near]
-            if bool(near_mask.any()):
-                n_a, n_k = near_mask.nonzero(as_tuple=True)
+            n_a, n_k = unlisted[near].nonzero(as_tuple=True)
+            if n_a.shape[0]:
                 sym_parts.append(near[n_a, n_k])
                 b_parts.append(active_b[n_a])
                 w_parts.append(active_sizes[n_a])

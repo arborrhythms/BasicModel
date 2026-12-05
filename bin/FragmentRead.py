@@ -263,8 +263,11 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
     W = int(bank.token.max()) + 1 if bank.token.numel() else 0
     idea_error = [[] for _ in range(B)]
     kind_error = [[] for _ in range(B)]
-    for b in present.nonzero().flatten().tolist():
-        path = int(selected[b])
+    present_rows = present.nonzero().flatten().tolist()
+    selected_rows = selected.tolist() if present_rows else ()
+    decision_cache = {}
+    for b in present_rows:
+        path = int(selected_rows[b])
         walked = looks[path] if path < len(looks) else None
         if walked is None or taken(walked, b):
             continue
@@ -275,8 +278,17 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
         if len(slots) != len(program.leaves):
             continue
         # The round whose look took each word.
-        rounds = {int(d['index'][b]): d['round'] for d in walked.decisions
-                  if bool(d['interpreted'][b]) and 'round' in d}
+        cached = decision_cache.get(id(walked))
+        if cached is None:
+            entries = [d for d in walked.decisions if 'round' in d]
+            if entries:
+                interps = torch.stack([d['interpreted'].bool() for d in entries]).tolist()
+                idxs = torch.stack([d['index'].long() for d in entries]).tolist()
+                cached = [(d['round'], interps[k], idxs[k]) for k, d in enumerate(entries)]
+            else:
+                cached = ()
+            decision_cache[id(walked)] = cached
+        rounds = {idx_row[b]: rnd for rnd, interp_row, idx_row in cached if interp_row[b]}
         for at, words, name in constituents(language, program, slots):
             k = by_operation.get(name)
             if k is None:
