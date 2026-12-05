@@ -260,3 +260,30 @@ The experiment supplies the binding and shares weights across locations by
 construction. Its intensity targets use complementary evidence lanes. Learning
 the binding, distinguishing conflict from missing evidence, and obtaining the
 same effect through the ordinary STM/expectation loop remain separate tests.
+
+
+## Implementation and verification on item1-3
+
+The order-zero symbol predictor reads the subject and VP from the completed
+STM application. Its first forward pass on the VP gates the subject on the
+second pass. Higher orders still use their ordinary expectation. The STM
+test varies the two operands while keeping the pooled field fixed. Learned
+transfer through the complete sentence parser is a separate experiment.
+
+Grammatical `not` exchanges the two evidence lanes. Grammatical `measure`
+reduces them on its parent node and leaves its child’s evidence available
+in STM. Writing the semantic clause root to LTM0 measures its trust once.
+The episodic record retains the available words and constituent evidence.
+When `architecture.ideaTransitions` and symbol prediction are enabled,
+training samples retained directed LTM1 links between ideas.
+
+Symbols have physical row addresses along the positive subjective Z-axis.
+The common location registry can encode and decode these addresses for
+spatial queries. Symbol expectation identifies symbols by their bank keys.
+A word occurrence keeps its own perceptual location.
+
+The developmental course includes a modal evidence lesson with two events
+per context. The train, validation and test sets use different predicates.
+Changing which event a question names can change its answer under identical
+testimony. Passing the corpus construction test checks its labels and split.
+Learning this distinction requires evaluating a trained checkpoint.

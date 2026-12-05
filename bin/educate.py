@@ -92,6 +92,37 @@ def graded_cohorts(filename, stages):
         yield stage, splits
 
 
+def modal_questions():
+    """Teach the four evidence regions using independent witnesses to two events.
+
+    A probe names one event and one modal cue. Each split uses new predicates.
+    All sixteen pairs of witness states occur so evidence for the second
+    event cannot predict the answer about the first.
+    """
+    predicates = {'train': [('the lamp lights', 'the bell rings'),
+                            ('the cat runs', 'the dog sleeps')],
+                  'validation': [('the gate opens', 'the wheel turns')],
+                  'test': [('the bird sings', 'the leaf falls')]}
+    outcomes = ('unknown', 'necessary', 'impossible', 'possible')
+    result = {}
+    for split, pairs in predicates.items():
+        cases = []
+        for left, right in pairs:
+            for first in range(4):
+                for second in range(4):
+                    context = []
+                    for event, bits in ((left, first), (right, second)):
+                        for bit, report in ((1, 'for'), (2, 'against')):
+                            if bits & bit:
+                                context.append(f'There is evidence {report} this: {event}.')
+                    for event, bits in ((left, first), (right, second)):
+                        for cue in outcomes:
+                            cases.append(Question(f'Is it {cue} that {event}?',
+                                'yes' if cue == outcomes[bits] else 'no', context=tuple(context)))
+        result[split] = cases
+    return result
+
+
 def cohorts(local_root, speech=None):
     data = ROOT/'data'
     if speech is None:
@@ -132,6 +163,7 @@ def cohorts(local_root, speech=None):
             yield str(entry.get('path') or entry['file']), splits
     yield from graded_cohorts('exercises.jsonl', LEVELS[3:])
 
+    yield 'modal evidence', modal_questions()
     yield 'passage-transfer', passage_questions()
 
 
@@ -160,6 +192,7 @@ def final_transfer(config, checkpoint, output):
         for stage, splits in graded_cohorts('exercises.jsonl', LEVELS):
             report[stage] = _text_row(reader, splits.get('transfer', splits['test']))
         report['passage-transfer'] = _text_row(reader, passage_questions()['test'])
+        report['modal evidence'] = _text_row(reader, modal_questions()['test'])
         comparisons = {group: _text_row(reader, cases) for group, cases in personality_questions().items()}
         (output/'personality-comparison.json').write_text(json.dumps(
             dict(personality=reader.personality, groups=comparisons), indent=2) + '\n')

@@ -21,3 +21,15 @@ def test_personality_configures_the_constructed_model(name, tmp_path, monkeypatc
         assert (len(owner._order_caps()) == 1) == (name == 'Animus')
     finally:
         model.End()
+
+
+def test_modal_lesson_holds_out_predicates_and_preserves_scope():
+    from educate import modal_questions
+    groups = modal_questions()
+    assert {q.text for q in groups['train']}.isdisjoint(q.text for q in groups['test'])
+    test = groups['test']
+    context = ('There is evidence for this: the bird sings.',
+               'There is evidence against this: the bird sings.')
+    assert {q.text for q in test if q.context == context and q.answer == 'yes'} == {
+        'Is it possible that the bird sings?', 'Is it unknown that the leaf falls?'}
+    assert sum(q.answer == 'yes' for q in test) * 4 == len(test)
