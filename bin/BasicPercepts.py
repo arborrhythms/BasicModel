@@ -228,8 +228,7 @@ def field_factor(lanes, entries):
     R = entries.shape[0]
     # Small forward-only reads can keep every row on device. The gradient
     # path below preserves the disconnected result when no row participates.
-    if torch.compiler.is_compiling() or (R * lanes.numel() <= 1 << 20 and not (
-            torch.is_grad_enabled() and (lanes.requires_grad or entries.requires_grad))):
+    if torch.compiler.is_compiling() or R * lanes.numel() <= 1 << 20:
         present = total > 0
         denominator = torch.where(present, total, 1.)[:, None, None]
         shared = lesser(lanes[None], entries[:, None, None]).sum((-1, -2))
@@ -277,7 +276,7 @@ def field_share(lanes, entries):
     times the lane, summed, ``[R, B, A]``: ``sum lane . [lane <= entry] /
     sum entry``; nothing where a row's entries sum to nothing."""
     total = entries.sum((-1, -2))
-    if torch.compiler.is_compiling():
+    if torch.compiler.is_compiling() or entries.shape[0] * lanes.numel() <= 1 << 20:
         present = total > 0
         denominator = torch.where(present, total, 1.)[:, None, None]
         x = lanes[None]
@@ -818,7 +817,18 @@ class BasicPercepts(nn.Module):
     def _value_boundary(self, felt, *, whole):
         return self.value_whole(felt) if whole else self.value_code(felt, self.identity_width)
 
-    def _boundary_codes(self, references, *, whole):
+    def _value_count_host(self):
+        buf = self.value_count
+        cached = self.__dict__.get('_value_count_cache')
+        can_cache = not torch.compiler.is_compiling() and not buf.is_inference()
+        if can_cache and cached is not None and cached[0] is buf and cached[1] == buf._version:
+            return cached[2]
+        val = int(buf)
+        if can_cache:
+            self.__dict__['_value_count_cache'] = (buf, buf._version, val)
+        return val
+
+    def _boundary_codes(self, references, *, whole, kind_hint=None):
         ids = torch.as_tensor(references, device=self.value_codes.device, dtype=torch.long)
         width = self.property_width if whole else self.identity_width
         if not ids.numel():
@@ -836,8 +846,26 @@ class BasicPercepts(nn.Module):
             if native:
                 result[native] = self._native_boundary_codes(ids[native], whole=whole)
             return result
-        result = self.value_codes.new_zeros(*ids.shape, width)
+        if kind_hint is not None:
+            has_val, has_nat = kind_hint
+            if not has_val and has_nat:
+                return self._native_boundary_codes(ids, whole=whole)
+            if has_val and not has_nat:
+                return self._value_boundary(self.felt_of(ids), whole=whole)
+        val_count = self._value_count_host()
+        if not val_count and self._native_bank_ready(whole=whole):
+            # All valid addresses when value_count == 0 are native (invalid value ids caught by check below if enabled).
+            values = ids < -self.identity_width
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(~values.any(), 'unavailable value percept reference')
+            return self._native_boundary_codes(ids, whole=whole)
         values = ids < -self.identity_width
+        if val_count and self._native_bank_ready(whole=whole):
+            safe_val_ids = torch.where(values, ids, -self.identity_width - 1)
+            val_out = self._value_boundary(self.felt_of(safe_val_ids), whole=whole)
+            nat_out = self._native_boundary_codes(torch.where(values, 0, ids), whole=whole)
+            return torch.where(values[..., None], val_out, nat_out)
+        result = self.value_codes.new_zeros(*ids.shape, width)
         if bool(values.any()):
             # A value is its own tightest part and its own whole: the bins at
             # or below it in the parts half, its level's group in the wholes.
@@ -845,6 +873,9 @@ class BasicPercepts(nn.Module):
         if bool((~values).any()):
             result[~values] = self._native_boundary_codes(ids[~values], whole=whole)
         return result
+
+    def _native_bank_ready(self, *, whole):
+        return (self.whole if whole else getattr(self.native, '_basis', None)) is not None
 
     def _native_boundary_codes(self, ids, *, whole):
         bank = self.whole if whole else self.native._basis
@@ -886,8 +917,9 @@ class BasicPercepts(nn.Module):
         """The value in the table of each value reference."""
         ids = torch.as_tensor(references, device=self.value_codes.device, dtype=torch.long)
         seats = -ids - self.identity_width - 1
-        if bool(((seats < 0) | (seats >= self.value_count)).any()):
-            raise ValueError('unavailable value percept reference')
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor(((seats >= 0) & (seats < self._value_count_host())).all(),
+                                'unavailable value percept reference')
         return self.value_codes[seats]
 
     def felt(self, rows):
@@ -930,11 +962,13 @@ class BasicPercepts(nn.Module):
 
     def _new_seat(self, value):
         """The reference of a new seat in the table of values holding ``value``."""
-        seat = int(self.value_count)
+        seat = self._value_count_host()
         if seat == self.capacity:
             raise OverflowError('value percept capacity exhausted')
         self.value_codes[seat] = value
         self.value_count += 1
+        if not torch.compiler.is_compiling() and not self.value_count.is_inference():
+            self.__dict__['_value_count_cache'] = (self.value_count, self.value_count._version, seat + 1)
         return -self.identity_width - 1 - seat
 
     def fall(self, values):

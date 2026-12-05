@@ -16339,10 +16339,15 @@ class ConceptualSpace(Space):
                 addresses = addresses[:, None].expand(-1, B)
             seats = addresses[start:end]
             per_order = []
+            compiling = torch.compiler.is_compiling()
             for order, sigma in zip(store._order_of_sigma, store.orders):
+                if not compiling and not sigma.nnz:
+                    continue
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
                 per_order.append((sigma, local))
+            if not per_order:
+                return field.new_zeros(width, *field.shape[1:])
             cols, has_delayed_cols = store._active_owner_cols(field.device)
             has_delayed = True if store.__dict__.get('_delayed_columns') else False
             delayed_holder = [previous]

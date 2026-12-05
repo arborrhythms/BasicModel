@@ -7174,6 +7174,9 @@ class OperationSelectionLayer(nn.Module):
         result = dict(action=action, interpreted=biased, eligible=torch.zeros_like(offered),
                       probability=word.new_ones(len(word)), alternatives=torch.zeros_like(action),
                       proposal=word.new_zeros(len(word)), logits=logits)
+        if self.interpret_bias == 1.:
+            result['biased'] = biased
+            return result
         if torch.compiler.is_compiling():
             free_mask = offered & ~biased
             choice = self.choose_interpret(word, offered,
