@@ -27,50 +27,13 @@ def test_no_numerical_frames_without_a_sentence_closing_reader(tmp_path):
         model.symbolSpace.soft_reset()
 
 
-def test_packed_journal_reuses_one_sentence_without_colliding_with_its_closing():
-    active = torch.tensor([[True] * 6 + [False] * 250,
-                           [True] * 5 + [False] * 251])
-    ids = torch.tensor([[0, 0, 1, 1, 1, 1] + [-1] * 250,
-                        [0, 0, 0, 1, 1] + [-1] * 251])
-    columns, width = BasicModel._sentence_journal_layout(active, ids, 16, 4864)
-    assert width == 3 * 8 + 16
-    assert columns[0, :18].tolist() == [0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    assert columns[1, :15].tolist() == [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5]
-    # Intermediate and final global endings share the closing's local window.
-    assert columns[:, 768:784].tolist() == [list(range(24, 40))] * 2
-    assert columns[:, 800:816].tolist() == [list(range(24, 40))] * 2
-
-
-def test_journal_shape_is_fixed_within_the_serial_word_bucket():
-    layouts = []
-    for length in (2, 3, 4, 7):
-        active = torch.arange(8)[None] < length
-        ids = torch.where(active, 0, -1)
-        layouts.append(BasicModel._sentence_journal_layout(active, ids, 6, 72))
-    assert {width for _, width in layouts} == {30}
-    for columns, _ in layouts:
-        assert columns[0, 24:30].tolist() == list(range(24, 30))
-
-
-def test_large_packed_capacity_uses_existing_sentence_buckets():
-    for length, bound in ((1, 8), (7, 8), (8, 8), (9, 16), (17, 32), (256, 256)):
-        active = torch.arange(256)[None] < length
-        ids = torch.where(active, 0, -1)
-        columns, width = BasicModel._sentence_journal_layout(active, ids, 16, 4864)
-        assert width == 3 * bound + 16
-        assert columns[0, 3 * (length - 1)].item() == 3 * (length - 1)
-        assert columns[0, 768].item() == 3 * bound
-
-
-def test_program_reads_compact_journal_by_global_address_and_keeps_value_gradients():
-    active = torch.ones(1, 4, dtype=torch.bool)
-    ids = torch.tensor([[0, 0, 1, 1]])
-    columns, width = BasicModel._sentence_journal_layout(active, ids, 4, 28)
+def test_program_reads_the_journal_by_its_column_and_keeps_value_gradients():
+    width = 16
     frames = torch.arange(width * 12, dtype=torch.float32).reshape(1, width, 12).requires_grad_()
     refs = torch.arange(width * 2).reshape(1, width, 2)
     relations = refs.remainder(2).bool()
     trace = SimpleNamespace(_choice_values=frames, _choice_refs=refs,
-        _choice_ref_relations=relations, _choice_journal_columns=columns)
+        _choice_ref_relations=relations)
     clock_reads = []
     model = SimpleNamespace(_reconstruction_stack=lambda: trace,
         inputSpace=SimpleNamespace(), symbolSpace=SimpleNamespace(ltm_store=SimpleNamespace(names_issued=torch.tensor(7))),
@@ -86,22 +49,12 @@ def test_program_reads_compact_journal_by_global_address_and_keeps_value_gradien
     assert entry.operation_refs[-1].tolist() == refs[0, 12].tolist()
     assert entry.operation_relations[-1].tolist() == relations[0, 12].tolist()
     # Numerical readings of a concluded field must retain this route. There
-    # is no new detach at either the compact bank or program boundary.
+    # is no new detach at either the bank or the program boundary.
     entry.operation_values[-1].sum().backward()
     expected = torch.zeros_like(frames)
     expected[0, 12] = 1
     torch.testing.assert_close(frames.grad, expected, rtol=0, atol=0)
     assert clock_reads == [7]
-
-
-def test_inactive_columns_neither_split_a_sentence_nor_alias_its_active_words():
-    active = torch.tensor([[True, False, True, True]])
-    ids = torch.tensor([[0, -1, 0, 1]])
-    columns, width = BasicModel._sentence_journal_layout(active, ids, 4, 28)
-    assert width == 3 * 4 + 4
-    assert columns[0, :3].tolist() == [0, 1, 2]
-    assert columns[0, 6:9].tolist() == [3, 4, 5]
-    assert columns[0, 9:12].tolist() == [0, 1, 2]
 
 
 def test_word_and_closing_leave_inactive_rows_unchanged(tmp_path, monkeypatch):

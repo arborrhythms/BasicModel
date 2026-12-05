@@ -6525,14 +6525,12 @@ def operator_ceiling():
     (``WholePaths.operator_count``), from the budgets that bound each: one
     reading operator a round of the compose loop (``attentionBudget``) or a
     word arriving where no look reads it (``occurrenceCapacity``), whichever
-    is more; three compose choices for each word and two for each STM slot
-    at the close (``stmCapacity``); and the output's trips
-    (``generateBudget``)."""
+    is more (a compose rule is a round of that loop, so the rounds cover
+    it); and the output's trips (``generateBudget``)."""
     rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=32) or 0)
     words = int(TheXMLConfig.get('architecture.occurrenceCapacity'))
-    slots = int(TheXMLConfig.space('ConceptualSpace', 'stmCapacity'))
     trips = int(TheXMLConfig.get('architecture.generateBudget', default=32))
-    return max(rounds, words) + 3 * words + 2 * slots + trips
+    return max(rounds, words) + trips
 
 
 def configured_not_trying_cost():

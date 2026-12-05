@@ -838,6 +838,56 @@ reading the columns by position: `SentenceField.move_support`, `GrammarLessons.s
 `_compose_round_owners`, `SentenceFork`, `compose_slots` and `SentenceCredit`,
 `Language.operator_ceiling`, `bin/eval_nanochat_grammar.py`.
 
+**The columns are the loop's rounds: built (2026-12-05).** The plan below is carried out,
+with these differences and decisions, none of them ruled on by Alec but the first:
+
+- *What bounds a repeated unary.* With the three rounds a word gone, a model that has
+  learned no grammar reads one word and then takes a unary on every round until its turns
+  are spent (`ask` or `non`; with those down, `lift` and `lower_unary` in turn, which undo
+  one another and are not declared inverses). Alec, 2026-12-05: "Babies babble. Repeated
+  unaries are part of the learning process. We expect longer training, and gradual
+  introduction of the grammar ( negation and ask are not important until we have a basic
+  understanding). Please store the order in which operations are learned with the
+  Assessment tool. Tests are allowed to bypass that order if they wish to test specified
+  operators as a unit test instead of child development." So no bar is added. The order is
+  the chart's `opens` (`data/lessons/age-chart.json`), read by `Assessment.operator_order`;
+  every operator but `attend`, `done`, the fragments and the delimiters is opened by one
+  row. **The ages I gave the operators that had none are my draft, for his review:** 1.75
+  `verb`, `swap`, `compound`; 2.0 `ask`, `query`, `not`, `modifier`; 2.5 `preposition`,
+  `part`, `whole`; 2.75 `intersection`, `union`, `next`; 3.0 `subtract`, `isTrue`, `exist`,
+  `isPart`, `isEqual`; 3.75 `non`, `lift`, `lower_unary`, `sign`, `define`; 4.5 `implies`,
+  `change`, `multiply`, `divide`, `infer`, `intuit`. The default `rulesAvailable` is still
+  `* -done`, and `data/MM_education.xml` does not set it, so the order acts on no training
+  run yet: to introduce the grammar gradually the education's configuration must start
+  with fewer operators. Not changed; it is his run.
+- *Tests on a model with no grammar learned* name their operators
+  (`test_item18_expect.READING`: every operator but `done` and the unaries):
+  `test_item14_one_step` (two tests) and `test_item135_sentence_loop` (three).
+- *Measured on that fixture* ("alpha gamma beta", budget 32, four sentences a pass, lr
+  .003, every operator but `done` running): untaught, 1 look and 31 unaries, four units
+  unread; after 5 passes every unit read and 27 rules; after 10 passes 2 rules and 30
+  looks; from 20 passes to 40 no rule, 32 looks, two units unread. `operator.application`
+  is 32.0 at every pass: each round is charged the same and, with `done` not running, a
+  row spends all its turns, so the charge cannot tell a unary from a look or from stopping.
+- *A bar on a unary over its own node* (not built) would wrongly exclude `lift` over `lift`
+  and `lower_unary` over `lower_unary`, each one order further. It would cost nothing for
+  `non` (it withholds both poles and keeps the operand, so a second changes nothing; it is
+  not negation, which is `not` and is barred after itself already), `ask` and `sign` (the
+  value stands). `interpret` over `interpret` is not traced.
+- `syntacticOrder` is kept as the most closing rounds a row takes (0: the budget alone).
+  The old cap of twice the STM capacity is gone.
+- `rounds_left` handed to the choice is the row's turns left; the deadline and `stranded`
+  compare with that.
+- The trace is `attentionBudget` columns wide (the close takes no round), not one more.
+- The journal's map from trace columns to a sentence's frames is removed
+  (`_sentence_journal_layout`, `_choice_journal_columns`): the frames stand at the columns.
+- `GrammarLessons.sentence` replays the columns in order and pushes the words, in the
+  order they arrived, until the stack has the depth each round recorded.
+- `Language.operator_ceiling` is `max(rounds, words) + trips`; MAX_N follows it.
+- `bin/eval_nanochat_grammar.py`: a rule is the closing's where it was applied after the
+  row's last word arrived.
+- `SentenceFork`: a waiting departure is found by its column; `pending`, `phase` removed.
+
 **The columns become the loop's rounds: plan (2026-12-05, not built).** Two layouts of one
 slab cannot stand together, so this is one change. Found while reading: a row's trace holds
 one sentence at a time (`_compose_round_owners` gives every active word sentence 0, and the

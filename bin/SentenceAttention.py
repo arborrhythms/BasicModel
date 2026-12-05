@@ -136,7 +136,7 @@ class SentenceField:
         at = (self.positions[None] == source[:, None]) & rows[:, None]
         return at, extent, support, identity
 
-    def remember(self, index, rows, language, *, closing=False, rounds=None):
+    def remember(self, index, rows, language, *, arrives=False, column=None):
         """Provenance of the existing STM slots, without a second content store.
 
         Grammar's recorded operations move these source supports with their
@@ -144,36 +144,23 @@ class SentenceField:
         Native STM remains the sole owner of the composed numerical value.
         """
         self.support_window = self.move_support(self.support_window, index, rows, language,
-                                                closing=closing, rounds=rounds)
+                                                arrives=arrives, column=column)
 
-    def move_support(self, window, index, rows, language, *, closing=False, rounds=None):
+    def move_support(self, window, index, rows, language, *, arrives=False, column=None):
         """Carry the source words with their STM slots through the recorded grammar actions.
 
-        ``rounds`` ``(first, count)`` names the rounds this call follows of
-        the word's three or of the closing's, ``first`` ``[B]`` or a number:
-        a round the loop took after the word arrived, whose word is on the
-        window already. Not given, the word arrives and every round is
-        followed."""
+        ``arrives``: the word ``index`` arrives, so its support is pushed on
+        the window. ``column`` ``[B]`` is the loop's round whose recorded
+        action is followed (a rule the loop took, whose words are on the
+        window already); not given, no action is followed."""
         B, K, _ = window.shape
         word = torch.as_tensor(index, device=rows.device).expand(B).clamp(0, self.scope.shape[1] - 1)
-        if not closing:
+        if arrives:
             head = (self.positions[None] == word[:, None]).to(window)
-            start, count = 3 * word, 3
-            if rounds is None:
-                window = torch.where(rows[:, None, None], torch.cat((head[:, None], window[:, :-1]), 1), window)
-        else:
-            width = self.scope.shape[1]
-            all_last = torch.where(self.model.inputSpace._word_active_mask,
-                torch.arange(width, device=rows.device)[None], -1).amax(-1)
-            group = torch.where(word < width - 1, word + 1, 0)
-            # The final sentence uses group zero even in a padded bucket.
-            groups = torch.where(all_last == word, 0, group)
-            start, count = 3 * width + groups * (2 * K), 2 * K
-        if rounds is not None:
-            first, count = rounds
-            start = start + torch.as_tensor(first, device=rows.device)
-        if K < 2 or count < 1:
+            window = torch.where(rows[:, None, None], torch.cat((head[:, None], window[:, :-1]), 1), window)
+        if K < 2 or column is None:
             return window
+        start, count = torch.as_tensor(column, device=rows.device).reshape(-1).expand(B).clamp_min(0), 1
         from Language import TheGrammar, GRAMMAR_LAYER_CLASSES
         from Models import _reconstruction_while_loop
         pairs = torch.tensor([bool(getattr(GRAMMAR_LAYER_CLASSES.get(rule.method_name), 'preserves_pair', False))

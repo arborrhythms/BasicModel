@@ -29,8 +29,8 @@ def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
     attend for each look and end with done. A round between may take a
     compose rule (step 4, iii): it makes no look, and its turn takes no
     word."""
-    from test_item18_expect import lesson, read
-    model = lesson(tmp_path, monkeypatch)
+    from test_item18_expect import READING, lesson, read
+    model = lesson(tmp_path, monkeypatch, READING)
     try:
         assert not bool(model.languageSpace.runs('done'))
         paths = rounds(monkeypatch)
@@ -50,14 +50,14 @@ def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_c_with_every_operator_but_done_three_words_are_read_to_the_end_and_closed_by_done(
+def test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed_by_done(
         tmp_path, monkeypatch):
-    """The default ``* -done``: the words are read to the end and the
+    """With the reading operators (``test_item18_expect.READING``) running: the words are read to the end and the
     sentence is closed by done. A round takes attend while a word is left,
-    or a compose rule the grammar can take at the row's next slot (step 4,
+    or a compose rule the grammar can take at that round (step 4,
     iii: the model chooses when to compose), and the last takes done."""
-    from test_item18_expect import lesson, read
-    model = lesson(tmp_path, monkeypatch)
+    from test_item18_expect import READING, lesson, read
+    model = lesson(tmp_path, monkeypatch, READING)
     try:
         language = model.languageSpace
         assert bool(language.runs('attend')) and bool(language.runs('interpret'))

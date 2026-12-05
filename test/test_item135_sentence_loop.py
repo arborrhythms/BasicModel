@@ -8,7 +8,9 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson, read
 
-    model = lesson(tmp_path, monkeypatch)
+    # The reading operators, named as a unit: this model has learned no grammar.
+    from test_item18_expect import READING
+    model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
     model.eval()
     original = Looks.run
@@ -51,7 +53,9 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     from reading_fixtures import SourceOrder
     from test_item18_expect import lesson
 
-    model = lesson(tmp_path, monkeypatch)
+    # The reading operators, named as a unit: this model has learned no grammar.
+    from test_item18_expect import READING
+    model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
     paths, committed, brick_idx = [], [], [0]
     native = Looks._run_compose_loop
@@ -108,7 +112,9 @@ def test_captured_compose_graph_contains_the_complete_reading(tmp_path, monkeypa
     from test_item18_expect import lesson, read
     import util
 
-    model = lesson(tmp_path, monkeypatch)
+    # The reading operators, named as a unit: this model has learned no grammar.
+    from test_item18_expect import READING
+    model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
     model.eval()
     graphs = []
@@ -211,7 +217,9 @@ def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypat
     from test_item18_expect import lesson
     import util
 
-    model = lesson(tmp_path, monkeypatch)
+    # The reading operators, named as a unit: this model has learned no grammar.
+    from test_item18_expect import READING
+    model = lesson(tmp_path, monkeypatch, READING)
     model.eval()
     model._attention_supplied_reading = SourceOrder()
     original, forecast = Looks.run, LookForecast.forecast

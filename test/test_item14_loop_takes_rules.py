@@ -150,13 +150,8 @@ def test_the_grammar_runs_one_round_for_each_rule_the_loop_took(tmp_path, monkey
                           for c in made])
         assert all(c['only_rule'] is not None for c in choices)
         assert len(made) == len(took)
-        width = model.inputSpace._word_active_mask.shape[1]
-        used, word, closing = {}, None, 0
         order = iter(made)
-        for action, index in zip(actions, _words(path, actions)):
-            if action == 0:
-                word = index
-                continue
+        for turn, action in enumerate(actions):
             if action < looks:
                 continue
             choice = next(order)
@@ -169,24 +164,10 @@ def test_the_grammar_runs_one_round_for_each_rule_the_loop_took(tmp_path, monkey
             assert bool(choice['applied'][0])
             assert int(choice['kind'][0]) in ((1, 3) if int(kind[0]) == 1 else (2,))
             assert int(choice['op'][0]) == int(local[0])
-            slot = int(choice['slot'].reshape(-1)[0])
-            if choice['closing']:
-                # With no word left the closing's slots are taken in turn.
-                assert slot >= 3 * width and (slot - 3 * width) % (2 * model.conceptualSpace.stm.capacity) == closing
-                closing += 1
-            else:
-                # The current word's next of its three.
-                assert slot == 3 * word + used.get(word, 0)
-                used[word] = used.get(word, 0) + 1
-                assert used[word] <= 3
+            # The rule is written at the column of the round that took it.
+            assert int(choice['slot'].reshape(-1)[0]) == turn
     finally:
         model.End()
-
-
-def _words(path, actions):
-    """The word each round's look took, ``None`` where the round made none."""
-    taken = iter(int(d['index'][0]) for d in path.decisions if int(d['index'][0]) >= 0)
-    return [next(taken) if action == 0 else None for action in actions]
 
 
 def test_done_is_the_one_end_of_a_rows_rounds(monkeypatch):
@@ -281,15 +262,16 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
 def test_a_sentence_ends_by_done_though_done_does_not_run(tmp_path, monkeypatch):
     """Under the default ``* -done`` the row's last action is ``done`` and
     no round before it is: with every rule taken that is offered, the rules
-    stop when the close has no slot free or none can be taken, and ``done``
+    stop when none can be taken or the row's turns are spent, and ``done``
     is forced there."""
     path, actions, looks = _read_through(tmp_path, monkeypatch, every_rule=True)
     print('rounds', actions)
     assert actions[-1] == 1 and 1 not in actions[:-1]
     assert bool(path._compose_rounds.closed.all())
     assert any(a >= looks for a in actions)
-    # The row did not run out of turns: done came inside its limit.
-    assert len(actions) <= int(path.walk.limit[0])
+    # Nothing but the row's turns bounds the rules it takes: done is the
+    # round after the last of them at the latest.
+    assert len(actions) <= int(path.walk.limit[0]) + 1
 
 
 @pytest.mark.usefixtures('taught_models')
@@ -337,7 +319,7 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
 
         def watched(payload, index, live, lang, stm, **options):
             calls.append({key: options.get(key) for key in
-                          ('at_close', 'word_rounds', 'closing_rounds', 'only_rule', 'legal')})
+                          ('at_close', 'round_column', 'only_rule', 'legal')})
             return stage(payload, index, live, lang, stm, **options)
 
         args[11] = watched
@@ -366,7 +348,7 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
                 continue
             # An arrival or a close: it asks the stage for no round.
             assert call['at_close'] is not None
-            assert call['closing_rounds'] is None and call['word_rounds'] is None, call
+            assert call['round_column'] is None, call
     finally:
         model.End()
 

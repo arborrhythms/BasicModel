@@ -613,16 +613,19 @@ class Looks:
         from Models import _carries_with_grad
         from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
         s, walk = self._walk_state, self.walk
-        open_state, arrive, close_state, record, take_round, closing_budget, self._rules_open = self.compose_state
+        open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         grammar, report = open_state()
         inputs = self._look_inputs
         inputs = inputs._replace(history=self._reserve_look_history(inputs))
-        # Each row's next slot for a rule the round takes: the word that
-        # last arrived (none yet, -1), how many of its three rounds are
-        # taken, and how many of the closing's.
+        # Where a rule the round takes stands in each row: at the word that
+        # last arrived (none yet, -1), or with no word left at the close,
+        # of whose rounds the row has taken ``closed``. The round's own
+        # number is the column the rule is written at.
         count = torch.zeros_like(self.present, dtype=torch.long)
-        slots = (count - 1, count, count.clone())
-        self._closing_budget = int(closing_budget)
+        slots = (count - 1, count)
+        # ``syntacticOrder``: the most closing rounds a row takes (0: the
+        # budget alone bounds them).
+        self._closing_cap = int(closing_cap)
         rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar)
         budget = walk.history.actions.shape[1]
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
@@ -685,28 +688,27 @@ class Looks:
             stm, _ = STMChunks.hold(stm, percepts, activity, rows, slot, where=place,
                                      when=present_band(self.model, len(rows), activity))
             grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
-            # A word that arrived is the row's current word, none of its
-            # three rounds taken.
-            word_at, used, closed = slots
+            # A word that arrived is the row's current word.
+            word_at, closed = slots
             word_at = torch.where(interpreted, word, word_at)
-            used = torch.where(interpreted, 0, used)
-            # A row that took a rule runs one round of the grammar at its
-            # next slot: its current word's while a word is left, else the
-            # closing's. It made no look, so what is left to it stands as it
-            # did when the rule was offered.
+            # A row that took a rule runs one round of the grammar, written
+            # at this round's column: at its current word while a word is
+            # left, else at the close. It made no look, so what is left to
+            # it stands as it did when the rule was offered.
             took = rule >= 0
             closing = took & ~(s.live & ~state.accepted).any(-1)
             chooser = state.chooser
             binary = rule < chooser.r_reduce
             only_rule = (torch.where(took, torch.where(binary, 1, 2), 0),
                          torch.where(took, torch.where(binary, rule, rule - chooser.r_reduce), 0))
-            advanced = take_round(only_rule, took, closing, word_at, used, closed, *grammar)
+            # ``rounds`` stands after this round's choice.
+            column = (rounds.turn - 1).expand(len(took))
+            advanced = take_round(only_rule, took, closing, word_at, column,
+                                  (state.limit - column).expand(len(took)), *grammar)
             active = took.any()
             grammar = tree_map(lambda old, new: torch.where(active, new, old)
                                if torch.is_tensor(old) else old, grammar, advanced)
-            # A rule taken uses its slot, so a path that replays these
-            # rounds stands at the same slots.
-            slots = (word_at, used + (took & ~closing).long(), closed + closing.long())
+            slots = (word_at, closed + closing.long())
             scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar)
             return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
                          prediction, slots))
@@ -932,7 +934,7 @@ class Looks:
             return 0
         return int(chooser.r_reduce + chooser.r_apply)
 
-    def _offered_rules(self, language, held_stack, words_left, open_rows, slots, grammar):
+    def _offered_rules(self, language, held_stack, words_left, open_rows, slots, grammar, rounds_turn, limit):
         """The compose rules offered to each row at a round, ``[B, C]`` bool,
         the binary rules and then the unary ones, and where ``done`` can be
         taken beside them, ``[B]`` bool. The rules: those on the row's menu
@@ -940,21 +942,24 @@ class Looks:
         tree) that the grammar could take at the row's next slot
         (``compose_state``'s last entry, ``packed_legal``: the compose
         choice's own reading of the tree, its references and its cases),
-        where the row is open and has a slot free. The slot is the current
-        word's next of its three while a word is left, and with no word left
-        the closing's next; a row with none is offered no rule. Of the
+        where the row is open. While a word is left a rule stands at the
+        word that last arrived, so a row no word has reached is offered
+        none; with no word left it is the closing's, of which
+        ``syntacticOrder`` (where set) caps the count. Of the
         grammar's state the unary rule that made the end of the vine is
         read: its inverse is not offered next. ``done``: with no word left,
         where the grammar's closing round could stop."""
         import UnaryHistory
-        word_at, used, closed = slots
-        free = torch.where(words_left, (word_at >= 0) & (used < 3), closed < self._closing_budget)
+        word_at, closed = slots
+        free = torch.where(words_left, word_at >= 0,
+                           closed < self._closing_cap if self._closing_cap > 0 else torch.ones_like(words_left))
         rows = open_rows & free
         # The history moves with the vine's entries, the newest first.
         previous = UnaryHistory.last(grammar[2][1][22][:, 0])
         needs = language.needs(held_stack, words_left.long(), previous_unary=previous)
         columns = torch.cat((language._compose_binary_availability, language._compose_unary_availability))
-        could = self._rules_open(rows, ~words_left, word_at, used, closed, *grammar)
+        column = rounds_turn.expand(len(rows))
+        could = self._rules_open(rows, ~words_left, word_at, column, (limit - column).expand(len(rows)), *grammar)
         rules = needs.index_select(-1, columns.to(needs.device)) & could[:, :-1] & rows[:, None]
         return rules, could[:, -1] & ~words_left
 
@@ -976,7 +981,8 @@ class Looks:
             prefix = node_rows(language, held_stack)
         rules = done_open = None
         if slots is not None and self._rule_columns(chooser):
-            rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar)
+            rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
+                                                   rounds.turn, state.limit)
         rounds, operator, rows, rule = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit_symbols(s.owner, inputs.current)), left,
             delimiter_context=inputs.delimiter_context, fragments=s.fragments, prefix=prefix, rules=rules,

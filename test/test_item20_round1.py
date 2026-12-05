@@ -89,7 +89,7 @@ def test_symbol_description_has_no_own_occurrence_even_for_one_leaf(leaves):
 def test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient(kind):
     from Models import BasicModel
     values = torch.arange(1., 49.).reshape(1, 2, 24).requires_grad_()
-    journal = SimpleNamespace(_choice_journal_columns=torch.tensor([[1, 0]]),
+    journal = SimpleNamespace(
         _choice_values=values, _choice_refs=torch.tensor([[[11, 12], [21, 22]]]),
         _choice_ref_relations=torch.ones(1, 2, 2, dtype=torch.bool),
         _choice_log_probabilities=torch.tensor([[-.3, -.7]]),
@@ -111,7 +111,7 @@ def test_reading_nonoperation_has_empty_rows_and_no_row_zero_gradient(kind):
     nonoperations = [row for row, action in enumerate(actions) if action[0] in (0, 3)]
     assert kind in [actions[row][0] for row in nonoperations]
     program = (torch.tensor([[0, 1]]), torch.tensor([actions]), torch.tensor([[0]]),
-               torch.tensor([[0 if row == operation else -1 for row in range(len(actions))]]))
+               torch.tensor([[1 if row == operation else -1 for row in range(len(actions))]]))
     entry, = BasicModel._program_entries(owner, program, torch.ones(1, 2, 8),
         torch.tensor([[1, 2]]), torch.tensor([[1, 2]]), torch.ones(1, 2), torch.ones(1, 3, 8))
     for name in ('operation_values', 'operation_refs', 'operation_relations', 'case_values', 'case_selected'):
