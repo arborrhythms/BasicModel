@@ -46,12 +46,10 @@ def test_kept_readings_alone_supply_argument_views(tmp_path, monkeypatch, eager_
     from AttentionLesson import prompt_need
     import GrammarLessons
     # A model that has learned no grammar: its reading's operators are named
-    # (READING, and of this grammar's rules also the markers, which are
-    # unary, and bind and swap, which an untaught row was seen to take round
-    # after round over one word, or swap with a marker in turn).
-    from test_item18_expect import READING
+    # (its grammar declares the markers, which are unary).
+    from test_item18_expect import CANONICAL_READING
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=2, word_buckets='16', concept_meaning_width=8,
-                                  language_overrides={'rulesAvailable': READING + ' -marker -bind -swap'})
+                                  language_overrides={'rulesAvailable': CANONICAL_READING + ' -marker'})
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     model._tensor_peer_while_eager = True

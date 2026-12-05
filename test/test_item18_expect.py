@@ -13,6 +13,12 @@ pytestmark = pytest.mark.assessment_rung(1)
 #: babble."); nothing but the budget and learning bounds that. A test of
 #: reading on such a model names these.
 READING = '* -done -ask -non -lift -lower_unary -sign'
+#: ``READING`` less what an untaught row of the canonical model was also seen
+#: to take round after round over one word: ``bind`` (one operand off the
+#: stack, the other an identity the situation holds) and ``swap`` (alone, or
+#: in turn with a marker). A grammar that declares the markers (unary rules)
+#: leaves out ``marker`` too.
+CANONICAL_READING = READING + ' -bind -swap'
 #: ``READING`` for the ladder grammar (``data/ladder.grammar``), whose compose
 #: unaries are ``non`` and ``null``, and whose ``bind`` takes one operand off
 #: the stack (its other is an identity the situation holds), so it too can be
