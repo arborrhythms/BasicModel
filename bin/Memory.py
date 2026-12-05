@@ -91,6 +91,14 @@ class STMChunks:
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
               'chunk_children', 'chunk_place', 'chunk_named', 'chunk_vine',
               'chunk_operator')
+    # Partition of batched STM fields into M0 (idea content/metadata) and
+    # M1 (tree topology, vine stack, and relational structure).
+    M0_FIELDS = ('buffer', 'orders', 'grammar_orders', 'concept_rows',
+                 'concept_activations', 'chunk_identity', 'chunk_timeline',
+                 'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
+                 'chunk_percept_activity', 'chunk_named', 'chunk_operator')
+    M1_FIELDS = ('chunk_refs', 'chunk_heads', 'chunk_children', 'chunk_stack',
+                 'chunk_read', 'chunk_place', 'chunk_vine', 'depth')
     # Fields whose empty value is -1; the rest are zero.
     _MINUS = (ORDERS, GRAMMAR, ROWS, IDENTITY, STACK, PERCEPTS, CHILDREN, 21)
     # Fields that are not one value for each node of the tree.
@@ -2996,6 +3004,43 @@ class ShortTermMemory(Memory, Layer):
         from ClauseScope import ClauseScope
         self._clause_state = ClauseScope.reset(self.ensure_clause_state(), gate)
 
+    @torch.no_grad()
+    def export_m0_m1(self, stream=0, *, capacity=None):
+        """Materialize stream ``stream``'s held STMChunks tree as canonical (STM0, STM1)."""
+        s = int(stream)
+        if not 0 <= s < self._active_batch:
+            raise IndexError(f'STM stream {s} out of range [0, {self._active_batch})')
+        state = self.state
+        held = STMChunks.held(state)[s]
+        nodes = [int(n) for n in held.nonzero(as_tuple=False).flatten().tolist()]
+        width = int(self._live_buffer.shape[-1])
+        cap = max(1, len(nodes)) if capacity is None else max(1, int(capacity))
+        dev, dtype = self._live_buffer.device, self._live_buffer.dtype
+        stm0 = STM0(width, cap, relation_capacity=max(2, 2 * cap + 2)).to(device=dev, dtype=dtype)
+        node_to_name = {}
+        for node in nodes:
+            pair = self._live_chunk_truth[s, node].detach().tolist()
+            ev = (min(1.0, max(0.0, float(pair[0]))), min(1.0, max(0.0, float(pair[1]))))
+            row = stm0.append_idea(self._live_buffer[s, node].detach(), evidence=ev)
+            node_to_name[node] = stm0.row_name(row)
+        for node in nodes:
+            left_node, right_node = (int(x) for x in self._live_chunk_children[s, node].tolist())
+            if left_node in node_to_name and right_node in node_to_name:
+                stm0.parts.add(
+                    (OCCURRENCE, node_to_name[left_node]),
+                    (OCCURRENCE, node_to_name[right_node]),
+                    truth_plus=1.0,
+                )
+            elif left_node in node_to_name:
+                op = int(self._live_chunk_operator[s, node])
+                right_ref = (
+                    (SYMBOL, op)
+                    if op > 0 and op != NULL_CONCEPT
+                    else (OCCURRENCE, node_to_name[node])
+                )
+                stm0.parts.add((OCCURRENCE, node_to_name[left_node]), right_ref, truth_plus=1.0)
+        return stm0, stm0.parts
+
 @dataclass(frozen=True)
 class Name:
     token: tuple
@@ -3389,6 +3434,7 @@ class MediumTermMemory(Memory):
         # their owner expires or acquires a durable symbol.
         self.register_buffer('transient_ids', torch.arange(int(n_vectors), int(n_vectors)+self.capacity, dtype=torch.long, device='cpu'), persistent=False)
         self.register_buffer('transient_used', torch.zeros(self.capacity, dtype=torch.bool, device='cpu'), persistent=False)
+        object.__setattr__(self, '_token_relations', Memory.Relations(max(64, 4 * self.capacity)))
 
     def _apply(self, fn):
         # Keep host transient bookkeeping tensors pinned to CPU across model.to(device).
@@ -3408,6 +3454,41 @@ class MediumTermMemory(Memory):
     @property
     def m1(self):
         return self.__dict__.get('_candidate_relations')
+
+    @property
+    def m1_pairs(self):
+        return self.__dict__.get('_candidate_pairs')
+
+    @property
+    def m1_tokens(self):
+        return self.__dict__.get('_token_relations')
+
+    @torch.no_grad()
+    def _sync_token_relations(self):
+        """Mirror MTM token typing (transient/symbol -> kind) in a canonical M1 table."""
+        needed = max(64, len(self.entries) * 2 + 8)
+        rel = self.__dict__.get('_token_relations')
+        if rel is None or rel.capacity < needed:
+            cap = max(needed, 4 * self.capacity, 2 * (0 if rel is None else rel.capacity))
+            rel = Memory.Relations(cap)
+            object.__setattr__(self, '_token_relations', rel)
+        else:
+            rel.retain(())
+        for entry in self.entries.values():
+            anchor = entry.transient if entry.transient is not None else entry.symbol
+            if anchor is None:
+                continue
+            anchor_id = int(anchor)
+            if anchor_id <= 0 or anchor_id == NULL_CONCEPT:
+                continue
+            if entry.kind is not None:
+                kind_id = int(entry.kind)
+                if kind_id > 0 and kind_id != NULL_CONCEPT:
+                    rel.add((SYMBOL, anchor_id), (SYMBOL, kind_id), truth_plus=1.0)
+            if entry.transient is not None and entry.symbol is not None:
+                sym_id = int(entry.symbol)
+                if sym_id > 0 and sym_id != NULL_CONCEPT:
+                    rel.add((SYMBOL, anchor_id), (SYMBOL, sym_id), truth_plus=1.0)
 
     @property
     def pair_relations(self):
@@ -3632,6 +3713,7 @@ class MediumTermMemory(Memory):
         entry = self.entries[key]
         self._release_id(entry)
         self.entries[key] = replace(entry, symbol=int(symbol), transient=None, pending=False)
+        self._sync_token_relations()
         reference = getattr(self, '_owner', None)
         owner = None if reference is None else reference()
         if owner is not None:
@@ -3965,12 +4047,14 @@ class MediumTermMemory(Memory):
                 when=when,
                 pending=entry.pending and pending, where=self._where(where, entry.where))
             self.names[occurrence] = Name(occurrence, reading)
+            self._sync_token_relations()
             return occurrence
         self._room(retain)
         identity = self._allocate_id(transient)
         self.entries[occurrence] = Token((occurrence,), kind, 1, when, (Timeline(()),),
             native=native, pending=pending, transient=identity, where=self._where(where))
         self.names[occurrence] = Name(occurrence, reading)
+        self._sync_token_relations()
         return occurrence
 
     def append_path(self, key, occurrence, *, kind, when, where, stream, order, concept=None):
@@ -4010,6 +4094,7 @@ class MediumTermMemory(Memory):
             pending=entry.pending and kind in (None, NULL_CONCEPT),
             count=entry.count + 1, when=when, where=self._where(where, entry.where))
         self.names[occurrence] = Name(token, reading)
+        self._sync_token_relations()
         return token
 
     def alternative(self, token, *, when, before=None):
@@ -4064,6 +4149,7 @@ class MediumTermMemory(Memory):
         if occurrence in self.entries and (self.entries[occurrence].order is not None or occurrence[:1] == ('collection',)):
             self._release_id(self.entries.pop(occurrence))
             self.accesses.pop(occurrence, None)
+            self._sync_token_relations()
             return
         name = self.names.pop(occurrence, None)
         if name is not None:
@@ -4080,6 +4166,7 @@ class MediumTermMemory(Memory):
                         refinement['alternative_mentions'] if member != occurrence)
                 self.entries[token] = replace(entry, occurrences=tuple(
                     address for address in entry.occurrences if address != occurrence), refinement=refinement)
+            self._sync_token_relations()
     def forget(self, occurrence):
         self._detach(occurrence)
         # One event can witness a subject and an object in different identities.
@@ -4101,6 +4188,7 @@ class MediumTermMemory(Memory):
             self.entries[token] = replace(entry, occurrences=uses, refinement=refinement, timelines=tuple(
                 Timeline(tuple(event for event in timeline.events if event.occurrence != occurrence))
                 for timeline in entry.timelines))
+        self._sync_token_relations()
 
     def merge(self, token, into, *, when):
         """Join a pending object without moving the antecedent's existing uses."""
@@ -4151,6 +4239,7 @@ class MediumTermMemory(Memory):
             retained[stream] = max(count, retained.get(stream, 0))
         self._release_id(previous)
         del self.entries[source]
+        self._sync_token_relations()
         return target
 
     def close(self, store, *, stream=None, references=()):
@@ -4187,6 +4276,7 @@ class MediumTermMemory(Memory):
                 self.entries[key] = replace(entry, readings=readings,
                     count=len(readings) if entry.order is not None else entry.count)
 
+        self._sync_token_relations()
         self._close_staged_ideas(store)
 
     def state(self):
@@ -4252,6 +4342,7 @@ class MediumTermMemory(Memory):
             self.closes, self.accesses = {}, {}
             self.transient_used.zero_()
             self.candidate_counter = 0
+            self._sync_token_relations()
             return
         if not isinstance(state, dict) or state.get('version') not in (8, 9, 10, 11, 12, 13, 14):
             raise ValueError('unsupported MTM transient pool version')
@@ -4413,6 +4504,7 @@ class MediumTermMemory(Memory):
         self.migration_report = dict(source=state['version'], target=12,
             dropped_values=sum(len(record['timelines']) for record in state['entries']) if state['version'] < 12 else 0,
             dropped_event_after=sum(len(timeline[0]) for record in state['entries'] for timeline in record['timelines']) if state['version'] < 12 else 0)
+        self._sync_token_relations()
 
 
 class LTM0(Memory, Memory.Ideas):

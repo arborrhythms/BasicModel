@@ -338,3 +338,72 @@ def test_basicmodel_diagnostics_opt_out_keeps_credit():
         util.init_device(dev_str)
         util.init_compile_backend(backend)
         util.init_compile_mode(mode)
+
+
+def test_memory_hierarchy_and_m0_m1_representations():
+    from Memory import (
+        OCCURRENCE,
+        SYMBOL,
+        IdeaRows,
+        LTM0,
+        LTM1,
+        MediumTermMemory,
+        Memory,
+        ShortTermMemory,
+        STM0,
+        STM1,
+        STMChunks,
+        StagedIdeas,
+    )
+    import util
+
+    util.init_config()
+    assert issubclass(ShortTermMemory, Memory)
+    assert issubclass(MediumTermMemory, Memory)
+    assert issubclass(LTM0, Memory)
+    assert Memory.Ideas is IdeaRows and Memory.Relations is LTM1
+    assert ShortTermMemory.memory_tier == "stm"
+    assert MediumTermMemory.memory_tier == "mtm"
+    assert LTM0.memory_tier == "ltm"
+    assert StagedIdeas.memory_tier == "mtm"
+
+    assert set(STMChunks.M0_FIELDS) | set(STMChunks.M1_FIELDS) == set(STMChunks.FIELDS)
+    assert set(STMChunks.M0_FIELDS).isdisjoint(set(STMChunks.M1_FIELDS))
+
+    # Phase 3: MediumTermMemory token typing/promotion ledger as Memory.Relations (M1).
+    mtm = MediumTermMemory(8, n_vectors=16)
+    assert isinstance(mtm.m1_tokens, Memory.Relations)
+    occ = ("ltm", "stm-v1", 0)
+    tok = mtm.open(occ, kind=5, when=1, value=torch.ones(4, device="cpu"))
+    tid = mtm.entries[tok].transient
+    assert tid is not None
+    assert mtm.m1_tokens.find((SYMBOL, int(tid)), (SYMBOL, 5)) is not None
+
+    mtm.promote(tok, 7)
+    assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
+    assert mtm.m1_tokens.find((SYMBOL, int(tid)), (SYMBOL, 5)) is None
+
+    saved_state = mtm.state()
+    mtm.forget(occ)
+    assert len(mtm.m1_tokens) == 0
+    mtm.restore(saved_state)
+    assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
+
+    # Phase 4: ShortTermMemory lossless (STM0, STM1) projection from STMChunks.
+    stm = ShortTermMemory(batch=1, capacity=4, concept_dim=6, nodes=8).to("cpu")
+    with torch.no_grad():
+        stm._live_buffer[0, 0] = torch.arange(1.0, 7.0, device="cpu")
+        stm._live_buffer[0, 1] = torch.arange(11.0, 17.0, device="cpu")
+        stm._live_buffer[0, 2] = torch.arange(21.0, 27.0, device="cpu")
+        stm._live_chunk_truth[0, 0] = torch.tensor([0.8, 0.0], device="cpu")
+        stm._live_chunk_children[0, 2] = torch.tensor([0, 1], device="cpu")
+        stm._live_chunk_stack[0, 2] = 0
+        stm._live_depth[0] = 1
+    stm0, stm1 = stm.export_m0_m1(stream=0)
+    assert isinstance(stm0, STM0) and isinstance(stm0, Memory.Ideas)
+    assert isinstance(stm1, STM1) and isinstance(stm1, Memory.Relations)
+    assert len(stm0) == 3
+    assert len(stm1) == 1
+    assert stm1.find((OCCURRENCE, 0), (OCCURRENCE, 1)) is not None
+    torch.testing.assert_close(stm0.slots[:3].cpu(), stm._live_buffer[0, :3].cpu(), rtol=0, atol=0)
+    assert abs(stm0.trust[0].item() - 0.8) < 1e-6
