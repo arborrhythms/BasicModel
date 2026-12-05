@@ -939,9 +939,15 @@ class Looks:
         left = (self.present & ~rounds.closed & (state.limit > rounds.turn)
                 & (s.live & ~state.accepted).any(-1))
         chooser = state.chooser
+        # Each operator's own read of the tree in prefix order (TreeRead).
+        prefix = None
+        language = getattr(self.model, 'languageSpace', None)
+        if held_stack is not None and language is not None and getattr(chooser, '_menu_seats', None) is not None:
+            from TreeRead import node_rows
+            prefix = node_rows(language, held_stack)
         rounds, operator, rows = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit_symbols(s.owner, inputs.current)), left,
-            delimiter_context=inputs.delimiter_context, fragments=s.fragments,
+            delimiter_context=inputs.delimiter_context, fragments=s.fragments, prefix=prefix,
             **self._round_options(rounds.turn))
         return rounds, left, operator['fragment'], rows
 

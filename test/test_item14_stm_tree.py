@@ -133,15 +133,22 @@ def test_binary_rule_leaves_one_node_over_the_last_two():
     assert int(C.links(state)[0, node]) == int(C.at(state, 1)[0])
 
 
-def test_unary_rule_replaces_the_last_entry_in_place():
+def test_unary_rule_leaves_its_node_over_the_last_entry():
+    """The tree is not reduced: a unary rule's node takes the place of the
+    entry it read, which hangs under it as its left alone and keeps its value."""
     state = three()
     end = int(C.at(state)[0])
     held = int(C.held(state)[0].sum())
+    before = state[C.BUFFER][0, end].clone()
     state = C.apply_choice(state, choice(2, torch.tensor([True, True]), candidate=torch.ones(2, WIDTH)))
-    assert int(C.at(state)[0]) == end
+    node = int(C.at(state)[0])
+    assert node != end and int(state[C.STACK][0, end]) == -1
+    assert state[C.CHILDREN][0, node].tolist() == [end, -1]
     assert state[C.CHILDREN][0, end].tolist() == [-1, -1]
-    assert torch.equal(state[C.BUFFER][0, end], torch.ones(WIDTH))
-    assert int(C.held(state)[0].sum()) == held
+    assert torch.equal(state[C.BUFFER][0, node], torch.ones(WIDTH))
+    assert torch.equal(state[C.BUFFER][0, end], before)
+    assert int(C.parents(state)[0, end]) == node
+    assert int(C.held(state)[0].sum()) == held + 1
     assert int(state[C.DEPTH][0]) == 3
     assert read_order(state) == [10, 11, 12]
 
@@ -228,7 +235,8 @@ def test_soft_reset_clears_the_tree():
 
 
 def test_hard_reset_clears_the_tree_and_the_discourse():
-    stm = ShortTermMemory(batch=2, capacity=8, concept_dim=WIDTH)
+    # A memory of the hand-built tree's own places (a model's pool is stmNodes).
+    stm = ShortTermMemory(batch=2, capacity=8, concept_dim=WIDTH, nodes=C.nodes(8))
     stm.set_state(three())
     told = ((0., 0., 0., 1.), None)
     stm._thought_contents = ((told, *stm._thought_contents[0][1:]), stm._thought_contents[1])
@@ -297,3 +305,52 @@ def test_recorded_program_names_the_swapped_rule_by_its_action():
         torch.zeros(1, S, dtype=torch.bool), 2, 1, 2, 8, None, False)
     steps = [tuple(row) for row in actions[0].tolist() if row[0] >= 0]
     assert steps[2][0] == 1 and steps[3] == (3, 0, 2)
+
+
+def _prefix_by_hand(state, row):
+    """Each vine entry's subtree from the head, a node before its left and right."""
+    children, stack = state[C.CHILDREN][row].tolist(), state[C.STACK][row].tolist()
+    order = []
+
+    def visit(node):
+        order.append(node)
+        for child in children[node]:
+            if child >= 0:
+                visit(child)
+    for _, node in sorted((place, node) for node, place in enumerate(stack) if place >= 0):
+        visit(node)
+    return order
+
+
+def test_prefix_reads_each_operator_before_what_it_read():
+    """Words pushed and rules taken at random, binary, unary and swap: the
+    prefix order is each vine entry's subtree from the head, every rule's
+    node before its left and its right, and holds every node of the tree."""
+    generator = torch.Generator().manual_seed(3)
+    for capacity, nodes in ((8, None), (8, 64), (4, 512)):
+        state = C.empty(3, capacity, WIDTH, nodes=nodes)
+        operators = torch.arange(3) + 100
+        for step in range(40):
+            kind = int(torch.randint(0, 4, (1,), generator=generator))
+            rows = torch.rand(3, generator=generator) < .8
+            if kind == 0:
+                state, _ = C.deposit(state, torch.rand(3, WIDTH, generator=generator), rows, order=0)
+            else:
+                state = C.apply_choice(state, SimpleNamespace(
+                    applied=rows, kind=torch.full((3,), kind), position=torch.zeros(3, dtype=torch.long),
+                    candidate=torch.rand(3, WIDTH, generator=generator), order=None, head_role=None,
+                    stack_arity=torch.full((3,), 2), identity=None, chunk=None, operator=operators + step))
+            order = C.prefix(state)
+            held = C.held(state)
+            for row in range(3):
+                expected = _prefix_by_hand(state, row)
+                assert [n for n in order[row].tolist() if n >= 0] == expected, (capacity, nodes, step, row)
+                assert sorted(expected) == held[row].nonzero().flatten().tolist()
+    # Every rule's node names its operator, and a leaf names none.
+    made = state[C.CHILDREN][..., 0] >= 0
+    assert bool((state[C.OPERATOR][made & C.held(state)] >= 100).all())
+    assert bool((state[C.OPERATOR][~made] == -1).all())
+
+
+def test_prefix_of_an_empty_tree_is_empty():
+    assert bool((C.prefix(empty()) == -1).all())

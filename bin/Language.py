@@ -6219,6 +6219,33 @@ class MLPTransformChooser(nn.Module):
         self.generate_embedding = nn.Parameter(self.tool_embedding.new_zeros(0, self.embed_dim))
         self.feature_projection = nn.Linear(GENERATE_FEATURES, self.hidden, bias=False, device='meta')
         self.feature_projection.weight = nn.Parameter(self.mlp[0].weight.new_zeros(self.hidden, GENERATE_FEATURES))
+        # What each operator reads of the tree in prefix order (``TreeRead``):
+        # how a node's seats match the seats the operator takes, the weight
+        # of a node's flags, and the read's way into the first hidden layer.
+        # Sized when the language space names the grammar's seats
+        # (:meth:`extend_seats`); the way in starts at zero, so the read
+        # changes no score until it is taught, and nothing is drawn.
+        from TreeRead import FLAGS
+        self.seat_match = nn.Parameter(self.tool_embedding.new_zeros(0, 0))
+        self.flag_weight = nn.Parameter(self.tool_embedding.new_zeros(FLAGS))
+        self.prefix_projection = nn.Parameter(self.tool_embedding.new_zeros(self.hidden, 0))
+
+    def extend_seats(self, seats):
+        """Size the tree read for a grammar of ``seats`` formal arguments: a
+        node is matched to the seat it is (the identity) and the way in is
+        zero. The parameters keep their identity (their data is replaced)."""
+        from TreeRead import FLAGS
+        like = self.tool_embedding
+        self.seat_match.data = torch.eye(int(seats), device=like.device, dtype=like.dtype)
+        self.prefix_projection.data = like.new_zeros(self.hidden, int(seats) + FLAGS)
+
+    def read_prefix(self, rows, queries):
+        """``[B, R, H]``: each menu operator's read of the tree
+        (:func:`TreeRead.read`); ``None`` where the seats are not sized."""
+        if rows is None or self.prefix_projection.shape[1] == 0 or rows['is'].shape[-1] != self.seat_match.shape[0]:
+            return None
+        from TreeRead import read
+        return read(self.seat_match, self.flag_weight, self.prefix_projection, rows, queries)
 
     def extend(self, menu, generate):
         """Give the table ``menu`` rows for operators it has no row for and
@@ -6261,7 +6288,9 @@ class MLPTransformChooser(nn.Module):
         # A table saved before the menu's and the walk's rows lacks them:
         # they keep their initial values.
         for name, own in (('menu_embedding', self.menu_embedding), ('generate_embedding', self.generate_embedding),
-                          ('feature_projection.weight', self.feature_projection.weight)):
+                          ('feature_projection.weight', self.feature_projection.weight),
+                          ('seat_match', self.seat_match), ('flag_weight', self.flag_weight),
+                          ('prefix_projection', self.prefix_projection)):
             saved = state_dict.get(prefix + name)
             if saved is None or (torch.is_tensor(saved) and saved.shape != own.shape and saved.shape[0] == 0):
                 state_dict[prefix + name] = own.detach().clone()
@@ -6727,10 +6756,16 @@ class OperationSelectionLayer(nn.Module):
         read = last + mean
         return F.pad(read, (0, max(0, D - read.shape[-1])))[:, :D]
 
-    def menu_scores(self, read):
+    def menu_scores(self, read, prefix=None):
         """``[B, R]``: every operator of the menu scored by the one chooser on
-        the same ``read`` ``[B, D]`` (:meth:`tree_read`)."""
-        return self.chooser.score_menu(read, self._menu_rows)
+        the same ``read`` ``[B, D]`` (:meth:`tree_read`), and on its own read
+        of the tree in prefix order where ``prefix`` gives the tree's rows
+        (:func:`TreeRead.node_rows`)."""
+        extra = None
+        queries = getattr(self, '_menu_seats', None)
+        if prefix is not None and queries is not None:
+            extra = self.chooser.read_prefix(prefix, queries)
+        return self.chooser.score_menu(read, self._menu_rows, extra=extra)
 
     def generate_logits(self, top, features=None):
         """``[B, C]``: the generate walk's choices (its binary rules, unary
@@ -7004,7 +7039,8 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
-    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, fragments=None, delimiter_context=None):
+    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, fragments=None, delimiter_context=None,
+                    prefix=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7039,7 +7075,7 @@ class OperationSelectionLayer(nn.Module):
         # The grammar sees the observed stack as given. Its learned
         # delimiter context receives credit from the following choice.
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
-        scores = self.menu_scores(key).index_select(-1, self._look_menu_columns)
+        scores = self.menu_scores(key, prefix).index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
                            can_attend[:, None] & fragments_run[None]), -1)
         # With none legal, done closes the sentence.
@@ -11820,11 +11856,19 @@ class LanguageSpace(nn.Module):
         # Every operator of the grammar is bound to the one place it reads
         # and writes, opened by a round of the loop (``OperatorStores``).
         from OperatorStores import OperatorStores
-        self.operator_stores = OperatorStores()
-        for adapter in (*getattr(operations, 'ops', ()), *getattr(operations, 'unary_ops', ())):
-            operator = getattr(adapter, 'gl', adapter)
-            if isinstance(operator, GrammarLayer):
-                operator.stores = self.operator_stores
+        self.operator_stores = OperatorStores(self)
+        # The seats each operator of the menu takes, and the chooser's read
+        # of the tree sized to the grammar's seats.
+        seated = getattr(operations, 'chooser', None)
+        if seated is not None and hasattr(seated, 'extend_seats'):
+            from TreeRead import menu_seats
+            operations.register_buffer('_menu_seats', menu_seats(self), persistent=False)
+            seated.extend_seats(len(self.parts_of_speech.arguments))
+        for group in (getattr(operations, 'ops', ()), getattr(operations, 'unary_ops', ())):
+            for place, adapter in enumerate(group):
+                operator = getattr(adapter, 'gl', adapter)
+                if isinstance(operator, GrammarLayer):
+                    operator.stores, operator.menu_place = self.operator_stores, place
         self.register_buffer('_unary_menu_columns', torch.tensor([names.index(name) for name in unary],
                              dtype=torch.long), persistent=False)
         chooser = getattr(operations, 'chooser', None)
@@ -11878,6 +11922,24 @@ class LanguageSpace(nn.Module):
         needs = operator_needs(self._operator_needs, state, words_left, excluded=excluded)
         return needs & self.rule_available.to(needs.device)
 
+    def operator_concept(self, kind, local):
+        """``[B]``: the concept of the compose rule taken, by its kind (1
+        binary, 2 unary) and its place among its kind's rules; ``-1`` where
+        the grammar's operators have no concepts yet or the kind is neither."""
+        none = torch.full_like(local, -1)
+        speech = getattr(self, 'parts_of_speech', None)
+        symbols = None if speech is None else speech._operation_symbols
+        if symbols is None or not symbols.numel():
+            return none
+
+        def named(table):
+            if not table.numel():
+                return none
+            return symbols.to(local.device)[table.to(local.device)[local.clamp(0, table.numel() - 1)]]
+        unary = named(self._parse_unary_operators)
+        binary = named(self._parse_binary_operators)
+        return torch.where(kind == 2, unary, torch.where(kind == 1, binary, none))
+
     def writes(self, name):
         """The stores the operator ``name`` may write (:data:`STORES`)."""
         row = self._operator_writes[self.rule_names.index(name)]
@@ -11891,7 +11953,8 @@ class LanguageSpace(nn.Module):
         ``needs`` (:meth:`needs`); and ``logits``, the scores of the operators
         that can be taken."""
         operations = self.language_layer.operation_layer
-        scores = operations.menu_scores(operations.tree_read(state, symbols))
+        from TreeRead import node_rows
+        scores = operations.menu_scores(operations.tree_read(state, symbols), node_rows(self, state))
         needs = self.needs(state, words_left, previous_unary=previous_unary)
         return dict(scores=scores, needs=needs, logits=scores.masked_fill(~needs, -torch.inf))
 
@@ -12420,6 +12483,10 @@ class LanguageSpace(nn.Module):
         bheads, uheads = self.chunk_journal.binary[:, 0], self.chunk_journal.unary[:, 0]
         choice = choice._replace(head_role=torch.where(choice.kind == 1,
             bheads[choice.local_op.clamp(0,len(bheads)-1)], uheads[choice.local_op.clamp(0,len(uheads)-1)]))
+        # A stand-in for the language space that names no operators names none.
+        named = getattr(self, 'operator_concept', None)
+        if callable(named):
+            choice = choice._replace(operator=named(choice.kind, choice.local_op))
         start = model.symbolSpace.ltm_store.when_start
         if start is not None:
             newest, older = STMChunks.at(original, 0), STMChunks.at(original, 1)

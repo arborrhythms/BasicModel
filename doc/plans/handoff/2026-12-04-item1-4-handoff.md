@@ -27,6 +27,44 @@ Run Python as `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python -m pytest .
 
 Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item14_one_menu.py`.
 
+## The unreduced tree (Alec, 2026-12-04)
+
+Ruled after the hand-off was written, and it changes items 3 to 7 below. STM holds an
+unreduced tree over the words: a leaf holds a value, every operator applied is a node of the
+tree (its concept in `STMChunks.OPERATOR`), and meaning is a computation over the tree, made
+at once and then measured. Operators write in place. The bookkeeping of a compose round that
+lives outside the memories and the spaces is to be retired one structure at a time, each with
+a test that its purpose is met from STM, MTM, LTM or a space: the unary history, the reading
+trace (one action a round of the loop in its place, for the chooser's training alone), the
+parse pairs, the clause scope, the case flow, the occupation flow and the provenance of wholes;
+the chunk journal's identities go to MTM.
+
+The order of work, and where it stands:
+
+1. **The tree.** Done: a pool of places (`stmNodes`, 512; the vine's bound stays
+   `stmCapacity`), the tree's routines scaled to it, a unary rule's node over the entry it read,
+   the operator's concept on its node (`LanguageSpace.operator_concept`,
+   `STMChunks.name_operator` on the journal's path), and the prefix order (`STMChunks.prefix`).
+2. **The tree computed at once.** Done as a reader: `bin/TreeEvaluation.py` (`evaluate`)
+   computes every node from the leaves up, equal to what each rule stores on its node today
+   (`test/test_item14_tree_evaluation.py`, on trees built in place and on the lesson read by
+   the model). Rules still store their values on their nodes; nothing reads `evaluate` yet.
+   `bind` and `compound` keep their stored value: neither is a function of its children.
+3. **The chooser reads the tree in prefix order.** Done: `bin/TreeRead.py`. Each node is a row
+   on the grammar's seats (its formal arguments): what it is (a leaf's fit to each seat from its
+   value, `PartsOfSpeech.value_scores`; an operator's node is its operator's `argout`), what it
+   takes (an operator's `argin` seats) and flags (operator or not, arguments taken, had and
+   open, which argument of its parent, where on the vine). Each operator of the menu reads the
+   tree under its own attention, by how well each node is what it takes
+   (`MLPTransformChooser.read_prefix`); the read enters the first hidden layer through a
+   projection that starts at zero, so no score changes until it is taught. Wired into the loop's
+   round (`Looks._choose_round`) and `LanguageSpace.menu`. Read with the item 1.3 design
+   (`2026-12-04-new-proposal-for-language.md`): an operator with an argument open is read as
+   pending; no word class is given. Not done: prefix follows the order the words were read,
+   not the order of application; node values mix the two evidence lanes.
+4. **The loop takes operators from the menu**, and the structures above are retired. Not
+   started; what a compose round writes today is in item 4 below.
+
 ## Left, in order
 
 1. **The Python `step()` path removed (D5 part iv).** Unfinished; saved as

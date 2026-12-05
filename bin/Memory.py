@@ -46,8 +46,12 @@ class STMChunks:
     on the vine counted from the head (0, the root, the first entry) to the
     end (``DEPTH - 1``, the newest), ``-1`` for a node off the vine. A rule's
     node takes the place of what it read, which hangs under it; the nodes are
-    stored in ``2 * stmCapacity`` places (:meth:`nodes`), the full binary
-    tree over the vine's entries (``2 * stmCapacity - 1`` nodes) and one more. Each vine
+    stored in a pool of places (``stmNodes`` in ``data/model.xml``, 512; a
+    tree built by hand has ``2 * stmCapacity``, :meth:`nodes`), and a node
+    with no place free is dropped. The pool is large because the tree is
+    not reduced: every word and every operator applied keeps its node until
+    the tree is computed (Alec, 2026-12-04). ``VINE`` carries the vine's
+    bound as its width. Each vine
     entry links to the one after it and the end links to the head, so the
     entries are a circular list (:meth:`links`). ``CHILDREN`` names a rule
     node's left and right (``-1`` none; a unary node has a left alone). A
@@ -72,6 +76,12 @@ class STMChunks:
     # The tree: each node's left and right child, and each row's place;
     # whether a node holds its identity's value.
     CHILDREN, PLACE, NAMED = 17, 18, 19
+    # The vine's bound is this field's width, ``[B, stmCapacity]``; its
+    # values are not read (the vine's places are in ``STACK``).
+    VINE = 20
+    # The operator that made a rule's node: its concept (``-1`` for a leaf).
+    # The operator is a node of the tree; no trace beside the tree names it.
+    OPERATOR = 21
     SYMBOL, IDENTITY_REF, ACTION, RELATION, OCCURRENCE = range(1, 6)
     # A chunk made by a look alone, holding nothing but the look's percepts.
     LOOK = 6
@@ -79,22 +89,26 @@ class STMChunks:
               'concept_activations', 'chunk_refs', 'chunk_identity', 'chunk_timeline',
               'chunk_stack', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
-              'chunk_children', 'chunk_place', 'chunk_named')
+              'chunk_children', 'chunk_place', 'chunk_named', 'chunk_vine',
+              'chunk_operator')
     # Fields whose empty value is -1; the rest are zero.
-    _MINUS = (ORDERS, GRAMMAR, ROWS, IDENTITY, STACK, PERCEPTS, CHILDREN)
+    _MINUS = (ORDERS, GRAMMAR, ROWS, IDENTITY, STACK, PERCEPTS, CHILDREN, 21)
+    # Fields that are not one value for each node of the tree.
+    _ROW_FIELDS = (DEPTH, PLACE, VINE)
 
 
     @staticmethod
-    def empty(batch, capacity, width, *, percepts=None, device=None, dtype=torch.float32):
+    def empty(batch, capacity, width, *, percepts=None, device=None, dtype=torch.float32, nodes=None):
         """Construction only: B streams × stmCapacity chunks × conceptual width.
 
         Each chunk has two tagged references, two four-coordinate percept
         bands, the ``percepts`` occurrences a look returned
         (``attendedPercepts`` where not given) and its two children; each row
         has its place. Neither a word count nor a journal length can enlarge
-        this set.
+        this set. ``nodes``: the places of the pool (``2 * capacity`` where
+        not given, and never fewer).
         """
-        shape = (int(batch), STMChunks.nodes(capacity))
+        shape = (int(batch), max(STMChunks.nodes(capacity), int(nodes or 0)))
         if min(shape) < 1 or int(width) < 0:
             raise ValueError('STM construction requires positive streams and capacity')
         if percepts is None:
@@ -109,18 +123,21 @@ class STMChunks:
                 longs((2, 2)), longs(fill=-1), longs(), longs(fill=-1), longs(),
                 floats((WHERE_WIRES,)), floats((4,)), floats((2,)), longs((2,)),
                 torch.full((*shape, int(percepts)), -1, dtype=torch.int32, device=device), floats((int(percepts),)),
-                longs((2,), fill=-1), torch.full((shape[0],), -1, dtype=torch.long, device=device), longs())
+                longs((2,), fill=-1), torch.full((shape[0],), -1, dtype=torch.long, device=device), longs(),
+                torch.full((shape[0], int(capacity)), -1, dtype=torch.long, device=device),
+                longs(fill=-1))
 
     @staticmethod
     def nodes(capacity):
-        """The places a row's tree is stored in for a vine of ``capacity``
-        entries: a binary tree over them has ``2 * capacity - 1`` nodes."""
+        """The fewest places a row's tree is stored in for a vine of
+        ``capacity`` entries: a binary tree over them has ``2 * capacity - 1``
+        nodes. A model's pool is ``stmNodes`` (:attr:`ShortTermMemory.nodes`)."""
         return 2 * int(capacity)
 
     @staticmethod
     def entries(state):
-        """The vine's bound, ``stmCapacity``: half the places of the tree."""
-        return state[STMChunks.STACK].shape[1] // 2
+        """The vine's bound, ``stmCapacity``: the width of ``VINE``."""
+        return state[STMChunks.VINE].shape[1]
 
     @staticmethod
     def room(state):
@@ -132,10 +149,29 @@ class STMChunks:
     def held(state):
         """``[B, C]`` bool: the nodes of each row's tree, those on the vine and
         every child of a held node."""
+        return (state[STMChunks.STACK] >= 0) | (STMChunks.parents(state) >= 0)
+
+    @staticmethod
+    def parents(state):
+        """``[B, C]``: the node each node hangs under (``-1`` none), read from
+        ``CHILDREN`` by one scatter; a write that lands nowhere goes to a
+        spare column."""
         children = state[STMChunks.CHILDREN]
-        slots = torch.arange(children.shape[1], device=children.device)
-        child = (children.flatten(1)[:, :, None] == slots[None, None]).any(1)
-        return (state[STMChunks.STACK] >= 0) | child
+        B, C = children.shape[:2]
+        slots = torch.arange(C, device=children.device)[None, :, None].expand(B, C, 2)
+        out = torch.full((B, C + 1), -1, dtype=torch.long, device=children.device)
+        target = torch.where(children >= 0, children, C)
+        return out.scatter(1, target.flatten(1), slots.flatten(1))[:, :C]
+
+    @staticmethod
+    def vine(state):
+        """``[B, stmCapacity]``: the node at each place of the vine counted
+        from the head (``-1`` past the end)."""
+        stack = state[STMChunks.STACK]
+        places = torch.arange(STMChunks.entries(state), device=stack.device)[None, :, None]
+        match = stack[:, None, :] == places
+        found, index = match.max(-1)
+        return torch.where(found, index, -1)
 
     @staticmethod
     def named(state):
@@ -148,9 +184,9 @@ class STMChunks:
         end's link is the head (the circle); ``-1`` off the vine."""
         stack, depth = state[STMChunks.STACK], state[STMChunks.DEPTH]
         following = torch.where(stack + 1 < depth[:, None], stack + 1, 0)
-        target = (stack[:, None, :] == following[:, :, None]) & (stack[:, :, None] >= 0)
-        found, index = target.max(-1)
-        return torch.where(found & (stack >= 0), index, -1)
+        entries = STMChunks.entries(state)
+        linked = STMChunks.vine(state).gather(1, following.clamp(0, max(entries - 1, 0)))
+        return torch.where((stack >= 0) & (following < entries), linked, -1)
 
     @staticmethod
     def inorder(state, value=None):
@@ -186,6 +222,72 @@ class STMChunks:
         placed = leaf & (start >= 0)
         out = out.scatter(1, torch.where(placed, start, C), torch.where(placed, slots, -1))
         return out[:, :C]
+
+    @staticmethod
+    def name_operator(state, choice):
+        """Write the operator a choice names on the node its rule made: the
+        node that stands, after the rule, where the rule read (the end of the
+        vine for a binary rule, its entry for a unary). For a writer that
+        applies the rule with a choice of its own (the journal). Nothing is
+        written where the choice names none or the rule left no node."""
+        operator = getattr(choice, 'operator', None)
+        if operator is None:
+            return state
+        kind = choice.kind
+        active = choice.applied.bool() & ((kind == 1) | (kind == 2))
+        target = STMChunks.at(state, torch.where(kind == 2, choice.position, 0))
+        made = STMChunks.gather(state[STMChunks.CHILDREN][..., 0], target.clamp_min(0)[:, None])[:, 0] >= 0
+        result = list(state)
+        result[STMChunks.OPERATOR] = STMChunks.write(
+            state[STMChunks.OPERATOR], target, operator.to(target.device), active & (target >= 0) & made)
+        return tuple(result)
+
+    @staticmethod
+    def prefix(state):
+        """Each row's nodes read in prefix order, ``[B, C]`` (``-1`` after
+        them): every vine entry's subtree from the head to the end, each
+        operator's node before its left and its right. Each node's
+        successor is its left child, else what follows its subtree (its
+        right sibling, else what follows its parent's, else the next vine
+        entry); the successors and then each node's distance to the end are
+        resolved by reading twice as far each round, so the rounds grow
+        with the logarithm of the pool and not with the tree's depth."""
+        children, stack, depth = state[STMChunks.CHILDREN], state[STMChunks.STACK], state[STMChunks.DEPTH]
+        B, C = stack.shape
+        rounds = max(1, C.bit_length())
+        held = STMChunks.held(state)
+        parent = STMChunks.parents(state)
+        left, right = children[..., 0], children[..., 1]
+        slots = torch.arange(C, device=stack.device)[None].expand(B, C)
+        above = parent.clamp_min(0)
+        sibling = right.gather(1, above)
+        direct = (parent >= 0) & (left.gather(1, above) == slots) & (sibling >= 0)
+        vine = STMChunks.vine(state)
+        entries = vine.shape[1]
+        following = torch.where((stack >= 0) & (stack + 1 < depth[:, None]),
+                                vine.gather(1, (stack + 1).clamp(0, max(entries - 1, 0))), C)
+        # What follows a node's subtree; C is the end.
+        leaves = torch.where(direct, sibling, torch.where(stack >= 0, following, C))
+        resolved = direct | (stack >= 0) | (parent < 0)
+        defer = torch.where(resolved, slots, above)
+        for _ in range(rounds):
+            ready = resolved.gather(1, defer)
+            leaves = torch.where(~resolved & ready, leaves.gather(1, defer), leaves)
+            defer = torch.where(resolved | ready, defer, defer.gather(1, defer))
+            resolved = resolved | ready
+        successor = torch.where(held, torch.where(left >= 0, left, leaves), C)
+        end = torch.full((B, 1), C, dtype=torch.long, device=stack.device)
+        jump = torch.cat((successor, end), 1)
+        distance = torch.cat((held.long(), torch.zeros_like(end)), 1)
+        for _ in range(rounds):
+            distance = distance + distance.gather(1, jump)
+            jump = jump.gather(1, jump)
+        start = torch.where(depth > 0, vine[:, 0].clamp_min(0), C)
+        total = distance.gather(1, start[:, None])
+        rank = total - distance[:, :C]
+        out = torch.full((B, C + 1), -1, dtype=torch.long, device=stack.device)
+        placed = held & (rank >= 0) & (rank < C)
+        return out.scatter(1, torch.where(placed, rank, C), torch.where(placed, slots, -1))[:, :C]
 
     @staticmethod
     def advance(state, gate):
@@ -348,25 +450,32 @@ class STMChunks:
         place on a cleared node is lost."""
         children = state[STMChunks.CHILDREN]
         C = mask.shape[1]
-        slots = torch.arange(C, device=mask.device)
-        for _ in range(C - 1):
-            under = (children[:, :, :, None] == slots) & mask[:, :, None, None]
-            mask = mask | under.any(2).any(1)
+        # Every node under a cleared node: each round reads the mask twice as
+        # far up the tree (the parent, then its parent's parent, ...).
+        up = STMChunks.parents(state)
+        for _ in range(max(1, (C - 1).bit_length())):
+            mask = mask | (mask.gather(1, up.clamp_min(0)) & (up >= 0))
+            up = torch.where(up >= 0, up.gather(1, up.clamp_min(0)), -1)
         result = list(state)
         masks = {}
         for field, value in enumerate(state):
-            if field in (STMChunks.DEPTH, STMChunks.PLACE):
+            if field in STMChunks._ROW_FIELDS:
                 continue
             ndim = value.ndim
             selected = masks.get(ndim)
             if selected is None:
                 selected = masks[ndim] = mask.reshape(*mask.shape, *([1] * (ndim - 2)))
             result[field] = torch.where(selected, -1 if field in STMChunks._MINUS else 0, value)
-        gone = (result[STMChunks.CHILDREN][..., None] == slots) & mask[:, None, None, :]
-        result[STMChunks.CHILDREN] = torch.where(gone.any(-1), -1, result[STMChunks.CHILDREN])
+        kept = result[STMChunks.CHILDREN]
+        gone = (kept >= 0) & mask.gather(1, kept.clamp_min(0).flatten(1)).reshape(kept.shape)
+        result[STMChunks.CHILDREN] = torch.where(gone, -1, kept)
         stack = result[STMChunks.STACK]
         on = stack >= 0
-        rank = ((stack[:, None, :] < stack[:, :, None]) & on[:, None, :]).sum(-1)
+        # The vine closes up: each entry's place is the count of entries
+        # that stand before it.
+        taken = torch.zeros(stack.shape[0], C + 1, dtype=torch.long, device=stack.device)
+        taken = taken.scatter(1, torch.where(on, stack.clamp(0, C - 1), C), 1)[:, :C]
+        rank = (taken.cumsum(1) - taken).gather(1, stack.clamp(0, C - 1))
         result[STMChunks.STACK] = torch.where(on, rank, -1)
         result[STMChunks.DEPTH] = on.sum(-1)
         place = state[STMChunks.PLACE]
@@ -496,8 +605,20 @@ class STMChunks:
         that an arrival takes, is cleared, and its percepts with it."""
         percepts = state[STMChunks.PERCEPTS]
         held = (percepts >= 0).any(-1)
-        return (percepts, state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0),
-                state[STMChunks.WHERE] * held[..., None])
+        activity = state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0)
+        where = state[STMChunks.WHERE] * held[..., None]
+        # The chunks that hold percepts, side by side: the readings do not
+        # grow with the pool. At most two for each entry of the vine, the
+        # first by place.
+        C = held.shape[1]
+        columns = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        slots = torch.arange(C, device=held.device)[None].expand_as(held)
+        nodes = torch.where(held, slots, C).sort(-1).values[:, :columns]
+        present = nodes < C
+        nodes = nodes.clamp_max(C - 1)
+        return (torch.where(present[..., None], STMChunks.gather(percepts, nodes), -1),
+                STMChunks.gather(activity, nodes) * present[..., None],
+                STMChunks.gather(where, nodes) * present[..., None])
 
     @staticmethod
     def resolve_top_reference(state, value, row, order, activation, gate):
@@ -583,10 +704,20 @@ class STMChunks:
         values = values[..., :width].to(mention)
         if values.shape[-1] < width:
             values = torch.nn.functional.pad(values, (0, width - values.shape[-1]))
-        values = torch.cat((values, state[STMChunks.BUFFER].to(mention)), 1)
-        offered = torch.cat((ids >= 0, STMChunks.named(state) & (state[STMChunks.IDENTITY] >= 0)), 1)
-        ids = torch.cat((ids, state[STMChunks.IDENTITY]), 1)
-        ranks = torch.cat((ranks, state[STMChunks.ORDERS]), 1)
+        # The named nodes of the tree, at most two for each entry of the vine
+        # (the first by place): the menu does not grow with the pool.
+        discourse_places = ids.shape[1]
+        named = STMChunks.named(state) & (state[STMChunks.IDENTITY] >= 0)
+        C = named.shape[1]
+        columns = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        slots = torch.arange(C, device=named.device)[None].expand_as(named)
+        nodes = torch.where(named, slots, C).sort(-1).values[:, :columns]
+        present = nodes < C
+        nodes = nodes.clamp_max(C - 1)
+        values = torch.cat((values, STMChunks.gather(state[STMChunks.BUFFER], nodes).to(mention)), 1)
+        offered = torch.cat((ids >= 0, present), 1)
+        ids = torch.cat((ids, torch.where(present, state[STMChunks.IDENTITY].gather(1, nodes), -1)), 1)
+        ranks = torch.cat((ranks, torch.where(present, state[STMChunks.ORDERS].gather(1, nodes), -1)), 1)
         own = mention[:, :, None]
         candidates = values[:, None].expand(batch, positions, -1, width)
         available = offered[:, None].expand(batch, positions, -1)
@@ -604,7 +735,10 @@ class STMChunks:
             same = ranks[:,None,:,None] == exclusions[:,0]
             available = available & ~(((ax & ~bx & by & ~ay) | (ay & ~by & bx & ~ax)) & same).any(-1)
         dummy = torch.zeros(batch, positions, 1, dtype=torch.long, device=mention.device)
-        places = torch.arange(ids.shape[1], device=mention.device)[None, None].expand(batch, positions, -1)
+        # Each column's place: the discourse's places, then each named node's
+        # own place in the tree after them.
+        places = torch.cat((torch.arange(discourse_places, device=mention.device)[None].expand(batch, -1),
+                            discourse_places + nodes), 1)[:, None].expand(batch, positions, -1)
         return (torch.cat((torch.zeros_like(own), candidates), 2),
                 torch.cat((dummy, ids[:, None].expand_as(places)), 2),
                 torch.cat((dummy-1, places), 2),
@@ -615,10 +749,13 @@ class STMChunks:
     def apply_choice(state, choice, *, operand_actions=None):
         """A rule's node in the tree. A binary rule reads the last two entries
         of the vine and leaves one new node in their place whose left and
-        right are the two it read: they leave the vine and hang under it. The
-        new node starts as a copy of the grammatical head and takes the rule's
-        value. With no place free it is dropped: nothing changes. A unary rule
-        (bind among them) rewrites the entry it reads in place. Swap (kind 3)
+        right are the two it read: they leave the vine and hang under it. A
+        unary rule (bind among them) leaves one new node in the place of the
+        entry it read, which hangs under it as its left alone: the tree is
+        not reduced, and what a rule read keeps its node and its value
+        (Alec, 2026-12-04). The new node starts as a copy of the grammatical
+        head (a unary rule's, the entry it read) and takes the rule's value.
+        With no place free it is dropped: nothing changes. Swap (kind 3)
         exchanges the left and right of the binary node whose value best
         matches the choice's candidate (:meth:`swap_node`)."""
         active = choice.applied.bool()
@@ -631,35 +768,42 @@ class STMChunks:
         head = torch.ones_like(newest) if choice.head_role is None else choice.head_role
         source = torch.where(binary, torch.where(head == 2, newest, older), chosen)
         first = torch.where(binary, older, chosen)
-        state, fresh = STMChunks.allocate_chunk(state, binary & (older >= 0))
-        node = torch.where(binary, fresh, chosen)
-        binary = binary & (fresh >= 0)
-        unary = unary & (chosen >= 0)
+        state, fresh = STMChunks.allocate_chunk(state, (binary & (older >= 0)) | (unary & (chosen >= 0)))
+        node = fresh
+        binary = binary & (older >= 0) & (fresh >= 0)
+        unary = unary & (chosen >= 0) & (fresh >= 0)
         valid = binary | unary
         state = STMChunks.read(state, torch.stack((newest, first), -1),
                      torch.stack((valid, valid), -1))
         result = list(state)
         for field, value in enumerate(state):
-            if value.ndim < 2 or field in (STMChunks.STACK, STMChunks.CHILDREN, STMChunks.READ,
+            if field in STMChunks._ROW_FIELDS or field in (STMChunks.STACK, STMChunks.CHILDREN, STMChunks.READ,
                                            STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY):
                 continue
             member = STMChunks.gather(value, source.clamp_min(0)[:, None])[:, 0]
-            result[field] = STMChunks.write(value, node, member, binary)
+            result[field] = STMChunks.write(value, node, member, valid)
         # The node reads its identity's value from a named node; what a
-        # binary rule read keeps its own (a named operand stays the identity's).
-        result[STMChunks.NAMED] = STMChunks.write(result[STMChunks.NAMED], node, torch.zeros_like(node), valid)
+        # binary rule read keeps its own (a named operand stays the identity's),
+        # and the entry a unary rule read gives its name up to the rule's node.
+        named = STMChunks.write(result[STMChunks.NAMED], node, torch.zeros_like(node), valid)
+        result[STMChunks.NAMED] = STMChunks.write(named, chosen, torch.zeros_like(node), unary)
         place = STMChunks.gather(state[STMChunks.STACK], first.clamp_min(0)[:, None])[:, 0]
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=newest.device)[None]
-        read = (slots == first[:, None]) | (slots == newest[:, None])
-        stack = torch.where(binary[:, None] & read, -1, state[STMChunks.STACK])
-        result[STMChunks.STACK] = STMChunks.write(stack, node, place, binary)
+        read = (slots == first[:, None]) | (binary[:, None] & (slots == newest[:, None]))
+        stack = torch.where(valid[:, None] & read, -1, state[STMChunks.STACK])
+        result[STMChunks.STACK] = STMChunks.write(stack, node, place, valid)
         result[STMChunks.DEPTH] = state[STMChunks.DEPTH] - binary.long()
-        children = torch.stack((first, newest), -1)
-        result[STMChunks.CHILDREN] = STMChunks.write(state[STMChunks.CHILDREN], node, children, binary)
-        moved = binary & ((state[STMChunks.PLACE] == first) | (state[STMChunks.PLACE] == newest))
+        children = torch.stack((first, torch.where(binary, newest, -1)), -1)
+        result[STMChunks.CHILDREN] = STMChunks.write(state[STMChunks.CHILDREN], node, children, valid)
+        moved = valid & ((state[STMChunks.PLACE] == first) | (binary & (state[STMChunks.PLACE] == newest)))
         result[STMChunks.PLACE] = torch.where(moved, node, state[STMChunks.PLACE])
         target = node
         result[STMChunks.BUFFER] = STMChunks.write(result[STMChunks.BUFFER], target, choice.candidate, valid)
+        # The node is its operator: the operator's concept where the choice
+        # names it, and never its head's.
+        operator = getattr(choice, 'operator', None)
+        result[STMChunks.OPERATOR] = STMChunks.write(
+            result[STMChunks.OPERATOR], target, torch.full_like(node, -1) if operator is None else operator, valid)
         previous = STMChunks.gather(state[STMChunks.GRAMMAR], source.clamp_min(0)[:, None])[:, 0]
         pair = torch.stack((STMChunks.gather(state[STMChunks.GRAMMAR], newest.clamp_min(0)[:, None])[:, 0],
                             STMChunks.gather(state[STMChunks.GRAMMAR], older.clamp_min(0)[:, None])[:, 0]), -1)
@@ -982,7 +1126,7 @@ class ShortTermMemory(MemoryStore, Layer):
         return tuple(source.new_empty(width, source.shape[0], *source.shape[2:])
                      for source in (parts, wholes))
 
-    def __init__(self, batch=1, capacity=None, concept_dim=0):
+    def __init__(self, batch=1, capacity=None, concept_dim=0, nodes=None):
         super().__init__(nInput=0, nOutput=0)
         # Construction bound: nStreams × stmCapacity (default eight) × D.
         # The same fixed tensors serve parsing, recent entries and recall.
@@ -990,8 +1134,14 @@ class ShortTermMemory(MemoryStore, Layer):
         self._init_concept_dim = int(concept_dim)
         self._init_batch = self._active_batch = int(batch)
         self._word_subspace = None
+        # The pool of places for each row's tree: ``stmNodes`` of the
+        # configuration where not given, and never fewer than a binary tree
+        # over the vine's entries needs.
+        if nodes is None:
+            nodes = TheXMLConfig.space('ConceptualSpace', 'stmNodes', default=0) or 0
+        self._init_nodes = max(STMChunks.nodes(self._init_capacity), int(nodes))
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
-                batch, self._init_capacity, concept_dim)):
+                batch, self._init_capacity, concept_dim, nodes=self._init_nodes)):
             self.register_buffer('_live_'+name, value, persistent=False)
         self._live_capacity = self._init_capacity
         self._live_max_depth_host = 0
@@ -1001,7 +1151,7 @@ class ShortTermMemory(MemoryStore, Layer):
         from ChunkJournal import empty_scope
         self._scope_columns, self._whole_columns = 2, 3
         self.register_buffer('_live_clause_state', empty_scope(self._live_buffer), persistent=False)
-        nodes = STMChunks.nodes(self._init_capacity)
+        nodes = self._init_nodes
         self.register_buffer('_live_wholes', torch.full((batch, nodes, 5), -1, dtype=torch.long), persistent=False)
         # One unary-history entry per node of the tree and depth per stream.
         self.register_buffer('_live_last_unary', torch.full((batch, nodes), -1, dtype=torch.long), persistent=False)
@@ -1025,14 +1175,14 @@ class ShortTermMemory(MemoryStore, Layer):
             return
         dev = self._live_buffer.device if device is None else torch.device(device)
         for name, value in zip(STMChunks.FIELDS, STMChunks.empty(
-                batch, self._init_capacity, self._init_concept_dim)):
+                batch, self._init_capacity, self._init_concept_dim, nodes=self._init_nodes)):
             self.register_buffer('_live_' + name, value.to(dev), persistent=False)
         self._init_batch = self._active_batch = batch
         self._live_max_depth_host = 0
         from ChunkJournal import empty_scope
         self.register_buffer('_live_clause_state', empty_scope(self._live_buffer), persistent=False)
-        # The tree's places, as at construction (STMChunks.nodes).
-        nodes = STMChunks.nodes(self._init_capacity)
+        # The tree's places, as at construction.
+        nodes = self._init_nodes
         self.register_buffer('_live_wholes', torch.full(
             (batch, nodes, 5), -1, dtype=torch.long, device=dev), persistent=False)
         self.register_buffer('_live_last_unary', torch.full(
@@ -1049,8 +1199,8 @@ class ShortTermMemory(MemoryStore, Layer):
             episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
             entries=self._init_capacity,
         )
-        if hasattr(stores, 'to'):
-            stores = stores.to(dev)
+        for row in stores:
+            row.to(dev)
         object.__setattr__(self, '_thought_stores', stores)
 
     @property
@@ -1244,8 +1394,8 @@ class ShortTermMemory(MemoryStore, Layer):
 
     @property
     def nodes(self):
-        """The places of each row's tree (:meth:`STMChunks.nodes`)."""
-        return STMChunks.nodes(self.capacity)
+        """The places of each row's tree: the pool (``stmNodes``)."""
+        return max(self._init_nodes, STMChunks.nodes(self.capacity))
 
     @property
     def capacity(self):

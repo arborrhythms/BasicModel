@@ -2561,6 +2561,8 @@ class GrammarLayer(Layer):
     # The stores the operator reads and writes where it is, bound by the
     # language space (``OperatorStores``); none until then.
     stores           = None
+    # Its place among its kind's rules of the grammar, set with the stores.
+    menu_place       = None
     space_role             = 'SS'
     reads_activation = False
 
@@ -3258,7 +3260,8 @@ class GrammarLayer(Layer):
         if int(self.arity) == 1:
             value, present = stores.end()
             made = self.compose_blocks(self.compose, value[:, None])[:, 0]
-            return stores.write(made, UNARY, present=present, arity=1)
+            return stores.write(made, UNARY, present=present, arity=1,
+                                operator=stores.concept(UNARY, self.menu_place))
         if getattr(self, 'preserves_pair', False):
             # Swap exchanges the sides of a node a binary rule made, wherever
             # it is in the tree: the one whose value best matches what stands
@@ -3267,7 +3270,8 @@ class GrammarLayer(Layer):
             return stores.write(value, SWAP, present=stores.binary_node(), head_role=head)
         older, newest, present = stores.pair()
         made = self.compose_blocks(self.compose, older[:, None], newest[:, None])[:, 0]
-        return stores.write(made, BINARY, present=present, head_role=head)
+        return stores.write(made, BINARY, present=present, head_role=head,
+                            operator=stores.concept(BINARY, self.menu_place))
 
     def compose(self, *operands):
         """Combine child operand(s) into a parent vector.

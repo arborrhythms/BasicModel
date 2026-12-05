@@ -140,8 +140,10 @@ def test_1_word_deposit_keeps_its_value_row_and_order(tmp_path, monkeypatch, eag
         import inspect
         from Interpret import activate_code
         caller = inspect.currentframe().f_back.f_locals
-        index = int(caller['index'])
-        atoms = model.inputSpace._ar_word_concept_atoms[:, index]
+        # Each row is at its own word: one index for each row.
+        held = model.inputSpace._ar_word_concept_atoms
+        index = torch.as_tensor(caller['index'], device=held.device).reshape(-1).expand(len(held))
+        atoms = held[torch.arange(len(held), device=held.device), index]
         width = model._concept_owner().similarity_codebook.mereology.percept_event_width
         expected = activate_code(atoms, caller['activation'].reshape(len(atoms)), width,
                                  evidence=caller['leaf_evidence'])

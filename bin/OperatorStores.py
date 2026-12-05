@@ -25,9 +25,21 @@ BINARY, UNARY, SWAP = 1, 2, 3
 class OperatorStores:
     """A row's STM tree, open for the operators of one round."""
 
-    def __init__(self):
+    def __init__(self, language=None):
+        import weakref
         self.tree = None
         self.rows = None
+        # The language space that names each operator's concept.
+        self._language = None if language is None else weakref.ref(language)
+
+    def concept(self, kind, local):
+        """``[B]``: the concept of the rule of ``kind`` at place ``local``
+        among its kind's rules (``-1`` where the grammar names none)."""
+        like = self._held()[STMChunks.DEPTH]
+        language = None if self._language is None else self._language()
+        if language is None or local is None:
+            return torch.full_like(like, -1)
+        return language.operator_concept(torch.full_like(like, int(kind)), torch.full_like(like, int(local)))
 
     @property
     def is_open(self):
@@ -77,7 +89,7 @@ class OperatorStores:
         tree = self._held()
         return (STMChunks.held(tree) & (tree[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
 
-    def write(self, value, kind, *, present, head_role=None, arity=2):
+    def write(self, value, kind, *, present, head_role=None, arity=2, operator=None):
         """Write a rule's node at the end of the vine in the open rows where
         what it read stands (``present``): a binary rule's node takes the
         place of the two entries it read, a unary rule rewrites the entry it
@@ -90,6 +102,6 @@ class OperatorStores:
             applied=rows, kind=torch.full_like(like, int(kind)), position=torch.zeros_like(like),
             candidate=value, order=None,
             head_role=None if head_role is None else torch.full_like(like, int(head_role)),
-            stack_arity=torch.full_like(like, int(arity)), identity=None, chunk=None)
+            stack_arity=torch.full_like(like, int(arity)), identity=None, chunk=None, operator=operator)
         self.tree = STMChunks.apply_choice(tree, choice)
         return rows

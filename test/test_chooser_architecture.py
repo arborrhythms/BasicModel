@@ -41,7 +41,10 @@ def _linears(module):
 # row for, the generate walk's choices, and the reader of a generate choice's
 # features. They are empty or zero until the language space names its
 # operators (MLPTransformChooser.extend) and draw nothing at construction.
-MENU_STATE = ('menu_embedding', 'generate_embedding', 'feature_projection.weight')
+# With them, the chooser's read of the tree in prefix order (TreeRead), sized
+# when the grammar's seats are named and zero until taught.
+MENU_STATE = ('menu_embedding', 'generate_embedding', 'seat_match', 'flag_weight', 'prefix_projection',
+              'feature_projection.weight')
 
 
 def _assert_same_state(actual, expected):

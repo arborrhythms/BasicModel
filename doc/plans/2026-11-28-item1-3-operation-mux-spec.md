@@ -74,9 +74,16 @@ Every grammatical operator in the language reduces to `OPERATION` (forward `comp
 | **Prepositions** (`on`, `in`, `toward`, `after`) | `.where` ($\mathcal{S}$) or `.when` ($\mathcal{T}$) | Two-role relational modifier: `MUX` binds the ground `NP` into the preposition's ground slot (`on the mat`), producing a unary `OPERATION` that acts on either `NP` (spatial) or `VP` (temporal/trajectory). |
 | **Negation** (`not`, `never`) | $\mathcal{S}$ or $\mathcal{T}$ | Involution `OPERATION` flipping `(for, against)` lanes inside the operand's subspace (`not(NP)` in $\mathcal{S}$, `not(VP)` in $\mathcal{T}$). |
 | **Conjunction / Disjunction** (`and`, `or`) | $\mathcal{S}$, $\mathcal{T}$, or muxed | Π (intersection) or Σ (union) `OPERATION` over two node-sets in the same subspace (`FieldLogic.reduce`). |
-| **Tense / Aspect / Modals** (`was`, `will`, `might`) | $\mathcal{T}$ | `OPERATION` acting on the `.when` coordinates or timeline/trust lanes of a `VP` inside $\mathcal{T}$. |
+| **Tense / aspect** | $\mathcal{T}$ | Locate the event in time or select a phase of the process. |
+| **Likelihood modals** | Evidence for and against the constituent in scope | The phrase cues a fixed Sigma4 operator. For a clause in scope, read the two activations of the role-bound event. |
 | **Pronouns / `bind`** (`he`, `it`) | $\mathcal{S}$ | `NP` whose `OPERATION` reads the active MTM referent node rather than static lexical anatomy. |
 | **Questions** (`who`, `what`, `how`) | $\mathcal{S}$ or $\mathcal{T}$ | Leaves one operand at identity (`e_S` for `who`/`what`, `e_T` for `how`) so `MUX` extends the constrained half and recall fills the open operand. |
+
+---
+
+### 4.1 What each operator contributes to the extension
+
+The [integrated language design](2026-12-04-new-proposal-for-language.md#what-each-operator-contributes-to-the-extension) now maintains the operator inventory, scope examples and storage contract. The prototype and its measurements follow.
 
 ---
 

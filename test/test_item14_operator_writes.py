@@ -212,11 +212,11 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
     width = layer.d_model
     generator = torch.Generator().manual_seed(2)
     written_in_place = []
-    cases = [(rule.method_name, adapter, 3 if layer.pair_rewrites[i] else 1, layer.bind_rules[i])
+    cases = [(rule.method_name, adapter, 3 if layer.pair_rewrites[i] else 1, layer.bind_rules[i], i)
              for i, (rule, adapter) in enumerate(zip(language._compose_binary_rules, layer.ops, strict=True))]
-    cases += [(rule.method_name, adapter, 2, False)
-              for rule, adapter in zip(language._compose_unary_rules, layer.unary_ops, strict=True)]
-    for name, adapter, kind, bind in cases:
+    cases += [(rule.method_name, adapter, 2, False, i)
+              for i, (rule, adapter) in enumerate(zip(language._compose_unary_rules, layer.unary_ops, strict=True))]
+    for name, adapter, kind, bind, place in cases:
         operator = adapter.gl
         assert operator.stores is stores and not stores.is_open
         given = list(tree(width, 2, (1,) if kind == 3 else ()))
@@ -251,8 +251,15 @@ def test_an_operator_with_no_operands_writes_its_node_at_the_end_of_the_vine(bui
         expected = C.apply_choice(given, SimpleNamespace(
             applied=torch.tensor([True]), kind=torch.tensor([kind]), position=torch.tensor([0]),
             candidate=candidate, order=None, head_role=None if head is None else torch.tensor([head]),
-            stack_arity=torch.tensor([1 if kind == 2 else 2]), identity=None, chunk=None))
+            stack_arity=torch.tensor([1 if kind == 2 else 2]), identity=None, chunk=None,
+            operator=None if kind == 3 else language.operator_concept(torch.tensor([kind]), torch.tensor([place]))))
         assert same(made, expected), name
+        if kind != 3:
+            # The node is its operator: it names the operator's concept.
+            node = int(C.at(made)[0])
+            assert int(made[C.OPERATOR][0, node]) == language.parts_of_speech.seats[
+                language.parts_of_speech.operations[int((language._parse_unary_operators if kind == 2
+                                                         else language._parse_binary_operators)[place])]].concept
         assert not same(made, given), name
         written_in_place.append(name)
     print('written in place', written_in_place)

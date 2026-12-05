@@ -1259,6 +1259,8 @@
       <xs:element name="tetralemmaOverride" type="tetralemmaOverrideType" minOccurs="0"/>
       <xs:element name="TetralemmaPolicy" type="tetralemmaPolicyType" minOccurs="0"/>
       <xs:element name="stmCapacity" type="xs:positiveInteger" minOccurs="0"/>
+      <!-- The places of each row's STM tree. Default 512. -->
+      <xs:element name="stmNodes" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Host-only medium-term token identity pool. Default 64. -->
       <xs:element name="mtmCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="mtmHorizon" type="xs:positiveInteger" minOccurs="0"/>
