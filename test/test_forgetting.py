@@ -316,6 +316,9 @@ def _model_turnover(tmp_path, monkeypatch, capsys, *, declared):
                 model._end_step()
             else:
                 for idx, sent in enumerate(sentences):
+                    # runBatch closes one presentation. Mark the same final
+                    # document boundary as the normal epoch driver.
+                    model._thought_document_ends = (idx + 1 == len(sentences),)
                     inputs = model.inputSpace.prepInput([sent])
                     model.runBatch(train=False, batchSize=1, split='validation',
                         batch_override=(inputs, torch.empty(1, 0)), source_rows=[[idx]],
