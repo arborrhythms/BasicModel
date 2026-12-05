@@ -60,6 +60,12 @@ def test_member_cut_allocates_with_cpu_generator_under_device():
             )
         assert cut.codes.device.type == dev.type
         assert cut.codes.shape == (8, 8)
+        assert not cut.codes.any()
+        cut.admit([2, 5])
+        saved_codes = cut.codes.clone()
+        assert saved_codes.ne(0).any(-1).nonzero().flatten().tolist() == [2, 5]
+        cut.admit([2])
+        torch.testing.assert_close(cut.codes, saved_codes)
         assert torch.isfinite(cut.codes).all()
         assert torch.all(cut.codes.norm(dim=-1) <= 1.0 + 1e-6)
     finally:

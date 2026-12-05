@@ -76,7 +76,7 @@ class MemberCut(nn.Module):
     ``admitted`` (members,) bool: the members met. All are unadmitted at the
     start; a member is admitted the first time it occurs in an observed unit,
     or when its owner admits it (``admit``).
-    ``codes`` (members, D): each member's code, drawn at random for its slot
+    ``codes`` (members, D): each member's code, drawn at random on admission
     (normal, scale 2**-4) and moved by use once admitted. At each observed
     unit the members present draw toward the unit's mean code by
     ``code_rate``, then each moves away from one admitted member drawn at
@@ -145,8 +145,7 @@ class MemberCut(nn.Module):
         # The draws take a generator of their own, started from fresh entropy,
         # so that they leave the draws of the rest of the model as they are.
         self._generators = {}
-        codes = torch.randn(members, dimension, device='cpu', generator=self._generator(torch.device('cpu'))).to(device) * 2. ** -4
-        held('codes', codes / codes.norm(dim=-1, keepdim=True).clamp_min(1.))
+        held('codes', torch.zeros(members, dimension, device=device))
         held('mean', torch.zeros(rows, dimension, device=device))
         held('centroid', torch.zeros(rows, dimension, device=device))
         held('tally', torch.zeros(rows, device=device))
@@ -201,7 +200,7 @@ class MemberCut(nn.Module):
         # The members admitted at each unit: those admitted before, and those
         # met at this unit or an earlier one.
         met = (present.cumsum(0) > 0) | self.admitted
-        self.admitted.copy_(met[-1])
+        self._admit_mask(met[-1])
         # One other member per member and unit, drawn by this module's
         # generator on the device among the members admitted at that unit:
         # the admitted ones come first in ``order``, and a uniform draw picks
@@ -301,7 +300,18 @@ class MemberCut(nn.Module):
     def admit(self, members):
         """Admit ``members`` (indices or a mask) by the owner's own rule;
         admitting a member twice changes nothing."""
-        self.admitted[torch.as_tensor(members, device=self.admitted.device)] = True
+        mask = torch.zeros_like(self.admitted)
+        mask[torch.as_tensor(members, device=mask.device)] = True
+        self._admit_mask(mask)
+
+    def _admit_mask(self, mask):
+        # Keep the observation on device. Preassigned codes from older
+        # checkpoints and explicitly placed member codes retain their position.
+        new = mask & ~self.admitted & ~self.codes.ne(0).any(-1)
+        draws = torch.randn(self.codes.shape, device=self.codes.device, dtype=self.codes.dtype,
+                            generator=self._generator(self.codes.device)) * 2. ** -4
+        self.codes.copy_(torch.where(new[:, None], draws, self.codes))
+        self.admitted.logical_or_(mask)
 
     def place(self, row):
         """Which child each member would be given by ``row``'s plane, and

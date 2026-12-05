@@ -298,6 +298,7 @@ def test_a_divided_row_goes_on_moving_by_the_laws_and_is_never_pending_again():
     centroid = cut.centroid[0].clone()
     held, counts, unit_codes = _units(16, 256, cut.tally.numel(), 14)
     held[:, 0] = True
+    cut.admit(counts.any(0))
     W = ws.subspace.what.W.detach()
     hand = _hand(cut, held, counts, unit_codes, W)
     cut.observe(held, unit_codes, W, counts)
@@ -459,6 +460,7 @@ def test_the_mean_centroid_tally_and_side_means_are_the_laws_by_hand():
     from MemberCut import MemberCut
     cut = MemberCut(5, 4, 3, dimension=2, decay=2. ** -2, code_rate=0, min_uses=128)
     single = MemberCut(5, 4, 3, dimension=2, decay=2. ** -2, code_rate=0, min_uses=128)
+    cut.admit(torch.arange(5))
     single.load_state_dict(cut.state_dict())
     weights = torch.randn(4, 3)
     before = {k: v.clone() for k, v in cut.state_dict().items()}
@@ -554,6 +556,7 @@ def test_with_no_decay_the_tally_is_the_samples_and_the_mean_the_plain_mean():
     cut = MemberCut(4, 1, 2, dimension=3, decay=0, code_rate=0, min_uses=128)
     counts = torch.randint(1, 3, (5, 4))
     held = torch.ones(5, 1, dtype=torch.bool)
+    cut.admit(counts.any(0))
     hand = _hand(cut, held, counts, torch.zeros(5, 2), torch.zeros(1, 2))
     cut.observe(held, torch.zeros(5, 2), torch.zeros(1, 2), counts)
     assert float(cut.tally[0]) == int(cut.samples[0]) == 5
@@ -765,6 +768,7 @@ def test_an_unadmitted_member_does_not_move_and_is_never_the_other():
     a move away from an unadmitted member would show as a change."""
     from MemberCut import MemberCut
     cut = MemberCut(16, 1, 2, dimension=4, decay=2. ** -9, code_rate=2. ** -2, min_uses=4)
+    cut.admit([0, 1])
     cut.codes[1] = cut.codes[0]
     before = cut.codes.clone()
     counts = torch.zeros(64, 16, dtype=torch.int32)
