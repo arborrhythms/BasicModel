@@ -3276,6 +3276,219 @@ Klein, A. (1986), *Knowledge and Liberation*, Ithaca: Snow Lion. Hugon, P.,
 "Tibetan Epistemology and Philosophy of Language", *Stanford Encyclopedia of
 Philosophy*.
 
+## Behavioral Psychology: a Mind That Attends and Acts Without Words (Alec, 2026-12-05)
+
+The model's one loop is not a loop of language. Alec's account, given while
+the grammar was being moved into a single loop (item 1.4): "it has an
+opportunity to think and act, even if that is nonverbal. But 'words
+arriving' doesn't happen; attention is directed via some conceptual
+activation, and the attention dictates what animus sees." Animus is the name
+for animal cognition (`doc/Personalities.md`); the model of it need not be
+complete for the account to bind the design. An animal "looks all around
+even if he isn't thinking, so he must have an attention loop also (even if
+he doesn't use language)."
+
+### One menu, one budget
+
+"The mental operations are basically flat in the sense that any can be
+chose, but based on the needs/offers that rule some possibilities out
+explicitly, only some can be chosen." A round of the loop is one operation
+taken from that menu:
+
+- `attend()` can be taken by Animus or by Basic. Conceptual activation
+  directs it, and what it lands on is what is seen. A word is what a look
+  finds where the attended place holds text; nothing arrives except by a
+  look.
+- `output()` can be taken with no `attend()` before it, "since there will
+  always be a round of open attention, per Chapa Chokyi Sengye" (the open
+  pass of the section above).
+- "All mental operations count against the budget, attend() as well as
+  interpret() (the latter being what puts a word in the tree)."
+
+So there is no reading without attention spent, and no second way for a
+thing to enter the mind.
+
+### Where the line between Animus and Basic falls
+
+The operators that reduce the tree are Basic's and not Animus's. Alec:
+"Lets make that the case. The real line is symbols, not recursion, and
+those are necessary for language." Animus has order zero and no symbols
+(order one is symbols), and the reducing operators are the ones that need
+them.
+
+Behind this is a claim from Alec's thesis, stated here from his summary and
+not from the text: "space and time are independent dimensions of human
+cognition" precisely because the event at order zero is broken down, not
+because it is built up. The event comes first and whole; a mind with symbols
+takes it apart into what and where and when. A mind without them has the
+event and its sequences.
+
+What an animal mind may still have is a sequence held in short-term memory.
+"Animals might get a push() operator that builds a vine, or we might allow
+interpret() for animus, because that is a unitization", the making of one
+unit from events that are contiguous in space and time. Alec takes the word
+from Gallistel and nothing more of Gallistel's account; "chunking" is the
+commoner word for the same thing. Such a unit "would take over some of MTMs
+job by creating replayable sequences on a temporary basis for rehersal, just
+as calling query() from LTM would be able to replay sequences from cold
+storage (in conjunction with intuit(), which now looks like a pump on the
+recursive loop)." Chunking can be taught outright, and it "should be able to
+be enhanced via STM rehersal".
+
+### What the animal literature offers
+
+Each of these is a behaviour the model without symbols should show, and so
+a test of it.
+
+- **Sequences without nesting.** Tamarins habituated to strings of the
+  pattern (AB)ⁿ notice a violation, and habituated to AⁿBⁿ do not (Fitch and
+  Hauser 2004). Alec taught rats A²B². The two agree. A²B² with n fixed is a
+  finite set of strings, and can be told from ABAB by a repeated element, by
+  what begins and ends the string, or by a count of two; rats learn
+  patterns of this kind over three elements (Murphy, Mondragón and Murphy
+  2008), and zebra finches told AABB from ABAB by such means and not by a
+  rule of nesting (van Heijningen et al. 2009). What needs more than a
+  sequence is the unbounded case: to accept A³B³ unseen and refuse A³B².
+  Starlings were reported to do so (Gentner et al. 2006), and people often
+  do it by counting and not by nesting (Perruchet and Rey 2005). A vine in
+  short-term memory, pushed and not reduced, gives the finite case and not
+  the unbounded one.
+- **Chunks.** Pigeons taught a list of five in order group its members
+  (Terrace 1987), and in the striatum of a rat that has learned a run the
+  activity marks its beginning and its end, the run having become one unit
+  (Graybiel 1998).
+- **Replay.** At rest the place cells of a rat's hippocampus fire again in
+  the order of a path just run, compressed, forward and in reverse (Foster
+  and Wilson 2006; Diba and Buzsáki 2007). Alec: reverse replay "happens
+  only in mammals. But it creates a symmetry whihc occurs in the world, and
+  allows retrocausal learning, whihc I hypothesize gives meaning to the
+  world (i.e. the meaning of an object is its retrocausal sequence, its
+  origin story. This is a big future work)."
+- **Thinking as a pump.** A rat at a choice point pauses and looks along
+  each arm, and its hippocampus represents each arm ahead of it in turn
+  (Tolman 1948; Johnson and Redish 2007; Redish 2016). This is one step of
+  `intuit()` at a time, run without acting.
+- **Attention that is not chosen, and attention that is learned.** The
+  orienting response turns an animal toward what is new and habituates
+  (Sokolov 1963): the open round. Beyond it attention is learned from error,
+  toward the cues that have predicted well (Mackintosh 1975) or toward those
+  whose outcome is still uncertain (Pearce and Hall 1980). In the model both
+  are the chooser's reading of conceptual activation, and where the looks go
+  after conditioning is a measure of it.
+- **Conditioning.** "We would still be able to behaviorally condition
+  them": an output, an error on it, and learning from the sequence of what
+  was seen and done. No operator on words is needed.
+
+Not built as of this date: a look that lands on what is not text (a look
+reads the sentence's text bank, and an image is read once at the opening);
+the loop run for an input that is not a sentence; `push()`; replay by
+`query()` with `intuit()`; an Animus configuration.
+
+References: Fitch, W. T. and Hauser, M. D. (2004), "Computational
+constraints on syntactic processing in a nonhuman primate", *Science* 303:
+377--380. Perruchet, P. and Rey, A. (2005), "Does the mastery of
+center-embedded linguistic structures distinguish humans from nonhuman
+primates?", *Psychonomic Bulletin & Review* 12: 307--313. Gentner, T. Q.,
+Fenn, K. M., Margoliash, D. and Nusbaum, H. C. (2006), "Recursive syntactic
+pattern learning by songbirds", *Nature* 440: 1204--1207. van Heijningen,
+C. A. A., de Visser, J., Zuidema, W. and ten Cate, C. (2009), "Simple rules
+can explain discrimination of putative recursive syntactic structures by a
+songbird species", *PNAS* 106: 20538--20543. Murphy, R. A., Mondragón, E.
+and Murphy, V. A. (2008), "Rule learning by rats", *Science* 319:
+1849--1851. Terrace, H. S. (1987), "Chunking by a pigeon in a serial
+learning task", *Nature* 325: 149--151. Graybiel, A. M. (1998), "The basal
+ganglia and chunking of action repertoires", *Neurobiology of Learning and
+Memory* 70: 119--136. Foster, D. J. and Wilson, M. A. (2006), "Reverse
+replay of behavioural sequences in hippocampal place cells during the awake
+state", *Nature* 440: 680--683. Diba, K. and Buzsáki, G. (2007), "Forward
+and reverse hippocampal place-cell sequences during ripples", *Nature
+Neuroscience* 10: 1241--1242. Tolman, E. C. (1948), "Cognitive maps in rats
+and men", *Psychological Review* 55: 189--208. Johnson, A. and Redish, A. D.
+(2007), "Neural ensembles in CA3 transiently encode paths forward of the
+animal at a decision point", *Journal of Neuroscience* 27: 12176--12189.
+Redish, A. D. (2016), "Vicarious trial and error", *Nature Reviews
+Neuroscience* 17: 147--159. Sokolov, E. N. (1963), *Perception and the
+Conditioned Reflex*, Oxford: Pergamon. Mackintosh, N. J. (1975), "A theory
+of attention: variations in the associability of stimuli with
+reinforcement", *Psychological Review* 82: 276--298. Pearce, J. M. and Hall,
+G. (1980), "A model for Pavlovian learning: variations in the effectiveness
+of conditioned but not of unconditioned stimuli", *Psychological Review* 87:
+532--552. Gallistel, C. R. (1990), *The Organization of Learning*,
+Cambridge, MA: MIT Press. The references were written from memory on
+2026-12-05 and have not been checked against the sources.
+
+## Self (Alec, 2026-12-05)
+
+Alec: the mirror self-recognition test "deserves an entire section in the
+doc called self, since ego and its representation in the mind is of
+fundamental importance WRT AI becoming a killer robot." This section records
+what the test measures, what the model holds that bears on it, and what is
+open. It is a beginning; the argument about ego and danger is Alec's to
+write.
+
+### What the mirror test measures
+
+An animal is marked where it can see the mark only in a mirror, and is said
+to pass if it uses the mirror to touch the mark on its own body (Gallup
+1970). Three things can be told apart in what animals do before a mirror.
+
+1. **The image as another.** Most species answer the image as they would
+   one of their kind, and then habituate.
+2. **The image as a tool.** Some that do not pass the mark test still use
+   what a mirror shows: pigs find food that is visible only in reflection
+   (Broom, Sena and Moynihan 2009). This needs the contingency between what
+   the animal does and what it then sees, and no more.
+3. **The image as oneself.** Few pass the mark test: the great apes,
+   elephants (Plotnik, de Waal and Reiss 2006), magpies (Prior, Schwarz and
+   Güntürkün 2008), and by a disputed report a cleaner fish (Kohda et al.
+   2019). Passing refers what is seen out there to the body here.
+
+The steps are of different kinds. The second is conditioning, which a mind
+without symbols has. The third needs something that stands for the body and
+can be compared with a thing seen elsewhere.
+
+### What the model holds
+
+- **A body at the origin.** Alec, 2026-12-03: "In a human there is a body at
+  the origin, percepts on the outside, everything else on the inside. Lets
+  arbitrarily define the body as the signed unit cube. Intensities can occur
+  anywhere; best if they are kept outside the body, because otherwise we
+  will confuse our will with the will of others." Subjectivity is the
+  positive z axis, and the registry's refusal of shared places is the blind
+  spot.
+- **A loop that acts.** `output()` is an operation of the same menu as
+  `attend()`.
+
+What it does not hold: an output does not change what is next seen. Until
+that circle is closed there is no contingency between act and sight, and
+neither the second step nor the third can be asked of any configuration. An
+Animus should be expected to show the first step and the second, and not the
+third.
+
+### Open
+
+- What in the model stands for the self: the body's place alone, or a
+  concept of it that a mind with symbols could name.
+- Whether a mind that passes must have symbols. By the line drawn in the
+  section above (symbols, not recursion), the animals that pass are evidence
+  either that the third step can be had without them or that those animals
+  have something of order one.
+- The confusion Alec names, of one's own will with the will of others, as a
+  fault of structure, and what it would be to build a mind that cannot make
+  it or cannot avoid it.
+
+References: Gallup, G. G. (1970), "Chimpanzees: self-recognition", *Science*
+167: 86--87. Plotnik, J. M., de Waal, F. B. M. and Reiss, D. (2006),
+"Self-recognition in an Asian elephant", *PNAS* 103: 17053--17057. Prior,
+H., Schwarz, A. and Güntürkün, O. (2008), "Mirror-induced behavior in the
+magpie (*Pica pica*): evidence of self-recognition", *PLoS Biology* 6: e202.
+Kohda, M. et al. (2019), "If a fish can pass the mark test, what are the
+implications for consciousness and self-awareness testing in animals?",
+*PLoS Biology* 17: e3000021. Broom, D. M., Sena, H. and Moynihan, K. L.
+(2009), "Pigs learn what a mirror image represents and use it to obtain
+information", *Animal Behaviour* 78: 1037--1041. Written from memory on
+2026-12-05 and not checked against the sources.
+
 ## Summary
 
 | WikiOracle | Category | Buddhist Epistemology | Sanskrit |
