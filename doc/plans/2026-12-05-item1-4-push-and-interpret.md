@@ -597,6 +597,45 @@ operators of an age.
 
 Steps 1 to 6 do not need item 1.3. Steps 7 and 8 do.
 
+## 4a. A design note from Alec after this plan was written (2026-12-05)
+
+It bears on the compilation stage (steps 5 and 8) and on `output`. Nothing is built from
+it. His words:
+
+> "Before we were building the tree by writing operators and push()ing words that we
+> found. The execution of that WFF is thought, pop()ing words in order. That will reduce the
+> tree to an M0 or M1. So if words happen as that pushing and popping (which makes it a FIFO
+> instead of a stack), perhaps we can model output() as something that does a pop(), but that
+> executes it on the output network rather than the thought network."
+
+The relaying session's reading, not his words:
+- Reading builds the formula (operators placed, words pushed). Thought is its execution:
+  the formula is taken from the front in the order it was written and applied stage by
+  stage (his earlier VP1 NP2 NP1, then VP2 NP1, then S), ending in one idea (M0) or one
+  relation (M1).
+- `output()` is the same taking-from-the-front, run through the output network (the
+  operator's generate form, which item 1.3 gives each operator beside its compose form)
+  in place of the thought network. So output is not a separate walk over a finished
+  field; it is a pop that emits.
+- Because the order out is the order in, pushing words and then outputting says them back
+  in order: the echo lesson is the smallest test of it.
+
+Questions for Alec that this raises, none decided:
+- (a) Does one `output()` take one element (one terminal emitted and one operator charged,
+  as the generate `output` action of the output walk emits one terminal today,
+  `bin/Generative.py:780`), or the whole formula?
+- (b) Does an output pop consume what it takes, so that what is said is no longer there to
+  be thought, or does it read without removing?
+- (c) After thought has reduced the formula to one M0 or M1, what does an output pop emit
+  from it: the generate forms unfolding it into a sequence?
+- (d) Execution strictly from the front needs the result of a stage put back at the front
+  (VP2 in his example), which is a stack at the front of a queue. How would `STMChunks`
+  hold that with nodes and seats as now, given his ruling that the tree stays unreduced
+  until the understanding stage?
+- (e) How does this meet `TreeEvaluation.evaluate`, which computes every node at once from
+  the leaves up, and the existing output walk and thought rule (`output.thought`), each of
+  which it would replace or become?
+
 ## 5. Open questions for Alec
 
 1. During the loop, is an operator's node linked to what fills its seats as each is pushed

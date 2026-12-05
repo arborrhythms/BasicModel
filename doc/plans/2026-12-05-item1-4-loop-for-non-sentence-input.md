@@ -439,13 +439,30 @@ behavioral sequences." The relaying session's reading, not his words:
   `done`, so every path has an answer and the gradient of its error. The forced `output`
   pays the operator's cost and one more `operatorCost` (twice a chosen one): no new
   constant, and the chooser has a reason to take it itself.
-- Silence scored as an output of zeros (`Models._output_target_cost`, the branch for no
-  bytes made) cannot then occur and is retired with the step if nothing else reaches it.
+- Silence scored as an output of zeros is kept as a meaning and moves into the output
+  layer. Alec, 2026-12-05: "Silence scored as all zeros is great, but where would that
+  error be introduced if not in the output layer?" With the forced call the output layer
+  runs for every path: a row that read nothing emits about zero and gets about that same
+  error, now with a gradient through the layer and what the row read. What goes is only
+  the special case outside the layer that writes a constant empty answer
+  (`Models._output_target_cost`, the branch for no bytes made, `bin/Models.py:10256-10260`),
+  and only if the forced call makes it unreachable.
 - `Language.operator_ceiling` counts the forced `output` at its doubled cost, so MAX_N and
   the answer's weight (`WholePaths.answer_part`) stay above the most a path can pay.
 - In the order of learning `output` opens at 1.0 (`data/lessons/age-chart.json`, the first
   row's `opens`), which stands; before it opens a row cannot choose it and pays the forced
   one's cost on every path alike.
+
+A design note from Alec for this step, 2026-12-05, not built and not yet a ruling on how:
+"Before we were building the tree by writing operators and push()ing words that we
+found. The execution of that WFF is thought, pop()ing words in order. That will reduce the
+tree to an M0 or M1. So if words happen as that pushing and popping (which makes it a FIFO
+instead of a stack), perhaps we can model output() as something that does a pop(), but that
+executes it on the output network rather than the thought network." The relaying session's reading and the questions it raises
+for him (one element or the whole formula for each `output()`; whether an output pop
+consumes; what it emits from a reduced M0 or M1; how the result of a stage is put back at
+the front; how it meets `TreeEvaluation.evaluate`, the output walk and `output.thought`)
+are set out in `doc/plans/2026-12-05-item1-4-push-and-interpret.md`, section 4a.
 
 **After every step:** the set of files the hand-off lists under "Picking this up", and one
 note in the hand-off of what was built and what differs.
