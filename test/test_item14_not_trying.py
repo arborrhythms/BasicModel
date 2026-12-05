@@ -46,8 +46,8 @@ def test_b_the_graded_term_and_its_gradient():
     logits = torch.tensor([[0.3, 0.1], [0.2, 0.5]], requires_grad=True)
     first_done = logits.softmax(-1)[:, 1]
     language = NS(not_trying_cost=256.)
-    observation = dict(operators=LoopOperators(torch.tensor([0, 2]), first_done))
-    count = torch.tensor([0., 3.])
+    observation = dict(operators=LoopOperators(torch.tensor([0, 2]), torch.tensor([1, 1]), first_done))
+    count = torch.tensor([1., 4.])
     value = not_trying(language, observation, count, torch.zeros(2))
     assert value.detach().tolist() == [256., 0.]
     value.sum().backward()
@@ -58,20 +58,20 @@ def test_b_the_graded_term_and_its_gradient():
     stepped = (logits - 1e-3 * logits.grad).softmax(-1)[:, 1]
     assert (stepped < p).all()
     # Where done was not chosen against another operator, nothing is graded.
-    flat = not_trying(language, dict(operators=LoopOperators(torch.tensor([0]), torch.zeros(1))),
+    flat = not_trying(language, dict(operators=LoopOperators(torch.tensor([0]), torch.zeros(1), torch.zeros(1))),
                       torch.tensor([0.]), torch.zeros(1))
     assert flat.tolist() == [256.] and not flat.requires_grad
 
 
-def test_c_looks_and_words_count_as_operators():
+def test_c_looks_done_and_words_count_as_operators():
     from SentenceLooks import LoopOperators
     from WholePaths import operator_count
     language = NS(_generate_binary_ops=(None,), _generate_unary_ops=(None,))
     like = torch.zeros(2)
     looks = dict(application_count=torch.tensor([1, 0]),
-                 operators=LoopOperators(torch.tensor([2, 0]), torch.zeros(2)),
+                 operators=LoopOperators(torch.tensor([2, 0]), torch.tensor([1, 0]), torch.zeros(2)),
                  arrival_count=torch.tensor([1, 0]))
-    assert operator_count(language, looks, None, like).tolist() == [3., 0.]
+    assert operator_count(language, looks, None, like).tolist() == [4., 0.]
     words = dict(application_count=torch.tensor([1, 0]), arrival_count=torch.tensor([2, 1]))
     assert operator_count(language, words, None, like).tolist() == [3., 1.]
     trace = (torch.tensor([[0, 1, 2, -1], [2, -1, -1, -1]]),)
@@ -97,8 +97,9 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
         tmp_path, monkeypatch, eager_reading):
     """With ``attend`` and ``done`` running, a sentence read with no look
     and read with one look that finds nothing (both forced from outside, in
-    the test only): the first takes no operator and pays MAX_N; the second
-    pays C(O) for its look and costs less."""
+    the test only): the first takes ``done`` alone and pays MAX_N with
+    C(O) for it; the second pays C(O) for its look and for its ``done``
+    and costs less."""
     import Attention
     from Assessment import begin_echo_lesson
     from test_item14_single_output import running, forced_looks
@@ -127,9 +128,10 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
                   '| operators', path['operators'])
             costs[looks] = path
         none = model.languageSpace.not_trying_cost
-        assert float(costs[0]['not_trying'][0]) == none and costs[0]['operators'] == 0.
+        charge = model.languageSpace.operator_cost
+        assert float(costs[0]['not_trying'][0]) == none and costs[0]['operators'] == charge
         assert float(costs[1]['not_trying'][0]) == 0.
-        assert costs[1]['operators'] == model.languageSpace.operator_cost
+        assert costs[1]['operators'] == 2 * charge
         assert costs[1]['cost'] < costs[0]['cost']
     finally:
         model.End()

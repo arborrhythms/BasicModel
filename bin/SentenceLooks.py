@@ -354,14 +354,15 @@ class LookInputs(NamedTuple):
 class LoopOperators(NamedTuple):
     """A path's compose loop as its cost reads it (:meth:`Looks.operators`)."""
     looks: torch.Tensor
+    dones: torch.Tensor
     first_done: torch.Tensor
 
 
 class Looks:
     """One path's looks and grammar decisions; words arrive on demand."""
-    def __init__(self, model, walk, sid, present, *, prior=None, draw=None, kept=None, hold=None):
+    def __init__(self, model, walk, sid, present, *, prior=None, draw=None, hold=None):
         self.model, self.walk, self.sid, self.present = model, walk, sid, present
-        self.prior, self.draw, self.kept = prior, draw, kept
+        self.prior, self.draw = prior, draw
         # One choice of the compose loop at each round (attend or done),
         # and one decision at each look taken.
         self._opening = None
@@ -454,15 +455,11 @@ class Looks:
         slot = torch.as_tensor(turn, device=index.device).clamp_max(count - 1).reshape(1)
         action = previous['action'].index_select(0, slot)[0]
         bias = previous['biased'].index_select(0, slot)[0]
-        if looks.kept is not None:
-            replay_grammar = looks.present & (turn < count)
-            masked_action = torch.full((len(index),), -1, dtype=torch.long, device=index.device)
-        else:
-            at = looks.draw.get('interpret_round', torch.full_like(index, -1))
-            replay_grammar = ((turn < count)
-                              & ((looks.draw['attention_round'] < 0) | (turn < looks.draw['attention_round']))
-                              & ((at < 0) | (turn < at)))
-            masked_action = torch.where((turn < count) & (at == turn), action, -1)
+        at = looks.draw.get('interpret_round', torch.full_like(index, -1))
+        replay_grammar = ((turn < count)
+                          & ((looks.draw['attention_round'] < 0) | (turn < looks.draw['attention_round']))
+                          & ((at < 0) | (turn < at)))
+        masked_action = torch.where((turn < count) & (at == turn), action, -1)
         replay_action = torch.where(replay_grammar, action, -1)
         replay_branch = replay_grammar | (masked_action != -1)
         replay_bias = torch.where(replay_branch, bias.long(), -1)
@@ -772,8 +769,11 @@ class Looks:
         """What the cost of the path reads of its compose loop
         (``WholePaths.operator_count``, ``WholePaths.not_trying``): the
         looks taken in each row ``[B]`` (``attend`` or a fragment at a
-        round, a look that found nothing among them; ``done`` is no look),
-        and the probability the first round put on ``done`` ``[B]``, with
+        round, a look that found nothing among them; ``done`` is no look);
+        the ``done`` that ended each row ``[B]``, one in every row of the
+        sentence, chosen or forced at its last action (a row that pays for
+        ``done`` only where it chose it would find it cheaper not to; Alec,
+        2026-12-04); and the probability the first round put on ``done`` ``[B]``, with
         its gradient on the compose chooser's scores; zero where ``done``
         was not chosen against another operator there. None where the
         loop took no round."""
@@ -781,13 +781,13 @@ class Looks:
             return None
         history = self._compose_rounds.history
         looks = ((history.action == 0) | (history.fragment >= 0)).sum(0)
+        dones = ((history.action == 1).any(0) & self.present).long()
         first = history.logits[0].softmax(-1)[:, 1]
-        return LoopOperators(looks, torch.where(history.eligible[0], first, 0.))
+        return LoopOperators(looks, dones, torch.where(history.eligible[0], first, 0.))
 
     def _round_options(self, turn):
         """What this round's choice replays of the path it departs from
-        (``self.prior``): on the kept path every round; on an explored path
-        every round up to the departure, the round of a departure at this
+        (``self.prior``): every round up to the departure, the round of a departure at this
         round masked (the other operator taken)."""
         if self.prior is None or self.prior._compose_rounds is None:
             return {}
@@ -797,8 +797,6 @@ class Looks:
         actions = prior.history.action
         slot = turn.clamp_max(actions.shape[0] - 1).reshape(1)
         old = torch.where(turn < prior.turn, actions.index_select(0, slot)[0], -1)
-        if self.kept is not None:
-            return dict(replay_action=torch.where(self.present, old, -1))
         none = torch.full_like(old, -1)
         at_attention = self.draw['attention_round']
         at_interpret = self.draw.get('interpret_round', none)

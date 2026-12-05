@@ -1296,16 +1296,17 @@ with the last term graded. The production cost
 (`WholePaths.operator_count`, term `operator.application`) is C(O),
 `operatorCost`, for each operator the path took: each look of the compose
 loop, `attend` or a fragment, a look that found nothing among them (where no
-look reads, each word that arrived), each compose application and each
-generated one. `done` and a STOP cost nothing. MAX_N
+look reads, each word that arrived), each compose application, each
+generated one, and the `done` that ends the loop, which every sentence
+pays, chosen or forced at its last action. A STOP costs nothing. MAX_N
 (`LanguageSpace.not_trying_cost`) is the least power of two above MAX_O ×
 C(O), where MAX_O (`Language.operator_ceiling`) is the most operators a
 sentence's path can count, read from the budgets that bound them: the more
-of `attentionBudget` and `serialWordCapacity` for the reading, three compose
-choices for each word and two for each STM slot at the close
-(`stmCapacity`), and `generateBudget` for the output. With the shipped
-settings MAX_O is 1072 and MAX_N 2048. The term `compose.not_trying`
-(`WholePaths.not_trying`) is MAX_N on a path that took no operator and zero
+of `attentionBudget` (a round of the compose loop, a look or a rule) and
+`occurrenceCapacity` (a word arriving where no look reads it), one for
+`done`, and `generateBudget` for the output. With the shipped settings MAX_O is 289
+and MAX_N 512. The term `compose.not_trying`
+(`WholePaths.not_trying`) is MAX_N on a path that took no operator but `done` and zero
 on one that took one; its gradient is that of MAX_N × the probability the
 compose loop's first round put on `done`, the expected value of the term,
 so the gradient lowers the choice of taking nothing and a path that tries

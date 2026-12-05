@@ -214,10 +214,11 @@ The order of work, and where it stands:
         (`test_item14_loop_takes_rules`: `test_done_is_the_one_end…`,
         `test_a_sentence_ends_by_done…`, `test_a_row_out_of_turns…`). What the ruling does
         not yet meet:
-        - `done` pays no operator cost. `WholePaths.operator_count` counts "never `done` or a
-          STOP", and `not_trying` charges MAX_N where that count is zero, so counting `done`
-          would end that charge. As every row now ends by `done`, charging it would add the
-          same `operatorCost` to every path. Alec's words suppose it is charged; not changed.
+        - `done` is charged (built 2026-12-05): `Looks.operators` counts the `done` that ended
+          each row of the sentence, chosen or forced, `WholePaths.operator_count` adds it, and
+          `not_trying` charges MAX_N where the count less that `done` is zero. Every path pays
+          the same `operatorCost` for it, so calling it early is not dearer than being forced
+          to it. `Language.operator_ceiling` counts one more operator for it.
         - Under `* -done`, `done` is taken (the action is recorded and the row closes) though
           its flag is down. The flag only keeps it off a choice against another operator
           (but for the close's, beside the rules, where the close could stop); there is
@@ -318,10 +319,12 @@ The order of work, and where it stands:
      reading of what a round could take. Not yet settled by the ruling: the closing's
      deadline and its `stranded` case compare the same number with what the tree must still
      reduce; with turns left they would force a reduction only at the row's last turns.
-   - Still owed from the ruling on `done`: `done` pays no operator cost
-     (`WholePaths.operator_count` counts "never `done` or a STOP"), which the ruling supposes
-     ("otherwise it would be cheaper not to call it (with the operation penalty)"). Counting
-     it also touches `not_trying`, which charges MAX_N where the count is zero.
+   - The ruling on `done` supposes it is charged ("otherwise it would be cheaper not to call
+     it (with the operation penalty)"): built 2026-12-05, see the note under the ruling.
+     Decided without a ruling: the forced `done` of a row out of turns is charged like a
+     chosen one, and it stands at the round after the row's last turn, so a row can take
+     `attentionBudget` looks or rules and then `done` (the limit is not lowered by one to
+     make room for it).
    - Measured with the limit in place (2026-12-04, the small canonical model of
      `test_item18_expect.lesson`, the taught cut, greedy path, turn limit 32):
 

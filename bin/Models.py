@@ -21521,7 +21521,6 @@ class BasicModel(BaseModel):
             from PrependedSymbols import refresh_words
             refresh_words(self, sid)
             word_slots = torch.arange(W, device=words.device)
-            cache = {}
             if not self.grammar_phases.vector:
                 for w in range(W):
                     gate = active[:, w]
@@ -21532,8 +21531,7 @@ class BasicModel(BaseModel):
                     forecast = forecast_percept(self, gate)
                     payload, sub = perceive(words[:, w:w + 1], gate[:, None], index, None, sub)
                     payload, sym = symbolize(payload, empty_feedback, index, None, sym)
-                    payload = observe_percept(self,forecast,payload,sub,w,gate)
-                    cache[w] = (index, payload, sub[3:9] if native_support else (), gate)
+                    observe_percept(self,forecast,payload,sub,w,gate)
             self._open_sentence_slot = sid
             from PrependedSymbols import stage as prepend_symbols
             resolver = self._concept_owner().components.reference_close
@@ -21670,26 +21668,23 @@ class BasicModel(BaseModel):
                 opening_expected, opening_loss = self._percept_expected, self._percept_arrival_loss
             opening_sub, opening_sym = sub, sym
             native_paths, native_carries = [], []
-            def compose(cached, exploit, *, kept=None, fork=fork):
+            def compose(exploit, *, fork=fork):
                 nonlocal sub, sym
                 native_path = None
                 if speculative:
                     # The perceived payload included a forecast from the previous
                     # walk. Recompute it from this candidate's observations.
-                    cached = {}
                     sub, sym = opening_sub, opening_sym
                     native_path = NativeReading(self.percept_expectation, opening_history, opening_expected, opening_loss)
                     native_path.publish(self)
                     native_paths.append(native_path)
                 nonlocal greedy_attention
                 self.inputSpace._ar_grammar_leaf_mask = source_leaf_mask
-                if kept is not None:
-                    fork = None
-                self._sentence_trial = 'kept' if kept is not None else 'exploit' if exploit is None else 'explore'
+                self._sentence_trial = 'exploit' if exploit is None else 'explore'
                 self._sentence_pullback = None
                 from ModelAttention import handoff
-                reading = greedy_attention if kept is None else kept['attention']
-                reading_walk = greedy_walk if kept is None and exploit is None else None
+                reading = greedy_attention
+                reading_walk = greedy_walk if exploit is None else None
                 if exploit is not None:
                     self._publish_sentence_scratch(exploit)
                     trace = self._reconstruction_stack()
@@ -21735,8 +21730,7 @@ class BasicModel(BaseModel):
                         saturation=self.expectation_saturation,
                         _regions=getattr(self, '_compiled_sentence_regions', None))
                     self._sentence_symbol_field = symbol_field
-                    if kept is None:
-                        field_trials.append(field)
+                    field_trials.append(field)
                     from Generative import LiveConstituents
                     compound_field = LiveConstituents(self._sentence_primed_bank.codes,
                         self._sentence_primed_bank.terminal_valid, self.conceptualSpace.stm.capacity)
@@ -21750,8 +21744,7 @@ class BasicModel(BaseModel):
                             compound_field.restore(fork.inverse_prefix,fork.selected)
                         elif not torch.compiler.is_compiling() and bool(fork.selected.any()):
                             raise RuntimeError('a compose fork lost its inverse candidate prefix')
-                    if kept is None:
-                        compound_trials.append(compound_field)
+                    compound_trials.append(compound_field)
                     if fork is not None:
                         fork.inverse_candidates=compound_field
                     self._sentence_inverse_candidates = compound_field
@@ -22036,7 +22029,7 @@ class BasicModel(BaseModel):
                         return slot
                     looks = Looks(self,reading_walk,sid,present,
                         prior=None if exploit is None else look_trials[0],
-                        draw=None if exploit is None else draw,kept=kept,hold=hold)
+                        draw=None if exploit is None else draw,hold=hold)
                     # Each path reads its own parse: the STM its trial restored
                     # and its own words have shifted and reduced since.
                     # The one loop takes the grammar's rounds, for every
@@ -22109,9 +22102,7 @@ class BasicModel(BaseModel):
                         _b_map = _lang._cs_binary_rule_ids
                     path = (path[0], self._materialize_compose_trace(
                         path[1], round_log_ref[0], _b_map, _u_map, reset_mask=round_reset_mask), path[2])
-                if kept is not None and field is not None:
-                    self.inputSpace._ar_grammar_leaf_mask = field.grammar_leaves(source_leaf_mask)
-                if kept is None and self._sentence_training and torch.is_grad_enabled():
+                if self._sentence_training and torch.is_grad_enabled():
                     pending_steps.append((self._sentence_trial, self._sentence_pullback, path))
                 if speculative:
                     native_carries.append((sub, sym))
@@ -22202,7 +22193,7 @@ class BasicModel(BaseModel):
             try:
                 supervised_sentence = bool(self.inputSpace.data.has_supervised_outputs)
                 with trial_scope():
-                    first = compose(cache, None)
+                    first = compose(None)
                     if supervised_sentence and single and self.explore_paths:
                         from WalkTrials import ThoughtTrialState
                         entry_state = ThoughtTrialState(self)
@@ -22232,7 +22223,7 @@ class BasicModel(BaseModel):
                     reading = reading_flags[path_index]
                     with trial_scope(reuse=not reading):
                         if reading:
-                            candidate = compose(cache, first)
+                            candidate = compose(first)
                         else:
                             candidate = first
                             if speculative:

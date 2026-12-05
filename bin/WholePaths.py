@@ -183,10 +183,11 @@ def answer_cost(model, construction, thoughts, questions, active, registry, *, s
 
 
 def operator_count(language, observation, output_trace, like):
-    """The operators this path took, never ``done`` or a STOP: its reading
-    operators (each look of the compose loop, one that found nothing among
-    them, :meth:`SentenceLooks.Looks.operators`; where no look reads, each
-    word that arrived), its compose applications and its generated ones."""
+    """The operators this path took, never a STOP: its reading operators
+    (each look of the compose loop, one that found nothing among them,
+    :meth:`SentenceLooks.Looks.operators`; where no look reads, each word
+    that arrived), the ``done`` that ended its loop, its
+    compose applications and its generated ones."""
     programs = observation.get('entries', ())
     count = observation.get('application_count')
     if count is None:
@@ -198,7 +199,7 @@ def operator_count(language, observation, output_trace, like):
     else:
         count = count.to(like)
     loop = observation.get('operators')
-    reading = loop.looks if loop is not None else observation.get('arrival_count')
+    reading = loop.looks + loop.dones if loop is not None else observation.get('arrival_count')
     if reading is not None:
         count = count + reading.to(count)
     if output_trace is not None:
@@ -217,14 +218,15 @@ def application_cost(language, observation, output_trace, like):
 def not_trying(language, observation, count, like):
     """The cost of taking no operator, graded in the loop's choice. Its
     value is MAX_N (``LanguageSpace.not_trying_cost``) where the path took
-    none (``count`` zero) and zero where it took one; its gradient is that
+    none but ``done`` (``count`` less the loop's ``done`` zero) and zero
+    where it took one; its gradient is that
     of MAX_N × the probability the compose loop's first round put on
     ``done`` (:meth:`SentenceLooks.Looks.operators`), which is the
     expected value of the first, so the gradient lowers the choice of
     taking nothing."""
     loop = observation.get('operators')
     chance = like.new_zeros(len(like)) if loop is None else loop.first_done.to(like)
-    none = count.eq(0).to(like)
+    none = (count if loop is None else count - loop.dones.to(count)).eq(0).to(like)
     # The difference is taken first: it is exactly zero, so the value is
     # MAX_N or nothing with no rounding from the chance.
     return language.not_trying_cost * (none + (chance - chance.detach()))

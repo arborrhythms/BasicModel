@@ -6526,11 +6526,12 @@ def operator_ceiling():
     reading operator a round of the compose loop (``attentionBudget``) or a
     word arriving where no look reads it (``occurrenceCapacity``), whichever
     is more (a compose rule is a round of that loop, so the rounds cover
-    it); and the output's trips (``generateBudget``)."""
+    it); the ``done`` that ends the loop; and the output's trips
+    (``generateBudget``)."""
     rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=32) or 0)
     words = int(TheXMLConfig.get('architecture.occurrenceCapacity'))
     trips = int(TheXMLConfig.get('architecture.generateBudget', default=32))
-    return max(rounds, words) + trips
+    return max(rounds, words) + 1 + trips
 
 
 def configured_not_trying_cost():

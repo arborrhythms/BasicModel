@@ -106,7 +106,7 @@ def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path,
         paths = rounds(monkeypatch)
         read(model, 'alpha gamma', training=True)
         greedy = [path for path in paths if path.prior is None]
-        explored = [path for path in paths if path.prior is not None and path.kept is None]
+        explored = [path for path in paths if path.prior is not None]
         print('greedy', [[int(c['action'][0]) for c in p.rounds] for p in greedy],
               'explored', [[int(c['action'][0]) for c in p.rounds] for p in explored])
         assert greedy and explored and drawn
