@@ -349,12 +349,15 @@ def test_memory_hierarchy_and_m0_m1_representations():
         LTM1,
         MediumTermMemory,
         Memory,
+        MTM0,
+        MTM1,
         ShortTermMemory,
         STM0,
         STM1,
         STMChunks,
         StagedIdeas,
     )
+    import copy
     import util
 
     util.init_config()
@@ -362,31 +365,55 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert issubclass(MediumTermMemory, Memory)
     assert issubclass(LTM0, Memory)
     assert Memory.Ideas is IdeaRows and Memory.Relations is LTM1
+    assert issubclass(MTM0, Memory.Ideas) and issubclass(MTM1, Memory.Relations)
     assert ShortTermMemory.memory_tier == "stm"
     assert MediumTermMemory.memory_tier == "mtm"
     assert LTM0.memory_tier == "ltm"
     assert StagedIdeas.memory_tier == "mtm"
+    assert MTM0.memory_tier == "mtm"
 
     assert set(STMChunks.M0_FIELDS) | set(STMChunks.M1_FIELDS) == set(STMChunks.FIELDS)
     assert set(STMChunks.M0_FIELDS).isdisjoint(set(STMChunks.M1_FIELDS))
 
-    # Phase 3: MediumTermMemory token typing/promotion ledger as Memory.Relations (M1).
+    # Phase 3: MediumTermMemory token/name/pending/sighting/placement ledgers via MTM0/MTM1.
     mtm = MediumTermMemory(8, n_vectors=16)
+    assert isinstance(mtm.m0_tokens, MTM0) and isinstance(mtm.m0_tokens, Memory.Ideas)
+    assert isinstance(mtm.m0_placements, MTM0)
     assert isinstance(mtm.m1_tokens, Memory.Relations)
+    assert isinstance(mtm.m1_pending, Memory.Relations)
+    assert isinstance(mtm.m1_sightings, Memory.Relations)
     occ = ("ltm", "stm-v1", 0)
     tok = mtm.open(occ, kind=5, when=1, value=torch.ones(4, device="cpu"))
     tid = mtm.entries[tok].transient
     assert tid is not None
+    assert len(mtm.m0_tokens) == 1
     assert mtm.m1_tokens.find((SYMBOL, int(tid)), (SYMBOL, 5)) is not None
+    assert mtm.m1_tokens.find((OCCURRENCE, 0), (SYMBOL, int(tid))) is not None
 
     mtm.promote(tok, 7)
     assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
     assert mtm.m1_tokens.find((SYMBOL, int(tid)), (SYMBOL, 5)) is None
+    assert mtm.m1_tokens.find((OCCURRENCE, 0), (SYMBOL, 7)) is not None
+
+    from Meaning import ConceptualMeaning
+    mtm.hold_pending(occ, ConceptualMeaning.from_description(torch.ones(4, device="cpu"), role_refs=(occ, None, None), bindings={'_open_references': (('referent', 0),)}))
+    assert len(mtm.m1_pending) == 1
+    assert mtm.sight(42, 9) == 1
+    assert len(mtm.m1_sightings) == 1
+    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 1)) is not None
+    mtm.record_placement_context(0, object(), 13)
+    assert len(mtm.m0_placements) == 1
+    assert mtm.m0_placements.row_name(0) == 0
+
+    copied_entries = copy.deepcopy(mtm.entries)
+    assert type(copied_entries) is dict and tok in copied_entries
 
     saved_state = mtm.state()
     mtm.forget(occ)
+    assert len(mtm.m0_tokens) == 0
     assert len(mtm.m1_tokens) == 0
     mtm.restore(saved_state)
+    assert len(mtm.m0_tokens) == 1
     assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
 
     # Phase 4: ShortTermMemory lossless (STM0, STM1) projection from STMChunks.

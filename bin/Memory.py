@@ -3419,6 +3419,56 @@ class _AccessClockTensorMap(collections.abc.MutableMapping):
         return {k: v.copy() for k, v in self._rows.items()}
 
 
+class _SyncedLedgerDict(dict):
+    """Host dictionary view that marks MTM's M0/M1 ledgers dirty on mutation."""
+
+    def __init__(self, initial=(), *, owner=None, **kwargs):
+        super().__init__(initial, **kwargs)
+        object.__setattr__(self, '_mtm_owner', None if owner is None else weakref.ref(owner))
+
+    def _dirty(self):
+        ref = self.__dict__.get('_mtm_owner')
+        owner = None if ref is None else ref()
+        if owner is not None:
+            owner.mark_ledgers_dirty()
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self._dirty()
+
+    def __delitem__(self, key):
+        super().__delitem__(key)
+        self._dirty()
+
+    def pop(self, key, *args):
+        res = super().pop(key, *args)
+        self._dirty()
+        return res
+
+    def popitem(self):
+        res = super().popitem()
+        self._dirty()
+        return res
+
+    def clear(self):
+        super().clear()
+        self._dirty()
+
+    def setdefault(self, key, default=None):
+        missing = key not in self
+        res = super().setdefault(key, default)
+        if missing:
+            self._dirty()
+        return res
+
+    def update(self, *args, **kwargs):
+        super().update(*args, **kwargs)
+        self._dirty()
+
+    def __deepcopy__(self, memo):
+        return copy.deepcopy(dict(self), memo)
+
+
 class MediumTermMemory(Memory):
     memory_tier = 'mtm'
     """References form a path across kept closes; values are computed on read.
@@ -3438,11 +3488,11 @@ class MediumTermMemory(Memory):
         self.horizon = horizon
         self._close_ticks = _StreamClockTensorMap()
         self._access_clocks = _AccessClockTensorMap(capacity=self.capacity)
-        self.entries = {}
-        self.names = {}
-        self.pending = {}
+        self._entries = _SyncedLedgerDict(owner=self)
+        self._names = _SyncedLedgerDict(owner=self)
+        self._pending = _SyncedLedgerDict(owner=self)
         self.pending_step = 0
-        self._placement_contexts = {}
+        self._placement_contexts_map = _SyncedLedgerDict(owner=self)
         self.field_width = min(256, int(n_vectors)) if field_width is None else int(field_width)
         # The parthood bar (conceptMatchPart) is set by the owner from the
         # model's configuration; a pool without one matches only by the
@@ -3450,17 +3500,67 @@ class MediumTermMemory(Memory):
         self.match_part = None if match_part is None else float(match_part)
         self.mint_count = int(mint_count)
         # The readings of each form not yet nominated, by reading.
-        self.sightings = {}
+        self._sightings = _SyncedLedgerDict(owner=self)
         if (self.field_width < 1 or self.mint_count < 1
                 or (self.match_part is not None and not 0 < self.match_part <= 1)):
             raise ValueError('invalid familiar-tier construction bounds')
         self.candidate_counter = 0
+        self._ledger_dirty = False
         # One reserved id for each possible unpromoted MTM token. These lie
         # beyond nVectors, never in the codebook, and are reused only after
         # their owner expires or acquires a durable symbol.
         self.register_buffer('transient_ids', torch.arange(int(n_vectors), int(n_vectors)+self.capacity, dtype=torch.long, device='cpu'), persistent=False)
         self.register_buffer('transient_used', torch.zeros(self.capacity, dtype=torch.bool, device='cpu'), persistent=False)
+        object.__setattr__(self, '_token_ideas', MTM0(max(1, WHERE_WIRES), self.capacity, percept_width=0, relation_capacity=max(64, 4 * self.capacity)))
         object.__setattr__(self, '_token_relations', Memory.Relations(max(64, 4 * self.capacity)))
+        object.__setattr__(self, '_pending_relations', Memory.Relations(max(64, 2 * self.capacity)))
+        object.__setattr__(self, '_sighting_relations', Memory.Relations(max(64, 4 * self.capacity)))
+        object.__setattr__(self, '_placement_ideas', MTM0(max(1, WHERE_WIRES), max(16, self.capacity), percept_width=0, relation_capacity=8))
+
+    @property
+    def entries(self):
+        return self._entries
+
+    @entries.setter
+    def entries(self, value):
+        self._entries = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    @property
+    def names(self):
+        return self._names
+
+    @names.setter
+    def names(self, value):
+        self._names = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    @property
+    def pending(self):
+        return self._pending
+
+    @pending.setter
+    def pending(self, value):
+        self._pending = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    @property
+    def sightings(self):
+        return self._sightings
+
+    @sightings.setter
+    def sightings(self, value):
+        self._sightings = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    @property
+    def _placement_contexts(self):
+        return self._placement_contexts_map
+
+    @_placement_contexts.setter
+    def _placement_contexts(self, value):
+        self._placement_contexts_map = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
 
     def _apply(self, fn):
         # Keep host transient bookkeeping tensors pinned to CPU across model.to(device).
@@ -3478,6 +3578,16 @@ class MediumTermMemory(Memory):
         return self.__dict__.get('_staged_ideas')
 
     @property
+    def m0_tokens(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_token_ideas')
+
+    @property
+    def m0_placements(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_placement_ideas')
+
+    @property
     def m1(self):
         return self.__dict__.get('_candidate_relations')
 
@@ -3487,20 +3597,78 @@ class MediumTermMemory(Memory):
 
     @property
     def m1_tokens(self):
+        self._ensure_mtm_ledgers()
         return self.__dict__.get('_token_relations')
 
-    @torch.no_grad()
-    def _sync_token_relations(self):
-        """Mirror MTM token typing (transient/symbol -> kind) in a canonical M1 table."""
-        needed = max(64, len(self.entries) * 2 + 8)
-        rel = self.__dict__.get('_token_relations')
-        if rel is None or rel.capacity < needed:
-            cap = max(needed, 4 * self.capacity, 2 * (0 if rel is None else rel.capacity))
-            rel = Memory.Relations(cap)
-            object.__setattr__(self, '_token_relations', rel)
-        else:
+    @property
+    def m1_pending(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_pending_relations')
+
+    @property
+    def m1_sightings(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_sighting_relations')
+
+    def mark_ledgers_dirty(self):
+        self._ledger_dirty = True
+
+    def _ensure_mtm_ledgers(self):
+        if self.__dict__.get('_ledger_dirty', False):
+            self._sync_mtm_ledgers()
+
+    @staticmethod
+    def _reset_relations_ledger(rel, needed):
+        cap_needed = max(64, int(needed))
+        if rel is None or rel.capacity < cap_needed:
+            return Memory.Relations(max(cap_needed, 2 * (0 if rel is None else rel.capacity)))
+        if len(rel):
             rel.retain(())
-        for entry in self.entries.values():
+        return rel
+
+    @torch.no_grad()
+    def _sync_mtm_ledgers(self):
+        """Mirror MTM entries, names, pending, sightings and placements into canonical MTM0/MTM1 tables."""
+        entries = self._entries
+        names = self._names
+        pending = self._pending
+        sightings = self._sightings
+        placements = self._placement_contexts_map
+
+        # 1. MTM0 token ideas table.
+        ideas = self.__dict__.get('_token_ideas')
+        needed_tokens = max(1, len(entries))
+        if ideas is None or ideas.capacity < needed_tokens:
+            ideas = MTM0(max(1, WHERE_WIRES), max(needed_tokens, self.capacity, 2 * (0 if ideas is None else ideas.capacity)),
+                         percept_width=0, relation_capacity=max(64, 4 * needed_tokens))
+            object.__setattr__(self, '_token_ideas', ideas)
+        elif len(ideas):
+            ideas.reset()
+        row_keys = {}
+        for row_i, (token_key, entry) in enumerate(entries.items()):
+            row_keys[token_key] = row_i
+            if torch.is_tensor(entry.where) and entry.where.numel():
+                vec = entry.where.detach().to('cpu', dtype=ideas.slots.dtype).reshape(-1)
+                ideas.slots[row_i].zero_()
+                take = min(vec.numel(), ideas.nDim)
+                ideas.slots[row_i, :take].copy_(vec[:take])
+            else:
+                ideas.slots[row_i].zero_()
+            ideas.trust[row_i] = 0.0 if entry.pending else 1.0
+            ideas.activity[row_i] = float(entry.count)
+            ideas.row_names[row_i] = row_i
+            sym_ref = entry.kind if (entry.kind is not None and 0 < int(entry.kind) != NULL_CONCEPT) else (
+                entry.symbol if (entry.symbol is not None and 0 < int(entry.symbol) != NULL_CONCEPT) else None)
+            ideas.referent[row_i, 0] = SYMBOL if sym_ref is not None else 0
+            ideas.referent[row_i, 1] = int(sym_ref) if sym_ref is not None else -1
+        ideas._write_count(len(entries))
+        ideas.clear_caches()
+        ideas.token_rows = row_keys
+
+        # 2. MTM1 token typing, promotion, and occurrence->token name edges.
+        rel = self._reset_relations_ledger(self.__dict__.get('_token_relations'), len(entries) * 2 + len(names) + 8)
+        object.__setattr__(self, '_token_relations', rel)
+        for entry in entries.values():
             anchor = entry.transient if entry.transient is not None else entry.symbol
             if anchor is None:
                 continue
@@ -3515,6 +3683,75 @@ class MediumTermMemory(Memory):
                 sym_id = int(entry.symbol)
                 if sym_id > 0 and sym_id != NULL_CONCEPT:
                     rel.add((SYMBOL, anchor_id), (SYMBOL, sym_id), truth_plus=1.0)
+        for occ_addr, name_obj in names.items():
+            if not (isinstance(occ_addr, tuple) and len(occ_addr) == 3 and isinstance(occ_addr[2], int) and occ_addr[2] >= 0):
+                continue
+            token_entry = entries.get(name_obj.token)
+            anchor = None if token_entry is None else (
+                token_entry.transient if token_entry.transient is not None else token_entry.symbol)
+            if anchor is None:
+                continue
+            anchor_id = int(anchor)
+            if 0 < anchor_id != NULL_CONCEPT:
+                rel.add((OCCURRENCE, int(occ_addr[2])), (SYMBOL, anchor_id),
+                        ref_kinds=(OCCURRENCE, SYMBOL), truth_plus=1.0)
+
+        # 3. MTM1 pending ledger.
+        p_rel = self._reset_relations_ledger(self.__dict__.get('_pending_relations'), len(pending) + 8)
+        object.__setattr__(self, '_pending_relations', p_rel)
+        p_offset = max([int(ref[2]) for ref in pending if isinstance(ref, tuple) and len(ref) == 3 and isinstance(ref[2], int) and ref[2] >= 0], default=-1) + 1
+        next_p = p_offset
+        for ref, (step, _meaning) in pending.items():
+            if isinstance(ref, tuple) and len(ref) == 3 and isinstance(ref[2], int) and ref[2] >= 0:
+                occ_id = int(ref[2])
+            else:
+                occ_id = next_p
+                next_p += 1
+            p_rel.add((OCCURRENCE, occ_id), (SYMBOL, max(1, int(step) + 1)),
+                      ref_kinds=(OCCURRENCE, SYMBOL), truth_plus=1.0)
+
+        # 4. MTM1 sightings ledger.
+        live_sightings = [(k, v) for k, v in sightings.items() if v]
+        s_rel = self._reset_relations_ledger(self.__dict__.get('_sighting_relations'), len(live_sightings) + 8)
+        object.__setattr__(self, '_sighting_relations', s_rel)
+        s_offset = max([int(k) for k, _ in live_sightings if isinstance(k, int) and not isinstance(k, bool) and k > 0], default=0) + 1
+        next_s = s_offset
+        for k, readings in live_sightings:
+            if isinstance(k, int) and not isinstance(k, bool) and k > 0:
+                key_id = int(k)
+            else:
+                key_id = next_s
+                next_s += 1
+            s_rel.add((SYMBOL, key_id), (SYMBOL, len(readings)), truth_plus=1.0)
+
+        # 5. MTM0 placement contexts ledger.
+        p_ideas = self.__dict__.get('_placement_ideas')
+        needed_places = max(1, len(placements))
+        if p_ideas is None or p_ideas.capacity < needed_places:
+            p_ideas = MTM0(max(1, WHERE_WIRES), max(16, needed_places, 2 * (0 if p_ideas is None else p_ideas.capacity)),
+                           percept_width=0, relation_capacity=8)
+            object.__setattr__(self, '_placement_ideas', p_ideas)
+        elif len(p_ideas):
+            p_ideas.reset()
+        for row_i, (batch_idx, (_ctx, pkey)) in enumerate(sorted(placements.items())):
+            p_ideas.slots[row_i].zero_()
+            p_ideas.trust[row_i] = 1.0
+            p_ideas.activity[row_i] = 1.0
+            p_ideas.row_names[row_i] = int(batch_idx) if isinstance(batch_idx, int) and batch_idx >= 0 else row_i
+            if isinstance(pkey, int) and not isinstance(pkey, bool) and 0 < pkey != NULL_CONCEPT:
+                p_ideas.referent[row_i, 0] = SYMBOL
+                p_ideas.referent[row_i, 1] = int(pkey)
+            else:
+                p_ideas.referent[row_i, 0] = 0
+                p_ideas.referent[row_i, 1] = -1
+        p_ideas._write_count(len(placements))
+        p_ideas.clear_caches()
+        self._ledger_dirty = False
+
+    @torch.no_grad()
+    def _sync_token_relations(self):
+        """Synchronize MTM token, name, pending, sighting, and placement M0/M1 tables."""
+        self._sync_mtm_ledgers()
 
     @property
     def pair_relations(self):
@@ -4745,7 +4982,9 @@ class StagedIdeas(LTM0):
 
 
 
-MTM0 = StagedIdeas
+class MTM0(StagedIdeas):
+    """Canonical MTM idea store (M0) for both staged ideas and token ledgers."""
+    memory_tier = 'mtm'
 class MTM1(LTM1):
     """Provisional kind-to-symbol entries in native relation slots.
 
