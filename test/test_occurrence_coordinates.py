@@ -94,16 +94,34 @@ import pytest
 import torch
 
 
-@pytest.fixture
-def model(tmp_path):
+def _built(tmp_path, **options):
     from test_packed_reconstruction_parity import build_model
-    owner = build_model(tmp_path, word_capacity=8)
+    owner = build_model(tmp_path, word_capacity=8, **options)
     try:
         yield owner
     finally:
         owner.End()
         owner.symbolSpace.soft_reset()
         torch._dynamo.reset()
+
+
+@pytest.fixture
+def model(tmp_path):
+    yield from _built(tmp_path)
+
+
+#: ``test_item18_expect.READING`` for the ladder grammar, whose compose
+#: unaries are ``non`` and ``null``: every operator but ``done`` and those.
+#: A model that has learned no grammar, offered a unary, may take it round
+#: after round until its turns are spent (Alec, 2026-12-05: "Babies babble.").
+LADDER_READING = '* -done -non -null'
+
+
+@pytest.fixture
+def reading_model(tmp_path):
+    """The model with its reading's operators named: it has learned no
+    grammar."""
+    yield from _built(tmp_path, rules=LADDER_READING)
 
 
 def test_a_symbol_has_no_address_in_the_where_registry(model):
@@ -129,8 +147,9 @@ def test_repeated_percept_occurrences_use_input_starts_and_one_time(model):
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
-def test_input_symbols_keep_their_word_starts_even_when_the_word_repeats(model, monkeypatch):
+def test_input_symbols_keep_their_word_starts_even_when_the_word_repeats(reading_model, monkeypatch):
     from What import What
+    model = reading_model
     text = 'cat cat sat'
     # The forms are words, nominated by MTM before this reading.
     from nomination_fixtures import nominated_forms
