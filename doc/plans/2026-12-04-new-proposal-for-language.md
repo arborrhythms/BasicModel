@@ -287,3 +287,17 @@ per context. The train, validation and test sets use different predicates.
 Changing which event a question names can change its answer under identical
 testimony. Passing the corpus construction test checks its labels and split.
 Learning this distinction requires evaluating a trained checkpoint.
+
+The education model enables linked-idea replay. A replayed M0 supplies
+its named symbols and their two lanes. The shared predictor reads the
+activated symbols at each order. An unnamed M0 can supply its stored
+point at order zero. During sequence recall each predicted field supplies
+the input to the next pass. The [sequence test](../../test/test_item13_sequence_learning.py)
+trains A→B and B→C in separate replay pairs. Starting with A alone,
+it recovers B on the against lane and then C on the for lane. This
+experiment supplies symbol identities and a two-step recall horizon.
+
+The December 4 CPU education run stopped at the held-out segmentation
+lesson. The boundary learner separated the space in *Add All* and also
+split letters within *After*. The runner therefore produced no checkpoint
+for assessing the learned modal vocabulary or comparing the four profiles.

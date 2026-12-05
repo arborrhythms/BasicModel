@@ -9,6 +9,7 @@
     <conceptBinding>aligned</conceptBinding><syntacticOrder>0</syntacticOrder>
     <mereologyRaise>true</mereologyRaise><serialObjectMeta>true</serialObjectMeta>
     <sentenceProtocol>false</sentenceProtocol>
+    <ideaTransitions>true</ideaTransitions>
     <occurrenceCapacity>128</occurrenceCapacity>
     <serialResidualPartCapacity>64</serialResidualPartCapacity>
     <!-- Long lessons may present many previously learned things in one look.
