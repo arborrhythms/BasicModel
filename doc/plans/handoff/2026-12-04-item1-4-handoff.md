@@ -382,6 +382,38 @@ The order of work, and where it stands:
      (1.8 §68.89). Whether some configuration admitted words there and composed is not known;
      if one did, it no longer composes. Decided by me, to be confirmed
      (`test_item14_loop_takes_rules::test_outside_a_sentence…`).
+     **Not the end state (Alec, 2026-12-05).** He does not accept "no sentence, so no loop".
+     His words: "So animus in particular? I've watched animus, he looks all around even if he
+     isn't thinking, so he must have an attention loop also (even if he doesn't use
+     language)." (Animus: `doc/Personalities.md`, order zero only, no symbols; not in `bin`
+     or `data`.) With his earlier ruling that a grammar may allow attention and output
+     without the operators that work on words, the direction is: the one loop runs for an
+     input whether or not it is a sentence of words, and with no word operators its menu is
+     attend, output and done. Not built. More of his words (2026-12-05): "it has an
+     opportunity to think and act, even if that is nonverbal. But 'words arriving' doesn't
+     happen; attention is directed via some conceptual activation, and the attention dictates
+     what animus sees (please remember animus is just a name for animal cognition, it's ok if
+     we don't have that model fully written yet). ... We would still be able to behaviorally
+     condition them, for example, of put them in front of a mirror and see what they do."
+     The reading of the session relaying it, not his: a round of the loop is conceptual
+     activation directing a look, and the look decides what is seen; a word is only what a
+     look finds where the attended place holds text, so nothing arrives except by a look, in
+     any configuration. Animus need not be built now. **Approved to build (Alec, 2026-12-05:
+     "Sounds great, please code it up.")**, as that session put it to him, in this order:
+     (1) the `attentionBudget` 0 control with its looks supplied in reading order, then the
+     three rounds inside an arrival and the per-word slots removed, `rounds_left` becoming
+     the turns left; (2) the one loop runs for an input that is not a sentence of words, the
+     same round and the same `_run_compose_loop`, its menu attend, output and done where no
+     word operator is offered, held back by the flags and the needs, with no second loop and
+     no switch on configuration; this replaces "the stage runs no round" as the end state;
+     (3) a look can land on what is not text: one bank of every occurrence, a window that is
+     a region of the three axes, a look's place encoded through the occurrence's own range,
+     so that what a row sees of an image is what its looks took in. (2) and (3) each get a
+     plan here before code. Not asked, and waiting: an Animus configuration, the mirror
+     (outputs changing what is next seen), conditioning beyond what the lessons do. Grammar
+     changes that belong to item 1.3 are another's work. What reaches this path today, what the loop would
+     need there, and what the change above removed are under "The loop outside a sentence"
+     below.
    - The whole call `test_item14_round_ranges` makes beside the pieces: a test's own call,
      which goes when the whole call does.
    The set with the 28 files after this step: 731 passed, 13 failed: the two known ones,
@@ -484,6 +516,119 @@ ladder (eager and compiled) on the commit before and after, save every tensor, a
 `wholeSpace.member_cut` buffers never match between two runs (entropy-seeded generator,
 `bin/MemberCut.py:164-169`).
 
+## The loop outside a sentence (found 2026-12-05, nothing built)
+
+Asked by Alec through the relaying session after `5d123aa31d`: who reaches the path where
+`_sentence_ends` is false, what the loop would need there, and what that commit removed.
+Found by a local recorder (a `-p` plugin, not in the repository) over the whole `test`
+directory at `5d123aa31d`.
+
+**When `_sentence_ends` is false.** It is true only inside `_sentence_run`, with a grammar
+that has an operator beyond the field's (`intersection`, `union`, `not`) and the
+substrate's (`pi`, `sigma`), and with an operation layer on the language space. `forward`
+opens the run itself when the grammar has such operators. So it is false (a) for a grammar
+with no such operator, and (b) when a test or the compiler calls an inner body
+(`_forward_body`) directly.
+
+**(1) Who reaches it: 47 tests in 25 files, none with an image.**
+
+- (a) No word operators, 44 tests. These never enter the per-word forward at all, so they
+  never reach the grammar's stage and `5d123aa31d` did not touch them.
+  - Numeric input, mixing binding, 15 tests: `test_basicmodel.py` (12: the simple model,
+    its type variants, the subspace activation pipeline) and `test_compiled_word_chunk.py`
+    (3, the aligned chunk loop). Grammar: field and substrate operators, or none.
+  - Text with a field-only grammar or none, 29 tests: the reading tests on a model with no
+    grammar (`test_item17_reading_memory`, `test_item17_echo`, `test_item17_request_read`
+    grammar-free, `test_item17_one_reconstruction`, `test_item135_look_history`; these do
+    take looks, inside a run, with nothing to compose), and field or definition tests
+    (`test_concept_output`, `test_field_binding`, `test_primitive_properties`,
+    `test_concept_memberships`, `test_definition_integrity`, `test_order0_attended_field`,
+    `test_objective_ownership`, `test_stem_word_intervals`, `test_word_admission`
+    `MM_text.xml`, `test_item20_round6_loop`, `test_reconstruction_roundtrip`,
+    `test_fineweb_preflight`, `test_analyse_chunking_forward`, `test_sweep_export_repair`,
+    `test_sweep_parallel_boundary`, two of `test_basicmodel.py`).
+- (b) A full word grammar whose inner body is called outside a run, 3 tests, all text,
+  aligned, budget 32, two words: `test_output_walk::test_reverseoutput_evaluation_uses_its_policy_with_input_trace_present`,
+  `test_medium_term_memory::test_complete_forward_body_does_not_access_the_pool` (eager and
+  traced by the compiler), and `test_item14_loop_takes_rules::test_outside_a_sentence_no_compose_rule_is_taken`.
+  Only these reach the pipeline `5d123aa31d` changed.
+- Two more reach the older composition outside a run without that pipeline:
+  `test_compile_static_loop::test_per_word_accumulator_is_fixed_length_not_word_count` and
+  `test_bounded_stm_fold::test_sentence_end_reduces_toward_root`.
+- No configuration with an image reached it: no test forwards an image through a model
+  whose grammar has no word operator. Whether a shipped configuration does was not checked
+  beyond what the tests build.
+
+**(3) What `5d123aa31d` removed: rounds that applied no rule, in the tests that reach
+them.** With the old rounds put back by a local plugin, the three tests of (b) pass and:
+in `test_output_walk` the compose choice was called 76 times and no row was active in any
+call; in the other two no compose choice was made. Across the whole suite the recorder saw
+5 compose choices outside a run and none applied. This is evidence from three tests of
+two words, not a proof for every caller.
+
+**Two things my account of that commit got wrong.**
+
+- Composition outside the loop is not gone. `_stm_word_rounds` (three rounds a word, slot
+  `3*word+index`, called from `_per_word_body_step` and `_peer_stage_b`) and
+  `_stm_reduce_to_single_S` (the closing sweep, `2*capacity` rounds capped by
+  `syntacticOrder`, slot `3*count+closing_index`) still run outside a run, through
+  `_stm_operation_step`. They are also readers of the three-rounds-a-word slot layout that
+  the reader map missed, so they are in scope when that layout goes.
+- The docstring of `test_outside_a_sentence_no_compose_rule_is_taken` says a compose rule
+  is taken only by a round of the loop. The test checks only the stage's trace and the
+  rounds handed to it; the sweep above can still take one. The docstring is to be
+  corrected when the sweep goes.
+
+**(2) What the one loop needs that these forwards lack.** Today the loop exists only inside
+`_run_sentence_word_bricks`, and each of these is built from a sentence of text:
+
+- A walk to look with. `ModelAttention.stage_input` opens it (`_attention_open`) as a
+  `SentenceReading` over text units: their texts, byte spans, forms and native poles. A
+  numeric stem never enters word staging and an image is read once at the opening. This is
+  the 2026-12-03 note: attention as built is over text, not space.
+- A chooser. It is the language layer's operation layer; a model without one has nothing
+  that chooses among attend, output and done.
+- The sentence transaction the loop writes through: the fork, the journal, the fields, the
+  reconstruction.
+- The request read (`RequestRead`, sized by `requestReadWidth`) and the attention meters.
+- A turn limit. It is derived from the attention budget and the count of text units.
+
+So step 2 (the loop for an input that is not a sentence of words) needs, at the least, a
+walk whose units are not text, a chooser where there is no operation layer, and a decision
+on what the transaction is for such an input. Its plan is not written yet.
+
+## `attentionBudget` 0 with supplied looks: tried, not built (2026-12-05)
+
+The relaying session's choice (not Alec's ruling): make the budget-0 control one whose looks
+are supplied in reading order on a turn limit of its own, so the three rounds inside an
+arrival can go; keep `test_math_chain::test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention`;
+stop and report if "no attention is spent" there means something a supplied look breaks.
+It does. In a scratch copy (discarded; nothing committed) the loop ran at budget 0 with
+looks supplied in reading order, and the test's own assertions then fail three ways:
+
+1. **A reading is published.** The path's understanding and its cost read the path's
+   reading, so `model._attention_words` is no longer `None`, which the test asserts after
+   every batch.
+2. **The looks are charged.** A published reading's looks are counted against the attention
+   meters, whose allowance at budget 0 is zero (`QueryWorkExhausted`). The test asserts
+   every meter's `spent` is 0. Not charging them at budget 0 would be a switch on
+   configuration.
+3. **A learned module is added.** The loop needs the request read, which is not installed
+   at budget 0 today, so the control would gain parameters it does not have.
+
+Also undecided: what its turn limit is (the trial hand-set 64; it needs a derivation or a
+default in `data/model.xml`), and whether rules between supplied looks are chosen by the
+chooser. The configuration and the test are unchanged. Until this is ruled on, the three
+rounds inside an arrival and the per-word slots stay, because budget 0 still arrives
+through them; steps 2 and 3 of the approved order wait behind it.
+
+**Whole suite.** The recorder run is the first whole-suite run on the branch: 7633 passed,
+137 failed, 1 error, in 2 h 16 min. It ran with the recorder plugin (which is known to
+break `test_medium_term_memory::test_complete_forward_body…[False]`) and there is no
+whole-suite run of the baseline to compare, so the 137 are not attributed. Most by file:
+`test_ltm_consolidation` 9, `test_prior_stm_symbol_peer` 5, then 4 each in
+`test_thought_infer`, `test_stm_push_compile`, `test_item18_trust`, `test_grammar_separator`.
+
 ## Host reads left in a sentence's path
 
 - The thought episode (item 6 above).
@@ -544,3 +689,12 @@ class's making, and two test stand-ins given `arrival_count`.
    arguments, or any declared argument as the test accepts now.
 5. **What teaches `done` to an untaught model.**
 6. **About 7.8 MiB a look** is still kept in `SparsePiLDU.w` index rebuilds.
+7. **What the `attentionBudget` 0 control is.** Supplied looks make it publish a reading,
+   charge looks and carry the request read, against what its test asserts (see
+   "`attentionBudget` 0 with supplied looks"). Either the test's "no attention is spent"
+   changes to "no look is chosen", with a ruling on charging and on the request read; or
+   the control keeps arriving without looks and the three rounds inside an arrival stay for
+   it; or the configuration goes. Also its turn limit.
+8. **A model with no operation layer** has no chooser. What chooses attend, output and done
+   for it when the one loop runs for an input that is not a sentence of words.
+
