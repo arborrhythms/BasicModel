@@ -764,6 +764,39 @@ reading the columns by position: `SentenceField.move_support`, `GrammarLessons.s
 `_compose_round_owners`, `SentenceFork`, `compose_slots` and `SentenceCredit`,
 `Language.operator_ceiling`, `bin/eval_nanochat_grammar.py`.
 
+**The columns become the loop's rounds: plan (2026-12-05, not built).** Two layouts of one
+slab cannot stand together, so this is one change. Found while reading: a row's trace holds
+one sentence at a time (`_compose_round_owners` gives every active word sentence 0, and the
+frames are trained and discarded at each ending), which makes the new layout simple.
+
+- The trace is `attentionBudget + 1` columns wide (a column for each turn and one for the
+  close), in place of `3 * width + closing_width * width` (`required_trace_width`,
+  `bin/Models.py` about 22758). Column = the loop's round (`rounds.turn`) in that row.
+- The loop (`SentenceLooks`, about 690 to 709 and 950 to 957) drops `word_at`, `used`,
+  `closed` and the test of a free slot; it hands `packed_round` and `packed_legal` the
+  round's column. A row with a turn left has a column.
+- `stage_cs_lang`: the slot of a round is the column handed to it, in place of
+  `3 * index + round` and `3 * width + group * closing_width + round` (about 23269, 23656,
+  23687, 23774, 23784, 23875, 23886); `word_rounds` / `closing_rounds` become one `round`
+  (a column, or none) with `at_close` saying which kind; the loops over a word's and the
+  closing's rounds become one step; `closing_budget` and `closing_width` go.
+- `_sentence_journal_layout`: a frame for each column, the identity.
+- `_compose_round_owners`: every column of a row with a word is sentence 0.
+- `SentenceFork` (195, 220): whether a waiting slot is the closing's is kept with the slot,
+  not read from `slot >= 3 * width`; the reservoir keeps the round.
+- `SentenceField.move_support` (`bin/SentenceAttention.py` 161, 171): the window it moves is
+  the one column of the round.
+- `GrammarLessons.sentence` and its caller (`bin/Models.py` about 20655): to be read; a
+  lesson names rules by a word's place and the closing's, and must name them by order.
+- `rounds_left` handed to the choice is the row's turns left (`walk.limit` less the round).
+  Open: the closing's deadline and `stranded` compare that number with what the tree must
+  still reduce.
+- `Language.operator_ceiling`: MAX_O loses `3 * words + 2 * slots`; every operator is a
+  round, so the rounds' term covers them. This moves MAX_N, which is derived from it.
+- `bin/eval_nanochat_grammar.py` 590: counts "online" and "closing" rules by column range;
+  to count by whether words were left when the rule was taken.
+- Tests that state columns by `3 * word` will need the round instead; not yet listed.
+
 **Whole suite.** The recorder run is the first whole-suite run on the branch: 7633 passed,
 137 failed, 1 error, in 2 h 16 min. It ran with the recorder plugin (which is known to
 break `test_medium_term_memory::test_complete_forward_body…[False]`) and there is no
