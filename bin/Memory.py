@@ -605,8 +605,20 @@ class STMChunks:
         that an arrival takes, is cleared, and its percepts with it."""
         percepts = state[STMChunks.PERCEPTS]
         held = (percepts >= 0).any(-1)
-        return (percepts, state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0),
-                state[STMChunks.WHERE] * held[..., None])
+        activity = state[STMChunks.PERCEPT_ACTIVITY] * (percepts >= 0)
+        where = state[STMChunks.WHERE] * held[..., None]
+        # The chunks that hold percepts, side by side: the readings do not
+        # grow with the pool. At most two for each entry of the vine, the
+        # first by place.
+        C = held.shape[1]
+        columns = min(C, STMChunks.nodes(STMChunks.entries(state)))
+        slots = torch.arange(C, device=held.device)[None].expand_as(held)
+        nodes = torch.where(held, slots, C).sort(-1).values[:, :columns]
+        present = nodes < C
+        nodes = nodes.clamp_max(C - 1)
+        return (torch.where(present[..., None], STMChunks.gather(percepts, nodes), -1),
+                STMChunks.gather(activity, nodes) * present[..., None],
+                STMChunks.gather(where, nodes) * present[..., None])
 
     @staticmethod
     def resolve_top_reference(state, value, row, order, activation, gate):

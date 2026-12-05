@@ -1,0 +1,120 @@
+"""The STM tree as the chooser reads it (item 1.4; Alec, 2026-12-04).
+
+The chooser reads the tree node by node in prefix order: each operator
+before what it took. A node is shown as a small row, not as its graph:
+
+- what it **is**, on the grammar's seats (the formal arguments of its
+  operators, ``PartsOfSpeech.arguments``): a leaf's membership of each seat,
+  read from its value (``PartsOfSpeech.value_scores``); an operator's node is
+  what its operator gives (its ``argout`` seat);
+- what it **takes**: an operator's ``argin`` seats, nothing for a leaf;
+- **flags**: whether it is an operator, how many arguments it takes and how
+  many it has (so an operator with an argument still open is seen as
+  pending), which argument of its parent it is, and where it stands on the
+  vine.
+
+A word and an operator are described on the same seats, so that fitting a
+word to an operator's argument is a comparison the chooser can learn; no
+word class is given. Nothing here names a part of speech or an operator of
+any one grammar: the seats are whatever the grammar declares. The item 1.3
+grammar (``doc/plans/2026-12-04-new-proposal-for-language.md``) applies an
+operator first and then each of its arguments in turn; a node's count of
+arguments taken and had, and its place under its parent, are what such a
+pending application reads here.
+"""
+import torch
+from torch import nn
+
+from Memory import STMChunks
+
+# is operator, arguments taken / 2, arguments had / 2, arguments open / 2,
+# first argument of its parent, second argument, on the vine, nearness to
+# the end of the vine.
+FLAGS = 8
+
+
+def seat_tables(language):
+    """Each operator of the grammar on its seats: its concept ``[O]``, the
+    seats it takes ``[O, A]`` (``argin``) and the seat it gives ``[O, A]``
+    (``argout``)."""
+    speech = language.parts_of_speech
+    operations, arguments = speech.operations, speech.arguments
+    takes = torch.zeros(len(operations), len(arguments))
+    gives = torch.zeros(len(operations), len(arguments))
+    for o, name in enumerate(operations):
+        for a, argument in enumerate(arguments):
+            if argument.rsplit('_argin', 1)[0] == name and '_argin' in argument:
+                takes[o, a] = 1.
+            elif argument.rsplit('_argout', 1)[0] == name and '_argout' in argument:
+                gives[o, a] = 1.
+    return speech._operation_symbols, takes, gives
+
+
+def menu_seats(language):
+    """``[R, A]``: the seats each operator of the menu takes (zero for an
+    operator the grammar gives no arguments)."""
+    from PartsOfSpeech import operation_name
+    speech = language.parts_of_speech
+    _, takes, _ = seat_tables(language)
+    named = {}
+    for rules in (language._compose_binary_rules, language._compose_unary_rules):
+        for rule in rules:
+            named[rule.method_name] = operation_name(rule)
+    rows = torch.zeros(len(language.rule_names), len(speech.arguments))
+    for r, name in enumerate(language.rule_names):
+        operation = named.get(name)
+        if operation in speech.operations:
+            rows[r] = takes[speech.operations.index(operation)]
+    return rows
+
+
+def node_rows(language, tree):
+    """The tree in prefix order, each node as its row: ``is`` and ``takes``
+    ``[B, C, A]``, ``flags`` ``[B, C, FLAGS]`` and ``valid`` ``[B, C]`` (a
+    row's nodes first, in order). Detached: the chooser reads the tree as
+    given."""
+    speech = language.parts_of_speech
+    order = STMChunks.prefix(tree)
+    valid = order >= 0
+    index = order.clamp_min(0)
+    children, stack, depth = tree[STMChunks.CHILDREN], tree[STMChunks.STACK], tree[STMChunks.DEPTH]
+    value = STMChunks.gather(tree[STMChunks.BUFFER], index).detach()
+    seats = len(speech.arguments)
+    fits = speech.value_scores(value) if seats else value.new_zeros(*index.shape, 0)
+    operator = tree[STMChunks.OPERATOR].gather(1, index)
+    symbols, takes, gives = seat_tables(language)
+    match = ((operator[..., None] == symbols.to(operator.device)) & valid[..., None]).to(value)
+    takes, gives = match @ takes.to(value), match @ gives.to(value)
+    is_operator = (operator >= 0) & valid
+    left, right = (children[..., side].gather(1, index) for side in (0, 1))
+    had = ((left >= 0).to(value) + (right >= 0).to(value))
+    taken = takes.sum(-1)
+    parent = STMChunks.parents(tree).gather(1, index)
+    above = children.gather(1, parent.clamp_min(0)[..., None].expand(-1, -1, 2))
+    first = (parent >= 0) & (above[..., 0] == index)
+    second = (parent >= 0) & (above[..., 1] == index)
+    place = stack.gather(1, index)
+    on_vine = (place >= 0) & valid
+    near = torch.where(on_vine, 1. / (depth[:, None] - place).clamp_min(1).to(value), 0.)
+    flags = torch.stack((is_operator.to(value), taken / 2, had / 2, (taken - had).clamp_min(0) / 2,
+                         first.to(value), second.to(value), on_vine.to(value), near), -1)
+    keep = valid[..., None].to(value)
+    return {'is': torch.where(is_operator[..., None], gives, fits.to(value)) * keep,
+            'takes': takes * keep, 'flags': flags * keep, 'valid': valid}
+
+
+def read(seat_match, flag_weight, projection, rows, queries):
+    """``[B, R, H]``: for each operator of the menu, what it reads of the
+    tree. Its attention over the nodes is how well each node is what the
+    operator takes (``queries`` ``[R, A]``, through ``seat_match`` ``[A, A]``)
+    and the node's flags (``flag_weight``); what it reads is the nodes' rows
+    under that attention, through ``projection`` (which starts at zero, so
+    the read changes no score until it is taught)."""
+    kinds, flags, valid = rows['is'], rows['flags'], rows['valid']
+    logits = torch.einsum('ra,ac,bnc->brn', queries.to(kinds), seat_match.to(kinds), kinds)
+    logits = logits + (flags @ flag_weight.to(flags))[:, None, :]
+    logits = logits.masked_fill(~valid[:, None, :], -torch.inf)
+    some = valid.any(-1)[:, None, None]
+    attention = torch.where(some, logits, 0.).softmax(-1) * valid[:, None, :] * some
+    pooled = torch.einsum('brn,bnp->brp', attention, torch.cat((kinds, flags), -1))
+    return pooled @ projection.to(pooled).T

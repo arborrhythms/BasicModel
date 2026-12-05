@@ -805,7 +805,10 @@ def test_stm_percepts_int32_and_set_state_fast_paths():
     assert held_state[STMChunks.PERCEPTS].dtype == torch.int32
     p, act, _ = STMChunks.held_percepts(held_state)
     assert p.dtype == torch.int32
-    assert p[0, -1, 0].item() == 1 and p[0, -1, 1].item() == 3
+    # The chunks that hold percepts stand side by side, the first by place:
+    # the readings do not grow with the pool.
+    assert p.shape[1] == STMChunks.nodes(4)
+    assert p[0, 0, 0].item() == 1 and p[0, 0, 1].item() == 3 and bool((p[0, 1:] == -1).all())
     act.sum().backward()
     assert torch.isfinite(activity.grad).all() and activity.grad.abs().sum() > 0
 
