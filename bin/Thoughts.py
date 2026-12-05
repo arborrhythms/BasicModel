@@ -910,6 +910,20 @@ class LevelledThoughtHistory:
         """Detached versioned snapshot: each row's records in ``rows`` and,
         at the same index of ``held``, the progress the row holds after
         them (:func:`_held_checkpoint`)."""
+        by_dev = {}
+        for row in self._what_slots:
+            for record in row:
+                if isinstance(record, LTMSlot):
+                    continue
+                for fname in ("semantic_delta", "support_true", "support_false"):
+                    raw = object.__getattribute__(record, fname)
+                    if torch.is_tensor(raw):
+                        by_dev.setdefault(raw.device, []).append((record, fname, raw))
+        for dev, items in by_dev.items():
+            if dev.type != "cpu" and len(items) > 1:
+                vals = torch.stack([t.detach().float() for _, _, t in items]).tolist()
+                for (record, fname, _), val in zip(items, vals):
+                    object.__setattr__(record, fname, float(val))
         rows = []
         for row in self._what_slots:
             _legacy_prefix_pressure(row)

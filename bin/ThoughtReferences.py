@@ -134,16 +134,37 @@ def conclude_exhausted(meaning):
                              constituents=tuple(children)), open_slots(meaning))
 
 
+def _two_floats(pair):
+    if torch.is_tensor(pair):
+        vals = pair.detach().tolist()
+        return (float(vals[0]), float(vals[1])) if isinstance(vals, list) and len(vals) == 2 else tuple(float(x) for x in vals)
+    if isinstance(pair, (tuple, list)) and len(pair) == 2:
+        a, b = pair
+        ta, tb = torch.is_tensor(a), torch.is_tensor(b)
+        if ta and tb:
+            if a.device == b.device and a.device.type != 'cpu':
+                vals = torch.stack((a.detach().float(), b.detach().float())).tolist()
+                return (float(vals[0]), float(vals[1]))
+            return (float(a.detach().item() if a.device.type != 'cpu' else a),
+                    float(b.detach().item() if b.device.type != 'cpu' else b))
+        if ta:
+            return (float(a.detach().item() if a.device.type != 'cpu' else a), float(b))
+        if tb:
+            return (float(a), float(b.detach().item() if b.device.type != 'cpu' else b))
+        return (float(a), float(b))
+    return tuple(float(x) for x in pair)
+
+
 def slot_bindings(meaning, slots, *, pair=None, source_evidence=None):
     data = bindings(meaning)
     data['_open_references'] = tuple(dict.fromkeys(slot for slot in slots if slot[0] != 'evidence'))
     if pair is not None:
-        values = tuple(float(x) for x in pair)
+        values = _two_floats(pair)
         if len(values) != 2 or any(not 0 <= x <= 1 for x in values):
             raise ValueError('thought evidence requires two independent poles in [0,1]')
         data['_evidence_pair'] = values
     if source_evidence is not None:
-        values = tuple(float(x) for x in source_evidence)
+        values = _two_floats(source_evidence)
         if len(values) != 2 or any(not 0 <= x <= 1 for x in values):
             raise ValueError('source evidence requires two independent poles in [0,1]')
         data['_source_evidence'] = values

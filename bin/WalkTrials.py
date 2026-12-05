@@ -183,6 +183,9 @@ class ThoughtTrialState:
         for owner, values, names in self.saved:
             if '_live_chunk_truth' in values:
                 values['_live_chunk_truth'] = values['_live_chunk_truth'].clone()
+            if '_thought_contents' in names:
+                from ThoughtChunks import _snapshot_meta_cache
+                values['_thought_meta_snap'] = _snapshot_meta_cache(owner)
 
     def restore(self, *, effects_only=False, row=None):
         if row is not None:
@@ -227,6 +230,8 @@ class ThoughtTrialState:
                 owner.ensure_batch(values['_active_batch'])
                 owner._live_max_depth_host = values['_live_max_depth_host']
                 owner._thought_contents = values['_thought_contents']
+                from ThoughtChunks import _restore_meta_cache
+                _restore_meta_cache(owner, owner.state, values.get('_thought_meta_snap'))
                 continue
             # A trial may introduce a knowing carrier for the first time.
             dynamic=tuple(name for name in vars(owner) if name.startswith('_concept_')) if any(name.startswith('_concept_') for name in names) else ()
@@ -349,9 +354,24 @@ class ThoughtTrialState:
             # generated field. Select the field by identity below, then let
             # publish rebuild its codes and inventory addresses together.
             field_carrier = '_concept_activations' in values
-            chosen.saved.append((owner, {name: rows([item[name] for item in alternatives], name)
-                for name in values if not (field_carrier and name.startswith('_concept_'))
-                and all(name in item for item in alternatives)}, names))
+            merged = {name: rows([item[name] for item in alternatives], name)
+                      for name in values if not (field_carrier and name.startswith('_concept_'))
+                      and name != '_thought_meta_snap'
+                      and all(name in item for item in alternatives)}
+            if '_thought_contents' in values:
+                if indices is None:
+                    merged['_thought_meta_snap'] = values.get('_thought_meta_snap')
+                else:
+                    merged_snap = {}
+                    for r in range(batch):
+                        win_snap = alternatives[indices[r]].get('_thought_meta_snap')
+                        if win_snap and r in win_snap:
+                            merged_snap[r] = win_snap[r]
+                        else:
+                            merged_snap = None
+                            break
+                    merged['_thought_meta_snap'] = merged_snap
+            chosen.saved.append((owner, merged, names))
         if chosen.thought_strata is not None:
             if indices is not None:
                 chosen.thought_strata = (chosen.thought_strata[0],

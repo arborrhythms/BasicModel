@@ -6135,6 +6135,10 @@ class BasicModel(BaseModel):
             index_f, valid_f, inv_f = torch.stack((
                 chosen[0].to(_dt), valid[0].to(_dt), proposal_inverse[0].to(_dt))).tolist()
             index, is_valid, alt_val = int(index_f), bool(valid_f), float(inv_f)
+        elif len(actions) == 1 and replay is None:
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
+            index, is_valid, alt_val = 0, True, 0
         else:
             index_i, valid_i = torch.stack((chosen[0].long(), valid[0].long())).tolist()
             index, is_valid, alt_val = int(index_i), bool(valid_i), len(actions) - 1
