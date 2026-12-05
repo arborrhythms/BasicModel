@@ -23260,14 +23260,28 @@ class BasicModel(BaseModel):
         _compiled_regions = getattr(self, '_compiled_sentence_regions', None)
 
         def stage_cs_lang(cs_sym_payload, index, _live,
-                          current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None, fork_context=None, round_log=None):
+                          current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None, fork_context=None, round_log=None,
+                          word_rounds=None, closing_rounds=None, only_rule=None, deposit=True):
             """Alternate LS choices with CS-owned applications/STM commit.
 
             LanguageSpace owns every grammar decision and returns immutable
             tensor choices. ConceptualSpace alone turns those choices into the
             next STM tensors. Each round jointly scores both arities against
             the CS-applied result of the preceding operation.
+
+            ``word_rounds`` and ``closing_rounds`` name the rounds this call
+            runs of the word's three and of the closing's budget, each
+            ``(first, count)``: ``first`` an integer, or ``[B]`` where each
+            row stands at its own round (a row the payload's gate leaves out
+            takes none and writes at no slot). Not given, every round runs.
+            ``(0, 0)`` takes none: an arrival then deposits its word and no
+            more. ``only_rule`` is handed to each round's choice
+            (``LanguageSpace.choose_operation``). ``deposit=False`` is a
+            round with no word: the payload is the closing's NULL payload
+            (nothing pushed, no word's activation written) and its gate names
+            the rows that take the round.
             """
+            offered_rows = cs_sym_payload[7].reshape(-1)
             del _live
             (symbolic_event, symbolic_orders, row, activation,
              object_row, object_order, object_atom, row_gate, commit,
@@ -23424,7 +23438,7 @@ class BasicModel(BaseModel):
                 current_cs_lang[25])
             explorable_slab = current_cs_lang[23]
             log_probability_slab = current_cs_lang[24]
-            round_active = commit.reshape(B).clone()
+            round_active = (commit if deposit else row_gate).reshape(B).clone()
             post_op = torch.full_like(current_stm[1], -1)
             unary_op = torch.full_like(current_stm[1], -1)
             post_valid = torch.zeros_like(round_active)
@@ -23441,7 +23455,7 @@ class BasicModel(BaseModel):
             next_symbol_activations = self._tensor_write_word_column(
                 current_cs_lang[0], index, symbol_activation)
             write_word = row_gate
-            if at_close:
+            if at_close or not deposit:
                 # A separate closing is not another read of its source word.
                 # Keep that word's published activation when the NULL closing
                 # supplies a zero payload to the grammar.
@@ -23511,6 +23525,27 @@ class BasicModel(BaseModel):
                     state, latches, word, slot, action, valid, prefix in reservoir)))
                 fork.choose(())
 
+            word_first, word_count = (0, 3) if word_rounds is None else word_rounds
+            closing_first, closing_count = (0, closing_budget) if closing_rounds is None else closing_rounds
+            rule_options = {} if only_rule is None else {'only_rule': only_rule}
+
+            def _round_at(first, step):
+                # The round a step stands at; every round of the default
+                # range is its own step.
+                return step if isinstance(first, int) and first == 0 else first + step
+
+            def _round_slot(first, slot):
+                # Each row at its own round: a row the gate leaves out
+                # stands at no slot, so nothing of it is written.
+                return torch.where(offered_rows, slot, -1) if torch.is_tensor(first) else slot
+
+            def _journal_column(place):
+                if torch.is_tensor(place) and place.ndim:
+                    return journal_columns.gather(1, place.reshape(B, 1))[:, 0]
+                if torch.is_tensor(place):
+                    return journal_columns.index_select(1, place.reshape(1)).squeeze(1)
+                return journal_columns[:, place]
+
             def _apply_round_step(round_idx, slot, j_col_idx, carry, *,
                                   closing_flag, slots_val, rounds_left_val,
                                   pending_flag, joining_flag, policy_grad_flag):
@@ -23555,7 +23590,7 @@ class BasicModel(BaseModel):
                     working_stm, STMChunks.stack_indices(working_stm)[:, :2],
                     working_active[:, None], witness=True)
                 if sentence_transactions:
-                    j_col = journal_columns.index_select(1, j_col_idx.reshape(1)).squeeze(1)
+                    j_col = _journal_column(j_col_idx)
                     working_operation_refs = ChunkJournal.record_refresh(
                         working_operation_refs, j_col, refresh, working_active)
                 before_stm = working_stm
@@ -23577,7 +23612,7 @@ class BasicModel(BaseModel):
                     case_state=working_case_state if case_enabled and sentence_transactions else None,
                     previous_unary=working_unary_history, lesson_slot=slot,
                     occupation=working_occupation_words,
-                    policy_grad=policy_grad_flag, symbol_read=symbol_read)
+                    policy_grad=policy_grad_flag, symbol_read=symbol_read, **rule_options)
                 choice = proposal[0] if sentence_transactions else proposal
                 if fork is not None:
                     if fork.explore:
@@ -23741,12 +23776,13 @@ class BasicModel(BaseModel):
                 if at_close is not True:
                     _p, _j, _pg = (True, True, True) if plan_fork else (False, False, fork is None)
                     def _word_cond(ri, st):
-                        return (ri < 3) if plan_fork else ((ri < 3) & st[0].any())
+                        return (ri < word_count) if plan_fork else ((ri < word_count) & st[0].any())
                     def _word_body(ri, st):
-                        s = 3 * index + ri
+                        at = _round_at(word_first, ri)
+                        s = _round_slot(word_first, 3 * index + at)
                         nxt = _apply_round_step(
-                            ri, s, ri, st, closing_flag=False, slots_val=None,
-                            rounds_left_val=3 - ri, pending_flag=_p,
+                            at, s, at, st, closing_flag=False, slots_val=None,
+                            rounds_left_val=3 - at, pending_flag=_p,
                             joining_flag=_j, policy_grad_flag=_pg)
                         return ri + 1, _clone_return(st, nxt)
                     _, carry = torch.while_loop(_word_cond, _word_body, (index.new_zeros(()), carry))
@@ -23771,12 +23807,13 @@ class BasicModel(BaseModel):
                         unary_valid, occupation_words, case_state, fork_pack,
                     ))
                     def _close_cond(ci, st):
-                        return (ci < closing_budget) if plan_fork else ((ci < closing_budget) & st[0].any())
+                        return (ci < closing_count) if plan_fork else ((ci < closing_count) & st[0].any())
                     def _close_body(ci, st):
-                        s = 3 * width + group * closing_width + ci
+                        at = _round_at(closing_first, ci)
+                        s = _round_slot(closing_first, 3 * width + group * closing_width + at)
                         nxt = _apply_round_step(
-                            ci, s, 3 + ci, st, closing_flag=True, slots_val=None,
-                            rounds_left_val=closing_budget - ci, pending_flag=_p,
+                            at, s, 3 + at, st, closing_flag=True, slots_val=None,
+                            rounds_left_val=closing_budget - at, pending_flag=_p,
                             joining_flag=_j, policy_grad_flag=_pg)
                         return ci + 1, _clone_return(st, nxt)
                     _, closing_carry = torch.while_loop(_close_cond, _close_body, (index.new_zeros(()), closing_carry))
@@ -23860,33 +23897,38 @@ class BasicModel(BaseModel):
                 # round is skipped by a read of the rows on the host.
                 word_visits = None
                 if plan_fork and at_close is not True:
-                    slots = 3 * index.reshape(-1, 1).expand(B, 1) + torch.arange(3, device=index.device)
+                    slots = 3 * index.reshape(-1, 1).expand(B, 1) + (
+                        torch.arange(word_count, device=index.device) if word_rounds is None
+                        else torch.as_tensor(word_first, device=index.device).reshape(-1, 1)
+                        + torch.arange(word_count, device=index.device))
                     word_visits = fork.round_visits(index, slots, closing=False, width=width)
-                for round_index in range(0 if at_close is True else 3):
+                for round_step in range(0 if at_close is True else word_count):
+                    round_index = _round_at(word_first, round_step)
                     joining, policy_grad = (
-                        (word_visits[round_index, 1], word_visits[round_index, 2]) if word_visits is not None
+                        (word_visits[round_step, 1], word_visits[round_step, 2]) if word_visits is not None
                         else ((True, True) if plan_fork else (False, fork is None)))
-                    slot = 3 * index + round_index
+                    slot = _round_slot(word_first, 3 * index + round_index)
                     if fork is not None:
                         final_stm, round_active = _unpack_fork_legacy(
                             fork.resume(slot, _fork_state_legacy(final_stm, round_active, working_log), joining=joining))
                     final_stm, _, refresh = STMChunks.refresh(final_stm, STMChunks.stack_indices(final_stm)[:, :2], round_active[:,None], witness=True)
                     if sentence_transactions:
                         operation_refs = ChunkJournal.record_refresh(operation_refs,
-                            journal_columns[:,round_index],refresh,round_active)
+                            _journal_column(round_index),refresh,round_active)
                     before = final_stm
-                    journal_slot = index.new_full((), round_index)
+                    journal_slot = round_index if torch.is_tensor(round_index) else index.new_full((), round_index)
                     proposal = choose_operation(
                         before, round_active, slots=torch.full_like(before[1], capacity),
                         sample=False,
-                        allowance=torch.full_like(before[1], capacity), rounds_left=index.new_full((), 3 - round_index),
+                        allowance=torch.full_like(before[1], capacity),
+                        rounds_left=(3 - round_index if torch.is_tensor(round_index) else index.new_full((), 3 - round_index)),
                         masked_action=self._compose_masked_action(slot, before[1]),
                         op_prior=self._chunk_structural_prior(wholes, B, before[0]),
                         reference_scope=clause_state if sentence_transactions else None,
                         form_spans=wholes,
                         case_state=case_state if case_enabled and sentence_transactions else None,
                         previous_unary=unary_history, lesson_slot=slot, occupation=occupation_words,
-                        policy_grad=policy_grad, symbol_read=symbol_read)
+                        policy_grad=policy_grad, symbol_read=symbol_read, **rule_options)
                     choice = proposal[0] if sentence_transactions else proposal
                     if fork is not None:
                         fork.record(choice, slot, _fork_state_legacy(final_stm, round_active, working_log),
@@ -23911,7 +23953,7 @@ class BasicModel(BaseModel):
                         final_stm, clause_state, operation_refs, ended = language.chunk_journal.apply(
                             before,clause_state,choice,operands,refs,operation_refs,
                             (current_cs_lang[19],operation_values,journal_columns),
-                            column=journal_columns[:,round_index],free_ids=language._free_transient_ids,
+                            column=_journal_column(round_index),free_ids=language._free_transient_ids,
                             clause_scope=scope,_regions=_compiled_regions)
                         if case_enabled:
                             case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
@@ -23956,34 +23998,41 @@ class BasicModel(BaseModel):
                 closing_active = intermediate_end
                 closing_visits = None
                 if plan_fork and at_close is not False:
-                    slots = 3 * width + group[:, None] * closing_width + torch.arange(closing_budget, device=index.device)
+                    slots = 3 * width + group[:, None] * closing_width + (
+                        torch.arange(closing_count, device=index.device) if closing_rounds is None
+                        else torch.as_tensor(closing_first, device=index.device).reshape(-1, 1)
+                        + torch.arange(closing_count, device=index.device))
                     closing_visits = fork.round_visits(index, slots, closing=True, width=width)
-                for closing_index in range(0 if at_close is False else closing_budget):
+                for closing_step in range(0 if at_close is False else closing_count):
+                    closing_index = _round_at(closing_first, closing_step)
                     joining, policy_grad = (
-                        (closing_visits[closing_index, 1], closing_visits[closing_index, 2])
+                        (closing_visits[closing_step, 1], closing_visits[closing_step, 2])
                         if closing_visits is not None
                         else ((True, True) if plan_fork else (False, fork is None)))
-                    slot = 3 * width + group * closing_width + closing_index
+                    slot = _round_slot(closing_first, 3 * width + group * closing_width + closing_index)
                     if fork is not None:
                         end_stm, closing_active = _unpack_fork_legacy(
                             fork.resume(slot, _fork_state_legacy(end_stm, closing_active, working_log), joining=joining))
                     end_stm, _, refresh = STMChunks.refresh(end_stm, STMChunks.stack_indices(end_stm)[:, :2], closing_active[:,None], witness=True)
                     if sentence_transactions:
                         operation_refs = ChunkJournal.record_refresh(operation_refs,
-                            journal_columns[:,3+closing_index],refresh,closing_active)
+                            _journal_column(3 + closing_index),refresh,closing_active)
                     pre_closing = end_stm
-                    journal_slot = index.new_full((), 3 + closing_index)
+                    journal_slot = (3 + closing_index if torch.is_tensor(closing_index)
+                                    else index.new_full((), 3 + closing_index))
                     proposal = choose_operation(
                         pre_closing, closing_active, slots=scope.slots(clause_state, pre_closing[1]),
                         sample=False,
-                        allowance=scope.slots(clause_state, pre_closing[1]), rounds_left=index.new_full((), closing_budget - closing_index), closing=True,
+                        allowance=scope.slots(clause_state, pre_closing[1]),
+                        rounds_left=(closing_budget - closing_index if torch.is_tensor(closing_index)
+                                     else index.new_full((), closing_budget - closing_index)), closing=True,
                         masked_action=self._compose_masked_action(slot, pre_closing[1]),
                         op_prior=self._chunk_structural_prior(wholes, B, pre_closing[0]),
                         reference_scope=clause_state if sentence_transactions else None,
                         form_spans=wholes,
                         case_state=case_state if case_enabled and sentence_transactions else None,
                         previous_unary=unary_history, lesson_slot=slot, occupation=occupation_words,
-                        policy_grad=policy_grad, symbol_read=symbol_read)
+                        policy_grad=policy_grad, symbol_read=symbol_read, **rule_options)
                     choice = proposal[0] if sentence_transactions else proposal
                     if fork is not None:
                         fork.record(choice, slot, _fork_state_legacy(end_stm, closing_active, working_log),
@@ -24008,7 +24057,7 @@ class BasicModel(BaseModel):
                         end_stm, clause_state, operation_refs, ended = language.chunk_journal.apply(
                             pre_closing,clause_state,choice,operands,refs,operation_refs,
                             (current_cs_lang[19],operation_values,journal_columns),
-                            column=journal_columns[:,3+closing_index],free_ids=language._free_transient_ids,
+                            column=_journal_column(3 + closing_index),free_ids=language._free_transient_ids,
                             clause_scope=scope,_regions=_compiled_regions)
                         if case_enabled:
                             case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
