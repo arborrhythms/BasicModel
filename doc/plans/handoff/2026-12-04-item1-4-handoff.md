@@ -216,6 +216,11 @@ The order of work, and where it stands:
      3. **Slots at the close.** With no word left a rule is recorded in the closing's slots,
         the last word's three or not; a rule taken while a word is left is recorded in the
         current word's.
+        **Ruled by Alec, 2026-12-04:** the limit of three rounds a word is to go ("I think
+        remove it asap"), and the closing's budget with it: what bounds a row's rules is the
+        turn limit and the operation penalty. The slot numbering goes too (the trace is one
+        action a round of the loop; the fork addresses a round), so this choice ends with it.
+        Not built; see "Removing the three rounds a word" below.
    - Left of step 4:
      - An untaught chooser takes what its scores say. At the close of the lesson's "cat dog"
        one model took the same unary rule at every closing slot (each applied). Nothing in the
@@ -259,6 +264,66 @@ The order of work, and where it stands:
      `test_item14_round_ranges` makes the whole call itself beside the pieces, since the path
      no longer makes one. `FragmentRead.complete` reads the fragments' columns alone.
    What a compose round writes today is in item 4 below.
+
+   **Removing the three rounds a word (ruled 2026-12-04; read, measured, not built).** The
+   layout of three columns a word and a closing block of `2 * stmCapacity` for each sentence
+   is written and read in these places; each must move before a rule can be taken outside it:
+   - Written: `stage_cs_lang` (`slot = 3 * index + round`, the closing's
+     `3 * width + group * closing_width + round`, and the local window `journal_columns` of
+     three and the closing's budget); `_sentence_journal_layout` (a frame for each column);
+     the loop's slot counters and `packed_round` / `packed_legal`.
+   - Read by position: `ReadingIndex.recorded_program` (each read word's three columns in
+     turn, then the closing's: the order of the program), `SentenceField.move_support`,
+     `GrammarLessons.sentence` (and its caller, `bin/Models.py` about 20850),
+     `_compose_round_owners` (which sentence owns a column), `SentenceFork`
+     (`slot >= 3 * width` tells the closing; the reservoir keeps `word` and `slot`),
+     `compose_slots` / `_compose_forced_slots` and `SentenceCredit`'s `compose_round`,
+     `Language.operator_ceiling` (`3 * words + 2 * slots` in MAX_O), `bin/eval_nanochat_grammar.py`.
+   - Already free of position: `STMParse.program` orders arrivals and applications by their
+     stamps (`word_events`, `parse_order`), not by column.
+   - The path with no packed grammar cannot go in the same change and must go first. It
+     writes the same slabs by word, three rounds inside each arrival, for: a model without
+     native support (`compose_state` None, `Looks._advance_round`), a sentence with no
+     reading walk (`for word in range(W): arrival(word, rows)`), the pipeline outside
+     sentence transactions (`run_cs_lanes_banked`), and the whole call
+     `test_item14_round_ranges` makes. While it stands, two layouts of one slab would be a
+     switch between the old grammar and the new. Its removal is item 1 of "Left, in order"
+     (the D5 patch, with its one unexplained failure).
+   - Steps proposed, each to leave the set passing: (1) item 1, the path with no packed
+     grammar removed; (2) `recorded_program`, `move_support` and the lessons order by the
+     stamps as `STMParse.program` does, checked equal to today's programs; (3) the loop hands
+     the stage its column, the sentence's base and the round, a sentence's block as wide as
+     the turn limit and one more, the journal's window one column; (4) the fork's reservoir
+     keeps the round, and `compose_round` of the draw names a round; (5) the slot counters,
+     `word_rounds` / `closing_rounds`, the closing budget and their term of MAX_O go.
+   - For Alec before step (3): the compose choice reads `rounds_left` (three less the round,
+     or the closing budget less the round) as a code and as the closing's deadline, and the
+     closing's `stranded` case reads it too. With no budget of rounds it can be the turns
+     left, or go.
+   - Measured with the limit in place (2026-12-04, the small canonical model of
+     `test_item18_expect.lesson`, the taught cut, greedy path, turn limit 32):
+
+     | Untaught, default grammar (`* -done`), four models | rules taken | rounds |
+     |---|---|---|
+     | "cat" (1 unit) | 16, 0, 16, 16 | 18, 2, 18, 18 |
+     | "cat dog" (3 units) | 17, 16, 16, 19 | 21, 20, 20, 23 |
+     | "the cat ran" (5 units) | 17, 16, 16, 22 | 23, 22, 22, 28 |
+     | "the big cat ran" (7 units) | 18, 16, 16, 25 | 26, 24, 24, 33 |
+
+     An untaught row takes about as many rules as the limits allow: the closing's 16 in
+     nearly every case, and in one model three after each word as well, which reached the
+     turn limit on the longest sentence (33 rounds, the last the forced `done`; every unit
+     was read). So today the closing budget and the three a word are what bound an untaught
+     row, not its scores. Without them a row can spend its turns on rules after its first
+     word and leave words unread; that is the number behind "introducing the grammar more
+     slowly".
+     Taught: the determiner and noun lesson of `test_item17_fragments.taught_lower` (`lower`
+     its one rule, six passes of four sentences): `lower` composed in 4 of 4 sentences at
+     every pass, one rule and five rounds a sentence, no row at the turn limit. With one
+     rule available this lesson cannot take more, so it says little of the limit. Not run:
+     the same counts after the removal (not built), and a lesson with the whole grammar
+     running (none in the set teaches one in reasonable time that I know of; the canonical
+     lesson named under "Left, in order" was not located).
 
 ## Left, in order
 
