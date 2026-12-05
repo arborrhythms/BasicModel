@@ -8850,7 +8850,7 @@ class SymbolSubSpace(SubSpace):
 
     def __init__(self, perceptualSpace, conceptualSpace, wholeSpace,
                  nPercepts, nConcepts, nSymbols,
-                 concept_dim, symbol_dim):
+                 concept_dim, symbol_dim, ltm_store=None):
         """Build the chart, grammar layer, truth store, per-space_role dispatch,
         and the typed STM stack data.
 
@@ -9134,21 +9134,24 @@ class SymbolSubSpace(SubSpace):
             if all(p is not q for q in self.params):
                 self.params.append(p)
 
-        # Every completed clause uses the one row store. Coverage is a view
-        # restricted to idea rows; inference reads relations by native address.
-        _ltm_cap = int(TheXMLConfig.space(
-            "SymbolSpace", "ltmCapacity", default=max_truths) or max_truths)
-        # The input batch bounds the simultaneous stream memberships; the
-        # form event owns the clock band before the conceptual complement.
-        _paired = getattr(getattr(conceptualSpace, 'similarity_codebook', None), 'mereology', None)
         # The store holds ideas: its content is the what of an idea's event.
-        self.ltm_store = LTM0(muxed, capacity=_ltm_cap, content_width=nWhat,
-            episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
-            relation_capacity=int(TheXMLConfig.space("SymbolSpace","relationCapacity",8192)),
-            percept_width=getattr(_paired, 'percept_event_width', muxed))
-        self.truth_layer.attach_ltm(self.ltm_store)
+        if ltm_store is not None:
+            import weakref
+            object.__setattr__(self, '_ltm_store_ref', weakref.ref(ltm_store))
+            self.truth_layer.attach_ltm(ltm_store)
+        else:
+            _ltm_cap = int(TheXMLConfig.space(
+                "SymbolSpace", "ltmCapacity", default=max_truths) or max_truths)
+            # The input batch bounds the simultaneous stream memberships; the
+            # form event owns the clock band before the conceptual complement.
+            _paired = getattr(getattr(conceptualSpace, 'similarity_codebook', None), 'mereology', None)
+            self._owned_ltm_store = LTM0(muxed, capacity=_ltm_cap, content_width=nWhat,
+                episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
+                relation_capacity=int(TheXMLConfig.space("SymbolSpace","relationCapacity",8192)),
+                percept_width=getattr(_paired, 'percept_event_width', muxed))
+            self.truth_layer.attach_ltm(self._owned_ltm_store)
+            self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
         self._stateless = bool(TheXMLConfig.get("architecture.stateless"))
-        self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
 
         # 6b. Category codebook -- learned embedding per derivation label.
         # The first len(TheGrammar.categories) rows are reserved one-per-
@@ -11272,6 +11275,51 @@ class SymbolSubSpace(SubSpace):
         self.clear_last_svo(int(batch))
         self.clear_sentence_completed(int(batch))
 
+    @staticmethod
+    def build_ltm_store(perceptualSpace, conceptualSpace, wholeSpace):
+        """Construct the canonical LTM0 idea + LTM1 relation store from space widths."""
+        from architecture import canonical_shape as _cshape
+        geometry_space = conceptualSpace if conceptualSpace is not None else wholeSpace
+        if geometry_space is None:
+            raise ValueError(
+                "SymbolSubSpace requires ConceptualSpace geometry (or a "
+                "legacy WholeSpace fallback).")
+        sub = geometry_space.subspace
+        muxed = int(getattr(sub, 'muxedSize', 0) or getattr(sub, 'nWhat', 0) or 0)
+        nWhere, nWhen = (int(v) for v in _cshape("SymbolSpace"))
+        if muxed <= nWhere + nWhen:
+            nWhere, nWhen = 0, 0
+        nWhat = max(0, muxed - nWhere - nWhen)
+        try:
+            max_truths = int(TheXMLConfig.get("SymbolSpace.truthMaxEntries"))
+        except (KeyError, TypeError, ValueError):
+            max_truths = 1024
+        _ltm_cap = int(TheXMLConfig.space(
+            "SymbolSpace", "ltmCapacity", default=max_truths) or max_truths)
+        _paired = getattr(getattr(conceptualSpace, 'similarity_codebook', None), 'mereology', None)
+        return LTM0(muxed, capacity=_ltm_cap, content_width=nWhat,
+            episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
+            relation_capacity=int(TheXMLConfig.space("SymbolSpace", "relationCapacity", 8192)),
+            percept_width=getattr(_paired, 'percept_event_width', muxed))
+
+    @property
+    def ltm_store(self):
+        ref = self.__dict__.get('_ltm_store_ref')
+        if ref is not None:
+            return ref()
+        return self._modules.get('_owned_ltm_store')
+
+    @ltm_store.setter
+    def ltm_store(self, value):
+        import weakref
+        if value is None:
+            self.__dict__.pop('_ltm_store_ref', None)
+            self._modules.pop('_owned_ltm_store', None)
+        elif '_owned_ltm_store' in self._modules and '_ltm_store_ref' not in self.__dict__:
+            self._modules['_owned_ltm_store'] = value
+        else:
+            object.__setattr__(self, '_ltm_store_ref', weakref.ref(value))
+
     def _revive_ltm_post_load(self, module, incompatible_keys):
         """Restoring the tables changes no retained claim's trust."""
         self._finish_ltm_restore()
@@ -11487,7 +11535,7 @@ class LanguageSpace(nn.Module):
     it chooses immutable operation results for ConceptualSpace to apply
     instead of constructing or mutating the next CS state.
     """
-    def __init__(self, symbol_space):
+    def __init__(self, symbol_space, stm=None):
         super().__init__()
         self.operator_cost = configured_operator_cost()
         self.not_trying_cost = configured_not_trying_cost()
@@ -11546,7 +11594,8 @@ class LanguageSpace(nn.Module):
             pool_capacity=int(TheXMLConfig.space('ConceptualSpace','mtmCapacity')),
             percept_band=next((getattr(getattr(op,'gl',op),'percept_band',None)
                 for op in self.language_layer.operation_layer.ops
-                if getattr(getattr(op,'gl',op),'percept_band',None) is not None),None))
+                if getattr(getattr(op,'gl',op),'percept_band',None) is not None),None),
+            stm=stm)
         # One immutable reservation candidate per constructed MTM pool seat;
         # trial assignments themselves live only in chunks and their journal.
         self.register_buffer('_free_transient_ids', torch.full((int(TheXMLConfig.space(
@@ -13965,7 +14014,8 @@ class SymbolSpace(Space):
     relevance_weights = priming_weights
 
     def __init__(self, perceptualSpace, conceptualSpace, wholeSpace,
-                 nPercepts, nConcepts, nSymbols, concept_dim, symbol_dim):
+                 nPercepts, nConcepts, nSymbols, concept_dim, symbol_dim,
+                 ltm_store=None, stm=None):
         nn.Module.__init__(self)
         self._codebook_parameter_version = 0
         self._codebook_structure_versions = {}
@@ -13979,6 +14029,7 @@ class SymbolSpace(Space):
             nSymbols=nSymbols,
             concept_dim=concept_dim,
             symbol_dim=symbol_dim,
+            ltm_store=ltm_store,
         )
         # The coordinator owns grammar/STM state; its durable slot Bases and
         # Encodings are registered exactly once on this Space.
@@ -13986,7 +14037,7 @@ class SymbolSpace(Space):
         # First-class scheduling boundary.  It holds a non-registering
         # reference to this SymbolSpace, so LanguageLayer parameters and state
         # remain registered exactly once under SymbolSubSpace.
-        self.languageSpace = LanguageSpace(self)
+        self.languageSpace = LanguageSpace(self, stm=stm)
         # LanguageSpace is held by SymbolSpace, not listed in model.spaces.
         # Its generate walk's choices are rows of the operation layer's
         # chooser, whose parameters this Space already owns.
@@ -14060,6 +14111,22 @@ class SymbolSpace(Space):
     # only catches MISSING attrs), so we override them to run the subspace's
     # implementation. (Step 2 of the decomposition migrates the grammar half UP
     # into this Space; these delegations shrink as that lands.)
+    def configure_symbol_entries(self, streams, words, prepend, width):
+        from PrependedSymbols import SymbolEntries
+        self.symbol_entries = SymbolEntries(streams, words, prepend, width)
+
+    @property
+    def where_registry(self):
+        override = self.__dict__.get('_where_registry_override')
+        if override is not None:
+            return override
+        ref = self.__dict__.get('_address_model')
+        model = None if ref is None else ref()
+        if model is None:
+            return None
+        ps = getattr(model, 'perceptualSpace', None)
+        return None if ps is None else getattr(ps, 'where_registry', None)
+
     def _clear_word_references(self, batch=None):
         """Word references belong to one forward; hard reset also clears a row."""
         for name in ('rows', 'orders', 'mask', 'presences', 'evidence'):

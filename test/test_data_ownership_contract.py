@@ -49,32 +49,31 @@ _CROSS_OWNER_AST_ALIASES = frozenset({
     "symbolSpace",
 })
 
-# Explicit Phase 4 tightened ratchet limits:
+# Explicit Phase 1/2/4 tightened ratchet limits:
 # (max_mutable_containers, max_cross_owner_refs)
 OWNER_RATCHET_LIMITS = {
     "BasicModel": (13, 2),
     "PartSpace": (8, 1),
     "WholeSpace": (7, 2),
-    "ConceptualSpace": (10, 3),
+    "ConceptualSpace": (10, 2),
     "SymbolSpace": (1, 0),
     "ShortTermMemory": (1, 1),
     "MediumTermMemory": (5, 0),
-    "LTM0": (1, 1),
+    "LTM0": (1, 0),
 }
-MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 235
+MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 225
 
 
 def _canonical_owners(model):
-    cs = model.conceptualSpaces[-1]
     return {
         "BasicModel": model,
         "PartSpace": model.perceptualSpace,
         "WholeSpace": model.wholeSpace,
-        "ConceptualSpace": cs,
+        "ConceptualSpace": model.conceptualSpaces[-1],
         "SymbolSpace": model.symbolSpace,
-        "ShortTermMemory": cs.stm,
-        "MediumTermMemory": cs.mtm,
-        "LTM0": model.symbolSpace.ltm_store,
+        "ShortTermMemory": model.stm,
+        "MediumTermMemory": model.mtm,
+        "LTM0": model.ltm,
     }
 
 
@@ -168,6 +167,25 @@ def test_data_ownership_contract_audit_and_ratchet():
         mtm = _canonical_owners(model)["MediumTermMemory"]
         assert torch.is_tensor(mtm._close_ticks._values) and torch.is_tensor(mtm._close_ticks._present)
         assert torch.is_tensor(mtm._access_clocks._ticks) and torch.is_tensor(mtm._access_clocks._present)
+
+        from Memory import IdeaRows, LTM0, LTM1, MediumTermMemory, Memory, ShortTermMemory, StagedIdeas
+        assert Memory.Ideas is IdeaRows and Memory.Relations is LTM1
+        assert model.ltm.m0 is model.ltm
+        assert model.ltm.m1 is model.ltm.parts
+        assert model.stm.m0 is model.stm._thought_stores
+        assert isinstance(model.stm.m1, tuple)
+        assert all(isinstance(x, Memory) for x in (model.stm, model.mtm, model.ltm))
+        assert {"stm", "mtm", "ltm", "perceptualSpace", "symbolSpace"}.issubset(model._modules)
+        assert all(cs.stm is model.stm and cs.mtm is model.mtm for cs in model.conceptualSpaces)
+        assert model.symbolSpace.ltm_store is model.ltm
+        assert model.percept_expectation is model.perceptualSpace.percept_expectation
+        assert model.where_registry is model.perceptualSpace.where_registry
+        assert [n for n, mod in model.named_modules() if isinstance(mod, ShortTermMemory)] == ["stm"]
+        assert [n for n, mod in model.named_modules() if isinstance(mod, MediumTermMemory)] == ["mtm"]
+        assert [
+            n for n, mod in model.named_modules()
+            if isinstance(mod, LTM0) and not isinstance(mod, StagedIdeas)
+        ] == ["ltm"]
     finally:
         default_dev, dev_str, backend, mode = saved
         torch.set_default_device(default_dev)
@@ -222,6 +240,8 @@ def test_lazy_last_leaf_readings_preserves_shape():
 def test_static_ast_cross_owner_private_writes_ratchet():
     hits = []
     for path in sorted(BIN.glob("*.py")):
+        if not path.stem.isidentifier():
+            continue
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign):

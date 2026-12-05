@@ -122,8 +122,10 @@ class TestConstruction(unittest.TestCase):
         store = ss.ltm_store
         # NOT in self.layers (keeps it OUT of the Reset cascade) ...
         self.assertNotIn(store, list(ss.layers))
-        # ... but IS a registered submodule (its buffers ride the state_dict).
-        self.assertTrue(any(mod is store for mod in ss.modules()))
+        self.assertIs(m.ltm, store)
+        # ... owned as a submodule on BasicModel and only referenced by SymbolSpace.
+        self.assertTrue(any(mod is store for mod in m.modules()))
+        self.assertFalse(any(mod is store for mod in ss.modules()))
 
 
 # -- Change 3 (FU1+FU2): real-parse XML truthSet provisioning --------------
@@ -381,8 +383,8 @@ class TestSurviveResetAndPersistence(unittest.TestCase):
         sd = m.state_dict()
         for suffix in ("slots", "percept_layout", "trust", "referent", "activity", "count"):
             self.assertIn(
-                f"symbolSpace.subspace.ltm_store.{suffix}", sd,
-                f"ltm_store.{suffix} must ride the state_dict")
+                f"ltm.{suffix}", sd,
+                f"ltm.{suffix} must ride the state_dict")
 
     def test_save_load_roundtrip(self):
         from Memory import LTM0 as T
@@ -523,10 +525,15 @@ class TestTruthLayerLtmView(unittest.TestCase):
 
     def test_attach_does_not_duplicate_store_in_state_dict(self):
         m = _make_model(_ON_CONFIG)
-        keys = [k for k in m.state_dict() if 'ltm_store' in k]
+        keys = [k for k in m.state_dict() if k.startswith('ltm.')]
         self.assertTrue(keys)
         self.assertFalse(
-            any('truth_layer' in k for k in keys),
+            any(k.startswith('symbolSpace.') and 'ltm_store' in k
+                for k in m.state_dict()),
+            "symbolSpace must reference model.ltm without registering ltm_store")
+        self.assertFalse(
+            any('truth_layer' in k for k in m.state_dict()
+                if 'ltm' in k or 'slots' in k),
             "attach_ltm must not re-register the store under truth_layer")
 
     def test_sync_materializes_nonzero_rows_only(self):

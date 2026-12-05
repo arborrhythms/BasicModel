@@ -14252,7 +14252,7 @@ class SymbolExpectation(Layer):
         self.enabled_levels = ('word', 'field')
         self.expectation_enabled = True
         self._external_observations_suspended = False
-        self._ltm_store = None
+        self._ltm_store_ref = None
         self._ltm_consolidation = False
         self.register_buffer('_bank_keys', torch.empty(0, self.concept_dim), persistent=False)
         self.register_buffer('_bank_ids', torch.empty(0, dtype=torch.long), persistent=False)
@@ -14261,6 +14261,25 @@ class SymbolExpectation(Layer):
         self._bank_order_count = 1
         self._batch = 0
         self.ensure_batch(batch)
+
+    @property
+    def _ltm_store(self):
+        ref = self.__dict__.get('_ltm_store_ref')
+        return ref() if callable(ref) else ref
+
+    @_ltm_store.setter
+    def _ltm_store(self, value):
+        self.attach_ltm(value)
+
+    def attach_ltm(self, value):
+        import weakref
+        object.__setattr__(self, '_ltm_store_ref', None if value is None else weakref.ref(value))
+
+    def __setattr__(self, name, value):
+        if name == '_ltm_store':
+            self.attach_ltm(value)
+            return
+        super().__setattr__(name, value)
 
     @property
     def word_predictor(self):

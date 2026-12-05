@@ -7792,6 +7792,30 @@ class Space(SpaceCarrierMixin, nn.Module):
     activation   = None
     config_section = None  # set by subclasses
 
+    @property
+    def where_registry(self):
+        if isinstance(self, PartSpace) and '_where_registry' in self.__dict__:
+            return self.__dict__['_where_registry']
+        if '_where_registry_override' in self.__dict__:
+            return self.__dict__['_where_registry_override']
+        model = self.__dict__.get('_model')
+        if model is None:
+            ref = self.__dict__.get('_address_model')
+            model = None if ref is None else ref()
+        if model is None:
+            return None
+        ps = getattr(model, 'perceptualSpace', None)
+        if ps is not None and '_where_registry' in ps.__dict__:
+            return ps.__dict__['_where_registry']
+        return model.__dict__.get('_where_registry_fallback')
+
+    @where_registry.setter
+    def where_registry(self, value):
+        if isinstance(self, PartSpace):
+            object.__setattr__(self, '_where_registry', value)
+        else:
+            object.__setattr__(self, '_where_registry_override', value)
+
     def set_sentence_bank(self, bank, sid=None):
         """Store the active sentence PerceptBank on the perceptual space. A
         row reads one sentence, so one bank is held, with its sentence
@@ -9023,8 +9047,21 @@ class InputSpace(Space):
         raise RuntimeError(f"Unexpected dataType {self.model_type!r}")
 
     def configure_symbol_entries(self, streams, words, prepend, width):
+        ss = self.__dict__.get('_model_symbolSpace')
+        if ss is not None and hasattr(ss, 'configure_symbol_entries'):
+            ss.configure_symbol_entries(streams, words, prepend, width)
+            return
         from PrependedSymbols import SymbolEntries
-        self.symbol_entries = SymbolEntries(streams, words, prepend, width)
+        self._local_symbol_entries = SymbolEntries(streams, words, prepend, width)
+
+    @property
+    def symbol_entries(self):
+        ss = self.__dict__.get('_model_symbolSpace')
+        if ss is not None:
+            mods = ss.__dict__.get('_modules', {})
+            if 'symbol_entries' in mods:
+                return mods['symbol_entries']
+        return self._modules.get('_local_symbol_entries')
 
     def word_symbols(self, name):
         entries = getattr(self, 'symbol_entries', None)
@@ -12453,8 +12490,14 @@ class ConceptualSpace(Space):
         ):
             self.__dict__[f"_{name}_override"] = value
             return
+        if name == "stm":
+            ConceptualSpace.stm.fset(self, value)
+            return
+        if name == "mtm":
+            ConceptualSpace.mtm.fset(self, value)
+            return
         if name == "_mtm_placement_contexts":
-            mtm = self.__dict__.get("mtm")
+            mtm = self.mtm
             if mtm is not None:
                 mtm.set_placement_contexts(value)
             else:
@@ -12552,18 +12595,59 @@ class ConceptualSpace(Space):
 
     @property
     def _mtm_placement_contexts(self):
-        mtm = self.__dict__.get("mtm")
+        mtm = self.mtm
         if mtm is not None:
             return mtm.placement_contexts()
         return self.__dict__.setdefault("_mtm_placement_contexts_fallback", {})
 
     @_mtm_placement_contexts.setter
     def _mtm_placement_contexts(self, value):
-        mtm = self.__dict__.get("mtm")
+        mtm = self.mtm
         if mtm is not None:
             mtm.set_placement_contexts(value)
         else:
             self.__dict__["_mtm_placement_contexts_fallback"] = value
+
+    @property
+    def stm(self):
+        ref = self.__dict__.get('_stm_ref')
+        if ref is not None:
+            return ref()
+        return self._modules.get('_local_stm')
+
+    @stm.setter
+    def stm(self, value):
+        import weakref
+        if value is None:
+            self.__dict__.pop('_stm_ref', None)
+            self._modules.pop('_local_stm', None)
+        elif '_local_stm' in self._modules and '_stm_ref' not in self.__dict__:
+            self._modules['_local_stm'] = value
+        else:
+            object.__setattr__(self, '_stm_ref', weakref.ref(value))
+
+    @property
+    def mtm(self):
+        ref = self.__dict__.get('_mtm_ref')
+        if ref is not None:
+            return ref()
+        return self._modules.get('_local_mtm')
+
+    @mtm.setter
+    def mtm(self, value):
+        import weakref
+        if value is None:
+            self.__dict__.pop('_mtm_ref', None)
+            self._modules.pop('_local_mtm', None)
+        elif '_local_mtm' in self._modules and '_mtm_ref' not in self.__dict__:
+            self._modules['_local_mtm'] = value
+        else:
+            object.__setattr__(self, '_mtm_ref', weakref.ref(value))
+
+    @property
+    def _sentence_seen_rows(self):
+        stm = self.stm
+        return None if stm is None else stm.__dict__.get('_buffers', {}).get('_sentence_seen_rows')
 
     @property
     def CSLang(self):
@@ -12598,7 +12682,7 @@ class ConceptualSpace(Space):
                  indexed_similarity_codebook=False,
                  derived_similarity_codebook=False,
                  order_limit=None, order_reservations=(), owns_concepts=True,
-                 comprehends_sentences=False):
+                 comprehends_sentences=False, stm=None, mtm=None):
         """Initialize ConceptualSpace; allocate state for the class contract.
 
         See class docstring for invariants.
@@ -12771,19 +12855,27 @@ class ConceptualSpace(Space):
         # ``ShortTermMemory`` Layer reads / writes those buffers.
         self.stm_capacity = int(stm_capacity)
         self.concept_dim = int(concept_dim)
-        self.stm = ShortTermMemory(
-            batch=self.nStreams, capacity=stm_capacity, concept_dim=concept_dim)
-        from Memory import MediumTermMemory
-        self.mtm = MediumTermMemory(int(TheXMLConfig.space(
-            section, "mtmCapacity")), horizon=int(TheXMLConfig.space(
-            section, "mtmHorizon")), n_vectors=self.nVectors, field_width=int(self.outputShape[0]))
         import weakref
-        self.mtm._owner = weakref.ref(self)
-        owner_ref = weakref.ref(self)
-        def external(store):
-            store._external_memory = lambda: owner_ref()._closed_clause_store() if owner_ref() is not None else None
-        for stores in self.stm._thought_stores:
-            stores.each(external)
+        if stm is not None:
+            object.__setattr__(self, '_stm_ref', weakref.ref(stm))
+        else:
+            self._local_stm = ShortTermMemory(
+                batch=self.nStreams, capacity=stm_capacity, concept_dim=concept_dim)
+            owner_ref = weakref.ref(self)
+            def external(store):
+                store._external_memory = lambda: owner_ref()._closed_clause_store() if owner_ref() is not None else None
+            for stores in self._local_stm._thought_stores:
+                stores.each(external)
+        if mtm is False:
+            pass
+        elif mtm is not None:
+            object.__setattr__(self, '_mtm_ref', weakref.ref(mtm))
+        else:
+            from Memory import MediumTermMemory
+            self._local_mtm = MediumTermMemory(int(TheXMLConfig.space(
+                section, "mtmCapacity")), horizon=int(TheXMLConfig.space(
+                section, "mtmHorizon")), n_vectors=self.nVectors, field_width=int(self.outputShape[0]))
+            self._local_mtm._owner = weakref.ref(self)
         # CSLang is the ConceptualSpace-owned language transaction lane,
         # exposed as a property over ``self.stm`` (owner handle).
 
@@ -12823,7 +12915,8 @@ class ConceptualSpace(Space):
         if not (self.concept_mint_count >= 1 and 0 < self.concept_use_floor < 1
                 and 0 <= self.concept_part_floor < 1 and 0 < self.concept_match_part <= 1):
             raise ValueError('invalid familiar-tier parameters')
-        self.mtm.match_part, self.mtm.mint_count = self.concept_match_part, self.concept_mint_count
+        if self.mtm is not None:
+            self.mtm.match_part, self.mtm.mint_count = self.concept_match_part, self.concept_mint_count
 
 
         # Stage 10 PARALLEL reverse-roundtrip cache (doc/plans/
@@ -12990,7 +13083,7 @@ class ConceptualSpace(Space):
         # What a sentence has seen is distinct concept rows (its words' and
         # those its opening lit), so there are at most as many as rows.
         seen_cap = int(self.nVectors)
-        self.register_buffer('_sentence_seen_rows', torch.full((self.nStreams, seen_cap), -1, dtype=torch.long), persistent=False)
+        self.stm.reserve_sentence_seen_rows(seen_cap, batch=self.nStreams)
         self.layers.append(_sim_cb)
         self.params = self.params + list(_sim_cb.parameters())
         from IndependentComponents import IndependentComponents
@@ -13052,10 +13145,8 @@ class ConceptualSpace(Space):
         super().resize_streams(batch)
         seen_cap = int(self.nVectors)
         dev = self._priming_seen.device
-        if int(self._sentence_seen_rows.shape[0]) != batch:
-            self.register_buffer('_sentence_seen_rows', torch.full(
-                (batch, seen_cap), -1, dtype=torch.long, device=dev), persistent=False)
         self.stm.resize_streams(batch, device=dev)
+        self.stm.reserve_sentence_seen_rows(seen_cap, batch=batch, device=dev)
         if self.percept_delay or self._delay_state('concept') is not None or self._delay_state('percept') is not None:
             self.prepare_delay(batch, self.similarity_codebook.W.device)
 
@@ -14920,12 +15011,45 @@ class ConceptualSpace(Space):
     #: into the next. Both ``[rows, B, 2]`` at the concepts' inventory rows.
     _DELAY_KEPT = ('_concept_delay_opening', '_concept_trace')
 
+    def _percept_delay_host(self):
+        ps = self.perceptualSpace_ref
+        return self if ps is None else ps
+
+    def _percept_delay_key(self, host, name):
+        # Standalone ConceptualSpace tests have no PerceptualSpace, so their
+        # registered buffer names cannot collide with the property descriptors.
+        return ('_local' + name) if host is self else name
+
+    def _percept_delay_buf(self, name):
+        host = self._percept_delay_host()
+        return host.__dict__.get('_buffers', {}).get(
+            self._percept_delay_key(host, name))
+
+    @property
+    def _percept_delay_current(self):
+        return self._percept_delay_buf('_percept_delay_current')
+
+    @property
+    def _percept_delay_previous(self):
+        return self._percept_delay_buf('_percept_delay_previous')
+
+    @property
+    def _percept_delay_tick(self):
+        return self._percept_delay_buf('_percept_delay_tick')
+
     def _delay_state(self, kind):
         """The kept activations of ``kind`` (``'percept'`` or ``'concept'``),
         ``(current, previous)``, or ``None`` where none are kept."""
         current, previous = self._DELAY_BUFFERS[kind]
-        held = getattr(self, current, None)
-        return None if held is None else (held, getattr(self, previous))
+        if kind == 'percept':
+            host = self._percept_delay_host()
+            current = self._percept_delay_key(host, current)
+            previous = self._percept_delay_key(host, previous)
+        else:
+            host = self
+        bufs = host.__dict__.get('_buffers', {})
+        held = bufs.get(current)
+        return None if held is None else (held, bufs.get(previous))
 
     def _make_delay(self, kind, rows, B, device, dtype=torch.float32):
         """Make the kept activations of ``kind`` empty for ``B`` streams, on
@@ -14938,15 +15062,20 @@ class ConceptualSpace(Space):
         if torch.compiler.is_compiling():
             raise RuntimeError('the unit delay is made before a forward compiled whole (prepare_delay)')
         current, previous = self._DELAY_BUFFERS[kind]
-        self.register_buffer(current, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
-        self.register_buffer(previous, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
+        host = self._percept_delay_host() if kind == 'percept' else self
+        cur_key = self._percept_delay_key(host, current) if kind == 'percept' else current
+        prev_key = self._percept_delay_key(host, previous) if kind == 'percept' else previous
+        host.register_buffer(cur_key, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
+        host.register_buffer(prev_key, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
         if kind == 'concept':
             for name in self._DELAY_KEPT:
                 self.register_buffer(name, torch.zeros(rows, B, 2, device=device, dtype=dtype), persistent=False)
         if kind == 'percept':
             model = getattr(self, '_model', None)
             tick = -1 if model is None else int(model.present())
-            self.register_buffer('_percept_delay_tick', torch.tensor(tick, device=device), persistent=False)
+            host.register_buffer(
+                self._percept_delay_key(host, '_percept_delay_tick'),
+                torch.tensor(tick, device=device), persistent=False)
         return self._delay_state(kind), True
 
     @torch.no_grad()

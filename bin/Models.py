@@ -1572,6 +1572,61 @@ class BaseModel(Mereology, nn.Module):
     expectation_prime_enabled = True
     expectation_omission_threshold = 0.5
     reconstruct_in_loop = False
+
+    @property
+    def percept_expectation(self):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None and 'percept_expectation' in ps._modules:
+            return ps._modules['percept_expectation']
+        return self._modules.get('_local_percept_expectation')
+
+    @percept_expectation.setter
+    def percept_expectation(self, value):
+        ps = self._modules.get('perceptualSpace')
+        if value is None:
+            if ps is not None:
+                ps._modules.pop('percept_expectation', None)
+            self._modules.pop('_local_percept_expectation', None)
+        elif ps is not None:
+            ps.percept_expectation = value
+        else:
+            self._local_percept_expectation = value
+
+    @property
+    def where_registry(self):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None and '_where_registry' in ps.__dict__:
+            return ps.__dict__['_where_registry']
+        return self.__dict__.get('_where_registry_fallback')
+
+    @where_registry.setter
+    def where_registry(self, value):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None:
+            object.__setattr__(ps, '_where_registry', value)
+        else:
+            object.__setattr__(self, '_where_registry_fallback', value)
+
+    @property
+    def grammatical_thoughts(self):
+        if '_grammatical_thoughts_override' in self.__dict__:
+            return self.__dict__['_grammatical_thoughts_override']
+        ss = self._modules.get('symbolSpace')
+        return None if ss is None else ss.__dict__.get('grammatical_thoughts')
+
+    @grammatical_thoughts.setter
+    def grammatical_thoughts(self, value):
+        ss = self._modules.get('symbolSpace')
+        if ss is not None:
+            object.__setattr__(ss, 'grammatical_thoughts', value)
+        else:
+            object.__setattr__(self, '_grammatical_thoughts_override', value)
+
+    def _revive_ltm_post_load(self, module, incompatible_keys):
+        ss = getattr(self, 'symbolSpace', None)
+        sub = None if ss is None else getattr(ss, 'subspace', None)
+        if sub is not None and hasattr(sub, '_finish_ltm_restore'):
+            sub._finish_ltm_restore()
     # PS/WS concept binding at the serial word boundary. ``mixing`` keeps the
     # historical learned ConceptualCombine path for every existing config;
     # ``aligned`` is an explicit opt-in that preserves locations and consumes
@@ -4055,7 +4110,7 @@ class BaseModel(Mereology, nn.Module):
         conceptual = {}
         for i, cs in enumerate(list(
                 getattr(self, "conceptualSpaces", None) or ())):
-            entry = {"mtm": cs.mtm.state()}
+            entry = {}
             alloc = getattr(cs, "_concept_allocator", None)
             if alloc is not None:
                 a = {"next_id": int(getattr(alloc, "next_id", 1))}
@@ -4154,10 +4209,13 @@ class BaseModel(Mereology, nn.Module):
         memory = getattr(getattr(self, "symbolSpace", None), "what_memory", None)
         what_history = (memory.thought_extras() if memory is not None
                         and any(memory._what_slots) else None)
-        if not conceptual and not wholes and what_history is None:
+        mtm = getattr(self, "mtm", None)
+        mtm_state = mtm.state() if mtm is not None else None
+        if not conceptual and not wholes and what_history is None and mtm_state is None:
             return None
         return {
             "version": 3,
+            "mtm": mtm_state,
             "conceptual_spaces": conceptual,
             "whole_properties": wholes,
             "what_history": what_history,
@@ -4301,11 +4359,27 @@ class BaseModel(Mereology, nn.Module):
             alloc_blob = entry.get("allocator")
             if isinstance(alloc_blob, dict):
                 self._restore_allocator_extras(cs, alloc_blob)
+        _concept_owner_fn = getattr(self, "_concept_owner", None)
+        _legacy_owner = _concept_owner_fn() if callable(_concept_owner_fn) else (
+            conceptual_spaces[-1] if conceptual_spaces else None)
+        _mtm = getattr(self, "mtm", None)
+        if _legacy_owner is not None and hasattr(_legacy_owner, "similarity_codebook"):
+            _mtm_dev = _legacy_owner.similarity_codebook.W.device
+        else:
+            _first_param = next(self.parameters(), None)
+            _mtm_dev = _first_param.device if _first_param is not None else torch.device("cpu")
+        _mtm_restored = False
+        if _mtm is not None and "mtm" in extras and extras["mtm"] is not None:
+            _mtm.restore(extras["mtm"], device=_mtm_dev)
+            _mtm_restored = True
         for cs, entry in entries:
-            if 'mtm' in entry:
-                cs.mtm.restore(entry['mtm'], device=cs.similarity_codebook.W.device)
-            if 'last_epoch_mtm' in entry:
-                cs.mtm.restore(entry['last_epoch_mtm'], device=cs.similarity_codebook.W.device)
+            if not _mtm_restored and _mtm is not None and cs is _legacy_owner:
+                if 'mtm' in entry:
+                    _mtm.restore(entry['mtm'], device=_mtm_dev)
+                    _mtm_restored = True
+                if 'last_epoch_mtm' in entry:
+                    _mtm.restore(entry['last_epoch_mtm'], device=_mtm_dev)
+                    _mtm_restored = True
             if 'epoch_mtm' in entry:
                 warnings.warn('checkpoint: discarded retired initial MTM history')
             if entry.get('pending_definitions'):
@@ -4557,6 +4631,38 @@ class BaseModel(Mereology, nn.Module):
             TheMessage(f"[{self.name}] Dropped retired decomposition chooser checkpoint key {key}; "
                        "the fixed joint residual argmin is unchanged.")
 
+        # Promote-to-model-owners checkpoint key migration: remap legacy
+        # symbolSpace.subspace.ltm_store.*, conceptualSpaces.<owner>.stm.*,
+        # and percept_expectation.* keys before MemoryCheckpoint.prepare().
+        _canon_spaces = list(getattr(self, 'conceptualSpaces', None) or ())
+        _canon_idx = (
+            0 if getattr(self, 'concept_binding', 'mixing') == 'aligned'
+            else max(0, len(_canon_spaces) - 1)
+        )
+        _canon_stm_prefix = f'conceptualSpaces.{_canon_idx}.stm.'
+        _live_keys = dict(self.state_dict())
+        _legacy_ltm_prefixes = (
+            'symbolSpace.subspace.expectation._ltm_store.',
+            'symbolSpace.subspace.layers.2._ltm_store.',
+        )
+        for _k in list(state.keys()):
+            if _k.startswith(_legacy_ltm_prefixes):
+                state.pop(_k)
+            elif _k.startswith('symbolSpace.subspace.ltm_store.'):
+                _nk = 'ltm.' + _k[len('symbolSpace.subspace.ltm_store.'):]
+                state.setdefault(_nk, state.pop(_k)) if _nk in state else state.__setitem__(_nk, state.pop(_k))
+            elif _k.startswith('conceptualSpaces.') and '.stm.' in _k:
+                if _k.startswith(_canon_stm_prefix):
+                    _nk = 'stm.' + _k[len(_canon_stm_prefix):]
+                    state.setdefault(_nk, state.pop(_k)) if _nk in state else state.__setitem__(_nk, state.pop(_k))
+                else:
+                    state.pop(_k)
+            elif _k.startswith('percept_expectation.'):
+                _nk = 'perceptualSpace.' + _k
+                if _nk in _live_keys and _k not in _live_keys:
+                    state[_nk] = state.pop(_k)
+                    attention_transforms[_k] = (_nk, None, None)
+
         from MemoryCheckpoint import prepare
         prepare(self, state)
         from GrammarConceptCheckpoint import prepare as prepare_grammar_concepts
@@ -4571,7 +4677,9 @@ class BaseModel(Mereology, nn.Module):
             raise ValueError('percept expectation private optimizer retired; checkpoint requires arrival-state migration')
         percept = getattr(self, 'percept_expectation', None)
         if percept is not None:
-            if percept_state is None and int(state.get('percept_expectation.updates', 0)):
+            if percept_state is None and (
+                    int(state.get('perceptualSpace.percept_expectation.updates', 0))
+                    or int(state.get('percept_expectation.updates', 0))):
                 raise ValueError('trained percept expectation checkpoint lacks arrival-state continuation')
             if percept_state is not None:
                 percept.restore_continuation(percept_state)
@@ -5063,9 +5171,9 @@ class BaseModel(Mereology, nn.Module):
                 )
 
         # Retired occurrence columns and index caches are not restore inputs.
-        from Memory import LTM0
+        from Memory import LTM0, StagedIdeas
         index_owners = [name for name, module in self.named_modules(remove_duplicate=False)
-                        if isinstance(module, LTM0)]
+                        if isinstance(module, LTM0) and not isinstance(module, StagedIdeas)]
         retired_leaf_columns = {name + '.' + column for name in index_owners
             for column in ('leaf_codes', 'leaf_offsets', 'leaf_complete', 'index_stream',
                            'posting_codes', 'posting_roles', 'posting_rows',
@@ -7246,13 +7354,17 @@ class BasicModel(BaseModel):
         self._what_recall_sentence_history = {}
         self._what_recall_batch_size = None
         from Memory import MediumTermMemory
+        import weakref
         identity_owner = self._concept_owner()
-        caller_pool = identity_owner.mtm
-        identity_owner.mtm = MediumTermMemory(caller_pool.capacity, horizon=caller_pool.horizon,
+        caller_pool = self.mtm
+        _prev_refs = [(cs, cs.__dict__.get('_mtm_ref')) for cs in self.conceptualSpaces]
+        temp_mtm = MediumTermMemory(caller_pool.capacity, horizon=caller_pool.horizon,
             n_vectors=identity_owner.nVectors, field_width=caller_pool.field_width,
             match_part=caller_pool.match_part)
-        import weakref
-        identity_owner.mtm._owner = weakref.ref(identity_owner)
+        temp_mtm._owner = weakref.ref(identity_owner)
+        self.mtm = temp_mtm
+        for cs in self.conceptualSpaces:
+            object.__setattr__(cs, '_mtm_ref', weakref.ref(temp_mtm))
         try:
             with sequence:
                 for source_index, (text, trust) in enumerate(zip(texts, trusts)):
@@ -7272,7 +7384,12 @@ class BasicModel(BaseModel):
                             cs.Reset(hard=True)
                     self._clear_recall_history()
         finally:
-            identity_owner.mtm = caller_pool
+            self.mtm = caller_pool
+            for cs, prev_ref in _prev_refs:
+                if prev_ref is None:
+                    cs.__dict__.pop('_mtm_ref', None)
+                else:
+                    object.__setattr__(cs, '_mtm_ref', prev_ref)
             for name, value in recalled.items():
                 if value is absent:
                     self.__dict__.pop(name, None)
@@ -17172,6 +17289,13 @@ class BasicModel(BaseModel):
         # has a concreteSpace/wholeSpace to populate. The j-iteration
         # count reported to runBatch is still the configured value.
         T = max(1, int(n_stages))
+        from Memory import ShortTermMemory, MediumTermMemory, ModelState
+        import weakref
+        self.stm = ShortTermMemory(
+            batch=self.perceptualSpace.nStreams,
+            capacity=int(TheXMLConfig.space("ConceptualSpace", "stmCapacity")),
+            concept_dim=int(conceptOutputShape[1]),
+        )
         self.conceptualSpaces = nn.ModuleList()
         # A canonical aligned/property-basis model has one unpartitioned
         # conceptual namespace.  Build its large physical Codebook once at
@@ -17332,6 +17456,8 @@ class BasicModel(BaseModel):
                 derived_similarity_codebook=_serial_requested,
                 order_limit=self.concept_order_limit,
                 order_reservations=order_reservations,
+                stm=self.stm,
+                mtm=False,
             )
             if _shared_concept_fold_support is not None:
                 object.__setattr__(
@@ -17357,8 +17483,27 @@ class BasicModel(BaseModel):
         # Terminal convenience aliases are routing references; the ModuleLists
         # above are the sole structural owners.
         object.__setattr__(self, 'conceptualSpace', self.conceptualSpaces[-1])
-        from Memory import ModelState
-        self.conceptualSpace.stm.model_state = ModelState()
+        _mtm_host = (self.conceptualSpaces[0]
+                     if _share_concept_dictionary else self.conceptualSpaces[-1])
+        self.mtm = MediumTermMemory(
+            int(TheXMLConfig.space("ConceptualSpace", "mtmCapacity")),
+            horizon=int(TheXMLConfig.space("ConceptualSpace", "mtmHorizon")),
+            n_vectors=_mtm_host.nVectors,
+            field_width=int(_mtm_host.outputShape[0]),
+        )
+        self.mtm._owner = weakref.ref(_mtm_host)
+        self.mtm.match_part, self.mtm.mint_count = (
+            _mtm_host.concept_match_part, _mtm_host.concept_mint_count)
+        for _cs_stage in self.conceptualSpaces:
+            object.__setattr__(_cs_stage, '_mtm_ref', weakref.ref(self.mtm))
+        _stm_owner_ref = weakref.ref(_mtm_host)
+        def _stm_external(store):
+            store._external_memory = lambda: (
+                _stm_owner_ref()._closed_clause_store()
+                if _stm_owner_ref() is not None else None)
+        for _stm_stores in self.stm._thought_stores:
+            _stm_stores.each(_stm_external)
+        self.stm.model_state = ModelState()
 
         # §6d reference-partitioned codebook update law (GrammarOpsPass;
         # author 2026-06-11): percepts are shaped by the parallel pass,
@@ -17551,6 +17696,9 @@ class BasicModel(BaseModel):
         # buffer from ConceptualSpace's column layout, builds each space_role's
         # SyntacticLayer, and back-wires the home spaces so
         # compose/decompose routes through ``self.symbolSpace``.
+        from Language import SymbolSubSpace
+        self.ltm = SymbolSubSpace.build_ltm_store(
+            self.perceptualSpace, self.conceptualSpace, self.wholeSpace)
         self.symbolSpace = SymbolSpace(
             perceptualSpace=self.perceptualSpace,
             conceptualSpace=self.conceptualSpace,
@@ -17562,9 +17710,12 @@ class BasicModel(BaseModel):
             # Symbol identities/operators live in CS WHAT coordinates.  The
             # 128-D WholeSpace property basis is upstream and never sizes SS.
             symbol_dim=concept_dim,
+            ltm_store=self.ltm,
+            stm=self.stm,
         )
         import weakref
-        self.symbolSpace.ltm_store._temporal_owner = weakref.ref(self.conceptualSpace.stm.model_state)
+        self.ltm._temporal_owner = weakref.ref(self.stm.model_state)
+        self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
         # Scheduling ownership is separate from SymbolSpace's parameter/state
         # ownership. Keep a non-registering model reference so state_dict does
         # not acquire a second LanguageLayer path.
@@ -17575,18 +17726,16 @@ class BasicModel(BaseModel):
         # sentence boundary.  This is the one production grammar-to-thought
         # bridge; the preserved legacy reasoner owns no grammar registry.
         object.__setattr__(
-            self, 'grammatical_thoughts',
+            self.symbolSpace, 'grammatical_thoughts',
             GrammaticalThoughtRegistry.install(
                 self._concept_owner() if _share_concept_dictionary else self.conceptualSpace,
                 TheGrammar))
-        object.__setattr__(
-            self.symbolSpace, 'grammatical_thoughts', self.grammatical_thoughts)
         # The thought candidates read which operators run from the language
         # space's flags (ThoughtStream.candidates); a reference, not a
         # submodule.
         object.__setattr__(self.grammatical_thoughts, '_rule_owner', self.languageSpace)
         from MemoryIndex import configure_model_index
-        configure_model_index(self, self.symbolSpace.ltm_store)
+        configure_model_index(self, self.ltm)
 
 
         # Mereological order-raising (doc/specs/mereological-order-raising.md).
@@ -17771,7 +17920,7 @@ class BasicModel(BaseModel):
         self.symbol_field_loss_weight = float(TheXMLConfig.training('symbolFieldLossWeight', .1))
         # Every construction entry point owns the same causal P statistic.
         from Expectation import PerceptExpectation
-        self.percept_expectation = PerceptExpectation(
+        self.perceptualSpace.percept_expectation = PerceptExpectation(
             int(getattr(getattr(self.conceptualSpace.similarity_codebook,"mereology",None),
                         "percept_width", self.perceptualSpace.nWhat)),
             streams=self.conceptualSpace.nStreams,
