@@ -137,8 +137,8 @@ def observe_runs(monkeypatch):
     """The paths' looks (each a ``Looks``), as each reading runs them."""
     from SentenceLooks import Looks
     run, seen = Looks.run, []
-    def observed(self, arrive, **kwargs):
-        result = run(self, arrive, **kwargs)
+    def observed(self, **kwargs):
+        result = run(self, **kwargs)
         seen.append(self)
         return result
     monkeypatch.setattr(Looks, 'run', observed)

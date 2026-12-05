@@ -460,10 +460,10 @@ def _looks_recorded(monkeypatch, model):
         held = getattr(owner, name, None)
         return None if held is None else held.transpose(0, 1).clone()
 
-    def recorded_run(self, arrive, **kwargs):
+    def recorded_run(self, **kwargs):
         paths.append(dict(path=self, opening=kept('_concept_delay_opening'), carried=kept('_concept_trace'),
                           previous=[], given=[], observed=[], made=[], asked=[], looked=[]))
-        return run(self, arrive, **kwargs)
+        return run(self, **kwargs)
 
     def recorded_look(model_, bank, request, own, field=None, *, open=False, **options):
         if paths and not open:

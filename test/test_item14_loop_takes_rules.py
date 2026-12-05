@@ -119,8 +119,8 @@ def test_the_grammar_runs_one_round_for_each_rule_the_loop_took(tmp_path, monkey
     model.eval()
     paths, run = [], Looks.run
 
-    def recorded(self, arrive, stack=None):
-        result = run(self, arrive, stack)
+    def recorded(self, stack=None):
+        result = run(self, stack)
         paths.append(self)
         return result
 
@@ -248,8 +248,8 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
             self.walk.limit = torch.full_like(self.walk.limit, limit)
         return begin(self, stack)
 
-    def recorded(self, arrive, stack=None):
-        result = run(self, arrive, stack)
+    def recorded(self, stack=None):
+        result = run(self, stack)
         paths.append(self)
         return result
 
@@ -345,8 +345,8 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
 
     run = Looks.run
 
-    def recorded(self, arrive, stack=None):
-        result = run(self, arrive, stack)
+    def recorded(self, stack=None):
+        result = run(self, stack)
         paths.append(self)
         return result
 
@@ -372,13 +372,17 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
 
 
 def test_outside_a_sentence_no_compose_rule_is_taken(tmp_path, monkeypatch):
-    """A compose rule is taken only by a round of the loop. A forward with
+    """The grammar's stage takes no rule outside a sentence. A forward with
     no sentence (the tensor body alone, the pipeline of
-    ``run_cs_lanes_banked``) has no loop: the grammar's stage it is handed
-    runs no round of a word's or of the closing's, and its trace holds no
-    operation tried or applied. (In this forward no word is admitted to STM
-    either, so the trace was empty before as well; what is new is that the
-    stage cannot run a round there.)"""
+    ``run_cs_lanes_banked``) has no loop: the stage it is handed runs no
+    round of a word's or of the closing's, and its trace holds no operation
+    tried or applied. (In this forward no word is admitted to STM either,
+    so the trace was empty before as well; what is new is that the stage
+    cannot run a round there.)
+
+    What this does not show: the older closing sweep
+    (``_stm_reduce_to_single_S``) and ``_stm_word_rounds`` still run
+    outside a sentence and are not looked at here."""
     from test_compiled_word_chunk import _tiny_canonical_model, _stage_fullgraph_tensor_peer
     model = _tiny_canonical_model(tmp_path, monkeypatch)
     _stage_fullgraph_tensor_peer(model, ['alpha beta gamma delta', 'epsilon zeta'])

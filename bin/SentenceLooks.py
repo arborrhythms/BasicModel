@@ -550,11 +550,10 @@ class Looks:
             request, own, memory, stream, word_slots, primed=primed, kind=kind,
             replay_action=replay_action, masked_action=masked_action, replay_bias=replay_bias)
 
-    def run(self, arrive, stack=None):
+    def run(self, stack=None):
         """The path's looks. The grammar is the packed one of
         ``compose_state``, for every model: its arrival deposits a word, its
-        round applies a rule the loop took (``arrive`` is the caller's
-        arrival by a word's number, which no look uses). ``stack()``
+        round applies a rule the loop took. ``stack()``
         is this path's STM as it stands, which each round's choice and each
         look's request read: at the first round as the sentence begins,
         after it as the last arrival or rule left it. :meth:`begin`, then

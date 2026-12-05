@@ -14,12 +14,12 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     original = Looks.run
     paths = []
 
-    def capture(path, arrive, stack=None):
+    def capture(path, stack=None):
         # The sentence's one loop: its rounds run through done, eager or
         # compiled alike (a native while loop where compiled).
         with monkeypatch.context():
             with torch.enable_grad():
-                result = original(path, arrive, stack)
+                result = original(path, stack)
                 # This choice followed the first shift. Its policy must still
                 # receive credit after the remaining looks and the close.
                 first = path.rounds[1]['scores'].sum()
@@ -68,10 +68,10 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
         assert path._compose_rounds.closed.all()
         paths.append((path.sid, path.source_orders()))
 
-    def capture(path, arrive, **options):
+    def capture(path, **options):
         with monkeypatch.context() as patch:
             patch.setattr(util, 'TheCompileBackend', 'eager')
-            return run(path, arrive, **options)
+            return run(path, **options)
 
     def publish(trials, winners):
         assert paths and all(trial.looks for trial in trials)
@@ -123,10 +123,10 @@ def test_captured_compose_graph_contains_the_complete_reading(tmp_path, monkeypa
         assert path.source_orders() == ([0, 2],)
 
     run = Looks.run
-    def execute(path, arrive, **options):
+    def execute(path, **options):
         with monkeypatch.context() as patch:
             patch.setattr(util, 'TheCompileBackend', 'eager')
-            return run(path, arrive, **options)
+            return run(path, **options)
 
     monkeypatch.setattr(Looks, '_run_compose_loop', compose)
     monkeypatch.setattr(Looks, 'run', execute)
@@ -224,10 +224,10 @@ def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypat
         # Keep live and inactive forecasts distinguishable even before training.
         return torch.where(looked[:, None, None], (1. + value) / 2., 0.)
 
-    def capture(path, arrive, **options):
+    def capture(path, **options):
         with monkeypatch.context() as patch:
             patch.setattr(util, 'TheCompileBackend', 'eager')
-            result = original(path, arrive, **options)
+            result = original(path, **options)
         activity = path._look_inputs.history.observations['active']
         assert 0 < activity[:, 0].sum() < activity[:, 1].sum()
         owner = model._concept_owner()

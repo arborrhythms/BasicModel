@@ -105,12 +105,15 @@ def build_model(config=None):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention(tmp_path, eager_reading):
+def test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged(tmp_path, eager_reading):
+    """With the looks supplied in reading order the math-chain model loads
+    and trains: the words arrive by looks and are composed, and the looks
+    are charged to the meters. (Every operation counts against the budget,
+    Alec 2026-12-05; ``attentionBudget`` 0, which once composed with nothing
+    spent, now chooses no operation.)"""
     from MathChainTraining import present
-    config = tmp_path / 'zero.xml'
-    config.write_text((ROOT / 'data/MM_math_chain.xml').read_text().replace(
-        '<attentionBudget>32</attentionBudget>', '<attentionBudget>0</attentionBudget>'))
-    model = build_model(config)
+    from reading_fixtures import SourceOrder
+    model = build_model()
     data = model.inputSpace.data
     texts, labels, addresses = flatten(MathChainCorpus().counting()[:2], supplied=False)
     data.train_input, data.train_output = texts, [torch.zeros(1) for _ in texts]
@@ -120,10 +123,10 @@ def test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention(tmp_path
     def observe(model, *_args):
         observations.append((int(model.inputSpace._word_active_mask.sum()),
                              bool(model._tensor_pushed_ideas.abs().any())))
-        assert model._attention_words is None
-        assert all(meter.spent == 0 for meter in model._attention_meters)
+        assert model._attention_words is not None
+        assert sum(meter.spent for meter in model._attention_meters) > 0
     try:
-        assert model.attention_budget == 0
+        model._attention_supplied_reading = SourceOrder()
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms
         nominated_forms(model, texts)

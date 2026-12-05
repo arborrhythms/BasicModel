@@ -92,7 +92,7 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         return observe(expectation,state,forecast,payload,native,index,rows)
 
     run = SentenceLooks.Looks.run
-    def watched_run(path,arrive,stack=None):
+    def watched_run(path, stack=None):
         if path.compose_state is not None:
             opened, packed, closed, record, *rounds = path.compose_state
             def word_step(word,rows,*rest):
@@ -100,7 +100,7 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
                     events.append(('word',int(word[rows][0])))
                 return packed(word,rows,*rest)
             path.compose_state = opened, word_step, closed, record, *rounds
-        result = run(path,arrive,stack)
+        result = run(path, stack)
         walked.append(path)
         return result
 
@@ -189,7 +189,7 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
             draw['interpret_round'] = eligible[1:2]
         return draw
 
-    def traced(path, arrive, *args, **kwargs):
+    def traced(path, *args, **kwargs):
         # Each round of the loop hands its word to the grammar
         # (``Looks.compose_state``), after the round's look is counted
         # (``state.taken`` is then one past the look's own number).
@@ -200,7 +200,7 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
                 words.append((int(state.taken) - 1, int(word[rows][0])))
             return packed(word, rows, state, *rest)
         path.compose_state = opened, word_step, closed, record, *rounds
-        result = run(path, arrive, *args, **kwargs)
+        result = run(path, *args, **kwargs)
         paths.append(path)
         arrivals.append(words)
         return result

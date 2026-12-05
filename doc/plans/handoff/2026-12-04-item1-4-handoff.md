@@ -622,6 +622,113 @@ chooser. The configuration and the test are unchanged. Until this is ruled on, t
 rounds inside an arrival and the per-word slots stay, because budget 0 still arrives
 through them; steps 2 and 3 of the approved order wait behind it.
 
+**Alec's ruling (2026-12-05), which answers it.** His words: "The mental operations are
+basically flat in the sense that any can be chose, but based on the needs/offers that rule
+some possibilities out explicitly, only some can be chosen. attend() can be chose by animus
+or basic. output() can be chosen even without attending, since there will always be a round
+of open attention, per Chapa Chokyi Sengye. So all mental operations count against the
+budget, attend() as well as interpret() (the latter being what puts a word in the tree).
+But animals might get a push() operator that builds a vine, or we might allow interpret()
+for animus, because that is a unitization on Gallistels sense, which would take over some
+of MTMs job by creating replayable sequences on a temporary basis for rehersal, just as
+calling query() from LTM would be able to replay sequences from cold storage (in
+conjunction with intuit(), which now looks like a pump on the recursive loop)."
+
+The relaying session's reading, which is theirs and not his:
+
+- One flat menu, held back only by the needs and the offer; one budget, and every operation
+  taken is charged to it: attend, interpret, the compose rules, output, and `done`.
+- The round of open attention always happens and is what lets output be taken with no
+  attend. Read as not charged, since it is not chosen. This is the reading most in need of
+  his word.
+- So a configuration in which words arrive and are composed with nothing spent cannot
+  exist. `attentionBudget` 0 means no chosen operation: the open attention round, then the
+  sentence ends.
+- `push()` for an animal mind, `interpret()` allowed to Animus, and replay by `query()`
+  with `intuit()` are design notes for later. Nothing of them is built.
+
+**Further rulings (Alec, 2026-12-05), relayed.**
+
+- The line between Animus and Basic is the reducing operators, not `push()`. His words:
+  "Lets make that the case. The real line is symbols, not recursion, and those are necessary
+  for language." So an Animus grammar may be offered attend, output, done and a `push()` or
+  `interpret()` that builds a vine, and is not offered the operators that reduce the tree.
+  Design; not built.
+- "Chunking should be able to be enhanced via STM rehersal, even though it can also be
+  explicitly taught". Design note; not built.
+- The goal of this branch: "let me know how the whole-loop implementation goes. Once that
+  works to pass tests, we should merge this branch so that 1.3 and 1.2 can have that major
+  architectural piece." The relaying session takes "passes tests" to mean the whole suite
+  shows no failure that the baseline at `main` (`c2da3aab78`) does not also show, and does
+  the merge itself. Nothing is pushed from here.
+
+**`push()` and `interpret()` (Alec, 2026-12-05), relayed. After the three rounds and the
+slots are gone; its plan is written here before any code, and the work stops at the plan.**
+His words: "lets leave push and interpret as separate. push() will push a word on the stack,
+and interpret() is a unary that sits above it and selects object-concept replacement. So
+animus and basic both get push(), basic gets interpret(), and the complexity of the grammar
+increases quite a bit because now interpret() must be added to the stack before push() for
+words. Lets provide both and see what solution basic adopts in the field." Earlier the same
+day: "push() and interpret() vary primarily in that interpret follows the word→object link.
+So both can have push. So I wonder if interpret is really necessary, since the activation
+tie between word and object renders them isomorphic, and probably gives them the same
+connection weights eventually."
+
+The relaying session's reading, which is theirs and not his:
+
+- `push()` puts what the look found on the vine as a leaf and follows no link. Today
+  `interpret()` does that and follows the word-to-object link in one act; the act is split.
+- `interpret()` becomes a unary on the menu, a node over the pushed leaf, whose value is the
+  leaf's object concept in place of the word's where the word has one. Offered to Basic,
+  not to an Animus grammar; `push()` to both. Both are charged to the budget.
+- "added to the stack before push()" is read as the prefix order of item 1.3's design. Not
+  to be settled here: `interpret()` is to be built as a unary over an existing leaf, and the
+  prefix-first order is item 1.3's.
+- No rule forces `interpret()` after a `push()`. The measure to report once built: how
+  often a taught Basic takes `interpret()` over a pushed word, and whether
+  `TreeEvaluation.evaluate` differs with and without it on words that have a stated tie.
+- The plan must list what reads the look's `interpret` today (the look's
+  interpret-and-spread, the fork's interpret departure, the reading trace's action codes,
+  the lessons that supply `interpret`), which tests change, and what is not ruled on.
+
+**Alec directly, 2026-12-05.**
+
+- "The three-rounds stuff is removed, dont preserve its legacy." So the stage's round
+  ranges, `_stm_word_rounds`, `_stm_reduce_to_single_S`, the three-slots-a-word layout, the
+  unused `kept` path and the tests that exist only for them go; nothing of them is kept
+  behind a default.
+- "Im not clear the test measures anything significant with No Look Chosen." and "we are
+  test-heavy at this point." The budget-0 test was dropped; what stands in its place is one
+  test of the ordinary VP composing by supplied, charged looks. Tests are not added for
+  cases that show nothing.
+- "Merge after step 3 so 1.3 is unblocked, if the remaining steps do not have substantial
+  architecture changes." Step 3 is: the legacy above gone, and every operation charged to
+  the budget. What remains after it (the loop for an input that is not a sentence; a look
+  landing on what is not text) does change the architecture of attention: a walk whose
+  units are not text, a chooser where there is no operation layer, one bank of every
+  occurrence. It does not change the round of the loop or the grammar's stage, which is
+  what item 1.3 builds on. He has been told this; the merge is the relaying session's.
+
+- After being told that: "dont bother merging until after loops round and the grammars
+  stage, then." Read here as: the merge waits until the work on the loop's round and the
+  grammar's stage is finished (the legacy gone, every operation charged), which is step 3,
+  and does not wait for the loop outside a sentence or the look on what is not text.
+
+**Built after the rulings (2026-12-05).** `attentionBudget` 0 chooses no operation: no walk
+is opened (`ModelAttention.stage_input`), so in `_run_sentence_word_bricks` no word arrives
+and nothing is composed. The arrival by a word's number, which only budget 0 reached, is
+removed with the `loop` flag of `word_step` and `packed_arrival`: an arrival deposits its
+word and the close writes the sentence's end, each with no round, for every path. `Looks.run`
+no longer takes that arrival. `test_math_chain`'s zero-budget test became
+`test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged`. On the hand-off's set,
+the 28 files and the files that set budget 0, run a file at a time: 14 failures, 12 of them
+failing the same way on the commit before, the other two being tests that vary
+(`test_output_walk::test_answer_materialises…` and the `test_item12` one below).
+`test_item17_looks.py` did not finish in 20 minutes on either commit while other runs
+shared the machine; not traced. Left of the three rounds: the stage's `word_rounds` and
+`closing_rounds`, `_stm_word_rounds`, `_stm_reduce_to_single_S`, the three-slots-a-word
+layout, the `kept` trial that no caller makes, and `compose`'s unused `cached`.
+
 **Whole suite.** The recorder run is the first whole-suite run on the branch: 7633 passed,
 137 failed, 1 error, in 2 h 16 min. It ran with the recorder plugin (which is known to
 break `test_medium_term_memory::test_complete_forward_body…[False]`) and there is no
@@ -658,6 +765,9 @@ On `main` and the branch:
   primed bank holds the same sentence twice (rows 13 and 15, concepts 94 and 96). When the
   two codes differ by rounding, `decoder_eligibility` admits the pair, Synthesize and Change
   recompose it into the root, STOP is excluded, and the walk emits two words.
+- `test_item12_optimization::test_step4_cross_brick_memory_carries_across_successive_bricks`
+  passes or fails from run to run (one situation reference where two are expected), before
+  and after the budget-0 change. Not traced.
 - `ConceptRowCapacityError: concept order 2 capacity exhausted`, now and then, in unseeded
   fixtures. Not proven.
 - Training `data/BasicModel.xml` on the math corpus stops at the fourth brick:

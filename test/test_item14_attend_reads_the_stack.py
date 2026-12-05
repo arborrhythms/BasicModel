@@ -37,9 +37,9 @@ def recorded(model, monkeypatch):
                           units=result.detach().clone()))
         return result
 
-    def looked(self, arrive, stack=None, **kwargs):
+    def looked(self, stack=None, **kwargs):
         if stack is None or self.compose_state is None:
-            return run(self, arrive, stack=stack, **kwargs)
+            return run(self, stack=stack, **kwargs)
         # Each round of the loop hands its word to the grammar
         # (``Looks.compose_state``); the STM it returns is the stack that
         # arrival left.
@@ -55,7 +55,7 @@ def recorded(model, monkeypatch):
             return advanced
         self.compose_state = opened, arrived, closed, record, taken, *rounds
         arrivals.append((0, tuple(v.detach().clone() for v in stack())))
-        return run(self, arrive, stack=stack, **kwargs)
+        return run(self, stack=stack, **kwargs)
 
     monkeypatch.setattr(RequestRead, 'units', read_units)
     monkeypatch.setattr(Looks, 'run', looked)

@@ -14,8 +14,8 @@ def rounds(monkeypatch):
     from SentenceLooks import Looks
     paths, run = [], Looks.run
 
-    def recorded(self, arrive, stack=None):
-        result = run(self, arrive, stack)
+    def recorded(self, stack=None):
+        result = run(self, stack)
         paths.append(self)
         return result
 
