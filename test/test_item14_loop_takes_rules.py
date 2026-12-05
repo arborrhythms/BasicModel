@@ -364,9 +364,9 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
         for call in calls:
             if call['legal'] or call['only_rule'] is not None:
                 continue
-            # An arrival or a close: no round of its own.
+            # An arrival or a close: it asks the stage for no round.
             assert call['at_close'] is not None
-            assert (call['closing_rounds'] if call['at_close'] else call['word_rounds']) == (0, 0), call
+            assert call['closing_rounds'] is None and call['word_rounds'] is None, call
     finally:
         model.End()
 
@@ -378,11 +378,9 @@ def test_outside_a_sentence_no_compose_rule_is_taken(tmp_path, monkeypatch):
     round of a word's or of the closing's, and its trace holds no operation
     tried or applied. (In this forward no word is admitted to STM either,
     so the trace was empty before as well; what is new is that the stage
-    cannot run a round there.)
-
-    What this does not show: the older closing sweep
-    (``_stm_reduce_to_single_S``) and ``_stm_word_rounds`` still run
-    outside a sentence and are not looked at here."""
+    cannot run a round there.) Nor is there any other composition there: the
+    per-word rounds and the closing sweep that once ran outside a sentence
+    are gone."""
     from test_compiled_word_chunk import _tiny_canonical_model, _stage_fullgraph_tensor_peer
     model = _tiny_canonical_model(tmp_path, monkeypatch)
     _stage_fullgraph_tensor_peer(model, ['alpha beta gamma delta', 'epsilon zeta'])
@@ -401,7 +399,6 @@ def test_outside_a_sentence_no_compose_rule_is_taken(tmp_path, monkeypatch):
             model._forward_body(model._staged_in_sub, return_sentence_state=True)
         assert ran, 'the forward did not take the pipeline outside sentences'
         stage, result = ran[-1]
-        assert stage.keywords == dict(word_rounds=(0, 0), closing_rounds=(0, 0))
         lang = result[3]
         # No round was tried (the attempted slab) and no rule applied (the
         # trace's mask).

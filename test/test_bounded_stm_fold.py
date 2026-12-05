@@ -37,22 +37,6 @@ def test_stm_never_exceeds_cap_after_forward():
     assert int(depth.max().item()) <= cap, f"STM depth {int(depth.max())} > cap {cap}"
 
 
-@pytest.mark.usefixtures('eager_reading')
-def test_sentence_end_reduces_toward_root():
-    m = _model(); m.train()
-    loader = m.inputSpace.data.data_loader(split="train", num_streams=1)
-    items, _ = next(iter(loader))
-    x = m.inputSpace.prepInput(items)
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore")
-        m.forward(x)
-    S, post_depth = m._stm_reduce_to_single_S()
-    assert int(post_depth.max().item()) <= max(1, 3), "absolute rows must collapse near root"
-    assert torch.isfinite(S).all(), "root state must be finite"
-
-
-
-
 def test_compose_single_reduction_space_role():
     m = _model()
     layer = m.symbolSpace.languageLayer.operation_layer
@@ -69,21 +53,3 @@ def test_lift_lower_stay_invertible_cs_ops():
     assert not Language.LowerLayer.invertible
     assert Language.LowerLayer.inverse_kind == 'right'
 
-
-def test_closing_budget_is_fixed_even_when_unary_choices_do_not_shrink(monkeypatch):
-    m = _model()
-    stm = m.conceptualSpace.stm
-    stm.begin_forward(1, device=torch.device('cpu'))
-    stm._depth.fill_(3)
-    stm._buffer.fill_(1)
-    calls = []
-    def unary_round(**kwargs):
-        calls.append(kwargs['row_gate'].clone())
-        return torch.ones(1, dtype=torch.bool)
-    monkeypatch.setattr(m, '_stm_operation_step', unary_round)
-    m.syntacticOrder = 0
-    root, depth = m._stm_reduce_to_single_S()
-    assert len(calls) == 2 * stm.capacity
-    assert depth.tolist() == [-3]
-    assert not m._compose_complete.any()
-    assert torch.isfinite(root).all()

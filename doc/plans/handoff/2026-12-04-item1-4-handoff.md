@@ -729,6 +729,25 @@ shared the machine; not traced. Left of the three rounds: the stage's `word_roun
 `closing_rounds`, `_stm_word_rounds`, `_stm_reduce_to_single_S`, the three-slots-a-word
 layout, the `kept` trial that no caller makes, and `compose`'s unused `cached`.
 
+**The older composition outside the loop removed (2026-12-05).** `_stm_word_rounds` and
+`_stm_operation_step` are gone and `_stm_reduce_to_single_S` takes no rule: it reads the
+root a forward with no sentence publishes, the oldest constituent as the STM stands, an
+unfinished forest where more is held than the sentence's slots. The grammar's stage runs no
+round unless the loop asks for one (`word_rounds` / `closing_rounds` not given means none),
+so the pipeline outside a sentence needs no partial. Deleted as existing only for what went:
+`test_item14_round_ranges.py`; `test_bounded_stm_fold`'s `test_sentence_end_reduces_toward_root`
+and `test_closing_budget_is_fixed…`; `test_syntactic_order`'s `…zero_collapses_to_single_s`
+and `…caps_parse_tree_depth`; `test_stm_relative_sentence_end_state`'s
+`test_relative_sentence_reduces_to_depth_three`, `test_absolute_sentence_still_collapses_to_depth_one`
+and `test_protect_depth_floor_one_is_byte_identical_to_no_arg`. The set a file at a time: 13
+failures, none new against the commit before the budget change but three that vary from run
+to run in both trees (`test_output_walk::test_answer_materialises…`, the `test_item12` one,
+and `test_selected_relation_meaning::test_forward_anchor_capture_survives_text_and_grammar_changes`,
+whose `member_cut` buffers differ between two runs). `test_item17_looks.py` is slow, not
+hung: 16 minutes alone. Still left of the three rounds: the three-slots-a-word layout
+(steps 2 to 5 of "Removing the three rounds a word"), the `kept` trial no caller makes,
+`compose`'s unused `cached`, and three dead `_protect` computations in the per-word bodies.
+
 **Whole suite.** The recorder run is the first whole-suite run on the branch: 7633 passed,
 137 failed, 1 error, in 2 h 16 min. It ran with the recorder plugin (which is known to
 break `test_medium_term_memory::test_complete_forward_body…[False]`) and there is no

@@ -18846,58 +18846,6 @@ class BasicModel(BaseModel):
 
 
 
-    def _stm_operation_step(self, protect_depth=None, row_gate=None, trace_slot=None,
-                            allowance=None, rounds_left=None, closing=False):
-        """One operation over the newest two slots; fixed shape in both modes."""
-        stm = self.conceptualSpace.stm
-        if self._stm_reducer() is None:
-            return torch.zeros_like(stm._depth, dtype=torch.bool)
-        stm.ensure_order_state(); stm.ensure_reference_state()
-        # A compiled owner assignment may replay as copy_ into its prior
-        # storage. The choice backward needs this round's values after later
-        # rounds commit, so each operation owns an immutable input snapshot.
-        state = tuple(value.clone() for value in stm.state)
-        B = state[0].shape[0]
-        gate = (state[1] > 0 if row_gate is None else row_gate.reshape(B).bool())
-        slots = 1 if protect_depth is None else protect_depth
-        history = getattr(stm, "_last_unary", None)
-        if history is None or history.shape != state[0].shape[:2]:
-            history = torch.full_like(state[2], -1)
-        else:
-            previous_depth = stm._unary_history_depth
-            pushed = (state[1] - previous_depth).clamp_min(0)
-            positions = torch.arange(history.shape[1], device=history.device)[None]
-            source = positions - pushed[:, None]
-            history = torch.where((source >= 0) & (state[1] >= previous_depth)[:, None],
-                history.gather(1, source.clamp_min(0)), -1)
-        choice = self.languageSpace.choose_operation(
-            state, gate, slots=slots, allowance=allowance, rounds_left=rounds_left, closing=closing,
-            previous_unary=history, sample=False, lesson_slot=trace_slot,
-            masked_action=self._compose_masked_action(trace_slot, state[1]),
-            op_prior=self._chunk_structural_prior(stm.ensure_whole_state(), B, state[0]))
-        next_state = self.conceptualSpace.apply_language_choice(state, choice)
-        stm._last_unary = self.languageSpace.update_unary_history(history, choice)
-        stm._unary_history_depth = next_state[1]
-        scope = self.languageSpace.clause_scope
-        stm._clause_state, closing_kind = scope.apply(stm.ensure_clause_state(), choice,
-            torch.as_tensor(0 if trace_slot is None else trace_slot, device=state[0].device))
-        stm.set_state(next_state)
-        self._record_operation_choice(trace_slot, choice, state)
-        stm._wholes = self._transpose_provenance(stm.ensure_whole_state(), choice)
-        binary = choice.applied & (choice.kind == 1)
-        if not torch.compiler.is_compiling():
-            trace = self._reconstruction_stack()
-            if trace is not None and bool(binary.any()):
-                count = int(self._stm_reducer().r_reduce)
-                selected = torch.nn.functional.one_hot(choice.local_op.clamp(0, count - 1), count).to(state[0].dtype)
-                trace.record_reduction(selected[:, None, :], binary)
-        owner = self._concept_owner()
-        slab, count = owner.ensure_chunk_proposal_state(B, state[0].device)
-        stm._wholes, phrase, owner._chunk_prop_slab, owner._chunk_prop_count = self._chunk_reduce_provenance(
-            stm.ensure_whole_state(), choice.local_op, binary, slab, count)
-        stm.set_state(self.conceptualSpace.apply_phrase_rows(next_state, phrase, binary))
-        return choice.applied
-
     def _compose_admission(self, gate):
         """The rows whose word is placed. The reduction deadline keeps the
         vine short of its bound, so a word reaching a full vine is an
@@ -18907,17 +18855,6 @@ class BasicModel(BaseModel):
         torch._assert_async((~gate.reshape(-1) | (state[STMChunks.DEPTH] < STMChunks.entries(state))).all(),
                             'compose admission reached a full stack despite its reduction deadline')
         return gate & STMChunks.room(state).reshape(gate.shape)
-
-    def _stm_word_rounds(self, gate, word):
-        from Language import sentence_row_slots
-        active = gate.reshape(-1).bool()
-        for index in range(3):
-            relative = self._sentence_relative_mask(active.shape[0], device=active.device, word=word)
-            slots = sentence_row_slots(relative)
-            applied = self._stm_operation_step(
-                protect_depth=slots, row_gate=active, trace_slot=3 * word + index,
-                allowance=int(self.conceptualSpace.stm.capacity) - 1, rounds_left=3 - index)
-            active = active & applied
 
     def _compose_masked_action(self, slot, like):
         fork = getattr(self, '_compose_fork', None)
@@ -18993,50 +18930,16 @@ class BasicModel(BaseModel):
             sentence_anchor_mask(owner, B, device=device))
 
     def _stm_reduce_to_single_S(self):
-        """Run the fixed closing budget, admitting STOP only when the row fits.
-
-        An unfinished forest remains a training result. Its depth is tagged
+        """The root a forward with no sentence reads: the oldest constituent
+        the STM holds, as it stands. No rule is taken here (a rule is taken
+        only by a round of the sentence's loop), so a row holding more than
+        its sentence's slots is an unfinished forest: its depth is tagged
         negative at the publication boundary so it cannot become a program
-        or a memory row.
-        """
+        or a memory row."""
         from Language import sentence_row_slots
         stm = self.conceptualSpace.stm
-        cap = int(stm.capacity)
-        buf = stm._buffer
-        B = buf.shape[0]
-        device = buf.device
-        # Reset SymbolSpace's grammatical-choice trace per sweep so it covers
-        # exactly the folds that build THIS root S.  A sentence-scoped trace
-        # already began at sentence start so online folds are
-        # retained and this reset stands down.
-        if not torch.compiler.is_compiling():
-            trace = self._reconstruction_stack()
-            if trace is not None and not trace.reductions_sentence_scoped:
-                trace.begin_reductions(sentence_scoped=False)
-        protect_depth = sentence_row_slots(self._sentence_relative_mask(B, device=device))
-        # A positive syntacticOrder caps the fixed operation-round budget;
-        # a budget too small at phase start can still leave an incomplete forest.
-        _syn = int(getattr(self, "syntacticOrder", 0) or 0)
-        _n_levels = max(1, 2 * cap)
-        if _syn > 0:
-            _n_levels = min(_n_levels, _syn)
-        _grammar_boundary_demand = bool(
-            getattr(self, "serial_object_meta", False)
-            and getattr(self, "occurrence_capacity", None) is not None)
-        _trace_word_slab = getattr(self.inputSpace, "_ar_embedded_N", None)
-        _trace_word_count = (
-            int(_trace_word_slab.shape[1])
-            if torch.is_tensor(_trace_word_slab) else 0)
-        _closing_active = stm._depth > 0
-        for _closing_index in range(_n_levels):
-            protect_depth = sentence_row_slots(self._sentence_relative_mask(B, device=device))
-            _trace_slot = (
-                3 * _trace_word_count + _closing_index
-                if _trace_word_count > 0 else None)
-            _operated = self._stm_operation_step(
-                protect_depth=protect_depth, row_gate=_closing_active, trace_slot=_trace_slot,
-                allowance=protect_depth, rounds_left=_n_levels - _closing_index, closing=True)
-            _closing_active = _closing_active & _operated
+        B = stm._buffer.shape[0]
+        device = stm._buffer.device
         protect_depth = sentence_row_slots(self._sentence_relative_mask(B, device=device))
         complete = (stm._depth <= protect_depth) & (stm._depth > 0)
         self._compose_complete = complete
@@ -19987,7 +19890,6 @@ class BasicModel(BaseModel):
                     self._push_unit_provenance(stm, commit_b_1, p)
                     if not torch.compiler.is_compiling():
                         stm._max_depth_host = stm._max_depth_host + 1
-                    self._stm_word_rounds(commit_b_1, p)
                 # Masked contribution: at inactive batch rows / padding
                 # columns the contribution is zero so it doesn't push
                 # bogus state into downstream concept reads. ``out_slot``
@@ -20128,7 +20030,6 @@ class BasicModel(BaseModel):
                                    device=_rel.device),
                         torch.ones(_Bp, dtype=stm._depth.dtype,
                                    device=_rel.device))
-                self._stm_word_rounds(commit, p)
 
             contribution = torch.where(
                 a_result.gate_b_1, idea_bd, torch.zeros_like(idea_bd))
@@ -22069,7 +21970,6 @@ class BasicModel(BaseModel):
                                                               else dict(word_rounds=followed, deposit=False)))
                     else:
                         followed = (0, 0)
-                        rounds = dict(closing_rounds=followed) if closing else dict(word_rounds=followed)
                     current_lang, current_stm, current_feedback = compose_word(
                         payload, index, None, current_lang, current_stm,
                         at_close=(closing if separate_closing else None), symbol_read=symbol_read,
@@ -23325,9 +23225,8 @@ class BasicModel(BaseModel):
             runs of the word's three and of the closing's budget, each
             ``(first, count)``: ``first`` an integer, or ``[B]`` where each
             row stands at its own round (a row the payload's gate leaves out
-            takes none and writes at no slot). Not given, every round runs.
-            ``(0, 0)`` takes none: an arrival then deposits its word and no
-            more. ``only_rule`` is handed to each round's choice
+            takes none and writes at no slot). Not given, none runs: an
+            arrival then deposits its word and no more. ``only_rule`` is handed to each round's choice
             (``LanguageSpace.choose_operation``). ``deposit=False`` is a
             round with no word: the payload is the closing's NULL payload
             (nothing pushed, no word's activation written) and its gate names
@@ -23580,8 +23479,8 @@ class BasicModel(BaseModel):
                     state, latches, word, slot, action, valid, prefix in reservoir)))
                 fork.choose(())
 
-            word_first, word_count = (0, 3) if word_rounds is None else word_rounds
-            closing_first, closing_count = (0, closing_budget) if closing_rounds is None else closing_rounds
+            word_first, word_count = (0, 0) if word_rounds is None else word_rounds
+            closing_first, closing_count = (0, 0) if closing_rounds is None else closing_rounds
             rule_options = {} if only_rule is None else {'only_rule': only_rule}
 
             def _round_at(first, step):
@@ -24308,8 +24207,6 @@ class BasicModel(BaseModel):
             # Outside a sentence there is no loop of rounds, and a compose
             # rule is taken only by a round of the loop: the words are
             # perceived and carried, and the grammar's stage runs no round.
-            from functools import partial
-            stage_cs_lang = partial(stage_cs_lang, word_rounds=(0, 0), closing_rounds=(0, 0))
             (final_stm, final_cs_sub, final_cs_sym, final_cs_lang,
              feedback, trip_count) = (
                 TensorPeerWhilePipeline().run_cs_lanes_banked(
