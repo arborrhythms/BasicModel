@@ -45,4 +45,4 @@ def test_recovered_black_pixel_meets_a_bright_thing_at_the_same_place():
     field = ConceptualField(torch.tensor([9001, 9002]), owner.order_zero_field(lanes, inputs, rows),
                             where, where, None)
     model = SimpleNamespace(_concept_owner=lambda: owner, where_registry=WhereRegistry([('scene', 2)]))
-    torch.testing.assert_close(put_back(model, field), torch.tensor([[0., 1.]]))
+    torch.testing.assert_close(put_back(model, field), torch.tensor([[.5, 1.]]))

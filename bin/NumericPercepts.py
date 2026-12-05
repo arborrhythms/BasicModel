@@ -166,7 +166,9 @@ class NumericPercepts:
                 descend = sigma.back_rows if sigma.negation.scale else sigma.back_presence
                 degree = clamp_activation(descend(a.to(sigma.value), felt + things,
                                                           past(owner, y.to(sigma.value))), 0., 1.)
+                by_pixels = torch.zeros_like(values, dtype=torch.bool)
                 if felt:
+                    by_pixels = (degree[:len(felt), :, :A] > 0).any(0)
                     codes = basic.felt(felt).to(degree)
                     values = (degree[:len(felt), :, :A] * codes[:, None, None]).amax(0).to(values)
                 if things:
@@ -174,8 +176,7 @@ class NumericPercepts:
                     lo, hi = registry.slices['numeric']
                     back, given = basic.thing_back(things, degree[len(felt):].to(values), field.where, registry, lo, hi)
                     back = back.to(values)
-                    values = torch.where(given & (values > 0), torch.minimum(values, back),
-                                         torch.where(given, back, values))
+                    values = basic.reconstruct_place(values, by_pixels, back, given)
         return values.to(field.evidence).reshape(len(values), *self.model.inputSpace.inputShape)
 
     def forward(self, inputs):

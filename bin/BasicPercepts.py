@@ -2696,6 +2696,17 @@ class BasicPercepts(nn.Module):
         at = registry.address(torch.tensor([[l + d for l, d in zip(low, offset)] for offset, _ in arrangement]))
         return list(zip(at.tolist(), (part for _, part in arrangement)))
 
+    @staticmethod
+    def reconstruct_place(pixels, by_pixels, things, by_things):
+        """Project two recovered readings of the same place back to one value.
+
+        Both incident observations read that coordinate with coefficient one.
+        Their normalized transpose sums the available estimates and divides by
+        the number of rows observing it. Observed black counts as a reading.
+        """
+        count = by_pixels.to(pixels) + by_things.to(pixels)
+        return (pixels * by_pixels + things * by_things) / count.clamp_min(1.)
+
     def thing_back(self, rows, degree, where, registry, lo, hi):
         """The way back of things: at each place of the addresses ``lo`` to
         ``hi``, the centroid of the part that a thing's row of ``rows`` read

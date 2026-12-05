@@ -275,8 +275,8 @@ def test_e7_put_back_on_the_numeric_stem():
 
 def test_e7_put_back_with_a_sentence(tmp_path, monkeypatch):
     """The same with a sentence's image, and the charge: where a thing's
-    and a pixel's concepts both give a place back and differ, the lesser is
-    put back and the difference charged."""
+    and a pixel's concepts both give a place back, the reconstructed value
+    averages their estimates and their difference is charged."""
     import ImagePercepts
     from reading_fixtures import use_eager_reading
     from test_item16_scene_field import scene_model, Opening, present, known, the_felt
@@ -310,7 +310,7 @@ def test_e7_put_back_with_a_sentence(tmp_path, monkeypatch):
         assert concepts
         assert torch.equal(alone, given)
         assert term is None or float(term) == 0
-        assert [round(float(flat['back'][0][i]), 4) for i in at] == [round(float(given[i]), 4) for i in at]
+        torch.testing.assert_close(flat['back'][0][at], (given[at] + given[at[1]]) / 2)
         assert float(flat['errors']['reconstruction_order_zero.things']) > 0
     finally:
         model.End()

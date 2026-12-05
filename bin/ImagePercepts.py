@@ -200,10 +200,10 @@ def _given_back(model, field):
 def put_back(model, field):
     """The image put back from the field alone, ``[B, places of the box]``:
     at each place, what the pixels' rows or the things' rows give back
-    there (:func:`_given_back`); where both give one back, the lesser, the
-    difference being charged (:func:`charge`); nothing where none reads."""
+    there (:func:`_given_back`). Overlapping estimates pass through the
+    normalized transpose. Their disagreement is charged (:func:`charge`)."""
     pixels, by_pixels, thing, by_things = _given_back(model, field)
-    return torch.where(by_pixels & by_things, torch.minimum(pixels, thing), torch.where(by_things, thing, pixels))
+    return model._concept_owner().basic_percepts.reconstruct_place(pixels, by_pixels, thing, by_things)
 
 
 def given(model, field):
@@ -304,7 +304,7 @@ def charge(model, errors, sid, field, active):
         return None
     pixels, by_pixels, thing, by_things = _given_back(model, field)
     both = by_pixels & by_things
-    back = torch.where(both, torch.minimum(pixels, thing), torch.where(by_things, thing, pixels))
+    back = model._concept_owner().basic_percepts.reconstruct_place(pixels, by_pixels, thing, by_things)
     image, has = felt(model, back.device, back.dtype)
     mask = active.to(has.device) & has
     errors.squared('reconstruction_order_zero.image', back, image, mask=mask,
