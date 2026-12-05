@@ -159,8 +159,11 @@ def test_native_sentence_carries_paired_identification_to_its_row(tmp_path, monk
     from Language import SymbolSpace
     from test_meronomy_ladder import _build_ladder_variant
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    # A model that has learned no grammar: its reading's operators are named.
+    from test_item18_expect import LADDER_READING
     model = _build_ladder_variant(tmp_path, 'row_schema', [
-        ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>')])
+        ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
+        ('</grammar>', f'</grammar><rulesAvailable>{LADDER_READING}</rulesAvailable>')])
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False  # Input/storage probe has no answer target.
     model._chart_compose_per_word = lambda: None

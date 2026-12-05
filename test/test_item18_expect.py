@@ -13,6 +13,9 @@ pytestmark = pytest.mark.assessment_rung(1)
 #: babble."); nothing but the budget and learning bounds that. A test of
 #: reading on such a model names these.
 READING = '* -done -ask -non -lift -lower_unary -sign'
+#: ``READING`` for the ladder grammar (``data/ladder.grammar``), whose compose
+#: unaries are ``non`` and ``null``: every operator but ``done`` and those.
+LADDER_READING = '* -done -non -null'
 
 
 def lesson(tmp_path, monkeypatch, rules=None):

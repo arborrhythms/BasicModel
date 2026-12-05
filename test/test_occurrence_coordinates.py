@@ -110,17 +110,11 @@ def model(tmp_path):
     yield from _built(tmp_path)
 
 
-#: ``test_item18_expect.READING`` for the ladder grammar, whose compose
-#: unaries are ``non`` and ``null``: every operator but ``done`` and those.
-#: A model that has learned no grammar, offered a unary, may take it round
-#: after round until its turns are spent (Alec, 2026-12-05: "Babies babble.").
-LADDER_READING = '* -done -non -null'
-
-
 @pytest.fixture
 def reading_model(tmp_path):
-    """The model with its reading's operators named: it has learned no
-    grammar."""
+    """The model with its reading's operators named
+    (``test_item18_expect.LADDER_READING``): it has learned no grammar."""
+    from test_item18_expect import LADDER_READING
     yield from _built(tmp_path, rules=LADDER_READING)
 
 
