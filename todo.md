@@ -400,7 +400,8 @@ Standing rules:
    basic phenomena from a point that need have no stored concept row: *the unicorn ran* is
    `extend(run(unicorn))`. It builds on item 1.4's field of concepts ([Extend](doc/Extend.md) is the
    operation as it stands; `compose_extend`, `generate_extend`, `ConceptSpread`, `Extension`).
-   - **New Proposal for Language (Alec, 2026-12-04).** Work through the distinct
+   - **Integrated language design (2026-12-04).** The shared account of predictor selection,
+     modifiers, operator extensions and unmeasured M0 recall is in the
      [NP and VP learning proposal](doc/plans/2026-12-04-new-proposal-for-language.md).
      Learn the NP across observed events and the VP through the expectation network that
      predicts the selected participant’s symbols at T1 from its state at T0. Keep the noun
