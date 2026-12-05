@@ -28,6 +28,9 @@ class Held:
 
         def chosen(state, row_gate, **kwargs):
             result = choose(state, row_gate, **kwargs)
+            if kwargs.get('legality'):
+                # What the loop's round could take: nothing chosen.
+                return result
             choice = result[0] if isinstance(result, tuple) else result
             if bool(choice.applied[0]) and bool(row_gate.reshape(-1)[0]):
                 rules = {1: language._compose_binary_rules, 2: language._compose_unary_rules}
