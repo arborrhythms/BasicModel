@@ -898,6 +898,18 @@ with these differences and decisions, none of them ruled on by Alec but the firs
   `operatorCost` and that ceiling, no hand constant. Told to him as read that way; built to
   the operations bound unless he corrects it. Not built yet: the answer's part was 0 in the
   measurement above, so why it is 0 there is traced first.
+  *The overflow, traced as far as a stopping point allowed (2026-12-05).* No test of the
+  suite fails with it in any whole-suite run, `main` included. A second probe did not
+  reproduce it in 7 models (six of 15 passes). Established: in sentences where a path took
+  `done` early a trial store was captured and never released; in `_clause_end_state`
+  (`bin/Models.py`) a row with no clause and no location reaches `continue` before
+  `strata.release_trials(b)`. In the second probe those stores were dead by the next
+  capture. Hypothesis, not shown: the first probe kept every finished `Path` between
+  measurements and so held an unreleased tree's store; the skipped release is then the
+  defect and the probe the holder. No fix is committed. The second probe once stopped with
+  `RuntimeError: identity map requires finite coordinates in [0, 1]` (`bin/Layers.py:192`,
+  from `Language._stacked_reduced`), not traced. What is left to fix after the merge is
+  written for another agent in `doc/plans/handoff/2026-12-05-item1-4-for-codex.md`.
   **Why the answer's part was 0, traced (2026-12-05).** That fixture supplies no answer:
   `test_item18_expect.lesson` sets `has_supervised_outputs` False, and `WholePaths.output`
   returns at once where it is False, so no output ran on any path. With the echo answer
