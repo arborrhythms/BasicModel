@@ -153,6 +153,10 @@ def test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it(tmp_pat
     tree computed at once holds at each rule's node the value the rule
     stored there."""
     from test_item17_fragments import taught_lower
+    from taught_cut import taught_cut
+    # The cut is taught on a separate grammar. Record only the sentence
+    # model's trees so every recorded operator belongs to its evaluator.
+    taught_cut()
     seen = []
     name = C.name_operator
 
