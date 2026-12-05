@@ -201,6 +201,7 @@
       <!-- §27.1: <rule>surface_unary_argout1 = surface_unary.forward(surface_unary_argin1)</rule> -->
       <rule>marker_argout1 = marker.forward(marker_argin1)</rule>
       <rule head="argin1">bind_argout1 = bind.forward(bind_argin1, bind_argin2)</rule>
+      <rule>measure_argout1 = measure.forward(measure_argin1)</rule>
     </compose>
 
     <!-- Explicit boundary allow-list. Structural declarations alone never
@@ -228,6 +229,7 @@
       <rule>implies_argout1 = implies.thought(implies_argin1, implies_argin2)</rule>
       <!-- §27.1: <rule>gain_argout1 = gain.thought(gain_argin1)</rule> -->
       <rule>output_argout1 = output.thought(output_argin1)</rule>
+      <rule>measure_argout1 = measure.thought(measure_argin1)</rule>
     </thought>
 
     <generate>

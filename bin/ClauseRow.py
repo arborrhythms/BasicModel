@@ -456,6 +456,15 @@ class ClauseRows:
         def admitted_pair(value, sentence):
             pair = value.evidence if evidence is None or not sentence else evidence
             return source_evidence(tuple(pair), source_weight)
+        def root_pair(pair, sentence, kind):
+            from Memory import LTM0
+            if sentence and kind == OCCURRENCE and isinstance(self, LTM0):
+                from FieldLogic import measured_difference
+                if len(pair) != 2 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in pair):
+                    raise ValueError('semantic evidence requires two finite poles in [0, 1]')
+                signed = measured_difference(*pair)
+                return max(signed, 0.), max(-signed, 0.)
+            return pair
         def idea_count(pair):
             return max(1, sum(pole > 0 for pole in pair))
         def reserve(record, sentence=False, force=False, pair=(0., 0.)):
@@ -474,7 +483,7 @@ class ClauseRows:
             elif closing.entry_kind(record, sentence=sentence, force=force) == OCCURRENCE:
                 from IdentityRows import carrier
                 carrier(owner, term.point)
-                needed += idea_count(pair)
+                needed += idea_count(root_pair(pair, sentence, OCCURRENCE))
                 result = OCCURRENCE
             else:
                 for child in children:
@@ -526,7 +535,8 @@ class ClauseRows:
             pair = admitted_pair(value, sentence)
             record = closing._planned[id(closing._terms[id(value)])]
             force = not sentence
-            entry = closing.close(value,pair=pair,sentence=sentence,stream=stream,force=force,
+            entry = closing.close(value,pair=root_pair(pair, sentence, events[id(value)][0]),
+                sentence=sentence,stream=stream,force=force,
                 surprise=surprise if sentence else -1.,
                 retained=stm_head if sentence else None)
             row = location(entry)

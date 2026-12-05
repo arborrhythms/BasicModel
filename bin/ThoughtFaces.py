@@ -192,6 +192,35 @@ def negate(context, arguments):
                 result_kind='concept', evidence_kind='inference')
 
 
+def measure(context, arguments):
+    from dataclasses import replace
+    from FieldLogic import measured_difference
+    from Meaning import ConceptualMeaning
+    from ThoughtReferences import evidence_pair, open_slots, with_slots
+    from Queries import _vector
+
+    value = arguments['argin1']
+    if isinstance(value, ConceptualMeaning):
+        evidence = evidence_pair(value)
+    elif isinstance(value, tuple) and len(value) == 2:
+        evidence = value
+    else:
+        value = _vector(context, value)
+        extent = context.conceptual_space.extent(value)
+        evidence = extent['support_true'], extent['support_false']
+    signed = measured_difference(*evidence)
+    positive, negative = max(0., signed), max(0., -signed)
+    if isinstance(value, ConceptualMeaning):
+        from Language import MeasureLayer
+        from Extension import Node, Context
+        operator = MeasureLayer()
+        extension = tuple(Node(operator.compose_extend(node.field), (node,), operator,
+                               Context(name='measure')) for node in value.extension)
+        result = with_slots(replace(value, extension=extension), open_slots(value), pair=(positive, negative))
+        return pair(result, positive, negative, meaning=result, evidence_kind='inference')
+    return pair(None if isinstance(value, tuple) else value, positive, negative, evidence_kind='inference')
+
+
 def withhold(context, arguments):
     from dataclasses import replace
     from Meaning import ConceptualMeaning

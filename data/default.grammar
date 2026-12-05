@@ -60,6 +60,7 @@
       <rule>part_argout1 = part.forward(part_argin1, part_argin2)</rule>
       <rule>equal_argout1 = equal.forward(equal_argin1, equal_argin2)</rule>
       <rule head="argin1">bind_argout1 = bind.forward(bind_argin1, bind_argin2)</rule>
+      <rule>measure_argout1 = measure.forward(measure_argin1)</rule>
     </compose>
 
     <!-- This model may execute only these explicitly selected relation
@@ -81,6 +82,7 @@
       <rule>intuit_argout1 = intuit.thought(intuit_argin1)</rule>
       <rule>implies_argout1 = implies.thought(implies_argin1, implies_argin2)</rule>
       <rule>gain_argout1 = gain.thought(gain_argin1)</rule>
+      <rule>measure_argout1 = measure.thought(measure_argin1)</rule>
     </thought>
 
     <generate>

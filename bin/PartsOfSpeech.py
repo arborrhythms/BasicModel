@@ -51,7 +51,7 @@ def flow_mask(rule):
     if name in ('intersection', 'union', 'conjunction', 'disjunction', 'product', 'sum',
                 'add', 'subtract', 'multiply', 'divide'):
         return 3
-    if name in ('not', 'non'):
+    if name in ('not', 'non', 'measure'):
         return 1
     if (name in ('change', 'equal', 'part', 'whole', 'implies', 'generic', 'ask',
                  'assertPart', 'isEqual', 'isPart')

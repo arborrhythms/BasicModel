@@ -25,10 +25,8 @@ def symbols(field):
 def corners(pair):
     """Derived true-only, false-only, both and neither; never storage."""
     positive, negative = pair.unbind(-1)
-    return torch.stack((torch.minimum(positive, 1 - negative),
-                        torch.minimum(negative, 1 - positive),
-                        torch.minimum(positive, negative),
-                        torch.minimum(1 - positive, 1 - negative)), -1)
+    return torch.stack((positive * (1 - negative), negative * (1 - positive),
+                        positive * negative, (1 - positive) * (1 - negative)), -1)
 
 
 def both_on_rows(lanes, inputs, entry_rows, entry_inputs, weights, degrees, rows, *, n_inputs, n_rows):

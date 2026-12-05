@@ -159,7 +159,7 @@ def compose(operator, operands, context=None):
     if name == 'interpret':
         owner = context.owner if context.owner is not None else operator.owner
         return stored(owner,interpreted(owner,source,stream=context.stream))
-    if name in ('not', 'non'):
+    if name in ('not', 'non', 'measure'):
         return ConceptSet(source.ids, reduce(source.values, operation=name))
     if name == 'ask' and context.open:
         return ConceptSet(source.ids,torch.zeros_like(source.values),True)

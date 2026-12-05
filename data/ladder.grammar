@@ -157,6 +157,7 @@
 
       <rule head="argin1">bind_argout1 = bind.forward(bind_argin1, bind_argin2)</rule>
       <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
+      <rule>measure_argout1 = measure.forward(measure_argin1)</rule>
     </compose>
 
     <!-- Boundary thoughts are an explicit model policy. Negation and the
@@ -179,6 +180,7 @@
       <rule>intuit_argout1 = intuit.thought(intuit_argin1)</rule>
       <rule>implies_argout1 = implies.thought(implies_argin1, implies_argin2)</rule>
       <rule>gain_argout1 = gain.thought(gain_argin1)</rule>
+      <rule>measure_argout1 = measure.thought(measure_argin1)</rule>
     </thought>
 
     <generate>

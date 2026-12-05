@@ -1759,7 +1759,7 @@ class ThoughtExecutorDescriptor:
 from ThoughtFaces import (output as _output, part as _conceptual_part, is_part as _symbolic_part,
     equal as _conceptual_equal, is_equal as _symbolic_equal, implies as _implies,
     infer as _infer, intuit as _intuit, is_true as _is_true, exist as _exist,
-    query as _query, ask as _ask, negate as _negate, gain as _gain, bind as _bind,
+    query as _query, ask as _ask, negate as _negate, measure as _measure, gain as _gain, bind as _bind,
     reverse_bind as _reverse_bind, define as _define, withhold as _withhold)
 
 
@@ -1774,6 +1774,9 @@ _thought_executors = (
     ThoughtExecutorDescriptor('not', 'serial-negation', ('meaning',), Mind.SERIAL,
         (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,), 'inference', _negate,
         evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'extent', 'negate')),)),
+    ThoughtExecutorDescriptor('measure', 'serial-measurement', ('meaning',), Mind.SERIAL,
+        (Mind.SERIAL, Mind.KNOWING, Mind.SYMBOLIC, Mind.BUDGET), (Mind.SERIAL,), 'inference', _measure,
+        evidence_pair=True, method_grants=(('conceptual_space', ('payload', 'extent')),)),
     ThoughtExecutorDescriptor('non', 'serial-withholding', ('meaning',), Mind.SERIAL,
         (Mind.SERIAL, Mind.BUDGET), (Mind.SERIAL,), 'inference', _withhold,
         evidence_pair=True, method_grants=(('conceptual_space', ()),)),

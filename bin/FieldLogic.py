@@ -2,6 +2,16 @@
 import torch
 
 
+def measured_difference(positive, negative):
+    """Subtract evidence in the unbounded chart; equal saturated poles cancel."""
+    denominator = (1 - positive) + positive * (1 - negative)
+    if torch.is_tensor(denominator):
+        denominator = torch.where(denominator > 0, denominator, 1.)
+    elif denominator == 0:
+        return 0.
+    return (positive - negative) / denominator
+
+
 def power(value, weight, *, conjunctive):
     """Qualify a membership without moving its exact zero and one rails."""
     value = value.clamp(0, 1)
@@ -30,10 +40,13 @@ def reduce(poles, *, operation, dim=-2, weights=None, mask=None):
         raise ValueError('field logic requires two evidence lanes')
     if operation == 'not':
         return poles.flip(-1)
+    if operation == 'measure':
+        signed = measured_difference(*poles.unbind(-1))
+        return torch.stack((signed.relu(), (-signed).relu()), -1)
     if operation == 'non':
         return torch.zeros_like(poles)
     if operation not in ('intersection', 'union'):
-        raise ValueError('field operation must be intersection, union, not or non')
+        raise ValueError('field operation must be intersection, union, not, measure or non')
     axis = dim % poles.ndim
     if axis == poles.ndim-1:
         raise ValueError('cannot reduce the evidence lane axis')

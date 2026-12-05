@@ -2273,6 +2273,37 @@ class NotLayer(GrammarLayer):
         """Both representations are their own inverse."""
         return self.forward(y)
 
+class MeasureLayer(GrammarLayer):
+    """Collapse each evidence pair of the scoped operand in its chart."""
+    footprint_reads = footprint_writes = ('meaning', 'poles')
+    scope_transparent = True
+    field_eligible = True
+    rule_name = meaning_rule = predicate_identity = 'measure'
+    arity = 1
+    invertible = False
+    lossy = True
+    reverse_dispatchable = False
+    space_role = 'CS'
+
+    def __init__(self, *, representation='code'):
+        super().__init__(0, 0)
+        if representation not in ('code', 'poles'):
+            raise ValueError('measure requires code or poles representation')
+        self.representation = representation
+
+    def forward(self, value):
+        if self.representation == 'code':
+            return self.compose_blocks(lambda form: form, value)
+        from FieldLogic import reduce
+        self._check_bivector_shape(value)
+        return torch.cat((reduce(value[..., :2], operation='measure'), value[..., 2:]), -1)
+
+    def reverse(self, value):
+        self.raise_no_inverse('measure discards common evidence')
+
+    generate = reverse
+
+
 class NonLayer(GrammarLayer):
     """Withhold both evidence poles, retaining the operand as a marked witness."""
     footprint_reads = footprint_writes = ('meaning', 'poles')
@@ -4661,6 +4692,7 @@ GRAMMAR_LAYER_CLASSES = {
     'bind':         BindLayer,
     'not':          NotLayer,
     'non':          NonLayer,
+    'measure':      MeasureLayer,
     'intersection': IntersectionLayer,
     'union':        UnionLayer,
     'synthesize':   SynthesizeLayer,
@@ -4789,6 +4821,7 @@ _OPERATOR_SURFACE_SCHEMAS = {
     # Unary affixes (T1): the operator owns a learned marker.
     'not':          T1_UNARY_AFFIX,
     'non':          T1_UNARY_AFFIX,
+    'measure':      T1_UNARY_AFFIX,
     'query':        T1_UNARY_AFFIX,
     'queryEqual':   T1_UNARY_AFFIX,
     'null':         T1_UNARY_AFFIX,
