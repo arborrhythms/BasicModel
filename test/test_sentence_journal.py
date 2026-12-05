@@ -114,8 +114,10 @@ def test_word_and_closing_leave_inactive_rows_unchanged(tmp_path, monkeypatch):
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     model._install_unit_span_fn()
-    from reading_fixtures import read_in_source_order
+    from reading_fixtures import read_in_source_order, take_offered_rules
     read_in_source_order(model, monkeypatch)
+    # The loop takes the rounds (item 1.4, step 4 iii): each is supplied.
+    take_offered_rules(model, monkeypatch)
     chooser = model.languageSpace._tree_layer(2).chooser
     score_unary = chooser.score_unary
     def prefer_unary(*args, **kwargs):
@@ -127,6 +129,8 @@ def test_word_and_closing_leave_inactive_rows_unchanged(tmp_path, monkeypatch):
     choose = model.languageSpace.choose_operation
     def observe_choice(state, gate, **kwargs):
         result = choose(state, gate, **kwargs)
+        if kwargs.get('legality'):
+            return result
         choice = result[0] if isinstance(result, tuple) else result
         operations.append(int(choice.applied.sum()))
         if allowed is not None:
@@ -138,6 +142,9 @@ def test_word_and_closing_leave_inactive_rows_unchanged(tmp_path, monkeypatch):
         compose = args[-1]
         def observe(payload, index, live, lang, stm, *, at_close=None, **kwargs):
             nonlocal allowed
+            if kwargs.get('legal'):
+                # A reading of what the round could take changes nothing.
+                return compose(payload, index, live, lang, stm, at_close=at_close, **kwargs)
             allowed = payload[7].reshape(-1).bool()
             inactive = ~allowed
             inactive_words.append(int(inactive.sum()))

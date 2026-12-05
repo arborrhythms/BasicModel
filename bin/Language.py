@@ -6705,12 +6705,19 @@ class OperationSelectionLayer(nn.Module):
         with torch.random.fork_rng(devices=[]):
             self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
 
-    def configure_menu(self, rows, look_columns, generate_rows=None):
+    def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None):
         """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
         columns of ``attend``, ``done`` and each fragment (``look_columns``),
-        and the table rows of the generate walk's choices (``generate_rows``,
-        none where not given)."""
+        the table rows of the generate walk's choices (``generate_rows``,
+        none where not given), and the menu columns of the compose rules, the
+        binary rules and then the unary ones (``rule_columns``; where not
+        given the first columns, the layout before a language space names
+        its inventory)."""
         device = self._look_operator_rows.device
+        if rule_columns is None:
+            rule_columns = torch.arange(self.r_reduce + self.r_apply)
+        self.register_buffer('_rule_menu_columns', torch.as_tensor(rule_columns, dtype=torch.long, device=device),
+                             persistent=False)
         self.register_buffer('_menu_rows', torch.as_tensor(rows, dtype=torch.long, device=device), persistent=False)
         self.register_buffer('_look_menu_columns', torch.as_tensor(look_columns, dtype=torch.long, device=device),
                              persistent=False)
@@ -7032,7 +7039,7 @@ class OperationSelectionLayer(nn.Module):
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
     def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, fragments=None, delimiter_context=None,
-                    prefix=None):
+                    prefix=None, rules=None, done_open=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7046,6 +7053,20 @@ class OperationSelectionLayer(nn.Module):
         the scorer's alone. Where one alone can be taken it is
         taken; where none, ``done`` is.
 
+        ``rules`` ``[B, C]`` bool offers the compose rules, the binary rules
+        and then the unary ones, each where the row's tree meets its need
+        and the row has a slot free (``Looks._offered_rules``): rule ``j`` is
+        action ``2 + K + j`` for ``K`` fragments, scored by its own column
+        of the same menu. A round that takes a rule makes no look and does
+        not close the sentence; the grammar applies that rule alone
+        (``only_rule`` of :meth:`LanguageSpace.choose_operation`). Not given,
+        no rule is on the round's choice. ``done_open`` ``[B]``: with the
+        rules on the choice, ``done`` can also be taken where the grammar's
+        closing could stop (no word is left and the tree fits its close),
+        whether or not ``done`` runs: there ``done`` was the one operator
+        that could be taken before the rules joined the choice, and the
+        closing's rounds could stop.
+
         ``replay_action`` (``-1`` where none) takes the recorded action;
         ``masked_action`` (``-1`` where none) is a departure from it, another
         operator that can be taken, drawn by :meth:`select_logits` where a
@@ -7057,27 +7078,44 @@ class OperationSelectionLayer(nn.Module):
         ``eligible`` (more than one could be taken), ``probability`` of the
         action, ``proposal`` (the departure's inverse proposal, zero where
         none), ``logits`` and ``scores`` (every operator's, before what can
-        be taken masks them)."""
+        be taken masks them); and ``rule`` (``j``, ``-1`` where none) with
+        ``rule_kind`` (1 binary, 2 unary, 0 none) and ``rule_local`` (its
+        place among its kind's rules)."""
         runs_attend, runs_done = self.operator_runs('attend'), self.operator_runs('done')
         attend_legal = can_attend if runs_attend is None else can_attend & runs_attend
         done_legal = torch.ones_like(can_attend) if runs_done is None else runs_done.expand_as(can_attend)
+        if done_open is not None:
+            done_legal = done_legal | done_open
         owner = getattr(self, '_rule_owner', None)
         K = len(self.fragment_kinds)
         fragments_run = (can_attend.new_ones(K) if owner is None else owner.available_fragments())
         # The grammar sees the observed stack as given. Its learned
         # delimiter context receives credit from the following choice.
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
-        scores = self.menu_scores(key, prefix).index_select(-1, self._look_menu_columns)
+        menu = self.menu_scores(key, prefix)
+        scores = menu.index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
                            can_attend[:, None] & fragments_run[None]), -1)
+        looks = legal.shape[-1]
+        done_only = self._done_only
+        if rules is not None:
+            scores = torch.cat((scores, menu.index_select(-1, self._rule_menu_columns)), -1)
+            rules = rules.to(legal.device)
+            if replay_action is not None:
+                # A rule the path replays was offered on the path it replays.
+                columns = torch.arange(rules.shape[-1], device=legal.device)
+                rules = rules | (columns[None] == (replay_action - looks)[:, None])
+            legal = torch.cat((legal, rules), -1)
+            done_only = torch.arange(legal.shape[-1], device=legal.device) == 1
         # With none legal, done closes the sentence.
-        legal = torch.where(legal.any(-1, keepdim=True), legal, self._done_only)
+        legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
         eligible = legal.sum(-1) > 1
         replay = torch.full_like(can_attend, -1, dtype=torch.long) if replay_action is None else replay_action
         departing = None
         proposal = logits.new_zeros(len(logits))
-        if masked_action is not None and not (fragments if fragments is not None else self.fragments_running()):
+        if (masked_action is not None and rules is None
+                and not (fragments if fragments is not None else self.fragments_running())):
             # With no fragment running the departure is the other of attend
             # and done, taken with proposal one; nothing is drawn.
             exchange = (masked_action >= 0) & eligible
@@ -7090,10 +7128,15 @@ class OperationSelectionLayer(nn.Module):
             replay_action=replay, departure_eligible=legal, return_proposal=True)
         proposal = proposal + drawn
         action = torch.where(valid, action, legal.long().argmax(-1))
-        return dict(action=action, attend=action.eq(0), looks=action.ne(1),
-                    fragment=torch.where(action >= 2, action - 2, -1), eligible=eligible,
+        fragment = torch.where((action >= 2) & (action < looks), action - 2, -1)
+        rule = torch.where(action >= looks, action - looks, -1)
+        binary = rule < self.r_reduce
+        return dict(action=action, attend=action.eq(0), looks=action.eq(0) | (fragment >= 0),
+                    fragment=fragment, eligible=eligible,
                     probability=probabilities.gather(1, action[:, None])[:, 0],
-                    proposal=proposal, logits=logits, scores=scores)
+                    proposal=proposal, logits=logits, scores=scores, rule=rule,
+                    rule_kind=torch.where(rule < 0, 0, torch.where(binary, 1, 2)),
+                    rule_local=torch.where(rule < 0, 0, torch.where(binary, rule, rule - self.r_reduce)))
 
     def interpret_at_look(self, word, allowed, *, replay_bias=None, **options):
         """Take a declared call by bias, or consult the learned grammar.
@@ -7384,6 +7427,16 @@ class OperationSelectionLayer(nn.Module):
         # In a small STM a relative row can fit while the next-word slot is
         # still occupied. Early STOP must also satisfy the phase allowance.
         stop = stop.masked_fill((depth > limit) | needs_reduction | deadline, -torch.inf)
+        # The rules this choice can take as the tree stands (``[B, C]``, the
+        # binary rules and then the unary ones): a rule with a variant open
+        # at the end of the vine. The loop's round offers these. A last
+        # column is whether this choice could stop.
+        open_binary = torch.isfinite(binary_scores).any(1).long()
+        open_unary = torch.isfinite(unary_scores).any(1).long()
+        rule_legal = torch.cat((
+            open_binary.new_zeros(B, self.r_reduce).index_add(1, bi.to(x.device), open_binary) > 0,
+            open_unary.new_zeros(B, self.r_apply).index_add(1, ui.to(x.device), open_unary) > 0,
+            torch.isfinite(stop)[:, None]), -1)
         if only_rule is not None:
             # The round has taken its rule from the one menu
             # (``only_rule``: its kind, 1 binary or 2 unary, 0 none, and its
@@ -7499,6 +7552,8 @@ class OperationSelectionLayer(nn.Module):
             UnaryHistory.transposed(swapped_history), history)
         history = torch.where(is_transpose[:,None], swap_history, history)
         routing['previous_unary'] = torch.where(positions < next_depth[:, None], history, -1)
+        routing['rule_legal'] = rule_legal & (depth > 0)[:, None] & (
+            True if active is None else active.reshape(B, 1))
         routing['alternatives'] = active & departure_eligible.any(-1)
         routing['departure_eligible'] = departure_eligible
         routing['proposal_inverse'] = torch.where(proposal_inverse > 0, proposal_inverse, departure_eligible.sum(-1).to(x))
@@ -11911,7 +11966,8 @@ class LanguageSpace(nn.Module):
             else:
                 rows.append(tools + own.index(name))
         columns = [names.index('attend'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
-        operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own))
+        operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own),
+                                  rule_columns=[names.index(name) for name in (*binary, *unary)])
 
     def needs(self, state, words_left, *, previous_unary=None):
         """``[B, R]`` bool: the operators of :attr:`rule_names` on each row's
@@ -12222,11 +12278,16 @@ class LanguageSpace(nn.Module):
                          sample=True, masked_action=None,
                          allowance=None, rounds_left=None, reference_scope=None,
                          previous_unary=None, policy_grad=True, lesson_slot=None, occupation=None,
-                         form_spans=None, case_state=None, closing=False, symbol_read=None, only_rule=None):
+                         form_spans=None, case_state=None, closing=False, symbol_read=None, only_rule=None,
+                         legality=False):
         """The shared compose layer reads the two newest stack chunks.
         ``only_rule``: the rule the loop's round took from the one menu (its
         kind and its place among its kind's rules, each ``[B]``; kind 0
-        none), the one rule this choice may take."""
+        none), the one rule this choice may take. ``legality``: nothing is
+        chosen or recorded; returned is ``[B, C + 1]`` bool, the rules this
+        choice could take in each row (the binary rules and then the unary
+        ones), which the loop's round offers, and last whether it could
+        stop."""
         from Memory import STMChunks
         original = state
         # The source band is retained in STM. Grammar reads its age in this
@@ -12405,6 +12466,8 @@ class LanguageSpace(nn.Module):
             arguments['replay_action'] = replay.gather(1, slot)[:, 0]
             arguments['sample'] = False
         _, _, route = layer(window, **arguments)
+        if legality:
+            return route['rule_legal']
         lesson = getattr(self, '_compose_lesson_states', None)
         if lesson is not None and replay is None:
             # Freeze the context used by this decision before another sentence

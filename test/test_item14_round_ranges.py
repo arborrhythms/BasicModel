@@ -3,10 +3,15 @@ three rounds or of the closing's rounds (``word_rounds``, ``closing_rounds``
 of ``stage_cs_lang``, ``bin/Models.py``), and a round with no word
 (``deposit=False``).
 
-A sentence is read through the loop. Beside each call the path makes of the
-stage, the same call is made in pieces on the same state: the arrival with
-no round, then each round alone; and the closing with no round, then each
-closing round alone. The pieces leave the state the whole call leaves.
+A sentence is read through the loop. Beside each arrival and each close the
+path makes of the stage, the call is made twice on the same state, neither
+kept: whole, every round run; and in pieces, the arrival with no round and
+then each round alone, or the closing with no round and then each closing
+round alone. The pieces leave the state the whole call leaves.
+
+Since step 4 (iii) the loop itself calls the stage in pieces (an arrival
+with no round, one round for a rule a round of the loop took, the close with
+no round), so the whole call is made here beside the pieces, not by the path.
 """
 import copy
 
@@ -80,6 +85,8 @@ def test_a_stage_call_in_pieces_leaves_what_the_whole_call_leaves(tmp_path, monk
 
     def chosen(*args, **kwargs):
         result = choose(*args, **kwargs)
+        if kwargs.get('legality'):
+            return result
         choice = result[0] if isinstance(result, tuple) else result
         applied.last = choice.applied.clone()
         applied.count += 1
@@ -93,25 +100,34 @@ def test_a_stage_call_in_pieces_leaves_what_the_whole_call_leaves(tmp_path, monk
         stage = args[11]
 
         def beside(payload, index, live, lang, stm, **options):
-            if options.get('at_close') is None:
+            # A round the loop took for a rule is neither an arrival nor a
+            # close; a call with no separate closing is not compared.
+            if options.get('at_close') is None or options.get('only_rule') is not None or options.get('legal'):
                 return stage(payload, index, live, lang, stm, **options)
-            # The pieces run on copies of what a call changes outside its
-            # tensors: the fork of explored paths and the round log.
-            shadow = dict(options)
-            if shadow.get('fork_context') is not None:
-                shadow['fork_context'] = copy.deepcopy(shadow['fork_context'])
-            if shadow.get('round_log') is not None:
-                shadow['round_log'] = list(shadow['round_log'])
-            pieces = in_pieces(stage, self, applied, payload, index, live, lang, stm, shadow, per_row=per_row)
+            base = {key: value for key, value in options.items()
+                    if key not in ('word_rounds', 'closing_rounds')}
+
+            def shadow():
+                # Each runs on copies of what a call changes outside its
+                # tensors: the fork of explored paths and the round log.
+                copied = dict(base)
+                if copied.get('fork_context') is not None:
+                    copied['fork_context'] = copy.deepcopy(copied['fork_context'])
+                if copied.get('round_log') is not None:
+                    copied['round_log'] = list(copied['round_log'])
+                return copied
+            apart = shadow()
+            pieces = in_pieces(stage, self, applied, payload, index, live, lang, stm, apart, per_row=per_row)
+            together = shadow()
             before = applied.count
-            whole = stage(payload, index, live, lang, stm, **options)
+            whole = stage(payload, index, live, lang, stm, **together)
             seen['rounds'] += applied.count - before
             seen['closing' if options['at_close'] else 'word'] += 1
             same(pieces[0], whole[0])
             same(pieces[1], whole[1])
-            if shadow.get('round_log') is not None:
-                same(shadow['round_log'], options['round_log'])
-            return whole
+            if apart.get('round_log') is not None:
+                same(apart['round_log'], together['round_log'])
+            return stage(payload, index, live, lang, stm, **options)
 
         args[11] = beside
         return bricks(self, *args, **kwargs)

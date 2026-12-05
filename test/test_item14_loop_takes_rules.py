@@ -1,0 +1,188 @@
+"""Item 1.4, step 4 (iii): the loop's round takes the compose rules from the
+one menu. A round offers each rule the row's tree can take while the row has
+a slot free; a rule taken makes no look and does not close the sentence, and
+the grammar runs one round for that rule alone at the row's next slot. An
+arrival deposits its word and takes no round, and the sentence's close runs
+no closing round."""
+import pytest
+import torch
+
+import Language
+
+
+class Add(torch.nn.Module):
+    def forward(self, left, right):
+        return left + right
+
+
+class Negate(torch.nn.Module):
+    def forward(self, value):
+        return -value
+
+
+def layer(monkeypatch):
+    from Language import OperationSelectionLayer
+    grammar = Language.Grammar()
+    grammar.configure({'compose': {'F': ['sum(F,F)', 'not(F)']}})
+    monkeypatch.setattr(Language, 'TheGrammar', grammar)
+    return OperationSelectionLayer(d_model=2, ops=[Add()], unary_ops=[Negate()])
+
+
+def test_a_round_takes_an_offered_rule_and_no_other(monkeypatch):
+    """Rule ``j`` is action ``2 + j`` (no fragment here), scored by its own
+    column of the menu; a rule not offered is not taken; a rule taken is no
+    look; with nothing that can be taken ``done`` is."""
+    chooser = layer(monkeypatch)
+    key = torch.randn(4, 2)
+    can_attend = torch.tensor([True, True, False, False])
+    # Rows: both rules offered; none; the unary rule alone; none.
+    rules = torch.tensor([[True, True], [False, False], [False, True], [False, False]])
+    choice = chooser.choose_look(key, can_attend, rules=rules)
+    assert choice['logits'].shape == (4, 4) and choice['scores'].shape == (4, 4)
+    menu = chooser.menu_scores(key)
+    torch.testing.assert_close(choice['scores'][:, 2:], menu.index_select(-1, chooser._rule_menu_columns),
+                               rtol=0, atol=0)
+    open_ = torch.isfinite(choice['logits'])
+    runs_done = chooser.operator_runs('done')
+    done = True if runs_done is None else bool(runs_done)
+    assert open_[0].tolist() == [True, done, True, True]
+    assert open_[1].tolist() == [True, done, False, False]
+    # No word is left to rows 2 and 3: row 2 can take its unary rule, and
+    # row 3 nothing, so it takes done.
+    assert open_[2, 0].item() is False and open_[2, 3].item() is True and open_[2, 2].item() is False
+    assert int(choice['action'][3]) == 1 and int(choice['rule'][3]) == -1
+    # A rule the replay names is taken where it is offered: no look, no done.
+    taken = chooser.choose_look(key, can_attend, rules=rules, replay_action=torch.tensor([2, -1, 3, -1]))
+    assert taken['action'].tolist()[0] == 2 and taken['action'].tolist()[2] == 3
+    assert taken['rule'].tolist()[0] == 0 and taken['rule'].tolist()[2] == 1
+    assert taken['rule_kind'].tolist()[0] == 1 and taken['rule_local'].tolist()[0] == 0
+    assert taken['rule_kind'].tolist()[2] == 2 and taken['rule_local'].tolist()[2] == 0
+    assert not taken['looks'][0] and not taken['looks'][2] and not taken['attend'][0]
+    assert taken['fragment'].tolist()[0] == -1
+    # Without the offer the round's choice is what it was: no rule's column.
+    plain = chooser.choose_look(key, can_attend)
+    assert plain['logits'].shape == (4, 2) and plain['rule'].eq(-1).all()
+    torch.testing.assert_close(plain['scores'], choice['scores'][:, :2], rtol=0, atol=0)
+
+
+def test_a_row_that_took_a_rule_stays_open(monkeypatch):
+    from Attention import ComposeRounds
+    chooser = layer(monkeypatch)
+    key = torch.randn(3, 2)
+    left = torch.tensor([True, False, False])
+    rules = torch.tensor([[True, True], [False, True], [False, False]])
+    rounds = ComposeRounds.empty(key, 4, 4)
+    rounds, choice, rows, rule = rounds.choose(chooser, key, left, rules=rules,
+                                               replay_action=torch.tensor([2, 3, -1]))
+    # Row 0 took the binary rule, row 1 the unary one; row 2 had nothing.
+    assert rule.tolist() == [0, 1, -1] and not rows.any()
+    assert rounds.closed.tolist() == [False, False, True]
+    assert rounds.history.rule[0].tolist() == [0, 1, -1]
+    assert rounds.history.choice(0)['looks'].tolist() == [False, False, False]
+
+
+def composing(monkeypatch, model):
+    """Have each round take the first rule it is offered when the round
+    before took none (``reading_fixtures.take_offered_rules``), and record
+    every compose choice the grammar makes and every reading of what it
+    could take."""
+    from reading_fixtures import take_offered_rules
+    take_offered_rules(model, monkeypatch)
+    language = model.languageSpace
+    choose = language.choose_operation
+    choices, offers = [], []
+
+    def chosen(state, row_gate, **options):
+        result = choose(state, row_gate, **options)
+        if options.get('legality'):
+            # The round's reading of what the grammar could take: no choice.
+            offers.append(result[:, :-1].clone())
+            return result
+        choice = result[0] if isinstance(result, tuple) else result
+        choices.append(dict(rows=row_gate.reshape(-1).clone(), slot=torch.as_tensor(options['lesson_slot']).clone(),
+                            only_rule=options.get('only_rule'), closing=bool(options.get('closing', False)),
+                            kind=choice.kind.clone(), op=choice.local_op.clone(), applied=choice.applied.clone()))
+        return result
+
+    monkeypatch.setattr(language, 'choose_operation', chosen)
+    return choices, offers
+
+
+@pytest.mark.usefixtures('taught_models')
+def test_the_grammar_runs_one_round_for_each_rule_the_loop_took(tmp_path, monkeypatch):
+    from SentenceLooks import Looks
+    from reading_fixtures import SourceOrder
+    from test_item18_expect import lesson, read
+    model = lesson(tmp_path, monkeypatch)
+    model._attention_supplied_reading = SourceOrder()
+    model.eval()
+    paths, run = [], Looks.run
+
+    def recorded(self, arrive, stack=None):
+        result = run(self, arrive, stack)
+        paths.append(self)
+        return result
+
+    monkeypatch.setattr(Looks, 'run', recorded)
+    choices, offers = composing(monkeypatch, model)
+    try:
+        with torch.no_grad():
+            read(model, 'cat dog')
+        path, = paths
+        chooser = model._stm_reducer()
+        looks = 2 + len(chooser.fragment_kinds)
+        history = path._compose_rounds.history
+        count = path._round_count
+        actions = history.action[:count, 0].tolist()
+        rules = history.rule[:count, 0].tolist()
+        print('rounds', actions, 'rules', rules)
+        # The last round is done, and a round that took a rule made no look.
+        assert actions[-1] == 1
+        assert [a - looks if a >= looks else -1 for a in actions] == rules
+        took = [r for r in rules if r >= 0]
+        assert took, 'no round took a rule'
+        assert actions.count(0) == sum(int(d['index'][0]) >= 0 for d in path.decisions)
+        # Every compose choice with a row in it was one round for the one
+        # rule a round of the loop took, in the order the loop took them.
+        made = [c for c in choices if bool(c['rows'][0])]
+        print('applied', [(int(c['slot'].reshape(-1)[0]), int(c['kind'][0]), int(c['op'][0]), bool(c['applied'][0]))
+                          for c in made])
+        assert all(c['only_rule'] is not None for c in choices)
+        assert len(made) == len(took)
+        width = model.inputSpace._word_active_mask.shape[1]
+        used, word, closing = {}, None, 0
+        order = iter(made)
+        for action, index in zip(actions, _words(path, actions)):
+            if action == 0:
+                word = index
+                continue
+            if action < looks:
+                continue
+            choice = next(order)
+            kind, local = choice['only_rule']
+            rule = action - looks
+            assert int(kind[0]) == (1 if rule < chooser.r_reduce else 2)
+            assert int(local[0]) == (rule if rule < chooser.r_reduce else rule - chooser.r_reduce)
+            # The round offered only what the grammar could take, so the
+            # rule taken is applied.
+            assert bool(choice['applied'][0])
+            assert int(choice['kind'][0]) in ((1, 3) if int(kind[0]) == 1 else (2,))
+            assert int(choice['op'][0]) == int(local[0])
+            slot = int(choice['slot'].reshape(-1)[0])
+            if choice['closing']:
+                # With no word left the closing's slots are taken in turn.
+                assert slot >= 3 * width and (slot - 3 * width) % (2 * model.conceptualSpace.stm.capacity) == closing
+                closing += 1
+            else:
+                # The current word's next of its three.
+                assert slot == 3 * word + used.get(word, 0)
+                used[word] = used.get(word, 0) + 1
+                assert used[word] <= 3
+    finally:
+        model.End()
+
+
+def _words(path, actions):
+    """The word each round's look took, ``None`` where the round made none."""
+    taken = iter(int(d['index'][0]) for d in path.decisions if int(d['index'][0]) >= 0)
+    return [next(taken) if action == 0 else None for action in actions]

@@ -619,16 +619,22 @@ class Looks:
         from Models import _carries_with_grad
         from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
         s, walk = self._walk_state, self.walk
-        open_state, arrive, close_state, record = self.compose_state
+        open_state, arrive, close_state, record, take_round, closing_budget, self._rules_open = self.compose_state
         grammar, report = open_state()
         inputs = self._look_inputs
         inputs = inputs._replace(history=self._reserve_look_history(inputs))
-        rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0])
+        # Each row's next slot for a rule the round takes: the word that
+        # last arrived (none yet, -1), how many of its three rounds are
+        # taken, and how many of the closing's.
+        count = torch.zeros_like(self.present, dtype=torch.long)
+        slots = (count - 1, count, count.clone())
+        self._closing_budget = int(closing_budget)
+        rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar)
         budget = walk.history.actions.shape[1]
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
-                       len(self.present), len(s.forecasts.inventory_rows()), 2))
+                       len(self.present), len(s.forecasts.inventory_rows()), 2), slots)
 
         # Some configurations have optional columns or fixed layout integers. Only
         # tensors travel across the higher-order operator boundary.
@@ -645,20 +651,32 @@ class Looks:
             return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
 
         def condition(*tensors):
-            rounds, _, _, _, _, _ = unpack(tensors)
-            return rounds[3].any()
+            rounds, _, _, _, _, _, _ = unpack(tensors)
+            # A round is run while a row makes a look or takes a rule.
+            return (rounds[3] | (rounds[4] >= 0)).any()
 
         def body(*tensors):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction = unpack(tensors)
-            rounds, left, kind, rows = scheduled
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots = unpack(tensors)
+            rounds, left, kind, rows, rule = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
             turn = state.taken.reshape(1)
+            before_look = inputs
             _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows))
             _, fragment, percepts, activity, place, rows, interpreted, word, prediction = result
+            # A row that made no look at this round (it took a rule) reads at
+            # its next look what its last look left: its field, its trace
+            # and its place stand.
+            def stands(name):
+                old, new = getattr(before_look, name), getattr(inputs, name)
+                if not (torch.is_tensor(old) and torch.is_tensor(new) and old.shape == new.shape):
+                    return new
+                return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
+            inputs = inputs._replace(**{name: stands(name) for name in (
+                'own', 'memory', 'observed', 'current', 'delimiter_context', 'where')})
             if prediction is not None:
                 prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
             advanced, receipt = arrive(word, interpreted, state, fragment, *grammar)
@@ -673,8 +691,31 @@ class Looks:
             stm, _ = STMChunks.hold(stm, percepts, activity, rows, slot, where=place,
                                      when=present_band(self.model, len(rows), activity))
             grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
-            scheduled = self._choose_round(state, rounds, inputs, stm)
-            return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts, prediction))
+            # A word that arrived is the row's current word, none of its
+            # three rounds taken.
+            word_at, used, closed = slots
+            word_at = torch.where(interpreted, word, word_at)
+            used = torch.where(interpreted, 0, used)
+            # A row that took a rule runs one round of the grammar at its
+            # next slot: its current word's while a word is left, else the
+            # closing's. It made no look, so what is left to it stands as it
+            # did when the rule was offered.
+            took = rule >= 0
+            closing = took & ~(s.live & ~state.accepted).any(-1)
+            chooser = state.chooser
+            binary = rule < chooser.r_reduce
+            only_rule = (torch.where(took, torch.where(binary, 1, 2), 0),
+                         torch.where(took, torch.where(binary, rule, rule - chooser.r_reduce), 0))
+            advanced = take_round(only_rule, took, closing, word_at, used, closed, *grammar)
+            active = took.any()
+            grammar = tree_map(lambda old, new: torch.where(active, new, old)
+                               if torch.is_tensor(old) else old, grammar, advanced)
+            # A rule taken uses its slot, so a path that replays these
+            # rounds stands at the same slots.
+            slots = (word_at, used + (took & ~closing).long(), closed + closing.long())
+            scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar)
+            return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
+                         prediction, slots))
 
         result = _carries_with_grad(pack(initial))
         if torch.compiler.is_compiling():
@@ -685,7 +726,7 @@ class Looks:
             # be watched as it runs.
             while bool(condition(*result)):
                 result = body(*result)
-        (self._compose_rounds, _, _, _), self._look_inputs, reading, grammar, receipts, prediction = unpack(result)
+        (self._compose_rounds, _, _, _, _), self._look_inputs, reading, grammar, receipts, prediction, _ = unpack(result)
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
         # A captured forward exports fixed-width columns. The activity flags
@@ -743,7 +784,7 @@ class Looks:
         if self._compose_rounds is None:
             return None
         history = self._compose_rounds.history
-        looks = ((history.action == 0) | (history.action >= 2)).sum(0)
+        looks = ((history.action == 0) | (history.fragment >= 0)).sum(0)
         first = history.logits[0].softmax(-1)[:, 1]
         return LoopOperators(looks, torch.where(history.eligible[0], first, 0.))
 
@@ -810,8 +851,11 @@ class Looks:
         from RequestRead import prepare_place_axes
         prepare_place_axes(bank)
         from Attention import ComposeRounds
+        # A round of the one loop chooses among attend, done, each fragment
+        # and, where the loop applies them, the compose rules.
         self._compose_rounds = ComposeRounds.empty(
-            state.keys, state.history.actions.shape[1], 2 + len(state.chooser.fragment_kinds))
+            state.keys, state.history.actions.shape[1],
+            2 + len(state.chooser.fragment_kinds) + self._rule_columns(state.chooser))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -917,11 +961,50 @@ class Looks:
             for word in sorted(set(slots) - {-1}):
                 arrive(word, interpreted & (index == word), reading, fragment_leaf)
 
-    def _choose_round(self, state, rounds, inputs, held_stack):
+    def _rule_columns(self, chooser):
+        """How many compose rules a round of this path's loop chooses among:
+        every one where the loop applies them (the packed grammar,
+        ``compose_state``), none where each round is taken in turn."""
+        language = getattr(self.model, 'languageSpace', None)
+        if self.compose_state is None or getattr(language, '_compose_binary_availability', None) is None:
+            return 0
+        return int(chooser.r_reduce + chooser.r_apply)
+
+    def _offered_rules(self, language, held_stack, words_left, open_rows, slots, grammar):
+        """The compose rules offered to each row at a round, ``[B, C]`` bool,
+        the binary rules and then the unary ones, and where ``done`` can be
+        taken beside them, ``[B]`` bool. The rules: those on the row's menu
+        (:meth:`LanguageSpace.needs`: the flag up, the need met by the row's
+        tree) that the grammar could take at the row's next slot
+        (``compose_state``'s last entry, ``packed_legal``: the compose
+        choice's own reading of the tree, its references and its cases),
+        where the row is open and has a slot free. The slot is the current
+        word's next of its three while a word is left, and with no word left
+        the closing's next; a row with none is offered no rule. Of the
+        grammar's state the unary rule that made the end of the vine is
+        read: its inverse is not offered next. ``done``: with no word left,
+        where the grammar's closing round could stop."""
+        import UnaryHistory
+        word_at, used, closed = slots
+        free = torch.where(words_left, (word_at >= 0) & (used < 3), closed < self._closing_budget)
+        rows = open_rows & free
+        # The history moves with the vine's entries, the newest first.
+        previous = UnaryHistory.last(grammar[2][1][22][:, 0])
+        needs = language.needs(held_stack, words_left.long(), previous_unary=previous)
+        columns = torch.cat((language._compose_binary_availability, language._compose_unary_availability))
+        could = self._rules_open(rows, ~words_left, word_at, used, closed, *grammar)
+        rules = needs.index_select(-1, columns.to(needs.device)) & could[:, :-1] & rows[:, None]
+        return rules, could[:, -1] & ~words_left
+
+    def _choose_round(self, state, rounds, inputs, held_stack, slots=None, grammar=None):
+        """One round's choice. ``slots`` (each row's next slot for a rule,
+        carried by :meth:`_run_compose_loop`) puts the compose rules on it;
+        without it the round chooses among the looks and ``done`` alone."""
         from RequestRead import lit_symbols
         s = self._walk_state
-        left = (self.present & ~rounds.closed & (state.limit > rounds.turn)
-                & (s.live & ~state.accepted).any(-1))
+        open_rows = self.present & ~rounds.closed & (state.limit > rounds.turn)
+        words_left = (s.live & ~state.accepted).any(-1)
+        left = open_rows & words_left
         chooser = state.chooser
         # Each operator's own read of the tree in prefix order (TreeRead).
         prefix = None
@@ -929,11 +1012,15 @@ class Looks:
         if held_stack is not None and language is not None and getattr(chooser, '_menu_seats', None) is not None:
             from TreeRead import node_rows
             prefix = node_rows(language, held_stack)
-        rounds, operator, rows = rounds.choose(
+        rules = done_open = None
+        if slots is not None and self._rule_columns(chooser):
+            rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar)
+        rounds, operator, rows, rule = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit_symbols(s.owner, inputs.current)), left,
-            delimiter_context=inputs.delimiter_context, fragments=s.fragments, prefix=prefix,
+            delimiter_context=inputs.delimiter_context, fragments=s.fragments, prefix=prefix, rules=rules,
+            done_open=done_open,
             **self._round_options(rounds.turn))
-        return rounds, left, operator['fragment'], rows
+        return rounds, left, operator['fragment'], rows, rule
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled=None):
         s = self._walk_state
@@ -948,7 +1035,7 @@ class Looks:
         from CandidateGrowth import at_look
         turn = state.taken
         if scheduled is None:
-            rounds, left, kind, rows = self._choose_round(state, rounds, inputs, held_stack)
+            rounds, left, kind, rows, _ = self._choose_round(state, rounds, inputs, held_stack)
         else:
             left, kind, rows = scheduled
         x = read.given(held, memory, left)

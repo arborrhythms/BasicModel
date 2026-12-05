@@ -462,7 +462,7 @@ def _looks_recorded(monkeypatch, model):
 
     def recorded_run(self, arrive, **kwargs):
         paths.append(dict(path=self, opening=kept('_concept_delay_opening'), carried=kept('_concept_trace'),
-                          previous=[], given=[], observed=[], made=[], asked=[]))
+                          previous=[], given=[], observed=[], made=[], asked=[], looked=[]))
         return run(self, arrive, **kwargs)
 
     def recorded_look(model_, bank, request, own, field=None, *, open=False, **options):
@@ -496,6 +496,8 @@ def _looks_recorded(monkeypatch, model):
         paths[-1]['observed'].append(at_rows(inventory(owner_, look_field), look_field,
                                              int(owner_.nVectors), len(rows), index))
         request = args[2]
+        # A round that takes a rule makes no look: no row is in it.
+        paths[-1]['looked'].append(bool(rows.any()))
         paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.request_read.rows].detach()).transpose(0, 1))
         return interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                          words, rows, index, *args, **kwargs)
@@ -508,8 +510,12 @@ def _looks_recorded(monkeypatch, model):
 
 def _lesson(tmp_path, monkeypatch):
     from test_item17_looks import nominated_lesson
+    from reading_fixtures import take_no_rule
     model = nominated_lesson(tmp_path, monkeypatch)
     model._compiled_sentence_regions = None
+    # The subject is the looks: each round is supplied, and takes no rule
+    # (a round that takes one makes no look, and the trace stands).
+    take_no_rule(model, monkeypatch)
     return model
 
 
@@ -538,7 +544,11 @@ def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the
         paths = _looks_recorded(monkeypatch, model)
         read(model, 'delta gamma beta alpha')
         path = paths[0]
-        looks = len(path['observed'])
+        # The looks are the rounds that took attend; the rounds after them
+        # are the close's (a rule taken where the stack does not yet fit),
+        # which make no look.
+        looks = sum(path['looked'])
+        assert path['looked'][:looks] == [True] * looks
         measured = dict(looks=looks, strength=model.word_expectation_gain,
                         opening=None if path['opening'] is None else float(path['opening'].sum()),
                         observed=[float(o.sum()) for o in path['observed']],

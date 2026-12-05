@@ -5,6 +5,10 @@ import pytest
 import torch
 
 
+def actions_of(path):
+    return [int(choice['action'][0]) for choice in path.rounds]
+
+
 def rounds(monkeypatch):
     """Each path's ``Looks`` after it ran, in the order paths ran."""
     from SentenceLooks import Looks
@@ -22,7 +26,9 @@ def rounds(monkeypatch):
 @pytest.mark.usefixtures('taught_models')
 def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
     """Each look is a round of the one loop: the rounds recorded hold one
-    attend for each look and end with done."""
+    attend for each look and end with done. A round between may take a
+    compose rule (step 4, iii): it makes no look, and its turn takes no
+    word."""
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
     try:
@@ -33,8 +39,12 @@ def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
         for path in paths:
             actions = [int(choice['action'][0]) for choice in path.rounds]
             print('rounds', actions, 'decisions', len(path.decisions))
-            assert actions.count(0) == len(path.decisions) and actions[-1] == 1
-        assert any(len(path.decisions) >= 2 for path in paths)
+            assert len(actions) == len(path.decisions) + 1 and actions[-1] == 1
+            for action, decision in zip(actions, path.decisions):
+                assert action != 1
+                if action != 0:
+                    assert int(decision['index'][0]) == -1 and not bool(decision['interpreted'][0])
+        assert any(actions_of(path).count(0) >= 2 for path in paths)
     finally:
         model.End()
 
@@ -42,8 +52,10 @@ def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
 @pytest.mark.usefixtures('taught_models')
 def test_c_with_every_operator_but_done_three_words_are_read_to_the_end_and_closed_by_done(
         tmp_path, monkeypatch):
-    """The default ``* -done``: at each round attend is taken while a word is
-    left, then done; no round is a choice."""
+    """The default ``* -done``: the words are read to the end and the
+    sentence is closed by done. A round takes attend while a word is left,
+    or a compose rule the grammar can take at the row's next slot (step 4,
+    iii: the model chooses when to compose), and the last takes done."""
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
     try:
@@ -56,13 +68,13 @@ def test_c_with_every_operator_but_done_three_words_are_read_to_the_end_and_clos
         for path in paths:
             actions = [int(choice['action'][0]) for choice in path.rounds]
             print('rounds', actions, 'looks', [int(d['index'][0]) for d in path.decisions])
-            assert actions[-1] == 1 and set(actions[:-1]) <= {0}
-            assert actions.count(0) == len(path.decisions)
-            assert not any(bool(choice['eligible'].any()) for choice in path.rounds)
+            looks = 2 + len(path.walk.chooser.fragment_kinds)
+            assert actions[-1] == 1 and all(a == 0 or a >= looks for a in actions[:-1])
+            assert len(actions) == len(path.decisions) + 1
             walk = path.walk
             live = walk.spans[..., 1] > walk.spans[..., 0]
             assert not bool((live & ~walk.accepted).any()), 'a word was left unread'
-        assert any(len({int(d['index'][0]) for d in path.decisions}) >= 3 for path in paths)
+        assert any(len({int(d['index'][0]) for d in path.decisions} - {-1}) >= 3 for path in paths)
     finally:
         model.End()
 

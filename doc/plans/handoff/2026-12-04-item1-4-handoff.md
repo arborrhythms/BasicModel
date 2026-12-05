@@ -29,10 +29,13 @@ Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item1
 
 ## Picking this up (written at the end of the session of 2026-12-04)
 
-Start at "The unreduced tree" below: step 4, parts (ii) and (iii), is the next work. `main` and
-`item1-4-single-stage` hold the same commits; Alec has had each stretch pushed to `main` and
-the WikiOracle pointer bumped on his word (plain `git push`; `make push` needs a complete
-`make test`, which has not run).
+Start at "The unreduced tree" below: step 4, parts (ii) and (iii), are built (later the same
+day; see step 4 there for what was built, what was decided along the way and what is left).
+The next work is the questions step 4 raises for Alec, then the retiring of the structures one
+at a time. `main` and `item1-4-single-stage` held the same commits before parts (ii) and
+(iii); those two commits are on the branch only, unpushed. Alec has had each stretch pushed to
+`main` and the WikiOracle pointer bumped on his word (plain `git push`; `make push` needs a
+complete `make test`, which has not run).
 
 Working notes:
 
@@ -53,8 +56,10 @@ Working notes:
   `test_chunk_journal_origins`, `test_sentence_journal`, `test_identity_threading`,
   `test_live_references`, `test_thought_operation_catalog`, `test_chooser_architecture`,
   `test_constituent_lesson`, `test_data_ownership_contract`, `test_coordinate_registry`,
-  `test_item16_grid`, `test_item16_scene`, `test_whole_paths`, `test_output_walk`. The
-  single-output tests were missing from this set once, and a regression reached `main`.
+  `test_item16_grid`, `test_item16_scene`, `test_whole_paths`, `test_output_walk`, and since
+  step 4 (ii) and (iii) `test_item14_round_ranges`, `test_item14_loop_takes_rules` and
+  `test_interpret_bias`. The single-output tests were missing from this set once, and a
+  regression reached `main`.
 - A case over 4 GiB is marked `large_memory` and runs only with `RUN_LARGE=1` (`make
   test_large`). `test_item16_values::test_v2_input_in_0_to_1` grew its worker by 3.4 GiB in
   the sweep; it has not been measured alone.
@@ -130,23 +135,101 @@ The order of work, and where it stands:
      the rule's kind and its place among its kind's rules; every other rule and stopping are
      off the choice; which of the rule's variants is taken stays the choice's;
      `test_item14_one_menu::test_a_round_that_took_its_rule_leaves_the_choice_that_rule_alone`).
-   - (ii) not done: `stage_cs_lang` (`bin/Models.py`) runs a given range of a word's three
-     rounds or of the closing rounds, with `only_rule`, and with none a word's arrival
-     deposits its word and takes no round. Four places: the compiled word loop
-     (`_word_cond`/`_word_body`), the compiled closing loop (`_close_cond`/`_close_body`),
-     and the two eager loops (`for round_index in range(...)`, `for closing_index in
-     range(...)`); each calls `choose_operation`. A round with no word is the closing's NULL
-     payload (`at_close=True`: `write_word` zero, nothing pushed).
-   - (iii) not done: the round's choice (`OperationSelectionLayer.choose_look`) scores the
-     compose rules' columns of the menu with `LanguageSpace.needs`; where a row takes a rule,
-     `Looks._run_compose_loop`'s body calls a new entry of `Looks.compose_state` beside
-     `arrive`, which runs one round of (ii) at the row's next slot: the current word's next
-     of its three, else (no word left) the next closing slot. A row with no slot free is
-     offered no rule. The sentence's close runs no closing round.
-   - The risk is the fork of explored paths (`SentenceFork`): it replays and departs by
-     slot (`round_visits`, `resume`, `record`, `mask`), and `open_compose_loop` carries its
-     state through the loop with a budget of closing rounds. (ii) and (iii) must keep a
-     departure at a slot meaning what it means now.
+   - (ii) done: `stage_cs_lang` (`bin/Models.py`) takes `word_rounds` and `closing_rounds`,
+     each `(first, count)`, in its four round loops; `first` may be `[B]`, each row at its own
+     round (a row the gate leaves out then stands at slot -1 and writes nothing). `(0, 0)` runs
+     no round: an arrival then deposits its word and no more. `only_rule` goes to each round's
+     choice. `deposit=False` is a round with no word, on the closing's NULL payload, its gate
+     the rows that take the round. Not given, every round runs as before
+     (`test/test_item14_round_ranges.py`: an arrival or a close made whole and made in pieces
+     leave the same state, by round number and with each row at its own round).
+   - (iii) done: the loop takes the compose rules.
+     - The round's choice (`OperationSelectionLayer.choose_look`, `rules`) scores the compose
+       rules' columns of the one menu beside `attend`, `done` and the fragments: rule `j` is
+       action `2 + K + j` for `K` fragments, the binary rules and then the unary ones. The
+       round history (`Attention.RoundHistory`) records `fragment` and `rule`; a row that
+       took a rule makes no look and stays open (`ComposeRounds.choose`).
+     - The loop (`Looks._run_compose_loop`) carries each row's next slot (its current word, how
+       many of that word's three rounds are taken, how many of the closing's). Where a row
+       took a rule the body calls `packed_round` (`bin/Models.py`, beside `packed_arrival`; the
+       fifth entry of `Looks.compose_state`), which runs one round of (ii) for that rule
+       alone at the row's next slot: the current word's while a word is left, else the
+       closing's. An arrival runs no round (`word_step(loop=True)`), and the sentence's close
+       runs no closing round; it still writes the sentence's root.
+     - What is offered (`Looks._offered_rules`): a rule is offered where `LanguageSpace.needs`
+       holds, the row has a slot free, and the grammar's own compose choice could take it at
+       that slot (`packed_legal`, the seventh entry of `compose_state`:
+       `choose_operation(legality=True)` returns the rules with a variant open and whether the
+       choice could stop; nothing is chosen or written). A rule taken therefore applies, and
+       always uses its slot, so a replayed path stands at the same slots.
+     - A row's look state stands over a round in which it made no look (`stands` in the
+       loop's body): its field, trace and place.
+     - The fork (`bin/SentenceFork.py`) is unchanged. A departure at a slot means what it
+       meant: the round at that slot takes another action than the one recorded. With
+       `only_rule` the alternatives left to it are the rule's other variants; which rule is
+       taken is now the loop round's own departure (`close_round` of the draw, replayed and
+       masked by `Looks._round_options`).
+     - `test/test_item14_loop_takes_rules.py`: the choice with the rules on it, a row that
+       took a rule stays open, and on a sentence read through the loop every compose choice
+       is one round for the one rule a round took, at the row's next slot, and is applied.
+   - Decided along the way, each to be confirmed by Alec:
+     1. **The offer is narrower than spec 3.2.** The spec holds a rule back by its need alone.
+        The compose choice also holds rules back by references, cases, the relative field and
+        the closing's deadline, and a rule offered by need alone was often one the choice could
+        not apply: the round then applied nothing. The offer is `needs` and what the choice
+        could take. This costs a second pass of the compose choice at each round; it goes when
+        those structures are retired.
+     2. **`done` at the close.** With no word left, `done` can be taken where the grammar's
+        closing could stop (the tree fits its close), whether or not `done` runs
+        (`choose_look`, `done_open`). Before, `done` was the one operator that could be taken
+        there and the closing's rounds could stop; without this a model with the default
+        `* -done` must take a rule at every closing slot while any can be taken. Where the
+        tree does not yet fit, `done` cannot be taken and a rule must be, as the closing's
+        rounds forced before.
+     3. **Slots at the close.** With no word left a rule is recorded in the closing's slots,
+        the last word's three or not; a rule taken while a word is left is recorded in the
+        current word's.
+   - Left of step 4:
+     - An untaught chooser takes what its scores say. At the close of the lesson's "cat dog"
+       one model took the same unary rule at every closing slot (each applied). Nothing in the
+       scores holds a rule back yet; the path's cost does (`operatorCost`), by credit. Bears on
+       question 5 below.
+     - After a compose fork's departure the rounds that follow replay the looks and rules of
+       the path departed from (`Looks._round_options` replays every round where the departure
+       is neither a look's nor a round's). A replayed rule that the new tree cannot take
+       applies nothing and still uses its slot. Before, the compose choices after a departure
+       were free.
+     - A round that takes a rule still runs the look's machinery for no row (no host read
+       skips it), so a round costs a look's work, and the look history holds a turn for it
+       (no word, not interpreted).
+     - The feedback a word's rounds give the next word's symbols is now that of the word's
+       last round that gave any (`word_step`, `taken`), not one plan over its three rounds.
+     - The path with no packed grammar (`Looks._advance_round`, `arrival()` with a word's
+       number) still runs a word's three rounds and the closing's inside the arrival; it goes
+       with item 1 below (the Python `step()` path).
+     - Time: the set of "Picking this up" ran in 27 minutes after (iii) against 18 after
+       (ii) (six workers against five, the taught cut loaded from a file in both); the second
+       pass of the compose choice at each round is the likely cost. Not measured: one
+       sentence alone, and the compiled loop (`torch.while_loop`) beyond the set's own
+       compiled cases.
+     - The set after (iii): 457 passed, 2 failed, both on the list above
+       (`test_output_walk::test_answer_materialises…`, `test_whole_paths::test_omission_target_one…`);
+       after (ii) alone, 448 passed and the same 2. No full `make test` was run.
+   - The risk named before these parts, for the record: the fork of explored paths
+     (`SentenceFork`) replays and departs by slot (`round_visits`, `resume`, `record`,
+     `mask`), and `open_compose_loop` carries its state through the loop with a budget of
+     closing rounds.
+   - Tests changed with (iii), and why. The loop's entries grew (`compose_state` has seven):
+     `test_interpret_bias`, `test_loop_of_looks`, `test_item14_attend_reads_the_stack` unpack
+     the rest. A round may take a rule, which makes no look: `test_item14_one_step` (a, c) now
+     state that (c no longer says no round is a choice); `test_loop_of_looks::test_1_2_3`,
+     `test_item14_unit_delay` (a) and `test_item14_attend_reads_the_stack` (a) count looks by
+     the rounds that looked and supply every round as a look
+     (`reading_fixtures.take_no_rule`); the close still takes a rule there where the stack
+     does not fit. `test_sentence_journal::test_word_and_closing…` supplies the rounds
+     (`reading_fixtures.take_offered_rules`: one rule after each look and one at the close).
+     `test_item14_round_ranges` makes the whole call itself beside the pieces, since the path
+     no longer makes one. `FragmentRead.complete` reads the fragments' columns alone.
    What a compose round writes today is in item 4 below.
 
 ## Left, in order

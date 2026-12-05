@@ -54,13 +54,18 @@ class RoundHistory(NamedTuple):
     proposal: torch.Tensor
     logits: torch.Tensor
     scores: torch.Tensor
+    # The fragment of the round's look and the compose rule the round took,
+    # each ``-1`` where none.
+    fragment: torch.Tensor
+    rule: torch.Tensor
 
     @classmethod
     def empty(cls, keys, budget, operators):
         rows = (budget + 1, len(keys))
         return cls(keys.new_full(rows, -1, dtype=torch.long), keys.new_zeros(rows, dtype=torch.bool),
                    keys.new_zeros(rows), keys.new_zeros(rows),
-                   keys.new_zeros((*rows, operators)), keys.new_zeros((*rows, operators)))
+                   keys.new_zeros((*rows, operators)), keys.new_zeros((*rows, operators)),
+                   keys.new_full(rows, -1, dtype=torch.long), keys.new_full(rows, -1, dtype=torch.long))
 
     def record(self, turn, choice):
         index = turn.reshape(1)
@@ -70,8 +75,7 @@ class RoundHistory(NamedTuple):
     def choice(self, turn):
         values = {name: column[turn] for name, column in zip(self._fields, self)}
         action = values['action']
-        return dict(values, attend=action == 0, looks=action != 1,
-                    fragment=torch.where(action >= 2, action - 2, -1))
+        return dict(values, attend=action == 0, looks=(action == 0) | (values['fragment'] >= 0))
 
 
 class ComposeRounds(NamedTuple):
@@ -86,10 +90,14 @@ class ComposeRounds(NamedTuple):
                    RoundHistory.empty(keys, budget, operators))
 
     def choose(self, chooser, key, left, **options):
+        """One round's choice. Returns the rounds after it, the choice, the
+        rows that make a look and the compose rule each row took (``-1``
+        none). A row that makes no look and takes no rule is closed."""
         choice = chooser.choose_look(key, left, **options)
         rows = left & choice['looks']
+        rule = torch.where(rows, -1, choice['rule'])
         history = self.history.record(self.turn, choice)
-        return ComposeRounds(self.turn + 1, self.closed | ~rows, history), choice, rows
+        return ComposeRounds(self.turn + 1, self.closed | ~(rows | (rule >= 0)), history), choice, rows, rule
 
 
 class SentenceReading:

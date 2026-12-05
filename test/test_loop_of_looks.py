@@ -67,8 +67,10 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     chooser = model._stm_reducer()
     chooser.interpret_bias = 0.  # Exercise the learned choice, including abstention.
     interpret = chooser.choose_interpret
-    from reading_fixtures import SourceOrder
+    from reading_fixtures import SourceOrder, take_no_rule
     model._attention_supplied_reading = SourceOrder()
+    # The subject is the looks: each round is supplied, and takes no rule.
+    take_no_rule(model, monkeypatch)
     events, extents = [], []
     declined = False
 
@@ -92,14 +94,17 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     run = SentenceLooks.Looks.run
     def watched_run(path,arrive,stack=None):
         if path.compose_state is not None:
-            opened,packed,closed,record = path.compose_state
+            opened, packed, closed, record, *rounds = path.compose_state
             def word_step(word,rows,*rest):
                 if bool(rows.any()):
                     events.append(('word',int(word[rows][0])))
                 return packed(word,rows,*rest)
-            path.compose_state = opened,word_step,closed,record
-        return run(path,arrive,stack)
+            path.compose_state = opened, word_step, closed, record, *rounds
+        result = run(path,arrive,stack)
+        walked.append(path)
+        return result
 
+    walked = []
     look = SentenceLooks.mapped_look
     def counted(*args, **kwargs):
         result = look(*args, **kwargs)
@@ -122,8 +127,15 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         # A declined word is asked for again at the next look.
         assert words == [0,2,4]
         # The two delimiters are read as any unit is, each at its own look.
-        assert len(calls) == len(words) + 2 + (1 if leave_first else 0)
-        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[-1]
+        # The looks are the rounds that took attend; the rounds after them
+        # are the close's (a rule taken where the stack does not yet fit:
+        # item 1.4, step 4 iii), which make no look.
+        path, = walked
+        taken = path._compose_rounds.history.action[:path._round_count, 0].tolist()
+        looks = taken.count(0)
+        assert taken[:looks] == [0] * looks and len(calls) == len(taken) - 1
+        assert looks == len(words) + 2 + (1 if leave_first else 0)
+        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[looks - 1]
         readings = model._sentence_look_fields[0][0]
         assert len(readings) == len(calls)+1
         placed = model._last_sentence_field['trials'][0]['admission'].bool()
@@ -182,12 +194,12 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
         # (``Looks.compose_state``), after the round's look is counted
         # (``state.taken`` is then one past the look's own number).
         words = []
-        opened, packed, closed, record = path.compose_state
+        opened, packed, closed, record, *rounds = path.compose_state
         def word_step(word, rows, state, *rest):
             if bool(rows.any()):
                 words.append((int(state.taken) - 1, int(word[rows][0])))
             return packed(word, rows, state, *rest)
-        path.compose_state = opened, word_step, closed, record
+        path.compose_state = opened, word_step, closed, record, *rounds
         result = run(path, arrive, *args, **kwargs)
         paths.append(path)
         arrivals.append(words)
