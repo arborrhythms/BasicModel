@@ -1376,6 +1376,11 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
     model._install_unit_span_fn()
     model.inputSpace.data.has_supervised_outputs = False
     read_in_source_order(model, monkeypatch)
+    # The loop takes the grammar's rounds (item 1.4, step 4 iii): each is
+    # supplied, one rule after each look and one at the close, so that the
+    # sentence composes whatever the untaught chooser's scores.
+    from reading_fixtures import take_offered_rules
+    take_offered_rules(model, monkeypatch)
     force_absolute_reading(model)
     try:
         nominated_sentences(model, ['1 plus 2', '3 plus 4'])

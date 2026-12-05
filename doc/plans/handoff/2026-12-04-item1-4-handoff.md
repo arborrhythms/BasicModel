@@ -81,6 +81,14 @@ Failing, with what is known:
   `test_sentence_expectation::test_real_provisioning…`. `todo.md` marks some as waiting on
   item 1.3. `test_compiled_word_chunk::test_cuda…` needs CUDA.
 - From item 1.4, not traced: `test_item18_trust::test_52`.
+- Varies from run to run, more since step 4 (iii):
+  `test_item12_optimization::test_step4_cross_brick_memory_carries_across_successive_bricks`
+  (the count of situation references after a brick). Run alone it failed 1 of 12 times at
+  part (ii), 6 of 16 after part (iii), and 5 of 22 with its rounds supplied
+  (`take_offered_rules`, added to it with the removal of the round-by-round path). It passed
+  in three runs of the set and failed in a fourth. Not traced. Seen in its runs: a path whose
+  row takes `attend` at every round to the turn limit, its looks finding no word; whether
+  that is older than step 4 is not known.
 - The sweep did not reach the files after `test_item18_trust.py` in name order.
 
 Decided by Alec on 2026-12-04, beyond what the sections below record: operators write in
@@ -211,8 +219,9 @@ The order of work, and where it stands:
         - Before this, on the loop's path, a row already closed only by `done` (chosen, or
           taken where nothing else could be), but for two cases now closed: a replay that
           named a look with no word left, or a rule in a row out of turns. The path with no
-          packed grammar (`Looks._advance_round`) can still end without `done`: it runs the
-          budget's rounds, and where the last of them is a look no round follows.
+          packed grammar (`Looks._advance_round`) could still end without `done`; it is
+          removed since (item 1 of "Left, in order"), so every row of a reading walk ends by
+          `done`.
      3. **Slots at the close.** With no word left a rule is recorded in the closing's slots,
         the last word's three or not; a rule taken while a word is left is recorded in the
         current word's.
@@ -236,9 +245,9 @@ The order of work, and where it stands:
        (no word, not interpreted).
      - The feedback a word's rounds give the next word's symbols is now that of the word's
        last round that gave any (`word_step`, `taken`), not one plan over its three rounds.
-     - The path with no packed grammar (`Looks._advance_round`, `arrival()` with a word's
-       number) still runs a word's three rounds and the closing's inside the arrival; it goes
-       with item 1 below (the Python `step()` path).
+     - The round-by-round path of looks (`Looks._advance_round`) is gone since; a sentence
+       with no reading walk and the pipeline outside sentence transactions still run a
+       word's three rounds and the closing's inside the arrival (item 1 below).
      - Time: the set of "Picking this up" ran in 18 minutes after (ii), 27 after (iii) and 19
        after the ruling on `done` (six workers, five for the first; the taught cut loaded
        from a file), so the 27 was not the code alone and no slowing is shown. The second
@@ -282,13 +291,12 @@ The order of work, and where it stands:
    - Already free of position: `STMParse.program` orders arrivals and applications by their
      stamps (`word_events`, `parse_order`), not by column.
    - The path with no packed grammar cannot go in the same change and must go first. It
-     writes the same slabs by word, three rounds inside each arrival, for: a model without
-     native support (`compose_state` None, `Looks._advance_round`), a sentence with no
-     reading walk (`for word in range(W): arrival(word, rows)`), the pipeline outside
-     sentence transactions (`run_cs_lanes_banked`), and the whole call
-     `test_item14_round_ranges` makes. While it stands, two layouts of one slab would be a
-     switch between the old grammar and the new. Its removal is item 1 of "Left, in order"
-     (the D5 patch, with its one unexplained failure).
+     wrote the same slabs by word, three rounds inside each arrival, for: a model without
+     native support (`Looks._advance_round`; removed since, item 1 of "Left, in order"), a
+     sentence with no reading walk (`for word in range(W): arrival(word, rows)`), the
+     pipeline outside sentence transactions (`run_cs_lanes_banked`), and the whole call
+     `test_item14_round_ranges` makes. While the last three stand, two layouts of one slab
+     would be a switch between the old grammar and the new.
    - Steps proposed, each to leave the set passing: (1) item 1, the path with no packed
      grammar removed; (2) `recorded_program`, `move_support` and the lessons order by the
      stamps as `STMParse.program` does, checked equal to today's programs; (3) the loop hands
@@ -327,13 +335,30 @@ The order of work, and where it stands:
 
 ## Left, in order
 
-1. **The Python `step()` path removed (D5 part iv).** Unfinished; saved as
-   `2026-12-04-d5-remove-step.patch` with its note beside this file. Next action: apply it,
-   then find why `test_item14_attend_reads_the_stack::test_a` reads `alpha gamma` in one look
-   on the loop's path and two on the old eager path. Compare `left` in
-   `Looks._choose_round` (`bin/SentenceLooks.py`, about line 910) after the first look on
-   both paths; the likely places are the compiled branch of `_read_round` (about line 921)
-   and how `body` carries `state.accepted` (about lines 653 and 674).
+1. **The Python `step()` path removed (D5 part iv).** Done before this file's later parts:
+   commit 93748fe129 removed `Looks.step`, and the failure this item named
+   (`test_item14_attend_reads_the_stack::test_a`) passes; the patch saved beside this file no
+   longer applies and is not needed. Done after it (2026-12-04): the round-by-round path of
+   looks is gone too. `Looks._advance_round` and `Looks._arrive` are removed and every model
+   with a reading walk is given the packed grammar (`compose_state`), with native support or
+   without; nine tests of the set had reached the old path (in `test_data_ownership_contract`,
+   `test_item12_optimization`, `test_item17_looks`, `test_whole_paths`) and pass through the
+   loop (`test_item14_loop_takes_rules::test_a_model_without_native_support…`). What still
+   writes a word's three rounds inside its arrival, and so still stands before the three
+   rounds a word can go:
+   - a sentence with no reading walk (`model._attention_open` None: `for word in range(W):
+     arrival(word, rows)` in `_run_sentence_word_bricks`, and the close's rounds after it);
+     no test of the set reaches it;
+   - the pipeline outside sentence transactions (`run_cs_lanes_banked`, where the model has
+     no `_sentence_ends`); one test of the set reaches it
+     (`test_output_walk::test_reverseoutput_evaluation_uses_its_policy_with_input_trace_present`);
+   - the whole call `test_item14_round_ranges` makes beside the pieces.
+   The set after the removal: 460 passed, 3 failed: the two known ones and the test that
+   varies (see "Failing, with what is known").
+   Which tests outside the set reach these two is not known (no full sweep). Left unused
+   by the removal and not yet deleted: the branches of `Looks._read_round` and
+   `Looks._step_round` for a round not scheduled by the loop (`scheduled is None`), and
+   `arrival()`'s branch by a word's number where a reading walk exists.
 2. **The operator write test** (Alec, 2026-12-04; begun 2026-12-04: the table
    `Language.STORES` / `LanguageSpace.writes` and `test/test_item14_operator_writes.py` run every
    compose rule's kernel and its application to a tree; the thought operators, `attend`, `next`,

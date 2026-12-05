@@ -302,3 +302,69 @@ def test_a_row_out_of_turns_ends_by_done(tmp_path, monkeypatch):
     walk = path.walk
     assert bool(((walk.spans[..., 1] > walk.spans[..., 0]) & ~walk.accepted).any())
     assert bool(path._compose_rounds.closed.all())
+
+
+def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
+    """The loop of rounds is the one path of a sentence's looks, for a
+    model without native support as for the canonical one: no arrival runs
+    its word's three rounds (the round-by-round path, ``_advance_round``,
+    is gone). Every call of the grammar's stage is an arrival or a close
+    with no round, one round for a rule the loop took, or a reading of what
+    a round could take."""
+    from pathlib import Path
+    import Models
+    from SentenceLooks import Looks
+    from util import init_config
+    from data import TheData
+    from taught_cut import taught_cut, install
+    assert not hasattr(Looks, '_advance_round')
+    cut = taught_cut()
+    config = Path(__file__).resolve().parents[1] / 'data' / 'MM_ltm_consolidation_fixture.xml'
+    init_config(path=str(config), defaults_path=str(config.parent / 'model.xml'))
+    Language.TheGrammar._configured = False
+    model, _ = Models.BasicModel.from_config(str(config))
+    install(model, cut)
+    TheData.load('xor')
+    model.eval()
+    native, calls, paths = [], [], []
+    bricks = type(model)._run_sentence_word_bricks
+
+    def wrapped(self, *args, **kwargs):
+        args = list(args)
+        native.append(bool(args[10]))
+        stage = args[11]
+
+        def watched(payload, index, live, lang, stm, **options):
+            calls.append({key: options.get(key) for key in
+                          ('at_close', 'word_rounds', 'closing_rounds', 'only_rule', 'legal')})
+            return stage(payload, index, live, lang, stm, **options)
+
+        args[11] = watched
+        return bricks(self, *args, **kwargs)
+
+    run = Looks.run
+
+    def recorded(self, arrive, stack=None):
+        result = run(self, arrive, stack)
+        paths.append(self)
+        return result
+
+    monkeypatch.setattr(type(model), '_run_sentence_word_bricks', wrapped)
+    monkeypatch.setattr(Looks, 'run', recorded)
+    try:
+        with torch.no_grad():
+            model.forward(model.inputSpace.prepInput(['alpha gamma']))
+        assert native and not any(native), 'the model has native support: not the case this test is of'
+        assert paths and calls
+        for path in paths:
+            actions = path._compose_rounds.history.action[:path._round_count, 0].tolist()
+            print('rounds', actions)
+            assert actions[-1] == 1 and actions.count(0) >= 2
+        for call in calls:
+            if call['legal'] or call['only_rule'] is not None:
+                continue
+            # An arrival or a close: no round of its own.
+            assert call['at_close'] is not None
+            assert (call['closing_rounds'] if call['at_close'] else call['word_rounds']) == (0, 0), call
+    finally:
+        model.End()

@@ -22353,7 +22353,6 @@ class BasicModel(BaseModel):
                 looks = None
                 separate_closing = field is not None or reading_walk is not None
                 if reading_walk is not None:
-                    self._canonical_sentence_bricks = bool(native_support)
                     def hold(percepts, activity, rows, slot, *, where=None, when=None, opening=False):
                         # What a look returned, kept in this path's STM.
                         nonlocal path
@@ -22366,16 +22365,15 @@ class BasicModel(BaseModel):
                         draw=None if exploit is None else draw,kept=kept,hold=hold)
                     # Each path reads its own parse: the STM its trial restored
                     # and its own words have shifted and reduced since.
-                    if native_support:
-                        # The one loop takes the grammar's rounds: an arrival
-                        # deposits its word, a rule the round took runs one
-                        # round, and the close below runs none.
-                        from functools import partial
-                        room = 2 * self.conceptualSpace.stm.capacity
-                        looks.compose_state = (open_compose_loop, partial(packed_arrival, loop=True), close_arrivals,
-                                               record_arrival, packed_round,
-                                               min(room, self.syntacticOrder) if self.syntacticOrder > 0 else room,
-                                               packed_legal)
+                    # The one loop takes the grammar's rounds, for every
+                    # model: an arrival deposits its word, a rule the round
+                    # took runs one round, and the close below runs none.
+                    from functools import partial
+                    room = 2 * self.conceptualSpace.stm.capacity
+                    looks.compose_state = (open_compose_loop, partial(packed_arrival, loop=True), close_arrivals,
+                                           record_arrival, packed_round,
+                                           min(room, self.syntacticOrder) if self.syntacticOrder > 0 else room,
+                                           packed_legal)
                     reading = looks.run(arrival, stack=lambda: path[0])
                     if exploit is None:
                         greedy_attention = reading
@@ -22407,7 +22405,7 @@ class BasicModel(BaseModel):
                     last = torch.where(active,
                         torch.arange(W,device=words.device),-1).amax(-1)
                     D = path[0][0].shape[-1]
-                    in_loop = looks is not None and bool(native_support)
+                    in_loop = looks is not None
                     if torch.compiler.is_compiling():
                         rows = present & (last >= 0)
                         index = last.clamp(0, W - 1)

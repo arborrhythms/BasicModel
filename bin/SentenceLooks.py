@@ -551,11 +551,13 @@ class Looks:
             replay_action=replay_action, masked_action=masked_action, replay_bias=replay_bias)
 
     def run(self, arrive, stack=None):
-        """The path's looks. ``arrive(word, rows, reading, fragment)`` hands a word and its reading to the
-        grammar, which shifts it on the STM stack and reduces; ``stack()``
+        """The path's looks. The grammar is the packed one of
+        ``compose_state``, for every model: its arrival deposits a word, its
+        round applies a rule the loop took (``arrive`` is the caller's
+        arrival by a word's number, which no look uses). ``stack()``
         is this path's STM as it stands, which each round's choice and each
         look's request read: at the first round as the sentence begins,
-        after it as the last look's reduces left it. :meth:`begin`, then
+        after it as the last arrival or rule left it. :meth:`begin`, then
         the rounds of one loop (:meth:`_run_compose_loop`, a native while
         loop, until ``done`` is taken in every row or the budget is spent),
         then :meth:`end`. Its trace has room for the walk's work budget and
@@ -567,15 +569,8 @@ class Looks:
         try:
             self.begin(stack)
             if self._walk_state is not None:
-                if self.compose_state is not None:
-                    self._native_field_caps = self._walk_state.owner._look_field_caps(self._walk_state.bank.rows)
-                    self._run_compose_loop()
-                else:
-                    # Without the packed grammar each round is taken in turn,
-                    # the budget's rounds in all; a row that took done takes
-                    # no further look.
-                    for _ in range(max(1, int(model.attention_budget))):
-                        self._advance_round(arrive, stack)
+                self._native_field_caps = self._walk_state.owner._look_field_caps(self._walk_state.bank.rows)
+                self._run_compose_loop()
             return self.end()
         finally:
             stm.look_history = previous
@@ -919,24 +914,6 @@ class Looks:
         self._keep_look(percepts, kept, place, self.present, torch.zeros_like(self.present),
                         torch.full((B,), -1, dtype=torch.long, device=own.device), opening=True)
 
-    def _advance_round(self, arrive, stack):
-        held_stack = None if stack is None else stack()
-        self._compose_rounds, self._look_inputs, result = self._step_round(
-            self.walk, self._compose_rounds, self._look_inputs, held_stack)
-        self._round_count += 1
-        if result is None:
-            return False
-        self._walk_state.observation.look_history = self._look_inputs.history
-        choice, fragment, percepts, kept, place, rows, interpreted, index = result
-        self._field_count += 1
-        self._decision_count += 1
-        self._arrive(arrive, self.walk, fragment, index, interpreted)
-        self._keep_look(percepts, kept, place, rows, interpreted, index)
-        # A look that found nothing spends its round and the walk goes on:
-        # the next round's choice ends it where no word is left, the budget
-        # is spent, or done is taken.
-        return True
-
     def _step_round(self, state, rounds, inputs, held_stack, scheduled=None):
         turn = inputs.history.occurrences.turn
         rounds, inputs, result = self._read_round(state, rounds, inputs, held_stack, scheduled)
@@ -948,25 +925,11 @@ class Looks:
         result = (choice, *arrival) if scheduled is None else (choice, *arrival, entry['prediction'])
         return rounds, inputs._replace(history=history), result
 
-    def _arrive(self, arrive, reading, fragment_leaf, index, interpreted):
-        model, compiling, W = self.model, self._walk_state.compiling, self._walk_state.W
-        # Each stream offers at most one word and its fragment at a look.
-        if compiling and getattr(model, '_canonical_sentence_bricks', False):
-            arrive(index, interpreted, reading, fragment_leaf)
-        elif compiling:
-            for word in range(W):
-                arrive(word, interpreted & (index == word), reading, fragment_leaf)
-        else:
-            slots = torch.where(interpreted, index, -1).tolist()
-            for word in sorted(set(slots) - {-1}):
-                arrive(word, interpreted & (index == word), reading, fragment_leaf)
-
     def _rule_columns(self, chooser):
         """How many compose rules a round of this path's loop chooses among:
-        every one where the loop applies them (the packed grammar,
-        ``compose_state``), none where each round is taken in turn."""
+        every one the language space holds."""
         language = getattr(self.model, 'languageSpace', None)
-        if self.compose_state is None or getattr(language, '_compose_binary_availability', None) is None:
+        if getattr(language, '_compose_binary_availability', None) is None:
             return 0
         return int(chooser.r_reduce + chooser.r_apply)
 
