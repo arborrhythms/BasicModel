@@ -3,9 +3,9 @@
 Trial-local STM updates are functional; a discarded trial changes no retained
 store. The kept close retains STM's working set, commits MTM's identities and
 writes LTM's durable ideas and relations. State keys and layouts do not depend
-on this module path. STMChunks keeps its own reference tags, which differ from
-LTM1's tags. ShortTermMemory still owns its unchanged shift/reduce scorer; that
-coupling is carried for a later round.
+on this module path. STMChunks shares canonical OCCURRENCE, SYMBOL, and RELATION
+tags with Memory/LTM1. ShortTermMemory still owns its unchanged shift/reduce
+scorer; that coupling is carried for a later round.
 """
 from __future__ import annotations
 
@@ -82,7 +82,8 @@ class STMChunks:
     # The operator that made a rule's node: its concept (``-1`` for a leaf).
     # The operator is a node of the tree; no trace beside the tree names it.
     OPERATOR = 21
-    SYMBOL, IDENTITY_REF, ACTION, RELATION, OCCURRENCE = range(1, 6)
+    OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
+    IDENTITY_REF, ACTION = 4, 5
     # A chunk made by a look alone, holding nothing but the look's percepts.
     LOOK = 6
     FIELDS =('buffer', 'depth', 'orders', 'grammar_orders', 'concept_rows',
@@ -2390,6 +2391,7 @@ class ShortTermMemory(Memory, Layer):
         _mtm_cap = int(TheXMLConfig.space('ConceptualSpace', 'mtmCapacity', default=64) or 64)
         self.register_buffer('pending_ids', torch.full((_mtm_cap,), -1, dtype=torch.long), persistent=False)
         self.register_buffer('_sentence_seen_rows', torch.empty((batch, 0), dtype=torch.long), persistent=False)
+        object.__setattr__(self, '_thought_slot_live', torch.zeros((batch, nodes), dtype=torch.bool, device='cpu'))
         from ThoughtStrata import construct
         object.__setattr__(self, '_thought_stores', construct(batch, nodes, concept_dim,
             episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
@@ -2428,6 +2430,7 @@ class ShortTermMemory(Memory, Layer):
             cap = int(self._sentence_seen_rows.shape[1])
             self.register_buffer('_sentence_seen_rows', torch.full(
                 (batch, cap), -1, dtype=torch.long, device=dev), persistent=False)
+        object.__setattr__(self, '_thought_slot_live', torch.zeros((batch, nodes), dtype=torch.bool, device='cpu'))
         from ThoughtStrata import construct
         stores = construct(
             batch, nodes, self._init_concept_dim,
@@ -3010,17 +3013,45 @@ class ShortTermMemory(Memory, Layer):
     def is_empty(self, b):
         return self.size(b) == 0
 
+    def m0_fields(self):
+        """Slice of batched STM state belonging to M0 (ideas and scalar metadata)."""
+        state = self.state
+        return {name: state[i] for i, name in enumerate(STMChunks.FIELDS) if name in STMChunks.M0_FIELDS}
+
+    def m1_fields(self):
+        """Slice of batched STM state belonging to M1 (tree/vine topology and relations)."""
+        state = self.state
+        return {name: state[i] for i, name in enumerate(STMChunks.FIELDS) if name in STMChunks.M1_FIELDS}
+
+    @property
+    def thought_m0_stores(self):
+        return tuple(tuple(row.m0_of(p) for p in range(len(row)) if p in row._made)
+                     for row in self._thought_stores[:self._active_batch])
+
+    @property
+    def thought_m1_stores(self):
+        return tuple(tuple(row.m1_of(p) for p in range(len(row)) if p in row._made)
+                     for row in self._thought_stores[:self._active_batch])
+
+    def mark_thought_slot(self, row, index, live=True):
+        live_t = self.__dict__.get('_thought_slot_live')
+        if live_t is not None and 0 <= int(row) < live_t.shape[0] and 0 <= int(index) < live_t.shape[1]:
+            live_t[int(row), int(index)] = bool(live)
+
     def clear(self, b=None, *, hard=True):
         if hard and hasattr(self, 'strata'):
             self.strata.clear(b)
         if hard:
             contents = list(self._thought_contents)
+            live_t = self.__dict__.get('_thought_slot_live')
             for row in range(self._init_batch) if b is None else (b,):
                 for store in self._thought_stores[row]:
                     store.expire()
                 # Epoch time can repeat in a different chunk seat. Expired
                 # views must leave with their stores, not match that new tick.
                 contents[row] = (None,) * self.nodes
+                if live_t is not None and 0 <= row < live_t.shape[0]:
+                    live_t[row].zero_()
             self._thought_contents = tuple(contents)
         gate = torch.ones(self._active_batch, dtype=torch.bool, device=self._buffer.device) if b is None else (
             torch.arange(self._active_batch, device=self._buffer.device) == int(b))
@@ -5547,6 +5578,79 @@ class STM1(LTM1):
         self.edges.fill_(-1)
 
 
+class _WorkingSlotView(collections.abc.MutableMapping):
+    """Dict-compatible view over preallocated slot-indexed ``STM0._working_slots``."""
+
+    def __init__(self, store):
+        self._store = store
+
+    def __getitem__(self, key):
+        seat = self._store.index_of_row(key)
+        if seat is not None:
+            val = self._store._working_slots[seat]
+            if val is not None:
+                return val
+        if key in self._store._working_overflow:
+            return self._store._working_overflow[key]
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        seat = self._store.index_of_row(key)
+        if seat is not None:
+            val = self._store._working_slots[seat]
+            if val is not None:
+                return val
+        return self._store._working_overflow.get(key, default)
+
+    def __setitem__(self, key, value):
+        seat = self._store.index_of_row(key)
+        if seat is not None:
+            self._store._working_slots[seat] = value
+            self._store._working_overflow.pop(key, None)
+        else:
+            self._store._working_overflow[key] = value
+
+    def __delitem__(self, key):
+        seat = self._store.index_of_row(key)
+        if seat is not None and self._store._working_slots[seat] is not None:
+            self._store._working_slots[seat] = None
+            return
+        if key in self._store._working_overflow:
+            del self._store._working_overflow[key]
+            return
+        raise KeyError(key)
+
+    def __iter__(self):
+        store = self._store
+        n = len(store)
+        seen = set()
+        for row in range(n):
+            if store._working_slots[row] is not None:
+                name = store.row_name(row)
+                seen.add(name)
+                yield name
+        for key in list(store._working_overflow):
+            if key not in seen:
+                yield key
+
+    def __len__(self):
+        store = self._store
+        count = sum(1 for row in range(len(store)) if store._working_slots[row] is not None)
+        return count + len(store._working_overflow)
+
+    def clear(self):
+        slots = self._store._working_slots
+        for i in range(len(slots)):
+            slots[i] = None
+        self._store._working_overflow.clear()
+
+    def copy(self):
+        return dict(self.items())
+
+    def __deepcopy__(self, memo):
+        return copy.deepcopy(dict(self.items()), memo)
+
+
 class STM0(IdeaRows):
     """Transient ideas and syntax, without LTM0's durable time contract."""
     address_domain='stm-v1'
@@ -5554,9 +5658,23 @@ class STM0(IdeaRows):
     def __init__(self,width,capacity,*,percept_width=0,relation_capacity=2,episodic_concepts=0):
         super().__init__(width,capacity,percept_width=percept_width,episodic_concepts=episodic_concepts,
             relation_capacity=relation_capacity,read_capacity=capacity,relation_type=STM1)
-        self.working={}
+        self._working_slots = [None] * self.capacity
+        self._working_overflow = {}
         self.generation=0
         self._next_row_name=0
+
+    @property
+    def working(self):
+        return _WorkingSlotView(self)
+
+    @working.setter
+    def working(self, mapping):
+        self._working_slots = [None] * self.capacity
+        self._working_overflow = {}
+        if mapping:
+            view = self.working
+            for key, value in mapping.items():
+                view[key] = value
 
     def _write_point(self,row,point):
         # Functional replacement retains the live graph of the pinned tree.
@@ -5612,9 +5730,14 @@ class STM0(IdeaRows):
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
     def compact_rows(self,keep):
-        keys={self.row_name(row) for row in keep}
+        indices = sorted(int(r) for r in (keep.tolist() if torch.is_tensor(keep) else keep))
+        keys = {self.row_name(row) for row in indices}
+        kept_slots = [self._working_slots[row] for row in indices]
+        kept_overflow = {k: v for k, v in self._working_overflow.items() if k in keys}
         super().compact_rows(keep)
-        self.working={key:value for key,value in self.working.items() if key in keys}
+        self._working_slots[:] = [None] * self.capacity
+        self._working_slots[:len(kept_slots)] = kept_slots
+        self._working_overflow = kept_overflow
 
     def expire(self):
         if len(self):

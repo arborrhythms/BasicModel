@@ -193,6 +193,8 @@ def retain(stm, meaning, when, row, index, *, pair):
     contents[index] = (tuple(when), write(stm._thought_stores[row][index], meaning, key=when))
     rows[row] = tuple(contents)
     stm._thought_contents = tuple(rows)
+    if hasattr(stm, 'mark_thought_slot'):
+        stm.mark_thought_slot(row, index, True)
     return meaning
 
 

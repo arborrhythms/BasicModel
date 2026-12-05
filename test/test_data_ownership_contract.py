@@ -343,6 +343,7 @@ def test_basicmodel_diagnostics_opt_out_keeps_credit():
 def test_memory_hierarchy_and_m0_m1_representations():
     from Memory import (
         OCCURRENCE,
+        RELATION,
         SYMBOL,
         IdeaRows,
         LTM0,
@@ -374,6 +375,7 @@ def test_memory_hierarchy_and_m0_m1_representations():
 
     assert set(STMChunks.M0_FIELDS) | set(STMChunks.M1_FIELDS) == set(STMChunks.FIELDS)
     assert set(STMChunks.M0_FIELDS).isdisjoint(set(STMChunks.M1_FIELDS))
+    assert (STMChunks.OCCURRENCE, STMChunks.SYMBOL, STMChunks.RELATION) == (OCCURRENCE, SYMBOL, RELATION) == (1, 2, 3)
 
     # Phase 3: MediumTermMemory token/name/pending/sighting/placement ledgers via MTM0/MTM1.
     mtm = MediumTermMemory(8, n_vectors=16)
@@ -434,6 +436,20 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert stm1.find((OCCURRENCE, 0), (OCCURRENCE, 1)) is not None
     torch.testing.assert_close(stm0.slots[:3].cpu(), stm._live_buffer[0, :3].cpu(), rtol=0, atol=0)
     assert abs(stm0.trust[0].item() - 0.8) < 1e-6
+
+    # STM0 preallocated _working_slots and StoreRow M0/M1 view.
+    assert len(stm0._working_slots) == stm0.capacity
+    stm0.working[stm0.row_name(0)] = {"sentence_kind": "idea"}
+    assert stm0._working_slots[0] == {"sentence_kind": "idea"}
+    assert stm0.working.get(stm0.row_name(0)) == {"sentence_kind": "idea"}
+    stm0.compact_rows([0])
+    assert stm0._working_slots[0] == {"sentence_kind": "idea"}
+    stm0.expire()
+    assert all(slot is None for slot in stm0._working_slots)
+    row_stores = stm._thought_stores[0]
+    assert isinstance(row_stores.m0_of(0), STM0) and isinstance(row_stores.m0_of(0), Memory.Ideas)
+    assert isinstance(row_stores.m1_of(0), STM1) and isinstance(row_stores.m1_of(0), Memory.Relations)
+    assert bool(row_stores.live_mask()[0])
 
 
 def test_doc_spans_single_owner_and_transient_reset():
