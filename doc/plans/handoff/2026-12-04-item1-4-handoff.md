@@ -27,6 +27,66 @@ Run Python as `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python -m pytest .
 
 Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item14_one_menu.py`.
 
+## Picking this up (written at the end of the session of 2026-12-04)
+
+Start at "The unreduced tree" below: step 4, parts (ii) and (iii), is the next work. `main` and
+`item1-4-single-stage` hold the same commits; Alec has had each stretch pushed to `main` and
+the WikiOracle pointer bumped on his word (plain `git push`; `make push` needs a complete
+`make test`, which has not run).
+
+Working notes:
+
+- Run tests as `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python -m pytest -p
+  no:cacheprovider -q <files>`; add `-n 5 --dist loadfile` for several files.
+- The taught cut (`test/taught_cut.py`) takes about 17 minutes to teach on this machine, once
+  for each test process that uses it. To iterate, save `taught_cut._TAUGHT` with `torch.save`
+  after one teaching and load it in a small pytest plugin (`-p <plugin>`) that updates
+  `taught_cut._TAUGHT` at import; never commit that.
+- A full `make test` does not finish inside its three-hour cap here (3,293 of 8,108 cases).
+  Run it in a second worktree so the working tree can be edited meanwhile.
+- After any change to the STM tree or the loop, run at least: `test_item14_stm_tree`,
+  `test_item14_one_menu`, `test_item14_operator_writes`, `test_item14_tree_evaluation`,
+  `test_item14_tree_read`, `test_item14_one_step`, `test_item135_sentence_loop`,
+  `test_item14_single_output`, `test_item14_unit_delay`, `test_item14_attend_reads_the_stack`,
+  `test_item17_looks`, `test_item17_fragments`, `test_item17_reading_memory`,
+  `test_loop_of_looks`, `test_stm_chunks`, `test_item12_optimization`,
+  `test_chunk_journal_origins`, `test_sentence_journal`, `test_identity_threading`,
+  `test_live_references`, `test_thought_operation_catalog`, `test_chooser_architecture`,
+  `test_constituent_lesson`, `test_data_ownership_contract`, `test_coordinate_registry`,
+  `test_item16_grid`, `test_item16_scene`, `test_whole_paths`, `test_output_walk`. The
+  single-output tests were missing from this set once, and a regression reached `main`.
+- A case over 4 GiB is marked `large_memory` and runs only with `RUN_LARGE=1` (`make
+  test_large`). `test_item16_values::test_v2_input_in_0_to_1` grew its worker by 3.4 GiB in
+  the sweep; it has not been measured alone.
+
+Failing, with what is known:
+
+- Accepted in `test/failures_ok.txt`: `test_item18_expect::test_81` (with the taught cut it
+  now reaches its omission check, where the hidden word is still observed, 0.84) and
+  `test_item17_word_said_back::test_the_answer_depends_on_the_spoken_request`.
+- Waiting on Alec's answer 1 below: `test_output_walk::test_answer_materialises…` (twin mint).
+- By its nature: `test_whole_paths::test_omission_target_one…` (`member_cut` buffers never
+  match between two runs).
+- Failing on `main` before item 1.4 as well, not traced: `test_item14_meta_concept::test_b`,
+  `test_item16_values::test_v2`, `test_item16_out::test_f1`, `test_item16_scene_field::test_c4`,
+  `test_item16_things::test_e7_*`, `test_item17_table::test_62`,
+  `test_item17_word_from_concept`, `test_item18_no_sentence_estimate` (two, `KeyError:
+  'arrival_count'`), `test_item18_perceptual_scalar`, `test_item18_trust::test_51` (two),
+  `test_form_subspaces::test_native_lesson_certificate`,
+  `test_sentence_expectation::test_real_provisioning…`. `todo.md` marks some as waiting on
+  item 1.3. `test_compiled_word_chunk::test_cuda…` needs CUDA.
+- From item 1.4, not traced: `test_item18_trust::test_52`.
+- The sweep did not reach the files after `test_item18_trust.py` in name order.
+
+Decided by Alec on 2026-12-04, beyond what the sections below record: operators write in
+place; the chunk journal's identities belong in MTM (STM and LTM hold M0 ideas and M1
+relations only); the unary history is read from the tree; one action a round of the loop
+replaces the reading trace; the parse pairs, the clause scope and the case flow go; the
+occupation flow and the provenance of wholes are to be met by the chooser reading the tree
+in prefix order on the grammar's seats; a look may land on a fixation no word names, and
+its leaf is kept unnamed (attention without interpret); compiled sentence regions may be
+lost to the one loop and ported back (`2026-12-04-item1-2-from-item1-4.md`).
+
 ## The unreduced tree (Alec, 2026-12-04)
 
 Ruled after the hand-off was written, and it changes items 3 to 7 below. STM holds an
