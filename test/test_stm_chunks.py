@@ -65,10 +65,12 @@ def test_menu_offers_the_discourse_and_kept_bind_takes_its_referent():
         stack_arity=torch.ones(1,dtype=torch.long), chunk=torch.full((1,),-1),
         held_bind=torch.tensor([[-1,101,2]]))
     kept = chunks.apply_choice(state, choice)
-    # A bind rewrites the mention in its place on the vine; STM holds no referent.
+    # A bind's node takes the mention's place on the vine, the mention under
+    # it (the tree is not reduced); STM holds no referent.
     bound = int(chunks.at(kept)[0])
-    assert kept[1].item() == 1 and bound == int(mention)
-    assert int(chunks.held(kept).sum()) == 1
+    assert kept[1].item() == 1 and bound != int(mention)
+    assert kept[chunks.CHILDREN][0, bound].tolist() == [int(mention), -1]
+    assert int(chunks.held(kept).sum()) == 2
     assert kept[chunks.IDENTITY][0,bound] == 101 and kept[chunks.TIMELINE][0,bound] == 2
     torch.testing.assert_close(chunks.stack_view(kept)[0][:,0], torch.full((1,4),.6))
 

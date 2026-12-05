@@ -878,13 +878,15 @@ def test_chunk_journal_percept_band_single_write_parity():
     )
     # The head's WHERE[0] + WHEN[0] in [0:16] and cand[:, 16:] in [16:20] are
     # written to the binary rule's new node in row 0 (slot 2, the first free;
-    # its head, head_role=1, is the older, slot 0), and in row 1 to the entry
-    # the unary at position 1 read, slot 0, rewritten in place: a unary rule
-    # adds no node.
+    # its head, head_role=1, is the older, slot 0), and in row 1 to the node
+    # of the unary at position 1, which read slot 0 and stands in its place
+    # with slot 0 under it: the tree is not reduced.
     expected_head_0 = torch.cat((s_l[STMChunks.WHERE][0, 0], s_l[STMChunks.WHEN][0, 0], cand.detach()[0, 16:]), -1)
     expected_head_1 = torch.cat((s_l[STMChunks.WHERE][1, 0], s_l[STMChunks.WHEN][1, 0], cand.detach()[1, 16:]), -1)
     torch.testing.assert_close(next_stm[0][0, 2], expected_head_0)
-    torch.testing.assert_close(next_stm[0][1, 0], expected_head_1)
+    unary_node = int(STMChunks.at(next_stm, 1)[1])
+    assert next_stm[STMChunks.CHILDREN][1, unary_node].tolist() == [0, -1]
+    torch.testing.assert_close(next_stm[0][1, unary_node], expected_head_1)
     next_stm[0].sum().backward()
     # Gradient flows ONLY through tail [16:20] since [0:16] was overwritten by stamped WHERE+WHEN.
     assert cand.grad[:, :16].abs().sum().item() == 0.0

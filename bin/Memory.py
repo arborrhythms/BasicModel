@@ -666,10 +666,13 @@ class STMChunks:
     def apply_choice(state, choice, *, operand_actions=None):
         """A rule's node in the tree. A binary rule reads the last two entries
         of the vine and leaves one new node in their place whose left and
-        right are the two it read: they leave the vine and hang under it. The
-        new node starts as a copy of the grammatical head and takes the rule's
-        value. With no place free it is dropped: nothing changes. A unary rule
-        (bind among them) rewrites the entry it reads in place. Swap (kind 3)
+        right are the two it read: they leave the vine and hang under it. A
+        unary rule (bind among them) leaves one new node in the place of the
+        entry it read, which hangs under it as its left alone: the tree is
+        not reduced, and what a rule read keeps its node and its value
+        (Alec, 2026-12-04). The new node starts as a copy of the grammatical
+        head (a unary rule's, the entry it read) and takes the rule's value.
+        With no place free it is dropped: nothing changes. Swap (kind 3)
         exchanges the left and right of the binary node whose value best
         matches the choice's candidate (:meth:`swap_node`)."""
         active = choice.applied.bool()
@@ -682,10 +685,10 @@ class STMChunks:
         head = torch.ones_like(newest) if choice.head_role is None else choice.head_role
         source = torch.where(binary, torch.where(head == 2, newest, older), chosen)
         first = torch.where(binary, older, chosen)
-        state, fresh = STMChunks.allocate_chunk(state, binary & (older >= 0))
-        node = torch.where(binary, fresh, chosen)
-        binary = binary & (fresh >= 0)
-        unary = unary & (chosen >= 0)
+        state, fresh = STMChunks.allocate_chunk(state, (binary & (older >= 0)) | (unary & (chosen >= 0)))
+        node = fresh
+        binary = binary & (older >= 0) & (fresh >= 0)
+        unary = unary & (chosen >= 0) & (fresh >= 0)
         valid = binary | unary
         state = STMChunks.read(state, torch.stack((newest, first), -1),
                      torch.stack((valid, valid), -1))
@@ -695,19 +698,21 @@ class STMChunks:
                                            STMChunks.PERCEPTS, STMChunks.PERCEPT_ACTIVITY):
                 continue
             member = STMChunks.gather(value, source.clamp_min(0)[:, None])[:, 0]
-            result[field] = STMChunks.write(value, node, member, binary)
+            result[field] = STMChunks.write(value, node, member, valid)
         # The node reads its identity's value from a named node; what a
-        # binary rule read keeps its own (a named operand stays the identity's).
-        result[STMChunks.NAMED] = STMChunks.write(result[STMChunks.NAMED], node, torch.zeros_like(node), valid)
+        # binary rule read keeps its own (a named operand stays the identity's),
+        # and the entry a unary rule read gives its name up to the rule's node.
+        named = STMChunks.write(result[STMChunks.NAMED], node, torch.zeros_like(node), valid)
+        result[STMChunks.NAMED] = STMChunks.write(named, chosen, torch.zeros_like(node), unary)
         place = STMChunks.gather(state[STMChunks.STACK], first.clamp_min(0)[:, None])[:, 0]
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=newest.device)[None]
-        read = (slots == first[:, None]) | (slots == newest[:, None])
-        stack = torch.where(binary[:, None] & read, -1, state[STMChunks.STACK])
-        result[STMChunks.STACK] = STMChunks.write(stack, node, place, binary)
+        read = (slots == first[:, None]) | (binary[:, None] & (slots == newest[:, None]))
+        stack = torch.where(valid[:, None] & read, -1, state[STMChunks.STACK])
+        result[STMChunks.STACK] = STMChunks.write(stack, node, place, valid)
         result[STMChunks.DEPTH] = state[STMChunks.DEPTH] - binary.long()
-        children = torch.stack((first, newest), -1)
-        result[STMChunks.CHILDREN] = STMChunks.write(state[STMChunks.CHILDREN], node, children, binary)
-        moved = binary & ((state[STMChunks.PLACE] == first) | (state[STMChunks.PLACE] == newest))
+        children = torch.stack((first, torch.where(binary, newest, -1)), -1)
+        result[STMChunks.CHILDREN] = STMChunks.write(state[STMChunks.CHILDREN], node, children, valid)
+        moved = valid & ((state[STMChunks.PLACE] == first) | (binary & (state[STMChunks.PLACE] == newest)))
         result[STMChunks.PLACE] = torch.where(moved, node, state[STMChunks.PLACE])
         target = node
         result[STMChunks.BUFFER] = STMChunks.write(result[STMChunks.BUFFER], target, choice.candidate, valid)

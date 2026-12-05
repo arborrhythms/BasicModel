@@ -133,15 +133,22 @@ def test_binary_rule_leaves_one_node_over_the_last_two():
     assert int(C.links(state)[0, node]) == int(C.at(state, 1)[0])
 
 
-def test_unary_rule_replaces_the_last_entry_in_place():
+def test_unary_rule_leaves_its_node_over_the_last_entry():
+    """The tree is not reduced: a unary rule's node takes the place of the
+    entry it read, which hangs under it as its left alone and keeps its value."""
     state = three()
     end = int(C.at(state)[0])
     held = int(C.held(state)[0].sum())
+    before = state[C.BUFFER][0, end].clone()
     state = C.apply_choice(state, choice(2, torch.tensor([True, True]), candidate=torch.ones(2, WIDTH)))
-    assert int(C.at(state)[0]) == end
+    node = int(C.at(state)[0])
+    assert node != end and int(state[C.STACK][0, end]) == -1
+    assert state[C.CHILDREN][0, node].tolist() == [end, -1]
     assert state[C.CHILDREN][0, end].tolist() == [-1, -1]
-    assert torch.equal(state[C.BUFFER][0, end], torch.ones(WIDTH))
-    assert int(C.held(state)[0].sum()) == held
+    assert torch.equal(state[C.BUFFER][0, node], torch.ones(WIDTH))
+    assert torch.equal(state[C.BUFFER][0, end], before)
+    assert int(C.parents(state)[0, end]) == node
+    assert int(C.held(state)[0].sum()) == held + 1
     assert int(state[C.DEPTH][0]) == 3
     assert read_order(state) == [10, 11, 12]
 
