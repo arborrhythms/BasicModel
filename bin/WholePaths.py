@@ -209,6 +209,17 @@ def operator_count(language, observation, output_trace, like):
     return count
 
 
+def answer_part(language, cost):
+    """The answer's error as a path's cost holds it beside its operators':
+    times MAX_N (``LanguageSpace.not_trying_cost``, the least power of two
+    above the most a path's operators can cost), so that a path whose
+    answer is right costs less than one whose answer is wrong however many
+    operators the first took (Alec, 2026-12-05: "The the reward for a
+    correct guess has to be greater than the maximal number or words
+    permitted."). The error's own term, and its gradient, are not scaled."""
+    return None if cost is None else cost * language.not_trying_cost
+
+
 def application_cost(language, observation, output_trace, like):
     """The production cost: C(O), ``operatorCost``, for each operator taken
     (:func:`operator_count`)."""
@@ -381,7 +392,8 @@ def finish(model, state, sid, active, *, trust, base=None, draw=None, entry_stat
             load_cost(model, observation, observation['record'].root),
             category='reg', objective='reconstruction', side='R')
         effects = ThoughtTrialState(model) if supervised else None
-        parts = components(registry, expectation, observation['record'].root.sum(-1)*0, answer=cost)
+        parts = components(registry, expectation, observation['record'].root.sum(-1)*0,
+                           answer=answer_part(model.languageSpace, cost))
         forced = (getattr(model, '_compose_forced_slots', None) if reading else base.compose_forced_slots)
         attention = (getattr(model, '_attention_words', None) if reading else base.attention_words)
         trial = PathTrial.capture(model)

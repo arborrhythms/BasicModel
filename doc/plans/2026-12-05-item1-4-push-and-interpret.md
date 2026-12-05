@@ -636,6 +636,14 @@ Questions for Alec that this raises, none decided:
   the leaves up, and the existing output walk and thought rule (`output.thought`), each of
   which it would replace or become?
 
+His hypothesis, the same day, not a requirement: "My guess is that the architecture will
+learn to differentiate actions from thoughts, and route them accordingly." That is, as the
+relaying session reads it, nothing in the design tells the chooser which pops go to the
+output network and which to the thought network; it is expected to learn the routing.
+
+A measure to take when this is built: for a taught model, how many pops of a sentence go
+to each network, on which kinds of node, and whether that settles with teaching.
+
 ## 5. Open questions for Alec
 
 1. During the loop, is an operator's node linked to what fills its seats as each is pushed

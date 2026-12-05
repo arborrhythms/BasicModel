@@ -898,6 +898,74 @@ with these differences and decisions, none of them ruled on by Alec but the firs
   `operatorCost` and that ceiling, no hand constant. Told to him as read that way; built to
   the operations bound unless he corrects it. Not built yet: the answer's part was 0 in the
   measurement above, so why it is 0 there is traced first.
+  **Why the answer's part was 0, traced (2026-12-05).** That fixture supplies no answer:
+  `test_item18_expect.lesson` sets `has_supervised_outputs` False, and `WholePaths.output`
+  returns at once where it is False, so no output ran on any path. With the echo answer
+  supplied (`test_item14_single_output.supervise`, the sentence said back) every path
+  outputs and the answer's error is between 0.03 and 0.99 (untaught cut): it is one less a
+  match (`SentenceField.answer_charge`), so it is at most 1, the cost of one operator.
+  Built on that: `WholePaths.answer_part` holds the answer's error times MAX_N in a path's
+  cost (`SentenceCredit.components`, the comparison that keeps a path); the error's own
+  term and gradient are not scaled (decided without a ruling).
+  **Alec's proposal, 2026-12-05 (not built; he sees these answers first):** "The problem
+  you are facing may be related to never calling output. If the output is an MSE over
+  content and location (as for reconstruction), then no output can be treated as an
+  all-zeros output; since we won't have the gradient for that, maybe we need to force a
+  call to output in cases where it has not been called, in order to let the gradient from
+  that error teach the network?" What the code does today, read on 2026-12-05:
+  1. *`output` is not a choice of the loop.* A round's menu is `attend`, a fragment, a
+     compose rule or `done` (`LanguageSpace.choose_look`, `bin/Language.py:7040`). The
+     answer is made after the loop by the pipeline, once for every path, wherever the data
+     has supervised outputs (`WholePaths.finish` calls `WholePaths.output`,
+     `bin/WholePaths.py:134-159`). `output` is declared in two other places: a generate
+     operator, the action of the output walk that emits one terminal, admitted where
+     `language.runs('output')` (`bin/Generative.py:780`, `bin/Models.py:13678`); and a
+     thought rule `output.thought` (`data/complete.grammar:230`), which the closing thought
+     may take (`bin/ThoughtClosing.py:159`). Where no generate rule and no thought operator
+     runs the answer is one reversal of the field at `done` (`Output.single_output`), with
+     no choice in it.
+  2. *A path that makes no bytes, with an answer supplied,* is scored against nothing:
+     `_output_target_cost` charges the answer against an empty put-back
+     (`bin/Models.py:10256-10260`), which is the error 1, the whole of the wanted content
+     unmatched: the all-zeros reading he describes. The zeros are a constant, so no
+     gradient reaches the model from it. Where no answer is supplied the term is absent.
+  3. *In the measurement above no path output,* because no answer was supplied; in the
+     probe with the echo answer every path output. So his diagnosis is not the cause
+     there (with an answer, the cause is an error of at most 1 against operators at 1
+     each, which the scaling addresses), but it applies once `output` is an operator a
+     row can decline (item 5).
+  4. *What forcing could mean, once `output` is on the loop's menu* (choices, none picked):
+     (a) forced at a row's last action before `done`, as `done` is, and charged as a
+     chosen one: every path then has an answer and a gradient from its error, and nothing
+     distinguishes choosing `output` from being forced to it, so the chooser learns when
+     to stop reading but not that `output` is worth taking; (b) forced as in (a) but only
+     the forced one pays more (a charge for not having called it, `not_trying`'s kind),
+     which gives the choice a reason and needs that charge's size derived; (c) not forced,
+     silence scored as the all-zeros output at its full error times MAX_N, with "points
+     for trying" (his words of 2026-12-03) as a graded term on the probability of
+     `output`, as `not_trying` is graded on `done`: a gradient without a forced call;
+     (d) forced only while `output` has not opened in the order of learning, and a choice
+     after. Today's pipeline is (a) without the operator: the output always runs and
+     costs nothing.
+  **Alec's ruling on those choices, 2026-12-05:** "Calling output if it has not been
+  called has an extra operator cost. But it is the only way to emit behavioral sequences."
+  That is (b) with the size settled, as the relaying session reads it: the forced `output`
+  pays one more `operatorCost` than a chosen one, and the unchosen answer after the loop
+  goes. It belongs to the step that puts `output` on the menu, and is written there
+  (`doc/plans/2026-12-05-item1-4-loop-for-non-sentence-input.md`, step 7; hand-off item
+  5). Not built. On silence, Alec the same day: "Silence scored as all zeros is great, but
+  where would that error be introduced if not in the output layer?" So silence as zeros
+  stays as a meaning and moves into the output layer, which the forced call runs on every
+  path with a gradient; only the constant empty answer written outside the layer
+  (`bin/Models.py:10256-10260`) goes, and only if the forced call makes it unreachable.
+  **A design note from Alec on `output` as a pop, 2026-12-05 (not built):** "Before we were building the tree by writing operators and push()ing words that we
+found. The execution of that WFF is thought, pop()ing words in order. That will reduce the
+tree to an M0 or M1. So if words happen as that pushing and popping (which makes it a FIFO
+instead of a stack), perhaps we can model output() as something that does a pop(), but that
+executes it on the output network rather than the thought network."
+  The reading of it and five questions for him are in the push/interpret plan, section 4a
+  (`doc/plans/2026-12-05-item1-4-push-and-interpret.md`), with a pointer in step 7 of the
+  non-sentence plan.
 - *A bar on a unary over its own node* (not built) would wrongly exclude `lift` over `lift`
   and `lower_unary` over `lower_unary`, each one order further. It would cost nothing for
   `non` (it withholds both poles and keeps the operand, so a second changes nothing; it is

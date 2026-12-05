@@ -63,6 +63,21 @@ def test_b_the_graded_term_and_its_gradient():
     assert flat.tolist() == [256.] and not flat.requires_grad
 
 
+def test_b2_a_right_answer_after_every_operator_costs_less_than_a_wrong_one_after_one():
+    """In a path's cost the answer's error stands times MAX_N, which is above
+    the most its operators can cost: a path that took every operator it can
+    and answered rightly costs less than one that took one and answered
+    wrongly."""
+    from Language import operator_ceiling, configured_operator_cost, configured_not_trying_cost
+    from WholePaths import answer_part
+    most, charge = operator_ceiling(), configured_operator_cost()
+    language = NS(not_trying_cost=configured_not_trying_cost())
+    right = most * charge + answer_part(language, torch.zeros(()))
+    wrong = charge + answer_part(language, torch.ones(()))
+    assert float(right) < float(wrong)
+    assert answer_part(language, None) is None
+
+
 def test_c_looks_done_and_words_count_as_operators():
     from SentenceLooks import LoopOperators
     from WholePaths import operator_count

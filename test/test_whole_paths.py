@@ -441,7 +441,7 @@ def test_output_departure_runs_only_the_last_stage(monkeypatch):
         inputSpace=NS(data=NS(has_supervised_outputs=True)),
         # The stub path takes no operator; its cost of not trying is not
         # what is measured here.
-        languageSpace=NS(operator_cost=1., not_trying_cost=0., _generate_binary_ops=(), _generate_unary_ops=()))
+        languageSpace=NS(operator_cost=1., not_trying_cost=2., _generate_binary_ops=(), _generate_unary_ops=()))
     __import__('clock_fixtures').install(model, 7)
     before = ThoughtTrialState(model)
     registry = Error(row_mask=active)
@@ -467,7 +467,9 @@ def test_output_departure_runs_only_the_last_stage(monkeypatch):
                 thought_round=torch.tensor([-1]), output_round=torch.tensor([0]))
     path = finish(model, (), 0, active, base=base, draw=draw, trust=1.)
     assert len(calls) == 1 and path.observation['record'] is base.observation['record']
-    assert path.parts.tolist() == [[2.,0.,1.]]
+    # MAX_N is 2 here: the path took no operator, which adds MAX_N to its
+    # first part, and its answer's error 1 stands times MAX_N.
+    assert path.parts.tolist() == [[4.,0.,2.]]
 
 
 def test_no_concluded_answer_has_no_occupied_role_or_surface(tmp_path, monkeypatch, eager_reading):
