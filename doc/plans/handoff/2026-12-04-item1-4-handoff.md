@@ -887,6 +887,17 @@ with these differences and decisions, none of them ruled on by Alec but the firs
   all constructed sentence trials are still retained` (`bin/SentenceStrata.py`, reached
   from `Models._program_entries` under `_capture_reading_programs`); the control did not.
   Not traced.
+  **Alec, 2026-12-05, asked what in the loss should make an unread word cost more than the
+  turn it takes to read it:** "Let's assume the operators have a cost of -1. The the reward
+  for a correct guess has to be greater than the maximal number or words permitted." The
+  relaying session's reading, not his words: each operation costs one unit and the reward
+  for a correct answer (equally, the error of a wrong one) is larger than the most a
+  sentence's operations can cost, so any path that answers rightly is cheaper than any that
+  does not; the bound that does the work is the most operations a row can take
+  (`Language.operator_ceiling`), not the count of words, and the weight is derived from
+  `operatorCost` and that ceiling, no hand constant. Told to him as read that way; built to
+  the operations bound unless he corrects it. Not built yet: the answer's part was 0 in the
+  measurement above, so why it is 0 there is traced first.
 - *A bar on a unary over its own node* (not built) would wrongly exclude `lift` over `lift`
   and `lower_unary` over `lower_unary`, each one order further. It would cost nothing for
   `non` (it withholds both poles and keeps the operand, so a second changes nothing; it is
