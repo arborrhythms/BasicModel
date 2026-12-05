@@ -179,6 +179,8 @@ The order of work, and where it stands:
         not apply: the round then applied nothing. The offer is `needs` and what the choice
         could take. This costs a second pass of the compose choice at each round; it goes when
         those structures are retired.
+        **Ruled by Alec, 2026-12-04:** "Restricting the grammar to only possible choices is
+        fine." It stands.
      2. **`done` at the close.** With no word left, `done` can be taken where the grammar's
         closing could stop (the tree fits its close), whether or not `done` runs
         (`choose_look`, `done_open`). Before, `done` was the one operator that could be taken
