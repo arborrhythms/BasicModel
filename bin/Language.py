@@ -3004,6 +3004,7 @@ class ChangeLayer(GrammarLayer):
     ``gate`` optionally selects a lexical low-rank slice; grammar theory lives
     in ``doc/Language.md``.
     """
+    condition_role = 2  # The VP conditions the subject.
     head_role = 2
     inverse_kind = 'fold'
     rule_name  = "change"
@@ -3474,6 +3475,7 @@ class CompoundLayer(GrammarLayer):
 
 class VerbLayer(ChangeLayer):
     """Give a phrase the basis of its object's meaning, preserving its gain."""
+    condition_role = 1  # The verb conditions its object.
     head_role = 1
     inverse_kind = 'gain'
     witness_inverse = 'unapply_verb'
@@ -3534,6 +3536,7 @@ class ModifierLayer(ChangeLayer):
     inverse_kind = 'gain'
     witness_inverse = 'unapply_modifier'
     clause_form = None
+    condition_role = 2  # The modifier conditions its head.
     head_role = 1  # apply_modifier(vp_content, modifier_what)
     rule_name = "modifier"
     predicate_identity = 'modifier'
@@ -11549,6 +11552,11 @@ class LanguageSpace(nn.Module):
             self.register_buffer('_parse_' + kind + '_operators', torch.tensor(
                 [self.parts_of_speech.operations.index(operation_name(rule)) for rule in rules],
                 dtype=torch.long), persistent=False)
+        right_first = [self.parts_of_speech.operations.index(operation_name(rule))
+                       for rule, adapter in zip(self._compose_binary_rules, layer.operation_layer.ops)
+                       if getattr(getattr(adapter, 'gl', adapter), 'condition_role', 1) == 2]
+        self.register_buffer('_right_first_operations', torch.tensor(right_first, dtype=torch.long),
+                             persistent=False)
         self.register_buffer('_occupation_binary_flow', torch.tensor(
             [flow_mask(rule) for rule in self._compose_binary_rules], dtype=torch.long), persistent=False)
         self.register_buffer('_occupation_unary_flow', torch.tensor(

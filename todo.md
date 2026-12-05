@@ -401,7 +401,7 @@ Standing rules:
    `extend(run(unicorn))`. It builds on item 1.4's field of concepts ([Extend](doc/Extend.md) is the
    operation as it stands; `compose_extend`, `generate_extend`, `ConceptSpread`, `Extension`).
    - **Integrated language design (2026-12-04).** The shared account of predictor selection,
-     modifiers, operator extensions and unmeasured M0 recall is in the
+     modifiers, learned modal operations, measured semantic M0 and episodic replay is in the
      [NP and VP learning proposal](doc/plans/2026-12-04-new-proposal-for-language.md).
      Learn the NP across observed events and the VP through the expectation network that
      predicts the selected participant’s symbols at T1 from its state at T0. Keep the noun

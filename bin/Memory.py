@@ -243,10 +243,11 @@ class STMChunks:
         return tuple(result)
 
     @staticmethod
-    def prefix(state):
+    def prefix(state, *, right_first=None):
         """Each row's nodes read in prefix order, ``[B, C]`` (``-1`` after
         them): every vine entry's subtree from the head to the end, each
-        operator's node before its left and its right. Each node's
+        operator's node before its left and its right. An optional per-node
+        right_first mask changes visit order only. Each node's
         successor is its left child, else what follows its subtree (its
         right sibling, else what follows its parent's, else the next vine
         entry); the successors and then each node's distance to the end are
@@ -258,6 +259,11 @@ class STMChunks:
         held = STMChunks.held(state)
         parent = STMChunks.parents(state)
         left, right = children[..., 0], children[..., 1]
+        if right_first is not None:
+            # A pending operator may have only one child. Visit whichever
+            # child is present without changing the stored grammatical roles.
+            reverse = (right_first | (left < 0)) & (right >= 0)
+            left, right = torch.where(reverse, right, left), torch.where(reverse, left, right)
         slots = torch.arange(C, device=stack.device)[None].expand(B, C)
         above = parent.clamp_min(0)
         sibling = right.gather(1, above)

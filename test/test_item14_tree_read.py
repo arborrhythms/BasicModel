@@ -200,3 +200,41 @@ def test_the_loops_round_gives_the_chooser_the_tree(built, monkeypatch):
     built.End()
     print('nodes read at each round', seen)
     assert seen
+
+
+def test_clause_reads_modified_verb_then_object_then_subject(built):
+    language = built.languageSpace
+    ops = language.language_layer.operation_layer
+    layers = {r.method_name: a.gl for r, a in zip(language._compose_binary_rules, ops.ops)}
+    tree = C.empty(1, 8, ops.d_model, nodes=32)
+    stores = language.operator_stores
+    # Stored child roles: change(subject, verb(modifier(verb, manner), object)).
+    for token in ('subject', 'verb_leaf', 'manner', 'modifier', 'object', 'verb', 'change'):
+        if token in ('modifier', 'verb', 'change'):
+            stores.open(tree)
+            try:
+                with torch.no_grad():
+                    assert layers[token]().all()
+            finally:
+                tree = stores.close()
+        else:
+            tree, _ = C.deposit(tree, torch.rand(1, ops.d_model), torch.ones(1, dtype=torch.bool), order=0)
+    surface = C.prefix(tree)
+    clause, subject, vp, modified, verb, manner, obj = surface[0, :7].tolist()
+    order = TreeRead.application_prefix(language, tree)
+    assert order[0, :7].tolist() == [clause, vp, modified, manner, verb, obj, subject]
+    assert (order[0, 7:] == -1).all()
+    rows = node_rows(language, tree)
+    # Presentation changes while the subject remains the clause's first formal input.
+    assert rows['flags'][0, 1, 5] == 1 and rows['flags'][0, 6, 4] == 1
+    assert torch.equal(C.prefix(tree), surface)
+
+    # The loop can expose pending nodes. Removing the preferred child must
+    # still visit the remaining child; removing the other one must do likewise.
+    for missing, remaining in ((1, verb), (0, manner)):
+        pending = list(tree)
+        children = tree[C.CHILDREN].clone()
+        children[:, modified, missing] = -1
+        pending[C.CHILDREN] = children
+        visits = TreeRead.application_prefix(language, tuple(pending))[0]
+        assert visits[visits >= 0].tolist() == [clause, vp, modified, remaining, obj, subject]

@@ -1,7 +1,8 @@
 """The STM tree as the chooser reads it (item 1.4; Alec, 2026-12-04).
 
 The chooser reads the tree node by node in prefix order: each operator
-before what it took. A node is shown as a small row, not as its graph:
+before what it took, visiting a conditioning operand first. Stored left
+and right roles retain their meaning. A node is shown as a small row, not as its graph:
 
 - what it **is**, on the grammar's seats (the formal arguments of its
   operators, ``PartsOfSpeech.arguments``): a leaf's membership of each seat,
@@ -68,13 +69,21 @@ def menu_seats(language):
     return rows
 
 
+def application_prefix(language, tree):
+    """Visit each conditioning child before the operand it will act on."""
+    operators = tree[STMChunks.OPERATOR]
+    symbols = language.parts_of_speech._operation_symbols[language._right_first_operations]
+    right_first = (operators >= 0) & (operators[..., None] == symbols.to(operators.device)).any(-1)
+    return STMChunks.prefix(tree, right_first=right_first)
+
+
 def node_rows(language, tree):
     """The tree in prefix order, each node as its row: ``is`` and ``takes``
     ``[B, C, A]``, ``flags`` ``[B, C, FLAGS]`` and ``valid`` ``[B, C]`` (a
     row's nodes first, in order). Detached: the chooser reads the tree as
     given."""
     speech = language.parts_of_speech
-    order = STMChunks.prefix(tree)
+    order = application_prefix(language, tree)
     valid = order >= 0
     index = order.clamp_min(0)
     children, stack, depth = tree[STMChunks.CHILDREN], tree[STMChunks.STACK], tree[STMChunks.DEPTH]

@@ -75,7 +75,7 @@ Every grammatical operator in the language reduces to `OPERATION` (forward `comp
 | **Negation** (`not`, `never`) | $\mathcal{S}$ or $\mathcal{T}$ | Involution `OPERATION` flipping `(for, against)` lanes inside the operand's subspace (`not(NP)` in $\mathcal{S}$, `not(VP)` in $\mathcal{T}$). |
 | **Conjunction / Disjunction** (`and`, `or`) | $\mathcal{S}$, $\mathcal{T}$, or muxed | Π (intersection) or Σ (union) `OPERATION` over two node-sets in the same subspace (`FieldLogic.reduce`). |
 | **Tense / aspect** | $\mathcal{T}$ | Locate the event in time or select a phase of the process. |
-| **Likelihood modals** | Evidence for and against the constituent in scope | The phrase cues a fixed Sigma4 operator. For a clause in scope, read the two activations of the role-bound event. |
+| **Likelihood modals** | Evidence for and against the constituent in scope | The phrase cues a learned verb-like transformation of the scoped evidence. For a clause in scope, read the two activations of the role-bound event. |
 | **Pronouns / `bind`** (`he`, `it`) | $\mathcal{S}$ | `NP` whose `OPERATION` reads the active MTM referent node rather than static lexical anatomy. |
 | **Questions** (`who`, `what`, `how`) | $\mathcal{S}$ or $\mathcal{T}$ | Leaves one operand at identity (`e_S` for `who`/`what`, `e_T` for `how`) so `MUX` extends the constrained half and recall fills the open operand. |
 
@@ -165,7 +165,7 @@ Once Item 1.4's verbs are built, Item 1.3 collapses the four-form operator contr
 ### Open questions for Alec before production integration
 
 1. Whether $\mathcal{T}$ lives as a dedicated partition of the existing concept store ([Item 1.4 §9.17.1](2026-11-23-item1-4-verbs-in-the-field.md#9171-a-verb-is-a-learned-pi-not-and-sigma-over-its-nouns-alec-2026-11-27)) or as a separate temporal width.
-2. How `affordance_stage`'s negative lane (`fish + run -> AGAINST`) weighs in the chooser's parse score versus MTM/LTM truth and imagination lanes.
+2. Plausibility is addressed by the [open-evidence and semantic-write design](2026-12-04-new-proposal-for-language.md#what-an-m0-must-preserve). A parse may be read with opposing evidence still live.
 3. Whether [ExtendedRecall.py](../../bin/ExtendedRecall.py) cuts over from `generate_extend` to `generate` + shared `extend()` in one commit or via a staged migration after Item 1.4 lands.
 
 ### Production discussion after the 1.35 merge (2026-12-02)
@@ -276,8 +276,9 @@ The collapse of many construction-specific grammar layers into one `OPERATION` a
 | Minimalist Syntax (SMT / Merge-Era) | BasicModel (`OPERATION` + `MUX`) | Correspondence |
 |---|---|---|
 | **Pair-Merge (`⟨α, β⟩`) / `FormSequence`** (separate-plane adjunction, modifying an object without altering its category/label) | **`OPERATION`** (`ADJ(NP)` in $\mathcal{S}$, `ADV(VP)` in $\mathcal{T}$) | Modifies a concept point within its own subspace before participant–predicate binding. |
-| **External / Set-Merge (`{α, β}`)** (combining distinct workspace objects for predicate–argument saturation & $\theta$-interpretation at CI) | **`MUX` (`extend(NP, VP)` & `RoleSubspaces`)** | Combines spatial $\mathcal{S}$ and temporal $\mathcal{T}$ (or agent/patient roles) into one event extension, with Π–Not–Σ affordance gating enforcing semantic selection / $\theta$-compatibility. |
-| **Internal Merge / `FormCopy`** (displacement, `wh`-questions, chains reusing an existing workspace item) | **MTM `bind` / pronouns / `ask`** | Reuses an active MTM referent or leaves an open identity slot (`e_S` / `e_T`) without copying lexical anatomy. |
+| **External Merge** | The grammar combines distinct constituents in STM. | The resulting phrase can participate in another Merge. Shared extension reads the phenomenal consequences of the composed idea. |
+| **Agree** | `surface()` is the proposed adjacent operation. | For *the lamp beside the screens is bright*, test whether a common controller held in STM or MTM can support agreement with *lamp* across the intervening plural. This is a requirement for extending its reach. |
+| **Internal Merge** | Absent. | Binding a referent or opening a question slot does not by itself remerge a constituent. Whether the grammar needs this operation remains open. |
 | **Workspace Resource Restriction & Minimal Computation** | **STM + Soft-Superposition (`open_pass` / `mux_superposed`)** | Evaluates competing candidate derivations as selections from one shared Π–Not–Σ activation instead of duplicating workspaces. |
 
 The same algebraic factoring also connects to Minimalist descendants such as Stabler's **Minimalist Grammars** (feature-driven Merge/Move) and Steedman's **Combinatory Categorial Grammar / Lambek Calculus** (where `ADJ` and `ADV` are category-preserving endomorphisms $X/X$ and clauses saturate predicate-argument structure).
