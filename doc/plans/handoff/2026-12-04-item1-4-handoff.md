@@ -27,6 +27,35 @@ Run Python as `BASICMODEL_DEVICE=cpu PYTHONPATH=bin .venv/bin/python -m pytest .
 
 Tests of the tree and the menu: `test/test_item14_stm_tree.py`, `test/test_item14_one_menu.py`.
 
+## The unreduced tree (Alec, 2026-12-04)
+
+Ruled after the hand-off was written, and it changes items 3 to 7 below. STM holds an
+unreduced tree over the words: a leaf holds a value, every operator applied is a node of the
+tree (its concept in `STMChunks.OPERATOR`), and meaning is a computation over the tree, made
+at once and then measured. Operators write in place. The bookkeeping of a compose round that
+lives outside the memories and the spaces is to be retired one structure at a time, each with
+a test that its purpose is met from STM, MTM, LTM or a space: the unary history, the reading
+trace (one action a round of the loop in its place, for the chooser's training alone), the
+parse pairs, the clause scope, the case flow, the occupation flow and the provenance of wholes;
+the chunk journal's identities go to MTM.
+
+The order of work, and where it stands:
+
+1. **The tree.** Done: a pool of places (`stmNodes`, 512; the vine's bound stays
+   `stmCapacity`), the tree's routines scaled to it, a unary rule's node over the entry it read,
+   the operator's concept on its node (`LanguageSpace.operator_concept`,
+   `STMChunks.name_operator` on the journal's path), and the prefix order (`STMChunks.prefix`).
+2. **The tree computed at once.** Done as a reader: `bin/TreeEvaluation.py` (`evaluate`)
+   computes every node from the leaves up, equal to what each rule stores on its node today
+   (`test/test_item14_tree_evaluation.py`, on trees built in place and on the lesson read by
+   the model). Rules still store their values on their nodes; nothing reads `evaluate` yet.
+   `bind` and `compound` keep their stored value: neither is a function of its children.
+3. **The chooser reads the tree in prefix order**, each node as its code, its seats (a word's
+   membership of each formal argument, `PartsOfSpeech.argument_scores`; an operator's `argin`
+   and `argout`) and whether it is a word or an operator. Not started.
+4. **The loop takes operators from the menu**, and the structures above are retired. Not
+   started; what a compose round writes today is in item 4 below.
+
 ## Left, in order
 
 1. **The Python `step()` path removed (D5 part iv).** Unfinished; saved as

@@ -11812,11 +11812,12 @@ class LanguageSpace(nn.Module):
         # Every operator of the grammar is bound to the one place it reads
         # and writes, opened by a round of the loop (``OperatorStores``).
         from OperatorStores import OperatorStores
-        self.operator_stores = OperatorStores()
-        for adapter in (*getattr(operations, 'ops', ()), *getattr(operations, 'unary_ops', ())):
-            operator = getattr(adapter, 'gl', adapter)
-            if isinstance(operator, GrammarLayer):
-                operator.stores = self.operator_stores
+        self.operator_stores = OperatorStores(self)
+        for group in (getattr(operations, 'ops', ()), getattr(operations, 'unary_ops', ())):
+            for place, adapter in enumerate(group):
+                operator = getattr(adapter, 'gl', adapter)
+                if isinstance(operator, GrammarLayer):
+                    operator.stores, operator.menu_place = self.operator_stores, place
         self.register_buffer('_unary_menu_columns', torch.tensor([names.index(name) for name in unary],
                              dtype=torch.long), persistent=False)
         chooser = getattr(operations, 'chooser', None)
@@ -11869,6 +11870,24 @@ class LanguageSpace(nn.Module):
             excluded = (inverse.long() @ columns.long()) > 0
         needs = operator_needs(self._operator_needs, state, words_left, excluded=excluded)
         return needs & self.rule_available.to(needs.device)
+
+    def operator_concept(self, kind, local):
+        """``[B]``: the concept of the compose rule taken, by its kind (1
+        binary, 2 unary) and its place among its kind's rules; ``-1`` where
+        the grammar's operators have no concepts yet or the kind is neither."""
+        none = torch.full_like(local, -1)
+        speech = getattr(self, 'parts_of_speech', None)
+        symbols = None if speech is None else speech._operation_symbols
+        if symbols is None or not symbols.numel():
+            return none
+
+        def named(table):
+            if not table.numel():
+                return none
+            return symbols.to(local.device)[table.to(local.device)[local.clamp(0, table.numel() - 1)]]
+        unary = named(self._parse_unary_operators)
+        binary = named(self._parse_binary_operators)
+        return torch.where(kind == 2, unary, torch.where(kind == 1, binary, none))
 
     def writes(self, name):
         """The stores the operator ``name`` may write (:data:`STORES`)."""
@@ -12412,6 +12431,10 @@ class LanguageSpace(nn.Module):
         bheads, uheads = self.chunk_journal.binary[:, 0], self.chunk_journal.unary[:, 0]
         choice = choice._replace(head_role=torch.where(choice.kind == 1,
             bheads[choice.local_op.clamp(0,len(bheads)-1)], uheads[choice.local_op.clamp(0,len(uheads)-1)]))
+        # A stand-in for the language space that names no operators names none.
+        named = getattr(self, 'operator_concept', None)
+        if callable(named):
+            choice = choice._replace(operator=named(choice.kind, choice.local_op))
         start = model.symbolSpace.ltm_store.when_start
         if start is not None:
             newest, older = STMChunks.at(original, 0), STMChunks.at(original, 1)

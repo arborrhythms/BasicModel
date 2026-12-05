@@ -448,7 +448,7 @@ class ChunkJournal(nn.Module):
         empty_w = torch.zeros_like(references)
         empty_r = references.new_full((len(selected.local_op), 2, 3), -1)
         empty_b = references.new_full((len(selected.local_op), 3), -1)
-        return fn(
+        result = fn(
             state, scope,
             selected.applied, selected.valid, selected.kind, selected.local_op,
             selected.position, selected.order, selected.candidate,
@@ -473,6 +473,9 @@ class ChunkJournal(nn.Module):
             ClauseScope._table(clause_scope.binary_same_reference, device),
             self.percept_band, self.trial_base, self.trial_limit,
         )
+        # The rule's node is its operator (the core applies the rule with a
+        # choice of its own, which names none).
+        return (chunks.name_operator(result[0], selected), *result[1:])
 
 
 def leaf_orders(scope,records,*,batch,positions,orders):
