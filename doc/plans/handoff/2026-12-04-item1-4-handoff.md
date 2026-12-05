@@ -872,6 +872,21 @@ with these differences and decisions, none of them ruled on by Alec but the firs
   looks; from 20 passes to 40 no rule, 32 looks, two units unread. `operator.application`
   is 32.0 at every pass: each round is charged the same and, with `done` not running, a
   row spends all its turns, so the charge cannot tell a unary from a look or from stopping.
+- *Measured again with `done` running and charged* (2026-12-05, commit `ee653410c9`, the
+  same fixture and teaching, operators `*`, four fresh models, greedy path; five units:
+  three words and two spaces). Untaught, a row reads one or all units and takes rules to
+  the budget (`operator.application` 33, cost about 38). In the two models that reached 40
+  passes the row, from pass 15 on, takes `done` after one to three looks with two to four
+  units unread and turns left (`operator.application` 2 to 4, cost 2.2 to 4.2), and stays
+  there. One model at pass 5 read every unit and took `done` at once (five looks, `done`,
+  cost 7.05). The answer's part of the cost was 0 at every measurement, and
+  `compose.not_trying` 0: nothing in this lesson's cost is higher for a word left unread,
+  so the charge teaches the row to stop early, not to read. The control (`* -done`) is as
+  before: 32 looks, no rule, two units unread from pass 5, cost about 33.
+  **Two of the four `*` models stopped in training before pass 10** with `OverflowError:
+  all constructed sentence trials are still retained` (`bin/SentenceStrata.py`, reached
+  from `Models._program_entries` under `_capture_reading_programs`); the control did not.
+  Not traced.
 - *A bar on a unary over its own node* (not built) would wrongly exclude `lift` over `lift`
   and `lower_unary` over `lower_unary`, each one order further. It would cost nothing for
   `non` (it withholds both poles and keeps the operand, so a second changes nothing; it is
