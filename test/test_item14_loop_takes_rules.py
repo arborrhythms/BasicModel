@@ -186,3 +186,119 @@ def _words(path, actions):
     """The word each round's look took, ``None`` where the round made none."""
     taken = iter(int(d['index'][0]) for d in path.decisions if int(d['index'][0]) >= 0)
     return [next(taken) if action == 0 else None for action in actions]
+
+
+def test_done_is_the_one_end_of_a_rows_rounds(monkeypatch):
+    """Alec, 2026-12-04: when the thinking is through it calls ``done``, and
+    that is forced at a sentence's last action. At a round where nothing else
+    can be taken ``done`` is, whether or not it runs; with no word left it is
+    one choice beside the rules where the close could stop; and a row closes
+    by ``done`` whatever a replay named for it."""
+    from Attention import ComposeRounds
+    chooser = layer(monkeypatch)
+    # ``done`` does not run, as under the default ``* -done``.
+    monkeypatch.setattr(chooser, 'operator_runs',
+                        lambda name: torch.tensor(name != 'done'))
+    key = torch.randn(4, 2)
+    none = torch.zeros(4, dtype=torch.bool)
+    no_rule = torch.zeros(4, 2, dtype=torch.bool)
+    # The last action: no word left and no rule offered. Done alone.
+    last = chooser.choose_look(key, none, rules=no_rule, done_open=none)
+    assert last['action'].eq(1).all() and not last['eligible'].any()
+    assert torch.isfinite(last['logits']).long().sum(-1).eq(1).all()
+    # Before it, with no word left and a rule offered: where the close could
+    # stop, done is a choice beside the rule; where it could not, the rule is
+    # the one thing that can be taken.
+    rules = torch.tensor([[False, True]] * 4)
+    could_stop = torch.tensor([True, True, False, False])
+    beside = chooser.choose_look(key, none, rules=rules, done_open=could_stop)
+    open_ = torch.isfinite(beside['logits'])
+    assert open_[:, 1].tolist() == could_stop.tolist() and open_[:, 3].all()
+    assert beside['eligible'].tolist() == could_stop.tolist()
+    assert beside['rule'][2:].eq(1).all()
+    # A row closes by done: a replay that names a look where no word is
+    # left, or a rule in a row with no turn left, is recorded as done.
+    rounds = ComposeRounds.empty(key, 4, 4)
+    turns_left = torch.tensor([True, False, True, False])
+    rounds, choice, rows, rule = rounds.choose(
+        chooser, key, none, rules=rules, done_open=could_stop, open_rows=turns_left,
+        replay_action=torch.tensor([0, 3, 3, 1]))
+    assert not rows.any() and rule.tolist() == [-1, -1, 1, -1]
+    assert rounds.history.action[0].tolist() == [1, 1, 3, 1]
+    assert rounds.closed.tolist() == [True, True, False, True]
+    assert choice['looks'].tolist() == [False] * 4 and choice['rule'].tolist() == [-1, -1, 1, -1]
+
+
+def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
+    """Read ``cat dog`` through the loop; returns the path and its actions.
+    ``limit``: the turns the row has. ``every_rule``: each round takes a
+    rule whenever one is offered."""
+    from SentenceLooks import Looks
+    from reading_fixtures import SourceOrder
+    from test_item18_expect import lesson, read
+    model = lesson(tmp_path, monkeypatch)
+    model._attention_supplied_reading = SourceOrder()
+    model.eval()
+    assert not bool(model.languageSpace.runs('done'))
+    paths, begin, run = [], Looks.begin, Looks.run
+
+    def begun(self, stack=None):
+        if limit is not None:
+            self.walk.limit = torch.full_like(self.walk.limit, limit)
+        return begin(self, stack)
+
+    def recorded(self, arrive, stack=None):
+        result = run(self, arrive, stack)
+        paths.append(self)
+        return result
+
+    monkeypatch.setattr(Looks, 'begin', begun)
+    monkeypatch.setattr(Looks, 'run', recorded)
+    chooser = model._stm_reducer()
+    looks = 2 + len(chooser.fragment_kinds)
+    if every_rule:
+        choose_look = chooser.choose_look
+
+        def greedy(key, can_attend, **options):
+            rules = options.get('rules')
+            if rules is not None and options.get('replay_action') is None:
+                options['replay_action'] = torch.where(rules.any(-1), looks + rules.long().argmax(-1), -1)
+            return choose_look(key, can_attend, **options)
+
+        monkeypatch.setattr(chooser, 'choose_look', greedy)
+    try:
+        with torch.no_grad():
+            read(model, 'cat dog')
+    finally:
+        model.End()
+    path, = paths
+    history = path._compose_rounds.history
+    return path, history.action[:path._round_count, 0].tolist(), looks
+
+
+@pytest.mark.usefixtures('taught_models')
+def test_a_sentence_ends_by_done_though_done_does_not_run(tmp_path, monkeypatch):
+    """Under the default ``* -done`` the row's last action is ``done`` and
+    no round before it is: with every rule taken that is offered, the rules
+    stop when the close has no slot free or none can be taken, and ``done``
+    is forced there."""
+    path, actions, looks = _read_through(tmp_path, monkeypatch, every_rule=True)
+    print('rounds', actions)
+    assert actions[-1] == 1 and 1 not in actions[:-1]
+    assert bool(path._compose_rounds.closed.all())
+    assert any(a >= looks for a in actions)
+    # The row did not run out of turns: done came inside its limit.
+    assert len(actions) <= int(path.walk.limit[0])
+
+
+@pytest.mark.usefixtures('taught_models')
+def test_a_row_out_of_turns_ends_by_done(tmp_path, monkeypatch):
+    """With two turns for three units the row's third action is ``done``,
+    forced with a word still unread: the row does not leave the loop
+    without it."""
+    path, actions, looks = _read_through(tmp_path, monkeypatch, limit=2)
+    print('rounds', actions)
+    assert len(actions) == 3 and actions[-1] == 1 and 1 not in actions[:-1]
+    walk = path.walk
+    assert bool(((walk.spans[..., 1] > walk.spans[..., 0]) & ~walk.accepted).any())
+    assert bool(path._compose_rounds.closed.all())

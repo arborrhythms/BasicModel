@@ -186,6 +186,31 @@ The order of work, and where it stands:
         `* -done` must take a rule at every closing slot while any can be taken. Where the
         tree does not yet fit, `done` cannot be taken and a rule must be, as the closing's
         rounds forced before.
+        **Ruled by Alec, 2026-12-04:** "When the thinking process is through, it should call
+        done(). Forcing that should happen at the last action of a sentence, since otherwise it
+        would be cheaper not to call it (with the operation penalty)." As built: a row's rounds
+        end by `done` and by nothing else. At a row's last action (no word left and no rule
+        that can be taken or no closing slot free, or no turn left) `done` alone can be taken,
+        whether or not it runs; before that, with no word left, it is one choice beside the
+        rules where the close could stop. `ComposeRounds.choose` records `done` for any row it
+        closes, whatever a replay named for it, and takes no rule in a row with no turn left
+        (`test_item14_loop_takes_rules`: `test_done_is_the_one_end…`,
+        `test_a_sentence_ends_by_done…`, `test_a_row_out_of_turns…`). What the ruling does
+        not yet meet:
+        - `done` pays no operator cost. `WholePaths.operator_count` counts "never `done` or a
+          STOP", and `not_trying` charges MAX_N where that count is zero, so counting `done`
+          would end that charge. As every row now ends by `done`, charging it would add the
+          same `operatorCost` to every path. Alec's words suppose it is charged; not changed.
+        - Under `* -done`, `done` is taken (the action is recorded and the row closes) though
+          its flag is down. The flag only keeps it off a choice against another operator
+          (but for the close's, beside the rules, where the close could stop); there is
+          nothing else of `done` to run. A forced `done` is no choice (`eligible` false), so
+          it draws no departure and no credit.
+        - Before this, on the loop's path, a row already closed only by `done` (chosen, or
+          taken where nothing else could be), but for two cases now closed: a replay that
+          named a look with no word left, or a rule in a row out of turns. The path with no
+          packed grammar (`Looks._advance_round`) can still end without `done`: it runs the
+          budget's rounds, and where the last of them is a look no round follows.
      3. **Slots at the close.** With no word left a rule is recorded in the closing's slots,
         the last word's three or not; a rule taken while a word is left is recorded in the
         current word's.
@@ -207,14 +232,15 @@ The order of work, and where it stands:
      - The path with no packed grammar (`Looks._advance_round`, `arrival()` with a word's
        number) still runs a word's three rounds and the closing's inside the arrival; it goes
        with item 1 below (the Python `step()` path).
-     - Time: the set of "Picking this up" ran in 27 minutes after (iii) against 18 after
-       (ii) (six workers against five, the taught cut loaded from a file in both); the second
-       pass of the compose choice at each round is the likely cost. Not measured: one
-       sentence alone, and the compiled loop (`torch.while_loop`) beyond the set's own
-       compiled cases.
+     - Time: the set of "Picking this up" ran in 18 minutes after (ii), 27 after (iii) and 19
+       after the ruling on `done` (six workers, five for the first; the taught cut loaded
+       from a file), so the 27 was not the code alone and no slowing is shown. The second
+       pass of the compose choice at each round is still a cost. Not measured: one sentence
+       alone, and the compiled loop (`torch.while_loop`) beyond the set's own compiled cases.
      - The set after (iii): 457 passed, 2 failed, both on the list above
        (`test_output_walk::test_answer_materialises…`, `test_whole_paths::test_omission_target_one…`);
-       after (ii) alone, 448 passed and the same 2. No full `make test` was run.
+       after (ii) alone, 448 passed and the same 2; after the ruling on `done`, 460 passed and
+       the same 2. No full `make test` was run.
    - The risk named before these parts, for the record: the fork of explored paths
      (`SentenceFork`) replays and departs by slot (`round_visits`, `resume`, `record`,
      `mask`), and `open_compose_loop` carries its state through the loop with a budget of

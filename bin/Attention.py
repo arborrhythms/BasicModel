@@ -89,15 +89,27 @@ class ComposeRounds(NamedTuple):
         return cls(keys.new_zeros((), dtype=torch.long), keys.new_zeros(len(keys), dtype=torch.bool),
                    RoundHistory.empty(keys, budget, operators))
 
-    def choose(self, chooser, key, left, **options):
+    def choose(self, chooser, key, left, *, open_rows=None, **options):
         """One round's choice. Returns the rounds after it, the choice, the
         rows that make a look and the compose rule each row took (``-1``
-        none). A row that makes no look and takes no rule is closed."""
+        none). A row's rounds end by ``done`` (Alec, 2026-12-04): a row that
+        makes no look and takes no rule is closed, and its action at this
+        round is ``done`` whatever was named for it (a replayed look with no
+        word left, a replayed rule in a row out of turns). ``open_rows``
+        ``[B]``: the rows with a turn left, where a rule can be taken (every
+        row where not given)."""
         choice = chooser.choose_look(key, left, **options)
         rows = left & choice['looks']
         rule = torch.where(rows, -1, choice['rule'])
+        if open_rows is not None:
+            rule = torch.where(open_rows, rule, -1)
+        ends = ~(rows | (rule >= 0))
+        none = torch.full_like(rule, -1)
+        choice = dict(choice, action=torch.where(ends, 1, choice['action']), attend=choice['attend'] & ~ends,
+                      looks=choice['looks'] & ~ends, fragment=torch.where(ends, none, choice['fragment']),
+                      rule=rule)
         history = self.history.record(self.turn, choice)
-        return ComposeRounds(self.turn + 1, self.closed | ~(rows | (rule >= 0)), history), choice, rows, rule
+        return ComposeRounds(self.turn + 1, self.closed | ends, history), choice, rows, rule
 
 
 class SentenceReading:

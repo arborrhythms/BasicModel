@@ -1018,7 +1018,7 @@ class Looks:
         rounds, operator, rows, rule = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit_symbols(s.owner, inputs.current)), left,
             delimiter_context=inputs.delimiter_context, fragments=s.fragments, prefix=prefix, rules=rules,
-            done_open=done_open,
+            done_open=done_open, open_rows=open_rows,
             **self._round_options(rounds.turn))
         return rounds, left, operator['fragment'], rows, rule
 
