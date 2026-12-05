@@ -4,7 +4,7 @@ from Expectation import ActivationPredictor, gain_field, symbol_activations, Sym
 
 
 def _anticipate_core(owner, source_lanes, values, orders, identities,
-                     bank_keys=None, bank_addresses=None, bank_orders=None):
+                     bank_keys=None, bank_addresses=None, bank_orders=None, application=None):
     """Predict next-step bank activations without mutating host trial state."""
     if bank_keys is None:
         bank_keys = owner._bank_keys
@@ -18,7 +18,13 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
     source = symbol_activations(keys, values, occupied, source_lanes,
         identities=identities, bank_ids=bank_addresses,
         key_orders=bank_orders, value_orders=orders)
-    logits = owner._inter_predictor(*owner._prediction_inputs((keys, context, source), orders=bank_orders))
+    bound = None
+    if application is not None:
+        roles, bound = application
+        zero = torch.where(bound[:, None], roles, context[:, 0])
+        context = torch.cat((zero[:, None], context[:, 1:]), 1)
+    inputs = owner._prediction_inputs((keys, context, source), orders=bank_orders)
+    logits = owner._inter_predictor(*inputs, bound=bound) if bound is not None else owner._inter_predictor(*inputs)
     return keys, logits, context, source, occupied
 
 
@@ -81,7 +87,7 @@ class SymbolField:
                       orders=orders, content=evidence, gain=evidence[..., 0])
         return [loss], [report]
 
-    def anticipate(self, state):
+    def anticipate(self, state, *, language=None):
         if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):
             self.pending = None
             return
@@ -99,8 +105,12 @@ class SymbolField:
                 if torch.is_tensor(_t) and _t.ndim >= 1 and _t.shape[0] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, 0)
         fn = regions['symbol_field_anticipate'] if regions else _anticipate_core
+        application = None
+        if language is not None:
+            from TreeRead import prediction_operands
+            application = prediction_operands(language, state)
         keys, logits, context, source, occupied = fn(
-            self.owner, lanes, values, state[2], state[4], bk, ba, bo)
+            self.owner, lanes, values, state[2], state[4], bk, ba, bo, application)
         self.pending = keys, logits, context, source
         self.before = (values.detach().clone(), occupied.detach().clone(),
                        state[4].detach().clone(), state[2].detach().clone())

@@ -77,6 +77,23 @@ def application_prefix(language, tree):
     return STMChunks.prefix(tree, right_first=right_first)
 
 
+def prediction_operands(language, tree):
+    """Read the VP and participant of the current complete change node."""
+    speech = language.parts_of_speech
+    if 'change' not in speech.operations or not speech._operation_symbols.numel():
+        return None
+    symbol = speech._operation_symbols[speech.operations.index('change')]
+    root = STMChunks.at(tree)
+    row = torch.arange(len(root), device=root.device)
+    slot = root.clamp_min(0)
+    subject, verb = tree[STMChunks.CHILDREN][row, slot].unbind(-1)
+    bound = ((root >= 0) & (symbol >= 0) & (tree[STMChunks.OPERATOR][row, slot] == symbol)
+             & (subject >= 0) & (verb >= 0))
+    values = tree[STMChunks.BUFFER]
+    roles = torch.cat((values[row, verb.clamp_min(0)], values[row, subject.clamp_min(0)]), -1)
+    return roles, bound
+
+
 def node_rows(language, tree):
     """The tree in prefix order, each node as its row: ``is`` and ``takes``
     ``[B, C, A]``, ``flags`` ``[B, C, FLAGS]`` and ``valid`` ``[B, C]`` (a

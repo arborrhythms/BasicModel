@@ -232,7 +232,7 @@ class ActivationPredictor(nn.Module):
         self.local = nn.Linear(4, 2)
 
     def forward(self, keys, context, activation=None, now=None, key_orders=None,
-                key_age=None, age_start=None):
+                key_age=None, age_start=None, *, bound=None):
         """``keys`` are the bank as it is held, made once a sentence. Where
         ``key_age`` is given, it stands for the four coordinates of each key
         from ``age_start`` (their stamps in the bank), so that only those are
@@ -284,6 +284,17 @@ class ActivationPredictor(nn.Module):
             now = now[:, None].expand(-1, count, -1)
         if now.shape != (keys.shape[0], count, 4):
             raise ValueError('activation predictor age requires four coordinates per stream and order')
+        if bound is not None:
+            # An applied VP occupies the first context seat and its participant
+            # the second. Use the same forward weights on the VP first. Each
+            # resulting lane gates the participant entering the next pass.
+            verb, participant = context[:, 0].chunk(2, -1)
+            silence = torch.zeros_like(verb)
+            cue = torch.cat((verb, silence, silence, silence, torch.zeros_like(now[:, 0])), -1)
+            gates = self.context(cue).reshape(-1, 2, self.width).sigmoid()
+            conditioned = (gates * participant[:, None]).flatten(1)
+            zero = torch.where(bound[:, None], conditioned, context[:, 0])
+            context = torch.cat((zero[:, None], context[:, 1:]), 1)
         query = self.context(torch.cat((context, field.flatten(-2), now), -1)).reshape(keys.shape[0], count, 2, self.width)
         scores = []
         for start in range(0, keys.shape[1], 1024):

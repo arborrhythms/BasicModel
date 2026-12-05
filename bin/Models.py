@@ -22038,7 +22038,7 @@ class BasicModel(BaseModel):
                         fork.current_latches = latches
                     payload = (*payload[:9], *latches[0], payload[11], *payload[12:])
                     observe_compounds(current_stm, payload[7].reshape(B), field, compound_field, fork)
-                    symbol_field.anticipate(current_stm)
+                    symbol_field.anticipate(current_stm, language=self.languageSpace)
                     symbol_read = symbol_field.read(
                         incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
                         incoming_lanes=raw_lanes, incoming_rows=payload[8].reshape(B))
