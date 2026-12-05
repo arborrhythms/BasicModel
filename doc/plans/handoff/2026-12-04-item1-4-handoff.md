@@ -691,6 +691,80 @@ The relaying session's reading, which is theirs and not his:
   interpret-and-spread, the fork's interpret departure, the reading trace's action codes,
   the lessons that supply `interpret`), which tests change, and what is not ruled on.
 
+**`push()` and `interpret()`: Alec's later answers (2026-12-05, relayed), which replace the
+reading above where they differ.** The plan is still to be written from these, as a
+document only; code for it waits for his review of the plan. In particular the reading
+above that `interpret()` is built as a unary over an existing leaf, with operator-first
+left to item 1.3, is withdrawn.
+
+On four points put to him (order on the stack, when `interpret()` is offered, a word tied
+to several objects, the lessons), his words:
+
+"1. The tree is inorder. so we are placing interpret() on the stack as an operator, and
+then we are calling push() to place its result on the stack.
+2. Interpret need to be on the tree. This highlights an interesting point: we are not doing
+any reductions until a compilation stage, we are just building a WFF. That context will
+probably be useful to the parser/chooser.
+3. choosing by activation probably makes sense, but the order at that place (as determined
+by the chooser, that has access to the part-of-speech and possibly the order of each word)
+should probably figure in (we can do a simple implementation first and provide more context
+if necessary: hopefully the order will be able to be read from the tree).
+4. Ah. No, the interpretation should not happen immediately, otherwise we lose the
+linguistic context that the chooser will need for WFF assembly."
+
+On whether the binary rules are placed operator first too: "I am talking about an in-order
+tree traversal, which means the binary node (reducing operator) is placed on the stack
+first. So for SVO, NP1 VP NP2 will be:
+VP NP2 NP1
+applied to the tree as it is executed stage by stage, and we will have:
+VP1 NP2 NP1
+VP2 NP1
+S
+I subscribe to the (true) school of thought that S is just VP."
+
+On reading order against stack order: "* subject verb object — probably goes on the vine.
+* verb object — gets reduced after reading. * subject TransVerb — is left on the stack, and
+is swapped (where TransVerb denotes just the head of a subtree, since we are not reducing
+the WFF until understanding stage)."
+
+On three further questions. Is a join a separate rule node, or the verb's own node taking
+the object as its child: "S is a derivation that combines NP and VP. the head of that
+little tree is that S (it doesnt have content of its own, it denotes the state of cognition
+after the function application)." What tells the chooser that subject, TransVerb needs a
+swap: "if it gets applied to the tree in the wrong order, it makes trash and will get a big
+error." What differs from today's join and `swap`: "There is no join, there are just the
+derivation rules."
+
+The relaying session's reading, which is theirs and not his:
+
+- The loop builds a well-formed formula and reduces nothing; values are computed when the
+  tree is computed (`TreeEvaluation.evaluate` at `done` is the nearest thing built).
+- `interpret()` is taken before the `push()` it stands over: a node with its argument's
+  seat open, which the `push()` fills with the word. Nothing is replaced then; the leaf
+  stays the word and the object is selected when the tree is computed (the most active of
+  the word's objects first; the order at that place to figure in later).
+- `interpret()` cannot be offered by whether its word has a tie, since the word is not yet
+  seen; its need is that a `push()` can follow. What it does over a word with no tie is for
+  the plan to state.
+- Words are read left to right and pushed in sentence order. The derivation rules are the
+  binary operators as the tree has them now: a rule's node over the two entries it reads,
+  with no content of its own. A rule reads function then argument; subject, TransVerb
+  stands the other way and is swapped first with the `swap` that exists. A wrong order is
+  taught by the error, not forbidden by a need or a seat. "Join" is not a term.
+- S is a verb phrase with no seat open, so "well-formed at `done`" is: no seat open.
+- New in the plan, then: `push()` split from `interpret()`; `interpret()` before its
+  `push()`; nothing replaced until the tree is computed; lessons no longer interpret a word
+  as it arrives. The plan is to say where the code's rules do not read function then
+  argument.
+
+Not said by him, for the plan to set out as questions: how an open seat is held in
+`STMChunks` and what `held`, `prefix`, `evaluate`, the needs and the bind menu make of it;
+what happens to a formula with a seat open at `done`; how this meets the chooser's prefix
+reading with seats (`TreeRead`); which of it item 1.3's design already fixes
+(`doc/plans/2026-12-04-new-proposal-for-language.md`, the operation-mux spec, Sigma4); and
+which existing categories and rules (an S rule, case flow, the closing sweep to one S) it
+makes unnecessary.
+
 **Alec directly, 2026-12-05.**
 
 - "The three-rounds stuff is removed, dont preserve its legacy." So the stage's round
