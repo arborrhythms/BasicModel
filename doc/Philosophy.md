@@ -3324,11 +3324,10 @@ takes it apart into what and where and when. A mind without them has the
 event and its sequences.
 
 What an animal mind may still have is a sequence held in short-term memory.
-"Animals might get a push() operator that builds a vine, or we might allow
-interpret() for animus, because that is a unitization", the making of one
-unit from events that are contiguous in space and time. Alec takes the word
-from Gallistel and nothing more of Gallistel's account; "chunking" is the
-commoner word for the same thing. Such a unit "would take over some of MTMs
+Animals might get a `push()` operator that builds a vine, or `interpret()`
+might be allowed to Animus, because either is chunking: the making of one
+unit from events that are contiguous in space and time. Such a chunk "would
+take over some of MTMs
 job by creating replayable sequences on a temporary basis for rehersal, just
 as calling query() from LTM would be able to replay sequences from cold
 storage (in conjunction with intuit(), which now looks like a pump on the
@@ -3413,8 +3412,7 @@ of attention: variations in the associability of stimuli with
 reinforcement", *Psychological Review* 82: 276--298. Pearce, J. M. and Hall,
 G. (1980), "A model for Pavlovian learning: variations in the effectiveness
 of conditioned but not of unconditioned stimuli", *Psychological Review* 87:
-532--552. Gallistel, C. R. (1990), *The Organization of Learning*,
-Cambridge, MA: MIT Press. The references were written from memory on
+532--552. The references were written from memory on
 2026-12-05 and have not been checked against the sources.
 
 ## Self (Alec, 2026-12-05)
