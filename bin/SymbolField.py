@@ -200,7 +200,6 @@ def replay_transitions(owner, store, batch_size):
         return None
     before, after = store.row_names.new_tensor(pairs).T
     bank = owner._bank_keys
-    keys = bank.expand(len(pairs), -1, -1)
     def reading(rows):
         tag, referent = store.referent[rows].unbind(-1)
         ids = torch.cat((torch.where(tag == SYMBOL, referent, -1)[:, None],
@@ -214,17 +213,12 @@ def replay_transitions(owner, store, batch_size):
         return bank.new_zeros(len(pairs), len(bank), 2).scatter_reduce(1, seat, lanes, 'amax')
 
     source, target = reading(before), reading(after)
-    # Keep the completed idea available even when it has no named symbol.
     point = store.slots[before].detach().to(bank)
-    context = bank.new_zeros(len(point), owner._bank_order_count, 2 * owner.concept_dim)
-    if point.shape[-1] == owner.concept_dim:
-        context[:, 0] = torch.cat((point, point), -1)
-    # At replay, relative ages are measured at the original forecast time.
-    stamp = store.time.index_select(0, before)
-    inputs = owner._prediction_inputs((keys, context, source, stamp), orders=owner._bank_orders)
-    logits = owner.word_predictor(*inputs)
+    forecast = owner.predict_sequence(source, 1,
+        fallback=point if point.shape[-1] == owner.concept_dim else None,
+        stamp=store.time.index_select(0, before))[:, 0]
     valid = target.ne(0).any(dim=(1, 2))
     if point.shape[-1] != owner.concept_dim:
         valid = valid & source.ne(0).any(dim=(1, 2))
-    error = (logits.sigmoid() - target).square().mean(dim=(1, 2))
+    error = (forecast - target).square().mean(dim=(1, 2))
     return (error * valid).sum() / valid.sum().clamp_min(1)

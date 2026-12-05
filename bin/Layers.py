@@ -14405,6 +14405,36 @@ class SymbolExpectation(Layer):
         self._bank_order_count = (len(owner._order_caps()) if owner is not None else
                                  max(1, int(self._bank_orders.max())+1) if len(keys) else 1)
 
+    def predict_sequence(self, source, steps, *, fallback=None, stamp=None):
+        """Run the shared predictor from a bank of evidence, returning every future field.
+
+        Each order reads its own predicted symbols on the next step. A retained
+        idea without a named extension supplies its point at order zero.
+        Results have shape [batch, steps, symbols, 2].
+        """
+        if steps < 0 or source.ndim != 3 or source.shape[1:] != (len(self._bank_keys), 2):
+            raise ValueError('sequence prediction requires a nonnegative horizon and two lanes per symbol')
+        keys = self._bank_keys.to(source).expand(len(source), -1, -1)
+        if not steps or not keys.shape[1]:
+            return source.new_empty(len(source), steps, keys.shape[1], 2)
+        orders = self._bank_orders.to(source.device)
+        by_order = torch.arange(self._bank_order_count, device=source.device)[:, None] == orders
+        result = []
+        for step in range(steps):
+            # A contrary symbol still occurs in the sequence. Its two lanes
+            # remain separate at the predictor input.
+            weight = source.amax(-1)[:, None] * by_order[None]
+            total = weight.sum(-1, keepdim=True)
+            point = (weight @ keys) / total.clamp_min(torch.finfo(source.dtype).eps)
+            if step == 0 and fallback is not None:
+                zero = torch.where(total[:, 0] > 0, point[:, 0], fallback)
+                point = torch.cat((zero[:, None], point[:, 1:]), 1)
+            context = torch.cat((point, point), -1)
+            inputs = (keys, context, source) if stamp is None else (keys, context, source, stamp)
+            source = self.word_predictor(*self._prediction_inputs(inputs, orders=orders)).sigmoid()
+            result.append(source)
+        return torch.stack(result, 1)
+
     def expect(self, level, *args, **kwargs):
         if level not in self.levels or level not in self.enabled_levels:
             raise ValueError('unknown or disabled expectation level')
