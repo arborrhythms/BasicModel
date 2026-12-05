@@ -966,6 +966,16 @@ executes it on the output network rather than the thought network."
   The reading of it and five questions for him are in the push/interpret plan, section 4a
   (`doc/plans/2026-12-05-item1-4-push-and-interpret.md`), with a pointer in step 7 of the
   non-sentence plan.
+  **Alec, later on 2026-12-05, tentative, putting the ruling on the forced output's extra
+  cost under revision:** "So if we have a pop() to think and an output() to act, we should have a drop() just to
+do nothing (any forced output on that would be zeros). It might be better not to have a
+cost for output, and let the network learn that calling output reduces error. Because
+output should be optional; meditation, for example, should reward observation without
+output." The reading
+  of it (`pop()` to think, `output()` to act, `drop()` to do nothing; no cost on
+  `output()`) and five questions for him are in the push/interpret plan, section 4a.
+  Earlier the same day, his hypothesis: "My guess is that the architecture will learn to
+  differentiate actions from thoughts, and route them accordingly." Not built.
 - *A bar on a unary over its own node* (not built) would wrongly exclude `lift` over `lift`
   and `lower_unary` over `lower_unary`, each one order further. It would cost nothing for
   `non` (it withholds both poles and keeps the operand, so a second changes nothing; it is

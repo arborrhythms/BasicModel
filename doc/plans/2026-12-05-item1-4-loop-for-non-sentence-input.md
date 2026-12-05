@@ -453,6 +453,18 @@ behavioral sequences." The relaying session's reading, not his words:
   row's `opens`), which stands; before it opens a row cannot choose it and pays the forced
   one's cost on every path alike.
 
+**The ruling above on the forced output's extra cost is under revision** (Alec, later on
+2026-12-05, tentative): "So if we have a pop() to think and an output() to act, we should have a drop() just to
+do nothing (any forced output on that would be zeros). It might be better not to have a
+cost for output, and let the network learn that calling output reduces error. Because
+output should be optional; meditation, for example, should reward observation without
+output." As the relaying
+session reads it: a third way to take the front of the formula, `drop()`, by which a row
+is silent; no operator cost on `output()`, the answer's error teaching whether to emit;
+and with that the extra cost on a forced output would be withdrawn, the forced final
+output staying as the place the error enters. The reading and the questions it raises are
+in the push/interpret plan, section 4a. Nothing is built from either version.
+
 A design note from Alec for this step, 2026-12-05, not built and not yet a ruling on how:
 "Before we were building the tree by writing operators and push()ing words that we
 found. The execution of that WFF is thought, pop()ing words in order. That will reduce the

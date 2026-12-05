@@ -644,6 +644,40 @@ output network and which to the thought network; it is expected to learn the rou
 A measure to take when this is built: for a taught model, how many pops of a sentence go
 to each network, on which kinds of node, and whether that settles with teaching.
 
+Two further notes from him the same day. The second is tentative (his "might") and, if
+it stands, revises his ruling on the forced output's extra cost recorded in step 7 of
+`doc/plans/2026-12-05-item1-4-loop-for-non-sentence-input.md`; that ruling is under
+revision, not withdrawn. His words:
+
+> "So if we have a pop() to think and an output() to act, we should have a drop() just to
+> do nothing (any forced output on that would be zeros). It might be better not to have a
+> cost for output, and let the network learn that calling output reduces error. Because
+> output should be optional; meditation, for example, should reward observation without
+> output."
+
+The relaying session's reading, not his words:
+- Three ways to take the front of the formula: `pop()` runs it on the thought network,
+  `output()` on the output network, `drop()` discards it and does nothing with it.
+- Silence is then something a row does, by dropping: a row that has dropped everything has
+  nothing left, and the forced output at its end emits zeros, in the output layer. A
+  lesson whose right answer is no output (his meditation: observation rewarded, nothing
+  emitted) is answered correctly that way. Output is optional by `drop()`, while the
+  forced final output stays as the place the error enters.
+- No operator cost on `output()`: whether to emit is taught by the answer's error (now
+  weighted above the most the operations can cost, `WholePaths.answer_part`), not by a
+  charge. This would also withdraw the extra cost on a forced output.
+
+Questions for Alec that these raise, none decided:
+- (f) Does `output()` take a turn of the budget though it pays no cost?
+- (g) Is `drop()` charged as other operators are?
+- (h) Does the forced output at a row's end emit one element, or everything left in
+  order? If everything, an echo needs no chosen `output()`: push, push, push, `done`.
+- (i) With no cost on output, what bounds a row that emits more than is wanted: only the
+  answer's error and the turns?
+- (j) What is the target of a meditation lesson in the data: an empty answer supplied, as
+  distinct from no answer supplied, which today means the output never runs
+  (`WholePaths.output`)?
+
 ## 5. Open questions for Alec
 
 1. During the loop, is an operator's node linked to what fills its seats as each is pushed
