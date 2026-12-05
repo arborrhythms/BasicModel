@@ -5,8 +5,11 @@ deposit advances it once; reads and updates keep the original address.
 """
 from dataclasses import replace
 import struct
+from weakref import WeakKeyDictionary
 import torch
 from architecture import WHERE_WIRES
+
+_THOUGHT_META_CACHE = WeakKeyDictionary()
 
 from Memory import STMChunks as chunks
 from ThoughtReferences import bindings, evidence_pair, open_slots, with_slots
@@ -33,43 +36,89 @@ def _when_key_fn(dtype):
     return lambda vals: [int(v) if is_int else float(v) for v in vals]
 
 
+def _meta_cache_key(state):
+    read_t = state[chunks.READ]
+    when_t = state[chunks.WHEN]
+    truth_t = state[chunks.TRUTH]
+    if (torch.compiler.is_compiling() or read_t.is_inference()
+            or when_t.is_inference() or truth_t.is_inference()):
+        return None, when_t.dtype
+    return (id(read_t), read_t._version, id(when_t), when_t._version, id(truth_t), truth_t._version), when_t.dtype
+
+
+def _init_meta_cache(stm, state, batch):
+    key, _ = _meta_cache_key(state)
+    if key is None:
+        return
+    n_nodes = state[chunks.READ].shape[1]
+    cache = _THOUGHT_META_CACHE.get(stm)
+    if cache is None:
+        cache = {}
+        _THOUGHT_META_CACHE[stm] = cache
+    for r in range(batch):
+        cache[r] = (key, [False] * n_nodes, [[0.0, 0.0, 0.0, 0.0] for _ in range(n_nodes)],
+                    [[0.0, 0.0] for _ in range(n_nodes)])
+
+
+def _restamp_meta_cache(stm, state):
+    key, _ = _meta_cache_key(state)
+    if key is None:
+        return
+    cache = _THOUGHT_META_CACHE.get(stm)
+    if not cache:
+        return
+    for r, entry in list(cache.items()):
+        cache[r] = (key, entry[1], entry[2], entry[3])
+
+
+def _update_meta_cache_slot(stm, state, row, slot_idx, when, pair):
+    key, when_dtype = _meta_cache_key(state)
+    if key is None:
+        return
+    cache = _THOUGHT_META_CACHE.get(stm)
+    if not cache:
+        return
+    entry = cache.get(row)
+    if entry is not None:
+        entry[1][slot_idx] = True
+        entry[2][slot_idx] = _when_key_fn(when_dtype)(when)
+        entry[3][slot_idx] = [float(pair[0]), float(pair[1])]
+    for r, item in list(cache.items()):
+        cache[r] = (key, item[1], item[2], item[3])
+
+
 def _row_meta_host(stm, row):
     """Return cached (read_bools, when_keys, truth_pairs, when_dtype) for ``row``."""
     state = stm.state
     read_t = state[chunks.READ]
     when_t = state[chunks.WHEN]
     truth_t = state[chunks.TRUTH]
-    can_cache = (
-        not torch.compiler.is_compiling()
-        and not read_t.is_inference()
-        and not when_t.is_inference()
-        and not truth_t.is_inference()
-    )
-    key = (
-        (id(read_t), read_t._version, id(when_t), when_t._version, id(truth_t), truth_t._version)
-        if can_cache else None
-    )
-    cache = stm.__dict__.setdefault('_thought_meta_cache', {})
+    key, when_dtype = _meta_cache_key(state)
+    can_cache = key is not None
+    cache = _THOUGHT_META_CACHE.get(stm)
+    if cache is None:
+        cache = {}
+        _THOUGHT_META_CACHE[stm] = cache
     if can_cache:
         entry = cache.get(row)
         if entry is not None and entry[0] == key:
-            return entry[1], entry[2], entry[3], when_t.dtype
-    if when_t.dtype == truth_t.dtype:
+            return entry[1], entry[2], entry[3], when_dtype
+    if when_dtype == truth_t.dtype:
         meta = torch.cat(
-            ((read_t[row] > 0).to(when_t.dtype)[:, None], when_t[row], truth_t[row]),
+            ((read_t[row] > 0).to(when_dtype)[:, None], when_t[row], truth_t[row]),
             dim=-1,
         ).tolist()
         read_bools = [r[0] != 0.0 for r in meta]
         when_keys = [r[1:5] for r in meta]
         truth_pairs = [r[5:7] for r in meta]
     else:
-        meta = torch.cat(((read_t[row] > 0).to(when_t.dtype)[:, None], when_t[row]), dim=-1).tolist()
+        meta = torch.cat(((read_t[row] > 0).to(when_dtype)[:, None], when_t[row]), dim=-1).tolist()
         read_bools = [r[0] != 0.0 for r in meta]
         when_keys = [r[1:5] for r in meta]
         truth_pairs = truth_t[row].tolist()
     if can_cache:
         cache[row] = (key, read_bools, when_keys, truth_pairs)
-    return read_bools, when_keys, truth_pairs, when_t.dtype
+    return read_bools, when_keys, truth_pairs, when_dtype
 
 
 def _index_with_slot(stm, when, row):
@@ -139,7 +188,9 @@ def read(stm, when, row):
     state = stm.state
     gate = torch.arange(len(index), device=index.device) == row
     pair = _row_meta_host(stm, row)[2][slot_idx]
-    stm.set_state(chunks.read(state, index, gate))
+    next_state = chunks.read(state, index, gate)
+    stm.set_state(next_state)
+    _restamp_meta_cache(stm, stm.state)
     meaning = item[1].read()
     return with_slots(meaning, open_slots(meaning), pair=pair)
 
@@ -154,21 +205,24 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
     value = meaning.roles[meaning.role_mask].amax(0).detach().to(state[0])
     if existing:
         index, slot_idx = _index_with_slot(stm, when, row)
+        read_bools, when_keys, truth_pairs, when_dtype = _row_meta_host(stm, row)
         result = list(state)
         for field, member in ((chunks.BUFFER, value), (chunks.TRUTH, state[0].new_tensor(pair))):
             result[field] = chunks.write(state[field], index,
                 member.expand(state[0].shape[0], *member.shape), gate)
         state = chunks.read(tuple(result), index, gate)
+        truth_pairs[slot_idx] = [float(pair[0]), float(pair[1])]
+        read_bools[slot_idx] = True
     else:
         if when is not None:
             raise ValueError('a new thought idea takes its .when from model time')
+        read_bools, when_keys, truth_pairs, when_dtype = _row_meta_host(stm, row)
         _, available = chunks.allocate_chunk(state, gate)
         if int(available[row]) < 0:
             # With every node of the tree held the new node is dropped: the
             # idea is not placed and keeps no address in STM.
             return meaning
         when = _next_when(stm, row)
-        read_bools, when_keys, _truth_pairs, when_dtype = _row_meta_host(stm, row)
         target_key = _when_key_fn(when_dtype)(when)
         if any(r and wk == target_key for r, wk in zip(read_bools, when_keys)):
             raise ValueError('thought .when address is already occupied; use existing=True to update')
@@ -177,8 +231,12 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
         slot_idx = int(index[row])
         if slot_idx < 0:
             raise OverflowError('thought focus cannot exceed the constructed STM capacity')
+        read_bools[slot_idx] = True
+        when_keys[slot_idx] = target_key
+        truth_pairs[slot_idx] = [float(pair[0]), float(pair[1])]
     meaning = retain(stm, meaning, when, row, slot_idx, pair=pair)
     stm.set_state(state)
+    _restamp_meta_cache(stm, stm.state)
     return meaning
 
 

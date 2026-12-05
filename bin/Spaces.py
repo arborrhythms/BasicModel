@@ -16320,7 +16320,7 @@ class ConceptualSpace(Space):
                 names[b, :len(row)] = torch.tensor(row, device=pair.device)
         return out, names
 
-    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None):
+    def _concept_rung_presence(self, field, start, end, *, inventory_rows=None, previous=None, target_order=None):
         """The store's kinds of rows ``start:end``, each one signed value on
         two lanes: the symbols' Pi (each symbol's lanes from the concepts it
         holds in ``field``), each column's for less against (the store's
@@ -16342,6 +16342,8 @@ class ConceptualSpace(Space):
             compiling = torch.compiler.is_compiling()
             for order, sigma in zip(store._order_of_sigma, store.orders):
                 if not compiling and not sigma.nnz:
+                    continue
+                if target_order is not None and order != target_order:
                     continue
                 lo = store.order_start(order)
                 local = torch.where((seats >= lo) & (seats < lo + sigma.nOutput), seats - lo, -1)
@@ -16452,7 +16454,7 @@ class ConceptualSpace(Space):
                 continue
             end = start + count
             rows = torch.arange(start, end, device=field.device)
-            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous)
+            raw = self._concept_rung_presence(field, start, end, inventory_rows=inventory, previous=previous, target_order=k)
             addresses = inventory[start:end]
             if addresses.ndim == 1:
                 addresses = addresses[:, None].expand(-1, B)

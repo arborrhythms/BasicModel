@@ -1294,6 +1294,10 @@ class Memory(MemoryStore, nn.Module):
             self.__dict__.pop('_referent_cache', None)
             self.__dict__.pop('_next_row_name', None)
             self.__dict__.pop('_names_issued_cache', None)
+            self.__dict__.pop('_name_cache', None)
+            self.__dict__.pop('_trust_host_cache', None)
+            self.__dict__.pop('_activity_host_cache', None)
+            self.__dict__.pop('_slot_band_flags', None)
 
         def _occupied_referents(self):
             column = self.referent
@@ -1452,14 +1456,40 @@ class Memory(MemoryStore, nn.Module):
         def _idea_evidence(value):
             return max(value, 0.), max(-value, 0.)
 
+        def _host_scalar_at(self, col_name, cache_name, row):
+            col = getattr(self, col_name)
+            row = int(row)
+            can_cache = not torch.compiler.is_compiling() and not col.is_inference()
+            if can_cache:
+                cached = self.__dict__.get(cache_name)
+                if cached is not None and cached[0] is col and cached[1] == col._version and row in cached[2]:
+                    return cached[2][row]
+                n = max(len(self), row + 1)
+                vals = col[:n].tolist()
+                table = {i: v for i, v in enumerate(vals)}
+                self.__dict__[cache_name] = (col, col._version, table)
+                return table[row]
+            return float(col[row])
+
+        def _record_host_scalar(self, col_name, cache_name, row, value):
+            col = getattr(self, col_name)
+            if torch.compiler.is_compiling() or col.is_inference():
+                return
+            cached = self.__dict__.get(cache_name)
+            val = float(value)
+            if cached is not None and cached[0] is col and cached[1] == col._version:
+                cached[2][int(row)] = val
+            else:
+                self.__dict__[cache_name] = (col, col._version, {int(row): val})
+
         def evidence_of(self, index):
-            return self._idea_evidence(float(self.trust[int(index)]))
+            return self._idea_evidence(self._host_scalar_at('trust', '_trust_host_cache', index))
 
         def sentence_row(self, index):
             """The retained meaning, order and evidence consumed at sentence close."""
             if isinstance(index, tuple):
                 return self.part_row(index[1])
-            trust = float(self.trust[int(index)])
+            trust = self._host_scalar_at('trust', '_trust_host_cache', index)
             return dict(trust=trust, evidence=self._idea_evidence(trust),
                         order=self.order_of_row(index), meaning=self.meaning_of(index))
 
@@ -1467,7 +1497,8 @@ class Memory(MemoryStore, nn.Module):
             if isinstance(index, tuple):
                 return self.part_row(index[1])
             return dict(self.sentence_row(index), point=self.slots[int(index)],
-                        referent=self.referent_of(index), activity=float(self.activity[int(index)]),
+                        referent=self.referent_of(index),
+                        activity=self._host_scalar_at('activity', '_activity_host_cache', index),
                         row_id=self.row_name(index), time=self.entry_time(index).clone(),
                         occurrence=self.occurrence_of(index))
 
@@ -1549,6 +1580,7 @@ class Memory(MemoryStore, nn.Module):
                 cache = self._append_cache_state()
                 self._write_point(row,point)
                 self.trust[row]=value
+                self._record_host_scalar('trust', '_trust_host_cache', row, value)
                 self._write_referent(row, reference)
                 self._write_count(row + 1)
                 self._append_cached(row, cache, reference)
@@ -1576,20 +1608,35 @@ class Memory(MemoryStore, nn.Module):
 
         @torch.no_grad()
         def compact_rows(self,keep):
+            keep_list = (None if torch.is_tensor(keep) else [int(r) for r in keep])
             keep=torch.as_tensor(keep,device=self.slots.device,dtype=torch.long)
-            if keep.numel():
-                if len(keep.unique()) != len(keep) or bool(((keep<0)|(keep>=len(self))).any()):
+            n_before = len(self)
+            issued_before = (None if not torch.compiler.is_compiling() and not self.names_issued.is_inference()
+                             and self.__dict__.get('_names_issued_cache') is None
+                             else self._names_issued_value()) if not torch.compiler.is_compiling() else None
+            if keep_list is not None:
+                if keep_list and (len(set(keep_list)) != len(keep_list) or any(r < 0 or r >= n_before for r in keep_list)):
                     raise ValueError('invalid retained idea seats')
-                keep = keep.sort().values
+                keep_sorted = sorted(keep_list)
+                keep = self.slots.new_tensor(keep_sorted, dtype=torch.long)
+                kept_set = set(keep_sorted)
+            else:
+                if keep.numel():
+                    if len(keep.unique()) != len(keep) or bool(((keep<0)|(keep>=n_before)).any()):
+                        raise ValueError('invalid retained idea seats')
+                    keep = keep.sort().values
+                keep_sorted = keep.tolist() if keep.numel() else []
+                kept_set = set(keep_sorted)
             owner = self.owner()
             if owner is not None:
-                kept = set(keep.tolist()) if keep.numel() else set()
-                removed = [self.occurrence_of(row) for row in range(len(self)) if row not in kept]
-            if len(keep) < len(self):
+                removed = [self.occurrence_of(row) for row in range(n_before) if row not in kept_set]
+            if len(keep_sorted) < n_before:
                 self._forget_transitions(keep)
             temporal = self.__dict__.get('_temporal_owner')
-            if temporal is not None and temporal() is not None and len(keep) < len(self):
+            if temporal is not None and temporal() is not None and len(keep_sorted) < n_before:
                 temporal().forget_heads(self.row_names[keep], relations=False)
+            prev_names_cache = self.__dict__.get('_name_cache') if not torch.compiler.is_compiling() else None
+            prev_ref_cache = self.__dict__.get('_referent_cache') if not torch.compiler.is_compiling() else None
             for name in self.columns:
                 value = getattr(self, name)
                 retained = value.index_select(0, keep) if keep.numel() else None
@@ -1597,11 +1644,26 @@ class Memory(MemoryStore, nn.Module):
                 if name == 'referent':
                     value[:, 1] = -1
                 if retained is not None:
-                    value[:len(keep)].copy_(retained)
-            self._write_count(len(keep))
-            if not keep.numel():
+                    value[:len(keep_sorted)].copy_(retained)
+            self._write_count(len(keep_sorted))
+            if not keep_sorted:
                 self._mark_empty_episodes()
             self.clear_caches()
+            if issued_before is not None:
+                self._record_names_issued(issued_before)
+            if prev_names_cache is not None and prev_names_cache[0] is self.row_names and len(prev_names_cache[2]) >= n_before:
+                old_names = prev_names_cache[2]
+                new_names = [old_names[r] for r in keep_sorted]
+                new_index = {n: seat for seat, n in enumerate(new_names)}
+                self._name_cache = (self.row_names, self.row_names._version, new_names, new_index)
+            elif not keep_sorted and not self.row_names.is_inference():
+                self._name_cache = (self.row_names, self.row_names._version, [], {})
+            if prev_ref_cache is not None and prev_ref_cache[0] is self.referent and len(prev_ref_cache[2]) >= n_before:
+                old_refs = prev_ref_cache[2]
+                new_refs = [old_refs[r] for r in keep_sorted]
+                self._referent_cache = (self.referent, self.referent._version, new_refs)
+            elif not keep_sorted and not self.referent.is_inference():
+                self._referent_cache = (self.referent, self.referent._version, [])
             if owner is not None:
                 for reference in removed:
                     owner.mtm.pending.pop(reference,None)
@@ -2658,6 +2720,9 @@ class ShortTermMemory(Memory, Layer):
             self._assign_live(self, '_live_'+name, value.detach().to(device=device, dtype=target))
         gate = torch.ones(batch, dtype=torch.bool, device=self._buffer.device)
         self.set_state(STMChunks.soft_reset_rows(self.state, gate))
+        if not torch.compiler.is_compiling():
+            from ThoughtChunks import _init_meta_cache
+            _init_meta_cache(self, self.state, batch)
         from ClauseScope import ClauseScope
         self._clause_state = ClauseScope.reset(self._clause_state[:batch].to(self._buffer.device), gate)
 
@@ -3782,7 +3847,7 @@ class MediumTermMemory(Memory):
     @torch.no_grad()
     def _sync_token_relations(self):
         """Synchronize MTM token, name, pending, sighting, and placement M0/M1 tables."""
-        self._sync_mtm_ledgers()
+        self.mark_ledgers_dirty()
 
     @property
     def pair_relations(self):
@@ -3996,8 +4061,11 @@ class MediumTermMemory(Memory):
     def _where(where, previous=None):
         if where is None:
             return torch.zeros(WHERE_WIRES) if previous is None else MemoryStore._snapshot_tensor(previous)
-        if not torch.is_tensor(where) or where.shape != (WHERE_WIRES,) or not torch.isfinite(where).all():
+        if not torch.is_tensor(where) or where.shape != (WHERE_WIRES,):
             raise ValueError('identity where requires a place\'s finite percept coordinates')
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor(torch.isfinite(where).all(),
+                                'identity where requires a place\'s finite percept coordinates')
         return MemoryStore._snapshot_tensor(where)
 
     def promote(self, token, symbol):
@@ -4857,10 +4925,14 @@ class LTM0(Memory, Memory.Ideas):
             getattr(self, column)[first:end].copy_(torch.cat(values))
         self.referent[first:end].copy_(referents)
         self.row_names[first:end].copy_(names)
-        self.names_issued.copy_(torch.maximum(self.names_issued, names.amax()))
+        new_issued = max(self._names_issued_value(), int(names.amax().item()))
+        self.names_issued.clamp_min_(new_issued)
+        self._record_names_issued(new_issued)
         if written:
             self.activity[first:end] = self.activity_config.default
         self._write_count(end)
+        self.__dict__.pop('_trust_host_cache', None)
+        self.__dict__.pop('_activity_host_cache', None)
         return range(first, end)
 
     @torch.no_grad()
@@ -5004,12 +5076,15 @@ class StagedIdeas(LTM0):
         write_time(self, row, present_stamp(durable))
         if isinstance(durable, STM0):
             # STM counts the next free name; LTM counts names already issued.
-            name = int(durable.names_issued)
+            name = durable._names_issued_value() if hasattr(durable, '_names_issued_value') else int(durable.names_issued)
             durable.names_issued.add_(1)
+            if hasattr(durable, '_record_names_issued'):
+                durable._record_names_issued(name + 1)
         else:
             name = name_row(durable)
         self._write_name(row, name)
         self.names_issued.fill_(name)
+        self._record_names_issued(name)
 
 
 
@@ -5730,11 +5805,16 @@ class STM0(IdeaRows):
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
     def compact_rows(self,keep):
-        indices = sorted(int(r) for r in (keep.tolist() if torch.is_tensor(keep) else keep))
+        if torch.is_tensor(keep):
+            indices = sorted(int(r) for r in keep.tolist()) if keep.numel() else []
+            keep_arg = indices
+        else:
+            indices = sorted(int(r) for r in keep)
+            keep_arg = indices
         keys = {self.row_name(row) for row in indices}
         kept_slots = [self._working_slots[row] for row in indices]
         kept_overflow = {k: v for k, v in self._working_overflow.items() if k in keys}
-        super().compact_rows(keep)
+        super().compact_rows(keep_arg)
         self._working_slots[:] = [None] * self.capacity
         self._working_slots[:len(kept_slots)] = kept_slots
         self._working_overflow = kept_overflow

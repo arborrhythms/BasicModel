@@ -719,9 +719,15 @@ class ThoughtConceptualCapability:
         """Independent lane magnitudes; form directions carry no negative pole."""
         form = object.__getattribute__(self, '_ThoughtConceptualCapability__form_width')
         if form == self.width:
-            return dict(value=value.detach(), support_true=float(value.norm().clamp(0, 1)), support_false=0.)
+            norm = value.norm().clamp(0, 1).detach()
+            return dict(value=value.detach(),
+                        support_true=norm if norm.device.type != 'cpu' else float(norm),
+                        support_false=0.)
         positive, negative = value[form:].chunk(2, -1)
-        st, sf = torch.stack((positive.norm(), negative.norm())).clamp(0, 1).tolist()
+        pair = torch.stack((positive.norm(), negative.norm())).clamp(0, 1).detach()
+        if pair.device.type != 'cpu':
+            return dict(value=value.detach(), support_true=pair[0], support_false=pair[1])
+        st, sf = pair.tolist()
         return dict(value=value.detach(), support_true=float(st), support_false=float(sf))
 
     def negate(self, value):

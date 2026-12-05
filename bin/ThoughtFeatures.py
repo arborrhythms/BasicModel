@@ -94,8 +94,15 @@ def attend_meanings(query, records, *, incomplete=False, reader=None, work=None,
         mask = meaning.role_mask.to(roles)
         roles = roles * mask[:, None]
         keys.append(roles.reshape(-1))
-        values.append(torch.cat((roles.reshape(-1), mask, roles.new_tensor(
-            [meaning.polarity, float(trust), 1., float(incomplete)]))))
+        trust_t = (trust.detach().to(device=roles.device, dtype=roles.dtype)
+                   if torch.is_tensor(trust) else roles.new_tensor(float(trust)))
+        tail = torch.stack((
+            roles.new_tensor(float(meaning.polarity)),
+            trust_t,
+            roles.new_tensor(1.),
+            roles.new_tensor(float(incomplete)),
+        ))
+        values.append(torch.cat((roles.reshape(-1), mask, tail)))
     keys = torch.stack(keys)
     q = (query.roles * query.role_mask.to(query.roles)[:, None]).reshape(-1)
     scores = F.normalize(keys, dim=-1) @ F.normalize(q, dim=0)

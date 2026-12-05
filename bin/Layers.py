@@ -6647,6 +6647,7 @@ class SelectedSigma(Layer):
         self.upper_between = upper_between.to(device)
         self.live_places = live_places.to(device)
         self.slot_diagonal = slot_diagonal.to(device)
+        self._record_cpu_buf('entry_row', torch.arange(nO).repeat_interleave(K))
         for buf_name in ('holder', 'symbol_slot', 'place_negated', 'place_kind', 'place_source',
                          'place_target', 'upper_places', 'lower_places', 'upper_between',
                          'live_places', 'slot_diagonal'):
@@ -7228,7 +7229,11 @@ class SelectedSigma(Layer):
                     & (self.contrary_adjustment().detach()[places] == 0) & (places % self.K > 0)]
         if not len(at):
             return 0
+        at_cpu = at.detach().to('cpu')
+        table_cpu = self._cpu_buf('table').clone()
+        table_cpu.view(-1)[at_cpu] = -1
         self.table.view(-1)[at] = -1
+        self._record_cpu_buf('table', table_cpu)
         self.value.data[at.to(self.value.device)] = 0.
         self._place()
         return len(at)
@@ -7674,6 +7679,7 @@ class SelectedSigma(Layer):
         )
         layout = {k: (v.to(device) if torch.is_tensor(v) else v) for k, v in cpu_layout.items()}
         layout['device'] = device
+        self.__dict__['_compact_act_uniq_owners_cpu'] = act_uniq_owners
         return layout
 
     @torch.no_grad()
@@ -8169,6 +8175,7 @@ class WiringSpace(Layer):
         self.symbols = nn.Parameter(Layer.random_start((self.nInput, self.dim), scale=1.))
         self.concepts = nn.Parameter(Layer.random_start((self.nOutput, self.dim), scale=1.))
         self._reads = []
+        self._pending_reads = []
 
     def _save_to_state_dict(self, destination, prefix, keep_vars):
         if not self._sidecar_owned:
@@ -8190,6 +8197,27 @@ class WiringSpace(Layer):
         self._reads.append((concepts.detach(), symbols.detach(), weights.detach().float()))
         del self._reads[:-self.READS]
 
+    @torch.no_grad()
+    def observe_deferred(self, concepts, symbols, weights, sizes):
+        """Stage a sentence-read observation without host synchronization."""
+        if not concepts.numel():
+            return
+        pending = self.__dict__.setdefault('_pending_reads', [])
+        pending.append((concepts.detach(), symbols.detach(), weights.detach().float(), sizes.detach().amax()))
+        del pending[:-self.READS * 4]
+
+    @torch.no_grad()
+    def flush_pending_reads(self):
+        pending = self.__dict__.get('_pending_reads')
+        if not pending:
+            return
+        items = list(pending)
+        pending.clear()
+        flags = (torch.stack([item[3] for item in items]) > 0).tolist()
+        for (concepts, symbols, weights, _), active in zip(items, flags, strict=True):
+            if active:
+                self.observe(concepts, symbols, weights)
+
     def _pairs(self, concepts, symbols, weights):
         """Each positive pair's ``softplus(d^2)`` (``-log sigma(-d^2)``) and
         its negatives' ``softplus(-d^2)``, weighed by the pair's weight, over
@@ -8210,6 +8238,7 @@ class WiringSpace(Layer):
         """The wiring's loss over the reads kept since the last loss (which
         it empties) and the stated pairs ``stated`` (``(concepts [M],
         symbols [M])``); ``None`` where there is neither."""
+        self.flush_pending_reads()
         reads, self._reads = self._reads, []
         terms = []
         if reads:
@@ -8486,7 +8515,15 @@ class OrderZeroWiring(nn.Module):
         symbols = self.wiring.symbols.detach()
         concepts = self.wiring.concepts.detach()
         admitted = self._admitted()
-        admitted_cpu = admitted.detach() if admitted.device.type == 'cpu' else admitted.detach().to('cpu')
+        if admitted.device.type == 'cpu':
+            admitted_cpu = admitted.detach()
+        else:
+            cache = self.__dict__.get('_admitted_cpu_cache')
+            if cache is not None and cache[0] is admitted and cache[1] == admitted._version:
+                admitted_cpu = cache[2]
+            else:
+                admitted_cpu = admitted.detach().to('cpu')
+                self.__dict__['_admitted_cpu_cache'] = (admitted, admitted._version, admitted_cpu)
         orders = torch.where(admitted_cpu, 0, -1)
         sigma.release_zeros(rows)
         for lo in range(0, len(rows), self.CHUNK):
@@ -9852,6 +9889,7 @@ class ConceptStore(Layer):
         period's reassignment of owners among them)."""
         optimizer = self._optimizer if optimizer is None else optimizer
         self.reading = False
+        self.wiring.flush_pending_reads()
         if self._has_pending_renew:
             self._has_pending_renew = False
             moved = self._pending_renew.clone()
@@ -9884,26 +9922,6 @@ class ConceptStore(Layer):
             held = self.__dict__['_listed'] = (stamp, listed[:self.nSymbols])
         return held[1]
 
-    def _nearest_symbols_all(self, K, device):
-        """Cached ``[nOutput, K]`` nearest symbols for every concept row."""
-        c = self.wiring.concepts
-        sym = self.wiring.symbols
-        dev = torch.device(device)
-        dev_key = (dev.type, 0 if dev.index is None else dev.index)
-        key = (id(c), c._version, id(sym), sym._version, int(K), dev_key)
-        cache = self.__dict__.get('_nearest_symbols_cache')
-        if cache is not None and cache[0] == key:
-            return cache[1]
-        q_all = c.detach()
-        sym_all = sym.detach()
-        q_chunk = max(1, (1 << 22) // max(1, self.nSymbols))
-        near_all = torch.cat([
-            torch.cdist(q_all[lo:lo + q_chunk], sym_all).topk(K, dim=1, largest=False).indices
-            for lo in range(0, q_all.shape[0], q_chunk)
-        ], dim=0).to(dev)
-        self.__dict__['_nearest_symbols_cache'] = (key, near_all)
-        return near_all
-
     @torch.no_grad()
     def _observe(self, order, sigma, values, symbols, rows, sums):
         """A read of ``order``'s Sigma that keeps a gradient. For the
@@ -9929,7 +9947,7 @@ class ConceptStore(Layer):
         R = rows.shape[0]
         live = (rows >= 0) & (rows < sigma.nOutput)
         sizes = torch.where(live, sizes, 0.)
-        if not bool((sizes > 0).any()):
+        if not self.reading and not bool((sizes > 0).any()):
             return
         local = rows.clamp(0, sigma.nOutput - 1)
         if callable(values):
@@ -9953,7 +9971,11 @@ class ConceptStore(Layer):
         top, held = floating.topk(M, dim=0)                                               # [M, B]
         weight = sizes[..., None] * top.T[None].to(sizes)
         concepts = (start + local)[..., None].expand(R, B, M)
-        self.wiring.observe(concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1))
+        if self.reading:
+            self.wiring.observe_deferred(
+                concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1), sizes)
+        else:
+            self.wiring.observe(concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1))
         # The owners' evidence: accumulate branchlessly without nonzero/unique stalls.
         if not self._candidates_ready:
             self.refresh_candidates()
@@ -9969,7 +9991,14 @@ class ConceptStore(Layer):
         w_parts.append(torch.where(l_mask, sizes_flat[:, None], 0.).reshape(-1))
         K = min(sigma.K, self.nSymbols)
         if K:
-            near = self._nearest_symbols_all(K, sizes.device).index_select(0, start + local_flat)  # [N, K]
+            c_all = self.wiring.concepts.detach()
+            sym_all = self.wiring.symbols.detach()
+            q = c_all.index_select(0, (start + local_flat).to(c_all.device))
+            q_chunk = max(1, (1 << 21) // max(1, self.nSymbols))
+            near = torch.cat([
+                torch.cdist(q[lo:lo + q_chunk], sym_all).topk(K, dim=1, largest=False).indices
+                for lo in range(0, q.shape[0], q_chunk)
+            ], dim=0).to(sizes.device)
             unlisted = (~self._in_lists()).to(sizes.device)
             n_mask = unlisted[near]
             sym_parts.append(near.reshape(-1))
@@ -10309,7 +10338,9 @@ class ConceptStore(Layer):
         n_inp = self.nInput
         for s in self.orders:
             u = s._compact_layout(dev)['act_uniq_owners']
-            u_cpu = u.detach() if u.device.type == 'cpu' else u.detach().to('cpu')
+            u_cpu = s.__dict__.get('_compact_act_uniq_owners_cpu')
+            if u_cpu is None or u_cpu.shape[0] != u.shape[0]:
+                u_cpu = u.detach() if u.device.type == 'cpu' else u.detach().to('cpu')
             if u_cpu.shape[0]:
                 parts.append(u_cpu[u_cpu < n_inp])
         if parts:

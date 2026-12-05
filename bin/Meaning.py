@@ -359,6 +359,7 @@ class ConceptualMeaning:
         host_flags = self.__dict__.get("_role_mask_host")
         if host_flags is not None and not torch.compiler.is_compiling():
             cloned_mask._role_mask_host = host_flags
+            object.__setattr__(result, '_role_mask_host', host_flags)
         object.__setattr__(result, 'role_mask', cloned_mask)
         return result
 
@@ -403,9 +404,13 @@ class ConceptualMeaning:
 
     def detached(self):
         from SentenceBoundary import detached
-        return type(self)(self.roles.detach(), self.role_mask, **self.metadata(),
-                          constituents=tuple(child.detached() for child in self.constituents),
-                          extension=detached(self.extension))
+        out = type(self)(self.roles.detach(), self.role_mask, **self.metadata(),
+                         constituents=tuple(child.detached() for child in self.constituents),
+                         extension=detached(self.extension))
+        host_flags = self.__dict__.get("_role_mask_host")
+        if host_flags is not None:
+            object.__setattr__(out, "_role_mask_host", host_flags)
+        return out
 
 
 def symbol_identities(meaning):

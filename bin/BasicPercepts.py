@@ -739,16 +739,16 @@ class BasicPercepts(nn.Module):
     def when_entries(self):
         return self.entries.when_entries
 
-    def part_codes(self, references):
-        return self._boundary_codes(references, whole=False)
+    def part_codes(self, references, *, kind_hint=None):
+        return self._boundary_codes(references, whole=False, kind_hint=kind_hint)
 
     def is_value(self, row):
         """Whether ``row`` is a basic percept of intensity, a pixel's row."""
         parts = self.occurrences[int(row)][0]
         return bool(parts) and min(parts) < -self.identity_width and int(row) not in self.things
 
-    def whole_codes(self, references):
-        return self._boundary_codes(references, whole=True)
+    def whole_codes(self, references, *, kind_hint=None):
+        return self._boundary_codes(references, whole=True, kind_hint=kind_hint)
 
     def value_bin(self, felt, width):
         """The bin of a felt value among ``width`` bins: the run, among

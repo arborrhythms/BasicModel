@@ -167,7 +167,11 @@ class EntryRead:
             from Extension import Node
             from EpisodicMemory import entry_set
             meaning = replace(meaning, extension=(Node(entry_set(self, location)),))
-        retain(stm, meaning, tuple(when.tolist()), stream,
-               int(index[stream]), pair=frame['evidence'])
+        when_vals = tuple(when.tolist())
+        idx_val = int(index[stream])
+        retain(stm, meaning, when_vals, stream,
+               idx_val, pair=frame['evidence'])
         stm.set_state(state)
+        from ThoughtChunks import _update_meta_cache_slot
+        _update_meta_cache_slot(stm, stm.state, stream, idx_val, when_vals, frame['evidence'])
         return tuple(dict.fromkeys(missing))

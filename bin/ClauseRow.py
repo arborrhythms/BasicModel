@@ -241,31 +241,75 @@ class ClauseRows:
         alloc = _concept_alloc_of(owner)
         left, right = self.parts.references(symbol)
         pos_t, neg_t = self.parts.evidence(symbol)
-        scalars = [pos_t, neg_t]
+        scalar_vals = [
+            float(pos_t.item()) if torch.is_tensor(pos_t) and pos_t.device.type == 'cpu' else None,
+            float(neg_t.item()) if torch.is_tensor(neg_t) and neg_t.device.type == 'cpu' else None,
+        ]
+        dev_checks = []
+        dev_targets = []
+        if scalar_vals[0] is None:
+            dev_checks.append(pos_t.detach().to(self.slots.device, dtype=torch.float32) if torch.is_tensor(pos_t) else self.slots.new_tensor(pos_t, dtype=torch.float32))
+            dev_targets.append(('scalar', 0))
+        if scalar_vals[1] is None:
+            dev_checks.append(neg_t.detach().to(self.slots.device, dtype=torch.float32) if torch.is_tensor(neg_t) else self.slots.new_tensor(neg_t, dtype=torch.float32))
+            dev_targets.append(('scalar', 1))
+        slots_tensor = self.slots
+        band_state = self.__dict__.get('_part_row_band_cache')
+        band_ver = (id(slots_tensor), getattr(slots_tensor, '_version', None))
+        if band_state is None or band_state[0] != band_ver:
+            band_cache = {}
+            band_state = (band_ver, band_cache)
+            self.__dict__['_part_row_band_cache'] = band_state
+        else:
+            band_cache = band_state[1]
         ref_flags = {}
+        new_occ_rows = {}
         for reference in (left, right):
             kind, value = reference
             if kind == OCCURRENCE and reference not in ref_flags:
                 row = self.index_of_row(value)
                 if row is not None:
-                    i_time = len(scalars)
-                    scalars.append(self.entry_time(row).ne(0).any().to(pos_t))
-                    if self.when_start is not None:
-                        i_where = len(scalars)
-                        scalars.append(self.slots[row, self.when_start-WHERE_WIRES:self.when_start].ne(0).any().to(pos_t))
+                    row_i = int(row)
+                    cached = band_cache.get(row_i)
+                    i_time = len(scalar_vals)
+                    if cached is not None and (self.when_start is None or cached[1] is not None):
+                        scalar_vals.append(1.0 if cached[0] else 0.0)
+                        if self.when_start is not None:
+                            i_where = len(scalar_vals)
+                            scalar_vals.append(1.0 if cached[1] else 0.0)
+                        else:
+                            i_where = None
                     else:
-                        i_where = None
+                        scalar_vals.append(0.0)
+                        dev_checks.append(self.entry_time(row_i).ne(0).any().to(slots_tensor.device))
+                        dev_targets.append(('scalar', i_time))
+                        new_occ_rows[row_i] = [i_time, None]
+                        if self.when_start is not None:
+                            i_where = len(scalar_vals)
+                            scalar_vals.append(0.0)
+                            dev_checks.append(slots_tensor[row_i, self.when_start - WHERE_WIRES:self.when_start].ne(0).any().to(slots_tensor.device))
+                            dev_targets.append(('scalar', i_where))
+                            new_occ_rows[row_i][1] = i_where
+                        else:
+                            i_where = None
                     ref_flags[reference] = (i_time, i_where)
             elif kind == RELATION and reference not in ref_flags:
                 head = head_idea(self, value)
                 if head is not None and self.when_start is not None:
-                    i_where = len(scalars)
-                    scalars.append(head[self.when_start-WHERE_WIRES:self.when_start].ne(0).any().to(pos_t))
+                    i_where = len(scalar_vals)
+                    scalar_vals.append(0.0)
+                    dev_checks.append(head[self.when_start - WHERE_WIRES:self.when_start].ne(0).any().to(slots_tensor.device))
+                    dev_targets.append(('scalar', i_where))
                     ref_flags[reference] = (i_where,)
                 else:
                     ref_flags[reference] = (None,)
-        # Single device->host transfer for evidence pair and left/right time/where flags.
-        scalar_vals = torch.stack(scalars).tolist()
+        # Single device->host transfer for any uncached evidence pair and time/where flags.
+        if dev_checks:
+            fetched = torch.stack([c.to(torch.float32) if c.dtype != torch.float32 else c for c in dev_checks]).tolist()
+            for (_, idx), val in zip(dev_targets, fetched):
+                scalar_vals[idx] = float(val)
+            for row_i, (i_t, i_w) in new_occ_rows.items():
+                band_cache[row_i] = (bool(scalar_vals[i_t]), None if i_w is None else bool(scalar_vals[i_w]))
         pair = (scalar_vals[0], scalar_vals[1])
 
         def types(reference):

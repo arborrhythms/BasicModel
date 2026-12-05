@@ -6060,7 +6060,7 @@ class BasicModel(BaseModel):
             if not work.consume("context_record"):
                 break
             if record.meaning is not None:
-                short.append((record.meaning, record.support_true - record.support_false))
+                short.append((record.meaning, object.__getattribute__(record, "support_true") - object.__getattribute__(record, "support_false")))
         discourse = getattr(getattr(self, "symbolSpace", None), "expectation", None)
         chains = getattr(discourse, "_inter_context", ())
         if limit and row < len(chains):
@@ -6271,7 +6271,15 @@ class BasicModel(BaseModel):
         def support(value):
             value = 0.0 if value is None else value
             if torch.is_tensor(value):
-                value = value.detach().item()
+                detached_val = value.detach()
+                if detached_val.device.type != 'cpu':
+                    from Meaning import require_sentence_tensor
+                    require_sentence_tensor(
+                        torch.isfinite(detached_val) & (detached_val >= 0.0) & (detached_val <= 1.0),
+                        "selected evidence support must be in [0, 1]",
+                    )
+                    return detached_val
+                value = detached_val.item()
             value = float(value)
             if not math.isfinite(value) or not 0.0 <= value <= 1.0:
                 raise ValueError("selected evidence support must be in [0, 1]")
