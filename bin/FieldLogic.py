@@ -62,6 +62,8 @@ def reduce(poles, *, operation, dim=-2, weights=None, mask=None):
     axis = dim % poles.ndim
     if axis == poles.ndim-1:
         raise ValueError('cannot reduce the evidence lane axis')
+    if poles.shape[axis] == 0:
+        return poles.sum(axis)
     positive, negative = poles.unbind(-1)
     if weights is None:
         weights = torch.ones_like(positive)

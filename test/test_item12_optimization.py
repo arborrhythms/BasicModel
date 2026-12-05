@@ -1597,6 +1597,20 @@ def test_step5_unified_percept_bank_holds_text_and_scene(tmp_path, monkeypatch):
         assert bank.where.shape[1] > K_text
         assert bank.values is not None and (bank.values[:, :O_text] == 0).all()
         assert (bank.values[:, O_text:] > 0).any()
+        from RequestRead import place_axes
+        from SentenceLooks import look_place
+        basic = model._concept_owner().basic_percepts
+        focus = torch.tensor([O_text], device=bank.span.device)
+        at_pixel = torch.zeros_like(bank.activity)
+        at_pixel[:, O_text] = 1.
+        wide = basic.read_bank(bank, at_pixel)
+        narrow = basic.read_bank(bank, at_pixel, fixation=focus)
+        torch.testing.assert_close(narrow.where, bank.span[:, O_text:O_text+1])
+        torch.testing.assert_close(narrow.values[:, 0, 0], wide.events[:, 0, O_text])
+        assert narrow.values[..., 0].amax() > 0
+        assert place_axes(bank)[0][0][:, O_text:].abs().any()
+        torch.testing.assert_close(model.where_registry.decode(look_place(bank, at_pixel)),
+                                   bank.span[:, O_text, 0])
         occ, lanes = ImagePercepts.relations(bank)
         assert occ.shape[1] >= 2 and lanes.numel() > 0
     finally:

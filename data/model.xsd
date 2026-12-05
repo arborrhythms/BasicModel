@@ -179,6 +179,7 @@
            is divided by the square root of the inputs its unit reads. -->
       <xs:element name="sigmaStartScale" type="xs:double" minOccurs="0"/>
       <!-- Global reduction of concept evidence: 1 reduces the two piles, 0 carries both. -->
+      <xs:element name="perceptsFromIgnoto" type="xs:boolean" minOccurs="0"/>
       <xs:element name="personality" minOccurs="0" default="Basic">
         <xs:simpleType><xs:restriction base="xs:string">
           <xs:enumeration value="Basic"/><xs:enumeration value="Erasmus"/>

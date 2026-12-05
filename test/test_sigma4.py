@@ -90,3 +90,121 @@ def test_unary_stm_result_keeps_its_operand_open():
         tree = stores.close()
         torch.testing.assert_close(tree[Tree.TRUTH][0, leaf], poles)
         torch.testing.assert_close(tree[Tree.TRUTH][0, Tree.at(tree)], torch.tensor([expected]))
+
+
+def test_percept_salience_recovers_both_piles_and_excludes_a_known_input():
+    from Layers import SelectedSigma
+    from Salience import rows_asked
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    sigma = SelectedSigma(3, 1, 3)
+    sigma.negation.scale = 0.
+    sigma.select([0], [[0, 4, 2]])
+    for i in range(3):
+        sigma.set_w(i, 1.)
+    values = torch.tensor([.2, .2, .3])
+    lanes = torch.stack((values, values * 0.), -1)
+    sums = sigma.sums(lanes, torch.arange(3), [0], piles=True)
+    torch.testing.assert_close(sums, torch.tensor([[.5, .2]]))
+    actual = rows_asked(sigma, [0, 1, 2, -1], sums.tanh(), charted=True,
+                        known=(values[2:], [2]))
+    torch.testing.assert_close(actual, torch.tensor([.2, .2, 0., 0.]))
+    actual.sum().backward()
+    assert sigma.value.grad.isfinite().all()
+
+
+def test_higher_order_transpose_preserves_conflicting_input_lanes():
+    from Layers import SelectedSigma
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    sigma = SelectedSigma(2, 1, 2)
+    sigma.negation.scale = 0.
+    sigma.select([0], [[0, 1]])
+    sigma.set_w(0, 1.)
+    sigma.set_w(1, 0.)
+    source = torch.tensor([[[.4, .4]], [[.1, .8]]])
+    rows = torch.tensor([0])
+    target = sigma.sums(source, torch.arange(2), rows, piles=True)
+    cols, answer = sigma.back_lanes(target, rows)
+    torch.testing.assert_close(answer[cols == 0], source[:1])
+    torch.testing.assert_close(answer[cols == 1], torch.zeros_like(source[1:]))
+
+
+def test_sparse_routes_can_count_one_observation_for_both_piles_and_reload():
+    from Layers import SelectedSigma
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    layer = SelectedSigma(2, 1, 2)
+    layer.negation.scale = 0.
+    layer.select([0], [[0, 1]])
+    layer.set_w(0, 1.)
+    layer.set_w(1, .3)
+    with torch.no_grad():
+        layer.common[1] = torch.tensor([.2, .1])
+        layer.contrary[1] = torch.tensor([.7, 0.])
+    impulses = torch.eye(2)[None]
+    def response(model):
+        return model.sums(impulses, [1], [0], piles=True)[0]
+    expected = torch.tensor([[.5, .2], [.5, .1]])
+    actual = response(layer)
+    torch.testing.assert_close(actual, expected)
+    actual.sum().backward()
+    assert torch.all(layer.common.grad[1] > 0)
+    state = layer.state_dict()
+    other = SelectedSigma(2, 1, 2)
+    other.negation.scale = 0.
+    other.load_state_dict(state)
+    torch.testing.assert_close(response(other), expected)
+    del state['common']
+    other.load_state_dict(state)
+    torch.testing.assert_close(response(other), torch.tensor([[.3, 0.], [.4, 0.]]))
+
+
+def test_square_wiring_keeps_one_symbol_for_each_column_across_statements():
+    from Layers import ConceptStore
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    store = ConceptStore(4, 4, blocks=(2, 2))
+    assert store.square_wiring
+    before = torch.arange(store.nInput)
+    torch.testing.assert_close(store.owners, before)
+    store.state(2, 0)
+    store.state(3, 0)
+    assert store.stated[2, 0] == store.stated[3, 0]
+    store.refresh_candidates()
+    assert not store.reassign_owners().any()
+    torch.testing.assert_close(store.owners, before)
+
+
+def test_symbol_pi_log_transpose_is_the_adjoint_with_crossed_lanes():
+    from Layers import SparsePiLDU
+    pi = SparsePiLDU(2, 2, 6)
+    pi.add(0, 0, 1.)
+    pi.add(1, 1, 1.)
+    entry = pi.add(0, 1, .4)
+    pi.lane_sources[entry] = torch.tensor([1, 0])
+    x = torch.tensor([[[.4, -.2]], [[-.3, .8]]], requires_grad=True)
+    demand = torch.tensor([[[.4, .6]], [[.5, -.2]]])
+    expected, = torch.autograd.grad((pi.up(x) * demand).sum(), x)
+    torch.testing.assert_close(pi.transpose_logs(demand), expected)
+    rows, compact = pi.back_logs_at(torch.arange(2), demand, transpose=True)
+    torch.testing.assert_close(compact, expected[rows])
+
+
+def test_pivotless_percept_learns_a_static_contrary_without_a_side_selection():
+    from Layers import SelectedSigma
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    sigma = SelectedSigma(2, 1, 2, pivotless=True)
+    chosen = sigma.draw_sides([0], [[0, 1]])
+    torch.testing.assert_close(chosen, torch.tensor([[0, 1]]))
+    sigma.select([0], chosen)
+    assert sigma.diagonal(0) is None
+    with torch.no_grad():
+        sigma.value[1] = .2
+        sigma.common[1, 0] = .7
+    source = torch.tensor([[[1., 0.]]])
+    sigma.negation.scale = 0.
+    torch.testing.assert_close(sigma.sums(source, [1], [0], piles=True), torch.tensor([[[.2, .7]]]))
+    sigma.negation.scale = 1.
+    torch.testing.assert_close(sigma.sums(source[..., 0], [1], [0], presence=True), torch.tensor([[-.5]]))

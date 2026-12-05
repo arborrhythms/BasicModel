@@ -14851,13 +14851,13 @@ class ConceptualSpace(Space):
         # activation one step back (:meth:`delayed_percepts`).
         rows = capacity * (2 if self.percept_delay else 1)
         sigma = SelectedSigma(rows, concepts, int(TheXMLConfig.get('architecture.sigmaInputs')),
-                              nonlinear=self.nonlinear)
+                              nonlinear=self.nonlinear, pivotless=True)
         sigma.to(self.similarity_codebook.W.device)
         self.order_zero = sigma
         wiring = OrderZeroWiring(sigma, self._order_zero_admitted, self._order_zero_rows)
         self.order_zero_wiring = wiring.to(self.similarity_codebook.W.device)
         # A frozen concept is read as a reference and never by perception.
-        for parameter in (sigma.value, sigma.contrary):
+        for parameter in (sigma.value, sigma.contrary, sigma.common):
             self.params.append(parameter)
             parameter.register_hook(_owner_hook(type(self)._zero_frozen_entries, self))
         self.params.extend(wiring.wiring.parameters())
@@ -16024,7 +16024,7 @@ class ConceptualSpace(Space):
                 base.append(parameter)
                 seen.add(id(parameter))
         for ly in (getattr(self, "_sparse_fam", None) or {}).values():
-            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary)), *ly.wiring.parameters())
+            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary, sigma.common)), *ly.wiring.parameters())
             for value in held:
                 if id(value) not in seen:
                     seen.add(id(value))
@@ -16057,7 +16057,7 @@ class ConceptualSpace(Space):
             matrix._optimizer = optimizer
             # The symbols' Pi, a module of the store, learns its weights too.
             pi = matrix._modules.get('symbol_pi')
-            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary)), *matrix.wiring.parameters(),
+            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary, sigma.common)), *matrix.wiring.parameters(),
                           None if pi is None else pi.value):
                 if value is not None and id(value) not in owned:
                     # getOptimizer places CS feature parameters in its first
@@ -19799,7 +19799,7 @@ class WholeSpace(Space):
 
         nPercepts = inputShape[0]
 
-        self.well_known_atoms = (
+        self.well_known_atoms = ({} if TheXMLConfig.get('architecture.perceptsFromIgnoto', False) else
             {name: row for (row, (name, _cls)) in enumerate(_CANONICAL_PROPERTY_ROWS)})
         cb = getattr(self.subspace, 'what', None)
         if cb is None or not isinstance(cb, Codebook):
@@ -20214,7 +20214,7 @@ class WholeSpace(Space):
         capacity. Every weight starts off, so at first a row of input is one
         unit; the recurrence score of ``_update_boundary_predicates`` turns
         them on."""
-        self._predicate_rows = {
+        self._predicate_rows = {0: set()} if not self.well_known_atoms else {
             row: {kind} for row, (_name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS)
             if row < int(self.nVectors)}
         self.atom_level = nn.Parameter(torch.full((self._predicate_column_count(),), -4.0))
@@ -20490,14 +20490,28 @@ class WholeSpace(Space):
         basis.primitive_properties = PrimitiveProperties(
             self.nVectors, property_width=property_width if derived else 0,
             device=basis.getW().device, dtype=basis.getW().dtype)
-        for row, (_name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS):
-            if row < int(self.nVectors):
-                basis.set_property_kind(row, kind)
+        if not TheXMLConfig.get('architecture.perceptsFromIgnoto', False):
+            for row, (_name, kind) in enumerate(_CANONICAL_PROPERTY_ROWS):
+                if row < int(self.nVectors):
+                    basis.set_property_kind(row, kind)
         if derived:
             basis.enable_property_codes(identity_width=identity_width, property_width=property_width)
         basis.freeze_capacity('WholeSpace property basis')
         return basis
 
+
+    @torch.no_grad()
+    def admit_property_bytes(self, ids):
+        """Seat only delivered bytes in the universal property before their first cut."""
+        if (self.well_known_atoms or getattr(self, '_online_learning_frozen', False)
+                or not TheXMLConfig.get('architecture.perceptsFromIgnoto', False)):
+            return
+        basis = self.subspace.what.primitive_properties
+        ids = ids.flatten().unique().to(device=basis.members.device, dtype=torch.long)
+        ids = ids[(ids != 0) & ~basis.observed[0, ids]]
+        if len(ids):
+            basis.teach(0, ids, basis.members.new_ones(len(ids)), steps=1, rate=1.)
+            self.member_cut.admit(ids)
 
     def stage_analysis_spans(self, IS_concepts, *, padded=False):
         """Host-eager division of the unity into PARTS (Phase 4b).
@@ -20519,9 +20533,10 @@ class WholeSpace(Space):
             object.__setattr__(self, "_staged_unit_parent", None)
             object.__setattr__(self, "_staged_unit_clause", None)
             return None
-        spans = WholeSpace._stage_type_run_spans(self, IS_concepts, padded=padded)
         u = IS_concepts[:, 0] if IS_concepts.ndim == 3 else IS_concepts
         idx = u.detach().long().clamp(0, 255)
+        self.admit_property_bytes(idx)
+        spans = WholeSpace._stage_type_run_spans(self, IS_concepts, padded=padded)
         fine = self._device_unit_tiling(idx, padded=padded)
         object.__setattr__(self, "_staged_unit_spans", fine)
         # The coarser rungs of the ladder: the runs between the delimiters

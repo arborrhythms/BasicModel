@@ -136,20 +136,21 @@ class NumericPercepts:
             mine = (rows >= 0) & (rows < sigma.nOutput)
             y = evidence.new_zeros(sigma.nOutput, *evidence.shape[1:3]).index_copy(
                 0, rows[mine], (evidence[..., 0] - evidence[..., 1])[mine])
-            a = y.new_zeros(y.shape).index_copy(0, rows[mine], sigma.negation.unchart(
-                evidence[mine], nonlinear=sigma.nonlinear))
-            if field.sums is not None and sigma.nonlinear and sigma.negation.scale:
-                # Where a value is the chart of the sum the Sigma read, the
-                # sum: the chart's inverse loses the digits its value lost
-                # near one (and all of them at its bound).
-                sums = y.new_zeros(y.shape).index_copy(0, rows[mine], field.sums.to(y)[mine])
-                a = torch.where(torch.tanh(sums) == y, sums, a)
-            elif field.sums is not None and not sigma.negation.scale:
-                sums = field.sums.to(evidence)[mine]
-                # Definition closure can alter either lane after the read.
-                unchanged = (torch.tanh(sums) == evidence[mine]).all(-1)
-                exact = torch.where(unchanged, sums[..., 0] - sums[..., 1], a[rows[mine]])
-                a = a.index_copy(0, rows[mine], exact)
+            if sigma.negation.scale:
+                a = y.new_zeros(y.shape).index_copy(0, rows[mine], sigma.negation.unchart(
+                    evidence[mine], nonlinear=sigma.nonlinear))
+                if field.sums is not None and sigma.nonlinear:
+                    sums = y.new_zeros(y.shape).index_copy(0, rows[mine], field.sums.to(y)[mine])
+                    a = torch.where(torch.tanh(sums) == y, sums, a)
+            else:
+                from Layers import bounded_atanh, EPS_LOG
+                lanes = bounded_atanh(evidence[mine], EPS_LOG)
+                if field.sums is not None:
+                    # Closure can alter just one lane. Keep the original
+                    # unsaturated sum on every lane that was unchanged.
+                    sums = field.sums.to(evidence)[mine]
+                    lanes = torch.where(sums.tanh() == evidence[mine], sums, lanes)
+                a = evidence.new_zeros(sigma.nOutput, *evidence.shape[1:]).index_copy(0, rows[mine], lanes)
             # The basic percepts the Sigma reads: each of intensity, then each
             # thing; a row that holds no basic percept (not admitted, or with
             # no occurrence) is neither a value nor a thing.
@@ -162,7 +163,8 @@ class NumericPercepts:
             if felt or things:
                 # The inputs one step back are given, not reconstructed.
                 from Salience import past
-                degree = clamp_activation(sigma.back_rows(a.to(sigma.value), felt + things,
+                descend = sigma.back_rows if sigma.negation.scale else sigma.back_presence
+                degree = clamp_activation(descend(a.to(sigma.value), felt + things,
                                                           past(owner, y.to(sigma.value))), 0., 1.)
                 if felt:
                     codes = basic.felt(felt).to(degree)

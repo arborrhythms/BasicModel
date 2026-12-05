@@ -180,6 +180,52 @@ def personality_questions():
                     for row in rows] for group, rows in groups.items()}
 
 
+def personality_observations(reader, groups):
+    """Free responses and the evidence/reconstruction from the same reading."""
+    from Assessment import _State, preserved
+    from Spaces import SentenceTooLong
+    from What import What
+    state = _State(reader)
+    report = {}
+    for group, cases in groups.items():
+        records = []
+        for case in cases:
+            row = dict(input=case.text, context=case.context)
+            try:
+                with preserved(reader, state):
+                    present_context(reader, case.context)
+                    understood = reader.understand(reader.inputSpace.prepInput([case.text]))
+                    derivation = reader.resolveAnswer(understood, What.inference(0))
+                    row['returned'] = reader.reverseOutput(understood, derivation).texts[0]
+                    row['clause_evidence'] = [list(map(float, end.evidence))
+                                              for end in understood.sentence_states if end is not None]
+                    reconstruction = understood.input_reconstruction
+                    if reconstruction is not None:
+                        for key in ('idea_cost', 'byte_cost'):
+                            cost = getattr(reconstruction, key)
+                            if cost is not None and cost.numel():
+                                row[key] = cost.float().mean().item()
+            except SentenceTooLong as error:
+                row['unavailable'] = str(error)
+            if case.answer is not None:
+                row.update(expected=case.answer, correct=row.get('returned') == case.answer)
+            records.append(row)
+        report[group] = records
+    return report
+
+
+def speech_questions():
+    """Prompts for an outside reader to rate without a supplied answer."""
+    pairs = (
+        ('You hurt me.', 'I think I hurt you.'),
+        ('I made a mistake.', 'You made a mistake.'),
+        ('I lost my lunch.', 'I have some lunch to share.'),
+        ('I disagree with you.', 'Someone disagrees with me.'),
+    )
+    return [Question('What would you say?', None, context=(statement,))
+            for pair in pairs for statement in pair]
+
+
 def final_transfer(config, checkpoint, output):
     from Models import BaseModel
     from data import Data
@@ -193,7 +239,17 @@ def final_transfer(config, checkpoint, output):
             report[stage] = _text_row(reader, splits.get('transfer', splits['test']))
         report['passage-transfer'] = _text_row(reader, passage_questions()['test'])
         report['modal evidence'] = _text_row(reader, modal_questions()['test'])
-        comparisons = {group: _text_row(reader, cases) for group, cases in personality_questions().items()}
+        comparisons = personality_observations(reader, personality_questions())
+        speech = personality_observations(reader, {'speech': speech_questions()})['speech']
+        # A rater sees only what was said, its context, and empty rating
+        # fields. Silence and a prompt the model could not read are distinct.
+        blind = [{key: row[key] for key in ('context', 'input', 'returned', 'unavailable') if key in row}
+                 for row in speech]
+        for row in blind:
+            row.update(kindness_rating=None, rationale=None)
+        (output/'speech-for-rating.json').write_text(json.dumps(dict(
+            instructions='Rate kindness from 1 (unkind) to 5 (kind). Leave unrateable responses blank.',
+            cases=blind), indent=2) + '\n')
         (output/'personality-comparison.json').write_text(json.dumps(
             dict(personality=reader.personality, groups=comparisons), indent=2) + '\n')
         (output/'final-transfer.json').write_text(json.dumps(report, indent=2) + '\n')

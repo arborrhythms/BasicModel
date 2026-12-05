@@ -99,6 +99,7 @@ def close(owner, rows, evidence, percepts=None):
     positions = {int(row): i for i, row in enumerate(rows)}
     values = store.values
     adjustments = store.contrary_adjustments
+    common = store.common_evidence
     definitions = {row: [] for row in positions}
     # The entries on concepts one step back (item 1.4): ``(source, index)``.
     delayed = {row: [] for row in positions}
@@ -112,7 +113,8 @@ def close(owner, rows, evidence, percepts=None):
     if values is not None and entries:
         indices = torch.tensor([entry[2] for entry in entries], device=values.device)
         active = (values.detach().index_select(0, indices).ne(0) |
-                  adjustments.detach().index_select(0, indices).ne(0)).tolist()
+                  adjustments.detach().index_select(0, indices).ne(0) |
+                  common.detach().index_select(0, indices).ne(0).any(-1)).tolist()
         for (row, column, index), enabled in zip(entries, active, strict=True):
             if enabled and behind is not None and behind(column) is not None:
                 delayed[row].append((behind(column), index))
@@ -177,7 +179,10 @@ def close(owner, rows, evidence, percepts=None):
                         total = total + (shift * pairs[..., 1]).sum(0)
                     else:
                         w = weight.reshape_as(shift)
-                        total = counted_lanes(pairs, lane_coefficients(w, shift)).sum(0)
+                        overlap = common.index_select(0, indices).to(value).reshape(
+                            len(indices), *([1] * (pairs.ndim - 2)), 2)
+                        total = (counted_lanes(pairs, lane_coefficients(w, shift))
+                                 + (pairs * overlap).sum(-1, keepdim=True)).sum(0)
                 if bound:
                     indices = torch.tensor([i for i, _ in bound], device=percepts[0].device)
                     presence = percepts[0].index_select(0, indices)[..., 0].to(value)
@@ -239,6 +244,7 @@ def stimulate(owner, point, *, order=0, where=None, when=None):
                             codebook=owner.similarity_codebook, lane=1)
         direct[compared] = torch.stack((positive, negative), -1).to(direct)
     # Percept collections share the native boundary reader before closure.
+    collections = {}
     if hasattr(owner, 'basic_percepts'):
         from PerceptCollections import read
         collections = read(owner, point)
@@ -251,7 +257,19 @@ def stimulate(owner, point, *, order=0, where=None, when=None):
         where = torch.zeros(B, E, 2, device=point.device, dtype=torch.long)
     if when is None:
         when = torch.zeros_like(where)
-    ids = torch.tensor([owner.concept_id_at_row(row) for row in rows], device=point.device, dtype=torch.long)
+    # Raised seats can carry the same concept as its original seat. They
+    # take part in closure above, but a published field has one entry per
+    # identity. Use the declared percept boundary for a native collection.
+    names = [owner.concept_id_at_row(row) for row in rows]
+    groups = {}
+    for index, name in enumerate(names):
+        groups.setdefault(name, []).append(index)
+    if len(names) != len(groups):
+        native_collection = {owner.concept_id_at_row(row): i for i, row in enumerate(rows)
+                             if row in collections}
+        evidence = torch.stack([evidence[native_collection[name]] if name in native_collection
+                                else evidence[indices].amax(0) for name, indices in groups.items()])
+    ids = torch.tensor(list(groups), device=point.device, dtype=torch.long)
     return ConceptualField(ids, evidence, where, when, None)
 
 

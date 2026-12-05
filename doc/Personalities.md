@@ -185,4 +185,8 @@ to select will help demonstration of the architecture."
 
 Select a profile with `architecture.personality`. The held-out questions in
 `data/math/personality-comparison.json` are scored during final transfer.
+The report records the generated answer, clause evidence and the available
+idea and byte reconstruction costs from the same read. Final transfer also
+writes `speech-for-rating.json`, containing paired contexts, free responses,
+and blank fields for an outside reader’s kindness rating and rationale.
 Comparing trained profiles requires a separate course run for each profile.

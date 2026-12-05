@@ -193,7 +193,7 @@ def table_of(bank, index, filled):
     chosen = span.gather(1, index[..., None].expand(-1, -1, 2))
     if bank.registry is not None:
         start = torch.where(filled, chosen[..., 0], -1)
-        wires = bank.registry.encode('text', start).to(table)
+        wires = bank.registry.band(start).to(table)
         lanes = torch.stack((wires, 1 - wires), -1) * filled[..., None, None]
         table = muxed(what_of(table, bank.width),
                       torch.cat((lanes, wires_of(table, bank.width)[..., wires.shape[-1]:, :]), -2))
@@ -2346,8 +2346,27 @@ class BasicPercepts(nn.Module):
                 image_offset=None,
             )
             if look is not None or fixation is not None:
-                text_act = None if activity is None else activity[:, :O_text]
-                return self.read_bank(text_bank, text_act, look=look, fixation=fixation)
+                # A fixation may be a pixel, a word, or a larger part. Gather
+                # its occurrences from the same readings as the opening.
+                wide = self.read_bank(bank, activity)
+                look = attended(bank) if look is None else look
+                events = wide.events.gather(2, look.index[None, ..., None].expand(
+                    wide.events.shape[0], -1, -1, 2)) * look.filled[None, ..., None]
+                if fixation is None:
+                    where, when, band = bank.where, bank.when, bank.when_band
+                else:
+                    page = torch.arange(len(fixation), device=fixation.device)
+                    chosen = fixation.clamp_min(0)
+                    where = torch.where(fixation[:, None] >= 0, bank.span[page, chosen], -1)[:, None]
+                    tick = torch.where(fixation >= 0, bank.time[page, chosen], -1)
+                    when = torch.stack((tick, tick + (tick >= 0)), -1)[:, None]
+                    band = when_of(bank.table[page, chosen], bank.width)[..., 0]
+                    band = torch.where(fixation[:, None] >= 0, band, 0.)[:, None]
+                inside, around = extent_members(look.span, where)
+                scope = (inside | around) & look.filled[:, None]
+                token = look.token if fixation is None else torch.where(scope[:, 0], 0, -1)
+                return PerceptField(bank.row_keys, scoped_max(events, scope), events, look.span,
+                    where, when, None, band, None, None, token, look.index, True, row_tensor=bank.row_ids)
             sentence = self.read_bank(text_bank, None if activity is None else activity[:, :O_text])
             B, O_total = bank.token.shape
             O_img = O_total - O_text

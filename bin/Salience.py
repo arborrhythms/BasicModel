@@ -120,27 +120,31 @@ def above(owner, concepts, *, charted=False, previous=None):
         delayed_cur = (_get_delayed() if (has_delayed and layout['act_has_delayed'])
                        else previous)
         lanes_sub = store.column_lanes_of(cols, values, delayed_cur)
-        stand_act = sigma.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
-        wanted = target_act[..., 0] - target_act[..., 1]
-        if charted and not sigma.negation.scale:
-            difference = sigma.negation.unchart(target_act, nonlinear=sigma.nonlinear) - stand_act
-        elif charted and sigma.nonlinear:
-            difference = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand_act), EPS_LOG)
-        elif charted:
-            difference = wanted - stand_act.clamp(-1., 1.)
+        if not sigma.negation.scale:
+            stand = sigma.sums(lanes_sub, cols, act_rows, piles=True)
+            target = bounded_atanh(target_act, EPS_LOG) if charted else target_act
+            residual = torch.where(active_act[..., None], target - stand, 0.)
+            changed_cols, changed_vals = sigma.back_lanes(residual, act_rows)
         else:
-            difference = wanted - stand_act
-        difference = torch.where(active_act, difference, 0.)
-        if not layout['held_uniq_owners'].shape[0]:
-            continue
-        changed_cols, changed_vals = sigma.back_sparse(difference)
+            stand = sigma.sums(lanes_sub, cols, act_rows, reduce_lanes=True)
+            wanted = target_act[..., 0] - target_act[..., 1]
+            if charted and sigma.nonlinear:
+                difference = bounded_atanh(wanted, EPS_LOG) - bounded_atanh(torch.tanh(stand), EPS_LOG)
+            elif charted:
+                difference = wanted - stand.clamp(-1., 1.)
+            else:
+                difference = wanted - stand
+            if not layout['held_uniq_owners'].shape[0]:
+                continue
+            changed_cols, signed = sigma.back_sparse(torch.where(active_act, difference, 0.))
+            changed_vals = signed_lanes(signed)
         mask = changed_cols < room
         mask_cols = mask.reshape(-1, *([1] * (changed_vals.ndim - 1)))
         c_cols = torch.where(mask, changed_cols, store.bias_column())
         c_vals = torch.where(mask_cols, changed_vals, 0.)
         # The change of each active column's value given to its lanes.
         held_sub = store.column_lanes_of(c_cols, values, None)
-        given_sub = held_sub + signed_lanes(c_vals)
+        given_sub = (held_sub + c_vals).clamp_min(0.)
         # The symbols' Pi undone in the log domain, from each active symbol's
         # lanes as they stand to the lanes given.
         logs_sub = torch.where(
@@ -148,7 +152,8 @@ def above(owner, concepts, *, charted=False, previous=None):
             torch.log(given_sub.clamp_min(tiny)) - torch.log(held_sub.clamp_min(tiny)),
             0.,
         )
-        in_rows, moved_sub = pi.back_logs_at(torch.where(mask, changed_cols, -1), logs_sub)
+        in_rows, moved_sub = pi.back_logs_at(torch.where(mask, changed_cols, -1), logs_sub,
+                                            transpose=not sigma.negation.scale)
         if in_rows.shape[0]:
             if compiling:
                 valid = (in_rows >= 0) & (in_rows < room)
@@ -184,6 +189,11 @@ def rows_asked(sigma, rows, concepts, *, charted=False, known=None):
         if not R:
             return concepts.new_zeros(R, *concepts.shape[1:-1])
     n = min(len(concepts), sigma.nOutput)
+    if not sigma.negation.scale:
+        from Layers import bounded_atanh, EPS_LOG
+        sums = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:])
+        sums[:n] = bounded_atanh(concepts[:n], EPS_LOG) if charted else concepts[:n]
+        return sigma.back_presence(sums, rows, known)
     every = concepts.new_zeros(sigma.nOutput, *concepts.shape[1:-1])
     if charted:
         every[:n] = sigma.negation.unchart(concepts[:n], nonlinear=sigma.nonlinear)

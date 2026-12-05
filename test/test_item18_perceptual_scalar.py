@@ -107,6 +107,19 @@ def test_point_and_native_read_share_the_collection_boundaries(named_scalar_mode
     word = owner.interpret.word_for_form('alpha')
     row = store.append_idea(code(owner, 3.))
     observe(owner, word, 3., store.occurrence_of(row), stream=0)
+    # Compare the two readers at the declared unit weights used by the
+    # independent boundary calculation below. The shared fixture trains
+    # the concept before the comparison, which can suppress an endpoint.
+    from PerceptCollections import definitions
+    from symbol_fixtures import write_place
+    concept_row = owner._concept_row_of(objects['alpha'])
+    sigma = owner.install_order_zero()
+    members = [percept for percept, _ in definitions(owner)[concept_row]]
+    for percept in members:
+        place = sigma.find(concept_row, percept)
+        with torch.no_grad():
+            sigma.common[place].zero_()
+        write_place(sigma, concept_row, percept, 1.)
     for value in (.5, 1., 2., 3., 4.):
         point = code(owner, value)[None, None]
         native, projected = reading(owner, point), stimulate(owner, point)
@@ -120,7 +133,6 @@ def test_point_and_native_read_share_the_collection_boundaries(named_scalar_mode
         # The collection's boundaries are read at its basic percepts: each
         # member's two boundaries at the point, generalized, then required.
         basic = owner.basic_percepts
-        members = owner.concept_percepts(owner._concept_row_of(objects['alpha']))
         bounds = basic.read_points(point, members)
         collection = basic.read_collection(bounds, torch.ones(len(members)).to(bounds))
         torch.testing.assert_close(collection[0, 0].to(torch.float32), torch.tensor(expected))

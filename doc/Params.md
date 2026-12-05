@@ -992,6 +992,17 @@ closes it (`STMChunks.request_view`). It is read through its own weight
 (`RequestRead.stack_weight`), which starts at zero, so that at the start the
 request is what it is without the stack; a checkpoint without the weight
 loads it at zero. Each path of a sentence reads its own STM.
+`architecture.perceptsFromIgnoto` starts a new character property inventory
+with no examples. A delivered byte enters the universal property before the
+first cut. A subsequent property split learns which child holds that byte.
+The explicit false setting restores the taught character classes used by
+older fixtures.
+
+`architecture.floatingSymbolsPerColumn` defaults to one. Each symbol reads
+one fixed column, and many concepts can select the same symbol. A larger
+configured count preserves the learned floating-owner scheme for models
+trained at that width.
+
 `architecture.ideaTransitions` (false) records the sequence links of item 1.4
 (Alec, 2026-11-27: "the idea store has a graph of transitions which is not
 yet mined"): true, each idea kept in the idea store (`LTM0`) at a sentence's

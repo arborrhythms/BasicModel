@@ -1317,10 +1317,10 @@ def look_place(bank, activity):
     start = bank.span[..., 0]
     passed = (share > 0) & (bank.span[..., 1] > start)
     # One place past every occurrence, so that a bank of none has a least.
-    beyond = start.new_full((len(start), 1), bank.surface_width + 1)
+    beyond = start.new_full((len(start), 1), bank.registry.capacity)
     least = torch.cat((torch.where(passed, start, beyond), beyond), -1).amin(-1)
     weight = F.pad(torch.where(passed & (start == least[:, None]), share, 0.), (0, 1)).amax(-1)
-    wires = bank.registry.encode('text', torch.where(passed.any(-1), least, -1)).to(share)
+    wires = bank.registry.band(torch.where(passed.any(-1), least, -1)).to(share)
     return wires * (1 + weight - weight.detach())[:, None]
 
 
