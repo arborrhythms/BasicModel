@@ -7207,7 +7207,8 @@ class OperationSelectionLayer(nn.Module):
                 rounds_left=None, load_depth=None, reference_data=None,
                 previous_unary=None, stop_exact=None, operand_activations=None,
                 operand_content_activations=None, operand_identities=None, operand_orders=None, policy_grad=True,
-                expectation_prime=None, candidate_orders=None, closing=False, symbol_read=None, swap_ready=None):
+                expectation_prime=None, candidate_orders=None, closing=False, symbol_read=None, swap_ready=None,
+                only_rule=None):
         """One choice over the rules at the end of the vine (plan 2026-12-03,
         3.2 and 3.4): a binary rule needs the last two entries, a unary rule
         the last, and swap a node a binary rule made anywhere in the tree
@@ -7383,6 +7384,21 @@ class OperationSelectionLayer(nn.Module):
         # In a small STM a relative row can fit while the next-word slot is
         # still occupied. Early STOP must also satisfy the phase allowance.
         stop = stop.masked_fill((depth > limit) | needs_reduction | deadline, -torch.inf)
+        if only_rule is not None:
+            # The round has taken its rule from the one menu
+            # (``only_rule``: its kind, 1 binary or 2 unary, 0 none, and its
+            # place among its kind's rules, each ``[B]``): every other rule is
+            # off this choice, and so is stopping where the rule can be taken.
+            # Which of the rule's variants is taken is still this choice's.
+            kind, local = (value.to(x.device) for value in only_rule)
+            demanded = kind > 0
+            keep_binary = (kind == 1)[:, None, None] & (bi.to(x.device)[None, None] == local[:, None, None])
+            keep_unary = (kind == 2)[:, None, None] & (ui.to(x.device)[None, None] == local[:, None, None])
+            binary_scores = binary_scores.masked_fill(demanded[:, None, None] & ~keep_binary, -torch.inf)
+            unary_scores = unary_scores.masked_fill(demanded[:, None, None] & ~keep_unary, -torch.inf)
+            possible = (torch.isfinite(binary_scores).flatten(1).any(-1)
+                        | torch.isfinite(unary_scores).flatten(1).any(-1))
+            stop = stop.masked_fill(demanded & possible, -torch.inf)
         logits = torch.cat((binary_scores.reshape(B, -1),
                             unary_scores.reshape(B, -1), stop[:, None]), -1)
         # Credit always uses the model's own distribution over legal actions.
@@ -12206,8 +12222,11 @@ class LanguageSpace(nn.Module):
                          sample=True, masked_action=None,
                          allowance=None, rounds_left=None, reference_scope=None,
                          previous_unary=None, policy_grad=True, lesson_slot=None, occupation=None,
-                         form_spans=None, case_state=None, closing=False, symbol_read=None):
-        """The shared compose layer reads the two newest stack chunks."""
+                         form_spans=None, case_state=None, closing=False, symbol_read=None, only_rule=None):
+        """The shared compose layer reads the two newest stack chunks.
+        ``only_rule``: the rule the loop's round took from the one menu (its
+        kind and its place among its kind's rules, each ``[B]``; kind 0
+        none), the one rule this choice may take."""
         from Memory import STMChunks
         original = state
         # The source band is retained in STM. Grammar reads its age in this
@@ -12373,7 +12392,8 @@ class LanguageSpace(nn.Module):
             operand_orders=state[2].gather(1, source), policy_grad=policy_grad,
             previous_unary=(None if previous_unary is None else previous_unary.gather(1, source)),
             op_prior=op_prior, grammar_context=structural_context, reference_data=references,
-            swap_ready=(STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1))
+            swap_ready=(STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1),
+            only_rule=only_rule)
         from ReferenceContext import composition_orders
         arguments['candidate_orders'] = composition_orders(
             state[2].gather(1, source), denotations,
