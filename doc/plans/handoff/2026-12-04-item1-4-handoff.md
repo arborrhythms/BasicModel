@@ -62,8 +62,32 @@ The order of work, and where it stands:
    (`2026-12-04-new-proposal-for-language.md`): an operator with an argument open is read as
    pending; no word class is given. Not done: prefix follows the order the words were read,
    not the order of application; node values mix the two evidence lanes.
-4. **The loop takes operators from the menu**, and the structures above are retired. Not
-   started; what a compose round writes today is in item 4 below.
+4. **The loop takes operators from the menu**, and the structures above are retired. Begun.
+   The way chosen keeps every reader of a compose round working while the loop takes over
+   the choice, so that each structure can then be retired with its own test:
+   - (i) done: a compose choice can be given the one rule the round took
+     (`only_rule` of `LanguageSpace.choose_operation` and `OperationSelectionLayer.forward`:
+     the rule's kind and its place among its kind's rules; every other rule and stopping are
+     off the choice; which of the rule's variants is taken stays the choice's;
+     `test_item14_one_menu::test_a_round_that_took_its_rule_leaves_the_choice_that_rule_alone`).
+   - (ii) not done: `stage_cs_lang` (`bin/Models.py`) runs a given range of a word's three
+     rounds or of the closing rounds, with `only_rule`, and with none a word's arrival
+     deposits its word and takes no round. Four places: the compiled word loop
+     (`_word_cond`/`_word_body`), the compiled closing loop (`_close_cond`/`_close_body`),
+     and the two eager loops (`for round_index in range(...)`, `for closing_index in
+     range(...)`); each calls `choose_operation`. A round with no word is the closing's NULL
+     payload (`at_close=True`: `write_word` zero, nothing pushed).
+   - (iii) not done: the round's choice (`OperationSelectionLayer.choose_look`) scores the
+     compose rules' columns of the menu with `LanguageSpace.needs`; where a row takes a rule,
+     `Looks._run_compose_loop`'s body calls a new entry of `Looks.compose_state` beside
+     `arrive`, which runs one round of (ii) at the row's next slot: the current word's next
+     of its three, else (no word left) the next closing slot. A row with no slot free is
+     offered no rule. The sentence's close runs no closing round.
+   - The risk is the fork of explored paths (`SentenceFork`): it replays and departs by
+     slot (`round_visits`, `resume`, `record`, `mask`), and `open_compose_loop` carries its
+     state through the loop with a budget of closing rounds. (ii) and (iii) must keep a
+     departure at a slot meaning what it means now.
+   What a compose round writes today is in item 4 below.
 
 ## Left, in order
 
