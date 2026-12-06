@@ -1,0 +1,19 @@
+# Item 1.4 test speed and regression report
+
+The handoff baseline is `a5f47b11e0`. Cache implementation and tests are in `67bea2641b`.
+
+## Taught-cut cache
+
+The lesson still runs through `teach()` on a cold build. After it passes both word and closing-mark checks, the builder saves the CPU tensors `atom_level` and `members` under `~/.cache/basicmodel/taught-cut/<sha256>.pt`. Each process computes the key from its checkout. A per-key file lock serializes misses. The writer closes a temporary file in the cache directory and atomically replaces the target. A reader checks the embedded key and SHA-256 payload checksum before invoking the tensor-only PyTorch loader.
+
+The key covers the relative names and file contents of every Python file under `bin/` and every top-level `test/*.py`. This includes the teacher, its eager reading fixture, the canonical model factory, and its imported benchmarking helper. Under `data/` it includes top-level XML, XSD, grammar and JSON files and the contents of `lessons/` and `assessment/`. The factory reads `BasicModel.xml`, loads `model.xml` defaults and validates against `model.xsd`. It derives its temporary point-only grammar from `complete.grammar`. The default configuration names `grammar_wording.json`, and operator availability reads the age chart. The lesson presents its own strings and disables checkpoint loading.
+
+The runtime component includes Python, OS release and architecture, PyTorch version and build configuration, NumPy version, default tensor dtype, thread counts, deterministic-algorithm setting, and the model and numerical environment prefixes listed in `_cache_key`. Building is unseeded. A cache hit reuses one successful realization.
+
+**Stale-file and race checks.** Eight local tests passed. Seven parametrized changes independently covered model code, canonical XML, XSD, grammar, age chart, fixture and teacher source. Each copied an old file to the new key’s filename and made deserialization fail the test if called. The worker rebuilt it and a subsequent call loaded the replacement. The eighth test exercised concurrent misses. A separate check with two spawned Python processes observed one builder and identical loaded values.
+
+## Compose deadline
+
+`test_shared_stack_contract_allows_unary_until_the_deadline` passed on `5d433aaa70` and failed at its child `4d535444b2`, “a unary rule leaves its node over the entry it read”. The chooser still took three unary operations followed by the required binary operation. The fixture starts with two leaves in a four-node pool. The first two unaries consume its two free nodes. The third unary and final binary cannot allocate a parent, so `STMChunks.apply_choice` leaves depth at two. A diagnostic allocation of six nodes with the same two-entry vine passed the original four-round assertions. No model change is required to demonstrate the cause.
+
+There was an earlier occurrence of the same depth symptom at the original tree conversion, `2f21fdef62` (parent `cc14bd1757` passed). The test passed again by `423315851e`. The parent/child check above identifies the regression still present on this branch.
