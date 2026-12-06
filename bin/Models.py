@@ -22117,8 +22117,13 @@ class BasicModel(BaseModel):
                     # A closing round stands at the row's last source word,
                     # where the sentence's close writes its end.
                     last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
-                    for at_close, gate, index in ((False, rows & ~closing, word.clamp(0, W - 1)),
-                                                  (True, rows & closing, last)):
+                    hint = None if looks is None else getattr(looks, '_round_branch_hint', None)
+                    run_word, run_close = (True, True) if hint is None else hint
+                    for at_close, gate, index, run_branch in (
+                            (False, rows & ~closing, word.clamp(0, W - 1), run_word),
+                            (True, rows & closing, last, run_close)):
+                        if not run_branch:
+                            continue
                         path, latches = word_step(path, latches, index, null_payload(gate), closing=at_close,
                                                   field=round_field, fork=current_fork,
                                                   symbol_field=round_symbols, compound_field=round_compounds,

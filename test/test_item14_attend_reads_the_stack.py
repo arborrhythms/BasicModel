@@ -107,11 +107,10 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             read(model, text)
             # One open look, before any round: no read and no choice yet.
             assert opened == [dict(reads=0, choices=0)], opened
-            # A read is made at each round but the one that takes done. A
-            # round that takes a rule (the close's, where the stack does not
-            # yet fit) reads for no row.
+            # A read is made where a round took a look, and at no other
+            # round: pure-rule and done rounds make none.
             looks = [c for c in choices if bool(c['rows'].any())]
-            assert len(reads) == len(choices) - 1 and len(looks) >= 2, (text, len(reads), len(looks))
+            assert len(reads) == len(looks) >= 2, (text, len(reads), len(looks))
             assert all(entry['stack'] is not None for entry in reads)
             # The stack read at each look is the last one an arrival or a
             # round's rule left before it (at the first, the sentence's

@@ -6728,11 +6728,17 @@ class SelectedSigma(Layer):
         if held is False:
             return None
         if held is None:
-            table_cpu = self._cpu_buf('table')
-            sym_flat = torch.where(table_cpu >= 0, table_cpu % self.nSymbols, -1).reshape(-1)
-            kind = self._cpu_buf('place_kind').tolist()
-            source, target = self._cpu_buf('place_source').tolist(), self._cpu_buf('place_target').tolist()
-            table, symbols = sym_flat.tolist(), self._cpu_buf('held').tolist()
+            _cpu = getattr(self, '_cpu_buf', None)
+            if _cpu is not None:
+                table_cpu = _cpu('table')
+                sym_flat = torch.where(table_cpu >= 0, table_cpu % self.nSymbols, -1).reshape(-1)
+                kind = _cpu('place_kind').tolist()
+                source, target = _cpu('place_source').tolist(), _cpu('place_target').tolist()
+                table, symbols = sym_flat.tolist(), _cpu('held').tolist()
+            else:
+                kind = self.place_kind.tolist()
+                source, target = self.place_source.tolist(), self.place_target.tolist()
+                table, symbols = self.symbol_list().reshape(-1).tolist(), self.held.tolist()
             nS, K = self.nSymbols, self.K
             leaving = {}
             for u, k in enumerate(kind):

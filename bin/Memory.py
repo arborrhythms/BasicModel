@@ -1210,6 +1210,13 @@ class Memory(MemoryStore, nn.Module):
             self.parts._occurrence_store = weakref.ref(self)
             self.clear_caches()
 
+        def _apply(self, fn, recurse=True):
+            res = super()._apply(fn, recurse=recurse)
+            parts = self.__dict__.get('parts')
+            if recurse and parts is not None:
+                parts._apply(fn, recurse=True)
+            return res
+
         def _mark_empty_episodes(self):
             column = self.episodic_concepts
             self._empty_episode_version = None if torch.compiler.is_compiling() or column.is_inference() else (weakref.ref(column), column._version)

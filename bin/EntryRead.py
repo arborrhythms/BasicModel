@@ -88,7 +88,8 @@ class EntryRead:
                 if identity is not None and identity[0] == 'ltm':
                     pending.append(identity)
                 row_order = self.order_of_row(row)
-                if owner.mtm.token_of(reference) is None:
+                existing_tok = owner.mtm.token_of(reference)
+                if existing_tok is None:
                     kind = identity[1] if identity is not None and identity[0] == 'sym' else None
                     where = self.slots[row,self.when_start-WHERE_WIRES:self.when_start] if self.when_start is not None and self.when_start >= WHERE_WIRES else None
                     native = kind if kind in owner.components.individual_ids else None
@@ -104,7 +105,13 @@ class EntryRead:
                     else:
                         pool.bind(existing, reference, kind=kind, when=tick, where=where,
                             value=self.slots[row], reading=kind)
-                owner.mtm.record_link(reference, reference, stream, kind='reference', order=row_order)
+                    owner.mtm.record_link(reference, reference, stream, kind='reference', order=row_order)
+                else:
+                    entry_ref = owner.mtm.entries[existing_tok].refinement
+                    owner.mtm.record_link(
+                        reference, reference, stream,
+                        kind=None if 'member_kind' in entry_ref else 'reference',
+                        order=None if 'member_order' in entry_ref else row_order)
         return tuple(dict.fromkeys(missing))
 
     def push_recalled(self, frame, *, work, stream=0):
