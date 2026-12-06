@@ -2,7 +2,7 @@
 
 Each test is one bullet: the vine counted from the head with the newest at
 the end, the push and its drop with eight entries on the vine or
-every place held, a binary and a unary rule at the end of the vine, inorder reading, swap by content, the
+every place held, a binary and a unary rule at the end of the vine, the leaves in preorder, swap by content, the
 inverse of a unary, the root, ``next`` and ``drop``, and the two resets.
 """
 from types import SimpleNamespace
@@ -44,7 +44,7 @@ def tokens(state, nodes):
 
 
 def read_order(state, row=0):
-    order = C.inorder(state)[row]
+    order = C.leaf_order(state)[row]
     return [int(state[C.ORDERS][row, n]) for n in order.tolist() if n >= 0]
 
 

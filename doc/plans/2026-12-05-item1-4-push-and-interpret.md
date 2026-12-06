@@ -917,6 +917,20 @@ implied, as `interpret` alone was; a generation lesson names the walk's steps fr
 root down, `['symbolize', ['interpret', 0]]`; `doc/RunLoop.md`'s System2 entries for
 `interpret` and `name` were replaced by one entry for `interpret(symbolize(X))`.
 
+## 5e. Alec on the tree's order (2026-12-06), in his words
+
+> Root first, then left, then right. That's preorder, right? Please correct that if it
+> occurs in the doc as inorder, we need preorder for the compile step.
+
+Yes: preorder is root, left, right; inorder is left, root, right. Where his earlier words
+quoted in this plan and in the hand-offs say "inorder" (section 4a's "The tree is inorder",
+5a(c)'s "inorder traversal on a FIFO (starting with the root)"), read preorder: each
+describes the operator met first. The quotations are left as he wrote them. `doc/STM.md`
+now says preorder, `STMChunks.inorder` is renamed `leaf_order` (it gives the leaves, whose
+order is the same under either walk), and `bin/TreeEvaluation.py` says that a compiled step
+that walks the tree walks it in preorder. Today's `evaluate` does not walk: it computes by
+rounds every node whose children are known.
+
 ## 6. What I could not determine by reading
 
 - Where a word's object is evaluated today after the deposit keeps the word

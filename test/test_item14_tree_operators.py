@@ -70,7 +70,7 @@ def read(tmp_path, monkeypatch, after):
 
 def leaves(tree):
     """The slots of row 0's leaves in the vine's order."""
-    return [slot for slot in C.inorder(tree)[0].tolist() if slot >= 0]
+    return [slot for slot in C.leaf_order(tree)[0].tolist() if slot >= 0]
 
 
 def test_next_taken_by_a_round_puts_the_root_at_the_end(tmp_path, monkeypatch):

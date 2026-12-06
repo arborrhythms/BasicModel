@@ -185,10 +185,11 @@ class STMChunks:
         return STMChunks.held(state) & (state[STMChunks.NAMED] > 0)
 
     @staticmethod
-    def inorder(state, value=None):
-        """Each row's leaves read inorder, ``[B, C]`` slots (``-1`` after
-        them): every vine entry's subtree in the vine's order, each rule
-        node's left before its right. A leaf is a held node with no child.
+    def leaf_order(state, value=None):
+        """Each row's leaves in the order a preorder walk meets them (root,
+        then left, then right), ``[B, C]`` slots (``-1`` after them): every
+        vine entry's subtree in the vine's order, each rule node's left
+        before its right. A leaf is a held node with no child.
         Each node's count of leaves, then the place of its first leaf, by
         rounds of relaxation over the children and the vine; a write that
         lands nowhere goes to a spare column."""

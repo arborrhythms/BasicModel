@@ -7,6 +7,11 @@ every node's value from the leaves up, each operator's kernel on its
 children's values, and stores nothing: what the tree holds is its structure
 and its leaves.
 
+The tree's order is preorder: the root, then its left, then its right, so an
+operator is met before what it reads. :func:`evaluate` does not walk: each
+round computes every node whose children are known, and its result does not
+depend on an order. A compiled step that walks the tree walks it in preorder.
+
 An operator whose value is not a function of its children alone keeps the
 value its node holds: ``bind`` (its referent is what MTM reaches) and
 ``compound`` (its cases are staged for the sentence), and a node that names

@@ -146,9 +146,13 @@ entry it reads in place (`apply_choice`). The new node starts as a copy of the
 grammatical head and takes the rule's value; what the rule read stays in the
 tree under it. So what a rule makes hangs to the left of the vine, the vine
 shortens by one for each binary rule, and a sentence wholly reduced is one
-node at the root, its idea. The tree is read inorder (`STMChunks.inorder`):
-each vine entry's subtree in the vine's order, each rule node's left before its
-right, which gives the words in the order they were read. The end is the only
+node at the root, its idea. The tree is read in preorder: the root first, then its
+left, then its right (Alec, 2026-12-06: "Root first, then left, then right.
+That's preorder"; "we need preorder for the compile step"). An operator is
+therefore met before what it reads. The leaves come in the same order under
+that walk (`STMChunks.leaf_order`): each vine entry's subtree in the vine's
+order, each rule node's left before its right, which gives the words in the
+order they were read. The end is the only
 place a new node can join what is there: an entry inside the vine already has
 the entry after it on its right, and joining two inside entries would cross a
 link. Swap exchanges the left and right of one node a binary rule made, the
