@@ -848,6 +848,22 @@ What these change in this plan:
   are not yet renamed.
 - **STM without chunks** is item 1.2's work, on Alec's recommendation.
 
+## 5c. Alec on `act`, `drop`, `next` and the forced close (2026-12-06), in his words
+
+> output → act is a rename, and operates on root. drop removing the root, and the forced
+> close, seem easy (compile, remember the head to LTM, call act).
+> That does not change behavior significantly across the output path and its tests.
+>
+> The reason next ( which was push(drop), incorrectly written as push(pop) ) was added was
+> to engage in serial behavior, like drumming. I am open to other ways to implement that in
+> a tree, but push(drop) following an act() on the root node of a vine in STM seemed like
+> the best idea.
+
+What this changes: `act` reads the root of the STM tree. This replaces answer (a) of
+section 5a, where it popped the right branch. `drop` removes the root. `next` is
+`push(drop)`: the root is taken off and pushed again at the end of the vine, so that an
+`act` on the root, then `next`, then `act`, plays a vine in order.
+
 ## 6. What I could not determine by reading
 
 - Where a word's object is evaluated today after the deposit keeps the word

@@ -1,7 +1,7 @@
-# Item 1.4: failing tests and two renames (for Codex, 2026-12-06)
+# Item 1.4: failing tests and one rename (for Codex, 2026-12-06)
 
 This file stands alone. It tells an agent that has seen none of today's work what changed on
-`main`, how to run tests, which tests fail, what the two renames are, what binds a change,
+`main`, how to run tests, which tests fail, what the rename is, what binds a change,
 and what is not yours to do. The earlier file of the same kind,
 `doc/plans/handoff/2026-12-05-item1-4-for-codex.md`, still holds for its sections 1 (the one
 loop) and its rules; read it first if you have not.
@@ -95,7 +95,7 @@ finished when this was written.
 - `test_item14_not_trying.py::test_e_the_gradient_reaches_the_compose_chooser_and_lowers_done`:
   flaky (two probabilities equal to four places); leave it.
 
-## 4. Rename one: "look" becomes "attend"
+## 4. The rename: "look" becomes "attend"
 
 Alec, 2026-12-06: "please don't call it the looks buffer any more, and try to say attend
 instead of look in general, since attend also covers non-visual modalities."
@@ -123,24 +123,11 @@ of it, and "the looks' buffer" for what it holds, which is **the attended field*
   must give the same passes and failures before and after it.
 - No aliases and no old names kept: this code base keeps no legacy names.
 
-## 5. Rename two: `output` becomes `act`
+## 5. `output` becomes `act`: not yours
 
-Alec, 2026-12-06: "Important renames: output → act()". `doc/RunLoop.md` has the operator
-list: `attend`, `push`, `pop`, `act`, `close`, `query`, `cognize`, `synthesize`, `analyze`,
-`select`, `process`, and under System2 `think`, `infer`, `parts`, `wholes`, `implies`,
-`interpret`, `name`, `next`, `bind`, `ask`, `define`.
-
-- Rename the **operator** `output` to `act`: the grammar rule's name (`bin/Language.py`
-  near line 1270 names `('name', 'output')`), its menu entry and need, its tests, and the
-  docs that name the operator.
-- Do **not** rename the loss objective `"output"` (`bin/GradientDiagnostics.py`,
-  `bin/Layers.py`, `bin/Models.py`), the normalizer's `which="output"`, `outputSpace`,
-  `bin/Output.py`, or "output" as the ordinary word for what a model emits.
-- Names only. `act` is to become a pop of the right branch of the STM tree that removes
-  what it reads, and `drop` is to remove the root; Claude builds that on top of your
-  rename. Do not change what the operator does.
-- Other renames `doc/RunLoop.md` implies (`done` and `close`, `think`): list what you find
-  in your report and change none of them; Alec has not ruled on each.
+Alec gave this to Claude on 2026-12-06, with what `act` and `drop` do. Do not rename the
+operator `output` and do not touch its tests. `doc/RunLoop.md` implies other renames
+(`done` and `close`, `think`): list what you find in your report and change none of them.
 
 ## 6. What binds a change
 
@@ -153,12 +140,13 @@ list: `attend`, `push`, `pop`, `act`, `close`, `query`, `cognize`, `synthesize`,
 - **Files.** Until Claude says its `interpret` work has landed, do not change behaviour in
   `bin/SentenceLooks.py`, `bin/Memory.py`, `bin/Language.py` or `bin/TreeEvaluation.py`.
   A fix that needs one of them: say so in your report and stop on that test. Do the test
-  fixes of section 3 first. Do rename one only after Claude's `interpret` commit is on
+  fixes of section 3 first. Do the rename only after Claude's `interpret` commit is on
   `main` (ask), since it rewrites those files.
 
 ## 7. What is not yours
 
-- `interpret` left uncompiled until `done`; `act` as a pop; `drop`; the forced close.
+- `interpret` left uncompiled until `done`; `output` renamed `act`, reading the root;
+  `drop`; `next`; the forced close.
 - STM without `STMChunks` (the tree held as relations and ideas): item 1.2's.
 - The operators of `doc/RunLoop.md` that are not built (`select`, `process`, `think`, …):
   item 1.3's.
@@ -166,4 +154,4 @@ list: `attend`, `push`, `pop`, `act`, `close`, `query`, `cognize`, `synthesize`,
 ## 8. What to report
 
 For each test of section 3: fixed (commit, cause in one line), or not fixed (what you
-found). For each rename: the map of names, and the 48-file set's counts before and after.
+found). For the rename: the map of names, and the 48-file set's counts before and after.

@@ -51,7 +51,7 @@ These operations work on the meaning and grammatical structure of the material t
   
   - **`interpret`** — Follow the learned association from a sign to what it denotes in context. This lets a retained word serve as an operand by virtue of its meaning.
   - **`name`** — During generation, select a learned sign for a referent. This supplies a word that can be emitted for the object the model has in mind
-  - **`next`** — push(pop()), which takes the head of the tree and makes it the tail, and uses the rightmost branch of that new tail to be the new head. This is a no-op fo a tree with only
+  - **`next`** — push(drop()), which takes the head of the tree and makes it the tail, and uses the rightmost branch of that new tail to be the new head. This is a no-op fo a tree with only
   - **`bind`** — Connect an open reference in a meaning to an accessible candidate in MTM. The result records the selected referent and the evidence for that choice.
   
   - **`ask`** — Turn a meaning into a question, carrying forward any roles still open. A completed question can request a subgoal or a memory search for an answer.
