@@ -6565,6 +6565,15 @@ def configured_operator_cost():
     return cost
 
 
+def charged_operator_cost():
+    """C(O) as a path and a choice pay it: ``operatorCost`` with
+    ``minimalWFF`` on, nothing with it off. A model is asked for the least
+    formula only once it gets the right answer (Alec, 2026-12-06); MAX_N is
+    read from the declared cost either way."""
+    on = bool(TheXMLConfig.get('architecture.minimalWFF', default=False))
+    return configured_operator_cost() if on else 0.
+
+
 def operator_ceiling():
     """MAX_O, the most operators a sentence's path can count
     (``WholePaths.operator_count``), from the budgets that bound each: one
@@ -6699,7 +6708,7 @@ class OperationSelectionLayer(nn.Module):
         # (FragmentRead.kinds), each with a row of the tool table after
         # attend's and done's.
         self.fragment_kinds = tuple(fragments)
-        self.operator_cost = configured_operator_cost()
+        self.operator_cost = charged_operator_cost()
         # The budget's code holds no learned state; kept out of the modules.
         object.__setattr__(self, '_budget_encoding', budget_encoding())
         self.separate_chooser = bool(TheXMLConfig.get("architecture.separateChooser", default=False))
@@ -11652,7 +11661,7 @@ class LanguageSpace(nn.Module):
     """
     def __init__(self, symbol_space, stm=None):
         super().__init__()
-        self.operator_cost = configured_operator_cost()
+        self.operator_cost = charged_operator_cost()
         self.not_trying_cost = configured_not_trying_cost()
         self.reduction_cost = configured_reduction_cost()
         object.__setattr__(self, "_symbol_space", symbol_space)

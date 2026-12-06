@@ -99,3 +99,20 @@ def test_complete_path_pays_c_for_one_more_kept_application(monkeypatch):
     assert result['advantage'].tolist() == [.75]
     costs, _ = WholePaths.objectives(paths, parts, active, [paths[1].draw])
     assert costs['penalty.reconstruction'] == (4+5)*.75
+
+
+def test_operators_cost_nothing_until_minimal_wff_is_on(monkeypatch):
+    """``operatorCost`` is charged only with ``minimalWFF`` on (Alec,
+    2026-12-06: a model is asked for the least formula once it gets the
+    right answer); MAX_N is read from the declared cost either way."""
+    import Language
+    from util import TheXMLConfig
+    values = {'architecture.operatorCost': .75}
+    get = TheXMLConfig.get
+    monkeypatch.setattr(TheXMLConfig, 'get', lambda key, *a, **k:
+                        values[key] if key in values else get(key, *a, **k))
+    most = Language.configured_not_trying_cost()
+    assert Language.charged_operator_cost() == 0.
+    values['architecture.minimalWFF'] = True
+    assert Language.charged_operator_cost() == .75
+    assert Language.configured_not_trying_cost() == most

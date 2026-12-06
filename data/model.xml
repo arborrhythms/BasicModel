@@ -26,6 +26,9 @@
          least power of two above MAX_O × C(O), MAX_O read from the
          attention, word, STM and generate budgets (Language.operator_ceiling). -->
     <operatorCost>1</operatorCost>
+    <!-- Charge C(O): off while a model is learning to get the right answer,
+         on to ask it for the least well-formed formula that gets it. -->
+    <minimalWFF>false</minimalWFF>
     <!-- Path-cost units per step for the working-memory load left, as a
          fraction of the allowance; the chooser reads the rounds left. -->
     <reductionCost>1</reductionCost>

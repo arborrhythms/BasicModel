@@ -1294,7 +1294,9 @@ of its answer and reconstruction, a production cost, and a cost for taking
 no operator, ERR = (T − A)² + numOperators × C(O) + MAX_N × (numOperators < 1),
 with the last term graded. The production cost
 (`WholePaths.operator_count`, term `operator.application`) is C(O),
-`operatorCost`, for each operator the path took: each look of the compose
+`operatorCost` where `minimalWFF` is on and zero where it is off (a model
+is asked for the least formula once it gets the right answer), for each
+operator the path took: each look of the compose
 loop, `attend` or a fragment, a look that found nothing among them (where no
 look reads, each word that arrived), each compose application, each
 generated one, and the `done` that ends the loop, which every sentence

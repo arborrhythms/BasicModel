@@ -122,7 +122,8 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
     from test_item14_single_output import running, forced_looks
     from test_item17_echo import echo
     from test_item17_places import nominate
-    model = running(tmp_path, monkeypatch, 'attend')
+    # C(O) is charged with ``minimalWFF`` on.
+    model = running(tmp_path, monkeypatch, 'attend', architecture={'minimalWFF': True})
     try:
         begin_echo_lesson(model)
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
@@ -146,6 +147,7 @@ def test_d_a_walk_that_tries_and_misses_costs_less_than_one_that_takes_nothing(
             costs[looks] = path
         none = model.languageSpace.not_trying_cost
         charge = model.languageSpace.operator_cost
+        assert charge > 0
         assert float(costs[0]['not_trying'][0]) == none and costs[0]['operators'] == charge
         assert float(costs[1]['not_trying'][0]) == 0.
         assert costs[1]['operators'] == 2 * charge

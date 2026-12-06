@@ -790,6 +790,64 @@ What I take from them, mine and not his words, to be corrected where wrong:
   is the tree's store on `main`). It needs its own plan.
 - `doc/RunLoop.md` at `a06bba92a9` has `process` and no `select`.
 
+## 5b. Alec's second round of answers (2026-12-06), in his words
+
+To my reading of his answer 4 (that `interpret` is taken after the look and before the
+`push`, over the unit the look took):
+
+> interpret() is a unary in the tree, above whatever was push()ed after attend()ing. so it
+> operates on the node below it, not on the attended field (please don't call it the looks
+> buffer any more, and try to say attend instead of look in general, since attend also
+> covers non-visual modalities).
+
+On costs (today every round pays `operatorCost` from the first sentence):
+
+> A model flag "minimalWFF" turn on operator cost, and that is done by tests that are
+> already getting the correct answer.
+
+On "every round is charged to the attention meters":
+
+> I dont know what you mean by attention meters. but attending() can train expectation in
+> detail, and acting() can train output in detail, and both can do so multiple times by
+> adding to teh graph.
+
+On compilation staying at `done`: "Good."
+
+On `act` being called with its error where the loop never called it:
+
+> I think is replaced by my comment two bullets above; we ought to be able to train any
+> attend() or act()
+
+On STM without chunks needing its own plan:
+
+> OK. I recommend that work be done in 1.2, it seems somewhat orthogonal to 1.3 which is
+> mostly about operators.
+
+On `select`: "see the 1.4 at origin, please merge with main" (`origin/item1-4` at
+`32f23fadec` adds `select` to `doc/RunLoop.md`; merged into `main` at `d322d39848`).
+
+What these change in this plan:
+
+- **Section 3.3's open seat is withdrawn.** `interpret` is not placed before the `push`
+  with a seat open. It is a unary node made above the node the `push` left, as the unary
+  rules are, and it reads that node, not what `attend` holds. The order of a word's rounds
+  is `attend`, `push`, `interpret`. What is left of step 4 is that the node stays
+  uncompiled until `done` (step 5).
+- **`minimalWFF`** (`architecture.minimalWFF`, default off) is the switch on C(O):
+  `Language.charged_operator_cost` is `operatorCost` with it on and zero with it off, at a
+  choice and in a path's cost. MAX_N is read from `operatorCost` either way.
+- **Each `attend` and each `act` is trained where it is taken.** Each `attend` trains
+  expectation and each `act` trains output, as often as the loop takes them. My reading:
+  this replaces answer (j), so no `act` is added only for its error to be felt; the
+  forced close still calls `act` (answer h).
+- **The meters.** By "attention meters" I meant `model._attention_meters`, the counters of
+  work done (`counts['look']`). That is bookkeeping, not a charge; nothing is to be built
+  from that bullet.
+- **Naming.** `attend` for "look", and "the attended field" for "the looks' buffer", in
+  what is written from here on. The code's names (`LookBuffer`, `Looks`, `choose_look`)
+  are not yet renamed.
+- **STM without chunks** is item 1.2's work, on Alec's recommendation.
+
 ## 6. What I could not determine by reading
 
 - Where a word's object is evaluated today after the deposit keeps the word
