@@ -3,6 +3,7 @@
 import itertools, math, os, re, warnings
 from collections import namedtuple
 from contextlib import contextmanager, nullcontext
+from weakref import ref as _weakref
 import numpy as np
 import torch
 from Layers import bounded_atanh as _bounded_atanh, cube_chart, cube_unchart, assert_cube
@@ -7207,7 +7208,7 @@ class OperationSelectionLayer(nn.Module):
             raise ValueError('thought and compose must share the conceptual width')
         if not requests:
             raise ValueError('thought requires at least one legal candidate')
-        from ThoughtReferences import evidence_pair
+        from ThoughtReferences import evidence_pair_raw
         from ThoughtFeatures import semantic_metadata
         meanings = (active, *(active if request is None else request for request in requests))
         metadata = semantic_metadata(meanings)
@@ -7215,7 +7216,16 @@ class OperationSelectionLayer(nn.Module):
             roles = meaning.roles * meaning.role_mask.to(meaning.roles)[:, None]
             # Both independent poles are ordinary scorer inputs. Their two
             # positions are distinct, and no address is encoded as a number.
-            poles = roles.new_tensor(evidence_pair(meaning))[:, None].expand(2, self.d_model)
+            raw_pair = evidence_pair_raw(meaning)
+            if any(torch.is_tensor(x) for x in raw_pair):
+                poles_vec = torch.stack([
+                    x.detach().to(device=roles.device, dtype=roles.dtype) if torch.is_tensor(x)
+                    else roles.new_tensor(float(x))
+                    for x in raw_pair
+                ])
+            else:
+                poles_vec = roles.new_tensor(raw_pair)
+            poles = poles_vec[:, None].expand(2, self.d_model)
             pad = (-semantics.numel()) % self.d_model
             semantics = F.pad(semantics, (0, pad)).reshape(-1, self.d_model)
             return torch.cat((roles, poles, semantics), 0).detach()
@@ -12117,6 +12127,17 @@ class LanguageSpace(nn.Module):
             return False
         if torch.compiler.is_compiling():
             return True
+        ra = self.rule_available
+        if not ra.is_inference():
+            base = ra._base if ra._base is not None else ra
+            cached = self.__dict__.get('_fragments_run_cache')
+            if (cached is not None and cached[0]() is base and cached[1] == base._version
+                    and cached[2] == ra.shape and cached[3] == ra.storage_offset()):
+                return cached[4]
+            val = bool(self.available_fragments().any())
+            self.__dict__['_fragments_run_cache'] = (
+                _weakref(base), base._version, ra.shape, ra.storage_offset(), val)
+            return val
         return bool(self.available_fragments().any())
 
     def make_available(self, name):
@@ -12139,7 +12160,18 @@ class LanguageSpace(nn.Module):
         it, and there the answer is made by the generate walk."""
         if torch.compiler.is_compiling():
             return False
-        return not bool(self.rule_available.index_select(0, self._answer_operators).any())
+        ra = self.rule_available
+        if not ra.is_inference():
+            base = ra._base if ra._base is not None else ra
+            cached = self.__dict__.get('_answers_once_cache')
+            if (cached is not None and cached[0]() is base and cached[1] == base._version
+                    and cached[2] == ra.shape and cached[3] == ra.storage_offset()):
+                return cached[4]
+            val = not bool(ra.index_select(0, self._answer_operators).any())
+            self.__dict__['_answers_once_cache'] = (
+                _weakref(base), base._version, ra.shape, ra.storage_offset(), val)
+            return val
+        return not bool(ra.index_select(0, self._answer_operators).any())
 
     def available_rules(self, label):
         """``[R]`` bool: which of ``label``'s rules (``compose_binary``,

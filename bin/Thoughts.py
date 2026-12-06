@@ -244,7 +244,7 @@ def advance(progress, record):
                 f'recorded={(record.support_true, record.support_false)}, '
                 f'references={record.meaning.role_refs}')
     if record.result is not None and 'operand_pair' in record.result.evidence:
-        computed = record.result.evidence['operand_pair'][::-1]
+        computed = tuple(float(x) for x in record.result.evidence['operand_pair'][::-1])
         if any(abs(x-y) > 1e-6 for x, y in zip(judged(computed, record),
                 (record.support_true, record.support_false))):
             raise ValueError('thought negation pair differs from replayed supports')
@@ -361,10 +361,21 @@ def settled(progress):
 def _meaning_checkpoint(meaning):
     """A meaning as a checkpoint holds it: detached cpu tensors beside its
     tensor-free metadata; ``ConceptualMeaning(**value)`` rebuilds it."""
+    meta = meaning.metadata()
+    ev_t = getattr(meaning, '_evidence_pair_t', None)
+    src_t = getattr(meaning, '_source_evidence_t', None)
+    if ev_t is not None or src_t is not None:
+        from ThoughtReferences import bindings, evidence_pair
+        b = bindings(meaning)
+        if ev_t is not None:
+            b['_evidence_pair'] = evidence_pair(meaning)
+        if src_t is not None:
+            b['_source_evidence'] = tuple(float(x) for x in src_t.detach().tolist())
+        meta = dict(meta, bindings=_freeze_metadata(b))
     return {
         "roles": meaning.roles.detach().cpu().clone(),
         "role_mask": meaning.role_mask.detach().cpu().clone(),
-        **meaning.metadata(),
+        **meta,
     }
 
 

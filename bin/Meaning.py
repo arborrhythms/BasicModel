@@ -261,6 +261,8 @@ class ConceptualMeaning:
     sentence_kind: str | None = None
     # An invocation's operator extension is not a durable row sidecar.
     extension: tuple = field(default=(), repr=False, compare=False)
+    _evidence_pair_t: Any = field(default=None, repr=False, compare=False)
+    _source_evidence_t: Any = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if not torch.is_tensor(self.roles) or self.roles.ndim != 2 or self.roles.shape[0] != 3:
@@ -327,7 +329,7 @@ class ConceptualMeaning:
             object.__setattr__(self, "_role_mask_host", flags)
         return flags
 
-    def annotated(self, *, bindings=None, extension=...):
+    def annotated(self, *, bindings=None, extension=..., _evidence_pair_t=..., _source_evidence_t=...):
         """Attach closing metadata to the same, already formed numerical operands."""
         if _owned_metadata.get() is not None:
             result = copy(self)
@@ -342,6 +344,12 @@ class ConceptualMeaning:
             object.__setattr__(result, '_open_slots_default', None)
         if extension is not ...:
             object.__setattr__(result, 'extension', extension)
+        if _evidence_pair_t is not ...:
+            object.__setattr__(result, '_evidence_pair_t', _evidence_pair_t)
+            result.__dict__.pop('_evidence_pair_host', None)
+        if _source_evidence_t is not ...:
+            object.__setattr__(result, '_source_evidence_t', _source_evidence_t)
+            result.__dict__.pop('_source_evidence_host', None)
         return result
 
     def snapshot(self):
@@ -404,9 +412,15 @@ class ConceptualMeaning:
 
     def detached(self):
         from SentenceBoundary import detached
-        out = type(self)(self.roles.detach(), self.role_mask, **self.metadata(),
-                         constituents=tuple(child.detached() for child in self.constituents),
-                         extension=detached(self.extension))
+        ev_t = self._evidence_pair_t
+        src_t = self._source_evidence_t
+        out = type(self)(
+            self.roles.detach(), self.role_mask, **self.metadata(),
+            constituents=tuple(child.detached() for child in self.constituents),
+            extension=detached(self.extension),
+            _evidence_pair_t=None if ev_t is None else ev_t.detach(),
+            _source_evidence_t=None if src_t is None else src_t.detach(),
+        )
         host_flags = self.__dict__.get("_role_mask_host")
         if host_flags is not None:
             object.__setattr__(out, "_role_mask_host", host_flags)

@@ -11,7 +11,22 @@ def bindings(meaning):
     return {'_original_bindings': value} if value else {}
 
 
+def evidence_pair_raw(meaning):
+    ev_t = getattr(meaning, '_evidence_pair_t', None)
+    if ev_t is not None:
+        return (ev_t[0], ev_t[1])
+    return tuple(bindings(meaning).get('_evidence_pair', (0., 0.)))
+
+
 def evidence_pair(meaning):
+    ev_t = getattr(meaning, '_evidence_pair_t', None)
+    if ev_t is not None:
+        cached = meaning.__dict__.get('_evidence_pair_host')
+        if cached is not None:
+            return cached
+        vals = tuple(float(x) for x in ev_t.detach().tolist())
+        object.__setattr__(meaning, '_evidence_pair_host', vals)
+        return vals
     return tuple(bindings(meaning).get('_evidence_pair', (0., 0.)))
 
 
@@ -103,7 +118,12 @@ def conclude_exhausted(meaning):
     # ignorance is relevant only while we are trying to fill a reference.
     if not open_slots(meaning):
         return meaning
-    if tuple(bindings(meaning).get('_source_evidence', evidence_pair(meaning))) == (0., 0.):
+    src_t = getattr(meaning, '_source_evidence_t', None)
+    if src_t is not None:
+        src = tuple(float(x) for x in src_t.detach().tolist())
+    else:
+        src = tuple(bindings(meaning).get('_source_evidence', evidence_pair(meaning)))
+    if src == (0., 0.):
         return with_slots(meaning, open_slots(meaning), pair=(0., 0.), source_evidence=(0., 0.))
     from Meaning import ConceptualMeaning
     refs, children = list(meaning.role_refs), list(meaning.constituents)
@@ -116,7 +136,7 @@ def conclude_exhausted(meaning):
             continue
         provenance = tuple(record for record in records if dict(record).get('role') == role)
         child = with_slots(ConceptualMeaning.from_description(meaning.roles[role]), (),
-                           pair=evidence_pair(meaning))
+                           pair=evidence_pair_raw(meaning))
         child_data = bindings(child)
         child_data.update(_producing_operation='mint', _formation_records=provenance,
                           _formation_reason='search_exhausted')
@@ -155,6 +175,34 @@ def _two_floats(pair):
     return tuple(float(x) for x in pair)
 
 
+def _pack_evidence_tensor(pair, msg):
+    from Meaning import _owned_metadata, require_sentence_tensor
+    if _owned_metadata.get() is None:
+        return None
+    if torch.is_tensor(pair):
+        if pair.ndim != 1 or pair.shape[0] != 2:
+            raise ValueError(msg)
+        if pair.device.type == 'cpu':
+            return None
+        t = pair.detach().to(dtype=torch.float32)
+    elif isinstance(pair, (tuple, list)):
+        if len(pair) != 2:
+            raise ValueError(msg)
+        a, b = pair
+        ta, tb = torch.is_tensor(a), torch.is_tensor(b)
+        dev = a.device if (ta and a.device.type != 'cpu') else (b.device if (tb and b.device.type != 'cpu') else None)
+        if dev is None:
+            return None
+        t = torch.stack((
+            a.detach().to(device=dev, dtype=torch.float32) if ta else torch.tensor(float(a), device=dev, dtype=torch.float32),
+            b.detach().to(device=dev, dtype=torch.float32) if tb else torch.tensor(float(b), device=dev, dtype=torch.float32),
+        ))
+    else:
+        return None
+    require_sentence_tensor(torch.isfinite(t).all() & (t >= 0.).all() & (t <= 1.).all(), msg)
+    return t
+
+
 def slot_bindings(meaning, slots, *, pair=None, source_evidence=None):
     data = bindings(meaning)
     data['_open_references'] = tuple(dict.fromkeys(slot for slot in slots if slot[0] != 'evidence'))
@@ -172,7 +220,33 @@ def slot_bindings(meaning, slots, *, pair=None, source_evidence=None):
 
 
 def with_slots(meaning, slots, *, pair=None, source_evidence=None):
-    return meaning.annotated(bindings=slot_bindings(meaning, slots, pair=pair, source_evidence=source_evidence))
+    pair_t = ...
+    src_t = ...
+    clean_pair = pair
+    clean_src = source_evidence
+    drop_ev = drop_src = False
+    if pair is not None:
+        packed = _pack_evidence_tensor(pair, 'thought evidence requires two independent poles in [0,1]')
+        if packed is not None:
+            pair_t = packed
+            clean_pair = None
+            drop_ev = True
+        else:
+            pair_t = None
+    if source_evidence is not None:
+        packed_s = _pack_evidence_tensor(source_evidence, 'source evidence requires two independent poles in [0,1]')
+        if packed_s is not None:
+            src_t = packed_s
+            clean_src = None
+            drop_src = True
+        else:
+            src_t = None
+    data = slot_bindings(meaning, slots, pair=clean_pair, source_evidence=clean_src)
+    if drop_ev:
+        data.pop('_evidence_pair', None)
+    if drop_src:
+        data.pop('_source_evidence', None)
+    return meaning.annotated(bindings=data, _evidence_pair_t=pair_t, _source_evidence_t=src_t)
 
 
 def validate_local_references(meaning):
@@ -301,9 +375,23 @@ def fill(meaning, result, *, witnesses=(), operation=None, slots=None):
         data['_pending'] = bool(open_slots(updated))
         updated = replace(updated, bindings=data)
     validate_local_references(updated)
-    old = evidence_pair(meaning)
-    return with_slots(updated, open_slots(meaning),
-                      pair=(max(old[0], pair[0]), max(old[1], pair[1])))
+    old = evidence_pair_raw(meaning)
+    if any(torch.is_tensor(x) for x in (*old, *pair)):
+        dev = next((x.device for x in (*old, *pair) if torch.is_tensor(x)), meaning.roles.device)
+        t_old = torch.stack([
+            x.detach().to(device=dev, dtype=torch.float32) if torch.is_tensor(x)
+            else torch.tensor(float(x), device=dev, dtype=torch.float32)
+            for x in old
+        ])
+        t_new = torch.stack([
+            x.detach().to(device=dev, dtype=torch.float32) if torch.is_tensor(x)
+            else torch.tensor(float(x), device=dev, dtype=torch.float32)
+            for x in pair
+        ])
+        merged_pair = torch.maximum(t_old, t_new)
+    else:
+        merged_pair = (max(old[0], pair[0]), max(old[1], pair[1]))
+    return with_slots(updated, open_slots(meaning), pair=merged_pair)
 
 
 def from_closing(meaning, *, evidence=(0., 0.), unresolved=False):

@@ -92,7 +92,8 @@ def concluded_meanings(meaning, *, perception_owner=None, row=0):
         '_producing_operation', '_thought_witnesses', '_query_occurrence') if name in data}
     return tuple(replace(ConceptualMeaning.from_description(value),
         role_refs=(reference, None, None), bindings=provenance,
-        constituents=meaning.constituents, scope=meaning.scope, sentence_kind='idea')
+        constituents=meaning.constituents, scope=meaning.scope, sentence_kind='idea',
+        _evidence_pair_t=None if '_evidence_pair' in provenance else getattr(meaning, '_evidence_pair_t', None))
         for reference, value in values)
 
 

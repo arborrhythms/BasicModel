@@ -12,7 +12,7 @@ from architecture import WHERE_WIRES
 _THOUGHT_META_CACHE = WeakKeyDictionary()
 
 from Memory import STMChunks as chunks
-from ThoughtReferences import bindings, evidence_pair, open_slots, with_slots
+from ThoughtReferences import bindings, evidence_pair, evidence_pair_raw, open_slots, with_slots
 
 
 def _next_when(stm, row):
@@ -20,7 +20,8 @@ def _next_when(stm, row):
     if model is None:
         raise RuntimeError('thought time requires its live model clock')
     model._advance_when_time()
-    return tuple(model.present_code().tolist())
+    fn = getattr(model, 'present_code_host', None)
+    return fn() if fn is not None else tuple(model.present_code().tolist())
 
 
 def attach(memory, stm):
@@ -96,7 +97,10 @@ def _update_meta_cache_slot(stm, state, row, slot_idx, when, pair):
         entry[0][slot_idx] = True
         if when is not None:
             entry[1][slot_idx] = _when_key_fn(when_dtype)(when)
-        entry[2][slot_idx] = [float(pair[0]), float(pair[1])]
+        entry[2][slot_idx] = [
+            pair[0].detach() if torch.is_tensor(pair[0]) else float(pair[0]),
+            pair[1].detach() if torch.is_tensor(pair[1]) else float(pair[1]),
+        ]
     cache[key] = rows
     while len(cache) > 8:
         cache.pop(next(iter(cache)))
@@ -271,14 +275,19 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
     if meaning.roles.shape[-1] != state[0].shape[-1]:
         raise ValueError('thought content differs from the constructed STM width')
     gate = torch.arange(state[0].shape[0], device=state[0].device) == row
-    pair = (0., 0.) if open_slots(meaning) else evidence_pair(meaning)
+    pair = (0., 0.) if open_slots(meaning) else evidence_pair_raw(meaning)
     # Working content is the occupied ideas' union. Relations remain references.
     value = meaning.roles[meaning.role_mask].amax(0).detach().to(state[0])
+    truth_val = (torch.stack([
+        x.detach().to(device=state[0].device, dtype=state[chunks.TRUTH].dtype)
+        if torch.is_tensor(x) else state[chunks.TRUTH].new_tensor(float(x))
+        for x in pair
+    ]) if any(torch.is_tensor(x) for x in pair) else state[0].new_tensor(pair, dtype=state[chunks.TRUTH].dtype))
     if existing:
         index, slot_idx = _index_with_slot(stm, when, row)
         _row_meta_host(stm, row)
         result = list(state)
-        for field, member in ((chunks.BUFFER, value), (chunks.TRUTH, state[0].new_tensor(pair))):
+        for field, member in ((chunks.BUFFER, value), (chunks.TRUTH, truth_val)):
             result[field] = chunks.write(state[field], index,
                 member.expand(state[0].shape[0], *member.shape), gate)
         state = chunks.read(tuple(result), index, gate)
@@ -287,19 +296,21 @@ def put(stm, meaning, when=None, row=0, *, existing=False):
             raise ValueError('a new thought idea takes its .when from model time')
         read_bools, when_keys, _, when_dtype = _row_meta_host(stm, row)
         _, available = chunks.allocate_chunk(state, gate)
-        if int(available[row]) < 0:
+        has_room = chunks.room(state)[row]
+        avail_i, has_room_i = torch.stack((available[row].long(), has_room.long())).tolist()
+        if avail_i < 0:
             # With every node of the tree held the new node is dropped: the
             # idea is not placed and keeps no address in STM.
             return meaning
+        if not has_room_i:
+            raise OverflowError('thought focus cannot exceed the constructed STM capacity')
         when = _next_when(stm, row)
         target_key = _when_key_fn(when_dtype)(when)
         if any(r and wk == target_key for r, wk in zip(read_bools, when_keys)):
             raise ValueError('thought .when address is already occupied; use existing=True to update')
-        state, index = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
-            where=(-1.,) * WHERE_WIRES, when=when, truth=pair)
-        slot_idx = int(index[row])
-        if slot_idx < 0:
-            raise OverflowError('thought focus cannot exceed the constructed STM capacity')
+        state, _ = chunks.deposit(state, value.expand(state[0].shape[0], -1), gate,
+            where=(-1.,) * WHERE_WIRES, when=when, truth=truth_val)
+        slot_idx = int(avail_i)
     meaning = retain(stm, meaning, when, row, slot_idx, pair=pair)
     stm.set_state(state)
     _update_meta_cache_slot(stm, stm.state, row, slot_idx, None if existing else when, pair)
@@ -377,7 +388,7 @@ def stage(memory, result, row):
     data['_evidence_kind'] = result.evidence_kind
     value = _write_serial(context, replace(value, bindings=data))
     evidence['meaning'] = value
-    evidence['support_true'], evidence['support_false'] = evidence_pair(value)
+    evidence['support_true'], evidence['support_false'] = evidence_pair_raw(value)
     if result.semantic_id == 'infer' and ('derivation' in evidence or 'intuition_derivation' in evidence):
         evidence['alternatives'] = bindings(value).get('_alternative_pairs', ())
     return replace(result, evidence=_freeze_boundary_value(evidence))

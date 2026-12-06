@@ -166,12 +166,12 @@ def returned_subgoal(result):
 def negate(context, arguments):
     from Queries import _vector
     from Meaning import ConceptualMeaning
-    from ThoughtReferences import bindings, evidence_pair, with_slots, open_slots
+    from ThoughtReferences import bindings, evidence_pair, evidence_pair_raw, with_slots, open_slots
     value = arguments['argin1']
     if isinstance(value, tuple) and len(value) == 2 and all(isinstance(v, (int, float)) for v in value):
         return pair(None, value[1], value[0], evidence_kind='inference')
     if isinstance(value, ConceptualMeaning):
-        positive, negative = evidence_pair(value)
+        positive, negative = evidence_pair_raw(value)
         from dataclasses import replace
         roles = (value.roles if context is None else torch.stack([
             context.conceptual_space.negate(role) for role in value.roles]))

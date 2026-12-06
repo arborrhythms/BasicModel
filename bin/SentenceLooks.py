@@ -699,6 +699,7 @@ class Looks:
 
         packed_initial = pack(initial)
         result = _carries_with_grad(packed_initial) if capturing else packed_initial
+        rounds_run = 0
         if capturing:
             result = torch.while_loop(condition, body, result)
         else:
@@ -707,17 +708,34 @@ class Looks:
             # be watched as it runs.
             while bool(condition(*result)):
                 result = body(*result)
+                rounds_run += 1
         (self._compose_rounds, _, _, _), self._look_inputs, reading, grammar, receipts, prediction = unpack(result)
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
         # A captured forward exports fixed-width columns. The activity flags
         # distinguish the executed turns; the recurrence itself stops at done.
         capturing = torch.compiler.is_compiling()
-        walk.taken = budget if capturing else int(walk.history.turn)
-        self._round_count = budget + 1 if capturing else int(self._compose_rounds.turn)
-        self._decision_count = self._field_count = walk.taken
-        if not walk.taken:
-            return
+        interpreted_all = self._look_inputs.history.decisions['interpreted']
+        if capturing:
+            walk.taken = budget
+            self._round_count = budget + 1
+            self._decision_count = self._field_count = walk.taken
+            if not walk.taken:
+                return
+            interpreted = interpreted_all[:walk.taken]
+            turns = range(budget)
+        else:
+            meta = torch.cat((
+                walk.history.turn.reshape(1).long(),
+                interpreted_all.any(-1).long(),
+            )).tolist()
+            walk.taken = int(meta[0])
+            self._round_count = rounds_run + 1
+            self._decision_count = self._field_count = walk.taken
+            if not walk.taken:
+                return
+            interpreted = interpreted_all[:walk.taken]
+            turns = [i for i, v in enumerate(meta[1:1 + walk.taken]) if v]
         close_state(grammar)
         if prediction is not None:
             from ConceptSpread import write_look
@@ -739,8 +757,6 @@ class Looks:
         if self.look_credit is not None and 'scored' in columns:
             self.look_credit.terms.extend(zip(*(columns[name][:walk.taken].unbind()
                                                for name in ('error', 'mass', 'scored')), strict=True))
-        interpreted = self._look_inputs.history.decisions['interpreted'][:walk.taken]
-        turns = range(budget) if capturing else interpreted.any(-1).nonzero().flatten().tolist()
         for turn in turns:
             record(turn + 1, interpreted[turn], tree_map(lambda col: col[turn], receipts))
 

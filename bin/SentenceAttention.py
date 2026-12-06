@@ -173,6 +173,16 @@ class SentenceField:
         binary = rows[:, None] & language[3].gather(1, columns) & (language[2].gather(1, columns) == 2)
         pair = pairs[rule_ids.clamp(0, len(pairs) - 1)] if pairs.numel() else torch.zeros_like(binary)
         folds, swaps = binary & ~pair, binary & pair
+        if not torch.compiler.is_compiling():
+            slots = window
+            for t in range(count):
+                fold = folds[:, t:t + 1]
+                swap = swaps[:, t:t + 1]
+                merged = torch.maximum(slots[:, :1], slots[:, 1:2])
+                folded = torch.cat((merged, slots[:, 2:], torch.zeros_like(merged)), 1)
+                swapped = torch.cat((slots[:, 1:2], slots[:, :1], slots[:, 2:]), 1)
+                slots = torch.where(fold[..., None], folded, torch.where(swap[..., None], swapped, slots))
+            return slots
         end = torch.where(binary.any(0), offsets + 1, 0).amax()
 
         def step(turn, slots):

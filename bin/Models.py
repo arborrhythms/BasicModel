@@ -14,6 +14,40 @@ import math, os, warnings
 import time
 from pathlib import Path
 from collections import namedtuple
+from weakref import WeakKeyDictionary, ref as _weakref
+_WHEN_HOST_CACHE = WeakKeyDictionary()
+_PRIMED_LIST_CACHE = WeakKeyDictionary()
+
+
+def _wk_get(cache, obj, default=None):
+    try:
+        return cache.get(obj, default)
+    except TypeError:
+        return default
+
+
+def _wk_set(cache, obj, value):
+    try:
+        cache[obj] = value
+    except TypeError:
+        pass
+
+
+def _wk_pop(cache, obj):
+    try:
+        cache.pop(obj, None)
+    except TypeError:
+        pass
+
+
+def _tensor_tag(t):
+    base = t._base if t._base is not None else t
+    return (_weakref(base), base._version, t.shape, t.storage_offset())
+
+
+def _tensor_tag_matches(tag, t):
+    base = t._base if t._base is not None else t
+    return tag[0]() is base and tag[1] == base._version and tag[2] == t.shape and tag[3] == t.storage_offset()
 from contextlib import contextmanager, nullcontext
 import numpy as np
 warnings.filterwarnings(
@@ -5820,22 +5854,33 @@ class BasicModel(BaseModel):
                     and not primed.is_inference()):
                 desire = target._desire
                 expected = target._expected_knowing
-                key = (id(desire), desire._version,
-                       id(expected), expected._version,
-                       bool(getattr(target, '_serial_concept_path', False)),
-                       row)
-                cache = self.__dict__.setdefault('_cached_primed_lists', {})
-                _primed_list = cache.get(key)
+                serial = bool(getattr(target, '_serial_concept_path', False))
+                cached = _wk_get(_PRIMED_LIST_CACHE, self)
+                if (cached is not None
+                        and _tensor_tag_matches(cached[0], desire)
+                        and _tensor_tag_matches(cached[1], expected)
+                        and cached[2] == serial):
+                    row_map = cached[3]
+                else:
+                    row_map = {}
+                    _wk_set(_PRIMED_LIST_CACHE, self,
+                            (_tensor_tag(desire), _tensor_tag(expected), serial, row_map))
+                _primed_list = row_map.get(row)
                 if _primed_list is None:
-                    cache.clear()
-                    _primed_list = (primed.reshape(-1) > 1.).nonzero().reshape(-1).tolist()
-                    cache[key] = _primed_list
+                    flags = (primed.reshape(-1) > 1.).tolist()
+                    _primed_list = [i for i, v in enumerate(flags) if v]
+                    row_map[row] = _primed_list
             else:
                 _p_cache = getattr(self, '_cached_primed_list', None)
-                if _p_cache is None or _p_cache[0] != id(primed) or _p_cache[1] != primed._version:
-                    _p_cache = (id(primed), primed._version, (primed.reshape(-1) > 1.).nonzero().reshape(-1).tolist())
-                    self._cached_primed_list = _p_cache
-                _primed_list = _p_cache[2]
+                if (not primed.is_inference() and _p_cache is not None
+                        and isinstance(_p_cache[0], tuple)
+                        and _tensor_tag_matches(_p_cache[0], primed)):
+                    _primed_list = _p_cache[1]
+                else:
+                    flags = (primed.reshape(-1) > 1.).tolist()
+                    _primed_list = [i for i, v in enumerate(flags) if v]
+                    if not primed.is_inference() and not torch.compiler.is_compiling():
+                        self._cached_primed_list = (_tensor_tag(primed), _primed_list)
         else:
             _primed_list = ()
         return ThoughtGrammarContext(
@@ -6206,7 +6251,7 @@ class BasicModel(BaseModel):
         """
         if not isinstance(meaning, ConceptualMeaning):
             raise TypeError("selected thought requires a complete ConceptualMeaning")
-        from ThoughtReferences import open_slots, evidence_pair, has_open_slots, conclude_exhausted
+        from ThoughtReferences import open_slots, evidence_pair, evidence_pair_raw, has_open_slots, conclude_exhausted
         from ThoughtStream import candidates as stream_candidates, integrate
         if type(row) is not int or row < 0:
             raise ValueError("selected thought row must be a non-negative integer")
@@ -6365,7 +6410,7 @@ class BasicModel(BaseModel):
             return record
 
         def exhausted(current, reason="work_budget"):
-            positive, negative = evidence_pair(current)
+            positive, negative = evidence_pair_raw(current)
             outcome = {
                 "meaning": current,
                 "evidence": {
@@ -6569,7 +6614,7 @@ class BasicModel(BaseModel):
                            operation=semantic_id,
                            sources=checked.evidence.get('sources', refs(current)) if checked is not None else refs(current),
                            result=checked)
-            poles = evidence_pair(resolved)
+            poles = evidence_pair_raw(resolved)
             evidence = dict(evidence, support_true=poles[0], support_false=poles[1])
             return {"meaning": resolved, "evidence": evidence,
                     "result": checked, "record": record, "applied": resolved is not goal}
@@ -6587,7 +6632,7 @@ class BasicModel(BaseModel):
             from ThoughtFaces import returned_subgoal
             from ThoughtStream import completion_result
             template = parent['template']
-            poles = evidence_pair(child['meaning'])
+            poles = evidence_pair_raw(child['meaning'])
             child_evidence = dict(child['evidence'], support_true=poles[0], support_false=poles[1])
             original_result = child.get('result')
             applicable_result = completion_result(child['meaning'], original_result,
@@ -6618,7 +6663,7 @@ class BasicModel(BaseModel):
             history = tuple(item for item in memory.thought_history(b=row)
                 if item.episode == episode and item.level == memory.thought_state(b=row).level)
             resolved = child['meaning'] if asking else integrate(registry, goal, raw, history, stm=self.conceptualSpace.stm, work=meter)
-            poles = evidence_pair(resolved)
+            poles = evidence_pair_raw(resolved)
             evidence = dict(child_evidence, query_signature='ask', support_true=poles[0], support_false=poles[1])
             return dict(meaning=resolved, evidence=evidence, result=raw, record=returned,
                         applied=asking or resolved is not goal)
@@ -6724,7 +6769,7 @@ class BasicModel(BaseModel):
             from Intuition import judge
             outcome['meaning'] = judge(outcome['meaning'], tuple(record for record in
                 memory.thought_history(b=row) if record.episode == episode))
-            poles = evidence_pair(outcome['meaning'])
+            poles = evidence_pair_raw(outcome['meaning'])
             outcome['evidence'] = dict(outcome['evidence'], support_true=poles[0], support_false=poles[1])
             state = memory.thought_state(b=row)
             if state is None:
@@ -12916,8 +12961,14 @@ class BasicModel(BaseModel):
                     surface_valid & candidates[..., None], scored_targets, scored_valid, ready,
                     priming=weights)
                 return w+1, total + torch.where(w < n_score, cost, 0.)
-            _, total = _reconstruction_while_loop(cond, body, _carries_with_grad((
-                torch.zeros((), device=S.device, dtype=torch.long), S.new_zeros(B))))
+            if not torch.compiler.is_compiling() and T <= 64:
+                total = S.new_zeros(B)
+                w_indices = torch.arange(T, device=S.device, dtype=torch.long)
+                for w_i in range(T):
+                    _, total = body(w_indices[w_i], total)
+            else:
+                _, total = _reconstruction_while_loop(cond, body, _carries_with_grad((
+                    torch.zeros((), device=S.device, dtype=torch.long), S.new_zeros(B))))
             eligible = scope.any(-1) & candidates.any(-1)
             cost = torch.where(eligible, total / n_score.clamp_min(1), 0.)
             cost = cost + torch.where(eligible,
@@ -14579,7 +14630,15 @@ class BasicModel(BaseModel):
 
     def present(self) -> int:
         """The one sentence/thought clock carried in each idea's .when band."""
-        return int(self.when_time)
+        wt = self.when_time
+        if not torch.compiler.is_compiling() and not wt.is_inference():
+            cached = _wk_get(_WHEN_HOST_CACHE, self)
+            if cached is not None and _tensor_tag_matches(cached[0], wt):
+                return cached[1]
+            val = int(wt)
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(wt), val, None))
+            return val
+        return int(wt)
 
     def _advance_when_time(self):
         """Advance the one clock for a sentence or newly deposited thought."""
@@ -14591,31 +14650,60 @@ class BasicModel(BaseModel):
         """Set the one clock and make the code of the present beside it."""
         if torch.is_tensor(tick):
             self.when_time.copy_(tick.to(self.when_time))
-            self._encode_present()
+            if tick.device.type == 'cpu' and not torch.compiler.is_compiling() and not self.when_time.is_inference():
+                tick_int = int(tick)
+                code_tuple = self._encode_present(tick_int)
+                _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(self.when_time), tick_int, code_tuple))
+            else:
+                _wk_pop(_WHEN_HOST_CACHE, self)
+                self._encode_present()
             return self.when_time
         from RowTime import HORIZON
         tick = int(tick)
         if not 0 <= tick <= HORIZON:
             raise OverflowError('model time exceeds the declared row-time ladder horizon')
         self.when_time.fill_(tick)
-        self._encode_present()
+        code_tuple = self._encode_present(tick)
+        if not torch.compiler.is_compiling() and not self.when_time.is_inference():
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(self.when_time), tick, code_tuple))
         return tick
 
-    def _encode_present(self):
+    def _encode_present(self, tick_int=None):
         from RowTime import encoder
         cs = getattr(self, 'conceptualSpace', None)
         stm = None if cs is None else getattr(cs, 'stm', None)
         state = None if stm is None else getattr(stm, 'model_state', None)
-        if state is not None and getattr(state, 'when_code', None) is not None:
-            state.when_code = encoder().encode(
-                self.when_time.to(state.when_code.device)).to(state.when_code)
+        target = (state.when_code if (state is not None and getattr(state, 'when_code', None) is not None)
+                  else self.when_code)
+        if tick_int is not None and not torch.compiler.is_compiling():
+            code_cpu = encoder().encode(torch.tensor(tick_int, dtype=torch.long)).to(dtype=target.dtype)
+            encoded = code_cpu.to(target.device)
+            code_tuple = tuple(code_cpu.tolist())
         else:
-            self.when_code.copy_(encoder().encode(
-                self.when_time.to(self.when_code.device)).to(self.when_code))
+            encoded = encoder().encode(self.when_time.to(target.device)).to(target)
+            code_tuple = None
+        if state is not None and getattr(state, 'when_code', None) is not None:
+            state.when_code = encoded
+        else:
+            self.when_code.copy_(encoded)
+        return code_tuple
 
     def present_code(self):
         """The code of the present, held on the model beside the clock."""
         return self.when_code
+
+    def present_code_host(self):
+        wt = self.when_time
+        if not torch.compiler.is_compiling() and not wt.is_inference():
+            cached = _wk_get(_WHEN_HOST_CACHE, self)
+            matched = cached is not None and _tensor_tag_matches(cached[0], wt)
+            if matched and cached[2] is not None:
+                return cached[2]
+            tick_int = cached[1] if matched else int(wt)
+            vals = tuple(self.present_code().tolist())
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(wt), tick_int, vals))
+            return vals
+        return tuple(self.present_code().tolist())
 
     def _composes_sentences(self):
         language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
@@ -22065,6 +22153,8 @@ class BasicModel(BaseModel):
             def meters_for(reading):
                 if torch.compiler.is_compiling():
                     return torch.where(present, reading.looks.detach(), 0)
+                if not sentence_meters:
+                    return ()
                 from copy import copy
                 meters = tuple(copy(meter) for meter in sentence_meters)
                 costs = torch.where(present, reading.looks, 0).tolist()
@@ -22485,29 +22575,16 @@ class BasicModel(BaseModel):
                     last = torch.where(active,
                         torch.arange(W,device=words.device),-1).amax(-1)
                     D = path[0][0].shape[-1]
-                    if torch.compiler.is_compiling():
-                        rows = present & (last >= 0)
-                        index = last.clamp(0, W - 1)
-                        payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
-                            torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
-                            torch.full((B,),-1,device=words.device,dtype=torch.long),
-                            torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
-                            rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                        path, latches = word_step(path, latches, index, payload, closing=True,
-                                                      field=field, symbol_field=symbol_field, compound_field=compound_field,
-                                                      round_log=closing_round_log)
-                    else:
-                        for word in last[present].unique().tolist():
-                            rows = present & (last==word)
-                            index = torch.tensor(word,device=words.device)
-                            payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
-                                torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
-                                torch.full((B,),-1,device=words.device,dtype=torch.long),
-                                torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
-                                rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                            path, latches = word_step(path, latches, index, payload, closing=True,
-                                                      field=field, symbol_field=symbol_field, compound_field=compound_field,
-                                                      round_log=closing_round_log)
+                    rows = present & (last >= 0)
+                    index = last.clamp(0, W - 1)
+                    payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
+                        torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
+                        torch.full((B,),-1,device=words.device,dtype=torch.long),
+                        torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
+                        rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
+                    path, latches = word_step(path, latches, index, payload, closing=True,
+                                              field=field, symbol_field=symbol_field, compound_field=compound_field,
+                                              round_log=closing_round_log)
                 if round_log_ref is not None and round_log_ref[0] is not None:
                     _trace = self._reconstruction_stack()
                     _lang = self.languageSpace
