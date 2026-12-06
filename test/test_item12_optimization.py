@@ -1367,7 +1367,10 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
     import util
 
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    # Take sum on the two numerical bricks. On this ladder an untaught
+    # chooser can spend its rounds on non or null after the first word.
     model = _build_ladder_variant(tmp_path, 'step4_cross_brick', [
+        ('</grammar>', '</grammar><rulesAvailable>attend interpret sum</rulesAvailable>'),
         ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
         ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>'),
     ])
