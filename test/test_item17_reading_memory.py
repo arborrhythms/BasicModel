@@ -48,6 +48,8 @@ def test_closed_operand_keeps_its_explicit_identity_and_gradient_through_stm():
                 meaning = ConceptualMeaning.from_description(values[i],
                     bindings={'_identity': identity} if identity is not None else {})
                 store.append_meaning(meaning, evidence=evidence)
+    for store in (native, previous):
+        assert store.row_names[:len(store)].unique().numel() == len(store)
     for row in range(4):
         assert native.raw_meaning_of(row).metadata() == previous.raw_meaning_of(row).metadata()
     assert torch.equal(native.slots, previous.slots)
@@ -189,7 +191,9 @@ def test_the_stm_head_names_the_operators_and_their_operands(tmp_path, monkeypat
     from test_item17_places import model_for
     from test_item18_expect import read
 
+    from reading_fixtures import take_offered_rules
     model = model_for(tmp_path, monkeypatch, rules='surface')
+    take_offered_rules(model, monkeypatch)
     original = Tree.write_edges
     applications = []
 
@@ -387,9 +391,8 @@ def test_retained_occurrence_references_survive_stm_expiry_and_restore():
     source = IdeaStack(16, capacity=8, relation_capacity=16)
     source.address_domain = destination.address_domain
     source._external_memory = weakref.ref(destination)
-    source.names_issued.fill_(10)
     durable_name = destination.row_name(previous)
-    first = source.append_idea(torch.arange(16.), referent=('ltm', source.address_domain, durable_name))
+    first = source.append_idea(torch.arange(16.), name=10, referent=('ltm', source.address_domain, durable_name))
     second = source.append_idea(-torch.arange(16.), referent=source.occurrence_of(first))
     leaf = OCCURRENCE, source.row_name(second)
     root, = commit([source], [leaf], destination)

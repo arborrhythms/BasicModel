@@ -167,23 +167,29 @@ def test_two_explore_paths_credit_their_own_compose_and_attention_state(tmp_path
     def finish(*args, **kwargs):
         result = original_finish(*args, **kwargs)
         forced = model._compose_forced_slots
-        captured[id(result.registry)] = (None if forced is None else forced.clone(), model._attention_words)
+        if result.draw is not None:
+            captured[id(result.registry)] = (result.state, result.draw['close_round'].clone(),
+                                             forced.clone(), model._attention_words)
         return result
-    def departure(narrowing, compose, *, active, used=(), **kwargs):
-        rounds = compose[0].nonzero().flatten()
-        assert len(rounds) >= 2, 'the fixture must expose two legal compose departures'
+    def departure(narrowing, compose, *, active, used=(), closings, **kwargs):
+        # The fork is the round's choice of operator. An individual rule
+        # may have just one variant at the selected location.
+        rounds = closings[0].nonzero().flatten()
+        assert len(rounds) >= 2, 'the fixture must expose two legal round choices'
         at = rounds[len(used)].reshape(1)
         result = {name + '_round': torch.full_like(at, -1) for name in SentenceCredit.WALKS}
-        result.update(walk=torch.ones_like(at), rounds=compose.sum(-1),
-            walk_count=torch.ones_like(at), walk_rounds=compose.sum(-1) - len(used),
-            narrowing=torch.zeros_like(active), compose_round=at,
-            round=at + (0 if narrowing is None else narrowing.alternatives.shape[1]))
+        result.update(walk=torch.full_like(at, SentenceCredit.WALKS.index('compose')),
+            rounds=closings.sum(-1), walk_count=torch.ones_like(at),
+            walk_rounds=closings.sum(-1) - len(used), narrowing=torch.zeros_like(active),
+            close_round=at, round=torch.full_like(at, -1))
         return result
     def credit(state, costs):
-        forced, reading = captured[id(model._sentence_cost_registry)]
+        expected_state, at, forced, reading = captured[id(model._sentence_cost_registry)]
+        assert state is expected_state
+        torch.testing.assert_close(model._sentence_departure['close_round'], at)
         torch.testing.assert_close(model._compose_forced_slots, forced)
         assert model._attention_words is reading
-        credited.append(forced.clone())
+        credited.append(at)
         return original_credit(state, costs)
     monkeypatch.setattr(WholePaths, 'finish', finish)
     monkeypatch.setattr(SentenceCredit, 'departure', departure)

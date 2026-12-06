@@ -25,7 +25,8 @@ def test_scores_and_probabilities_match_explicit_enumeration():
         step.stand_in.reduce.fill_(2); step.stand_in.unary.fill_(3); step.stand_in.stop.fill_(1)
     x = torch.tensor([[[1.], [2.], [4.]]])
     _, _, route = step(x, slots=3)
-    expected = torch.tensor([[6., 12., -3., -6., -12., 7./3]])
+    # Binary rules consume the final pair and unary rules the final entry.
+    expected = torch.tensor([[-torch.inf, 12., -torch.inf, -torch.inf, -12., 7./3]])
     expected[:, :-1] -= step.operator_cost
     torch.testing.assert_close(route['logits'], expected)
     torch.testing.assert_close(route['probabilities'], expected.softmax(-1))

@@ -22,6 +22,7 @@ def recorded(model, monkeypatch):
     def chosen(self, state, rounds, inputs, held_stack, *slots):
         result = choose(self, state, rounds, inputs, held_stack, *slots)
         choices.append(dict(reads=len(reads), arrivals=len(arrivals), rows=result[3].detach().clone(),
+                            rule=result[4].detach().clone(), push=result[5].detach().clone(),
                             stack=None if held_stack is None else tuple(v.detach().clone() for v in held_stack)))
         return result
 
@@ -96,8 +97,8 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
         assert reader.stack_weight.shape[1] == STMChunks.request_width(*reader.stack)
         assert not reader.stack_weight.any()
         reads, arrivals, choices, opened = recorded(model, monkeypatch)
-        # The subject is the looks: each round is supplied, and takes no
-        # rule (a round that takes one changes the stack with no arrival).
+        # Supply attention and pushes and request done at the close. The
+        # grammar can still require a reduction before done becomes legal.
         from reading_fixtures import take_no_rule
         take_no_rule(model, monkeypatch)
         stacks = {}
@@ -107,10 +108,14 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             read(model, text)
             # One open look, before any round: no read and no choice yet.
             assert opened == [dict(reads=0, choices=0)], opened
-            # A read is made where a round took a look, and at no other
-            # round: pure-rule and done rounds make none.
+            # The tensor body evaluates the request on every executed round,
+            # including a push or a required reduction; only attend uses it.
+            # The terminal done choice never enters the body.
             looks = [c for c in choices if bool(c['rows'].any())]
-            assert len(reads) == len(looks) >= 2, (text, len(reads), len(looks))
+            executed = [c for c in choices if bool((c['rows'] | c['push'] | (c['rule'] >= 0)).any())]
+            assert len(looks) >= 2
+            assert [c['reads'] for c in executed] == list(range(len(reads)))
+            assert len(choices) == len(executed) + 1
             assert all(entry['stack'] is not None for entry in reads)
             # The stack read at each look is the last one an arrival or a
             # round's rule left before it (at the first, the sentence's

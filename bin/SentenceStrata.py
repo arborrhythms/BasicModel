@@ -94,6 +94,7 @@ class IdeaStack(STM0):
         self.parts.handle_reserved = source.parts.contains
         self._tree_sites = sites
         self._tree_root = tree.roots[0]
+        self._next_row_name = tree.semantic_start
         self.names_issued.fill_(tree.semantic_start)
         if not torch.compiler.is_compiling() and not self.names_issued.is_inference():
             self._prepared_word_names = self.names_issued, self.names_issued._version, tree.semantic_start
@@ -160,6 +161,8 @@ class IdeaStack(STM0):
             for row, name in enumerate(issued, start):
                 index.setdefault(name, row)
             self._name_cache = column, column._version, names, index
+        self._identity_bound[start:end] = False
+        self._next_row_name = first_name + count
         self.names_issued.fill_(first_name + count)
         self._write_count(end)
         from MemoryActivity import written_complete

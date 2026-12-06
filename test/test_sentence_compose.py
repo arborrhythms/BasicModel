@@ -178,7 +178,7 @@ def test_disabled_sentence_prediction_leaves_adam_momentum_unused():
     before = predictor.detach().clone()
     from Layers import Error
     disc = SimpleNamespace()
-    observation = dict(observed_depths=[1], observed=[root],
+    observation = dict(observed_depths=[1], observed=[root], arrival_count=torch.ones(1, dtype=torch.long),
         mask=torch.tensor([True]), layout='stm', roles=None, meanings=[None], reference_plans=[],
         clauses=[None])
     from Understanding import ConceptualField

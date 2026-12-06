@@ -364,6 +364,8 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     # by hand (the model begins it at random), so that every word is found.
     from symbol_fixtures import brought_at_one
     brought_at_one(model._concept_owner())
+    from reading_fixtures import push_where_offered
+    push_where_offered(model, monkeypatch)
     run, seen = Looks.run, []
     def observed(self, **kwargs):
         result = run(self, **kwargs)
@@ -532,7 +534,7 @@ def test_41_a_grammar_file_may_not_name_silence():
         TheGrammar._parse_rule('S', 'silence()')
 
 
-def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence():
+def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence(monkeypatch):
     """Certificate 41 (rule 48): with a grammar that joins no two words, a
     two-word sentence stays silent. Its two STM ideas commit as one LTM pair
     (§19.146); MTM admits no identity and the closing charges silence. The open input
@@ -548,6 +550,8 @@ def test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence():
     Language.TheGrammar._configured = False
     model, _ = Models.BasicModel.from_config(str(config))
     install(model, cut)
+    from reading_fixtures import take_no_rule
+    take_no_rule(model, monkeypatch)
     TheData.load('xor')
     model.eval()
     try:
