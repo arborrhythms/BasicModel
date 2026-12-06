@@ -716,6 +716,80 @@ Questions for Alec that these raise, none decided:
     `push`, and an untaught row may read words and push none. Is that acceptable as
     babbling?
 
+## 5a. Alec's answers (2026-12-06), in his words
+
+Given directly, with a pointer to `doc/RunLoop.md` ("there is some work in RunLoop.md related
+to operators") and: "Important renames: output → act(), think(), probably some others".
+Questions 3, 8, 10, 11 and 15 were settled by his earlier rulings and are built (a look with
+no `push` leaves its word unread; one cost a round; `attentionBudget` 64; `push` opens in the
+first row; the loop forces no `push`).
+
+- **4** (may `interpret()` come before or after the look that finds its word): "Attend has
+  to narrow the perceptual field enough that interpret() applies to a single word. Otherwise
+  interpret() my interpret the wrong word (i.e. the most active in the attended field of
+  ~100 percepts)."
+- **6** (a formula not well formed at `done`): "I don't understand what you mean by whole
+  cost. but we don't need to start penalizing mental operations until they get the right
+  answer."
+- **7** (`interpret()` over a word with no tie, a leaf that is not a word, or another
+  `interpret()` gives its child's value unchanged): "yes."
+- **1** (is an operator's node linked to what fills its seats as each is pushed): "I dont
+  know what it means to be linked as each is pushed, but the WFF is not compiled/reduce
+  until the end."
+- **2** (subject, verb, object on the vine as separate entries until compilation): "yes, and
+  they are words still: an interpret node sits above each, uncompiled."
+- **5** (which swap): "the existing swap."
+- **9** (`bind` and `compound` are not functions of their children): "They should be, even
+  though bind is priimarily called for its side effects"
+- **12** (the rule that makes S from NP and VP): "We ought to have S → NP VP, which is
+  allowing VP to select() and then calling process after thinking() the NP. This work
+  happens in 1.3, we dont need to worry about grammar too much, but check select() and
+  process() in RunLoop to get an idea."
+- **13** (which rounds the attention meters charge): "all operators are metered."
+- **14** (compilation only at `done`): "done(), unless you see some benefit to that partial
+  compilation."
+- **(a)** "act() (replaces output) takes one element, but it may take one element multiple
+  times. It pops the right branch of the STM tree, where pushes happen."
+- **(b)** "It is removed after being read by act()"
+- **(c)** "STM may still hold a tree, as when the start state for the grammar is relative:
+  S1 R S2 but since we are doing inorder traversal on a FIFO (starting with the root), it
+  is the root that is drop()ped, not the TOS (right branch) where things get pushed."
+- **(d)** "We are getting rid of STM chinks, this should all be done with relations and
+  ideas. You are welcome to do that, I thought it was done by 1.2 So some M1 and M0 will
+  remain in STM, with a single root."
+- **(e)** "I think this is answered by the last question."
+- **(f)** "all operators do. But again, we don't need to penalize the answer's complexity
+  until we get the answer correct, and even then it should be a light penalty."
+- **(g)** "Sure."
+- **(h)** "It will attempt to compile the WFF, remember the head to LTM, and then call act()
+  (which will route to the right modality by .where)"
+- **(i)** "only the answer's error and the turns."
+- **(j)** "I think we decided that act() should be called if it has not been called within
+  the loop, along with the error for doing so, so that the error for all zeros output is
+  felt by the network."
+
+What I take from them, mine and not his words, to be corrected where wrong:
+
+- Step 4 can be built: `interpret` is placed as a node above a word, uncompiled; over
+  anything else it gives its child's value unchanged. His answer to 4 is a condition on the
+  look and not an order: `interpret` is to apply to one word, so it is taken where the look's
+  buffer holds one unit (the look has narrowed to it), which is after the look and before
+  the `push`. Whether it may also be taken before the look is not said.
+- No cost is added for a formula not well formed at `done`. The operators' costs are not to
+  weigh until the answer is right, and lightly then: today each round pays `operatorCost`
+  from the first sentence (step 1). That is a change to make, and how "right" is read (the
+  answer's error under a bound, per sentence or per lesson) is a question for him.
+- Every round is charged to the attention meters (13), where today only a look is.
+- Compilation stays at `done` (14); nothing partial is built.
+- `output` is renamed `act`; `think` is named in `doc/RunLoop.md`. `act` takes one element
+  from the right branch (where pushes go) and removes it; `drop` removes the root. The
+  forced close compiles the formula, remembers its head to LTM and calls `act`; where no
+  `act` was called in the loop it is called then and its error is felt.
+- (d) is the large one: STM's tree is to be held as relations and ideas (M1 and M0) with one
+  root, and `STMChunks` goes. He thought item 1.2 had done it; it has not (`Memory.STMChunks`
+  is the tree's store on `main`). It needs its own plan.
+- `doc/RunLoop.md` at `a06bba92a9` has `process` and no `select`.
+
 ## 6. What I could not determine by reading
 
 - Where a word's object is evaluated today after the deposit keeps the word
