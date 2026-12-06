@@ -21,3 +21,20 @@ There was an earlier occurrence of the same depth symptom at the original tree c
 ## ArborStudio cold-build result
 
 On ArborStudio (Python 3.12.13, PyTorch 2.15.0), the unmodified lesson exhausted all 528 presentations in **5,047.52 seconds** of wall time. It segmented *the cat.* as `[(0,3), (3,4), (4,7), (7,8)]` but segmented *the cat?* as `[(0,3), (3,4), (4,8)]`. The question mark was still attached to the word. The cache directory contained only the lock file after pytest exited. No partially trained model was published. This time is the single cold-build probe, not the six-file benchmark.
+
+## Trust profile independent of cut setup
+
+`test_item18_trust.py::test_52_resubmission_appends_without_changing_trust_or_summing_existence` passed under cProfile on ArborStudio (157.48 s reported by pytest). This test exercises the trust model’s training and storage paths without invoking `taught_cut()`. These are its ten largest entries by own time; the full-file profile is a separate measurement.
+
+| Own seconds | Calls | Function | Principal direct callers |
+|---:|---:|---|---|
+| 10.82 | 3,690,024 | `torch.where` | `STMChunks.clear`, the state mask in `SentenceLooks._push`, `STMChunks.write` |
+| 7.10 | 3,426 | `Language._distinct_departures` | operation selection `forward` |
+| 6.98 | 1,100,783 | `Tensor.gather` | `Expectation.match_symbols` (5.28 s), `_distinct_departures`, `ReferenceContext.composition_orders` |
+| 6.80 | 33 | autograd engine `run_backward` | PyTorch `_engine_run_backward` |
+| 4.85 | 11,991 | `Expectation.match_symbols` | `symbol_activations` |
+| 3.42 | 12,868 | native `torch.cdist` | `torch.functional.cdist` |
+| 3.36 | 309,916 | `Tensor.all` | `_distinct_departures`, `Generative.observe`, `CandidateGrowth.unpromoted_offers` |
+| 3.06 | 3,426 | `ReferenceContext.composition_orders` | `Language.choose_operation` |
+| 3.04 | 10,024 | `SigmaPi4.cgls_solve_free` | `_compact_back`, `back` |
+| 2.91 | 523,802 | `torch.cat` | `Memory.set_state`, `RowTime.compared`, operation selection `forward` |
