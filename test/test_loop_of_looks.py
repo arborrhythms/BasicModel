@@ -148,7 +148,6 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
 def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, monkeypatch, eager_reading):
     """Depart at the second word's grammar decision on a real training path."""
     from test_compiled_word_chunk import _tiny_canonical_model
-    from test_item18_expect import READING
     from Corpus import admit_training_forms
     from What import WhatAnswer
     import SentenceCredit
@@ -156,8 +155,8 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
         architecture_overrides={'explorePaths': 1, 'omissionTarget': 1},
-        # The reading operators, named as a unit: this model has learned no grammar.
-        language_overrides={'rulesAvailable': READING})
+        # Repeated bind left no second word at which to test a departure.
+        language_overrides={'rulesAvailable': 'attend interpret'})
     model._tensor_peer_while_eager = True
     text = 'red cat sleeps'
     admit_training_forms(model, [text])

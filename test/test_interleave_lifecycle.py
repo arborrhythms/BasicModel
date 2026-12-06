@@ -65,7 +65,9 @@ def test_checkpoint_has_no_pending_attention_queue(tmp_path,monkeypatch,eager_re
 def test_failed_open_read_leaves_the_input_and_teacher_address(tmp_path,monkeypatch,eager_reading):
     import ModelAttention
     from test_packed_reconstruction_parity import build_model
-    model=build_model(tmp_path,word_capacity=8)
+    from test_item18_expect import LADDER_READING
+    # Repeated non or null consumed the rounds needed for the next word.
+    model=build_model(tmp_path,word_capacity=8,rules=LADDER_READING)
     from reading_fixtures import read_in_source_order
     read_in_source_order(model,monkeypatch)  # the admitted words are a draw
     raw=model.inputSpace.prepInput(['the wug sat']);saved=raw.clone()
@@ -84,7 +86,9 @@ def test_failed_open_read_leaves_the_input_and_teacher_address(tmp_path,monkeypa
 @pytest.mark.usefixtures('taught_models')
 def test_input_encoder_bytes_and_sentence_boundaries(tmp_path,monkeypatch,eager_reading):
     from test_packed_reconstruction_parity import build_model
-    model=build_model(tmp_path,word_capacity=16)
+    from test_item18_expect import LADDER_READING
+    # Repeated non or null consumed the rounds needed for the next word.
+    model=build_model(tmp_path,word_capacity=16,rules=LADDER_READING)
     from reading_fixtures import read_in_source_order
     read_in_source_order(model,monkeypatch)  # the admitted words are a draw
     texts=['abc1 cat','dog 01']

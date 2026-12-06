@@ -20,7 +20,9 @@ def _model(tmp_path, monkeypatch, rules=None):
 
 @pytest.mark.usefixtures('taught_models')
 def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, monkeypatch):
-    model = _model(tmp_path, monkeypatch)
+    # Repeated bind used the remaining rounds after one word. Let the
+    # supplied pair form a surface after both words arrive.
+    model = _model(tmp_path, monkeypatch, rules='attend interpret surface')
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     registries = []

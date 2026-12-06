@@ -43,7 +43,8 @@ def test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_
     from AttentionLesson import supplied_reading, looks_in_order, live_slots
     from test_item17_places import model_for, nominate, observe_runs, staged
     from test_item18_expect import read
-    model = model_for(tmp_path, monkeypatch)
+    # Repeated non consumed turns needed by the supplied reading.
+    model = model_for(tmp_path, monkeypatch, rules='attend interpret')
     try:
         nominate(model, ('This is Felix.',))
         seen = observe_runs(monkeypatch)
