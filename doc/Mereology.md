@@ -948,3 +948,13 @@ they are epistemic points." A reader that needs such a concept's form takes
 its word's, through the tie of the word and it. The way back
 inverts the first Pi exactly and gives each percept its parts
 ([Spaces](Spaces.md#common-order-zero-reverse)).
+
+### How the two towers continue
+
+In the item 1.3 design, Σ gives a whole a code in the next conceptual space. A symbol refers to a collection of concepts in one order and gets its activation by applying Π to their codes there. Each Π output can draw on both FOR and AGAINST evidence in the same product, with the learned weights determining how each input contributes. The symbolic step supplies a reference for the next order and requires no separate symbol coordinates.
+
+A pass-through symbol preserves a whole for the next Σ. In the other direction, a pass-through concept preserves a property's reference and both evidence values for the next Π. This lets *scarlet* qualify as *red* and, through *red*, as a *warm colour*. The intermediate reference records how the reading was reached.
+
+In the target loop, one `cognize()` runs Π and Σ across the available orders in the current look. Π may select concepts anywhere in its own order. Σ forms a concept at the next order and may use symbols from any strictly lower order. The grammar can also address each operation for learning from English. For replay from M1, `define()` supplies is-a examples to Π and `part()` supplies has-a examples to Σ. Each can train its own operation using the other stage's existing representation.
+
+These are target grammar operations for item 1.3. Future perceptual work will expose part chunking and property splitting to the grammar, with Σ and Π as candidate implementations. Combining the perceptual and conceptual implementations requires a measured end-to-end speedup on equivalent work. See the [item 1.3 operator specification](plans/2026-11-28-item1-3-operation-mux-spec.md#conceptual-orders-and-the-two-towers).

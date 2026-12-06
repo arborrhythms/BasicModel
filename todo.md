@@ -400,6 +400,10 @@ Standing rules:
    basic phenomena from a point that need have no stored concept row: *the unicorn ran* is
    `extend(run(unicorn))`. It builds on item 1.4's field of concepts ([Extend](doc/Extend.md) is the
    operation as it stands; `compose_extend`, `generate_extend`, `ConceptSpread`, `Extension`).
+   - Reconcile every operator in the [run-loop specification](doc/RunLoop.md) with
+     [complete.grammar](data/complete.grammar) and the Python implementation, including
+     `measure()`. Resolve missing definitions, differences in behavior, aliases, and obsolete
+     operators so the available operations and their effects match the specification.
    - **Integrated language design (2026-12-04).** The shared account of predictor selection,
      modifiers, learned modal operations, measured semantic M0 and episodic replay is in the
      [NP and VP learning proposal](doc/plans/2026-12-04-new-proposal-for-language.md).
