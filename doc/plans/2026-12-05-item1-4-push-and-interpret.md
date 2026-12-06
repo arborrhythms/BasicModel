@@ -882,9 +882,40 @@ Asked whether they are one operation, he wrote:
 My reading, not his words: the word-concept and the object-concept are both read by one
 symbol. `symbolize` goes from either to that symbol; `interpret` goes from the symbol to the
 concept that is not the one it came from. From a word this gives its object (the old
-`interpret`); from an object it gives its word (the old `name`). Nothing is built from this
-yet. What step 4 and 5 built, one `interpret` node above a pushed word computed at `done`
-by `InterpretLayer`, is the old operation.
+`interpret`); from an object it gives its word (the old `name`).
+
+Asked where to build it, he wrote: "thats a simple enough change that you should build it
+here." And of the book: "That book is in the /doc folder in an epub"
+(`doc/background/theWholePart.epub`). Its section 3.7.6 has symbolization go from a concept
+to a symbol ("Symbolization creates symbols in symbolic space from concepts in conceptual
+space") and 3.7.5 has interpretation go from a symbol to a concept ("Interpretation
+activates concepts in conceptual space from symbols in symbolic space").
+
+### What was built from it
+
+- The store. `InterpretLayer.symbolize(concept)` gives a `Symbol`: the concept and the
+  concepts tied to it, each reading the other through its column (a word's objects, an
+  object's words). `InterpretLayer.interpret(symbol)` gives the one that is not the source:
+  a word's expected object, an object's word. A concept tied to none is alone in its symbol
+  and stands for itself. `forward` (a word's object) and `reverse` (an object's word) are
+  each this one call.
+- The loop. `symbolize` is a unary rule of the compose grammars, offered above a word the
+  tree holds; its node holds what is under it (the symbol is the concept's pass-through).
+  `interpret` is offered above a `symbolize` and nowhere else
+  (`ClauseScope.SYMBOLIZED_LEAF`). Until its `interpret`, the word is a literal to every
+  other rule. `interpret` stays uncompiled until `done`.
+- The walk. The `name` operator is removed. A grammar that declares the generate rules of
+  both has two actions: `symbolize` on an object that has a word, which puts the object's
+  symbol on the stack (a second address of the same reference), and `interpret` on a
+  symbol, which puts the word there. An object is not said until both are taken.
+- The age chart opens `symbolize` and `interpret` together at 1.5, where it opened
+  `interpret` and `name`.
+
+My decisions, not his words: a symbol is represented by the concepts tied through it and
+has no row of its own; where interpretation is forced at admission (`mandatory`), both are
+implied, as `interpret` alone was; a generation lesson names the walk's steps from the
+root down, `['symbolize', ['interpret', 0]]`; `doc/RunLoop.md`'s System2 entries for
+`interpret` and `name` were replaced by one entry for `interpret(symbolize(X))`.
 
 ## 6. What I could not determine by reading
 

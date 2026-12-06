@@ -402,7 +402,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                         cue=parent['value'], content=parent['value'])
         if catalog[local].method_name == 'sign':
             leaf, = operands
-            while leaf['children'] and leaf['rule'].method_name == 'interpret':
+            while leaf['children'] and leaf['rule'].method_name in ('interpret', 'symbolize'):
                 leaf, = leaf['children']
             if leaf['children'] or not leaf['leaves']:
                 raise ValueError('sign requires an interpreted leaf')
@@ -580,7 +580,7 @@ def _finish_clause(language, program, *, meaning=None, depth=1, registry=None, n
                 order=max(0, int(current.get('mint_order', current['order']))),
                 leaves=current['leaves'],
                 word_id=subject_word_id(current) if not current['children'] or
-                    getattr(rule, 'method_name', None) == 'interpret' else -1,
+                    getattr(rule, 'method_name', None) in ('interpret', 'symbolize') else -1,
                 formal_name=None if rule is None else operation_name(rule),
                 interpretation=current.get('interpretation'))
             if numerics is not None:
