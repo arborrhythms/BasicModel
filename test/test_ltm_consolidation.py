@@ -51,7 +51,7 @@ def _with_language(text, rules):
     return text.replace('</language>', f'  <rulesAvailable>{rules}</rulesAvailable>\n    </language>', 1)
 
 
-def _make_model(config, *, stateless=None, identified_input=True):
+def _make_model(config, *, stateless=None, identified_input=True, serial_rules=CONTROLLED_READING):
     if stateless is not None or config == _SERIAL_CONFIG:
         from pathlib import Path
         import tempfile
@@ -62,7 +62,7 @@ def _make_model(config, *, stateless=None, identified_input=True):
                 text = text.replace('<architecture>',
                     f'<architecture><stateless>{str(stateless).lower()}</stateless>', 1)
             if config == _SERIAL_CONFIG:
-                text = _with_language(text, CONTROLLED_READING)
+                text = _with_language(text, serial_rules)
             path.write_text(text)
             return _build_model(str(path), identified_input=identified_input,
                                 controlled=config == _SERIAL_CONFIG)
