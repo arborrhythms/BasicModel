@@ -1234,6 +1234,15 @@ first_done)`). Step 2 is the commit after the merge of Codex's `origin/item1-4`
   leave one leaf at the end of the vine with the look's percepts in its chunk; a look with
   no push leaves the tree empty and the unit unread.
 
+The plan's check of step 2, run 2026-12-06: "This is Felix" read on the small model of the
+looks' tests with the taught cut, the same weights and the same cut loaded on both commits,
+the looks supplied in source order and every round supplied (before, at `e1d3a135f2`: look,
+look, look, `done`, with `attend interpret` running; after: look, `push`, look, `push`, look,
+`push`, `done`, with `attend push` running). The tree at `done` is equal: depth 3, three
+leaves on the vine with no children, the leaves' values and the percepts in their chunks
+equal bit for bit. The field at `done` is not compared: it changes by design (below). Not
+run on the ladder or compiled.
+
 Decisions made while building it, mine and not Alec's, each to be undone if he says so:
 
 - Step 3 of the plan (the fork's `interpret_round` departure) is in the same commit: its
