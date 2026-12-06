@@ -49,8 +49,15 @@ def lesson_rows():
     n = len(WORDS)
     singles = [word for word in WORDS for _ in range(READINGS)]
     pairs = [f"{word} {WORDS[(i + k + 1) % n]}" for i, word in enumerate(WORDS) for k in range(READINGS)]
-    closed = [f"{word} {WORDS[(i + k + 1) % n]}{MARKS[(i + k) % len(MARKS)]}"
-              for k in range(READINGS) for i, word in enumerate(WORDS)]
+    # Within each group every word occurs before a space and before a mark.
+    # Cycle the marks across readings and hold out the marked probe "the cat".
+    closed = []
+    for turn in range(READINGS):
+        for start in range(0, n, READINGS):
+            group = WORDS[start:start + READINGS]
+            mark = MARKS[(turn + start // READINGS) % len(MARKS)]
+            for i, word in enumerate(group):
+                closed.append(f"{word} {group[i - 1]}{mark}")
     return singles, pairs, closed
 
 

@@ -42,3 +42,9 @@ On ArborStudio (Python 3.12.13, PyTorch 2.15.0), the unmodified lesson exhausted
 ## Six-file benchmark status
 
 The unchanged baseline run uses two pytest workers with `--dist loadfile` on ArborStudio. The cold cache probe above produced no valid file, so there is no measured warm wall time or speedup. The six-file pass/fail comparison and the question of whether any test requires its own unseeded build remain open. The successful cache tests use small controlled tensors to exercise the storage path. They do not establish equivalent outcomes for the six integration files.
+
+## Varied closing lesson
+
+The revised lesson presents each word before a space and before punctuation within a four-row group. The mark alternates across readings of each group. Neither marked probe, *the cat.* or *the cat?*, occurs in the closing examples. Both probes still require a boundary before punctuation. The fixture uses unlabeled input and makes no assertion about Π or whether the readings have the same concept.
+
+A replay of the perceptual boundary updates separated the two words after 96 pair presentations and passed both closing probes after 48 marked presentations. The ArborStudio benchmark uses the full model and gives the same revised examples to the original in-process teacher and the disk-cached teacher.
