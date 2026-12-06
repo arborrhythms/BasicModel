@@ -34,26 +34,26 @@ These operations control what the model attends to, retains, releases, or sends 
   - **`close`** — End the focussed rounds for this input. The response consists of what the model has emitted and can be empty.
   - **`query`** — Search long-term memory for a held meaning under the available work budget. The result keeps the question that was searched, including when it remains unanswered.
   - **`cognize`** — Do a round of bottom-up and top-down processing with the current state (vertical, synchronic). One call runs both Π and Σ across the available orders in the current look.
-  - **`synthesize(parts)`** — Call Σ to form a whole from the selected parts and give it a concept code at the next order. Its pass-through symbol lets another Σ take that whole as one part, as when a wheel made from a hub, spokes, and rim becomes part of a bicycle.
-  - **`analyze(whole)`** — Call Π to read properties of the attended whole from concept codes in its order, weighting their contributions by the evidence in this look. Each property is available by its symbol, and a pass-through concept can carry it to the next order so that another Π can read a broader property.
   - **`select`** — Select the current learned associations (within the pi-sigma that updates the cognitive field).
   - **`process`** — Apply learned associations to the current conceptual state, which evaluates its selected operation on that state.
+#### Relations on individual Sigmas and Pis
+  - **`conceptualize`** — Call Σ to form a whole from the selected parts and give it a concept code at the next order. Its pass-through symbol lets another Σ take that whole as one part, as when a wheel made from a hub, spokes, and rim becomes part of a bicycle.
+  - **`visualize`** — The inverse of conceptualize.
+  - **`symbolize`** — Call Π to read properties of the attended whole from concept codes in its order, weighting their contributions by the evidence in this look. Each property is available by its symbol, and a pass-through concept can carry it to the next order so that another Π can read a broader property.
+  - **`interpret`** — The inverse of symbolize.
 
 ### System2 Operations
 These operations work on the meaning and grammatical structure of the material the model is considering. The grammar distinguishes building an expression, evaluating a completed expression in thought, and unfolding a meaning for output.
   - **`think`** — Bring the top STM entry into cognition and isolate it, as apoha does.
  (horizontal, diachronic).
   - **`infer`** — Use a premise and an applicable rule (such as a verb, inference) to derive a consequence. This is an alias for process; it carries the current network state to tis mereological whole, consequent, or implication.
- 
   - **`parts`** — Illuminate the parts, anteceedents, or things that imply a cognitive state.
   - **`wholes`** — Illuminate the wholes, consequents, or the things that are implied by a cognitive state.
   - **`implies`** — Build a conditional relation from an antecedent and a consequent. Its conceptual evaluation asks how far the antecedent is contained in the consequent.
-  
   - **`interpret`** — Follow the learned association from a sign to what it denotes in context. This lets a retained word serve as an operand by virtue of its meaning.
   - **`name`** — During generation, select a learned sign for a referent. This supplies a word that can be emitted for the object the model has in mind
   - **`next`** — push(drop()), which takes the head of the tree and makes it the tail, and uses the rightmost branch of that new tail to be the new head. This is a no-op fo a tree with only
   - **`bind`** — Connect an open reference in a meaning to an accessible candidate in MTM. The result records the selected referent and the evidence for that choice.
-  
   - **`ask`** — Turn a meaning into a question, carrying forward any roles still open. A completed question can request a subgoal or a memory search for an answer.
   - **`define`** — Declare an identity evidence between the two terms of a proposed definition: "is".
 
@@ -79,6 +79,18 @@ These operations work on the meaning and grammatical structure of the material t
   - **`compound`** — A compound corresponds to the fragment of a sentence that occurs at some derivation of the grammar (i.e. it may comprise multiple words).
   - **`surface`** — Attach a surface trasformation to a word (tense, aspect) with the rest of the sentence as context.
   - **`marker`** — Apply a learned grammatical marking to one operand. The choice among the marker’s learned effects depends on the operand (it may be punctuation or verbal syntactic sugar).
+
+### Future Work
+  - **`synthesize(parts)`** — Unite perceptual parts into a whole.
+  - **`analyze(whole)`** — Divide perceptual wholes into parts.
+  - **`overlap`** — 
+  - **`underlap`** — 
+  - **`complement`** — 
+  - **`connected`** — 
+  - **`internaIdentity`** — 
+  - **`externalIdentity`** — 
+  - **`isomorphicIdentity`** — 
+  - **`referentialIdentity`** — 
 
 ### Obsolete
   - **`isTrue`** — Retrieve the evidence for and against a stated meaning. If the question refers to a particular stored episode, use that episode’s evidence.
