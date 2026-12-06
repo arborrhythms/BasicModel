@@ -8,12 +8,21 @@ end of the batch and the reset of its rows, as ``train_reader`` reads), to the
 small canonical model, until the cut separates the words of a row and then
 the closing mark from the word it follows; no mark is named, the cut learns
 each by its recurrence as it learns the space. It is paid
-once a session. The taught cut is the learner's atom weights: a byte column is
+once per cache key. The taught cut is the learner's atom weights: a byte column is
 the same column in every model, and a property column is matched by the bytes
 its row holds, so the cut loads into a test's own model of any layout.
 """
 from contextlib import contextmanager
+import hashlib
+import io
+import json
+import os
+import platform
+import sys
 import tempfile
+from functools import lru_cache
+from importlib.metadata import version
+from filelock import FileLock
 from pathlib import Path
 
 import pytest
@@ -31,7 +40,7 @@ SEPARATED = [(0, 3), (3, 4), (4, 7)]
 MARKS = ".?"
 MARKED = [(0, 3), (3, 4), (4, 7), (7, 8)]
 
-_TAUGHT = {}
+_ROOT = Path(__file__).resolve().parents[1]
 
 
 def lesson_rows():
@@ -101,34 +110,92 @@ def _members(ws):
     return (ws.subspace.what.primitive_properties.coefficients().detach().to('cpu') > .5)
 
 
+def _cache_key(root):
+    """Hash source names and contents, configuration and the numerical runtime."""
+    digest = hashlib.sha256()
+    prefixes = ('BASICMODEL_', 'BASIC_', 'WIKIORACLE_', 'MODEL_', 'TORCH_', 'OMP_', 'MKL_', 'VECLIB_')
+    runtime = (sys.version, platform.system(), platform.release(), platform.machine(),
+               torch.__version__, torch.__config__.show(), version('numpy'),
+               str(torch.get_default_dtype()), torch.get_num_threads(), torch.get_num_interop_threads(),
+               torch.are_deterministic_algorithms_enabled(),
+               {k: v for k, v in os.environ.items() if k.startswith(prefixes)})
+    digest.update(json.dumps(runtime, sort_keys=True).encode())
+    # The model, schema, grammar and lesson manifests come from data/. The
+    # lesson supplies its own texts. No training corpus or checkpoint is read.
+    paths = [*root.joinpath('bin').rglob('*.py'), *root.joinpath('test').glob('*.py')]
+    for pattern in ('*.xml', '*.xsd', '*.grammar', '*.json', 'lessons/**/*', 'assessment/**/*'):
+        paths.extend(p for p in root.joinpath('data').glob(pattern) if p.is_file())
+    for path in sorted(set(paths)):
+        digest.update(path.relative_to(root).as_posix().encode() + b'\0')
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def _cached_cut(directory, key, build):
+    """A worker publishes one complete cut under lock. Check its key before decoding."""
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / (key + '.pt')
+    header = (key + '\n').encode('ascii')
+    with FileLock(str(target) + '.lock'):
+        if target.is_file():
+            with target.open('rb') as source:
+                if source.read(len(header)) == header:
+                    checksum = source.read(32)
+                    payload = source.read()
+                    if hashlib.sha256(payload).digest() == checksum:
+                        return torch.load(io.BytesIO(payload), weights_only=True, map_location='cpu')
+        cut = build()
+        buffer = io.BytesIO()
+        torch.save(cut, buffer)
+        payload = buffer.getvalue()
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as temp:
+            name = Path(temp.name)
+        try:
+            with name.open('wb') as dest:
+                dest.write(header)
+                dest.write(hashlib.sha256(payload).digest())
+                dest.write(payload)
+            os.replace(name, target)
+        finally:
+            name.unlink(missing_ok=True)
+        return cut
+
+
 def taught_cut():
-    """The atom weights and the property memberships of the taught model."""
-    if not _TAUGHT:
-        import Language
-        import util
-        from copy import deepcopy
-        from util import TheXMLConfig
-        from reading_fixtures import use_eager_reading
-        from test_item18_expect import lesson
-        saved = {name: deepcopy(getattr(TheXMLConfig, name)) for name in ('_data', '_sources', '_requirements')}
-        with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory() as tmp:
-            use_eager_reading(patch)
-            patch.setattr(util, 'TheCompileBackend', 'none')
-            model = lesson(Path(tmp), patch)
-            try:
-                teach(model)
-                ws = model.wholeSpace
-                _TAUGHT.update(atom_level=ws.atom_level.detach().to('cpu').clone(), members=_members(ws))
-            finally:
-                model.End()
-                for name, value in saved.items():
-                    setattr(TheXMLConfig, name, value)
-                Language.TheGrammar._configured = False
-                # The lesson's model is released before the test builds its own.
-                ws = model = None
-                import gc
-                gc.collect()
-    return _TAUGHT
+    """Share this checkout's cut across pytest processes, including xdist workers."""
+    return _taught_for_key(_cache_key(_ROOT))
+
+
+@lru_cache(maxsize=1)
+def _taught_for_key(key):
+    return _cached_cut(Path.home() / '.cache' / 'basicmodel' / 'taught-cut', key, _teach_cut)
+
+
+def _teach_cut():
+    import Language
+    import util
+    from copy import deepcopy
+    from util import TheXMLConfig
+    from reading_fixtures import use_eager_reading
+    from test_item18_expect import lesson
+    saved = {name: deepcopy(getattr(TheXMLConfig, name)) for name in ('_data', '_sources', '_requirements')}
+    with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory() as tmp:
+        use_eager_reading(patch)
+        patch.setattr(util, 'TheCompileBackend', 'none')
+        model = lesson(Path(tmp), patch)
+        try:
+            teach(model)
+            ws = model.wholeSpace
+            return dict(atom_level=ws.atom_level.detach().to('cpu').clone(), members=_members(ws))
+        finally:
+            model.End()
+            for name, value in saved.items():
+                setattr(TheXMLConfig, name, value)
+            Language.TheGrammar._configured = False
+            # The lesson's model is released before the test builds its own.
+            ws = model = None
+            import gc
+            gc.collect()
 
 
 def install(model, cut):
