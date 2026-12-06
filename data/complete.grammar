@@ -116,7 +116,7 @@
       <operator>Delimiter14</operator>
       <operator>Delimiter15</operator>
       <operator>Delimiter16</operator>
-      <rule>symbolize_argout1 = symbolize.forward(symbolize_argin1)</rule>
+      <rule head="argin1">symbolize_argout1 = symbolize.forward(symbolize_argin1)</rule>
       <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
       <rule>sign_argout1 = sign.forward(sign_argin1)</rule>
       <!-- Relations R (the relation family): part / whole / equal are

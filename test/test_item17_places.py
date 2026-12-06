@@ -119,7 +119,7 @@ def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_o
         grammar = {rule.method_name for group in groups for rule in group}
         fragments = {name for name, _ in language._fragment_kinds}
         for name in language.rule_names:
-            if (name not in grammar or name == 'interpret') and name != 'done' and name not in fragments:
+            if (name not in grammar or name in ('symbolize', 'interpret')) and name != 'done' and name not in fragments:
                 language.make_available(name)
     return model
 

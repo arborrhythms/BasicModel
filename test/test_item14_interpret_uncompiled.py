@@ -15,7 +15,7 @@ def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, 
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend push interpret'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend push symbolize interpret'), cut)
     try:
         take_offered_rules(model, monkeypatch)
         language = model.languageSpace
