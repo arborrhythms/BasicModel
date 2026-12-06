@@ -353,7 +353,7 @@ class LookInputs(NamedTuple):
 
 class LoopOperators(NamedTuple):
     """A path's compose loop as its cost reads it (:meth:`Looks.operators`)."""
-    looks: torch.Tensor
+    rounds: torch.Tensor
     dones: torch.Tensor
     first_done: torch.Tensor
 
@@ -767,8 +767,10 @@ class Looks:
     def operators(self):
         """What the cost of the path reads of its compose loop
         (``WholePaths.operator_count``, ``WholePaths.not_trying``): the
-        looks taken in each row ``[B]`` (``attend`` or a fragment at a
-        round, a look that found nothing among them; ``done`` is no look);
+        rounds each row took before its ``done`` ``[B]``, whatever each took
+        (a look, one that found nothing among them, or a rule, one that
+        applied nothing among them: a chooser that can take an operator
+        that fails must see its charge; Alec, 2026-12-05);
         the ``done`` that ended each row ``[B]``, one in every row of the
         sentence, chosen or forced at its last action (a row that pays for
         ``done`` only where it chose it would find it cheaper not to; Alec,
@@ -779,10 +781,10 @@ class Looks:
         if self._compose_rounds is None:
             return None
         history = self._compose_rounds.history
-        looks = ((history.action == 0) | (history.fragment >= 0)).sum(0)
+        rounds = ((history.action >= 0) & (history.action != 1)).sum(0)
         dones = ((history.action == 1).any(0) & self.present).long()
         first = history.logits[0].softmax(-1)[:, 1]
-        return LoopOperators(looks, dones, torch.where(history.eligible[0], first, 0.))
+        return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.))
 
     def _round_options(self, turn):
         """What this round's choice replays of the path it departs from

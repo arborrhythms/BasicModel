@@ -183,25 +183,28 @@ def answer_cost(model, construction, thoughts, questions, active, registry, *, s
 
 
 def operator_count(language, observation, output_trace, like):
-    """The operators this path took, never a STOP: its reading operators
-    (each look of the compose loop, one that found nothing among them,
-    :meth:`SentenceLooks.Looks.operators`; where no look reads, each word
-    that arrived), the ``done`` that ended its loop, its
-    compose applications and its generated ones."""
-    programs = observation.get('entries', ())
-    count = observation.get('application_count')
-    if count is None:
-        count = like.new_zeros(len(like))
-        for row, program in enumerate(programs):
-            if program is not None:
-                kinds = program.actions[:, 0]
-                count[row] = ((kinds >= 1) & (kinds <= 3)).sum()
-    else:
-        count = count.to(like)
+    """The operators this path took, never a STOP. Where its compose loop
+    ran: each round the loop took, whatever the round took and whether or
+    not it applied, and the ``done`` that ended it
+    (:meth:`SentenceLooks.Looks.operators`). Where no loop ran: each word
+    that arrived and each compose application. To either, its generated
+    operators."""
     loop = observation.get('operators')
-    reading = loop.looks + loop.dones if loop is not None else observation.get('arrival_count')
-    if reading is not None:
-        count = count + reading.to(count)
+    if loop is not None:
+        count = (loop.rounds + loop.dones).to(like)
+    else:
+        count = observation.get('application_count')
+        if count is None:
+            count = like.new_zeros(len(like))
+            for row, program in enumerate(observation.get('entries', ())):
+                if program is not None:
+                    kinds = program.actions[:, 0]
+                    count[row] = ((kinds >= 1) & (kinds <= 3)).sum()
+        else:
+            count = count.to(like)
+        arrivals = observation.get('arrival_count')
+        if arrivals is not None:
+            count = count + arrivals.to(count)
     if output_trace is not None:
         stop = len(language._generate_binary_ops) + len(language._generate_unary_ops)
         actions = output_trace[0]

@@ -78,15 +78,17 @@ def test_b2_a_right_answer_after_every_operator_costs_less_than_a_wrong_one_afte
     assert answer_part(language, None) is None
 
 
-def test_c_looks_done_and_words_count_as_operators():
+def test_c_rounds_done_and_words_count_as_operators():
     from SentenceLooks import LoopOperators
     from WholePaths import operator_count
     language = NS(_generate_binary_ops=(None,), _generate_unary_ops=(None,))
     like = torch.zeros(2)
-    looks = dict(application_count=torch.tensor([1, 0]),
-                 operators=LoopOperators(torch.tensor([2, 0]), torch.tensor([1, 0]), torch.zeros(2)),
-                 arrival_count=torch.tensor([1, 0]))
-    assert operator_count(language, looks, None, like).tolist() == [4., 0.]
+    # A loop's path pays for each round and its done; the applications the
+    # parse counts are among its rounds and are not counted again.
+    loop = dict(application_count=torch.tensor([1, 0]),
+                operators=LoopOperators(torch.tensor([3, 0]), torch.tensor([1, 0]), torch.zeros(2)),
+                arrival_count=torch.tensor([1, 0]))
+    assert operator_count(language, loop, None, like).tolist() == [4., 0.]
     words = dict(application_count=torch.tensor([1, 0]), arrival_count=torch.tensor([2, 1]))
     assert operator_count(language, words, None, like).tolist() == [3., 1.]
     trace = (torch.tensor([[0, 1, 2, -1], [2, -1, -1, -1]]),)
