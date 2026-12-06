@@ -107,8 +107,15 @@ def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, 
     model = model_with(tmp_path, monkeypatch, words + (text,), cut=taught_cut())
     try:
         bank = opened_bank(model, monkeypatch, text)
-        concepts = model._attention_word_concepts[:, :len(words)]
-        at = 2
+        from test_item17_places import staged
+        target = 'Felix'
+        at = staged(model).index(target)
+        concepts = model._attention_word_concepts
+        # This request is for Felix alone. Its untaught Sigma also reads
+        # neighboring percepts at random weights.
+        from symbol_fixtures import centre_only
+        owner = model._concept_owner()
+        centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
         lo, hi = (int(v) for v in bank.where[0, at])
         request = SentenceLooks.word_request(model, concepts, torch.tensor([at]))
         with torch.no_grad():
@@ -120,9 +127,7 @@ def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, 
         within = {row for row, spans in read.items() if any(lo <= a and b <= hi for a, b in spans)}
         elsewhere = {row for row, spans in read.items() if spans and all(b <= lo or a >= hi for a, b in spans)}
         longer = {row for row, spans in read.items() if any(a <= lo and hi <= b and b - a > hi - lo for a, b in spans)}
-        basic = model._concept_owner().basic_percepts
-        word_row = basic.words.get(int(concepts[0, at])) if hasattr(basic, 'words') else None
-        print(dict(word=words[at], span=(lo, hi), returned=returned,
+        print(dict(word=target, span=(lo, hi), returned=returned,
                    values=[round(float(v), 4) for v in values[0][rows[0] >= 0]],
                    within=sorted(within), inside_only=sorted(inside), elsewhere=sorted(elsewhere),
                    longer=sorted(longer)))
