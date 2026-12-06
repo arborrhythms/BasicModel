@@ -36,7 +36,8 @@ These operations control what the model attends to, retains, releases, or sends 
   - **`cognize`** — Do a round of bottom-up and top-down processing with the current state (vertical, synchronic). One call runs both Π and Σ across the available orders in the current look.
   - **`synthesize(parts)`** — Call Σ to form a whole from the selected parts and give it a concept code at the next order. Its pass-through symbol lets another Σ take that whole as one part, as when a wheel made from a hub, spokes, and rim becomes part of a bicycle.
   - **`analyze(whole)`** — Call Π to read properties of the attended whole from concept codes in its order, weighting their contributions by the evidence in this look. Each property is available by its symbol, and a pass-through concept can carry it to the next order so that another Π can read a broader property.
-  - **`process`** — Apply learned associations to the current conceptual state, which evaluates its selected operation on that state 
+  - **`select`** — Select the current learned associations (within the pi-sigma that updates the cognitive field).
+  - **`process`** — Apply learned associations to the current conceptual state, which evaluates its selected operation on that state.
 
 ### System2 Operations
 These operations work on the meaning and grammatical structure of the material the model is considering. The grammar distinguishes building an expression, evaluating a completed expression in thought, and unfolding a meaning for output.
