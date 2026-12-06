@@ -2,21 +2,36 @@
 from dataclasses import replace
 import torch
 import pytest
-from test_item18_finish import named_scalar_model
+from test_item18_finish import make_named_scalar_model, named_scalar_model
 from nomination_fixtures import recurrent_interpretation
 
+@pytest.fixture
+def collection_model(tmp_path, monkeypatch, eager_reading):
+    # During the alpha readings the untrained model repeated lift.
+    yield from make_named_scalar_model(tmp_path, monkeypatch,
+        rules='attend interpret name output')
+
+
 @pytest.mark.parametrize('value, belongs', [(1., True), (2., True), (3., True), (4., False)])
-def test_bind_percept_collection_reads_membership_not_coordinate_overlap(named_scalar_model, value, belongs):
+def test_bind_percept_collection_reads_membership_not_coordinate_overlap(collection_model, value, belongs):
     from ScalarPercepts import code,observe
     from Meaning import ConceptualMeaning
     from ThoughtReferences import with_slots,bindings
-    model,_=named_scalar_model
+    model,_=collection_model
     owner=model._concept_owner();store=model.symbolSpace.ltm_store
     word,*_=recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(b'collection'),
         model.wholeSpace.property_rows_for_bytes('collection'),key='collection')
     for witness in (1.,3.)*3:
         row=store.append_idea(code(owner,witness),trust=1.)
         collection=observe(owner,word,witness,store.occurrence_of(row),stream=0)
+    # The test supplies positive witnesses. A stated Sigma edge starts at a
+    # random signed weight, so merely stating both endpoints need not define
+    # the positive interval this membership test reads.
+    from order_fixtures import set_order_zero_weight
+    from PerceptCollections import definitions
+    for row, edges in definitions(owner).items():
+        for percept, _weight in edges:
+            set_order_zero_weight(owner, row, percept, 1.)
     with torch.no_grad():
         understood=model.understand(model.inputSpace.prepInput([dict(text='collection',scalar=value)]))
         present=model._scalar_present[0]
