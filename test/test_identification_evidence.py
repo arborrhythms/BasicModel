@@ -175,7 +175,8 @@ def test_native_sentence_carries_paired_identification_to_its_row(tmp_path, monk
     operand_minimum = 1.
     # Supply an absolute reading for this evidence-storage contract; an
     # untrained exclusion operator deliberately removes positive support.
-    from reading_fixtures import force_absolute_reading
+    from reading_fixtures import force_absolute_reading, read_in_source_order
+    read_in_source_order(model, monkeypatch)
     force_absolute_reading(model)
     commit = SymbolSpace.commit_word_reference_slab
     calls = []
@@ -188,7 +189,10 @@ def test_native_sentence_carries_paired_identification_to_its_row(tmp_path, monk
         inputs = model.inputSpace.prepInput(['1 plus 2'])
         model.runBatch(train=False, batchSize=1, split='runtime',
                        batch_override=(inputs, torch.zeros(1, 1, 0)))
-        field = model._sentence_fields[0][0]
+        # Admission keeps the input field in recall. A closing thought can
+        # update the answer's evidence while retaining that input address.
+        field = model._recall_sentence_history()[0][-1]
+        assert model._sentence_fields[0][0].row_id == field.row_id
         store = model.symbolSpace.ltm_store
         row = store.location(field.row_id)
         assert calls and row is not None
