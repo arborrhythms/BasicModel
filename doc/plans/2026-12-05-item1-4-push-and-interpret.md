@@ -864,6 +864,28 @@ section 5a, where it popped the right branch. `drop` removes the root. `next` is
 `push(drop)`: the root is taken off and pushed again at the end of the vine, so that an
 `act` on the root, then `next`, then `act`, plays a vine in order.
 
+## 5d. Alec on `interpret` as two operations (2026-12-06), in his words
+
+`doc/RunLoop.md` lists `interpret` twice (the inverse of `symbolize`, and sign to referent).
+Asked whether they are one operation, he wrote:
+
+> if we have a word-concept, and we want to find its object-concept, I think the right move
+> (assuming that it has a pass-through symbol, at least) is to call symbolize (to find the
+> containing symbol) then call interpret (to find the right concept, which is the *other*
+> one than the one we were coming from).
+>
+> So we can turn the old: naming and interpret to the two operations:
+> interpret(symbolize(X))
+>
+> And be in-model with the book The Whole Part.
+
+My reading, not his words: the word-concept and the object-concept are both read by one
+symbol. `symbolize` goes from either to that symbol; `interpret` goes from the symbol to the
+concept that is not the one it came from. From a word this gives its object (the old
+`interpret`); from an object it gives its word (the old `name`). Nothing is built from this
+yet. What step 4 and 5 built, one `interpret` node above a pushed word computed at `done`
+by `InterpretLayer`, is the old operation.
+
 ## 6. What I could not determine by reading
 
 - Where a word's object is evaluated today after the deposit keeps the word
