@@ -1307,8 +1307,21 @@ On `main` and the branch:
 - `test_item18_expect::test_81_expectation_restores_the_omitted_native_word`: after the
   readings meant to create them, the second word has no concept row
   (`concept_rows[0, 1]` is -1). Why the row is not made is not traced.
-- `test_operators_final_b.py::test_forced_not_and_or_descend_and_snapshot_certificate`: the
-  composition residual is 3.21 and 3.14 on the two "hello" rows, against 1e-12. Not traced.
+- `test_operators_final_b.py::test_forced_not_and_or_descend_and_snapshot_certificate`: one
+  assertion is left (2026-12-06). Its fixture now supplies the whole reading in the test: each
+  look, the `push` of each word, disjunction once at its own column, then `done`, with the
+  taught cut. The four sentences are read back, the tree is two leaves under one disjunction
+  node, the node's value is the root and recomposing the two leaves gives it exactly, and
+  the cost identity holds. What fails is `max(residual) < 1e-12`: 1.5e-3, 6.5e-4, 1.8e-4 and
+  0 on the four rows. The residual composes the two codes the decoder picks from the primed
+  bank and compares with the root. For a word MTM has nominated ("hello", "world") the bank's
+  code holds values in the context band (columns 128 to 138, about 0.01 to 0.02) and the
+  leaf on the tree holds zeros there; for the others both are equal. The leaf is
+  `Interpretation.activate(word_atoms, activation, evidence=leaf_evidence)`
+  (`bin/Models.py`, the word's deposit), the bank's code is the codebook row. The leaf's
+  zeros there are the same before step 2 (`e1d3a135f2`, where the row was read as one unit
+  and the residual was 4.6, 3.2 and 2.9). Which of the two is right is Alec's: whether a
+  word's leaf carries its concept's context code at the push, or the tree reads it later.
 - `test_item17_reading_memory.py::test_looks_extend_one_head_and_commit_it_once`:
   `TypeError: 'NoneType' object is not subscriptable` at test line 131, seen when the item
   1.7 files run in order. Not traced.

@@ -96,6 +96,7 @@ def forced_prefix_certificate():
         from operation_fixtures import selected_action
         with selected_action(module, torch.where(depth>1,binary.index(1),stop)):
             return original_forward(module,x,**kw)
+    ruled = {}
     def pushed(module, key, can_attend, **options):
         # The certificate prescribes a completed reading of both words:
         # each word a look takes is pushed at the round after it.
@@ -104,11 +105,16 @@ def forced_prefix_certificate():
         given = options.get('replay_action')
         given = torch.full_like(can_attend, -1, dtype=torch.long) if given is None else given
         # With both words on the tree the round takes the rule it is
-        # offered (the grammar's one, disjunction), then done.
+        # offered (the grammar's one, disjunction) once, then done.
         rules = options.get('rules')
         looks = 2 + len(module.fragment_kinds)
-        rule = (torch.full_like(given, -1) if rules is None else
-                torch.where(rules.any(-1) & ~can_attend, looks + rules.long().argmax(-1), -1))
+        took = ruled.get('took')
+        took = torch.zeros_like(can_attend) if took is None or took.shape != can_attend.shape else took & ~can_attend
+        names = [getattr(getattr(op, 'gl', op), 'rule_name', '') for op in module.ops]
+        column = names.index('disjunction')
+        taking = torch.zeros_like(can_attend) if rules is None else rules[:, column] & ~can_attend & ~push & ~took
+        ruled['took'] = took | taking
+        rule = torch.where(taking, looks + column, -1)
         supplied = torch.where(push, push_action(module, options),
                                torch.where(can_attend, 0, torch.where(rule >= 0, rule, 1)))
         options['replay_action'] = torch.where(given < 0, supplied, given)
