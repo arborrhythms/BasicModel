@@ -20764,9 +20764,11 @@ class BasicModel(BaseModel):
         updated = list(lang)
         for index in (6, 10, 11, 17):
             updated[index] = lang[index].clone()
+        strata = self.conceptualSpace.stm.strata
         for b, clause in enumerate(clauses):
             location = store.location(row_addresses[b]) if row_addresses[b] != -1 else None
             if clause is None and location is None:
+                strata.release_trials(b)
                 continue
             field = None if clause is None else (
                 clause.point[None] if clause.relation is None else clause.meaning.roles[[2, 0, 1]])
@@ -20802,7 +20804,6 @@ class BasicModel(BaseModel):
                     point[b,store.when_start-WHERE_WIRES:store.when_start] = values[chunks.WHERE][b,top]
             gate = torch.arange(len(clauses),device=point.device) == b
             values = chunks.keep_close(values,gate,refs=references,value=point,when=stamps)
-            strata = self.conceptualSpace.stm.strata
             if location is None:
                 strata.keep_close(b, point[b], stamps[b], relations=written[b].get('relations', ()),
                                   source=None if store is None else store.parts)

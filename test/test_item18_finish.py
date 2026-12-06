@@ -8,11 +8,16 @@ from nomination_fixtures import recurrent_interpretation
 
 @pytest.fixture
 def named_scalar_model(tmp_path, monkeypatch, eager_reading):
+    yield from make_named_scalar_model(tmp_path, monkeypatch)
+
+
+def make_named_scalar_model(tmp_path, monkeypatch, *, rules=None):
     from test_compiled_word_chunk import _tiny_canonical_model
     from ScalarPercepts import code, observe
     from test_output_walk import _stop
     from taught_cut import present
-    model =_tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1,
+        language_overrides=None if rules is None else {"rulesAvailable": rules})
     model._tensor_peer_while_eager = True
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     objects = {}

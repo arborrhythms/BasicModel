@@ -84,7 +84,9 @@ def test_production_operands_are_available_before_the_answer_is_scored(tmp_path,
     from Output import emitted_meanings
     import WholePaths
 
-    model = model_for(tmp_path, monkeypatch)
+    # The untaught places grammar can repeat bind before both operands arrive.
+    from test_item18_expect import CANONICAL_READING
+    model = model_for(tmp_path, monkeypatch, rules=CANONICAL_READING)
     try:
         nominate(model, ('say', 'Felix', 'say Felix'))
         owner = model._concept_owner()

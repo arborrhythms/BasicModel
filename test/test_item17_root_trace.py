@@ -138,7 +138,9 @@ def test_the_word_from_its_look_to_the_walks_leaf(tmp_path, monkeypatch):
     start = int.from_bytes(os.urandom(6), 'little')
     torch.manual_seed(start)
     print('start', start)
-    model = model_for(tmp_path, monkeypatch)
+    from test_item18_expect import CANONICAL_READING
+    # The untaught trace repeated ask and lift over its first word.
+    model = model_for(tmp_path, monkeypatch, rules=CANONICAL_READING)
     use_eager_reading(monkeypatch)
     try:
         one, two, lesson = minimal()

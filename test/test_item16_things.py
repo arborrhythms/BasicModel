@@ -288,6 +288,10 @@ def test_e7_put_back_with_a_sentence(tmp_path, monkeypatch):
         thing = [[1, 1, 0, 51], [2, 1, 0, 128], [3, 1, 0, 51]]
         row = dict(text='', scene=thing)
         known(model, [row])
+        # The exact inverse is measured on the percepts that nominated
+        # each concept. Untaught off-diagonal reads mix in other pixels.
+        from symbol_fixtures import centre_only
+        centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
         observed = Opening(monkeypatch)
         present(model, [row], train=False)
         field = observed.last['field']

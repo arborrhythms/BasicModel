@@ -36,7 +36,7 @@ from test_item17_places import LESSON, model_for, nominate, words_of
 WORDS = words_of(LESSON) + COUNTING[:6]
 
 
-def echo_model(tmp_path, monkeypatch, *, architecture_overrides=None):
+def echo_model(tmp_path, monkeypatch, *, architecture_overrides=None, rules=None):
     """Keep the lesson comprehension grammar and a noun/verb output curriculum."""
     from pathlib import Path
     from xml.etree import ElementTree
@@ -53,7 +53,7 @@ def echo_model(tmp_path, monkeypatch, *, architecture_overrides=None):
                 section.remove(rule)
     path = tmp_path / 'echo.grammar'
     grammar.write(path)
-    model = model_for(tmp_path, monkeypatch, grammar=path, architecture_overrides=architecture_overrides)
+    model = model_for(tmp_path, monkeypatch, rules=rules, grammar=path, architecture_overrides=architecture_overrides)
     assert not model.grammatical_thoughts.operations
     return model
 
@@ -151,7 +151,7 @@ def read_once(model, index, word, *, answered, train, optimizer):
         model.End()
 
 
-def cell(tmp_path, monkeypatch, *, mark, grammar):
+def cell(tmp_path, monkeypatch, *, mark, grammar, rules=None):
     from reading_fixtures import use_eager_reading
     from test_item17_one_reconstruction import _grammar_free_text_model
     start = int.from_bytes(os.urandom(6), 'little')
@@ -159,7 +159,8 @@ def cell(tmp_path, monkeypatch, *, mark, grammar):
     texts = tuple(w + mark for w in WORDS)
     print('start', start, '| cell: the word', 'with its mark' if mark else 'with no mark',
           '| grammar' if grammar else '| no grammar (read by the reconstruction)')
-    model = (echo_model if grammar else _grammar_free_text_model)(tmp_path, monkeypatch)
+    model = (echo_model(tmp_path, monkeypatch, rules=rules) if grammar else
+             _grammar_free_text_model(tmp_path, monkeypatch))
     use_eager_reading(monkeypatch)
     try:
         # The same words in every cell: each nominated alone and with its mark.
@@ -231,7 +232,9 @@ def test_echo_a_word_with_its_own_look(tmp_path, monkeypatch):
 
 
 def test_echo_a_word_and_its_mark_with_its_own_looks(tmp_path, monkeypatch):
-    cell(tmp_path, monkeypatch, mark='.', grammar=True)
+    from test_item18_expect import CANONICAL_READING
+    # The untaught echo model repeated ask, lift and bind.
+    cell(tmp_path, monkeypatch, mark='.', grammar=True, rules=CANONICAL_READING)
 
 
 def test_echo_a_word_read_whole_by_a_model_that_reads(tmp_path, monkeypatch):
@@ -302,7 +305,9 @@ def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
     torch.manual_seed(start)
     one, two, lesson = minimal()
     print('start', start)
-    model = echo_model(tmp_path, monkeypatch)
+    # The same echo fixture repeated bind and lift over its first word.
+    from test_item18_expect import CANONICAL_READING
+    model = echo_model(tmp_path, monkeypatch, rules=CANONICAL_READING)
     use_eager_reading(monkeypatch)
     try:
         nominate(model, one + two + lesson)

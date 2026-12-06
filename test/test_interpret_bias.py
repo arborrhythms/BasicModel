@@ -6,7 +6,7 @@ import torch
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_fresh_reader_interprets_each_word_once(monkeypatch, eager_reading):
+def test_fresh_reader_interprets_each_word_once(tmp_path, monkeypatch, eager_reading):
     from Corpus import admit_training_forms
     import ModelAttention
     from Models import BaseModel
@@ -16,8 +16,12 @@ def test_fresh_reader_interprets_each_word_once(monkeypatch, eager_reading):
     text = 'red cat sleeps'
     TheData.processLM({s: dict(text=[text] if s == 'train' else [], label=[])
                        for s in ('train', 'validation', 'test')})
-    model = BaseModel.from_config(
-        str(Path(__file__).resolve().parents[1] / 'data/MM_corpus_explore_fixture.xml'), data=TheData)[0]
+    # The untrained reader repeated marker until it spent all its rounds.
+    from test_ltm_consolidation import _with_language
+    fixture = Path(__file__).resolve().parents[1] / 'data/MM_corpus_explore_fixture.xml'
+    config = tmp_path / fixture.name
+    config.write_text(_with_language(fixture.read_text(), 'attend interpret'))
+    model = BaseModel.from_config(str(config), data=TheData)[0]
     admit_training_forms(model, [text])
     # MTM nominates the words on their concept_mint_count-th reading
     # (sigma-pi §21, rule 20): the words exist before the reading observed.

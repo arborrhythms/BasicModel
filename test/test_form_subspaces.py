@@ -387,28 +387,45 @@ def test_cost_certificate_has_no_pairwise_or_three_axis_union_workspace():
 @pytest.mark.usefixtures('taught_models')
 def test_native_lesson_certificate(tmp_path, monkeypatch, eager_reading):
     from test_compiled_word_chunk import _tiny_canonical_model
-    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, word_buckets='16')
+    # An untaught reader can repeat bind or non until the close. Let it
+    # attend to both words and compose them with part on its own looks.
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, word_buckets='16',
+                                  language_overrides={'rulesAvailable': 'attend interpret part'})
     try:
+        owner = model._concept_owner()
         identity = model.perceptualSpace.percept_store.identity
-        # The forms are words from the reading in which MTM nominates them.
-        for _ in range(model._concept_owner().concept_mint_count):
-            model.forward(model.inputSpace.prepInput(['cat cats']))
+        source = model.inputSpace.prepInput(['cat cats'])
+        for _ in range(owner.concept_mint_count):
+            model.forward(source)
             model.End()
-        cb = model._concept_owner().similarity_codebook
+        # Read again with both nominated concepts in the opening field.
+        model.forward(source)
+        cb = owner.similarity_codebook
         report = cb.mereology.containment_audit()
         for group in ('tower0', 'tower1', 'cross', 'order0'):
             assert report[group]['violating_pairs'] == 0, (group, report[group])
         assert report['order0']['pairs'] > 0
-        native_rows = []
-        for raw in (b'cat', b'cats'):
-            row = next(r for r in cb.mereology._definitions(
-                model._concept_owner()._concept_allocator.layer()._tensor_row_keys)
-                if model._concept_owner().word_surface_for_row(r) == raw)
-            torch.testing.assert_close(cb.lookup_rows(row)[:identity.width], identity.form(raw).to(cb.W))
-            native_rows.append(row)
+        concepts = [owner.interpret.word_for_form(word) for word in ('cat', 'cats')]
+        codes = []
+        for word, concept in zip(('cat', 'cats'), concepts):
+            percept, = owner.concept_percepts(owner._concept_row_of(concept))
+            code = owner.basic_percepts.code(percept)
+            torch.testing.assert_close(code[:identity.width], identity.form(word.encode()).to(code))
+            codes.append(code)
         from Layers import Ops
-        small, large = cb.lookup_rows(torch.tensor(native_rows))[:, :cb.mereology.percept_width]
+        small, large = codes
         assert Ops.partOf(small, large) and bool((small < large).any())
+
+        # Both concepts have support at “cats”. Each has a separate against
+        # lane. The reader must narrow across the two word occurrences.
+        opening, *looks = model._sentence_look_fields[0][0]
+        field = opening['field']
+        for concept in concepts:
+            row, = (field.concept_ids == concept).nonzero(as_tuple=True)[0]
+            assert field.evidence[row, 0, 2, 0] > 0
+        assert opening['extent'][0, [0, 2]].all()
+        assert any(look['active'][0] and look['extent'][0, [0, 2]].sum() == 1
+                   for look in looks)
         receipt = os.environ.get('ITEM28_RECEIPT')
         if receipt:
             Path(receipt, 'native-containment.json').write_text(json.dumps(report, indent=2)+'\n')
