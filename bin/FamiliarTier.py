@@ -518,9 +518,10 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
     # Sample once at look zero, before any speculative look changes the delay.
     if (owner.percept_delay and getattr(model, '_sentence_training', False)
             and model.symbol_field_loss_weight > 0):
-        from SymbolField import opening_transition_loss
+        from SymbolField import opening_symbol_reading, opening_transition_loss
         cost = opening_transition_loss(model.symbolSpace.expectation,
-            owner._concept_delay_previous, owner._concept_delay_opening, present)
+            opening_symbol_reading(owner, owner._concept_delay_previous),
+            opening_symbol_reading(owner, owner._concept_delay_opening), present)
         if cost is not None:
             model._sentence_opening_costs[int(sid)] = cost
     if getattr(owner, '_mereology_raise', False) and owner._percept_field is not None:

@@ -39,9 +39,7 @@ def test_linked_m0_extensions_train_both_lanes_with_one_predictor():
     ((0, 1, 2), (1., -1., 1.)),
     ((0, 1, 2, 3), (1., -1., 1., -1.)),
     ((0, 1, 2, 3), (1., 1., 1., 1.)),
-    pytest.param((0, 1, 0, 2), (1., 1., 1., 1.),
-                 marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                     reason="Isolated replay pairs do not distinguish A in A-B-A-C")),
+    ((0, 1, 0, 2), (1., 1., 1., 1.)),
 ])
 def test_recalled_sequence_runs_from_the_first_symbol(path, signs):
     length = len(path)
@@ -90,3 +88,31 @@ def test_opening_prediction_uses_inventory_addresses_and_ignores_reset_streams()
     torch.testing.assert_close(loss[0], torch.nn.functional.binary_cross_entropy(expected[0], current[seats, 0]))
     loss[active].mean().backward()
     assert any(p.grad is not None and p.grad.ne(0).any() for p in predictor.word_predictor.parameters())
+
+
+def test_two_recalled_sequences_choose_different_exits_from_the_same_symbol():
+    width = WHERE_WIRES + WHEN_WIRES + 4
+    keys = torch.eye(width)[:5]
+    store, symbols = native_store(width=width, percept_width=width, points=keys, capacity=8)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(13)
+        predictor = SymbolExpectation(5, 4, width, hidden_dim=16)
+    predictor.set_symbol_bank(keys, identities=torch.tensor(symbols))
+    # Interleave storage of A-X-B and C-X-D. Only M1 links give the order.
+    occurrences = [store.row_name(store.append_idea(keys[i], trust=1., referent=('sym', symbols[i])))
+                   for i in (0, 2, 1, 1, 3, 4)]
+    for start, end in ((0, 2), (2, 4), (1, 3), (3, 5)):
+        store.parts.add_transition(occurrences[start], occurrences[end])
+    optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
+    for _ in range(240):
+        optimizer.zero_grad()
+        replay_transitions(predictor, store, 4).backward()
+        optimizer.step()
+    cues = keys.new_zeros(2, 5, 2)
+    cues[0, 0, 0] = cues[1, 2, 0] = 1.
+    with torch.no_grad():
+        forecast = predictor.predict_sequence(cues, 2)
+    expected = torch.zeros_like(forecast)
+    expected[:, 0, 1, 0] = 1.
+    expected[0, 1, 3, 0] = expected[1, 1, 4, 0] = 1.
+    torch.testing.assert_close(forecast, expected, atol=.15, rtol=0)

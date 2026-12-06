@@ -5,6 +5,11 @@ in the source, the source's name follows in backticks. A term used in another
 definition is in italics the first time it appears there. Where a definition
 rests on a decision, the decision is quoted.*
 
+**Cognition.** The operation of System 1 on *percepts* and *concepts* and of
+System 2 on *symbols*. Both belong to cognition. For example, learning a
+movement as a unit from repeated experience can occur in System 1. Referring
+to that movement by name also engages System 2.
+
 ## The layers
 
 **Pi.** A matrix whose rows are products. A row's value in a reading is the

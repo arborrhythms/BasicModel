@@ -2,7 +2,7 @@
 import torch
 
 from ModelAttention import stage_symbol_bank
-from SymbolField import opening_transition_loss
+from SymbolField import opening_symbol_reading, opening_transition_loss
 from reading_fixtures import use_eager_reading
 from test_item16_naming import naming_model
 from test_item16_scene_field import known, present
@@ -21,9 +21,9 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
         previous, arrivals = [], []
         for first, second in ((0, 1), (1, 0), (2, 3), (3, 2)):
             present(model, [cases[first]], train=False)
-            previous.append(owner._concept_delay_opening.detach().clone())
+            previous.append(opening_symbol_reading(owner, owner._concept_delay_opening).clone())
             present(model, [cases[second]], train=False)
-            arrivals.append(owner._concept_delay_opening.detach().clone())
+            arrivals.append(opening_symbol_reading(owner, owner._concept_delay_opening).clone())
         return torch.cat(previous, 1), torch.cat(arrivals, 1)
 
     try:
@@ -51,3 +51,19 @@ def test_word_and_intensity_predict_their_partners_observed_fields(tmp_path, mon
             assert distance[i, i] < distance[i, alternatives].min()
     finally:
         model.End()
+
+
+def test_opening_read_uses_covered_symbol_and_preserves_concept_delay():
+    from test_item17_symbols import _small_space
+    space, store, ids, seats = _small_space()
+    _, cats, dogs, _, _ = seats
+    opening = torch.zeros(space.nVectors, 2, 2)
+    opening[cats] = torch.tensor([[.8, .1], [.6, .4]])
+    opening[dogs] = torch.tensor([[.5, .2], [0., .7]])
+    original = opening.clone()
+    torch.testing.assert_close(opening_symbol_reading(space, opening)[cats], opening[cats])
+    store.symbol_table.admit(cats, ids[2], 1., lanes=(1, 0))
+    reading = opening_symbol_reading(space, opening)
+    torch.testing.assert_close(reading[cats], torch.tensor([[.16, .05], [.42, 0.]]))
+    torch.testing.assert_close(reading[dogs], opening[dogs])
+    torch.testing.assert_close(opening, original)

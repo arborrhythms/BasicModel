@@ -1,8 +1,7 @@
 # Item 1.3: sequence learning over LTM
 
 *Part of item 1.3 of [todo](../../todo.md). Alec's words of 2026-12-01, in
-the order he gave them, with the editor's readings marked. Nothing here is
-built.*
+the order he gave them, with the editor's readings marked.*
 
 ## A neural transition matrix
 
@@ -21,9 +20,40 @@ pairs of M0 we collect in LTM can be used to train the transitions, so that
 behavior doesn't have to actually jump around in the long term store of
 LTM."
 
-Not built; this file is where it is specified. What exists that it would join: the one-step-back
-inputs of the order-zero Sigma (`architecture.perceptDelay`), by which a
-basic concept already reads the basic percepts of the step before.
+During LTM replay, the shared symbol predictor learns the next field from the current
+occurrence and, when available, the preceding occurrence linked to it in M1.
+Its existing per-order context holds the mean of the two field points and the current
+point. Starting from a single cue, recall carries its own preceding field forward at each
+step. The tests recover A–B–A–C and choose different exits from a shared intermediate
+symbol in two sequences stored interleaved. These tests supply the occurrence links.
+Learning a word–object tie from ordinary presentations is a separate acceptance test below.
+See [the replay tests](../../test/test_item13_sequence_learning.py).
+
+## Learning a sequence as a unit
+
+Prefer continuous changes in cognitive activation and weights wherever they can
+do the work that MTM currently manages explicitly. In particular, a recurring
+transition can function as a unit when its activation conditions the next
+transition. An existing recurrent row could learn this distinction. Counting
+newly promoted rows alone would miss it.
+
+Test P–B–A–C and Q–B–A–D with the same percepts for B and A on both paths.
+Measure the order-one field at B after P and after Q. If those fields differ,
+exchange their delayed order-one activations on entry to A, keeping A and the
+remaining inputs fixed. A corresponding exchange of the predicted exits would
+show that the learned state carries the relevant history. This experiment leaves
+the network free to learn a distributed unit. The
+[order-one exchange test](../../test/test_item13_sequence_exchange.py) checks both
+the intact exit preferences and their reversal. It is a strict expected failure
+for that behavioral criterion.
+
+Cross-sentence reference poses a separate requirement. After “A lamp fell,”
+the model must retain enough context to resolve “It broke” to that particular
+lamp, even if several lamps activate the same concept. MTM may still need to
+maintain that reference across the sentence boundary. Evaluate that ability
+when replacing an explicit identity operation with a learned one.
+
+## Sequence requirements
 
 It is part of item 1.3 (Alec, 2026-12-01: "It can go with 1.3"; "This is not future work, this is 1.3 as a part of sequence learning."). His answers
 to five questions, the same day:

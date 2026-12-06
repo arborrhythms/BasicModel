@@ -309,6 +309,10 @@ without ever becoming consecutive arrivals in the grammatical STM. On
 item1-3, the shared symbol predictor also reads the existing conceptual
 unit delay at look zero. The source is the previous opening and the
 target is the current opening at the same stream's native bank addresses.
+At each opening, the symbol Pi reads the delayed concept field with its
+current membership weights. A multi-member symbol contributes its product
+on each routed lane. A symbol holding only its principal passes that
+concept's two lanes through.
 The two evidence lanes supply independent likelihood targets. The kept
 sentence charges this loss once. A stream without a previous observation,
 an empty arrival, and padding supply no target.

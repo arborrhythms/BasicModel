@@ -14405,7 +14405,7 @@ class SymbolExpectation(Layer):
         self._bank_order_count = (len(owner._order_caps()) if owner is not None else
                                  max(1, int(self._bank_orders.max())+1) if len(keys) else 1)
 
-    def predict_sequence(self, source, steps, *, fallback=None, stamp=None):
+    def predict_sequence(self, source, steps, *, fallback=None, stamp=None, previous=None):
         """Run the shared predictor from a bank of evidence, returning every future field.
 
         Each order reads its own predicted symbols on the next step. A retained
@@ -14418,12 +14418,13 @@ class SymbolExpectation(Layer):
             return source.new_empty(len(source), steps, len(self._bank_keys), 2)
         result = []
         for step in range(steps):
-            logits = self.sequence_logits(source, fallback=fallback if step == 0 else None, stamp=stamp)
-            source = logits.sigmoid()
+            logits = self.sequence_logits(source, fallback=fallback if step == 0 else None,
+                                          stamp=stamp, previous=previous)
+            previous, source = source, logits.sigmoid()
             result.append(source)
         return torch.stack(result, 1)
 
-    def sequence_logits(self, source, *, fallback=None, stamp=None):
+    def sequence_logits(self, source, *, fallback=None, stamp=None, previous=None):
         """Predict both next-observation lanes from each order's current field."""
         keys = self._bank_keys.to(source).expand(len(source), -1, -1)
         orders = self._bank_orders.to(source.device)
@@ -14434,7 +14435,16 @@ class SymbolExpectation(Layer):
         if fallback is not None:
             zero = torch.where(total[:, 0] > 0, point[:, 0], fallback)
             point = torch.cat((zero[:, None], point[:, 1:]), 1)
-        context = torch.cat((point, point), -1)
+        mean = point
+        if previous is not None:
+            if previous.shape != source.shape:
+                raise ValueError('preceding field must match the current symbol bank')
+            prior_weight = previous.amax(-1)[:, None] * by_order[None]
+            mass = prior_weight.sum(-1, keepdim=True)
+            prior = (prior_weight @ keys) / mass.clamp_min(torch.finfo(source.dtype).eps)
+            mean = torch.where(mass > 0, (prior + point) * .5, point)
+        # Same mean/recent layout as STM, here over two successive openings.
+        context = torch.cat((mean, point), -1)
         inputs = (keys, context, source) if stamp is None else (keys, context, source, stamp)
         return self.word_predictor(*self._prediction_inputs(inputs, orders=orders))
 

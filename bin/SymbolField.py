@@ -176,10 +176,28 @@ class SymbolField:
         return torch.where(active[:, None], losses, 0.).sum(0) / active.sum().clamp_min(1)
 
 
+@torch.no_grad()
+def opening_symbol_reading(space, concepts):
+    """Read opening concept lanes through the symbols' Pi at their native seats.
+
+    A principal-only table already has the delay's layout. For symbols
+    covering other concepts, use the same two-lane product as publication.
+    The delay belongs to cognition and stays in concept coordinates.
+    """
+    from Layers import thing_lanes
+    store = space._concept_allocator.layer(0)
+    if not store.symbol_table.covered:
+        return concepts.detach()
+    rows = torch.arange(len(concepts), device=concepts.device)
+    view = store.seated_symbols(rows)
+    seats = rows.new_tensor([symbol for _, symbol in view._things])
+    return torch.zeros_like(concepts).index_copy_(0, seats, thing_lanes(view, concepts))
+
+
 def opening_transition_loss(predictor, previous, current, present):
     """Teach the shared predictor successive perceived fields at native symbol addresses.
 
-    The delay is indexed by concept seat, while the predictor is indexed by
+    The symbol readings are indexed by native seat, while the predictor is indexed by
     bank position. Padding and the first opening after a reset have no pair.
     """
     if predictor is None or not predictor.expectation_enabled or not len(predictor._bank_keys):
@@ -203,20 +221,31 @@ def replay_transitions(owner, store, batch_size):
 
     A retained extension can light several symbols and both lanes of one
     symbol. An addressed symbol also contributes its signed row trust.
-    Sample only directed occurrence links, never adjacent physical slots.
+    A sampled link also reads its source occurrence's preceding linked
+    field, when one survives. Physical slot order has no temporal meaning.
     """
-    from Memory import SYMBOL
+    from Memory import OCCURRENCE, SYMBOL
     if store is None or owner is None or not owner.expectation_enabled or not len(owner._bank_keys):
         return None
-    links = sorted(store.parts.transition_rows())
+    transitions = store.parts.transition_rows()
+    links = sorted(transitions)
     if not links or batch_size < 1:
         return None
     if len(links) > batch_size:
         links = [links[i] for i in torch.randperm(len(links))[:batch_size].tolist()]
     pairs = []
+    predecessors = []
     for left, right in store.parts.reference_pairs(links).values():
         before, after = store.index_of_row(left[1]), store.index_of_row(right[1])
         if before is not None and after is not None:
+            incoming = transitions.intersection(store.parts.rows_referencing(OCCURRENCE, left[1]))
+            prior = [row for origin, destination in store.parts.reference_pairs(sorted(incoming)).values()
+                     if destination == left and (row := store.index_of_row(origin[1])) is not None]
+            # Several histories can lead to the same occurrence. Sample one per
+            # replay, retaining the original sampling weight of the outgoing link.
+            if len(prior) > 1:
+                prior = [prior[torch.randint(len(prior), ()).item()]]
+            predecessors.append(prior[0] if prior else -1)
             pairs.append((before, after))
     if not pairs:
         return None
@@ -235,10 +264,12 @@ def replay_transitions(owner, store, batch_size):
         return bank.new_zeros(len(pairs), len(bank), 2).scatter_reduce(1, seat, lanes, 'amax')
 
     source, target = reading(before), reading(after)
+    prior_rows = before.new_tensor(predecessors)
+    previous = reading(prior_rows.clamp_min(0)) * (prior_rows >= 0).to(bank.device)[:, None, None]
     point = store.slots[before].detach().to(bank)
     forecast = owner.predict_sequence(source, 1,
         fallback=point if point.shape[-1] == owner.concept_dim else None,
-        stamp=store.time.index_select(0, before))[:, 0]
+        stamp=store.time.index_select(0, before), previous=previous)[:, 0]
     valid = target.ne(0).any(dim=(1, 2))
     if point.shape[-1] != owner.concept_dim:
         valid = valid & source.ne(0).any(dim=(1, 2))
