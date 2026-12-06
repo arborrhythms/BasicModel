@@ -10213,10 +10213,12 @@ class BasicModel(BaseModel):
         reference_names = None
         owner = self._concept_owner()
         if getattr(self.languageSpace, 'name_action', None) is not None:
-            from OutputOccurrences import naming_references
-            capacity *= 2
-            names = naming_references(owner, reference_table, reference_ids)
-            reference_names = F.pad(names, (0, 1 + capacity - len(names)))
+            from OutputOccurrences import symbol_references
+            # Each operand's reference, its symbol and the symbol's word.
+            capacity *= 3
+            symbols, names = symbol_references(owner, reference_table, reference_ids)
+            reference_names = torch.stack([F.pad(table, (0, 1 + capacity - len(table)))
+                                           for table in (symbols, names)])
         reference_orders = reference_ids.new_zeros(1 + capacity)
         reference_orders[1:len(reference_table)] = reference_ids.new_tensor([
             max(0, owner._concept_source_order(ref)) for ref in reference_table[1:]])
@@ -13785,6 +13787,7 @@ class BasicModel(BaseModel):
         R2, R1 = len(language._generate_binary_ops), len(language._generate_unary_ops)
         stop = R2 + R1
         name_action = getattr(language, 'name_action', None)
+        symbolize_action = getattr(language, 'symbolize_action', None)
         ar = torch.arange(B, device=event.device)
         n_live0 = (event.abs().amax(-1).ne(0).sum(-1)
                    if initial_depth is None else initial_depth)
@@ -13916,12 +13919,18 @@ class BasicModel(BaseModel):
                     meaning_residual=torch.cat((menu.meaning_residual[:, :-1],
                         torch.where(named[:, None], 0., menu.meaning_residual[:, -1])[:, None]), 1))
                 if reference_names is not None and name_action is not None:
-                    word = reference_names[reference]
+                    # ``symbolize`` is offered on an object that has a
+                    # symbol and ``interpret`` on a symbol; a reference is
+                    # said as it stands only where it is neither.
+                    symbol, word = reference_names[0][reference], reference_names[1][reference]
                     actions_at = torch.arange(stop + 1, device=event.device)
-                    naming = actions_at == name_action
+                    symbolizing = actions_at == symbolize_action
+                    naming = symbolizing | (actions_at == name_action)
                     output = actions_at == stop
-                    can_name = ((word > 0) & language.runs('name'))[:, None]
-                    direct = ~output | (word == 0)[:, None]
+                    interprets = language.runs('interpret')
+                    can_name = torch.where(symbolizing, ((symbol > 0) & language.runs('symbolize') & interprets)[:, None],
+                                           ((word > 0) & interprets)[:, None])
+                    direct = ~output | ((symbol == 0) & (word == 0))[:, None]
                     menu = menu._replace(
                         left=torch.where(naming[:, None], parent[:, None], menu.left),
                         admissible=torch.where(naming, can_name, menu.admissible & direct),
@@ -13988,7 +13997,7 @@ class BasicModel(BaseModel):
                 right = torch.where(on_menu, chosen_right, right)
             left = torch.where(((choice == stop) & menu.exact[:, stop])[:, None], parent, left)
             if name_action is not None:
-                left = torch.where((choice == name_action)[:, None], parent, left)
+                left = torch.where(((choice == name_action) | (choice == symbolize_action))[:, None], parent, left)
             if kept_operands is not None:
                 left = torch.where(followed[:, None], given[:, 0], left)
                 right = torch.where(followed[:, None], given[:, 1], right)
@@ -14042,8 +14051,10 @@ class BasicModel(BaseModel):
             # children do not inherit that identity from equal coordinates.
             stack_refs1[ar, pos] = torch.where(used, 0, stack_refs[ar, pos])
             if reference_names is not None and name_action is not None:
+                stack_refs1[ar, pos] = torch.where(unary & (choice == symbolize_action),
+                    reference_names[0][reference].clamp_min(0), stack_refs1[ar, pos])
                 stack_refs1[ar, pos] = torch.where(unary & (choice == name_action),
-                    reference_names[reference].clamp_min(0), stack_refs1[ar, pos])
+                    reference_names[1][reference].clamp_min(0), stack_refs1[ar, pos])
             stack_refs1[ar, above] = torch.where(binary, 0, stack_refs1[ar, above])
             actions1 = actions.scatter(1, t.reshape(1, 1).expand(B, 1),
                 torch.where(t >= starts, torch.where(live & (ready | taken), choice, -1),

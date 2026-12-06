@@ -70,26 +70,35 @@ def object_identity(owner, reference):
     return None
 
 
-def naming_references(owner, references, like):
-    """Index the witnessed word for each object. Direct references keep zero,
-    and an object without a unique word has no naming action."""
-    words = [0] * len(references)
+def symbol_references(owner, references, like):
+    """``(symbols, words)``: for each object, the address of its symbol, and
+    for each symbol the address of the other concept it holds, the object's
+    witnessed word. A symbol is its object's pass-through: a second address
+    of the same reference. Direct references keep zero in both, and an
+    object without a unique word has ``-1`` for its symbol: it has no
+    symbol to take and is not said as it stands."""
+    symbols, words = [0] * len(references), [0] * len(references)
     addresses = {ref: i for i, ref in enumerate(references)}
+
+    def address(reference):
+        references.append(reference)
+        symbols.append(0)
+        words.append(0)
+        return len(references) - 1
     for index, ref in enumerate(tuple(references)[1:], 1):
         obj = object_identity(owner, ref)
         if obj is None or obj in owner.definitions.word_ids or owner.interpret.no_object(obj):
             continue
         word = owner.word_concept_of_object(obj)
         if word is None:
-            words[index] = -1
+            symbols[index] = -1
             continue
         spelling = ('sym', word)
         if spelling not in addresses:
-            addresses[spelling] = len(references)
-            references.append(spelling)
-            words.append(0)
-        words[index] = addresses[spelling]
-    return like.new_tensor(words)
+            addresses[spelling] = address(spelling)
+        symbols[index] = address(ref)
+        words[symbols[index]] = addresses[spelling]
+    return like.new_tensor(symbols), like.new_tensor(words)
 
 
 def generated(model, words, counts, truncated, bank, trace, *, when=None, references=(), depths=None,

@@ -19,10 +19,10 @@ class GrammarPhases:
 
     @classmethod
     def configured(cls):
-        from Language import TheGrammar, is_naming_rule
+        from Language import TheGrammar, is_reference_rule
         TheGrammar._ensure_configured()
         # Naming fires no host layer: its rule declares no phase.
         names = frozenset(rule.method_name for rule in TheGrammar.rules
-                          if rule.method_name and not is_naming_rule(TheGrammar, rule))
+                          if rule.method_name and not is_reference_rule(TheGrammar, rule))
         return cls(bool(names - FIELD - SUBSTRATE),
                    'interpret' in names, names)

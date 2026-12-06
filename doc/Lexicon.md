@@ -62,8 +62,9 @@ defining clause or the recurrence of its mentions later gives it its object. A n
 word costs one identity and one inventory row. The word retains its parts and wholes; the object's row carries the
 learned content. Neither is a part of the other merely because they are
 linked. A missing particular is not a reason to add one beside a known kind.
-The generate face of `interpret`, `name`, goes the other way, from an object
-to its word (`InterpretLayer.reverse`, `lexical_form`); a felt value asked
+The same two operations go the other way, from an object to its word:
+`symbolize` at the object, then `interpret` at its symbol
+(`InterpretLayer.reverse`, `lexical_form`); a felt value asked
 "what is this?" is answered this way, from the concept that collects it.
 
 `InterpretLayer` reserves capacity before the transaction and is the only

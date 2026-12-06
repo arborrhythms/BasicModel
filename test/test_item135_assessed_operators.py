@@ -13,7 +13,7 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
         assert open_assessed_operators(language, 1.) == expected
         assert open_assessed_operators(language, 1.) == ()
         assert not language.runs('interpret')
-        assert open_assessed_operators(language, 1.5) == ('interpret', 'name')
+        assert open_assessed_operators(language, 1.5) == ('symbolize', 'interpret')
         # The order in which the operators are learned is the chart's: every
         # operator of the grammar is opened once, but for attend (which runs
         # from the start), done (the echo lesson raises it), the fragments

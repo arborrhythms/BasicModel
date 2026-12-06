@@ -36,7 +36,7 @@ SUFFIX = 'Fragment'
 ALL = '*' + SUFFIX
 # The operations that read a word into a leaf (the reducer's reference
 # leaves): a fragment stands for no leaf.
-LEAF_READINGS = ('interpret', 'sign')
+LEAF_READINGS = ('symbolize', 'interpret', 'sign')
 
 
 def kinds(rules):

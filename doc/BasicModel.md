@@ -50,8 +50,9 @@ reference concepts, a part of perceptual space. Its three major operations
 are the book's part, whole and reference: intersection, which divides from
 the top down; union, which collects from the bottom up; and equality, by
 which a symbol maps between percepts and concepts. Interpretation and
-symbolization are one operator of the grammar and its reverse, `interpret`
-and `name`.
+symbolization are two operators of the grammar, `interpret` and `symbolize`:
+`symbolize` finds the symbol that holds a concept and `interpret`, above it,
+finds the other concept that symbol holds.
 
 **Two relations, not one.** The book keeps parthood and reference apart as
 two analyses (chapters 3 to 5). The article does the same: conceptualization

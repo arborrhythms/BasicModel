@@ -536,7 +536,8 @@ Every operation's `forward` is what `<compose>` fires and its `reverse` is what 
 | `surface` | 2 | a marker attached to a complete content constituent (below) | given the content; numerically given either operand |
 | `swap` | 2 to 2 | exchanges the two sides of one node a binary rule made | itself |
 | `bind` | 2 | reads the chosen node of the STM tree with an identity, or keeps the mention's own content | no generate face |
-| `interpret` | 1 | word-concept to object-concept ([below](#interpret-word-concept-to-object-concept)) | `name`: lexicalization |
+| `symbolize` | 1 | a concept's symbol, its pass-through: the node holds what is under it ([below](#interpret-word-concept-to-object-concept)) | a reference to its symbol |
+| `interpret` | 1 | above a `symbolize` only: the other concept the symbol holds, a word's object ([below](#interpret-word-concept-to-object-concept)) | a symbol to the other concept it holds, an object's word |
 | `sign` | 1 | the sign's pointed-at token | no generate face |
 | `part`, `whole` | 2 | numerically the relation's whole (`part` returns its second operand, `whole` its first); the closing writes the relation | none: raises |
 | `equal` | 2 | numerically mutual parthood `part(A, B) * part(B, A)` | lossy `(parent, parent)` numerically; otherwise candidate search |
@@ -680,10 +681,20 @@ representation to an object, for which there is no initial basis."
 - **Who makes a symbol.** Symbols are held apart from concepts and have no
   dimensions ([Orders](Orders.md)). A symbol is made when MTM nominates it
   on recurrence, and never when a concept is allocated.
-- **Its two names.** "let's use name() and interpret()." `interpret` takes
-  a word to its object and `name`, its generate face, takes an object to
-  its word. Saying what a present thing is, with no word given, is `name`:
-  recognition is `interpret` run backwards. Asked "what is this?" of a felt
+- **Its two operations.** Alec, 2026-12-06: "if we have a word-concept,
+  and we want to find its object-concept, I think the right move (assuming
+  that it has a pass-through symbol, at least) is to call symbolize (to
+  find the containing symbol) then call interpret (to find the right
+  concept, which is the *other* one than the one we were coming from). So
+  we can turn the old: naming and interpret to the two operations:
+  interpret(symbolize(X))". `symbolize` finds the symbol that holds a
+  concept (`InterpretLayer.symbolize`) and `interpret`, above it, the other
+  concept the symbol holds (`InterpretLayer.interpret`): a word's object,
+  and an object's word. There is no `name`. In the loop `symbolize` is
+  offered above a word the tree holds and `interpret` above a `symbolize`
+  and nowhere else; in a walk `symbolize` is offered on an object that has
+  a word and `interpret` on its symbol. Saying what a present thing is,
+  with no word given, is the same two taken from the object. Asked "what is this?" of a felt
   value with no object named, the model reads the present reading's class
   from the field, with no words, and says that class's word
   (`InterpretLayer.reverse`, `lexical_form`), accepted under the evidence
@@ -863,7 +874,7 @@ and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
 needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
 binary rule made anywhere in the tree, `attend` and a fragment a word left, a
 thought operator the nodes it reads (one for a unary operator and `query`, two
-for a binary one), a generate rule, `act`, `name`, `next` and `drop` a node in
+for a binary one), a generate rule, `act`, `next` and `drop` a node in
 the tree, and `done` nothing; a unary rule is not on it straight after its own
 inverse. Rules act at the end of the vine: a binary rule on its last two
 entries, a unary rule on its last. The compose loop reads `attend`, `done` and
@@ -1160,7 +1171,7 @@ and has the rest commented out.
 | Operators | |
 |---|---|
 | `not`, `non` | negation; `non` withholds |
-| `interpret`, `name` | a word to its object; an object to its word, `interpret`'s generate face |
+| `symbolize`, `interpret` | a concept to its symbol; a symbol to the other concept it holds (a word's object, an object's word) |
 | `sign` | keeps the word as a word, in compose only: "I think sign() only goes one way" |
 | `bind` | ties a mention to its referent |
 | `part`, `whole`, `implies` | the relations; `whole` is `part` with its operands exchanged |

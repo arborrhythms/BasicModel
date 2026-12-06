@@ -48,7 +48,7 @@ from collections import namedtuple as _namedtuple
 # IsEqualLayer, PartLayer) physically live in this module
 # below, after the Grammar singleton.
 from Layers import GrammarLayer
-from Interpret import InterpretLayer, SignLayer, SilenceLayer
+from Interpret import InterpretLayer, SignLayer, SilenceLayer, SymbolizeLayer
 from Layers import EqualLayer
 # true/false/swap/copy/area/luminosity/isaPart were parked in bin/Legacy.py
 # in the 2026-07-17 cleanup (documented-dormant ops, not in this algebra).
@@ -1267,7 +1267,7 @@ class Grammar:
         """Terminal actions offered by this generate grammar."""
         declared = section_dict.get('operator', ()) if isinstance(section_dict, dict) else ()
         names = (declared,) if isinstance(declared, str) else tuple(declared)
-        if any(name not in ('name', 'act') for name in names):
+        if any(name != 'act' for name in names):
             raise ValueError(f'unknown generate terminal operator in {names}')
         self.generate_operators = names
 
@@ -1462,9 +1462,8 @@ class Grammar:
                    'what': 'ask (open references) or query (LTM lookup)',
                    'lookup': 'query', 'chunk': 'synthesize; inverse analyze',
                    'true': 'isTrue', 'queryPart': 'isPart', 'queryEqual': 'isEqual',
-                   'quantize': 'all concepts are symbolized; symbolize/conceptualize are future work',
-                   'arma': 'sentenceExpectation and gain', 'expect': 'sentenceExpectation and gain',
-                   'symbolize': 'the existing concept code; this operation remains future work'}
+                   'quantize': 'all concepts are symbolized; conceptualize is future work',
+                   'arma': 'sentenceExpectation and gain', 'expect': 'sentenceExpectation and gain'}
         if implementation in retired:
             raise ValueError(f'{implementation} is retired; use {retired[implementation]}')
 
@@ -4474,19 +4473,45 @@ def _legacy_dispatch_method_name_for_rule(rule):
     return method
 
 
-def is_naming_rule(grammar, rule):
-    """True for the generate rule that the ``name`` operator runs.
+def is_reference_rule(grammar, rule):
+    """True for the generate rules ``symbolize`` and ``interpret`` of a
+    grammar that declares both.
 
-    Naming replaces a reference on the stack with the word that names it
-    and carries the idea unchanged. It fires no host layer, so it never
-    stands between a grammar and its default-only dispatch."""
-    return (rule.method_name == 'interpret'
-            and 'name' in grammar.generate_operators
+    ``symbolize`` replaces a reference on the stack with its symbol, and
+    ``interpret`` replaces a symbol with the other concept it holds: an
+    object's word. Each carries the idea unchanged and fires no host layer,
+    so neither stands between a grammar and its default-only dispatch."""
+    declared = {r.method_name for r in grammar.rules_downward}
+    return (rule.method_name in ('symbolize', 'interpret')
+            and {'symbolize', 'interpret'} <= declared
             and rule in grammar.rules_downward)
 
 
+class SymbolReference:
+    """``symbolize`` in a walk: the stack reference becomes its symbol and the idea is unchanged."""
+
+    @staticmethod
+    def generate(parent):
+        return parent
+
+    compose = generate
+
+    @staticmethod
+    def compose_extend(concept, *, context):
+        return concept
+
+    @staticmethod
+    def generate_extend(parent, symbol, *, context):
+        return (symbol,)
+
+    @staticmethod
+    def compose_blocks(kernel, operand, **kwargs):
+        return operand
+
+
 class NameReference:
-    """Naming replaces the stack reference with its word and carries the idea unchanged."""
+    """``interpret`` in a walk: the symbol on the stack becomes the other
+    concept it holds, an object's word, and the idea is unchanged."""
 
     @staticmethod
     def generate(parent):
@@ -4695,6 +4720,7 @@ def isa_part_op(child, parent, sigma=None):
 
 GRAMMAR_LAYER_CLASSES = {
     'add': AddLayer, 'subtract': SubtractLayer, 'multiply': MultiplyLayer, 'divide': DivideLayer,
+    'symbolize':    SymbolizeLayer,
     'interpret':    InterpretLayer,
     'sign':         SignLayer,
     'silence':      SilenceLayer,
@@ -9101,12 +9127,12 @@ class SymbolSubSpace(SubSpace):
         # substrates (see ``_attach_per_space_syntactic_layer``), so
         # both old and new grammar names qualify for the bypass.
         # Implicit non-operational rules (epsilon, X -> X passthrough
-        # whose method_name is None) and the naming rule (which replaces a
-        # reference with its word and fires no host layer) don't disqualify
+        # whose method_name is None) and the reference rules (which replace a
+        # reference and fire no host layer) don't disqualify
         # the bypass.
         self._grammar_is_default_only = all(
             r.method_name is None or 'field' in r.operand_kinds or (
-                r.substrate and r.arity == 1) or is_naming_rule(grammar, r)
+                r.substrate and r.arity == 1) or is_reference_rule(grammar, r)
             for r in grammar.rules
         )
 
@@ -11074,6 +11100,7 @@ class SymbolSubSpace(SubSpace):
                 builtin_layers['pi'] = fold
                 builtin_layers['sigma'] = fold  # legacy alias
             if getattr(self, 'conceptualSpace', None) is not None:
+                builtin_layers['symbolize'] = self.conceptualSpace.symbolize
                 builtin_layers['interpret'] = self.conceptualSpace.interpret
                 builtin_layers['sign'] = self.conceptualSpace.sign
             negation = getattr(space, 'propositional_negation', None)
@@ -11820,11 +11847,11 @@ class LanguageSpace(nn.Module):
         # only the learned walk chooser is gated by outputInLoop.
         for offset, rule in enumerate(TheGrammar.rules_downward if width else ()):
             arity = len(str(rule.lhs).split(','))
-            if is_naming_rule(TheGrammar, rule):
-                # Naming puts the referenced word on the output in place of
-                # the reference; the idea it carries passes on unchanged.
-                naming = rule._replace(method_name='name', surface_name='name')
-                catalog[1].append((rule.space_role, offset, naming, NameReference()))
+            if is_reference_rule(TheGrammar, rule):
+                # A reference becomes its symbol, and a symbol the word it
+                # holds; the idea either carries passes on unchanged.
+                catalog[1].append((rule.space_role, offset, rule,
+                    SymbolReference() if rule.method_name == 'symbolize' else NameReference()))
                 continue
             if arity not in catalog or not rule.method_name or getattr(rule, 'mandatory', False):
                 # Lexicalization is the mandatory leaf inverse, not a chooser.
@@ -11884,8 +11911,9 @@ class LanguageSpace(nn.Module):
             setattr(self, f"_generate_{label}_names",
                     tuple(entry[2].method_name for entry in entries))
             setattr(self, f"_generate_{label}_rules", tuple(entry[2] for entry in entries))
-        self.name_action = next((len(catalog[2]) + i for i, entry in enumerate(catalog[1])
-                                 if isinstance(entry[3], NameReference)), None)
+        self.symbolize_action, self.name_action = (
+            next((len(catalog[2]) + i for i, entry in enumerate(catalog[1]) if isinstance(entry[3], kind)), None)
+            for kind in (SymbolReference, NameReference))
         keys = [self._generate_rule_key(entry[2], arity)
                 for arity in (2, 1) for entry in catalog[arity]] + [0]
         self._host_generate_rule_keys = tuple(self._generate_rule_key(entry[2], arity, surface=False)
@@ -11961,7 +11989,7 @@ class LanguageSpace(nn.Module):
         grammar_names = tuple(rule.method_name for rules in groups for rule in rules)
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
-        base = tuple(n for n in grammar_names if n != 'name') + common
+        base = grammar_names + common
         names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.PUSH_OPERATOR, *delimiters,
                                      *self.generate_operators, *kinds)))
         # Positional checkpoints from before operator names were saved.
@@ -12554,7 +12582,7 @@ class LanguageSpace(nn.Module):
             orders = torch.where(live_positions >= 0, state[2], -1)
             from ChunkJournal import SOURCE, LEAVES
             from ClauseScope import ClauseScope
-            signable = interpretable = None
+            signable = interpretable = symbolizable = None
             word_sources = None
             if reference_scope.shape[-1] > LEAVES:
                 word_sources = reference_scope[:,:,SOURCE].gather(1, source)
@@ -12564,8 +12592,14 @@ class LanguageSpace(nn.Module):
                     getattr(getattr(self._reference_bank, 'interpreter', None), 'mandatory', True))
                 signable = ((leaf & forced) |
                             (scopes[..., 0].bitwise_and(ClauseScope.INTERPRETED_LEAF) != 0))
-                interpretable = leaf & (not forced)
-                scopes = torch.stack((scopes[..., 0] | torch.where(interpretable,
+                # ``symbolize`` is above a word and ``interpret`` above a
+                # ``symbolize``; until its ``interpret``, the word is a
+                # literal to every other rule.
+                flags = scopes[..., 0]
+                symbolizable = (leaf & (not forced) & (flags.bitwise_and(
+                    ClauseScope.SYMBOLIZED_LEAF | ClauseScope.INTERPRETED_LEAF) == 0))
+                interpretable = (scopes[..., 0].bitwise_and(ClauseScope.SYMBOLIZED_LEAF) != 0) & (not forced)
+                scopes = torch.stack((scopes[..., 0] | torch.where(symbolizable | interpretable,
                     ClauseScope.UNINTERPRETED_LEAF, 0), scopes[..., 1]), -1)
             binds = any(getattr(rule, 'method_name', None) == 'bind' for rule in self._compose_binary_rules)
             references = prepare_operands(window, scopes[..., 1], scopes[..., 0], positions,
@@ -12575,7 +12609,7 @@ class LanguageSpace(nn.Module):
                                           chunk_state=chunks, source=source, signable=signable,
                                           word_sources=word_sources, word_inputs=model.inputSpace if binds else None,
                                           word_interpreter=model._concept_owner().interpret if binds else None,
-                                          interpretable=interpretable,
+                                          interpretable=interpretable, symbolizable=symbolizable,
                                           meaning_blocks=any(getattr(getattr(op, 'gl', op), 'meaning_layout', None) is not None
                                               for op in self._tree_layer(2).ops),
                                           live=(buffer, reference_scope[..., 1], orders,

@@ -7,9 +7,9 @@
   thought operator at a completed boundary; it is never executed while parsing
   or generating. Refined per owner notes:
     - bind chooses an accessible identity during composition; thought also resolves open sites.
-    - symbolize: NOT a parse op. It is EXPLICIT LEARNING - reading a trusted
-      sentence that expresses a relation adds an entry to the CS Symbol table.
-      (Mentioned here, never a rule.)
+    - symbolize / interpret: symbolize finds the symbol that holds a concept;
+      interpret, above it, finds the other concept the symbol holds. The
+      same two take a word to its object and an object to its word.
     - exist: its compose/inverse face represents the unary grammatical
       relation. Only a selected completed question executes the boundary LTM
       evidence lookup, preserving the entire conceptual description.
@@ -41,7 +41,7 @@
            dimension - PLANNED, NOT YET BUILT.
 
   Builtins NOT grammar-dispatched: sigma / pi (the invertible LDU natural folds
-    under lift/lower); symbolize (explicit learning, CS Symbol table).
+    under lift/lower).
   Dormant/legacy (registered, not in this algebra): true, false, swap, copy,
     area, luminosity, isaPart.
 
@@ -116,6 +116,7 @@
       <operator>Delimiter14</operator>
       <operator>Delimiter15</operator>
       <operator>Delimiter16</operator>
+      <rule>symbolize_argout1 = symbolize.forward(symbolize_argin1)</rule>
       <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
       <rule>sign_argout1 = sign.forward(sign_argin1)</rule>
       <!-- Relations R (the relation family): part / whole / equal are
@@ -234,8 +235,8 @@
 
     <generate>
       <operator>act</operator>
-      <operator>name</operator>
       <rule>interpret_argin1 = interpret.reverse(interpret_argout1)</rule>
+      <rule>symbolize_argin1 = symbolize.reverse(symbolize_argout1)</rule>
       <!-- §27.1: <rule>sign_argin1 = sign.reverse(sign_argout1)</rule> -->
       <!-- Reverse rules: output -> inputs. -->
       <rule>part_argin1, part_argin2 = part.reverse(part_argout1)</rule>

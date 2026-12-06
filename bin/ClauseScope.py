@@ -17,6 +17,7 @@ class ClauseScope(nn.Module):
     RELATIVE, GENERIC, SENTENCE, PREDICATE, LOCAL, DETERMINED = 1, 2, 4, 8, 16, 32
     INTERPRETED_LEAF = 64
     UNINTERPRETED_LEAF = 128
+    SYMBOLIZED_LEAF = 256
 
     def __init__(self, binary, unary):
         super().__init__()
@@ -47,8 +48,11 @@ class ClauseScope(nn.Module):
         self.register_buffer('unary_determined', torch.tensor(
             [getattr(rule, 'determiner_mode', None) in ('mint', 'bind') for rule in unary]
             or [False]), persistent=False)
+        # 0 none, 1 ``interpret``, 2 ``symbolize``: what the rule leaves on
+        # the leaf it is above.
         self.register_buffer('unary_interpret', torch.tensor(
-            [getattr(rule, 'method_name', None) == 'interpret' for rule in unary] or [False]), persistent=False)
+            [('interpret', 'symbolize').index(name) + 1 if (name := getattr(rule, 'method_name', None))
+             in ('interpret', 'symbolize') else 0 for rule in unary] or [0]), persistent=False)
 
     @staticmethod
     def empty(buffer):
@@ -159,8 +163,9 @@ class ClauseScope(nn.Module):
             unary_det[local_op.clamp(0, unary_det.numel()-1)])
         determined |= retained & (previous_flags.bitwise_and(cls.DETERMINED) != 0)
         flags |= torch.where(determined, cls.DETERMINED, 0)
-        interpreted = unary & unary_interp[local_op.clamp(0, unary_interp.numel()-1)]
-        flags |= torch.where(interpreted, cls.INTERPRETED_LEAF, 0)
+        reading = torch.where(unary, unary_interp[local_op.clamp(0, unary_interp.numel()-1)], 0)
+        flags |= torch.where(reading == 1, cls.INTERPRETED_LEAF, 0)
+        flags |= torch.where(reading == 2, cls.SYMBOLIZED_LEAF, 0)
         parent = torch.stack((flags, reference), -1)
         if state.shape[-1] > 2:
             parent = torch.cat((parent,torch.where(preserved[:,None],head[:,2:],0)), -1)

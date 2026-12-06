@@ -54,12 +54,14 @@ def scalar_answer(model, point, reference):
 
 
 def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
-    """A witnessed object reference is named before it is output (the
-    ``name`` generate operator). The model is taught that by its own
-    training: each word, read alone, is a lesson whose answer is the
-    word's object named and then output (a concept generation lesson,
-    ``roots=[['name', 0]]``, scored by the generate choice of the output
-    objective), as the scalar question curriculum teaches its answers."""
+    """A witnessed object reference is named before it is output: the walk
+    takes ``symbolize`` at the object, then ``interpret`` at its symbol.
+    The model is taught that by its own training: each word, read alone,
+    is a lesson whose answer is the word's object named and then output (a
+    concept generation lesson, ``roots=[['symbolize', ['interpret', 0]]]``,
+    the walk's steps from the root down, scored by the generate choice of
+    the output objective), as the scalar question curriculum teaches its
+    answers."""
     from util import TheXMLConfig
     from What import What
     data = model.inputSpace.data
@@ -71,7 +73,7 @@ def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
     data.has_supervised_outputs = True
     data.text_answers = {'train': list(words)}
     data.grammar_lessons = {'train': [dict(text=word, tree=0, generation=dict(
-        form='concept', text=word, roots=[['name', 0]])) for word in words]}
+        form='concept', text=word, roots=[['symbolize', ['interpret', 0]]])) for word in words]}
     data.train_input = list(words)
     data.train_output = [torch.zeros(1) for _ in words]
     data.source_addresses['train'] = [dict(split='train', document=i, external_id=f'naming-{i}', sentence=0)
@@ -96,16 +98,16 @@ def teach_naming(model, words=('alpha', 'beta', 'gamma'), rounds=4):
 
 
 def name_then_output(model):
-    """The naming operator preferred by hand over every other choice of the
+    """``symbolize`` and ``interpret``, the two steps of naming, preferred by hand over every other choice of the
     walk (``generation_fixtures.prefer``) until it is taken. Kept only
     for the test of a reference without semantic support: taught naming
     (:func:`teach_naming`) also trains ``answer_attention.consume_gate``,
     so the zero point then reaches the walk with attention's content added
     (an open question for Alec, group-L.md)."""
-    name = model.languageSpace.name_action
-    if name is not None:
+    language = model.languageSpace
+    if language.name_action is not None:
         from generation_fixtures import prefer
-        prefer(model.languageSpace, name)
+        prefer(language, [language.symbolize_action, language.name_action])
 
 
 def test_equal_codes_are_said_by_their_given_object_references(named_scalar_model):
