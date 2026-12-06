@@ -461,7 +461,7 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
 
     def can_look(context, left, allowed):
         can = left.any(-1) & allowed
-        return can & chooser.choose_look(key, can, fragments=fragments, delimiter_context=context)['looks']
+        return can & chooser.choose_look(key, can, delimiter_context=context)['looks']
 
     memory = torch.zeros_like(opened)
     indices = bank.span.new_full((budget, len(opened)), -1)
@@ -475,7 +475,6 @@ def _memory_looks(model, bank, opened, content, surface, capacity, episode_width
         return indices.new_zeros(()), (indices, trust, wires, ids, values, *grade)
     owner._open_read()
     graph = structure(owner, opened.device)
-    fragments = chooser.fragments_running()
     active = can_look(context, left, torch.ones_like(left[:, 0]))
     initial = (indices.new_zeros(()), active, left, own, opened.clone(), memory,
                observation.last_where.clone(), context, indices, trust, wires, ids, values, *grade)

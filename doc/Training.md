@@ -97,7 +97,7 @@ lessons follow 4c and 4d. The stages below keep their corpora and gates.
 |---|---|---|---|---|---|
 | 1 | **Identity** | one percept whole (a letter run) presented, re-presented, and re-presented after an intervening item | *same* — the second occurrence reconstructs from the first's concept and row | after `conceptMintCount` readings the percept has one basic percept and one concept (the identity audit: no duplicate rows); the item is recognised again after the intervening one | identity by construction (a form's code is the set of its parts, with no end marks and no length); MTM's nomination of the row on recurrence, never on a first reading; the row as the item's persistence. Object permanence *across sentences* is stage 5, not here |
 | 2 | **Identifying words** | one-word fields, known and novel words | the word — its reconstruction, and *which* word (the symbol) | readback 100 % for known words; a novel word is perceived at once, and `interpret` finds it once MTM has nominated its basic percept, after `conceptMintCount` readings | the read from a word's basic percept to its concept; the support mask of one candidate |
-| 3 | **Reading words in order** | fields of two, then more, words; the lesson gives the words in turn | the part whose turn it is — "the first word", then "the second": the request `attend` should give, which asks for the word level and moves the location it asks for, from the state of STM, to the next available word, and the grammar decision to interpret it; no place is given as a number and no step is taught; the order is the lesson's, from the data | a fresh model with `interpretBias` at 1 reads every word of each sentence once, none twice and none left; after training every read supports one word in the lesson's order on permuted fields; control = source order; this test gates the grammar tests; list reconstruction is reported alongside, not used as this gate | `attend`'s request, the concepts' weights on the where, and grammar interpretation at the returned word |
+| 3 | **Reading words in order** | fields of two, then more, words; the lesson gives the words in turn | the part whose turn it is — "the first word", then "the second": the request `attend` should give, which asks for the word level and moves the location it asks for, from the state of STM, to the next available word, and the grammar decision to interpret it; no place is given as a number and no step is taught; the order is the lesson's, from the data | a fresh model whose rounds are supplied (each look, then the `push` of its word) reads every word of each sentence once, none twice and none left; after training every read supports one word in the lesson's order on permuted fields; control = source order; this test gates the grammar tests; list reconstruction is reported alongside, not used as this gate | `attend`'s request, the concepts' weights on the where, and grammar interpretation at the returned word |
 | 4a | **Simple sentences: identities** | `x is three.` `a cat is an animal.` — two words joined by `is`, generated over variables/values and kinds | the sentence; the supplied answer to `what is x ?` | reconstruction 100 %; the question answered 100 % on held-out pairs | the one relation as a verb (`is`); the `what` question bound from supplied answers only |
 | 4b | **Simple sentences: NP** | `the red ball`, `a big cat` — determiner, adjective, noun | the phrase; its asked parts ("the middle word", "the noun"); the supplied answer to `what is red ?` | reconstruction of the compound 100 %; asked parts; the property question | composition within a role and its inverses (adjective ∧ noun, sub-typing); the determiner as the bind-or-mint cue; word → operator learned, never anchored |
 | 4c | **Simple sentences: NP + VP** | `the cat sleeps.` `a dog runs.` — subject and intransitive verb | the sentence; the supplied answer to `what sleeps ?` | reconstruction and the question 100 % | the verb as a pattern of change, categorically apart from nouns (a noun names an individual; a verb is one fixed change that maps the individual before to the individual after); the clause's idea, NP and VP fused to one point |
@@ -1296,16 +1296,17 @@ with the last term graded. The production cost
 (`WholePaths.operator_count`, term `operator.application`) is C(O),
 `operatorCost`, for each operator the path took: each look of the compose
 loop, `attend` or a fragment, a look that found nothing among them (where no
-look reads, each word that arrived), each compose application and each
-generated one. `done` and a STOP cost nothing. MAX_N
+look reads, each word that arrived), each compose application, each
+generated one, and the `done` that ends the loop, which every sentence
+pays, chosen or forced at its last action. A STOP costs nothing. MAX_N
 (`LanguageSpace.not_trying_cost`) is the least power of two above MAX_O ×
 C(O), where MAX_O (`Language.operator_ceiling`) is the most operators a
 sentence's path can count, read from the budgets that bound them: the more
-of `attentionBudget` and `serialWordCapacity` for the reading, three compose
-choices for each word and two for each STM slot at the close
-(`stmCapacity`), and `generateBudget` for the output. With the shipped
-settings MAX_O is 1072 and MAX_N 2048. The term `compose.not_trying`
-(`WholePaths.not_trying`) is MAX_N on a path that took no operator and zero
+of `attentionBudget` (a round of the compose loop, a look or a rule) and
+`occurrenceCapacity` (a word arriving where no look reads it), one for
+`done`, and `generateBudget` for the output. With the shipped settings MAX_O is 289
+and MAX_N 512. The term `compose.not_trying`
+(`WholePaths.not_trying`) is MAX_N on a path that took no operator but `done` and zero
 on one that took one; its gradient is that of MAX_N × the probability the
 compose loop's first round put on `done`, the expected value of the term,
 so the gradient lowers the choice of taking nothing and a path that tries

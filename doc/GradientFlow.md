@@ -121,8 +121,9 @@ are side A and, since their objective is reconstruction, owner
 reconstruction. The reconstruction walk keeps its residual and departure
 credit under owner reconstruction, side R. The bind
 departure's reward is expectation/A (`expectation.bind_score_function`); a
-departure among attention's looks is credited as
-`output.interpret_score_function`, owner chooser (`compose_policy` with a
+departure at a round of the loop (a look, a `push`, a rule or `done` taken
+in place of the round's choice) is credited as
+`output.close_score_function`, owner chooser (`compose_policy` with a
 separate chooser), side A.
 
 **Where reconstruction is a loss and where it is an audit.** The input's

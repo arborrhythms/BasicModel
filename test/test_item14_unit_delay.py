@@ -454,16 +454,16 @@ def _looks_recorded(monkeypatch, model):
     owner = model._concept_owner()
     paths = []
     run, look, given = SentenceLooks.Looks.run, SentenceLooks.mapped_look, RequestRead.given
-    interpret = SentenceLooks.Looks._look_interpret_and_spread
+    interpret = SentenceLooks.Looks._look_and_spread
 
     def kept(name):
         held = getattr(owner, name, None)
         return None if held is None else held.transpose(0, 1).clone()
 
-    def recorded_run(self, arrive, **kwargs):
+    def recorded_run(self, **kwargs):
         paths.append(dict(path=self, opening=kept('_concept_delay_opening'), carried=kept('_concept_trace'),
-                          previous=[], given=[], observed=[], made=[], asked=[]))
-        return run(self, arrive, **kwargs)
+                          previous=[], given=[], observed=[], made=[], asked=[], looked=[]))
+        return run(self, **kwargs)
 
     def recorded_look(model_, bank, request, own, field=None, *, open=False, **options):
         if paths and not open:
@@ -483,9 +483,14 @@ def _looks_recorded(monkeypatch, model):
             asked = None
             if not path['given']:
                 observed, before = path['opening'].clamp(0., 1.), path['carried']
+            elif not any(path['looked']):
+                # No look yet: the opening's trace stands.
+                observed, before = path['opening'].clamp(0., 1.), path['carried']
             else:
-                k = len(path['given']) - 1
-                observed, before, asked = path['observed'][k], path['given'][-1], path['asked'][k]
+                # The last round that made a look: a round that pushes or
+                # takes a rule makes none, and the trace stands over it.
+                k = max(i for i, looked in enumerate(path['looked']) if looked)
+                observed, before, asked = path['observed'][k], path['given'][k], path['asked'][k]
             path['made'].append(prime(model, owner, observed, before, asked=asked))
             path['given'].append(memory.detach().clone())
         return given(self, opened, memory, found)
@@ -495,21 +500,27 @@ def _looks_recorded(monkeypatch, model):
         from Salience import concepts_asked
         paths[-1]['observed'].append(at_rows(inventory(owner_, look_field), look_field,
                                              int(owner_.nVectors), len(rows), index))
-        request = args[2]
+        request = args[1]
+        # A round that takes a rule makes no look: no row is in it.
+        paths[-1]['looked'].append(bool(rows.any()))
         paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.request_read.rows].detach()).transpose(0, 1))
         return interpret(self, model_, owner_, bank, state, observation, look_field, inventory_rows, extent,
                          words, rows, index, *args, **kwargs)
     monkeypatch.setattr(SentenceLooks.Looks, 'run', recorded_run)
     monkeypatch.setattr(SentenceLooks, 'mapped_look', recorded_look)
     monkeypatch.setattr(RequestRead, 'given', recorded_given)
-    monkeypatch.setattr(SentenceLooks.Looks, '_look_interpret_and_spread', recorded_interpret)
+    monkeypatch.setattr(SentenceLooks.Looks, '_look_and_spread', recorded_interpret)
     return paths
 
 
 def _lesson(tmp_path, monkeypatch):
     from test_item17_looks import nominated_lesson
+    from reading_fixtures import take_no_rule
     model = nominated_lesson(tmp_path, monkeypatch)
     model._compiled_sentence_regions = None
+    # The subject is the looks: each round is supplied, and takes no rule
+    # (a round that takes one makes no look, and the trace stands).
+    take_no_rule(model, monkeypatch)
     return model
 
 
@@ -538,23 +549,28 @@ def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the
         paths = _looks_recorded(monkeypatch, model)
         read(model, 'delta gamma beta alpha')
         path = paths[0]
-        looks = len(path['observed'])
+        # The looks are the rounds that took attend. A round that pushes the
+        # word a look took, or a rule's round at the close, makes no look.
+        at = [i for i, looked in enumerate(path['looked']) if looked]
+        looks = len(at)
+        print('rounds', len(path['looked']), 'looks at', at,
+              {name: len(path[name]) for name in ('previous', 'given', 'observed', 'made', 'asked')})
         measured = dict(looks=looks, strength=model.word_expectation_gain,
                         opening=None if path['opening'] is None else float(path['opening'].sum()),
-                        observed=[float(o.sum()) for o in path['observed']],
-                        previous=[None if p is None else float(p.sum()) for p in path['previous']],
-                        given=[float(g.sum()) for g in path['given']])
+                        observed=[float(path['observed'][i].sum()) for i in at],
+                        previous=[None if path['previous'][i] is None else float(path['previous'][i].sum()) for i in at],
+                        given=[float(path['given'][i].sum()) for i in at])
         print(measured)
         assert looks >= 2 and path['opening'] is not None and float(path['opening'].sum()) > 0
         opening = path['opening'].clamp(0., 1.)
-        assert _same(path['previous'][0], opening)
-        for k in range(1, looks):
-            assert _same(path['previous'][k], path['observed'][k - 1]), k
+        assert _same(path['previous'][at[0]], opening)
+        for before, k in zip(at, at[1:]):
+            assert _same(path['previous'][k], path['observed'][before]), k
         # The trace the sentence before left carries on into this opening.
-        for k in range(looks):
+        for k in at:
             assert _same(path['given'][k], path['made'][k]), k
-        for k in range(1, looks):
-            assert bool((path['given'][k] >= path['observed'][k - 1] * (1 - model.word_expectation_gain) - 1e-6).all())
+        for before, k in zip(at, at[1:]):
+            assert bool((path['given'][k] >= path['observed'][before] * (1 - model.word_expectation_gain) - 1e-6).all())
     finally:
         model.End()
 

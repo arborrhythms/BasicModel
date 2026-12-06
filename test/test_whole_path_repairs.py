@@ -176,7 +176,7 @@ def test_two_explore_paths_credit_their_own_compose_and_attention_state(tmp_path
         result = {name + '_round': torch.full_like(at, -1) for name in SentenceCredit.WALKS}
         result.update(walk=torch.ones_like(at), rounds=compose.sum(-1),
             walk_count=torch.ones_like(at), walk_rounds=compose.sum(-1) - len(used),
-            narrowing=torch.zeros_like(active), compose_round=at, interpret_round=torch.full_like(at, -1),
+            narrowing=torch.zeros_like(active), compose_round=at,
             round=at + (0 if narrowing is None else narrowing.alternatives.shape[1]))
         return result
     def credit(state, costs):
@@ -363,10 +363,10 @@ def test_sentence_inverts_the_live_open_field_once_before_its_looks(tmp_path, mo
             events.append('inverse')
             return surface
 
-        def observed(path, arrive, **kwargs):
+        def observed(path, **kwargs):
             assert path.model._sentence_open_fields[path.sid] is opened[0]
             events.append('look')
-            return look(path, arrive, **kwargs)
+            return look(path, **kwargs)
 
         def measured(paths, parts, active, draws, **kwargs):
             costs, weights = objectives(paths, parts, active, draws, **kwargs)

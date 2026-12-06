@@ -77,7 +77,7 @@ def observation(model):
     audit = model._last_sentence_credit
     draw = audit['departure']
     report['backup'] = (None if draw is None else
-                        dict(rows=(draw['narrowing'] | (draw['interpret_round'] >= 0)).tolist()))
+                        dict(rows=draw['narrowing'].tolist()))
     return report
 
 

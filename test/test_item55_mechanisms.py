@@ -325,10 +325,12 @@ def test_surface_inverses(tmp_path, monkeypatch):
         return x.new_zeros((*x.shape[:2],1)), x.new_full(candidates.shape[:-1],100.)
     monkeypatch.setattr(layer.chooser,'score_binary',binary)
     slab = torch.stack((left,right),1)
-    _,value,route = layer(slab,slots=2,allowance=3,rounds_left=3)
+    # Swap needs a node a binary rule made (the unreduced tree): given here.
+    _,value,route = layer(slab,slots=2,allowance=3,rounds_left=3,swap_ready=torch.ones(2,dtype=torch.bool))
     assert route['kind'].tolist() == [3,3] and route['depth'].tolist() == [2,2]
     assert torch.equal(value,slab.flip(1))
-    _,_,again = layer(value,slots=2,allowance=3,rounds_left=3,previous_unary=route['previous_unary'])
+    _,_,again = layer(value,slots=2,allowance=3,rounds_left=3,previous_unary=route['previous_unary'],
+                      swap_ready=torch.ones(2,dtype=torch.bool))
     assert again['kind'].tolist() == [0,0]
     from GrammarLessons import ComposeLessonStates
     lesson = ComposeLessonStates()
@@ -337,26 +339,32 @@ def test_surface_inverses(tmp_path, monkeypatch):
     lesson.record(4,slab[:1].flip(1),dict(load_depth=torch.tensor([2])),
         dict(valid=torch.tensor([True]),kind=torch.tensor([0]),op=torch.tensor([0]),position=torch.tensor([0]),probabilities=torch.ones(1,1)))
     attempted = torch.zeros(1,6,dtype=torch.bool);attempted[:,3:5]=True
-    states = lesson.sentence(0,torch.tensor([0,1]),width=2,closing_base=6,closing_width=0,attempted=attempted)
+    states = lesson.sentence(0,torch.tensor([0,1]),attempted=attempted)
     assert states[0]['spans'] == ((0,),(1,)) and states[1]['spans'] == ((1,),(0,))
     from Spaces import ConceptualSpace, LanguageOperationChoice
     columns = tuple(torch.arange(4).reshape(2,2)+10*i for i in range(4))
     from chunk_fixtures import from_stack
     from Memory import STMChunks as chunks
     state=from_stack(slab,torch.tensor([2,2]),*columns)
-    choice=LanguageOperationChoice(route['candidate'],route['kind'],torch.zeros(2,dtype=torch.long),
-        route['op'],route['valid'],route['probability'],route['action'],route['valid'])
-    swapped=ConceptualSpace.apply_language_choice(state,choice)
-    view = chunks.stack_view(swapped)
-    assert torch.equal(view[0],slab.flip(1)) and torch.equal(view[1],state[1])
-    for a,b in zip(view[2:],columns):assert torch.equal(a,b.flip(1))
-    torch.testing.assert_close(swapped[chunks.BUFFER], state[chunks.BUFFER], rtol=0, atol=0)
-    restored = ConceptualSpace.apply_language_choice(swapped,choice)
-    for field,(a,b) in enumerate(zip(restored,state)):
-        if field == chunks.READ:
-            assert (a > b).all()  # Both operand reads refresh their recency.
+    # Swap exchanges the two sides of a node a binary rule made, never a
+    # value or an age: the rule's node first, then the swap, twice.
+    applied,none = torch.ones(2,dtype=torch.bool),torch.zeros(2,dtype=torch.long)
+    made=ConceptualSpace.apply_language_choice(state,
+        LanguageOperationChoice(parent,torch.ones(2,dtype=torch.long),none,none,applied,torch.ones(2),none,applied))
+    node,streams = chunks.swap_node(made,parent),torch.arange(2)
+    assert (node >= 0).all()
+    choice=LanguageOperationChoice(parent,route['kind'],none,route['op'],applied,route['probability'],route['action'],applied)
+    swapped=ConceptualSpace.apply_language_choice(made,choice)
+    for field,(a,b) in enumerate(zip(swapped,made)):
+        if field == chunks.CHILDREN:
+            assert torch.equal(a[streams,node],b[streams,node].flip(-1))
+            others = torch.ones(a.shape[1],dtype=torch.bool);others[node[0]] = False
+            assert bool((node == node[0]).all()) and torch.equal(a[:,others],b[:,others])
         else:
             assert torch.equal(a,b)
+    restored = ConceptualSpace.apply_language_choice(swapped,choice)
+    for a,b in zip(restored,made):
+        assert torch.equal(a,b)
     _native_step_comparison(tmp_path, monkeypatch)
 
 
@@ -441,11 +449,7 @@ def _native_step_comparison(tmp_path, monkeypatch):
                 draw.update(walk=torch.zeros_like(draw['walk']),
                     narrowing=torch.ones_like(draw['narrowing']),
                     attention_round=torch.full_like(draw['attention_round'],-1),
-                    compose_round=torch.full_like(draw['compose_round'],-1),
-                    # The candidate walk is part of attention since the loop
-                    # of looks; an interpretation round is the compose
-                    # walk's own record and is pinned the same way.
-                    interpret_round=torch.full_like(draw['interpret_round'],-1))
+                    compose_round=torch.full_like(draw['compose_round'],-1))
                 return draw
             patch.setattr(SentenceCredit,'departure',replay)
             observe = model._sentence_observation

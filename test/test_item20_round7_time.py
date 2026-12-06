@@ -8,12 +8,13 @@ import torch
 from RowTime import encoder, HORIZON
 
 
-def native(tmp_path, monkeypatch):
+def native(tmp_path, monkeypatch, *, rules=None):
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8',
         input_width=32, concept_rows=64,
+        language_overrides=None if rules is None else {'rulesAvailable': rules},
         training_overrides={'reconstructionPlacement': 'eager'},
         architecture_overrides={'ltmConsolidation': True, 'answerSynthesis': False})
     model._tensor_peer_while_eager = True

@@ -554,7 +554,7 @@ def test_shared_sentence_strata_operator_references_gradients_and_expiry():
     for index, name in enumerate(('first', 'second'), 1):
         seats[name] = seats[index] = Seat(index, name, False, lambda a, b: a+b)
     language = NS(parts_of_speech=NS(seats=seats), _compose_binary_rules=rules, _compose_unary_rules=())
-    strata = SentenceStrata(1, 3, 2, 4)
+    strata = SentenceStrata(2, 3, 2, 4)
     def reading(operation):
         frames = torch.stack((words.new_zeros(3, 4), words.new_zeros(3, 4),
                               torch.stack((words[0], words[1], words.mean(0)))))
@@ -577,6 +577,19 @@ def test_shared_sentence_strata_operator_references_gradients_and_expiry():
     torch.testing.assert_close(torch.stack([child.point for child in composition.children]), words)
     gradient, = torch.autograd.grad(a.leaves.sum(), words)
     torch.testing.assert_close(gradient, torch.ones_like(words))
+    # A path can outlive an empty closing. Closing stream zero must free
+    # its trials even while the caller holds their trees.
+    from Models import BasicModel
+    silent_owner = NS(conceptualSpace=NS(stm=NS(strata=strata)), symbolSpace=NS(ltm_store=None))
+    lang = (words.new_zeros(1),) * 18
+    other = strata.capture(reading(0), language, 1)
+    BasicModel._clause_end_state(silent_owner, ((), lang, None), 0, (None,), (-1,), ({},))
+    for expired in (a, b):
+        with pytest.raises(ValueError, match='expired'):
+            expired.tree.forest()
+    assert other.tree.forest()[0][1] == 0
+    strata.release_trials(1)
+    a = strata.capture(reading(0), language, 0)
     reference = strata.keep_close(0, words.mean(0), False)
     assert len(strata.recent_stores[0]) == 1
     assert all(trace is None for trace in strata._traces)

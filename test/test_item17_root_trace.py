@@ -61,6 +61,9 @@ class Trace:
             return getattr(rules[op], 'method_name', type(rules[op]).__name__) if 0 <= op < len(rules) else '-'
 
         def chosen(state, row_gate, **kw):
+            if kw.get('legality'):
+                # A reading of what a round could take: nothing is chosen.
+                return choose(state, row_gate, **kw)
             view = STMChunks.stack_view(state)
             depth = int(view[1][0])
             if bool(row_gate.reshape(-1)[0]):
@@ -135,7 +138,9 @@ def test_the_word_from_its_look_to_the_walks_leaf(tmp_path, monkeypatch):
     start = int.from_bytes(os.urandom(6), 'little')
     torch.manual_seed(start)
     print('start', start)
-    model = model_for(tmp_path, monkeypatch)
+    from test_item18_expect import CANONICAL_READING
+    # The untaught trace repeated ask and lift over its first word.
+    model = model_for(tmp_path, monkeypatch, rules=CANONICAL_READING)
     use_eager_reading(monkeypatch)
     try:
         one, two, lesson = minimal()

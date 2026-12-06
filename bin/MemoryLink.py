@@ -1,7 +1,10 @@
 """One kept-close linking rule for reference, event and state occurrences."""
 from dataclasses import dataclass, replace
+from weakref import WeakKeyDictionary
 
 import torch
+
+_CAND_HOST_CACHE = WeakKeyDictionary()
 
 from ConceptualMatch import match
 from MemberRead import share_percept_reads
@@ -82,10 +85,27 @@ def chunk_candidates(owner, kind, order, stream):
               if entry.refinement.get('member_kind', 'reference') == kind
               and entry.refinement.get('member_order') == order
               for address in entry.occurrences}
-    refs = state[chunks.REFS][stream, :, 0]
-    selected = (state[chunks.READ][stream] > 0) & (state[chunks.ORDERS][stream] == order) & (refs[:, 0] == wanted)
-    indices = selected.nonzero().flatten()
-    for index, member in torch.stack((indices, refs[indices, 1]), 1).tolist():
+    read_t = state[chunks.READ]
+    orders_t = state[chunks.ORDERS]
+    refs_t = state[chunks.REFS]
+    def _tkey(t):
+        base = t._base if t._base is not None else t
+        return (id(base), getattr(base, '_version', None), t.shape, t.storage_offset())
+    state_ver = (_tkey(read_t), _tkey(orders_t), _tkey(refs_t))
+    cand_cache = _CAND_HOST_CACHE.get(owner)
+    if cand_cache is None or cand_cache[0] != state_ver:
+        table = torch.stack((
+            (read_t > 0).to(torch.long),
+            orders_t.to(torch.long),
+            refs_t[:, :, 0, 0].to(torch.long),
+            refs_t[:, :, 0, 1].to(torch.long),
+        ), -1).tolist()
+        _CAND_HOST_CACHE[owner] = (state_ver, table)
+    else:
+        table = cand_cache[1]
+    for index, (is_read, slot_order, ref_kind, member) in enumerate(table[stream]):
+        if not is_read or slot_order != order or ref_kind != wanted:
+            continue
         address = ('ltm', store.address_domain, member) if wanted == chunks.OCCURRENCE else ('sym', member)
         if address in pooled or owner.mtm.token_of(address) is not None:
             continue

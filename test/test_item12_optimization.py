@@ -807,7 +807,7 @@ def test_stm_percepts_int32_and_set_state_fast_paths():
     percepts = torch.tensor([[1, 3, -1, -1, -1, -1, -1, -1], [0, -1, -1, -1, -1, -1, -1, -1]], dtype=torch.long, device=dev)
     activity = torch.rand(2, 8, device=dev, requires_grad=True)
     gate = torch.tensor([True, True], device=dev)
-    held_state, _ = STMChunks.hold(base, percepts, activity, gate, opening=True)
+    held_state, _ = STMChunks.hold(base, percepts, activity, gate, torch.zeros(2, dtype=torch.long, device=dev))
     assert held_state[STMChunks.PERCEPTS].dtype == torch.int32
     p, act, _ = STMChunks.held_percepts(held_state)
     assert p.dtype == torch.int32
@@ -1373,7 +1373,10 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
     import util
 
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
+    # Take sum on the two numerical bricks. On this ladder an untaught
+    # chooser can spend its rounds on non or null after the first word.
     model = _build_ladder_variant(tmp_path, 'step4_cross_brick', [
+        ('</grammar>', '</grammar><rulesAvailable>attend push interpret sum</rulesAvailable>'),
         ('<architecture>', '<architecture><ltmConsolidation>true</ltmConsolidation>'),
         ('<occurrenceCapacity>8</occurrenceCapacity>', '<occurrenceCapacity>16</occurrenceCapacity>'),
     ])
@@ -1382,6 +1385,11 @@ def test_step4_cross_brick_memory_carries_across_successive_bricks(tmp_path, mon
     model._install_unit_span_fn()
     model.inputSpace.data.has_supervised_outputs = False
     read_in_source_order(model, monkeypatch)
+    # The loop takes the grammar's rounds (item 1.4, step 4 iii): each is
+    # supplied, one rule after each look and one at the close, so that the
+    # sentence composes whatever the untaught chooser's scores.
+    from reading_fixtures import take_offered_rules
+    take_offered_rules(model, monkeypatch)
     force_absolute_reading(model)
     try:
         nominated_sentences(model, ['1 plus 2', '3 plus 4'])

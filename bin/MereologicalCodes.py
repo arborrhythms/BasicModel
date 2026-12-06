@@ -127,34 +127,49 @@ class MereologicalCodes(nn.Module):
 
     def same_order(self, row):
         """A physical block fixes the order of every constructed seat."""
+        start, end = self._order_bounds(row)
+        rows = torch.arange(len(self.placement), device=self.placement.device)
+        return (rows >= start) & (rows < end)
+
+    def _order_bounds(self, row):
         order = self.owner._row_order(int(row))
         caps = self.owner._order_caps()
         start = sum(caps[:order])
-        rows = torch.arange(len(self.placement), device=self.placement.device)
-        return (rows >= start) & (rows < start + caps[order])
+        return start, start + caps[order]
+
+    def _placed_mask_cpu(self):
+        buf = self.placement_witnesses
+        cached = self.__dict__.get('_placed_cpu_cache')
+        if cached is not None and cached[0] is buf and cached[1] == buf._version:
+            return cached[2]
+        mask = (buf.detach() > 0).to('cpu')
+        self.__dict__['_placed_cpu_cache'] = (buf, buf._version, mask)
+        return mask
 
     def _negatives(self, row, excess, placed, key):
         import hashlib
-        eligible = ((excess == 0) & placed & self.same_order(row)).nonzero().flatten()
-        eligible = eligible[eligible != row]
-        n = len(eligible)
+        start, end = self._order_bounds(row)
+        excess_cpu = excess.detach() if excess.device.type == 'cpu' else excess.detach().to('cpu')
+        placed_cpu = placed.detach() if placed.device.type == 'cpu' else placed.detach().to('cpu')
+        block = ((excess_cpu[start:end] == 0) & placed_cpu[start:end]).nonzero().flatten() + start
+        eligible_cpu = block[block != int(row)]
+        n = len(eligible_cpu)
         count = int(self.negative_count)
+        device = self.placement.device
         if not n or not count:
-            return eligible[:0]
+            return eligible_cpu[:0].to(device)
         seed = int.from_bytes(hashlib.sha256(key).digest()[:8], 'little')
-        device = eligible.device
-        dev_key = (device.type, 0 if device.type == 'mps' and device.index is None else device.index)
         cache = self.__dict__.setdefault('_negatives_order_cache', {})
-        cache_key = (n, seed, count, dev_key)
+        cache_key = (n, seed, count)
         order = cache.get(cache_key)
         if order is None:
             generator = torch.Generator(device='cpu')
             generator.manual_seed(seed)
-            order = torch.randperm(n, generator=generator, device='cpu')[:count].to(device)
+            order = torch.randperm(n, generator=generator, device='cpu')[:count]
             if len(cache) >= 2048:
                 cache.pop(next(iter(cache)))
             cache[cache_key] = order
-        return eligible[order]
+        return eligible_cpu[order].to(device)
 
     @torch.no_grad()
     def place_rows(self, rows, context, key):
@@ -167,15 +182,19 @@ class MereologicalCodes(nn.Module):
             raise ValueError('placement context differs from the constructed surface')
         # One frozen context for the close: result is independent of row order.
         codes = self.placement.detach().clone()
-        placed = self.placement_witnesses > 0
+        placed_cpu = self._placed_mask_cpu()
+        context_cpu = context.detach() if context.device.type == 'cpu' else context.detach().to('cpu')
+        device = codes.device
         for row in rows:
             if self.owner.is_frozen(self.owner.concept_id_at_row(row)):
                 continue
             q = codes[row]
-            selected = (context > 0) & placed & self.same_order(row)
-            selected[row] = False
-            negatives = self._negatives(row, context, placed, key)
-            self.placement[row].copy_(self.placement_step(q, codes[selected], context[selected], codes[negatives]))
+            start, end = self._order_bounds(row)
+            selected_cpu = (context_cpu[start:end] > 0) & placed_cpu[start:end]
+            sel_idx = (selected_cpu.nonzero().flatten() + start)
+            sel_idx = sel_idx[sel_idx != row].to(device)
+            negatives = self._negatives(row, context_cpu, placed_cpu, key)
+            self.placement[row].copy_(self.placement_step(q, codes[sel_idx], context[sel_idx], codes[negatives]))
             self.placement_witnesses[row] += 1
             self.placement_dirty[row] = True
 
@@ -186,6 +205,7 @@ class MereologicalCodes(nn.Module):
             return
         codes = self.placement.detach().clone()
         placed = self.placement_witnesses > 0
+        placed_cpu = self._placed_mask_cpu()
         targets, memberships = {}, {}
         groups_by_shape = {}
         for movers, members, _ in groups:
@@ -222,9 +242,9 @@ class MereologicalCodes(nn.Module):
         for row, contexts in targets.items():
             if self.owner.is_frozen(self.owner.concept_id_at_row(row)):
                 continue
-            selected = codes.new_zeros(len(codes))
-            selected[list(memberships[row])] = 1.
-            negatives = self._negatives(row, selected, placed, key)
+            selected_cpu = torch.zeros(len(placed_cpu), dtype=torch.float32)
+            selected_cpu[list(memberships[row])] = 1.
+            negatives = self._negatives(row, selected_cpu, placed_cpu, key)
             directions = torch.stack([centers[shape][i] for shape, i in contexts])
             self.placement[row] = self.placement_step(codes[row], directions,
                 codes.new_ones(len(contexts)) / len(contexts), codes[negatives])

@@ -161,7 +161,7 @@ def test_canonical_xml_defaults_pin_existing_architectures():
     for name, expected in {
         "transformChooserHidden": 0, "transformChooserDepth": 1,
         "whatThinkingHidden": 16, "whatThinkingDepth": 1,
-        "attentionBudget": 32,
+        "attentionBudget": 64,
     }.items():
         assert config.get(f"architecture.{name}") == expected
     assert config.training("selectedThoughtPolicyWeight",default=None) is None

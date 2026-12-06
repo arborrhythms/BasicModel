@@ -224,7 +224,10 @@ def test_real_next_batch_matches_checkpoint_losses_and_kept_programs(tmp_path, m
         # in section 17.14, as well as the remaining checkpoint state.
         ledger_names = [name for name in saved if any(part in name for part in
                        ('activity', 'forget_', 'relevance', 'placement'))]
-        assert any(name.endswith('ltm_store.activity') for name in ledger_names)
+        assert any(
+            name == 'ltm.activity' or name.endswith('ltm_store.activity')
+            for name in ledger_names
+        )
         assert any('forget_' in name for name in ledger_names)
         # The allocator owns LTM1; its checkpoint is separate from the
         # model's registered tensors, as in the native save/load path.

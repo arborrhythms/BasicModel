@@ -14,6 +14,40 @@ import math, os, warnings
 import time
 from pathlib import Path
 from collections import namedtuple
+from weakref import WeakKeyDictionary, ref as _weakref
+_WHEN_HOST_CACHE = WeakKeyDictionary()
+_PRIMED_LIST_CACHE = WeakKeyDictionary()
+
+
+def _wk_get(cache, obj, default=None):
+    try:
+        return cache.get(obj, default)
+    except TypeError:
+        return default
+
+
+def _wk_set(cache, obj, value):
+    try:
+        cache[obj] = value
+    except TypeError:
+        pass
+
+
+def _wk_pop(cache, obj):
+    try:
+        cache.pop(obj, None)
+    except TypeError:
+        pass
+
+
+def _tensor_tag(t):
+    base = t._base if t._base is not None else t
+    return (_weakref(base), base._version, t.shape, t.storage_offset())
+
+
+def _tensor_tag_matches(tag, t):
+    base = t._base if t._base is not None else t
+    return tag[0]() is base and tag[1] == base._version and tag[2] == t.shape and tag[3] == t.storage_offset()
 from contextlib import contextmanager, nullcontext
 import numpy as np
 warnings.filterwarnings(
@@ -1572,6 +1606,61 @@ class BaseModel(Mereology, nn.Module):
     expectation_prime_enabled = True
     expectation_omission_threshold = 0.5
     reconstruct_in_loop = False
+
+    @property
+    def percept_expectation(self):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None and 'percept_expectation' in ps._modules:
+            return ps._modules['percept_expectation']
+        return self._modules.get('_local_percept_expectation')
+
+    @percept_expectation.setter
+    def percept_expectation(self, value):
+        ps = self._modules.get('perceptualSpace')
+        if value is None:
+            if ps is not None:
+                ps._modules.pop('percept_expectation', None)
+            self._modules.pop('_local_percept_expectation', None)
+        elif ps is not None:
+            ps.percept_expectation = value
+        else:
+            self._local_percept_expectation = value
+
+    @property
+    def where_registry(self):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None and '_where_registry' in ps.__dict__:
+            return ps.__dict__['_where_registry']
+        return self.__dict__.get('_where_registry_fallback')
+
+    @where_registry.setter
+    def where_registry(self, value):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None:
+            object.__setattr__(ps, '_where_registry', value)
+        else:
+            object.__setattr__(self, '_where_registry_fallback', value)
+
+    @property
+    def grammatical_thoughts(self):
+        if '_grammatical_thoughts_override' in self.__dict__:
+            return self.__dict__['_grammatical_thoughts_override']
+        ss = self._modules.get('symbolSpace')
+        return None if ss is None else ss.__dict__.get('grammatical_thoughts')
+
+    @grammatical_thoughts.setter
+    def grammatical_thoughts(self, value):
+        ss = self._modules.get('symbolSpace')
+        if ss is not None:
+            object.__setattr__(ss, 'grammatical_thoughts', value)
+        else:
+            object.__setattr__(self, '_grammatical_thoughts_override', value)
+
+    def _revive_ltm_post_load(self, module, incompatible_keys):
+        ss = getattr(self, 'symbolSpace', None)
+        sub = None if ss is None else getattr(ss, 'subspace', None)
+        if sub is not None and hasattr(sub, '_finish_ltm_restore'):
+            sub._finish_ltm_restore()
     # PS/WS concept binding at the serial word boundary. ``mixing`` keeps the
     # historical learned ConceptualCombine path for every existing config;
     # ``aligned`` is an explicit opt-in that preserves locations and consumes
@@ -2306,7 +2395,7 @@ class BaseModel(Mereology, nn.Module):
                 self.conceptualSpace.stm.concept_dim,
                 self.symbolSpace.ltm_store.percept_width,
                 relation_capacity=self._concept_owner()._concept_allocator.parts.capacity,
-                paths=1 + self.explore_paths,
+                paths=1 + self.explore_paths, operators=self._compose_trace_width(),
                 episodic_concepts=self.symbolSpace.ltm_store.episodic_capacity))
             self._concept_owner().reserve_candidate_pools()
             from ThoughtStrata import bound_to_sentence
@@ -4057,7 +4146,7 @@ class BaseModel(Mereology, nn.Module):
         conceptual = {}
         for i, cs in enumerate(list(
                 getattr(self, "conceptualSpaces", None) or ())):
-            entry = {"mtm": cs.mtm.state()}
+            entry = {}
             alloc = getattr(cs, "_concept_allocator", None)
             if alloc is not None:
                 a = {"next_id": int(getattr(alloc, "next_id", 1))}
@@ -4156,10 +4245,13 @@ class BaseModel(Mereology, nn.Module):
         memory = getattr(getattr(self, "symbolSpace", None), "what_memory", None)
         what_history = (memory.thought_extras() if memory is not None
                         and any(memory._what_slots) else None)
-        if not conceptual and not wholes and what_history is None:
+        mtm = getattr(self, "mtm", None)
+        mtm_state = mtm.state() if mtm is not None else None
+        if not conceptual and not wholes and what_history is None and mtm_state is None:
             return None
         return {
             "version": 3,
+            "mtm": mtm_state,
             "conceptual_spaces": conceptual,
             "whole_properties": wholes,
             "what_history": what_history,
@@ -4303,11 +4395,27 @@ class BaseModel(Mereology, nn.Module):
             alloc_blob = entry.get("allocator")
             if isinstance(alloc_blob, dict):
                 self._restore_allocator_extras(cs, alloc_blob)
+        _concept_owner_fn = getattr(self, "_concept_owner", None)
+        _legacy_owner = _concept_owner_fn() if callable(_concept_owner_fn) else (
+            conceptual_spaces[-1] if conceptual_spaces else None)
+        _mtm = getattr(self, "mtm", None)
+        if _legacy_owner is not None and hasattr(_legacy_owner, "similarity_codebook"):
+            _mtm_dev = _legacy_owner.similarity_codebook.W.device
+        else:
+            _first_param = next(self.parameters(), None)
+            _mtm_dev = _first_param.device if _first_param is not None else torch.device("cpu")
+        _mtm_restored = False
+        if _mtm is not None and "mtm" in extras and extras["mtm"] is not None:
+            _mtm.restore(extras["mtm"], device=_mtm_dev)
+            _mtm_restored = True
         for cs, entry in entries:
-            if 'mtm' in entry:
-                cs.mtm.restore(entry['mtm'], device=cs.similarity_codebook.W.device)
-            if 'last_epoch_mtm' in entry:
-                cs.mtm.restore(entry['last_epoch_mtm'], device=cs.similarity_codebook.W.device)
+            if not _mtm_restored and _mtm is not None and cs is _legacy_owner:
+                if 'mtm' in entry:
+                    _mtm.restore(entry['mtm'], device=_mtm_dev)
+                    _mtm_restored = True
+                if 'last_epoch_mtm' in entry:
+                    _mtm.restore(entry['last_epoch_mtm'], device=_mtm_dev)
+                    _mtm_restored = True
             if 'epoch_mtm' in entry:
                 warnings.warn('checkpoint: discarded retired initial MTM history')
             if entry.get('pending_definitions'):
@@ -4559,6 +4667,38 @@ class BaseModel(Mereology, nn.Module):
             TheMessage(f"[{self.name}] Dropped retired decomposition chooser checkpoint key {key}; "
                        "the fixed joint residual argmin is unchanged.")
 
+        # Promote-to-model-owners checkpoint key migration: remap legacy
+        # symbolSpace.subspace.ltm_store.*, conceptualSpaces.<owner>.stm.*,
+        # and percept_expectation.* keys before MemoryCheckpoint.prepare().
+        _canon_spaces = list(getattr(self, 'conceptualSpaces', None) or ())
+        _canon_idx = (
+            0 if getattr(self, 'concept_binding', 'mixing') == 'aligned'
+            else max(0, len(_canon_spaces) - 1)
+        )
+        _canon_stm_prefix = f'conceptualSpaces.{_canon_idx}.stm.'
+        _live_keys = dict(self.state_dict())
+        _legacy_ltm_prefixes = (
+            'symbolSpace.subspace.expectation._ltm_store.',
+            'symbolSpace.subspace.layers.2._ltm_store.',
+        )
+        for _k in list(state.keys()):
+            if _k.startswith(_legacy_ltm_prefixes):
+                state.pop(_k)
+            elif _k.startswith('symbolSpace.subspace.ltm_store.'):
+                _nk = 'ltm.' + _k[len('symbolSpace.subspace.ltm_store.'):]
+                state.setdefault(_nk, state.pop(_k)) if _nk in state else state.__setitem__(_nk, state.pop(_k))
+            elif _k.startswith('conceptualSpaces.') and '.stm.' in _k:
+                if _k.startswith(_canon_stm_prefix):
+                    _nk = 'stm.' + _k[len(_canon_stm_prefix):]
+                    state.setdefault(_nk, state.pop(_k)) if _nk in state else state.__setitem__(_nk, state.pop(_k))
+                else:
+                    state.pop(_k)
+            elif _k.startswith('percept_expectation.'):
+                _nk = 'perceptualSpace.' + _k
+                if _nk in _live_keys and _k not in _live_keys:
+                    state[_nk] = state.pop(_k)
+                    attention_transforms[_k] = (_nk, None, None)
+
         from MemoryCheckpoint import prepare
         prepare(self, state)
         from GrammarConceptCheckpoint import prepare as prepare_grammar_concepts
@@ -4573,7 +4713,9 @@ class BaseModel(Mereology, nn.Module):
             raise ValueError('percept expectation private optimizer retired; checkpoint requires arrival-state migration')
         percept = getattr(self, 'percept_expectation', None)
         if percept is not None:
-            if percept_state is None and int(state.get('percept_expectation.updates', 0)):
+            if percept_state is None and (
+                    int(state.get('perceptualSpace.percept_expectation.updates', 0))
+                    or int(state.get('percept_expectation.updates', 0))):
                 raise ValueError('trained percept expectation checkpoint lacks arrival-state continuation')
             if percept_state is not None:
                 percept.restore_continuation(percept_state)
@@ -5065,9 +5207,9 @@ class BaseModel(Mereology, nn.Module):
                 )
 
         # Retired occurrence columns and index caches are not restore inputs.
-        from Memory import LTM0
+        from Memory import LTM0, StagedIdeas
         index_owners = [name for name, module in self.named_modules(remove_duplicate=False)
-                        if isinstance(module, LTM0)]
+                        if isinstance(module, LTM0) and not isinstance(module, StagedIdeas)]
         retired_leaf_columns = {name + '.' + column for name in index_owners
             for column in ('leaf_codes', 'leaf_offsets', 'leaf_complete', 'index_stream',
                            'posting_codes', 'posting_roles', 'posting_rows',
@@ -5706,6 +5848,43 @@ class BasicModel(BaseModel):
         registry = _boundary_registry(self)
         concept_owner = registry.space if registry is not None else self.conceptualSpace
         from ConceptSpread import rule_order
+        if torch.is_tensor(primed):
+            target = (concept_owner._priming_target()
+                      if hasattr(concept_owner, '_priming_target')
+                      and not torch.compiler.is_compiling() else None)
+            if (target is not None and not torch.compiler.is_compiling()
+                    and not primed.is_inference()):
+                desire = target._desire
+                expected = target._expected_knowing
+                serial = bool(getattr(target, '_serial_concept_path', False))
+                cached = _wk_get(_PRIMED_LIST_CACHE, self)
+                if (cached is not None
+                        and _tensor_tag_matches(cached[0], desire)
+                        and _tensor_tag_matches(cached[1], expected)
+                        and cached[2] == serial):
+                    row_map = cached[3]
+                else:
+                    row_map = {}
+                    _wk_set(_PRIMED_LIST_CACHE, self,
+                            (_tensor_tag(desire), _tensor_tag(expected), serial, row_map))
+                _primed_list = row_map.get(row)
+                if _primed_list is None:
+                    flags = (primed.reshape(-1) > 1.).tolist()
+                    _primed_list = [i for i, v in enumerate(flags) if v]
+                    row_map[row] = _primed_list
+            else:
+                _p_cache = getattr(self, '_cached_primed_list', None)
+                if (not primed.is_inference() and _p_cache is not None
+                        and isinstance(_p_cache[0], tuple)
+                        and _tensor_tag_matches(_p_cache[0], primed)):
+                    _primed_list = _p_cache[1]
+                else:
+                    flags = (primed.reshape(-1) > 1.).tolist()
+                    _primed_list = [i for i, v in enumerate(flags) if v]
+                    if not primed.is_inference() and not torch.compiler.is_compiling():
+                        self._cached_primed_list = (_tensor_tag(primed), _primed_list)
+        else:
+            _primed_list = ()
         return ThoughtGrammarContext(
             word_stream=freeze(stream),
             conceptual_space=ThoughtConceptualCapability(
@@ -5718,8 +5897,7 @@ class BasicModel(BaseModel):
                 reference_close=getattr(getattr(concept_owner, 'components', None), 'reference_close', None),
                 reference_decisions=reference_decisions,
                 expected=rule_order(concept_owner, row),
-                primed=((primed.reshape(-1) > 1.).nonzero().reshape(-1).tolist()
-                        if torch.is_tensor(primed) else ())),
+                primed=_primed_list),
             taxonomy=ThoughtTaxonomyCapability(concept_owner),
             work=work, continuation=continuation,
             stm=getattr(self._what_memory(), '_thought_stm', None),
@@ -5731,7 +5909,7 @@ class BasicModel(BaseModel):
     def _completed_query_rows(understanding):
         """Read completed field ownership, independent of sentence staging."""
         return tuple(row for row, field in enumerate(understanding.sentence_states)
-                     if field is not None and bool(field.meaning.role_mask.any()))
+                     if field is not None and any(field.meaning.role_mask_flags()))
 
     @staticmethod
     def _selected_thought_context(root, active=None, candidate=None, *, level,
@@ -5929,7 +6107,7 @@ class BasicModel(BaseModel):
             if not work.consume("context_record"):
                 break
             if record.meaning is not None:
-                short.append((record.meaning, record.support_true - record.support_false))
+                short.append((record.meaning, object.__getattribute__(record, "support_true") - object.__getattribute__(record, "support_false")))
         discourse = getattr(getattr(self, "symbolSpace", None), "expectation", None)
         chains = getattr(discourse, "_inter_context", ())
         if limit and row < len(chains):
@@ -5999,14 +6177,25 @@ class BasicModel(BaseModel):
         chosen, probability, valid, proposal_inverse = chooser.select_logits(logits,
             structural=(True,)*len(actions), masked_action=masked, replay_action=replay,
             departure_eligible=torch.isfinite(logits), alternative_logits=free_logits, return_proposal=True)
-        index = int(chosen[0])
-        if not bool(valid[0]):
+        if masked is not None:
+            _dt = torch.float64 if chosen.device.type != 'mps' else torch.float32
+            index_f, valid_f, inv_f = torch.stack((
+                chosen[0].to(_dt), valid[0].to(_dt), proposal_inverse[0].to(_dt))).tolist()
+            index, is_valid, alt_val = int(index_f), bool(valid_f), float(inv_f)
+        elif len(actions) == 1 and replay is None:
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
+            index, is_valid, alt_val = 0, True, 0
+        else:
+            index_i, valid_i = torch.stack((chosen[0].long(), valid[0].long())).tolist()
+            index, is_valid, alt_val = int(index_i), bool(valid_i), len(actions) - 1
+        if not is_valid:
             raise RuntimeError('thought selected an illegal operation')
         if walk is not None:
             walk['actions'].append(index)
             walk['eligible'].append(len(actions)>1)
             walk.setdefault('choices', []).append(dict(
-                probability=probability[0,index], alternatives=(float(proposal_inverse[0]) if masked is not None else len(actions)-1),
+                probability=probability[0,index], alternatives=alt_val,
                 active=active.detached(), requests=tuple(None if a is None else a.request.detached() for a in actions),
                 action=index))
         return actions[index]
@@ -6064,7 +6253,7 @@ class BasicModel(BaseModel):
         """
         if not isinstance(meaning, ConceptualMeaning):
             raise TypeError("selected thought requires a complete ConceptualMeaning")
-        from ThoughtReferences import open_slots, evidence_pair, has_open_slots, conclude_exhausted
+        from ThoughtReferences import open_slots, evidence_pair, evidence_pair_raw, has_open_slots, conclude_exhausted
         from ThoughtStream import candidates as stream_candidates, integrate
         if type(row) is not int or row < 0:
             raise ValueError("selected thought row must be a non-negative integer")
@@ -6133,7 +6322,15 @@ class BasicModel(BaseModel):
         def support(value):
             value = 0.0 if value is None else value
             if torch.is_tensor(value):
-                value = value.detach().item()
+                detached_val = value.detach()
+                if detached_val.device.type != 'cpu':
+                    from Meaning import require_sentence_tensor
+                    require_sentence_tensor(
+                        torch.isfinite(detached_val) & (detached_val >= 0.0) & (detached_val <= 1.0),
+                        "selected evidence support must be in [0, 1]",
+                    )
+                    return detached_val
+                value = detached_val.item()
             value = float(value)
             if not math.isfinite(value) or not 0.0 <= value <= 1.0:
                 raise ValueError("selected evidence support must be in [0, 1]")
@@ -6215,7 +6412,7 @@ class BasicModel(BaseModel):
             return record
 
         def exhausted(current, reason="work_budget"):
-            positive, negative = evidence_pair(current)
+            positive, negative = evidence_pair_raw(current)
             outcome = {
                 "meaning": current,
                 "evidence": {
@@ -6419,7 +6616,7 @@ class BasicModel(BaseModel):
                            operation=semantic_id,
                            sources=checked.evidence.get('sources', refs(current)) if checked is not None else refs(current),
                            result=checked)
-            poles = evidence_pair(resolved)
+            poles = evidence_pair_raw(resolved)
             evidence = dict(evidence, support_true=poles[0], support_false=poles[1])
             return {"meaning": resolved, "evidence": evidence,
                     "result": checked, "record": record, "applied": resolved is not goal}
@@ -6437,7 +6634,7 @@ class BasicModel(BaseModel):
             from ThoughtFaces import returned_subgoal
             from ThoughtStream import completion_result
             template = parent['template']
-            poles = evidence_pair(child['meaning'])
+            poles = evidence_pair_raw(child['meaning'])
             child_evidence = dict(child['evidence'], support_true=poles[0], support_false=poles[1])
             original_result = child.get('result')
             applicable_result = completion_result(child['meaning'], original_result,
@@ -6468,7 +6665,7 @@ class BasicModel(BaseModel):
             history = tuple(item for item in memory.thought_history(b=row)
                 if item.episode == episode and item.level == memory.thought_state(b=row).level)
             resolved = child['meaning'] if asking else integrate(registry, goal, raw, history, stm=self.conceptualSpace.stm, work=meter)
-            poles = evidence_pair(resolved)
+            poles = evidence_pair_raw(resolved)
             evidence = dict(child_evidence, query_signature='ask', support_true=poles[0], support_false=poles[1])
             return dict(meaning=resolved, evidence=evidence, result=raw, record=returned,
                         applied=asking or resolved is not goal)
@@ -6574,7 +6771,7 @@ class BasicModel(BaseModel):
             from Intuition import judge
             outcome['meaning'] = judge(outcome['meaning'], tuple(record for record in
                 memory.thought_history(b=row) if record.episode == episode))
-            poles = evidence_pair(outcome['meaning'])
+            poles = evidence_pair_raw(outcome['meaning'])
             outcome['evidence'] = dict(outcome['evidence'], support_true=poles[0], support_false=poles[1])
             state = memory.thought_state(b=row)
             if state is None:
@@ -6723,7 +6920,7 @@ class BasicModel(BaseModel):
                 cs.stm.concept_dim,
                 ss.ltm_store.percept_width,
                 relation_capacity=owner._concept_allocator.parts.capacity,
-                paths=1 + self.explore_paths,
+                paths=1 + self.explore_paths, operators=self._compose_trace_width(),
                 episodic_concepts=ss.ltm_store.episodic_capacity,
             )
             if hasattr(strata, 'to'):
@@ -7248,13 +7445,17 @@ class BasicModel(BaseModel):
         self._what_recall_sentence_history = {}
         self._what_recall_batch_size = None
         from Memory import MediumTermMemory
+        import weakref
         identity_owner = self._concept_owner()
-        caller_pool = identity_owner.mtm
-        identity_owner.mtm = MediumTermMemory(caller_pool.capacity, horizon=caller_pool.horizon,
+        caller_pool = self.mtm
+        _prev_refs = [(cs, cs.__dict__.get('_mtm_ref')) for cs in self.conceptualSpaces]
+        temp_mtm = MediumTermMemory(caller_pool.capacity, horizon=caller_pool.horizon,
             n_vectors=identity_owner.nVectors, field_width=caller_pool.field_width,
             match_part=caller_pool.match_part)
-        import weakref
-        identity_owner.mtm._owner = weakref.ref(identity_owner)
+        temp_mtm._owner = weakref.ref(identity_owner)
+        self.mtm = temp_mtm
+        for cs in self.conceptualSpaces:
+            object.__setattr__(cs, '_mtm_ref', weakref.ref(temp_mtm))
         try:
             with sequence:
                 for source_index, (text, trust) in enumerate(zip(texts, trusts)):
@@ -7274,7 +7475,12 @@ class BasicModel(BaseModel):
                             cs.Reset(hard=True)
                     self._clear_recall_history()
         finally:
-            identity_owner.mtm = caller_pool
+            self.mtm = caller_pool
+            for cs, prev_ref in _prev_refs:
+                if prev_ref is None:
+                    cs.__dict__.pop('_mtm_ref', None)
+                else:
+                    object.__setattr__(cs, '_mtm_ref', prev_ref)
             for name, value in recalled.items():
                 if value is absent:
                     self.__dict__.pop(name, None)
@@ -8071,7 +8277,7 @@ class BasicModel(BaseModel):
             import torch._functorch.config as _aot_config
             _aot_config.donated_buffer = False
             if device_type == "mps":
-                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "24")
+                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "16")
                 os.environ.setdefault("BASICMODEL_MPS_FUSE", "64")
                 os.environ.setdefault("BASICMODEL_MPS_REALIZE", "8")
             from CompilerEffects import compile_inductor, retained_backward_compiler
@@ -8097,18 +8303,16 @@ class BasicModel(BaseModel):
             if _alloc is not None:
                 _tbl = _alloc.symbol_table()
                 _tbl.pi.to(device_type)
-            _cs._compiled_cs_read_bank = (None if _is_inductor
-                                          else _compile_region(type(_cs)._cs_read_bank_impl))
-        _maybe_compile = (lambda fn: fn) if _is_inductor else _compile_region
+            _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
         self._compiled_sentence_regions = {
-            'narrow': _maybe_compile(SentenceLooks.narrow),
-            'look_interpret_and_spread': _maybe_compile(SentenceLooks.Looks._look_interpret_and_spread_core),
+            'narrow': _compile_region(SentenceLooks.narrow),
+            'look_and_spread': _compile_region(SentenceLooks.Looks._look_and_spread_core),
             'look_forecast_observe': _compile_region(LookForecast._look_observe_core),
             'occurrence_credit_observe': _compile_region(LookForecast._occurrence_observe_core),
-            'field_reverse': _maybe_compile(FieldReverse._reverse_core),
-            'sentence_charge': _maybe_compile(SentenceField.charge),
-            'sentence_reconstruct': _maybe_compile(SentenceField._reconstruct_core),
-            'sentence_open_field': _maybe_compile(SentenceField.open_field),
+            'field_reverse': _compile_region(FieldReverse._reverse_core),
+            'sentence_charge': _compile_region(SentenceField.charge),
+            'sentence_reconstruct': _compile_region(SentenceField._reconstruct_core),
+            'sentence_open_field': _compile_region(SentenceField.open_field),
             'symbol_field_anticipate': _compile_region(SymbolField._anticipate_core),
             'symbol_field_read': _compile_region(SymbolField._read_core),
             'symbol_field_arrive': _compile_region(SymbolField._arrive_core),
@@ -8120,7 +8324,7 @@ class BasicModel(BaseModel):
         _journal = None if _lang is None else getattr(_lang, "chunk_journal", None)
         if _journal is not None:
             _journal._compiled_regions = self._compiled_sentence_regions
-        _compiled_count = 8 if _is_inductor else len(self._compiled_sentence_regions)
+        _compiled_count = len(self._compiled_sentence_regions)
         TheMessage(
             f"Whole-sentence region compile ({compile_backend} on {device_type}): "
             f"{_compiled_count} fullgraph tensor regions enabled")
@@ -12773,8 +12977,14 @@ class BasicModel(BaseModel):
                     surface_valid & candidates[..., None], scored_targets, scored_valid, ready,
                     priming=weights)
                 return w+1, total + torch.where(w < n_score, cost, 0.)
-            _, total = _reconstruction_while_loop(cond, body, _carries_with_grad((
-                torch.zeros((), device=S.device, dtype=torch.long), S.new_zeros(B))))
+            if not torch.compiler.is_compiling() and T <= 64:
+                total = S.new_zeros(B)
+                w_indices = torch.arange(T, device=S.device, dtype=torch.long)
+                for w_i in range(T):
+                    _, total = body(w_indices[w_i], total)
+            else:
+                _, total = _reconstruction_while_loop(cond, body, _carries_with_grad((
+                    torch.zeros((), device=S.device, dtype=torch.long), S.new_zeros(B))))
             eligible = scope.any(-1) & candidates.any(-1)
             cost = torch.where(eligible, total / n_score.clamp_min(1), 0.)
             cost = cost + torch.where(eligible,
@@ -13137,10 +13347,9 @@ class BasicModel(BaseModel):
         return self.generate_budget
 
     def _derivation_trace_capacity(self):
-        """All recorded input pops, three folds per word and closing rounds."""
+        """All recorded input pops and every round of the loop."""
         W = int(getattr(self, "occurrence_capacity", 0) or 8)
-        cap = int(getattr(getattr(self.conceptualSpace, "stm", None), "capacity", 0) or 0)
-        return max(2, 4 * W + max(1, 2 * cap))
+        return max(2, W + self._compose_trace_width())
 
     def _walk_operand(self, idea, infix_rows=(), *, occupied=None):
         """The materialised idea ``[B, K, D]`` as the walk's stack
@@ -13170,99 +13379,6 @@ class BasicModel(BaseModel):
         keep = pos < d.reshape(B, 1)
         return torch.where(keep.unsqueeze(-1), gathered, torch.zeros_like(gathered))
 
-    def _derivation_program(self, t=None, budget=None, *, padded=False):
-        """The recorded derivation of sentence slot ``t`` (``None``: the
-        row's last sentence) as owned compose tensors:
-        ``positions [B, n]`` (the sentence's words as
-        absolute word indices, -1 padded), ``actions [B, L, 3]`` (forward
-        order, ``(kind, local op, word/position)``: kind 0 pushes the word,
-        1 folds the two tops, 2 rewrites the selected position counted from
-        the top, and 3 transposes the two tops; -1 padded) and
-        ``targets [B, T]`` (reconstruction's reverse
-        order: the endings last applied first, then per word latest
-        first its unary, post-binary, pop and pre-binary, in the walk's
-        action ids: a binary local id, ``R2 +`` a unary local id,
-        ``R2 + R1`` = pop; -1 once exhausted). Training consumes the padded tensors directly.
-        Diagnostic callers can request the compact occupied extent."""
-        trace = self._reconstruction_stack()
-        language = getattr(self, "languageSpace", None)
-        isp = getattr(self, "inputSpace", None)
-        active = getattr(isp, "_word_active_mask", None)
-        if trace is None or language is None or not torch.is_tensor(active):
-            return None
-        try:
-            rule_ids, _arities, mask = trace.choices()
-        except Exception:
-            return None
-        if not (torch.is_tensor(rule_ids) and torch.is_tensor(mask)
-                and rule_ids.dim() == 2 and int(rule_ids.shape[0]) == int(active.shape[0])):
-            return None
-        B, W = int(active.shape[0]), int(active.shape[1])
-        S = int(rule_ids.shape[1])
-        binary_map = getattr(language, "_cs_binary_rule_ids", None)
-        unary_map = getattr(language, "_cs_unary_rule_ids", None)
-        R2 = int(binary_map.numel()) if torch.is_tensor(binary_map) else 0
-        R1 = int(unary_map.numel()) if torch.is_tensor(unary_map) else 0
-        stop = R2 + R1
-        flat = rule_ids.reshape(-1)
-        local_b, known_b = language.local_op_from_rule_ids(flat, binary_map)
-        local_u, known_u = language.local_op_from_rule_ids(flat, unary_map)
-        recorded = mask.reshape(-1).to(torch.bool)
-        from Meaning import require_sentence_tensor
-        require_sentence_tensor((~recorded | known_b | known_u).all(),
-                                'compose trace contains an unknown recorded operation')
-        kind = torch.where(known_b, torch.ones_like(local_b),
-                           torch.where(known_u, torch.full_like(local_b, 2),
-                                       torch.full_like(local_b, -1)))
-        pairs = language.language_layer.operation_layer.pair_rewrites
-        if any(pairs):
-            pair = torch.tensor(pairs, device=flat.device, dtype=torch.bool)
-            kind = torch.where(known_b & pair[local_b.clamp(0,len(pairs)-1)], 3, kind)
-        kind = torch.where(recorded, kind, torch.full_like(kind, -1)).reshape(B, S)
-        op = torch.where(known_b, local_b, torch.where(
-            known_u, local_u, torch.full_like(local_b, -1))).reshape(B, S)
-        cap = int(getattr(self.conceptualSpace.stm, "capacity", 0) or 0)
-        closing_width = max(1, 2 * cap)
-        ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
-                          torch.full_like(active, -1, dtype=torch.long))
-        offsets = getattr(trace, '_choice_positions', None)
-        if not torch.is_tensor(offsets):
-            offsets = torch.zeros_like(op)
-        leaves = getattr(isp, '_ar_grammar_leaf_mask', None)
-        if not torch.is_tensor(leaves):
-            leaves = active
-        field = getattr(self, '_sentence_field', None)
-        if field is not None and hasattr(field, 'source_columns'):
-            order = field.source_columns()
-        else:
-            source = ([field.source_order(b) for b in range(B)] if field is not None
-                      else getattr(self, '_sentence_read_order', None))
-            if source is None:
-                order = torch.arange(W, device=active.device).expand(B, W)
-            elif torch.is_tensor(source):
-                order = source
-            else:
-                width = max(1, max(map(len, source), default=0))
-                order = active.new_tensor([list(row) + [-1] * (width - len(row)) for row in source],
-                                          dtype=torch.long)
-        catalog = getattr(language, '_compose_binary_rules', ())
-        binds = [rule.method_name == 'bind' for rule in catalog]
-        bind = torch.zeros_like(kind, dtype=torch.bool)
-        if any(binds):
-            table = torch.tensor(binds, device=kind.device)
-            declared = known_b & (local_b >= 0) & (local_b < len(binds))
-            bind = (declared & table[local_b.clamp(0, len(binds) - 1)]).reshape(B, S)
-        from ReadingIndex import recorded_program
-        target_width = int(budget) if budget is not None else self._derivation_trace_capacity()
-        result = recorded_program(order, active, ids, leaves, kind, op, offsets, bind, closing_width,
-                                  R2, stop, target_width, t, budget is None)
-        if padded:
-            return result
-        positions, actions, targets, columns = result
-        counts = torch.stack(((positions >= 0).sum(1), (actions[..., 0] >= 0).sum(1)))
-        words, length = counts.amax(1).clamp_min(1).tolist()
-        return positions[:, :words], actions[:, :length], targets, columns[:, :length]
-
     def _parse_program(self, sentence=None):
         """The chooser's event stamps and execution columns beside its parse."""
         trace, language = self._reconstruction_stack(), self.languageSpace
@@ -13283,12 +13399,6 @@ class BasicModel(BaseModel):
         return program(trace._parse_word_events, trace._parse_order, kind, local,
             trace._choice_positions, word_owners, owners, last if sentence is None else sentence,
             n_binary, n_binary + language._cs_unary_rule_ids.numel(), self._derivation_trace_capacity())
-
-    def _derivation_targets(self, t=None, budget=None):
-        """``[B, T]`` teacher actions of the recorded derivation (see
-        ``_derivation_program``); ``None`` without a trace."""
-        program = self._derivation_program(t, budget)
-        return None if program is None else program[2]
 
     def _capture_sentence_end_states(self):
         """Current sentence field already fixed by its ending."""
@@ -13398,13 +13508,8 @@ class BasicModel(BaseModel):
         chunk_scope = getattr(self._reconstruction_stack(), '_chunk_scope', None)
         transactions = getattr(self._reconstruction_stack(), '_choice_transactions', None)
         case_state = getattr(self._reconstruction_stack(), '_case_state', None)
-        journal_columns = getattr(self._reconstruction_stack(), "_choice_journal_columns", None)
         # Nonoperations keep -1: no SHIFT or transpose reads a choice row.
-        if journal_columns is None:
-            columns = torch.where(operations, columns, -1)
-        else:
-            columns = action_rows(journal_columns, columns, operations, fill=-1)
-            require_sentence_tensor((~operations | (columns >= 0)).all(), 'reading operations require a journal column')
+        columns = torch.where(operations, columns, -1)
         # The legacy clause reader consumes the selected lexical positions.
         # Transfer their rectangular batch once alongside the two slice sizes.
         sizes = torch.stack(((positions >= 0).sum(1), (actions[..., 0] >= 0).sum(1)), 1)
@@ -14436,7 +14541,15 @@ class BasicModel(BaseModel):
 
     def present(self) -> int:
         """The one sentence/thought clock carried in each idea's .when band."""
-        return int(self.when_time)
+        wt = self.when_time
+        if not torch.compiler.is_compiling() and not wt.is_inference():
+            cached = _wk_get(_WHEN_HOST_CACHE, self)
+            if cached is not None and _tensor_tag_matches(cached[0], wt):
+                return cached[1]
+            val = int(wt)
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(wt), val, None))
+            return val
+        return int(wt)
 
     def _advance_when_time(self):
         """Advance the one clock for a sentence or newly deposited thought."""
@@ -14448,31 +14561,60 @@ class BasicModel(BaseModel):
         """Set the one clock and make the code of the present beside it."""
         if torch.is_tensor(tick):
             self.when_time.copy_(tick.to(self.when_time))
-            self._encode_present()
+            if tick.device.type == 'cpu' and not torch.compiler.is_compiling() and not self.when_time.is_inference():
+                tick_int = int(tick)
+                code_tuple = self._encode_present(tick_int)
+                _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(self.when_time), tick_int, code_tuple))
+            else:
+                _wk_pop(_WHEN_HOST_CACHE, self)
+                self._encode_present()
             return self.when_time
         from RowTime import HORIZON
         tick = int(tick)
         if not 0 <= tick <= HORIZON:
             raise OverflowError('model time exceeds the declared row-time ladder horizon')
         self.when_time.fill_(tick)
-        self._encode_present()
+        code_tuple = self._encode_present(tick)
+        if not torch.compiler.is_compiling() and not self.when_time.is_inference():
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(self.when_time), tick, code_tuple))
         return tick
 
-    def _encode_present(self):
+    def _encode_present(self, tick_int=None):
         from RowTime import encoder
         cs = getattr(self, 'conceptualSpace', None)
         stm = None if cs is None else getattr(cs, 'stm', None)
         state = None if stm is None else getattr(stm, 'model_state', None)
-        if state is not None and getattr(state, 'when_code', None) is not None:
-            state.when_code = encoder().encode(
-                self.when_time.to(state.when_code.device)).to(state.when_code)
+        target = (state.when_code if (state is not None and getattr(state, 'when_code', None) is not None)
+                  else self.when_code)
+        if tick_int is not None and not torch.compiler.is_compiling():
+            code_cpu = encoder().encode(torch.tensor(tick_int, dtype=torch.long)).to(dtype=target.dtype)
+            encoded = code_cpu.to(target.device)
+            code_tuple = tuple(code_cpu.tolist())
         else:
-            self.when_code.copy_(encoder().encode(
-                self.when_time.to(self.when_code.device)).to(self.when_code))
+            encoded = encoder().encode(self.when_time.to(target.device)).to(target)
+            code_tuple = None
+        if state is not None and getattr(state, 'when_code', None) is not None:
+            state.when_code = encoded
+        else:
+            self.when_code.copy_(encoded)
+        return code_tuple
 
     def present_code(self):
         """The code of the present, held on the model beside the clock."""
         return self.when_code
+
+    def present_code_host(self):
+        wt = self.when_time
+        if not torch.compiler.is_compiling() and not wt.is_inference():
+            cached = _wk_get(_WHEN_HOST_CACHE, self)
+            matched = cached is not None and _tensor_tag_matches(cached[0], wt)
+            if matched and cached[2] is not None:
+                return cached[2]
+            tick_int = cached[1] if matched else int(wt)
+            vals = tuple(self.present_code().tolist())
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(wt), tick_int, vals))
+            return vals
+        return tuple(self.present_code().tolist())
 
     def _composes_sentences(self):
         language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
@@ -14725,20 +14867,20 @@ class BasicModel(BaseModel):
     def _compose_records_enabled(self):
         return not getattr(self, '_exploration_trial', False)
 
+    def _compose_trace_width(self):
+        """The columns of the operation trace: one for each round the
+        sentence's loop can run in a row (``attentionBudget``)."""
+        return max(1, int(getattr(self, 'attention_budget', 0) or 0))
+
     def _compose_round_owners(self, actions):
-        """Sentence identity for every fixed word/closing operation slot."""
+        """Sentence identity for every round's column and every word. A
+        row's trace holds one sentence at a time, so each is sentence 0."""
         B, T = actions.shape
         active = self.inputSpace._word_active_mask
-        W = active.shape[1]
         ids = torch.where(active, torch.zeros_like(active, dtype=torch.long),
                           torch.full_like(active, -1, dtype=torch.long))
-        owners = torch.full_like(actions, -1)
-        owners[:, :3 * W] = ids.repeat_interleave(3, 1)[:, :T]
-        closing_width = max(1, 2 * int(self.conceptualSpace.stm.capacity))
+        owners = torch.zeros_like(actions)
         last_id = torch.zeros((B, 1), dtype=torch.long, device=active.device)
-        if T > 3 * W:
-            closing_ids = torch.cat((last_id, ids[:, :-1]), dim=1)
-            owners[:, 3 * W:] = closing_ids.repeat_interleave(closing_width, 1)[:, :T - 3 * W]
         return owners, ids, last_id
 
 
@@ -16012,6 +16154,9 @@ class BasicModel(BaseModel):
                 "_omission_targets", "_sentence_gradient_objectives",
                 "_projection_writers", "_objective_gradient_writers",
                 "_reading_lesson_reports", "_path_comparisons", "_last_open_attention",
+                "_sentence_field_report", "_last_field_cost", "_last_sentence_understanding",
+                "_last_output_walk_trace", "_last_output_comparison", "_last_thought_comparison",
+                "_last_answer_target",
                 "_what_pending", "_what_policy_records", "_what_root_symbols",
                 "_what_episode_steps", "_what_referents", "_what_recall_sentence_history",
                 "_scalar_present", "_realized_steps_epoch",
@@ -16026,7 +16171,7 @@ class BasicModel(BaseModel):
                 "_attention_grammar_mask", "_attention_word_concepts",
                 "_attention_spans", "_percept_expected", "_percept_arrival_loss",
                 "_open_read", "_reading_word_extents", "_occupation_word_table",
-                "_sentence_journal_columns", "_definition_fold_field",
+                "_definition_fold_field",
                 "_idea_observation", "_recon_sentence_costs", "_recon_idea_cost",
                 "_recon_truncated", "_last_answer_mask", "_sentence_silence",
                 "_sentence_reader_weights", "_last_decoder_byte_identity",
@@ -16942,7 +17087,7 @@ class BasicModel(BaseModel):
         # pre-migration construction path until they are converted explicitly.
 
         self.bindingDepth = bindingDepth
-        self.attention_budget = int(TheXMLConfig.get('architecture.attentionBudget',default=32))
+        self.attention_budget = int(TheXMLConfig.get('architecture.attentionBudget',default=64))
         if self.attention_budget < 0:raise ValueError('attentionBudget must be nonnegative')
         self.personality = TheXMLConfig.personality()
         self.concept_order_limit = (0 if self.personality == 'animus' else
@@ -17194,6 +17339,13 @@ class BasicModel(BaseModel):
         # has a concreteSpace/wholeSpace to populate. The j-iteration
         # count reported to runBatch is still the configured value.
         T = max(1, int(n_stages))
+        from Memory import ShortTermMemory, MediumTermMemory, ModelState
+        import weakref
+        self.stm = ShortTermMemory(
+            batch=self.perceptualSpace.nStreams,
+            capacity=int(TheXMLConfig.space("ConceptualSpace", "stmCapacity")),
+            concept_dim=int(conceptOutputShape[1]),
+        )
         self.conceptualSpaces = nn.ModuleList()
         # A canonical aligned/property-basis model has one unpartitioned
         # conceptual namespace.  Build its large physical Codebook once at
@@ -17354,6 +17506,8 @@ class BasicModel(BaseModel):
                 derived_similarity_codebook=_serial_requested,
                 order_limit=self.concept_order_limit,
                 order_reservations=order_reservations,
+                stm=self.stm,
+                mtm=False,
             )
             if _shared_concept_fold_support is not None:
                 object.__setattr__(
@@ -17379,8 +17533,27 @@ class BasicModel(BaseModel):
         # Terminal convenience aliases are routing references; the ModuleLists
         # above are the sole structural owners.
         object.__setattr__(self, 'conceptualSpace', self.conceptualSpaces[-1])
-        from Memory import ModelState
-        self.conceptualSpace.stm.model_state = ModelState()
+        _mtm_host = (self.conceptualSpaces[0]
+                     if _share_concept_dictionary else self.conceptualSpaces[-1])
+        self.mtm = MediumTermMemory(
+            int(TheXMLConfig.space("ConceptualSpace", "mtmCapacity")),
+            horizon=int(TheXMLConfig.space("ConceptualSpace", "mtmHorizon")),
+            n_vectors=_mtm_host.nVectors,
+            field_width=int(_mtm_host.outputShape[0]),
+        )
+        self.mtm._owner = weakref.ref(_mtm_host)
+        self.mtm.match_part, self.mtm.mint_count = (
+            _mtm_host.concept_match_part, _mtm_host.concept_mint_count)
+        for _cs_stage in self.conceptualSpaces:
+            object.__setattr__(_cs_stage, '_mtm_ref', weakref.ref(self.mtm))
+        _stm_owner_ref = weakref.ref(_mtm_host)
+        def _stm_external(store):
+            store._external_memory = lambda: (
+                _stm_owner_ref()._closed_clause_store()
+                if _stm_owner_ref() is not None else None)
+        for _stm_stores in self.stm._thought_stores:
+            _stm_stores.each(_stm_external)
+        self.stm.model_state = ModelState()
 
         # §6d reference-partitioned codebook update law (GrammarOpsPass;
         # author 2026-06-11): percepts are shaped by the parallel pass,
@@ -17573,6 +17746,9 @@ class BasicModel(BaseModel):
         # buffer from ConceptualSpace's column layout, builds each space_role's
         # SyntacticLayer, and back-wires the home spaces so
         # compose/decompose routes through ``self.symbolSpace``.
+        from Language import SymbolSubSpace
+        self.ltm = SymbolSubSpace.build_ltm_store(
+            self.perceptualSpace, self.conceptualSpace, self.wholeSpace)
         self.symbolSpace = SymbolSpace(
             perceptualSpace=self.perceptualSpace,
             conceptualSpace=self.conceptualSpace,
@@ -17584,9 +17760,12 @@ class BasicModel(BaseModel):
             # Symbol identities/operators live in CS WHAT coordinates.  The
             # 128-D WholeSpace property basis is upstream and never sizes SS.
             symbol_dim=concept_dim,
+            ltm_store=self.ltm,
+            stm=self.stm,
         )
         import weakref
-        self.symbolSpace.ltm_store._temporal_owner = weakref.ref(self.conceptualSpace.stm.model_state)
+        self.ltm._temporal_owner = weakref.ref(self.stm.model_state)
+        self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
         # Scheduling ownership is separate from SymbolSpace's parameter/state
         # ownership. Keep a non-registering model reference so state_dict does
         # not acquire a second LanguageLayer path.
@@ -17597,18 +17776,16 @@ class BasicModel(BaseModel):
         # sentence boundary.  This is the one production grammar-to-thought
         # bridge; the preserved legacy reasoner owns no grammar registry.
         object.__setattr__(
-            self, 'grammatical_thoughts',
+            self.symbolSpace, 'grammatical_thoughts',
             GrammaticalThoughtRegistry.install(
                 self._concept_owner() if _share_concept_dictionary else self.conceptualSpace,
                 TheGrammar))
-        object.__setattr__(
-            self.symbolSpace, 'grammatical_thoughts', self.grammatical_thoughts)
         # The thought candidates read which operators run from the language
         # space's flags (ThoughtStream.candidates); a reference, not a
         # submodule.
         object.__setattr__(self.grammatical_thoughts, '_rule_owner', self.languageSpace)
         from MemoryIndex import configure_model_index
-        configure_model_index(self, self.symbolSpace.ltm_store)
+        configure_model_index(self, self.ltm)
 
 
         # Mereological order-raising (doc/specs/mereological-order-raising.md).
@@ -17793,7 +17970,7 @@ class BasicModel(BaseModel):
         self.symbol_field_loss_weight = float(TheXMLConfig.training('symbolFieldLossWeight', .1))
         # Every construction entry point owns the same causal P statistic.
         from Expectation import PerceptExpectation
-        self.percept_expectation = PerceptExpectation(
+        self.perceptualSpace.percept_expectation = PerceptExpectation(
             int(getattr(getattr(self.conceptualSpace.similarity_codebook,"mereology",None),
                         "percept_width", self.perceptualSpace.nWhat)),
             streams=self.conceptualSpace.nStreams,
@@ -18568,15 +18745,7 @@ class BasicModel(BaseModel):
             "CS", ())
         binary = (getattr(language, "_binary_rule_ids", {}) or {}).get(
             "CS", ())
-        cap = int(getattr(stm, "capacity", 1) or 1)
-        # Three joint operation rounds per word. Each word column also owns
-        # 2*cap boundary rounds; ordinary one-sentence
-        # input uses only the first such group, while packed input writes the
-        # group attached to every row-local sentence end. The fixed slab keeps
-        # the compiled graph identical across packed/non-packed calls.
-        max_steps = (
-            3 * int(word_width)
-            + int(word_width) * max(1, 2 * cap))
+        max_steps = self._compose_trace_width()
         trace.prepare_choices(
             int(batch), max_steps, device=device,
             unary_rule_ids=unary, binary_rule_ids=binary)
@@ -18866,58 +19035,6 @@ class BasicModel(BaseModel):
 
 
 
-    def _stm_operation_step(self, protect_depth=None, row_gate=None, trace_slot=None,
-                            allowance=None, rounds_left=None, closing=False):
-        """One operation over the newest two slots; fixed shape in both modes."""
-        stm = self.conceptualSpace.stm
-        if self._stm_reducer() is None:
-            return torch.zeros_like(stm._depth, dtype=torch.bool)
-        stm.ensure_order_state(); stm.ensure_reference_state()
-        # A compiled owner assignment may replay as copy_ into its prior
-        # storage. The choice backward needs this round's values after later
-        # rounds commit, so each operation owns an immutable input snapshot.
-        state = tuple(value.clone() for value in stm.state)
-        B = state[0].shape[0]
-        gate = (state[1] > 0 if row_gate is None else row_gate.reshape(B).bool())
-        slots = 1 if protect_depth is None else protect_depth
-        history = getattr(stm, "_last_unary", None)
-        if history is None or history.shape != state[0].shape[:2]:
-            history = torch.full_like(state[2], -1)
-        else:
-            previous_depth = stm._unary_history_depth
-            pushed = (state[1] - previous_depth).clamp_min(0)
-            positions = torch.arange(history.shape[1], device=history.device)[None]
-            source = positions - pushed[:, None]
-            history = torch.where((source >= 0) & (state[1] >= previous_depth)[:, None],
-                history.gather(1, source.clamp_min(0)), -1)
-        choice = self.languageSpace.choose_operation(
-            state, gate, slots=slots, allowance=allowance, rounds_left=rounds_left, closing=closing,
-            previous_unary=history, sample=False, lesson_slot=trace_slot,
-            masked_action=self._compose_masked_action(trace_slot, state[1]),
-            op_prior=self._chunk_structural_prior(stm.ensure_whole_state(), B, state[0]))
-        next_state = self.conceptualSpace.apply_language_choice(state, choice)
-        stm._last_unary = self.languageSpace.update_unary_history(history, choice)
-        stm._unary_history_depth = next_state[1]
-        scope = self.languageSpace.clause_scope
-        stm._clause_state, closing_kind = scope.apply(stm.ensure_clause_state(), choice,
-            torch.as_tensor(0 if trace_slot is None else trace_slot, device=state[0].device))
-        stm.set_state(next_state)
-        self._record_operation_choice(trace_slot, choice, state)
-        stm._wholes = self._transpose_provenance(stm.ensure_whole_state(), choice)
-        binary = choice.applied & (choice.kind == 1)
-        if not torch.compiler.is_compiling():
-            trace = self._reconstruction_stack()
-            if trace is not None and bool(binary.any()):
-                count = int(self._stm_reducer().r_reduce)
-                selected = torch.nn.functional.one_hot(choice.local_op.clamp(0, count - 1), count).to(state[0].dtype)
-                trace.record_reduction(selected[:, None, :], binary)
-        owner = self._concept_owner()
-        slab, count = owner.ensure_chunk_proposal_state(B, state[0].device)
-        stm._wholes, phrase, owner._chunk_prop_slab, owner._chunk_prop_count = self._chunk_reduce_provenance(
-            stm.ensure_whole_state(), choice.local_op, binary, slab, count)
-        stm.set_state(self.conceptualSpace.apply_phrase_rows(next_state, phrase, binary))
-        return choice.applied
-
     def _compose_admission(self, gate):
         """The rows whose word is placed. The reduction deadline keeps the
         vine short of its bound, so a word reaching a full vine is an
@@ -18927,17 +19044,6 @@ class BasicModel(BaseModel):
         torch._assert_async((~gate.reshape(-1) | (state[STMChunks.DEPTH] < STMChunks.entries(state))).all(),
                             'compose admission reached a full stack despite its reduction deadline')
         return gate & STMChunks.room(state).reshape(gate.shape)
-
-    def _stm_word_rounds(self, gate, word):
-        from Language import sentence_row_slots
-        active = gate.reshape(-1).bool()
-        for index in range(3):
-            relative = self._sentence_relative_mask(active.shape[0], device=active.device, word=word)
-            slots = sentence_row_slots(relative)
-            applied = self._stm_operation_step(
-                protect_depth=slots, row_gate=active, trace_slot=3 * word + index,
-                allowance=int(self.conceptualSpace.stm.capacity) - 1, rounds_left=3 - index)
-            active = active & applied
 
     def _compose_masked_action(self, slot, like):
         fork = getattr(self, '_compose_fork', None)
@@ -19013,50 +19119,16 @@ class BasicModel(BaseModel):
             sentence_anchor_mask(owner, B, device=device))
 
     def _stm_reduce_to_single_S(self):
-        """Run the fixed closing budget, admitting STOP only when the row fits.
-
-        An unfinished forest remains a training result. Its depth is tagged
+        """The root a forward with no sentence reads: the oldest constituent
+        the STM holds, as it stands. No rule is taken here (a rule is taken
+        only by a round of the sentence's loop), so a row holding more than
+        its sentence's slots is an unfinished forest: its depth is tagged
         negative at the publication boundary so it cannot become a program
-        or a memory row.
-        """
+        or a memory row."""
         from Language import sentence_row_slots
         stm = self.conceptualSpace.stm
-        cap = int(stm.capacity)
-        buf = stm._buffer
-        B = buf.shape[0]
-        device = buf.device
-        # Reset SymbolSpace's grammatical-choice trace per sweep so it covers
-        # exactly the folds that build THIS root S.  A sentence-scoped trace
-        # already began at sentence start so online folds are
-        # retained and this reset stands down.
-        if not torch.compiler.is_compiling():
-            trace = self._reconstruction_stack()
-            if trace is not None and not trace.reductions_sentence_scoped:
-                trace.begin_reductions(sentence_scoped=False)
-        protect_depth = sentence_row_slots(self._sentence_relative_mask(B, device=device))
-        # A positive syntacticOrder caps the fixed operation-round budget;
-        # a budget too small at phase start can still leave an incomplete forest.
-        _syn = int(getattr(self, "syntacticOrder", 0) or 0)
-        _n_levels = max(1, 2 * cap)
-        if _syn > 0:
-            _n_levels = min(_n_levels, _syn)
-        _grammar_boundary_demand = bool(
-            getattr(self, "serial_object_meta", False)
-            and getattr(self, "occurrence_capacity", None) is not None)
-        _trace_word_slab = getattr(self.inputSpace, "_ar_embedded_N", None)
-        _trace_word_count = (
-            int(_trace_word_slab.shape[1])
-            if torch.is_tensor(_trace_word_slab) else 0)
-        _closing_active = stm._depth > 0
-        for _closing_index in range(_n_levels):
-            protect_depth = sentence_row_slots(self._sentence_relative_mask(B, device=device))
-            _trace_slot = (
-                3 * _trace_word_count + _closing_index
-                if _trace_word_count > 0 else None)
-            _operated = self._stm_operation_step(
-                protect_depth=protect_depth, row_gate=_closing_active, trace_slot=_trace_slot,
-                allowance=protect_depth, rounds_left=_n_levels - _closing_index, closing=True)
-            _closing_active = _closing_active & _operated
+        B = stm._buffer.shape[0]
+        device = stm._buffer.device
         protect_depth = sentence_row_slots(self._sentence_relative_mask(B, device=device))
         complete = (stm._depth <= protect_depth) & (stm._depth > 0)
         self._compose_complete = complete
@@ -19957,29 +20029,6 @@ class BasicModel(BaseModel):
                     # dormant below capacity, so a below-cap sentence's padding
                     # never trips the reduce -- the pre-filled configs that DO
                     # reach cap fill every column, i.e. have no padding).
-                    # Relative protection (depth-3 campaign, 2026-07-13 +
-                    # review finding same day): computed ONCE per word from
-                    # the rules the PREVIOUS fires populated, and threaded
-                    # into the capacity demand and the online pressure
-                    # decision below — the batch-global _max_depth_host mirror
-                    # otherwise force-folds a finished relative row below its
-                    # protected depth-3 end-state. Eager-only, like the
-                    # per-word fire that feeds it (compile has no per-word
-                    # rules to read). Depth <= 3 rows are never the rows
-                    # actually at capacity, so protection cannot block a
-                    # genuinely forced fold.
-                    _protect = None
-                    if (not torch.compiler.is_compiling()
-                            and stm._buffer is not None):
-                        _Bp = int(stm._buffer.shape[0])
-                        _rel = self._sentence_relative_mask(
-                            _Bp, device=stm._buffer.device)
-                        _protect = torch.where(
-                            _rel,
-                            torch.full((_Bp,), 3, dtype=stm._depth.dtype,
-                                       device=_rel.device),
-                            torch.ones(_Bp, dtype=stm._depth.dtype,
-                                       device=_rel.device))
                     _concept_orders = getattr(
                         CS_sub, "_concept_orders", None)
                     if (torch.is_tensor(_concept_orders)
@@ -20007,7 +20056,6 @@ class BasicModel(BaseModel):
                     self._push_unit_provenance(stm, commit_b_1, p)
                     if not torch.compiler.is_compiling():
                         stm._max_depth_host = stm._max_depth_host + 1
-                    self._stm_word_rounds(commit_b_1, p)
                 # Masked contribution: at inactive batch rows / padding
                 # columns the contribution is zero so it doesn't push
                 # bogus state into downstream concept reads. ``out_slot``
@@ -20085,18 +20133,6 @@ class BasicModel(BaseModel):
                     and not torch.compiler.is_compiling()):
                 idea_bd = self._maybe_concept_index_read(idea_bd)
             if stm is not None and a_result.active_host:
-                _protect = None
-                if (not torch.compiler.is_compiling()
-                        and stm._buffer is not None):
-                    _Bp = int(stm._buffer.shape[0])
-                    _rel = self._sentence_relative_mask(
-                        _Bp, device=stm._buffer.device)
-                    _protect = torch.where(
-                        _rel,
-                        torch.full((_Bp,), 3, dtype=stm._depth.dtype,
-                                   device=_rel.device),
-                        torch.ones(_Bp, dtype=stm._depth.dtype,
-                                   device=_rel.device))
                 _concept_orders = a_result.concept_orders
                 if (torch.is_tensor(_concept_orders)
                         and _concept_orders.dim() == 2
@@ -20135,20 +20171,6 @@ class BasicModel(BaseModel):
                     snap = stm.snapshot()
                     if torch.is_tensor(snap):
                         grammar_snapshot = snap.detach().clone()
-
-                _protect = None
-                if (not torch.compiler.is_compiling()
-                        and stm._buffer is not None):
-                    _Bp = int(stm._buffer.shape[0])
-                    _rel = self._sentence_relative_mask(
-                        _Bp, device=stm._buffer.device)
-                    _protect = torch.where(
-                        _rel,
-                        torch.full((_Bp,), 3, dtype=stm._depth.dtype,
-                                   device=_rel.device),
-                        torch.ones(_Bp, dtype=stm._depth.dtype,
-                                   device=_rel.device))
-                self._stm_word_rounds(commit, p)
 
             contribution = torch.where(
                 a_result.gate_b_1, idea_bd, torch.zeros_like(idea_bd))
@@ -20280,41 +20302,6 @@ class BasicModel(BaseModel):
         column = index.clamp(0, width - 1).reshape(-1, 1).expand(B, 1)
         return (left_slab.scatter(1, column, torch.where(active[:, None], left[:, None], left_slab.gather(1, column))),
                 right_slab.scatter(1, column, torch.where(active[:, None], right[:, None], right_slab.gather(1, column))))
-
-    @staticmethod
-    def _sentence_journal_layout(active, sentence_ids, closing_width, trace_width):
-        """Map row-wide trace addresses to one open sentence's numerical frames.
-
-        Endings train and discard these frames before the next sentence.
-        Structural choices retain their row-wide addresses; only their bulky
-        operands/results, references and offsets reuse sentence-local storage.
-        Called at the eager sentence boundary, before compiling word bricks.
-        """
-        B, W = active.shape
-        positions = torch.arange(W, device=active.device).expand(B, -1)
-        # Count actual words, so an inactive column inside a sentence
-        # neither consumes a frame nor makes its next word alias the first.
-        ordinal = active.long().cumsum(dim=1) - 1
-        owners = sentence_ids.clamp(0, W - 1)
-        starts = torch.full_like(positions, W).scatter_reduce(
-            1, owners, torch.where(active, ordinal, W), reduce='amin')
-        local = torch.where(active, ordinal - starts.gather(1, owners), 0)
-        # Select a bound from the loop's existing static word buckets before
-        # compiling, never an arbitrary sentence length. The minimum normal
-        # bucket is eight; a smaller configured capacity remains unchanged.
-        # A large packed-row ceiling need not make every sentence's numerical
-        # records that large. One closing window serves every packed sentence.
-        bounds = sorted({int(W), *(v for v in StaticPeerPipeline.WIDTHS
-                                   if 8 <= v <= int(W))})
-        if len(bounds) == 1 or torch.compiler.is_compiling():
-            words = bounds[-1]
-        else:
-            needed = max(1, int(torch.where(active, local + 1, 0).amax().item()))
-            words = next(v for v in bounds if v >= needed)
-        rounds = (3 * local[..., None] + torch.arange(3, device=active.device)).flatten(1)
-        endings = (3 * words + torch.arange(trace_width - 3 * W,
-                                            device=active.device) % closing_width)
-        return torch.cat((rounds, endings[None].expand(B, -1)), dim=1), 3 * words + closing_width
 
     @staticmethod
     def _tensor_record_selected_values(journal, slot, value, active):
@@ -20607,7 +20594,6 @@ class BasicModel(BaseModel):
         trace._choice_ends = lang[18]
         trace._choice_values = lang[19][..., :3 * current_stm[0].shape[-1]]
         trace._choice_action_records = lang[19][..., 3 * current_stm[0].shape[-1]:]
-        trace._choice_journal_columns = getattr(self, '_sentence_journal_columns', None)
         trace._choice_refs = lang[20][:,:,:2]
         trace._choice_transactions = lang[20]
         trace._choice_ref_relations = lang[21]
@@ -20868,14 +20854,7 @@ class BasicModel(BaseModel):
         lesson = getattr(self.languageSpace, '_compose_lesson_states', None)
         if lesson is None:
             return None
-        active = self.inputSpace._word_active_mask
-        width = active.shape[1]
-        closing_width = max(1, 2*int(self.conceptualSpace.stm.capacity))
-        words = record.word_valid[row].nonzero().flatten()
-        hi, last = int(words[-1]), int(active[row].nonzero()[-1])
-        closing_base = 3*width if hi == last else 3*width + (hi+1)*closing_width
         return lesson.sentence(row, self._sentence_leaf_positions(record, row),
-            width=width, closing_base=closing_base, closing_width=closing_width,
             attempted=self._reconstruction_stack()._choice_attempted)
 
     def _sentence_path_cost(self, state, sid, active, *, incoming_trust=1.):
@@ -21087,9 +21066,11 @@ class BasicModel(BaseModel):
         updated = list(lang)
         for index in (6, 10, 11, 17):
             updated[index] = lang[index].clone()
+        strata = self.conceptualSpace.stm.strata
         for b, clause in enumerate(clauses):
             location = store.location(row_addresses[b]) if row_addresses[b] != -1 else None
             if clause is None and location is None:
+                strata.release_trials(b)
                 continue
             field = None if clause is None else (
                 clause.point[None] if clause.relation is None else clause.meaning.roles[[2, 0, 1]])
@@ -21125,7 +21106,6 @@ class BasicModel(BaseModel):
                     point[b,store.when_start-WHERE_WIRES:store.when_start] = values[chunks.WHERE][b,top]
             gate = torch.arange(len(clauses),device=point.device) == b
             values = chunks.keep_close(values,gate,refs=references,value=point,when=stamps)
-            strata = self.conceptualSpace.stm.strata
             if location is None:
                 strata.keep_close(b, point[b], stamps[b], relations=written[b].get('relations', ()),
                                   source=None if store is None else store.parts)
@@ -21796,7 +21776,6 @@ class BasicModel(BaseModel):
             from PrependedSymbols import refresh_words
             refresh_words(self, sid)
             word_slots = torch.arange(W, device=words.device)
-            cache = {}
             if not self.grammar_phases.vector:
                 for w in range(W):
                     gate = active[:, w]
@@ -21807,8 +21786,7 @@ class BasicModel(BaseModel):
                     forecast = forecast_percept(self, gate)
                     payload, sub = perceive(words[:, w:w + 1], gate[:, None], index, None, sub)
                     payload, sym = symbolize(payload, empty_feedback, index, None, sym)
-                    payload = observe_percept(self,forecast,payload,sub,w,gate)
-                    cache[w] = (index, payload, sub[3:9] if native_support else (), gate)
+                    observe_percept(self,forecast,payload,sub,w,gate)
             self._open_sentence_slot = sid
             from PrependedSymbols import stage as prepend_symbols
             resolver = self._concept_owner().components.reference_close
@@ -21845,6 +21823,7 @@ class BasicModel(BaseModel):
                     _radix = self.perceptualSpace.percept_store
                     _raw_dev = opened.where.device
                     _prepared_forms = (byte_rows(_radix).to(_raw_dev), store_forms(_radix, _raw_dev))
+                    self._concept_owner()._mark_tree_dynamic(_prepared_forms)
                     self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
                         self._sentence_order_zero_reverse, opened, present, hidden=False, text_width=text_width,
                         prepared_forms=_prepared_forms)
@@ -21890,6 +21869,8 @@ class BasicModel(BaseModel):
             def meters_for(reading):
                 if torch.compiler.is_compiling():
                     return torch.where(present, reading.looks.detach(), 0)
+                if not sentence_meters:
+                    return ()
                 from copy import copy
                 meters = tuple(copy(meter) for meter in sentence_meters)
                 costs = torch.where(present, reading.looks, 0).tolist()
@@ -21902,7 +21883,7 @@ class BasicModel(BaseModel):
             from SentenceFork import SentenceFork, detached
             from ModelAttention import forecast_percept, observe_percept, packed_percept, percept_bank_rows, read_poles
             from SentenceAttention import masked_payload
-            from FragmentRead import as_node, node_input
+            from FragmentRead import node_input
             from Generative import LiveConstituents
             from SymbolField import SymbolField
             from Memory import STMChunks
@@ -21940,52 +21921,46 @@ class BasicModel(BaseModel):
             speculative = single and self.explore_paths and self.grammar_phases.vector
             shared_sources = (self.conceptualSpace.stm.reserve_word_sources(W, sub[3], sub[4])
                               if speculative and word_sources is not None else None)
-            source_columns = 0
             opening_history = self.percept_expectation.history(B) if speculative else None
             if speculative:
                 opening_expected, opening_loss = self._percept_expected, self._percept_arrival_loss
             opening_sub, opening_sym = sub, sym
             native_paths, native_carries = [], []
-            def compose(cached, exploit, *, kept=None, fork=fork):
+            def compose(exploit, *, fork=fork):
                 nonlocal sub, sym
                 native_path = None
                 if speculative:
                     # The perceived payload included a forecast from the previous
                     # walk. Recompute it from this candidate's observations.
-                    cached = {}
                     sub, sym = opening_sub, opening_sym
                     native_path = NativeReading(self.percept_expectation, opening_history, opening_expected, opening_loss)
                     native_path.publish(self)
                     native_paths.append(native_path)
                 nonlocal greedy_attention
                 self.inputSpace._ar_grammar_leaf_mask = source_leaf_mask
-                if kept is not None:
-                    fork = None
-                self._sentence_trial = 'kept' if kept is not None else 'exploit' if exploit is None else 'explore'
+                self._sentence_trial = 'exploit' if exploit is None else 'explore'
                 self._sentence_pullback = None
                 from ModelAttention import handoff
-                reading = greedy_attention if kept is None else kept['attention']
-                reading_walk = greedy_walk if kept is None and exploit is None else None
+                reading = greedy_attention
+                reading_walk = greedy_walk if exploit is None else None
                 if exploit is not None:
                     self._publish_sentence_scratch(exploit)
                     trace = self._reconstruction_stack()
                     draw = self._sentence_departure
                     forced = (compose_slots[None] == draw['compose_round'][:,None])
                     self._compose_forced_slots = forced
-                    closes = draw.get('close_round', torch.full_like(draw['interpret_round'], -1))
+                    closes = draw.get('close_round', torch.full_like(draw['attention_round'], -1))
                     # The rows whose reading runs again from the departure: a
-                    # look's, an interpretation's or a round's of the compose loop.
-                    rereads = draw['narrowing'] | (draw['interpret_round'] >= 0) | (closes >= 0)
+                    # look's or a round's of the compose loop.
+                    rereads = draw['narrowing'] | (closes >= 0)
                     fork.start(dict(draw, narrowing=rereads))
                     self._compose_sampling_scale = trace._choice_alternative_counts * (
                         draw['walk_count'] * draw['walk_rounds'])[:,None]
                     if greedy_attention is not None:
                         departure = draw['attention_round']
-                        # Look zero is the opening. At interpretation n the first
-                        # n attention actions, including the one reaching it, replay.
-                        replay_until = torch.where(departure >= 0, departure, torch.where(
-                            draw['interpret_round'] >= 0, draw['interpret_round'],
-                            torch.where(closes >= 0, closes, self.attention_budget)))
+                        # Look zero is the opening.
+                        replay_until = torch.where(departure >= 0, departure,
+                            torch.where(closes >= 0, closes, self.attention_budget))
                         reading_walk = self._attention_open(exploit=greedy_attention, departure=departure,
                             replay_until=replay_until, sentence=sid, spent_override=attention_spent)
                 field = symbol_field = compound_field = replay = None
@@ -22011,8 +21986,7 @@ class BasicModel(BaseModel):
                         saturation=self.expectation_saturation,
                         _regions=getattr(self, '_compiled_sentence_regions', None))
                     self._sentence_symbol_field = symbol_field
-                    if kept is None:
-                        field_trials.append(field)
+                    field_trials.append(field)
                     from Generative import LiveConstituents
                     compound_field = LiveConstituents(self._sentence_primed_bank.codes,
                         self._sentence_primed_bank.terminal_valid, self.conceptualSpace.stm.capacity)
@@ -22026,8 +22000,7 @@ class BasicModel(BaseModel):
                             compound_field.restore(fork.inverse_prefix,fork.selected)
                         elif not torch.compiler.is_compiling() and bool(fork.selected.any()):
                             raise RuntimeError('a compose fork lost its inverse candidate prefix')
-                    if kept is None:
-                        compound_trials.append(compound_field)
+                    compound_trials.append(compound_field)
                     if fork is not None:
                         fork.inverse_candidates=compound_field
                     self._sentence_inverse_candidates = compound_field
@@ -22038,13 +22011,34 @@ class BasicModel(BaseModel):
                         rows=rows & (replay | (fork.selected & fork.joined))
                     compound_field.observe(stm, rows,
                         None if field is None else field.support_window)
-                def word_step(path, latches, index, payload, *, field, symbol_field, compound_field, closing=False, reading=None, occupation=None, fork=fork, round_log=None):
+                def word_step(path, latches, index, payload, *, field, symbol_field, compound_field, closing=False, reading=None, occupation=None, fork=fork, round_log=None,
+                              taken=None, legal=None):
+                    # The sentence's one loop takes the grammar's rounds, so
+                    # an arrival deposits its word and the close writes the
+                    # sentence's end, each with no round.
+                    # ``taken`` ``(only_rule, column, turns_left)`` is one such
+                    # round, for the rule the loop's round took in the
+                    # payload's rows, at the loop's round ``column`` ``[B]``
+                    # with ``turns_left`` ``[B]`` of the budget: no word
+                    # arrives. ``legal`` ``(column, turns_left)`` runs
+                    # nothing: it returns the rules a round there could take.
                     current_stm, current_lang, _ = path
+                    if legal is not None:
+                        symbol_field.anticipate(current_stm)
+                        symbol_read = symbol_field.read(
+                            incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
+                            incoming_lanes=payload[11], incoming_rows=payload[8].reshape(B))
+                        return compose_word(
+                            payload, index, None, current_lang, current_stm, at_close=closing,
+                            symbol_read=symbol_read, legal=True,
+                            round_column=legal[0], turns_left=legal[1], round_closes=closing,
+                            **({} if closing else dict(deposit=False)),
+                            **({} if fork is None else dict(fork_context=fork)))
                     # This candidate was reduced and promoted exactly once.
                     # Its hard support selects that payload, not another pass
                     # through the perceptual reducer with an already resolved row.
                     raw_lanes = payload[11]
-                    if not closing:
+                    if not closing and taken is None:
                         current = getattr(self, '_attention_words', None) if reading is None else reading
                         if current is not None:
                             w = index.clamp(0, current.accepted.shape[1]-1)
@@ -22053,8 +22047,8 @@ class BasicModel(BaseModel):
                         payload = self._attention_sentence_payload(payload, index, reading=reading)
                     if fork is not None:
                         fork.current_rows = payload[7].reshape(B).clone()
-                        fork.phase = ('closing' if closing else 'word') if separate_closing else None
-                        latches = fork.begin_word(index, latches)
+                        if taken is None:
+                            latches = fork.begin_word(index, latches)
                         fork.current_latches = latches
                     payload = (*payload[:9], *latches[0], payload[11], *payload[12:])
                     observe_compounds(current_stm, payload[7].reshape(B), field, compound_field, fork)
@@ -22062,39 +22056,39 @@ class BasicModel(BaseModel):
                     symbol_read = symbol_field.read(
                         incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
                         incoming_lanes=raw_lanes, incoming_rows=payload[8].reshape(B))
+                    rounds = {}
+                    if taken is not None:
+                        only_rule, column, turns_left = taken
+                        rounds = dict(only_rule=only_rule, round_column=column, turns_left=turns_left,
+                                      round_closes=closing, **({} if closing else dict(deposit=False)))
                     current_lang, current_stm, current_feedback = compose_word(
                         payload, index, None, current_lang, current_stm,
                         at_close=(closing if separate_closing else None), symbol_read=symbol_read,
                         **({} if occupation is None else dict(word_occupation=occupation)),
                         **({} if fork is None else dict(fork_context=fork)),
-                        **({} if round_log is None else dict(round_log=round_log)))
+                        **({} if round_log is None else dict(round_log=round_log)), **rounds)
                     if field is not None:
-                        field.remember(index, payload[7].reshape(B), current_lang, closing=closing)
+                        # An arrival with no round still places its word; the
+                        # close with none has nothing left to follow.
+                        field.remember(index, payload[7].reshape(B), current_lang,
+                                       arrives=not closing and taken is None,
+                                       column=None if taken is None else taken[1])
+                    if taken is not None:
+                        # A round with no word is no arrival: nothing is
+                        # observed of the symbols, and the feedback of the
+                        # word's rounds so far stands where this one gave none.
+                        observe_compounds(current_stm, payload[7].reshape(B), field, compound_field, fork)
+                        plan, valid = current_feedback
+                        current_feedback = (torch.where(valid, plan, latches[1][0]), valid | latches[1][1])
+                        return (current_stm, current_lang, current_feedback), (latches[0], current_feedback)
                     current_stm = symbol_field.arrive(current_stm, payload[7].reshape(B),
                         lanes=None if field is None else STMChunks.by_node(current_stm, field.slot_lanes().clamp(0, 1)))
                     observe_compounds(current_stm, payload[7].reshape(B), field, compound_field, fork)
                     return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
-                def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
-                    ar = torch.arange(B, device=words.device)
-                    safe = word.clamp(0, W - 1)
-                    index = safe
-                    forecast = forecast_percept(self, rows, history=percept[0])
-                    if shared_sources is None:
-                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
-                    else:
-                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub,
-                                                sources=word_sources(index))
-                    payload, sym = symbolize(payload, empty_feedback, index, None, sym)
-                    payload, percept, receipt = packed_percept(
-                        self.percept_expectation, percept, forecast, payload, sub[1], safe, rows)
-                    native = sub[3:9] if native_support else ()
-                    payload = masked_payload(payload, rows)
-                    payload, entry = node_input(self, payload, index, rows, fragment)
-                    round_field = None if field is None else field.at_round(field_state)
-                    if round_field is not None:
-                        round_field.arrive(index, payload, native, rows, reading=reading)
-                    compiling = torch.compiler.is_compiling()
-                    use_scratch = fork_state is None and not compiling
+                def round_scratch(compounds, source_lanes, fork_state):
+                    # The candidate field and the symbol field one call of the
+                    # loop's body reads and writes, on the loop's operands.
+                    use_scratch = fork_state is None and not torch.compiler.is_compiling()
                     if use_scratch:
                         round_compounds, round_symbols = scratch_cache
                         if round_compounds is None:
@@ -22118,6 +22112,89 @@ class BasicModel(BaseModel):
                         round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
                             epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
                     round_symbols.source_lanes = source_lanes
+                    return use_scratch, round_compounds, round_symbols
+
+                def null_payload(rows):
+                    # No word: the closing's payload, its gate the rows.
+                    D = path[0][0].shape[-1]
+                    return (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
+                        torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
+                        torch.full((B,),-1,device=words.device,dtype=torch.long),
+                        torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
+                        rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
+
+                def packed_round(only_rule, rows, closing, word, column, turns_left, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
+                    """One round of the grammar for the rule the loop's round
+                    took (``only_rule``: its kind and its place among its
+                    kind's rules) in ``rows``, at the loop's round ``column``
+                    with ``turns_left`` of the row's budget: at its current
+                    word ``word``, or where ``closing`` (no word is left to
+                    the row) at the sentence's close. No word arrives."""
+                    round_field = None if field is None else field.at_round(field_state)
+                    use_scratch, round_compounds, round_symbols = round_scratch(compounds, source_lanes, fork_state)
+                    current_fork = fork if fork_state is None else fork.at_round(fork_state, round_compounds)
+                    # A closing round stands at the row's last source word,
+                    # where the sentence's close writes its end.
+                    last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
+                    hint = None if looks is None else getattr(looks, '_round_branch_hint', None)
+                    run_word, run_close = (True, True) if hint is None else hint
+                    for at_close, gate, index, run_branch in (
+                            (False, rows & ~closing, word.clamp(0, W - 1), run_word),
+                            (True, rows & closing, last, run_close)):
+                        if not run_branch:
+                            continue
+                        path, latches = word_step(path, latches, index, null_payload(gate), closing=at_close,
+                                                  field=round_field, fork=current_fork,
+                                                  symbol_field=round_symbols, compound_field=round_compounds,
+                                                  round_log=(round_log_ref if use_scratch else None),
+                                                  taken=(only_rule, column, turns_left))
+                    advanced = (sub, sym, path, latches, percept,
+                            () if round_field is None else round_field.packed_state(sub[3:9] if native_support else ()),
+                            (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
+                    if fork_state is not None:
+                        saved = ((current_fork.joined, current_fork.taken) if current_fork.explore else
+                                 (current_fork.count, tuple(current_fork.reservoir)))
+                        advanced = (*advanced, saved)
+                    return advanced
+
+                def packed_legal(rows, closing, word, column, turns_left, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
+                    """``[B, C + 1]`` bool: the compose rules the grammar
+                    could take in each of ``rows`` at the loop's round
+                    ``column`` (as :func:`packed_round` names it), the binary
+                    rules and then the unary ones, and last whether the round
+                    could stop. Nothing is chosen or written."""
+                    _, round_compounds, round_symbols = round_scratch(compounds, source_lanes, fork_state)
+                    current_fork = fork if fork_state is None else fork.at_round(fork_state, round_compounds)
+                    last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
+                    at_word, at_closing = (
+                        word_step(path, latches, index, null_payload(gate), closing=at_close, field=None,
+                                  fork=current_fork, symbol_field=round_symbols, compound_field=round_compounds,
+                                  legal=(column, turns_left))
+                        for at_close, gate, index in (
+                            (False, rows & ~closing, word.clamp(0, W - 1)),
+                            (True, rows & closing, last)))
+                    return torch.where(closing[:, None], at_closing, at_word) & rows[:, None]
+
+                def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
+                    ar = torch.arange(B, device=words.device)
+                    safe = word.clamp(0, W - 1)
+                    index = safe
+                    forecast = forecast_percept(self, rows, history=percept[0])
+                    if shared_sources is None:
+                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
+                    else:
+                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub,
+                                                sources=word_sources(index))
+                    payload, sym = symbolize(payload, empty_feedback, index, None, sym)
+                    payload, percept, receipt = packed_percept(
+                        self.percept_expectation, percept, forecast, payload, sub[1], safe, rows)
+                    native = sub[3:9] if native_support else ()
+                    payload = masked_payload(payload, rows)
+                    payload, entry = node_input(self, payload, index, rows, fragment)
+                    round_field = None if field is None else field.at_round(field_state)
+                    if round_field is not None:
+                        round_field.arrive(index, payload, native, rows, reading=reading)
+                    use_scratch, round_compounds, round_symbols = round_scratch(compounds, source_lanes, fork_state)
                     current_fork = fork if fork_state is None else fork.at_round(fork_state, round_compounds)
                     path, latches = word_step(path, latches, index, payload, reading=reading, field=round_field, fork=current_fork,
                                                   symbol_field=round_symbols, compound_field=round_compounds,
@@ -22153,9 +22230,7 @@ class BasicModel(BaseModel):
                     from ModelAttention import percept_bank_rows
                     state = open_arrivals()
                     if fork is not None:
-                        room = 2 * self.conceptualSpace.stm.capacity
-                        budget = min(room, self.syntacticOrder) if self.syntacticOrder > 0 else room
-                        state = (*state, fork.loop_state(path[0], path[1], latches, state[6], budget))
+                        state = (*state, fork.loop_state(path[0], path[1], latches, state[6]))
                     local = self._percept_arrival_loss[:, 0]
                     percept = local
                     if native_path is not None:
@@ -22199,64 +22274,6 @@ class BasicModel(BaseModel):
                         observed, forecast, _ = receipt
                         native_path.arrivals[turn, -1] = (observed, (forecast[0].detach(), forecast[1]), rows)
 
-                def arrival(word, rows, reading=None, fragment=None):
-                    nonlocal sub, sym, source_columns, shared_sources, path, latches
-                    if torch.is_tensor(word):
-                        advanced, result = packed_arrival(word, rows, reading, fragment, *open_arrivals())
-                        close_arrivals(advanced)
-                        record_arrival(0 if reading_walk is None else reading_walk.taken, rows, result)
-                        return
-                    index = word_slots[word]
-                    old = cached.get(word)
-                    fresh = rows if old is None else rows & ~old[3]
-                    if old is None or torch.compiler.is_compiling() or bool(fresh.any()):
-                        if native_path is None:
-                            forecast = forecast_percept(self, fresh)
-                        else:
-                            forecast = forecast_percept(self, fresh, history=native_path.history)
-                        if shared_sources is None:
-                            payload, sub = perceive(words[:,word:word+1],fresh[:,None],index,None,sub)
-                        else:
-                            # Both physical folds precede the row gate, the
-                            # conceptual read and this candidate's forecast.
-                            column = 1 << word
-                            if exploit is not None and source_columns & column:
-                                sources = tuple(bank[word] for bank in shared_sources)
-                            else:
-                                sources = word_sources(index)
-                                if not source_columns & column:
-                                    if exploit is None:
-                                        for bank, value in zip(shared_sources, sources):
-                                            bank[word].copy_(value)
-                                    else:
-                                        # Earlier explorations may hold views of this
-                                        # slab for backward. Publish a new version.
-                                        shared_sources = tuple(bank.index_copy(0, index.reshape(1), value[None])
-                                                               for bank, value in zip(shared_sources, sources))
-                                    source_columns |= column
-                            payload, sub = perceive(words[:,word:word+1],fresh[:,None],index,None,sub,
-                                                    sources=sources)
-                        payload, sym = symbolize(payload,empty_feedback,index,None,sym)
-                        if native_path is None:
-                            payload = observe_percept(self, forecast, payload, sub, word, fresh)
-                        else:
-                            payload = observe_percept(self, forecast, payload, sub, word, fresh,
-                                path=native_path, turn=word if reading_walk is None else reading_walk.taken)
-                        native = sub[3:9] if native_support else ()
-                        if old is not None:
-                            payload = select_rows(old[1],payload,fresh)
-                            native = select_rows(old[2],native,fresh) if native else ()
-                        cached[word] = (index,payload,native,fresh if old is None else old[3]|fresh)
-                    _,payload,native,_ = cached[word]
-                    payload = masked_payload(payload,rows)
-                    payload, restore = as_node(self, payload, index, rows, fragment)
-                    if field is not None:
-                        field.arrive(index, payload, native, rows, reading=reading)
-                    path, latches = word_step(path, latches, index, payload, reading=reading,
-                                              field=field, symbol_field=symbol_field, compound_field=compound_field,
-                                              round_log=round_log_ref)
-                    if restore is not None:
-                        restore()
                 path, latches = start_compose()
                 scratch_cache = [None, None]
                 round_reset_mask = (fork.selected if exploit is not None and fork is not None else None)
@@ -22264,32 +22281,32 @@ class BasicModel(BaseModel):
                 looks = None
                 separate_closing = field is not None or reading_walk is not None
                 if reading_walk is not None:
-                    self._canonical_sentence_bricks = bool(native_support)
-                    def hold(percepts, activity, rows, slot, *, where=None, when=None, opening=False):
-                        # What a look returned, kept in this path's STM.
+                    def forget(rows):
+                        # The percepts the last sentence's pushes kept in
+                        # this path's STM go at its opening.
                         nonlocal path
-                        stm, slot = STMChunks.hold(path[0], percepts, activity, rows, slot,
-                                                   where=where, when=when, opening=opening)
-                        path = stm, path[1], path[2]
-                        return slot
+                        path = STMChunks.forget_percepts(path[0], rows), path[1], path[2]
                     looks = Looks(self,reading_walk,sid,present,
                         prior=None if exploit is None else look_trials[0],
-                        draw=None if exploit is None else draw,kept=kept,hold=hold)
+                        draw=None if exploit is None else draw,forget=forget)
                     # Each path reads its own parse: the STM its trial restored
                     # and its own words have shifted and reduced since.
-                    if native_support:
-                        looks.compose_state = open_compose_loop, packed_arrival, close_arrivals, record_arrival
-                    reading = looks.run(arrival, stack=lambda: path[0])
+                    # The one loop takes the grammar's rounds, for every
+                    # model: an arrival deposits its word, a rule the round
+                    # took runs one round, and the close below runs none.
+                    # ``syntacticOrder`` caps the closing rounds a row takes
+                    # (0: the budget alone bounds them).
+                    looks.compose_state = (open_compose_loop, packed_arrival, close_arrivals,
+                                           record_arrival, packed_round, int(self.syntacticOrder),
+                                           packed_legal)
+                    reading = looks.run(stack=lambda: path[0])
                     if exploit is None:
                         greedy_attention = reading
                         self._attention_greedy = reading
                     handoff(self,reading)
                     self._attention_meters = meters_for(reading)
-                else:
-                    for word in range(W):
-                        rows = active[:,word]
-                        if bool(rows.any()):
-                            arrival(word,rows)
+                # With no walk (``attentionBudget`` 0) no operation is chosen:
+                # no word is looked at, so none arrives and none is composed.
                 look_trials.append(looks)
                 # The field as it stands at done, which the single output
                 # reverses (Output.single_output) and an answer of values
@@ -22310,29 +22327,16 @@ class BasicModel(BaseModel):
                     last = torch.where(active,
                         torch.arange(W,device=words.device),-1).amax(-1)
                     D = path[0][0].shape[-1]
-                    if torch.compiler.is_compiling():
-                        rows = present & (last >= 0)
-                        index = last.clamp(0, W - 1)
-                        payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
-                            torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
-                            torch.full((B,),-1,device=words.device,dtype=torch.long),
-                            torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
-                            rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                        path, latches = word_step(path, latches, index, payload, closing=True,
-                                                      field=field, symbol_field=symbol_field, compound_field=compound_field,
-                                                      round_log=closing_round_log)
-                    else:
-                        for word in last[present].unique().tolist():
-                            rows = present & (last==word)
-                            index = torch.tensor(word,device=words.device)
-                            payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
-                                torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
-                                torch.full((B,),-1,device=words.device,dtype=torch.long),
-                                torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
-                                rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                            path, latches = word_step(path, latches, index, payload, closing=True,
-                                                      field=field, symbol_field=symbol_field, compound_field=compound_field,
-                                                      round_log=closing_round_log)
+                    rows = present & (last >= 0)
+                    index = last.clamp(0, W - 1)
+                    payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
+                        torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
+                        torch.full((B,),-1,device=words.device,dtype=torch.long),
+                        torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
+                        rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
+                    path, latches = word_step(path, latches, index, payload, closing=True,
+                                              field=field, symbol_field=symbol_field, compound_field=compound_field,
+                                              round_log=closing_round_log)
                 if round_log_ref is not None and round_log_ref[0] is not None:
                     _trace = self._reconstruction_stack()
                     _lang = self.languageSpace
@@ -22344,9 +22348,7 @@ class BasicModel(BaseModel):
                         _b_map = _lang._cs_binary_rule_ids
                     path = (path[0], self._materialize_compose_trace(
                         path[1], round_log_ref[0], _b_map, _u_map, reset_mask=round_reset_mask), path[2])
-                if kept is not None and field is not None:
-                    self.inputSpace._ar_grammar_leaf_mask = field.grammar_leaves(source_leaf_mask)
-                if kept is None and self._sentence_training and torch.is_grad_enabled():
+                if self._sentence_training and torch.is_grad_enabled():
                     pending_steps.append((self._sentence_trial, self._sentence_pullback, path))
                 if speculative:
                     native_carries.append((sub, sym))
@@ -22407,18 +22409,13 @@ class BasicModel(BaseModel):
                 trace = self._reconstruction_stack()
                 owners, _, _ = self._compose_round_owners(trace._choice_actions)
                 eligible = trace._choice_attempted & trace._choice_explorable & (owners == sid)
-                interpretations = (look_trials[0].decision_column('eligible')
-                                   if look_trials and look_trials[0] is not None else None)
                 # The compose loop's rounds where more than one operator could
-                # be taken (attend, done, a fragment). With neither done nor a
-                # fragment running none can be, and a reading with no look
-                # offers no round.
+                # be taken (attend, done, a fragment, a rule, push). A reading
+                # with no look offers no round.
                 walked = look_trials[0] if look_trials else None
-                language = self.languageSpace
-                closings = (None if walked is None or not walked._round_count or (interpretations is None
-                    and not bool(language.runs('done')) and not language.fragments_run()) else
+                closings = (None if walked is None or not walked._round_count else
                     walked.round_column('eligible'))
-                return eligible, dict(interpretations=interpretations, closings=closings,
+                return eligible, dict(closings=closings,
                     binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),
                     output=None if path.output_trace is None else path.output_trace[1])
 
@@ -22437,7 +22434,7 @@ class BasicModel(BaseModel):
             try:
                 supervised_sentence = bool(self.inputSpace.data.has_supervised_outputs)
                 with trial_scope():
-                    first = compose(cache, None)
+                    first = compose(None)
                     if supervised_sentence and single and self.explore_paths:
                         from WalkTrials import ThoughtTrialState
                         entry_state = ThoughtTrialState(self)
@@ -22467,7 +22464,7 @@ class BasicModel(BaseModel):
                     reading = reading_flags[path_index]
                     with trial_scope(reuse=not reading):
                         if reading:
-                            candidate = compose(cache, first)
+                            candidate = compose(first)
                         else:
                             candidate = first
                             if speculative:
@@ -22532,24 +22529,14 @@ class BasicModel(BaseModel):
                             candidate.registry.add('expectation.bind_score_function', policy,
                                 category='expectation', objective='expectation', side='A')
                         looks = look_trials[path_index]
-                        if looks is not None and credit['interpret']:
-                            from SentenceCredit import score_function
-                            probabilities = looks.decision_column('probability')
-                            corrections = looks.decision_column('proposal')
-                            chosen = torch.arange(probabilities.shape[1], device=words.device)[None] == draw['interpret_round'][:,None]
-                            policy,_ = score_function(probabilities,
-                                corrections*(draw['walk_count']*draw['walk_rounds'])[:,None],chosen,pair)
-                            from ObjectiveOwnership import policy_objective
-                            candidate.registry.add('output.interpret_score_function',policy,
-                                category='output',objective=policy_objective(self,'compose','chooser'),side='A')
                         if looks is not None and looks._round_count and credit.get('close', False):
-                            # The compose loop's choice of attend or done at
-                            # the departing round, by the same score function.
+                            # The compose loop's choice at the departing
+                            # round, by the same score function.
                             from SentenceCredit import score_function
                             from ObjectiveOwnership import policy_objective
                             probabilities = looks.round_column('probability')
                             corrections = looks.round_column('proposal')
-                            at = draw.get('close_round', torch.full_like(draw['interpret_round'], -1))
+                            at = draw.get('close_round', torch.full_like(draw['attention_round'], -1))
                             chosen = torch.arange(probabilities.shape[1],device=words.device)[None] == at[:,None]
                             policy,_ = score_function(probabilities,
                                 corrections*(draw['walk_count']*draw['walk_rounds'])[:,None],chosen,pair)
@@ -22928,8 +22915,7 @@ class BasicModel(BaseModel):
         forward_slots = (
             trace.forward_loss_slots()
             if trace is not None else (None, None))
-        closing_trace_width = max(1, 2 * capacity)
-        required_trace_width = 3 * width + closing_trace_width * width
+        required_trace_width = self._compose_trace_width()
         trace_ready = (
             all(torch.is_tensor(value) for value in choices)
             and all(torch.is_tensor(value) for value in forward_slots)
@@ -22952,14 +22938,9 @@ class BasicModel(BaseModel):
                 torch.zeros(
                     B, trace_width, dtype=torch.bool, device=words.device),
             )
-        record_columns = None
-        record_width = 1  # no numerical closing reader outside sentence transactions
-        if sentence_transactions:
-            record_columns, record_width = self._sentence_journal_layout(
-                active, sentence_ids, closing_trace_width, int(choices[0].shape[1]))
-        self._sentence_journal_columns = record_columns
-        if trace is not None:
-            trace._choice_journal_columns = record_columns
+        # A row's trace holds one sentence at a time, a column for each of
+        # the loop's rounds: the journal's frames stand at the same columns.
+        record_width = int(choices[0].shape[1]) if sentence_transactions else 1
         unary_map = (
             trace.rule_map(1) if trace is not None
             else language._cs_unary_rule_ids)
@@ -23287,14 +23268,33 @@ class BasicModel(BaseModel):
         _compiled_regions = getattr(self, '_compiled_sentence_regions', None)
 
         def stage_cs_lang(cs_sym_payload, index, _live,
-                          current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None, fork_context=None, round_log=None):
+                          current_cs_lang, current_stm, *, at_close=None, symbol_read=None, word_occupation=None, fork_context=None, round_log=None,
+                          round_column=None, turns_left=None, round_closes=False, only_rule=None, deposit=True, legal=False):
             """Alternate LS choices with CS-owned applications/STM commit.
 
             LanguageSpace owns every grammar decision and returns immutable
             tensor choices. ConceptualSpace alone turns those choices into the
             next STM tensors. Each round jointly scores both arities against
             the CS-applied result of the preceding operation.
+
+            ``round_column`` (``[B]``, or one number) is the one round this
+            call runs: the loop's round in each row, which is the column of
+            the trace and of the journal the round writes (a row the
+            payload's gate leaves out takes none and writes at no column).
+            ``round_closes``: the round is the closing's, taken with no word
+            left. ``turns_left`` (``[B]``) is what the row's budget still
+            holds, handed to the choice as its rounds left. Not given, no
+            round runs: an arrival then deposits its word and no more.
+            ``only_rule`` is handed to the round's choice
+            (``LanguageSpace.choose_operation``). ``deposit=False`` is a
+            round with no word: the payload is the closing's NULL payload
+            (nothing pushed, no word's activation written) and its gate names
+            the rows that take the round. ``legal``: no round is run;
+            returned is ``[B, C + 1]`` bool, the rules the one round named
+            could take in each row of the gate and whether it could stop
+            (``LanguageSpace.choose_operation``, ``legality``).
             """
+            offered_rows = cs_sym_payload[7].reshape(-1)
             del _live
             (symbolic_event, symbolic_orders, row, activation,
              object_row, object_order, object_atom, row_gate, commit,
@@ -23405,29 +23405,25 @@ class BasicModel(BaseModel):
                 case_state = CaseFlow.push(case_state, language._reference_bank.cases,
                                            word_ids, commit.reshape(B))
             closing_events = current_cs_lang[18]
-            # Only this word's three choices and its bounded closing can
-            # change. Record their numerical frames locally, then publish each
-            # wide journal once. Re-scattering the entire [B, W*(3+2K), 3D]
-            # journal for every choice retains gigabyte-sized intermediates
-            # in a compiled production batch. Gather/scatter keeps the same
-            # values and autograd edges, including untouched prior frames.
-            closing_width = max(1, 2 * capacity)
-            syntactic_budget = int(getattr(self, 'syntacticOrder', 0) or 0)
-            closing_budget = min(closing_width, syntactic_budget) if syntactic_budget > 0 else closing_width
-            group = ((index + 1) % width).reshape(-1).expand(B)
-            if sentence_transactions:
-                final = _gather_word(sentence_end_mask & ~intermediate_end_mask, index).reshape(B)
-                group = torch.where(final, 0, group)
-            # Pipeline fill/drain ticks carry an out-of-range word index.
-            # They have no active grammar row, but gather/scatter addresses
-            # must still be legal before the row mask makes the write a no-op.
-            journal_word = index.clamp(0, width - 1).reshape(-1, 1).expand(B, 1)
-            journal_columns = torch.cat((
-                3 * journal_word + torch.arange(3, device=words.device)[None],
-                3 * width + group[:, None] * closing_width
-                + torch.arange(closing_budget, device=words.device)[None]), dim=1)
-            if record_columns is not None:
-                journal_columns = record_columns.gather(1, journal_columns)
+            # Only this round's choice can change. Record its numerical
+            # frame locally, then publish the wide journal once.
+            # Re-scattering the entire journal for every choice retains
+            # gigabyte-sized intermediates in a compiled production batch.
+            # Gather/scatter keeps the same values and autograd edges,
+            # including untouched prior frames.
+            has_round = round_column is not None
+            # A call with no round reads column 0 and writes nothing there.
+            round_at = (torch.as_tensor(round_column, device=words.device).reshape(-1).expand(B)
+                        if has_round else torch.zeros(B, dtype=torch.long, device=words.device))
+            # A row out of turns is offered no round; its column is kept in range.
+            journal_columns = round_at.clamp(0, record_width - 1).reshape(B, 1)
+            # Its own tensor: a view of the window would alias it in a compiled loop.
+            journal_column = round_at.clamp(0, record_width - 1)
+            # A row the gate leaves out stands at no column.
+            round_slot = torch.where(offered_rows, round_at, -1)
+            round_turns = (None if turns_left is None else
+                           torch.as_tensor(turns_left, device=words.device).reshape(-1).expand(B))
+            journal_place = torch.zeros((), dtype=torch.long, device=words.device)
             if case_enabled and sentence_transactions:
                 case_state = CaseFlow.local(case_state, journal_columns)
             if sentence_transactions:
@@ -23451,7 +23447,7 @@ class BasicModel(BaseModel):
                 current_cs_lang[25])
             explorable_slab = current_cs_lang[23]
             log_probability_slab = current_cs_lang[24]
-            round_active = commit.reshape(B).clone()
+            round_active = (commit if deposit else row_gate).reshape(B).clone()
             post_op = torch.full_like(current_stm[1], -1)
             unary_op = torch.full_like(current_stm[1], -1)
             post_valid = torch.zeros_like(round_active)
@@ -23468,7 +23464,7 @@ class BasicModel(BaseModel):
             next_symbol_activations = self._tensor_write_word_column(
                 current_cs_lang[0], index, symbol_activation)
             write_word = row_gate
-            if at_close:
+            if at_close or not deposit:
                 # A separate closing is not another read of its source word.
                 # Keep that word's published activation when the NULL closing
                 # supplies a zero payload to the grammar.
@@ -23522,7 +23518,7 @@ class BasicModel(BaseModel):
                 if fork.explore:
                     return fork.joined, fork.taken
                 count, reservoir = fork.loop_state(current_stm, current_cs_lang, fork.current_latches,
-                                                   inverse_prefix, closing_budget)
+                                                   inverse_prefix)
                 return count, tuple((item['state'], item['latches'], item['word'], item['slot'],
                                      item['action'], item['valid'], item['inverse_prefix']) for item in reservoir)
 
@@ -23537,6 +23533,10 @@ class BasicModel(BaseModel):
                     action=action, valid=valid, inverse_prefix=prefix) for
                     state, latches, word, slot, action, valid, prefix in reservoir)))
                 fork.choose(())
+
+            word_count = int(has_round and not round_closes)
+            closing_count = int(has_round and round_closes)
+            rule_options = {} if only_rule is None else {'only_rule': only_rule}
 
             def _apply_round_step(round_idx, slot, j_col_idx, carry, *,
                                   closing_flag, slots_val, rounds_left_val,
@@ -23582,7 +23582,7 @@ class BasicModel(BaseModel):
                     working_stm, STMChunks.stack_indices(working_stm)[:, :2],
                     working_active[:, None], witness=True)
                 if sentence_transactions:
-                    j_col = journal_columns.index_select(1, j_col_idx.reshape(1)).squeeze(1)
+                    j_col = journal_column
                     working_operation_refs = ChunkJournal.record_refresh(
                         working_operation_refs, j_col, refresh, working_active)
                 before_stm = working_stm
@@ -23604,7 +23604,7 @@ class BasicModel(BaseModel):
                     case_state=working_case_state if case_enabled and sentence_transactions else None,
                     previous_unary=working_unary_history, lesson_slot=slot,
                     occupation=working_occupation_words,
-                    policy_grad=policy_grad_flag, symbol_read=symbol_read)
+                    policy_grad=policy_grad_flag, symbol_read=symbol_read, **rule_options)
                 choice = proposal[0] if sentence_transactions else proposal
                 if fork is not None:
                     if fork.explore:
@@ -23727,6 +23727,24 @@ class BasicModel(BaseModel):
                     fork_pack,
                 )
 
+            if legal:
+                # What the round at this slot could take, read as the round
+                # would read it; nothing is chosen and nothing written.
+                at_closing = at_close is True
+                rows_in = intermediate_end if at_closing else round_active
+                before, _, _ = STMChunks.refresh(final_stm, STMChunks.stack_indices(final_stm)[:, :2],
+                                                 rows_in[:, None], witness=True)
+                room = scope.slots(clause_state, before[1]) if at_closing else torch.full_like(before[1], capacity)
+                return choose_operation(
+                    before, rows_in, slots=room, sample=False, allowance=room,
+                    rounds_left=round_turns,
+                    **({'closing': True} if at_closing else {}),
+                    op_prior=self._chunk_structural_prior(wholes, B, before[0]),
+                    reference_scope=clause_state if sentence_transactions else None,
+                    form_spans=wholes,
+                    case_state=case_state if case_enabled and sentence_transactions else None,
+                    previous_unary=unary_history, occupation=occupation_words,
+                    policy_grad=False, symbol_read=symbol_read, legality=True)
             plan_fork = fork is not None and fork.explore
             if torch.compiler.is_compiling():
                 from torch.utils._pytree import tree_flatten, tree_unflatten
@@ -23768,12 +23786,11 @@ class BasicModel(BaseModel):
                 if at_close is not True:
                     _p, _j, _pg = (True, True, True) if plan_fork else (False, False, fork is None)
                     def _word_cond(ri, st):
-                        return (ri < 3) if plan_fork else ((ri < 3) & st[0].any())
+                        return (ri < word_count) if plan_fork else ((ri < word_count) & st[0].any())
                     def _word_body(ri, st):
-                        s = 3 * index + ri
                         nxt = _apply_round_step(
-                            ri, s, ri, st, closing_flag=False, slots_val=None,
-                            rounds_left_val=3 - ri, pending_flag=_p,
+                            ri, round_slot, journal_place, st, closing_flag=False, slots_val=None,
+                            rounds_left_val=round_turns, pending_flag=_p,
                             joining_flag=_j, policy_grad_flag=_pg)
                         return ri + 1, _clone_return(st, nxt)
                     _, carry = torch.while_loop(_word_cond, _word_body, (index.new_zeros(()), carry))
@@ -23798,12 +23815,11 @@ class BasicModel(BaseModel):
                         unary_valid, occupation_words, case_state, fork_pack,
                     ))
                     def _close_cond(ci, st):
-                        return (ci < closing_budget) if plan_fork else ((ci < closing_budget) & st[0].any())
+                        return (ci < closing_count) if plan_fork else ((ci < closing_count) & st[0].any())
                     def _close_body(ci, st):
-                        s = 3 * width + group * closing_width + ci
                         nxt = _apply_round_step(
-                            ci, s, 3 + ci, st, closing_flag=True, slots_val=None,
-                            rounds_left_val=closing_budget - ci, pending_flag=_p,
+                            ci, round_slot, journal_place, st, closing_flag=True, slots_val=None,
+                            rounds_left_val=round_turns, pending_flag=_p,
                             joining_flag=_j, policy_grad_flag=_pg)
                         return ci + 1, _clone_return(st, nxt)
                     _, closing_carry = torch.while_loop(_close_cond, _close_body, (index.new_zeros(()), closing_carry))
@@ -23882,38 +23898,38 @@ class BasicModel(BaseModel):
                             lang_carry[7], lang_carry[8], lang_carry[9], lang_carry[10], depth_slab,
                             *lang_carry[11:])
                         return resumed_stm, resumed_active
-                # Each row's three rounds stand at its own word. The visits
+                # Each row's round stands at its own column. The visits
                 # stay tensors: a round no row takes is a masked no-op, so no
                 # round is skipped by a read of the rows on the host.
                 word_visits = None
                 if plan_fork and at_close is not True:
-                    slots = 3 * index.reshape(-1, 1).expand(B, 1) + torch.arange(3, device=index.device)
-                    word_visits = fork.round_visits(index, slots, closing=False, width=width)
-                for round_index in range(0 if at_close is True else 3):
+                    word_visits = fork.round_visits(round_at[:, None][:, :word_count])
+                for round_step in range(0 if at_close is True else word_count):
                     joining, policy_grad = (
-                        (word_visits[round_index, 1], word_visits[round_index, 2]) if word_visits is not None
+                        (word_visits[round_step, 1], word_visits[round_step, 2]) if word_visits is not None
                         else ((True, True) if plan_fork else (False, fork is None)))
-                    slot = 3 * index + round_index
+                    slot = round_slot
                     if fork is not None:
                         final_stm, round_active = _unpack_fork_legacy(
                             fork.resume(slot, _fork_state_legacy(final_stm, round_active, working_log), joining=joining))
                     final_stm, _, refresh = STMChunks.refresh(final_stm, STMChunks.stack_indices(final_stm)[:, :2], round_active[:,None], witness=True)
                     if sentence_transactions:
                         operation_refs = ChunkJournal.record_refresh(operation_refs,
-                            journal_columns[:,round_index],refresh,round_active)
+                            journal_column,refresh,round_active)
                     before = final_stm
-                    journal_slot = index.new_full((), round_index)
+                    journal_slot = journal_place
                     proposal = choose_operation(
                         before, round_active, slots=torch.full_like(before[1], capacity),
                         sample=False,
-                        allowance=torch.full_like(before[1], capacity), rounds_left=index.new_full((), 3 - round_index),
+                        allowance=torch.full_like(before[1], capacity),
+                        rounds_left=round_turns,
                         masked_action=self._compose_masked_action(slot, before[1]),
                         op_prior=self._chunk_structural_prior(wholes, B, before[0]),
                         reference_scope=clause_state if sentence_transactions else None,
                         form_spans=wholes,
                         case_state=case_state if case_enabled and sentence_transactions else None,
                         previous_unary=unary_history, lesson_slot=slot, occupation=occupation_words,
-                        policy_grad=policy_grad, symbol_read=symbol_read)
+                        policy_grad=policy_grad, symbol_read=symbol_read, **rule_options)
                     choice = proposal[0] if sentence_transactions else proposal
                     if fork is not None:
                         fork.record(choice, slot, _fork_state_legacy(final_stm, round_active, working_log),
@@ -23938,7 +23954,7 @@ class BasicModel(BaseModel):
                         final_stm, clause_state, operation_refs, ended = language.chunk_journal.apply(
                             before,clause_state,choice,operands,refs,operation_refs,
                             (current_cs_lang[19],operation_values,journal_columns),
-                            column=journal_columns[:,round_index],free_ids=language._free_transient_ids,
+                            column=journal_column,free_ids=language._free_transient_ids,
                             clause_scope=scope,_regions=_compiled_regions)
                         if case_enabled:
                             case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
@@ -23983,34 +23999,34 @@ class BasicModel(BaseModel):
                 closing_active = intermediate_end
                 closing_visits = None
                 if plan_fork and at_close is not False:
-                    slots = 3 * width + group[:, None] * closing_width + torch.arange(closing_budget, device=index.device)
-                    closing_visits = fork.round_visits(index, slots, closing=True, width=width)
-                for closing_index in range(0 if at_close is False else closing_budget):
+                    closing_visits = fork.round_visits(round_at[:, None][:, :closing_count])
+                for closing_step in range(0 if at_close is False else closing_count):
                     joining, policy_grad = (
-                        (closing_visits[closing_index, 1], closing_visits[closing_index, 2])
+                        (closing_visits[closing_step, 1], closing_visits[closing_step, 2])
                         if closing_visits is not None
                         else ((True, True) if plan_fork else (False, fork is None)))
-                    slot = 3 * width + group * closing_width + closing_index
+                    slot = round_slot
                     if fork is not None:
                         end_stm, closing_active = _unpack_fork_legacy(
                             fork.resume(slot, _fork_state_legacy(end_stm, closing_active, working_log), joining=joining))
                     end_stm, _, refresh = STMChunks.refresh(end_stm, STMChunks.stack_indices(end_stm)[:, :2], closing_active[:,None], witness=True)
                     if sentence_transactions:
                         operation_refs = ChunkJournal.record_refresh(operation_refs,
-                            journal_columns[:,3+closing_index],refresh,closing_active)
+                            journal_column,refresh,closing_active)
                     pre_closing = end_stm
-                    journal_slot = index.new_full((), 3 + closing_index)
+                    journal_slot = journal_place
                     proposal = choose_operation(
                         pre_closing, closing_active, slots=scope.slots(clause_state, pre_closing[1]),
                         sample=False,
-                        allowance=scope.slots(clause_state, pre_closing[1]), rounds_left=index.new_full((), closing_budget - closing_index), closing=True,
+                        allowance=scope.slots(clause_state, pre_closing[1]),
+                        rounds_left=round_turns, closing=True,
                         masked_action=self._compose_masked_action(slot, pre_closing[1]),
                         op_prior=self._chunk_structural_prior(wholes, B, pre_closing[0]),
                         reference_scope=clause_state if sentence_transactions else None,
                         form_spans=wholes,
                         case_state=case_state if case_enabled and sentence_transactions else None,
                         previous_unary=unary_history, lesson_slot=slot, occupation=occupation_words,
-                        policy_grad=policy_grad, symbol_read=symbol_read)
+                        policy_grad=policy_grad, symbol_read=symbol_read, **rule_options)
                     choice = proposal[0] if sentence_transactions else proposal
                     if fork is not None:
                         fork.record(choice, slot, _fork_state_legacy(end_stm, closing_active, working_log),
@@ -24035,7 +24051,7 @@ class BasicModel(BaseModel):
                         end_stm, clause_state, operation_refs, ended = language.chunk_journal.apply(
                             pre_closing,clause_state,choice,operands,refs,operation_refs,
                             (current_cs_lang[19],operation_values,journal_columns),
-                            column=journal_columns[:,3+closing_index],free_ids=language._free_transient_ids,
+                            column=journal_column,free_ids=language._free_transient_ids,
                             clause_scope=scope,_regions=_compiled_regions)
                         if case_enabled:
                             case_state = CaseFlow.apply(case_state, language._reference_bank.cases, choice,
@@ -24209,6 +24225,9 @@ class BasicModel(BaseModel):
                 stage_cs_sub, stage_cs_sym, canonical,
                 stage_cs_lang, incoming_trust=trust, word_sources=source_fold)
         else:
+            # Outside a sentence there is no loop of rounds, and a compose
+            # rule is taken only by a round of the loop: the words are
+            # perceived and carried, and the grammar's stage runs no round.
             (final_stm, final_cs_sub, final_cs_sym, final_cs_lang,
              feedback, trip_count) = (
                 TensorPeerWhilePipeline().run_cs_lanes_banked(
@@ -24297,7 +24316,6 @@ class BasicModel(BaseModel):
             trace._choice_ends = final_cs_lang[18].clone()
             trace._choice_values = final_cs_lang[19][..., :3 * concept_dim].clone()
             trace._choice_action_records = final_cs_lang[19][..., 3 * concept_dim:].clone()
-            trace._choice_journal_columns = record_columns
             trace._choice_refs = final_cs_lang[20][:,:,:2].clone()
             trace._choice_transactions = final_cs_lang[20]
             trace._choice_ref_relations = final_cs_lang[21].clone()

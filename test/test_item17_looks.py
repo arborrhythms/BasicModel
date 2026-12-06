@@ -228,12 +228,12 @@ def test_56c_the_map_reads_no_parameter_of_its_own():
 
 # --- The look, the request and the reading (rules 34 to 40) ---------------
 
-def nominated_lesson(tmp_path, monkeypatch, texts=('alpha gamma', 'beta delta'), *, cut=None):
+def nominated_lesson(tmp_path, monkeypatch, texts=('alpha gamma', 'beta delta'), *, cut=None, rules=None):
     """``cut``: a cut taught by the lesson of words first (``taught_cut``)."""
     from test_item18_expect import lesson, read
     from nomination_fixtures import readings_before_nomination
     from taught_cut import install
-    model = lesson(tmp_path, monkeypatch)
+    model = lesson(tmp_path, monkeypatch, rules)
     if cut is not None:
         install(model, cut)
     for text in texts:
@@ -353,19 +353,20 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
 
 
 def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
-    """With interpretBias at one each word of a sentence is read once: none
+    """With each push supplied (the supplied reading) each word of a sentence is read once: none
     twice, none left; the order is the draw's."""
     from SentenceLooks import Looks
     from test_item18_expect import read
     from taught_cut import taught_cut
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
+    # The untaught row repeated ask after its first look.
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push interpret')
     # Each word's concept reads its own row: its weight there written at one
     # by hand (the model begins it at random), so that every word is found.
     from symbol_fixtures import brought_at_one
     brought_at_one(model._concept_owner())
     run, seen = Looks.run, []
-    def observed(self, arrive, **kwargs):
-        result = run(self, arrive, **kwargs)
+    def observed(self, **kwargs):
+        result = run(self, **kwargs)
         seen.append(result)
         return result
     monkeypatch.setattr(Looks, 'run', observed)
@@ -450,8 +451,8 @@ def test_38b_the_reading_lesson_by_grades(tmp_path, monkeypatch):
     texts = ('alpha gamma', 'beta delta', 'alpha delta', 'beta gamma')
     model = nominated_lesson(tmp_path, monkeypatch, texts)
     run, seen, paths = Looks.run, [], []
-    def observed(self, arrive, **kwargs):
-        result = run(self, arrive, **kwargs)
+    def observed(self, **kwargs):
+        result = run(self, **kwargs)
         seen.append(result)
         paths.append(self)
         return result
@@ -611,7 +612,8 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     from test_item18_expect import read
     from reading_fixtures import SourceOrder
     from taught_cut import taught_cut
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut())
+    # Repeated bind left no turn for the supplied unknown word.
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push interpret')
     try:
         # 33 (a).
         registry = model.where_registry
@@ -639,8 +641,8 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         monkeypatch.setattr(SentenceLooks, 'mapped_look', watched)
         looks = []
         run = SentenceLooks.Looks.run
-        def observed(self, arrive, **kwargs):
-            result = run(self, arrive, **kwargs)
+        def observed(self, **kwargs):
+            result = run(self, **kwargs)
             looks.append(int(result.looks[0]))
             return result
         monkeypatch.setattr(SentenceLooks.Looks, 'run', observed)
@@ -679,9 +681,11 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         torch.testing.assert_close(again, first, rtol=0, atol=0)
         # 42: a supplied reading takes the word not yet known.
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        # The push of each word is supplied in the test only: the loop forces none.
+        from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
         seen = []
-        def kept(self, arrive, **kwargs):
-            result = run(self, arrive, **kwargs)
+        def kept(self, **kwargs):
+            result = run(self, **kwargs)
             seen.append(result)
             return result
         monkeypatch.setattr(SentenceLooks.Looks, 'run', kept)

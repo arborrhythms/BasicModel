@@ -147,9 +147,14 @@ class ThoughtTrialState:
         from MemoryActivity import snapshot
         self.activity = snapshot()
         self.clock = model.when_time.detach().clone()
+        self.clock_host = None if torch.compiler.is_compiling() else model.present()
         store = getattr(getattr(model, 'symbolSpace', None), 'ltm_store', None)
         # The store's count of row names: a name once issued is never reissued.
         self.store_names = None if store is None else (store, store.names_issued.detach().clone())
+        self.store_names_host = (
+            None if (store is None or torch.compiler.is_compiling() or not hasattr(store, '_names_issued_value'))
+            else store._names_issued_value()
+        )
         from Memory import STMChunks
         stm = getattr(getattr(model, 'conceptualSpace', None), 'stm', None)
         if torch.compiler.is_compiling():
@@ -183,6 +188,9 @@ class ThoughtTrialState:
         for owner, values, names in self.saved:
             if '_live_chunk_truth' in values:
                 values['_live_chunk_truth'] = values['_live_chunk_truth'].clone()
+            if '_thought_contents' in names:
+                from ThoughtChunks import _snapshot_meta_cache
+                values['_thought_meta_snap'] = _snapshot_meta_cache(owner)
 
     def restore(self, *, effects_only=False, row=None):
         if row is not None:
@@ -193,9 +201,17 @@ class ThoughtTrialState:
             departing = copy(self)
             # One global clock must not undo another stream's later thought.
             departing.clock = torch.maximum(self.clock, current.clock)
+            departing.clock_host = (
+                None if (self.clock_host is None or current.clock_host is None)
+                else max(self.clock_host, current.clock_host)
+            )
             if self.store_names is not None:
                 departing.store_names = (self.store_names[0],
                     torch.maximum(self.store_names[1], current.store_names[1]))
+                departing.store_names_host = (
+                    None if (self.store_names_host is None or current.store_names_host is None)
+                    else max(self.store_names_host, current.store_names_host)
+                )
             batch = len(self.model._what_memory()._what_slots)
             if not 0 <= int(row) < batch:
                 raise IndexError('thought departure stream is outside the active batch')
@@ -204,10 +220,12 @@ class ThoughtTrialState:
             type(self).keep((current, departing), selected)
             return
         if not effects_only:
-            self.model.set_present(self.clock)
+            self.model.set_present(self.clock if self.clock_host is None else self.clock_host)
             if self.store_names is not None:
                 store, names = self.store_names
                 store.names_issued.copy_(names)
+                if self.store_names_host is not None and hasattr(store, '_record_names_issued'):
+                    store._record_names_issued(self.store_names_host)
         if self.thought_strata is not None and not effects_only:
             from ThoughtStrata import restore
             stm, snapshot = self.thought_strata
@@ -227,6 +245,8 @@ class ThoughtTrialState:
                 owner.ensure_batch(values['_active_batch'])
                 owner._live_max_depth_host = values['_live_max_depth_host']
                 owner._thought_contents = values['_thought_contents']
+                from ThoughtChunks import _restore_meta_cache
+                _restore_meta_cache(owner, owner.state, values.get('_thought_meta_snap'))
                 continue
             # A trial may introduce a knowing carrier for the first time.
             dynamic=tuple(name for name in vars(owner) if name.startswith('_concept_')) if any(name.startswith('_concept_') for name in names) else ()
@@ -334,9 +354,18 @@ class ThoughtTrialState:
                     return {key: values[indices[key]][key] for key in keys if key in values[indices[key]]}
             return first
         chosen.clock = torch.stack([state.clock for state in states])[winners.to(states[0].clock.device)].amax(0)
+        selected_states = [states[i] for i in set(indices)] if indices is not None else states
+        chosen.clock_host = (
+            max(s.clock_host for s in selected_states)
+            if all(getattr(s, 'clock_host', None) is not None for s in selected_states) else None
+        )
         if chosen.store_names is not None:
             chosen.store_names = (chosen.store_names[0],
                 torch.stack([state.store_names[1] for state in states])[winners.to(chosen.store_names[1].device)].amax(0))
+            chosen.store_names_host = (
+                max(s.store_names_host for s in selected_states)
+                if all(getattr(s, 'store_names_host', None) is not None for s in selected_states) else None
+            )
         if indices is None:
             chosen.activity = states[0].activity
         else:
@@ -349,9 +378,24 @@ class ThoughtTrialState:
             # generated field. Select the field by identity below, then let
             # publish rebuild its codes and inventory addresses together.
             field_carrier = '_concept_activations' in values
-            chosen.saved.append((owner, {name: rows([item[name] for item in alternatives], name)
-                for name in values if not (field_carrier and name.startswith('_concept_'))
-                and all(name in item for item in alternatives)}, names))
+            merged = {name: rows([item[name] for item in alternatives], name)
+                      for name in values if not (field_carrier and name.startswith('_concept_'))
+                      and name != '_thought_meta_snap'
+                      and all(name in item for item in alternatives)}
+            if '_thought_contents' in values:
+                if indices is None:
+                    merged['_thought_meta_snap'] = values.get('_thought_meta_snap')
+                else:
+                    merged_snap = {}
+                    for r in range(batch):
+                        win_snap = alternatives[indices[r]].get('_thought_meta_snap')
+                        if win_snap and r in win_snap:
+                            merged_snap[r] = win_snap[r]
+                        else:
+                            merged_snap = None
+                            break
+                    merged['_thought_meta_snap'] = merged_snap
+            chosen.saved.append((owner, merged, names))
         if chosen.thought_strata is not None:
             if indices is not None:
                 chosen.thought_strata = (chosen.thought_strata[0],

@@ -17,13 +17,13 @@ def test_space_is_a_native_percept(tmp_path, monkeypatch, eager_reading):
     spaces = []
     run = Looks.run
 
-    def observed(path, arrive, **kwargs):
+    def observed(path, **kwargs):
         field = model.perceptualSpace._forward_input
         ids, spans = field['native_indices'][0], field['native_part_spans'][0]
         store = field['percept_store']
         spaces.append([(lo, hi) for pid, (lo, hi) in zip(ids.tolist(), spans.tolist(), strict=True)
                        if pid >= 0 and store.bytes_for(pid) == b' '])
-        return run(path, arrive, **kwargs)
+        return run(path, **kwargs)
 
     monkeypatch.setattr(Looks, 'run', observed)
     try:
@@ -84,7 +84,9 @@ def test_production_operands_are_available_before_the_answer_is_scored(tmp_path,
     from Output import emitted_meanings
     import WholePaths
 
-    model = model_for(tmp_path, monkeypatch)
+    # The untaught places grammar can repeat bind before both operands arrive.
+    from test_item18_expect import CANONICAL_READING
+    model = model_for(tmp_path, monkeypatch, rules=CANONICAL_READING)
     try:
         nominate(model, ('say', 'Felix', 'say Felix'))
         owner = model._concept_owner()

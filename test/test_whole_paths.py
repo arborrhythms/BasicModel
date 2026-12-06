@@ -441,7 +441,7 @@ def test_output_departure_runs_only_the_last_stage(monkeypatch):
         inputSpace=NS(data=NS(has_supervised_outputs=True)),
         # The stub path takes no operator; its cost of not trying is not
         # what is measured here.
-        languageSpace=NS(operator_cost=1., not_trying_cost=0., _generate_binary_ops=(), _generate_unary_ops=()))
+        languageSpace=NS(operator_cost=1., not_trying_cost=2., _generate_binary_ops=(), _generate_unary_ops=()))
     __import__('clock_fixtures').install(model, 7)
     before = ThoughtTrialState(model)
     registry = Error(row_mask=active)
@@ -467,7 +467,9 @@ def test_output_departure_runs_only_the_last_stage(monkeypatch):
                 thought_round=torch.tensor([-1]), output_round=torch.tensor([0]))
     path = finish(model, (), 0, active, base=base, draw=draw, trust=1.)
     assert len(calls) == 1 and path.observation['record'] is base.observation['record']
-    assert path.parts.tolist() == [[2.,0.,1.]]
+    # MAX_N is 2 here: the path took no operator, which adds MAX_N to its
+    # first part, and its answer's error 1 stands times MAX_N.
+    assert path.parts.tolist() == [[4.,0.,2.]]
 
 
 def test_no_concluded_answer_has_no_occupied_role_or_surface(tmp_path, monkeypatch, eager_reading):
@@ -689,18 +691,14 @@ def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
     config = Path(Models.__file__).resolve().parents[1] / 'data/XOR_grammar.xml'
     model, _, data = _fresh_model(str(config))
     force_absolute_reading(model)
-    chooser = model._stm_reducer()
-    interpret = chooser.choose_interpret
-    from reading_fixtures import SourceOrder
+    from reading_fixtures import SourceOrder, push_where_offered
     class RightFirst(SourceOrder):
         def positions(self, forms, spans):
             return [row[::-1] for row in super().positions(forms, spans)]
     # The words are read right first (a supplied reading).
     monkeypatch.setattr(model, '_attention_supplied_reading', RightFirst(), raising=False)
 
-    def read(word, allowed, **options):
-        options['replay_action'] = allowed.long()
-        return interpret(word, allowed, **options)
+    push_where_offered(model, monkeypatch)
 
     captured = []
     program = model._parse_program
@@ -710,7 +708,6 @@ def test_numeric_grammar_replays_reverse_word_arrivals(monkeypatch):
             captured.append((result[0].tolist(), result[1].tolist()))
         return result
 
-    monkeypatch.setattr(chooser, 'choose_interpret', read)
     monkeypatch.setattr(model, '_parse_program', capture)
     try:
         inputs, targets, *_ = next(iter(data.data_loader(split='validation', num_streams=4)))

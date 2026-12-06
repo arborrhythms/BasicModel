@@ -33,17 +33,43 @@ _SERIAL_CONFIG = os.path.join(
     _DATA_DIR, "MM_ltm_consolidation_serial_fixture.xml")
 _DEFAULTS = os.path.join(_DATA_DIR, "model.xml")
 
+#: The operators the controlled reading of ``_SERIAL_CONFIG`` runs, named as
+#: a unit and not in the order they are learned (``Assessment.operator_order``;
+#: Alec, 2026-12-05, tests may name their operators). A sentence is composed
+#: only by the compose loop, whose rule a round takes from the menu: the one
+#: compose rule the controlled reading takes is ``verb``. An untaught model
+#: offered the others takes a rule round after round (``bind`` over its one
+#: word opens a reference no supplied truth may assert), and offered the
+#: thought operators concludes from what it read and writes that among the
+#: truths. Every other operator runs.
+CONTROLLED_READING = ('* -done -modifier -lower -part -equal -bind -conjunction -disjunction -sign'
+                      ' -ask -query -not -isTrue -exist -isPart -isEqual -infer -intuit -implies -gain')
 
-def _make_model(config, *, stateless=None, identified_input=True):
-    if stateless is not None:
+
+def _with_language(text, rules):
+    """The configuration ``text`` with ``rulesAvailable`` set to ``rules``."""
+    return text.replace('</language>', f'  <rulesAvailable>{rules}</rulesAvailable>\n    </language>', 1)
+
+
+def _make_model(config, *, stateless=None, identified_input=True, serial_rules=CONTROLLED_READING):
+    if stateless is not None or config == _SERIAL_CONFIG:
         from pathlib import Path
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'ltm.xml'
-            text = Path(config).read_text().replace('<architecture>',
-                f'<architecture><stateless>{str(stateless).lower()}</stateless>', 1)
+            text = Path(config).read_text()
+            if stateless is not None:
+                text = text.replace('<architecture>',
+                    f'<architecture><stateless>{str(stateless).lower()}</stateless>', 1)
+            if config == _SERIAL_CONFIG:
+                text = _with_language(text, serial_rules)
             path.write_text(text)
-            return _make_model(str(path), identified_input=identified_input)
+            return _build_model(str(path), identified_input=identified_input,
+                                controlled=config == _SERIAL_CONFIG)
+    return _build_model(config, identified_input=identified_input, controlled=False)
+
+
+def _build_model(config, *, identified_input, controlled):
     import Models
     import Language
     from util import init_config
@@ -54,7 +80,7 @@ def _make_model(config, *, stateless=None, identified_input=True):
         m, _ = Models.BasicModel.from_config(config)
     Models.TheData.load("xor")
     m.eval()
-    if config == _SERIAL_CONFIG:
+    if controlled:
         # This provisioning fixture asserts fully resolved idea rows. Supply
         # its vocabulary's objects before reading; the close never mints them.
         import xml.etree.ElementTree as ET
@@ -66,7 +92,9 @@ def _make_model(config, *, stateless=None, identified_input=True):
             admit(m, form) for form in dict.fromkeys(' '.join(texts + ['hello world loving there']).split()))
         m._fixture_admitted_definitions = tuple(m.symbolSpace.ltm_store.relations('definition').tolist())
         # Storage/provenance fixtures require a completed parse. Exercise
-        # real operators with one controlled binary choice and eligible STOP.
+        # real operators with one controlled binary choice and eligible STOP:
+        # the loop's round takes the rule (CONTROLLED_READING names it), and
+        # these scores decide where it may stand and which variant it takes.
         chooser = m.symbolSpace.languageLayer.operation_layer.chooser
         def binary(x, candidates, *_args, **_kwargs):
             scores = x.new_full(candidates.shape[:-1], -1e6)
@@ -122,8 +150,10 @@ class TestConstruction(unittest.TestCase):
         store = ss.ltm_store
         # NOT in self.layers (keeps it OUT of the Reset cascade) ...
         self.assertNotIn(store, list(ss.layers))
-        # ... but IS a registered submodule (its buffers ride the state_dict).
-        self.assertTrue(any(mod is store for mod in ss.modules()))
+        self.assertIs(m.ltm, store)
+        # ... owned as a submodule on BasicModel and only referenced by SymbolSpace.
+        self.assertTrue(any(mod is store for mod in m.modules()))
+        self.assertFalse(any(mod is store for mod in ss.modules()))
 
 
 # -- Change 3 (FU1+FU2): real-parse XML truthSet provisioning --------------
@@ -381,8 +411,8 @@ class TestSurviveResetAndPersistence(unittest.TestCase):
         sd = m.state_dict()
         for suffix in ("slots", "percept_layout", "trust", "referent", "activity", "count"):
             self.assertIn(
-                f"symbolSpace.subspace.ltm_store.{suffix}", sd,
-                f"ltm_store.{suffix} must ride the state_dict")
+                f"ltm.{suffix}", sd,
+                f"ltm.{suffix} must ride the state_dict")
 
     def test_save_load_roundtrip(self):
         from Memory import LTM0 as T
@@ -523,10 +553,15 @@ class TestTruthLayerLtmView(unittest.TestCase):
 
     def test_attach_does_not_duplicate_store_in_state_dict(self):
         m = _make_model(_ON_CONFIG)
-        keys = [k for k in m.state_dict() if 'ltm_store' in k]
+        keys = [k for k in m.state_dict() if k.startswith('ltm.')]
         self.assertTrue(keys)
         self.assertFalse(
-            any('truth_layer' in k for k in keys),
+            any(k.startswith('symbolSpace.') and 'ltm_store' in k
+                for k in m.state_dict()),
+            "symbolSpace must reference model.ltm without registering ltm_store")
+        self.assertFalse(
+            any('truth_layer' in k for k in m.state_dict()
+                if 'ltm' in k or 'slots' in k),
             "attach_ltm must not re-register the store under truth_layer")
 
     def test_sync_materializes_nonzero_rows_only(self):

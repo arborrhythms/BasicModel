@@ -395,6 +395,10 @@ Standing rules:
 - **1.3. A shared `extend()`** (built after item 1.2; [the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
    major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
    compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
+   **Integration with the item 1.4 branch, 2026-12-06:** nothing to merge. `origin/item1-3`
+   (`0584c3e56c`, 2026-11-29) is already contained in `item1-4-single-stage`; nothing of item
+   1.3 was built or changed in the item 1.4 work of 2026-12-05 and 2026-12-06. Item 1.3 tests
+   its own integration.
    Every grammatical operator has its forward and inverse action on points, and the conceptual
    hierarchy has one shared operation, `extend(point)`, which lights the lower orders down to the
    basic phenomena from a point that need have no stored concept row: *the unicorn ran* is
@@ -628,6 +632,28 @@ Standing rules:
       sweep limit since 1.4 if still reproducible, and time/address 1.4's untimed full/learned
       first Pi, un-sparsified Sigma with admission, and item 1 hot spots toward the 20 sent/s
       M4 Max goal.
+   - **Merged into the item 1.4 branch, 2026-12-06 (`origin/item1-2` at `b266869fdc` into
+     `item1-4-single-stage` after step 2 of the push/interpret plan, `34cc7be4af`); the merged
+     tree imports and is otherwise untested: item 1.2 tests its own integration.** Ten conflict
+     hunks in five files, resolved so:
+     - `bin/Memory.py`: item 1.2's shared tags (`OCCURRENCE, SYMBOL, RELATION` 1, 2, 3;
+       `IDENTITY_REF, ACTION` 4, 5). Its `LOOK = 6` is not kept: step 2 removed the `LOOK` chunk.
+     - `bin/Language.py`: item 1.2's edit of `interpret_at_look` is not kept: step 2 removed it
+       with `choose_interpret` and `interpretBias`.
+     - `bin/Models.py`: the compiled sentence regions are built with item 1.2's
+       `_compile_region`; the look's region is `look_and_spread`
+       (`Looks._look_and_spread_core`), not `look_interpret_and_spread`.
+     - `bin/FragmentRead.py`: item 1.2's decision cache is kept, reading the round's `pushed`
+       and `word` columns where it read `interpreted`.
+     - `bin/SentenceLooks.py` (six hunks): the loop body is step 2's (push, the look's buffer
+       in the loop's state). Kept from item 1.2: `_body` with `has_word_rule` and
+       `has_close_rule` (the rule step is skipped where no row took a rule, with
+       `_round_branch_hint`, and an eager round takes the grammar's result without the
+       `torch.where`), `in_place` history writes, `rounds_run`, the one host read after the
+       loop (over `pushed` where it was `interpreted`), and the compiled look region called as
+       `s.look_fn`. **Not ported: `has_look`** (skipping the look step at a round where no row
+       looks). Step 2's rounds that push make no look, so this is worth porting; it is speed
+       only. The receipts are written out of place, as before item 1.2.
    - **Already landed in 1.2 (`3f816b5243` + `77dfa7626c`):** `_closure_plan` in eager runs;
      `PerceptBank` moved to `PartSpace` and unified with image occurrences; one sentence per row
      (`packSentences`, the sentence-position loop, `saved_sentence_values`, and thought-logits

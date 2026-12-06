@@ -6,16 +6,38 @@ import torch
 pytestmark = pytest.mark.assessment_rung(1)
 
 
-def lesson(tmp_path, monkeypatch):
+#: Operators named as a unit and not in the order they are learned
+#: (``Assessment.operator_order``): every one but ``done`` and the unary
+#: rules. A model that has learned no grammar, offered a unary, takes it
+#: round after round until its turns are spent (Alec, 2026-12-05: "Babies
+#: babble."); nothing but the budget and learning bounds that. A test of
+#: reading on such a model names these.
+READING = '* -done -ask -non -lift -lower_unary -sign'
+#: ``READING`` less what an untaught row of the canonical model was also seen
+#: to take round after round over one word: ``bind`` (one operand off the
+#: stack, the other an identity the situation holds) and ``swap`` (alone, or
+#: in turn with a marker). A grammar that declares the markers (unary rules)
+#: leaves out ``marker`` too.
+CANONICAL_READING = READING + ' -bind -swap'
+#: ``READING`` for the ladder grammar (``data/ladder.grammar``), whose compose
+#: unaries are ``non`` and ``null``, and whose ``bind`` takes one operand off
+#: the stack (its other is an identity the situation holds), so it too can be
+#: taken round after round over one word: every operator but ``done`` and those.
+LADDER_READING = '* -done -non -null -bind'
+
+
+def lesson(tmp_path, monkeypatch, rules=None):
     """The small canonical model of the lessons. Its 128 concept rows give
     order one the rows of its reserved concepts and the concepts that give
     a full list room, and order two the columns raised for mutual
-    parthood."""
+    parthood. ``rules``: the operators that run (``rulesAvailable``), the
+    default where not given."""
     from test_compiled_word_chunk import _tiny_canonical_model
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=128, training_overrides={'reconstructionPlacement': 'eager'})
+        concept_rows=128, training_overrides={'reconstructionPlacement': 'eager'},
+        language_overrides=None if rules is None else {'rulesAvailable': rules})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     return model
@@ -72,6 +94,8 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         from reading_fixtures import SourceOrder
         # The words are read in their order (a supplied reading).
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        # The push of each word is supplied in the test only: the loop forces none.
+        from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
         looks, extents = [], []
         forecast, write = LookForecast.forecast, ConceptSpread.write_look
         def forecast_extent(self, extent, looked=None, **kwargs):

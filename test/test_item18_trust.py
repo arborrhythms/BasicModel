@@ -32,10 +32,11 @@ def _reads_and_closes(model, word):
 
 
 @pytest.fixture
-def truth_model(eager_reading, monkeypatch):
-    from test_ltm_consolidation import _make_model, _SERIAL_CONFIG
+def truth_model(eager_reading, monkeypatch, request):
+    from test_ltm_consolidation import _make_model, _SERIAL_CONFIG, CONTROLLED_READING
     from taught_cut import present
-    model = _make_model(_SERIAL_CONFIG, identified_input=False)
+    model = _make_model(_SERIAL_CONFIG, identified_input=False,
+                        serial_rules=getattr(request, 'param', CONTROLLED_READING))
     model._ltm_provisioned = True
     model._fixture_read_pairs = []
     store = model.symbolSpace.ltm_store
@@ -188,7 +189,9 @@ def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(tr
 
 
 @pytest.mark.usefixtures('taught_models')
-@pytest.mark.parametrize('conversation', (False, True))
+@pytest.mark.parametrize(('conversation', 'truth_model'),
+    [(False, 'attend push interpret conjunction'), (True, 'attend interpret conjunction')],
+    indirect=['truth_model'], ids=['False', 'True'])
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
     from Extension import Context, Node
     from Language import AskLayer
@@ -198,20 +201,8 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     model = truth_model
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     owner._trust = 1.
-    names = [rule.method_name for rule in model.languageSpace._compose_binary_rules]
-    selected = names.index('conjunction')
-    # Supply conjunction as this trust fixture's reading, including exploration.
-    # Finite low scores still permit departures to other binary operators.
-    # The two repeated words have one object and a nonempty intersection.
-    def binary(x, candidates, *_args, **kwargs):
-        scores = x.new_full(candidates.shape[:-1], -torch.inf)
-        indices = kwargs.get('op_indices')
-        if indices is None:
-            scores[..., selected] = 0.
-        else:
-            scores = torch.where(indices == selected, 0., scores)
-        return x.new_full((*x.shape[:2], 1), 1e6), scores
-    monkeypatch.setattr(model.symbolSpace.languageLayer.operation_layer.chooser, 'score_binary', binary)
+    # The serial fixture normally excludes conjunction. Name it on the loop's
+    # menu so the two occurrences are intersected on either training path.
     closed = []
     write = store.write_clause
     def observed(clause, **kwargs):
@@ -229,6 +220,8 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     row = model._lesson_rows
     assert len(store) == row + 1 and len(closed) == 1
     clause = closed[0]
+    root, = clause.meaning.extension
+    assert root.context.name == 'conjunction' and len(root.children) == 2
     certainty = max(clause.evidence)
     assert certainty > 0
     assert store.row(row)['trust'] == pytest.approx(0. if conversation else certainty)
@@ -236,8 +229,6 @@ def test_51_training_and_serving_keep_the_same_open_answer_and_different_authori
     complete = reader.best_match(clause.meaning, max_records=8, work=QueryWorkBudget(128))
     assert (complete['support_true'], complete['support_false']) == pytest.approx(
         (0., 0.) if conversation else (certainty, 0.))
-    root, = clause.meaning.extension
-    assert root.context.name == 'conjunction' and len(root.children) == 2
     ask, context = AskLayer(), Context(name='ask', open=True)
     hole = Node(ask.compose_extend(root.children[1].field, context=context),
                 (root.children[1],), ask, context)

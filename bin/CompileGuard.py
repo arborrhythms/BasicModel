@@ -46,8 +46,12 @@ def percept_arrival_phase(args, kwargs):
 
 
 def compose_choice_phase(args, kwargs):
-    """The native word loop and sentence close have distinct legal menus."""
-    return kwargs.get('closing', False)
+    """The native word loop and sentence close have distinct legal menus,
+    and so have a round for the one rule the loop took (``only_rule``) and
+    a reading of what a round could take (``legality``): each is a graph of
+    its own."""
+    return (bool(kwargs.get('closing', False)), kwargs.get('only_rule') is not None,
+            bool(kwargs.get('legality', False)))
 
 
 def carried_state_phase(args, kwargs):

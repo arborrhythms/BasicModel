@@ -753,9 +753,9 @@ def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_pa
         banks = []
         from SentenceLooks import Looks
         run = Looks.run
-        def kept(self, arrive, **kwargs):
+        def kept(self, **kwargs):
             try:
-                return run(self, arrive, **kwargs)
+                return run(self, **kwargs)
             finally:
                 banks.append(model.perceptualSpace.sentence_bank())
         monkeypatch.setattr(Looks, 'run', kept)
@@ -767,7 +767,7 @@ def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_pa
         V = int(model._concept_owner().nVectors)
         for t, decision in enumerate(path.decisions):
             index = int(decision['index'][0])
-            print(dict(look=t, index=index, interpreted=bool(decision['interpreted'][0]),
+            print(dict(look=t, index=index, pushed=int(decision['word'][0]),
                        where=[round(v, 4) for v in decision['where'][0].tolist()],
                        code_columns=decision['code'][0].nonzero().flatten().tolist(),
                        request_rows_asked=decision['request'][:, 0, 0].nonzero().flatten().tolist()))
@@ -777,8 +777,7 @@ def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_pa
             if index >= 0:
                 assert torch.equal(decision['where'][0], wires[0, index])
                 assert torch.equal(decision['code'][0], code[0, index])
-        print(dict(accepted=path.walk.accepted.int().tolist(), looks=len(path.decisions),
-                   interpret_bias=getattr(path.walk.chooser, 'interpret_bias', None)))
+        print(dict(accepted=path.walk.accepted.int().tolist(), looks=len(path.decisions)))
         assert path.decisions
     finally:
         model.End()
@@ -841,7 +840,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
         V = int(owner.nVectors)
         rows, starts = [], []
         run = Looks.run
-        def probe(self, arrive, **kwargs):
+        def probe(self, **kwargs):
             bank = model.perceptualSpace.sentence_bank(self.sid)
             if bank is not None and not rows_done[0]:
                 rows_done[0] = True
@@ -872,7 +871,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
                                       returned_taken=bool(torch.isfinite(returned[p]))
                                       and int(returned.argmax()) == p)
                     rows.append(record)
-            return run(self, arrive, **kwargs)
+            return run(self, **kwargs)
         monkeypatch.setattr(Looks, 'run', probe)
         rows_done, text_now = [False], [None]
         texts = tuple(dict.fromkeys(lesson))

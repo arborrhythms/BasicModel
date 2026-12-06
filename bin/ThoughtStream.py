@@ -39,7 +39,7 @@ def materialize(result):
         # before storing its meaning, whose open slots correctly carry zero trust.
         meaning = fill(meaning, evidence, witnesses=evidence.get('witnesses', ()),
                        operation=result.semantic_id)
-    if int(meaning.role_mask.sum()) == 2:
+    if sum(meaning.role_mask_flags()) == 2:
         meaning = replace(meaning, sentence_kind='relation')
     data = bindings(meaning)
     data['_producing_operation'] = result.semantic_id
@@ -63,8 +63,7 @@ def query_pattern(goal, kind, left, right, values=None, excluded=()):
     roles = goal.roles.clone()
     if values is not None:
         roles[0] = values.to(roles)
-    mask = goal.role_mask.clone()
-    mask[0], mask[2] = left is not None, right is not None
+    mask = (left is not None, goal.role_mask_flags()[1], right is not None)
     data = bindings(goal)
     data['_query_relation'] = kind
     data['_query_exclude'] = tuple(excluded)
@@ -86,10 +85,17 @@ def candidates(registry, root, active, current, records, descriptions=(), *, stm
     if not names:
         return ()
     if hasattr(owner, 'rule_available') and hasattr(owner, 'rule_names'):
-        idx_t = owner.rule_available.new_tensor(
-            [owner.rule_names.index(name) for name in names], dtype=torch.long)
-        flags = owner.rule_available.index_select(0, idx_t).tolist()
-        running = {name for name, flag in zip(names, flags) if flag}
+        avail = owner.rule_available
+        cache = getattr(owner, '_rule_available_host_cache', None)
+        if cache is None or cache[0] != id(avail) or cache[1] != avail._version:
+            cache = (id(avail), avail._version, tuple(bool(x) for x in avail.tolist()))
+            owner._rule_available_host_cache = cache
+        name_to_idx = getattr(owner, '_rule_name_index', None)
+        if name_to_idx is None:
+            name_to_idx = {n: i for i, n in enumerate(owner.rule_names)}
+            owner._rule_name_index = name_to_idx
+        flags = cache[2]
+        running = {name for name in names if flags[name_to_idx[name]]}
     else:
         running = {name for name in names if bool(owner.runs(name))}
     return tuple(request for request in requests if request.semantic_id in running)
@@ -538,7 +544,7 @@ def write(model, meaning, *, row, _active=None, _bound=None):
             return item
         from Meaning import ConceptualMeaning
         original = meaning
-        meaning = ConceptualMeaning(meaning.roles, meaning.role_mask,
+        meaning = ConceptualMeaning(meaning.roles, meaning.role_mask_flags(),
             **{key: remap(value) for key, value in meaning.metadata().items()})
         active.remove(id(original))
     else:

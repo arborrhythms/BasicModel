@@ -105,11 +105,20 @@ def build_model(config=None):
 
 
 @pytest.mark.usefixtures('taught_models')
-def test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention(tmp_path, eager_reading):
+def test_the_ordinary_vp_composes_by_supplied_looks_that_are_charged(tmp_path, monkeypatch, eager_reading):
+    """With the looks supplied in reading order the math-chain model loads
+    and trains: the words arrive by looks and are composed, and the looks
+    are charged to the meters. (Every operation counts against the budget,
+    Alec 2026-12-05; ``attentionBudget`` 0, which once composed with nothing
+    spent, now chooses no operation.)"""
     from MathChainTraining import present
-    config = tmp_path / 'zero.xml'
-    config.write_text((ROOT / 'data/MM_math_chain.xml').read_text().replace(
-        '<attentionBudget>32</attentionBudget>', '<attentionBudget>0</attentionBudget>'))
+    from reading_fixtures import read_in_source_order
+    from test_ltm_consolidation import _with_language
+    # The untaught math reader repeated marker and lift. Give this VP lesson
+    # its ordinary verb rule and supply the reading it charges to the meters.
+    config = tmp_path / 'math.xml'
+    config.write_text(_with_language((ROOT / 'data/MM_math_chain.xml').read_text(),
+                                     'attend push interpret verb'))
     model = build_model(config)
     data = model.inputSpace.data
     texts, labels, addresses = flatten(MathChainCorpus().counting()[:2], supplied=False)
@@ -120,10 +129,10 @@ def test_zero_budget_loads_and_trains_the_ordinary_vp_without_attention(tmp_path
     def observe(model, *_args):
         observations.append((int(model.inputSpace._word_active_mask.sum()),
                              bool(model._tensor_pushed_ideas.abs().any())))
-        assert model._attention_words is None
-        assert all(meter.spent == 0 for meter in model._attention_meters)
+        assert model._attention_words is not None
+        assert sum(meter.spent for meter in model._attention_meters) > 0
     try:
-        assert model.attention_budget == 0
+        read_in_source_order(model, monkeypatch)
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms
         nominated_forms(model, texts)

@@ -178,7 +178,7 @@ def taken(walked, b):
         if kind is None or int(kind[b]) < 0:
             continue
         words = decision['fragment'][b].nonzero().flatten().tolist()
-        found[int(decision['index'][b])] = (int(kind[b]), tuple(words))
+        found[int(decision['word'][b])] = (int(kind[b]), tuple(words))
     return found
 
 
@@ -263,8 +263,11 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
     W = int(bank.token.max()) + 1 if bank.token.numel() else 0
     idea_error = [[] for _ in range(B)]
     kind_error = [[] for _ in range(B)]
-    for b in present.nonzero().flatten().tolist():
-        path = int(selected[b])
+    present_rows = present.nonzero().flatten().tolist()
+    selected_rows = selected.tolist() if present_rows else ()
+    decision_cache = {}
+    for b in present_rows:
+        path = int(selected_rows[b])
         walked = looks[path] if path < len(looks) else None
         if walked is None or taken(walked, b):
             continue
@@ -274,9 +277,18 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
         slots = list(orders[b])
         if len(slots) != len(program.leaves):
             continue
-        # The round whose look took each word.
-        rounds = {int(d['index'][b]): d['round'] for d in walked.decisions
-                  if bool(d['interpreted'][b]) and 'round' in d}
+        # The round whose look took each word pushed: the last look at it.
+        cached = decision_cache.get(id(walked))
+        if cached is None:
+            entries = [d for d in walked.decisions if 'round' in d]
+            pushed = torch.stack([d['pushed'].bool() for d in walked.decisions]).tolist() if walked.decisions else []
+            words = torch.stack([d['word'].long() for d in walked.decisions]).tolist() if walked.decisions else []
+            idxs = torch.stack([d['index'].long() for d in entries]).tolist() if entries else []
+            cached = (pushed, words, [(d['round'], idxs[k]) for k, d in enumerate(entries)])
+            decision_cache[id(walked)] = cached
+        marks, words, entries = cached
+        pushed = {word_row[b] for mark_row, word_row in zip(marks, words) if mark_row[b]}
+        rounds = {idx_row[b]: rnd for rnd, idx_row in entries if idx_row[b] in pushed}
         for at, words, name in constituents(language, program, slots):
             k = by_operation.get(name)
             if k is None:
@@ -291,7 +303,7 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
             if r is None:
                 continue
             # Which fragment is taught whether or not the fragments run yet.
-            scores = walked.round_column('scores')[b, r, 2:]
+            scores = walked.round_column('scores')[b, r, 2:2 + len(names)]
             kind_error[b].append(-torch.log_softmax(scores, -1)[k])
     for name, errors, category, baseline in (
             ('expectation.fragment', idea_error, 'expectation', 1.),

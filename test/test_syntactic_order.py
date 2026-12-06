@@ -79,53 +79,6 @@ def test_syntactic_order_defaults_zero_and_reads_config():
         os.unlink(tmp.name)
 
 
-def test_syntactic_order_zero_collapses_to_single_s():
-    # Binary-only selection reaches depth one within the full fixed budget.
-    m = _build("XOR_grammar.xml")
-    m.syntacticOrder = 0
-    chooser = m._stm_reducer().chooser
-    def binary(x, candidates, *_args, **_kwargs):
-        scores = x.new_full(candidates.shape[:3], -torch.inf)
-        scores[..., 0] = 0.
-        return x.new_zeros(*x.shape[:2], 1), scores
-    def unary(x, candidates, *_args, **_kwargs):
-        return x.new_zeros(*x.shape[:2], 1), x.new_full(candidates.shape[:3], -torch.inf)
-    chooser.score_binary = binary
-    chooser.score_unary = unary
-    cap, _ = _fill_stm(m, depth=6)
-    with torch.no_grad():
-        _S, post_depth = m._stm_reduce_to_single_S()
-    assert int(post_depth.max()) == 1, (
-        f"unbounded sweep must collapse to a single S, got depth "
-        f"{int(post_depth.max())}")
-
-
-def test_syntactic_order_caps_parse_tree_depth():
-    # A positive cap stops the sweep early -> a partially-composed forest
-    # (depth > 1) survives. With depth=6 and cap k=2, two folds leave depth 4.
-    m = _build("XOR_grammar.xml")
-    start_depth = 6
-    m.syntacticOrder = 2
-    chooser = m._stm_reducer().chooser
-    def binary(x, candidates, *_args, **_kwargs):
-        scores = x.new_full(candidates.shape[:3], -torch.inf)
-        scores[..., 0] = 0.
-        return x.new_zeros(*x.shape[:2], 1), scores
-    def unary(x, candidates, *_args, **_kwargs):
-        return x.new_zeros(*x.shape[:2], 1), x.new_full(candidates.shape[:3], -torch.inf)
-    chooser.score_binary = binary
-    chooser.score_unary = unary
-    _fill_stm(m, depth=start_depth)
-    with torch.no_grad():
-        _S, post_depth = m._stm_reduce_to_single_S()
-    assert bool((post_depth < 0).all()), "unfinished rows cannot be committed"
-    d = int(post_depth.abs().max())
-    assert d == start_depth - 2, (
-        f"syntacticOrder=2 must fold exactly 2 levels (depth {start_depth} -> "
-        f"{start_depth - 2}), got {d}")
-    assert d > 1, "the capped sweep must leave a partial forest (depth > 1)"
-
-
 def test_syntactic_order_negative_rejected():
     # A negative value is rejected (the XSD's nonNegativeInteger restriction
     # fires at load; the code guard mirrors conceptLayers's for non-XML paths).

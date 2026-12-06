@@ -35,8 +35,7 @@ def test_explicit_brackets_label_student_waits_and_wrong_folds_without_replacing
     attempted = torch.zeros(1, 25, dtype=torch.bool)
     attempted[0, [0, 3, 6]] = True
     program = SimpleNamespace(leaves=torch.eye(4)[:3], actions=torch.tensor([0, 1, 0]),
-        student_states=capture.sentence(0, torch.arange(3), width=3,
-            closing_base=9, closing_width=16, attempted=attempted))
+        student_states=capture.sentence(0, torch.arange(3), attempted=attempted))
     lesson = dict(tree=['sum', 0, ['sum', 1, 2]], waits=True)
     states = constituent_examples(language, program, lesson['tree'])
     assert [state['target'] for state in states] == [-1, -1, -1]

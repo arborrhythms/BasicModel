@@ -114,7 +114,7 @@ def main():
             if kwargs.get('admit') and all(word in atoms for word in current.get('fields', ())):
                 chart = model._concept_owner().components._ready()
                 start, end = chart.meaning_start, chart.content_width
-                sources = model._derivation_program(int(sid))[0]
+                sources = model._parse_program(int(sid))[0]
                 for b, word in enumerate(current['fields']):
                     program = result['entries'][b]
                     if program is None:

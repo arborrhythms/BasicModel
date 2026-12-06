@@ -19,9 +19,9 @@ def recorded(model, monkeypatch):
     reads, arrivals, choices, opened = [], [], [], []
     units, run, choose, attend = RequestRead.units, Looks.run, Looks._choose_round, SentenceLooks.attend
 
-    def chosen(self, state, rounds, inputs, held_stack):
-        result = choose(self, state, rounds, inputs, held_stack)
-        choices.append(dict(reads=len(reads), rows=result[3].detach().clone(),
+    def chosen(self, state, rounds, inputs, held_stack, *slots):
+        result = choose(self, state, rounds, inputs, held_stack, *slots)
+        choices.append(dict(reads=len(reads), arrivals=len(arrivals), rows=result[3].detach().clone(),
                             stack=None if held_stack is None else tuple(v.detach().clone() for v in held_stack)))
         return result
 
@@ -37,20 +37,25 @@ def recorded(model, monkeypatch):
                           units=result.detach().clone()))
         return result
 
-    def looked(self, arrive, stack=None, **kwargs):
+    def looked(self, stack=None, **kwargs):
         if stack is None or self.compose_state is None:
-            return run(self, arrive, stack=stack, **kwargs)
+            return run(self, stack=stack, **kwargs)
         # Each round of the loop hands its word to the grammar
         # (``Looks.compose_state``); the STM it returns is the stack that
         # arrival left.
-        opened, packed, closed, record = self.compose_state
+        opened, packed, closed, record, take, *rounds = self.compose_state
         def arrived(*args):
             advanced, receipt = packed(*args)
             arrivals.append((len(reads), tuple(v.detach().clone() for v in advanced[2][0])))
             return advanced, receipt
-        self.compose_state = opened, arrived, closed, record
+        def taken(*args):
+            # A round that took a rule leaves the stack as an arrival does.
+            advanced = take(*args)
+            arrivals.append((len(reads), tuple(v.detach().clone() for v in advanced[2][0])))
+            return advanced
+        self.compose_state = opened, arrived, closed, record, taken, *rounds
         arrivals.append((0, tuple(v.detach().clone() for v in stack())))
-        return run(self, arrive, stack=stack, **kwargs)
+        return run(self, stack=stack, **kwargs)
 
     monkeypatch.setattr(RequestRead, 'units', read_units)
     monkeypatch.setattr(Looks, 'run', looked)
@@ -91,6 +96,10 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
         assert reader.stack_weight.shape[1] == STMChunks.request_width(*reader.stack)
         assert not reader.stack_weight.any()
         reads, arrivals, choices, opened = recorded(model, monkeypatch)
+        # The subject is the looks: each round is supplied, and takes no
+        # rule (a round that takes one changes the stack with no arrival).
+        from reading_fixtures import take_no_rule
+        take_no_rule(model, monkeypatch)
         stacks = {}
         for text in ('alpha gamma', 'beta gamma'):
             for kept in (reads, arrivals, choices, opened):
@@ -99,20 +108,23 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             # One open look, before any round: no read and no choice yet.
             assert opened == [dict(reads=0, choices=0)], opened
             # A read is made where a round took a look, and at no other
-            # round: the round that takes done makes none.
+            # round: pure-rule and done rounds make none.
             looks = [c for c in choices if bool(c['rows'].any())]
             assert len(reads) == len(looks) >= 2, (text, len(reads), len(looks))
             assert all(entry['stack'] is not None for entry in reads)
-            # The stack read at each look is the last one an arrival left
-            # before that look (at the first, the sentence's beginning). A
+            # The stack read at each look is the last one an arrival or a
+            # round's rule left before it (at the first, the sentence's
+            # beginning). A
             # look's own slot is off the stack, so the stack as the request
             # reads it (request_view) is the arrivals'.
             for k, entry in enumerate(reads):
                 last = [held for at, held in arrivals if at <= k][-1]
                 assert torch.equal(STMChunks.request_view(entry['stack']), STMChunks.request_view(last)), (text, k)
-            # So is the stack each round's choice reads.
+            # So is the stack each round's choice reads: the last an
+            # arrival or a rule left before the choice (a push is the first
+            # thing of the round after its choice).
             for c in choices:
-                last = [held for at, held in arrivals if at <= c['reads']][-1]
+                last = arrivals[c['arrivals'] - 1][1]
                 assert torch.equal(STMChunks.request_view(c['stack']), STMChunks.request_view(last)), (text, c['reads'])
             depths = [int(entry['stack'][STMChunks.DEPTH][0]) for entry in reads]
             print(text, 'depth read at each look', depths)

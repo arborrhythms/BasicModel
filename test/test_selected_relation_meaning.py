@@ -273,12 +273,16 @@ def test_forward_anchor_capture_survives_text_and_grammar_changes(
         _stage_fullgraph_tensor_peer, _tiny_canonical_model,
     )
 
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="16")
+    # The paired rows repeated attend and done, leaving one reading empty.
+    # Both anchored forms must arrive before their readings are compared.
+    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets="16",
+                                  language_overrides={'rulesAvailable': 'attend push interpret'})
     model.eval()
     model._tensor_peer_while_eager = True
     model._chart_compose_per_word = lambda: None
     try:
-        from reading_fixtures import capture_readings
+        from reading_fixtures import capture_readings, read_in_source_order
+        read_in_source_order(model, monkeypatch)
         model._install_unit_span_fn()
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
         from nomination_fixtures import nominated_forms

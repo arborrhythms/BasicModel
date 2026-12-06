@@ -63,6 +63,8 @@ def taught_lower(tmp_path, monkeypatch, passes=4):
     # one word, and one word is no determiner and noun.
     from reading_fixtures import SourceOrder
     model._attention_supplied_reading = SourceOrder()
+    # The push of each word is supplied in the test only: the loop forces none.
+    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
     try:
         for _ in range(passes):
             for text in DETERMINED:
@@ -227,6 +229,9 @@ def test_50e_no_form_row_or_symbol_is_made_for_a_fragment(tmp_path, monkeypatch)
                 return value
             monkeypatch.setattr(FragmentRead, name, wrapped)
         seen = closes(monkeypatch)
+        # A fragment is taken where its look is pushed; the push is supplied
+        # in the test only (the loop forces none). The look is the chooser's.
+        from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
         for _ in range(2):
             for text in DETERMINED:
                 read(model, text, training=True)

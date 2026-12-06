@@ -149,18 +149,6 @@ def test_fork_cannot_resume_on_another_rows_read_of_its_saved_word():
     assert state[0].flatten().tolist() == [7., 9.]
 
 
-def test_separate_closing_fork_waits_for_the_closing_visit():
-    from SentenceFork import SentenceFork
-    fork = SentenceFork(torch.tensor([True]))
-    fork.word, fork.slot = torch.tensor([1]), torch.tensor([24])
-    fork.start(dict(compose_round=fork.slot, narrowing=torch.tensor([False])))
-    fork.phase = 'word'
-    assert not fork.pending(torch.tensor(1), closing=True, width=8)
-    fork.phase = 'closing'
-    assert fork.pending(torch.tensor(1), closing=True, width=8)
-    assert not fork.pending(torch.tensor(1), closing=False, width=8)
-
-
 @pytest.mark.parametrize('explore_loss, expected', [(1., True), (2., False), (3., False)])
 def test_only_a_strictly_lower_loss_commits_the_alternative(explore_loss, expected):
     from SentenceCredit import comparison

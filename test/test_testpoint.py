@@ -518,6 +518,8 @@ class TestBlindSpot:
             return recovered
         monkeypatch.setattr(type(model), '_reverse_field', kept)
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        # The push of each word is supplied in the test only: the loop forces none.
+        from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
         try:
             read(model, text)
         finally:
@@ -675,6 +677,8 @@ class TestBellSalivate:
             omit_second(monkeypatch, model)
             # The words are read in their order (a supplied reading).
             monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+            # The push of each word is supplied in the test only: the loop forces none.
+            from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
             def at_second(text):
                 looks.clear()
                 read(model, text)

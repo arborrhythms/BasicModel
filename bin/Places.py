@@ -236,9 +236,25 @@ def meet(owner, bank, *, promoted=None):
     for _b, key in visits:
         seat = registry[key]
         visit_counts[seat] = visit_counts.get(seat, 0) + 1
-    for seat, delta in visit_counts.items():
-        basic._place_cone_counts[seat] += delta
-        synced[seat] = int(basic._place_cone_counts[seat])
+    counts_t = basic._place_cone_counts
+    expected_ver = None if torch.compiler.is_compiling() or counts_t.is_inference() else (id(counts_t), counts_t._version)
+    if expected_ver is None or basic.__dict__.get('_place_cone_synced_ver') != expected_ver:
+        synced.clear()
+    seats_list = list(visit_counts.keys())
+    if seats_list:
+        seat_idx = torch.tensor(seats_list, dtype=torch.long, device=counts_t.device)
+        delta_t = torch.tensor([visit_counts[s] for s in seats_list], dtype=counts_t.dtype, device=counts_t.device)
+        counts_t.index_add_(0, seat_idx, delta_t)
+        cold = [s for s in seats_list if s not in synced]
+        for seat in seats_list:
+            if seat in synced:
+                synced[seat] += visit_counts[seat]
+        if cold:
+            cold_vals = counts_t.index_select(0, torch.tensor(cold, dtype=torch.long, device=counts_t.device)).tolist()
+            for seat, val in zip(cold, cold_vals):
+                synced[seat] = int(val)
+    if not torch.compiler.is_compiling() and not counts_t.is_inference():
+        basic._place_cone_synced_ver = (id(counts_t), counts_t._version)
     observations = torch.cat((c, 1 - c, what.detach().float()), -1).flatten(0, 1)
     seats = torch.tensor(positions, dtype=torch.long, device=c.device)
     points = observations.index_select(0, seats)

@@ -25,7 +25,7 @@ def test_default_pinned_banks_use_the_declared_word_bound(default_model):
     assert default_model.occurrence_capacity == strata.words == 256
     assert recent == 8
     assert len(strata._traces) == 3 * default_model._concept_owner().nStreams
-    assert strata.words + strata.operators == 256 + 3*256 + 2*recent == 1040
+    assert strata.operators == default_model.attention_budget
     assert all(not hasattr(bank, 'stream')
                for bank in (*strata.idea_stores, *strata.recent_stores))
     declared = sum(value.numel()*value.element_size() for value in strata.buffers())

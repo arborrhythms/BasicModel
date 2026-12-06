@@ -74,9 +74,9 @@ def align(model, state, old):
                 transforms[key] = None
     from IdentityRows import migrate_checkpoint
     migrate_checkpoint(model, result, live, drift, transforms)
-    from Memory import LTM0
+    from Memory import LTM0, StagedIdeas
     for name, module in model.named_modules(remove_duplicate=False):
-        if isinstance(module, LTM0) and name+'.slots' in result:
+        if isinstance(module, LTM0) and not isinstance(module, StagedIdeas) and name+'.slots' in result:
             if int(result.get(name+'.truth_schema', -1)) != int(module.truth_schema):
                 prefix = name+'.'
                 obsolete = [k[len(prefix):] for k in result if k.startswith(prefix)

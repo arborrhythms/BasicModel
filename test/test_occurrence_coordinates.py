@@ -94,16 +94,28 @@ import pytest
 import torch
 
 
-@pytest.fixture
-def model(tmp_path):
+def _built(tmp_path, **options):
     from test_packed_reconstruction_parity import build_model
-    owner = build_model(tmp_path, word_capacity=8)
+    owner = build_model(tmp_path, word_capacity=8, **options)
     try:
         yield owner
     finally:
         owner.End()
         owner.symbolSpace.soft_reset()
         torch._dynamo.reset()
+
+
+@pytest.fixture
+def model(tmp_path):
+    yield from _built(tmp_path)
+
+
+@pytest.fixture
+def reading_model(tmp_path):
+    """The model with its reading's operators named
+    (``test_item18_expect.LADDER_READING``): it has learned no grammar."""
+    from test_item18_expect import LADDER_READING
+    yield from _built(tmp_path, rules=LADDER_READING)
 
 
 def test_subjective_store_rows_have_disjoint_z_addresses(model):
@@ -140,8 +152,9 @@ def test_repeated_percept_occurrences_use_input_starts_and_one_time(model):
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.usefixtures('eager_reading')
-def test_input_symbols_keep_their_word_starts_even_when_the_word_repeats(model, monkeypatch):
+def test_input_symbols_keep_their_word_starts_even_when_the_word_repeats(reading_model, monkeypatch):
     from What import What
+    model = reading_model
     text = 'cat cat sat'
     # The forms are words, nominated by MTM before this reading.
     from nomination_fixtures import nominated_forms

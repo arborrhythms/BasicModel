@@ -175,7 +175,7 @@ def native_observer(model):
         if not kwargs.get('admit'):
             return value
         current_sid[0]=int(sid)
-        positions=model._derivation_program(sid)[0]
+        positions=model._parse_program(sid)[0]
         isp=model.inputSpace
         records=[]
         for b,program in enumerate(value['entries']):

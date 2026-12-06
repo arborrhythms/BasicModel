@@ -62,6 +62,9 @@ def test_with_no_rule_open_reconstruction_still_puts_back_the_words(tmp_path, mo
         choose, charge, reconstruct = language.choose_operation, SentenceField.charge, SentenceField.reconstruct
 
         def chosen(state, row_gate, **kw):
+            if kw.get('legality'):
+                # A reading of what a round could take: nothing is chosen.
+                return choose(state, row_gate, **kw)
             result = choose(state, row_gate, **kw)
             c = result[0] if isinstance(result, tuple) else result
             if bool(c.applied[0]) and bool(row_gate.reshape(-1)[0]):
@@ -114,6 +117,9 @@ def test_one_rule_available_is_the_only_rule_on_either_menu(tmp_path, monkeypatc
         choose, menu = language.choose_operation, Generative.inverse_menu
 
         def chosen(state, row_gate, **kw):
+            if kw.get('legality'):
+                # A reading of what a round could take: nothing is chosen.
+                return choose(state, row_gate, **kw)
             result = choose(state, row_gate, **kw)
             c = result[0] if isinstance(result, tuple) else result
             if bool(c.applied[0]) and bool(row_gate.reshape(-1)[0]):

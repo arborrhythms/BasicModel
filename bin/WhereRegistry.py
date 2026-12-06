@@ -258,12 +258,9 @@ def install_where_registry(model):
         if callable(getattr(basis, 'freeze_capacity', None)) and not getattr(basis, '_capacity_frozen', False):
             basis.freeze_capacity('perceptual nVectors')
     import weakref
-    for space in (model.inputSpace, model.perceptualSpace, model.wholeSpace, model.symbolSpace):
+    for space in (model.inputSpace, model.perceptualSpace, model.wholeSpace, model.symbolSpace, *model.conceptualSpaces):
         object.__setattr__(space, '_address_model', weakref.ref(model))
-    object.__setattr__(model, 'where_registry', registry)
-    object.__setattr__(model.symbolSpace, 'where_registry', registry)
-    for space in model.conceptualSpaces:
-        object.__setattr__(space, 'where_registry', registry)
+    object.__setattr__(model.perceptualSpace, '_where_registry', registry)
     # One owner; compatibility carriers refer to the same ladders even when
     # their content-only layout has no muxed tail. Their nWhere/nWhen stays 0.
     from Spaces import Space, SubSpace
@@ -274,9 +271,13 @@ def install_where_registry(model):
     model._sentence_ticks = {}
     model._open_sentence_slot = None
     model._episode_counts = dict(written=0, anchors=0, relation_only_closings=0)
-    for space in model.conceptualSpaces:
-        object.__setattr__(space.stm, '_time_owner', weakref.ref(model))
-    store = getattr(model.symbolSpace, 'ltm_store', None)
+    stm = getattr(model, 'stm', None)
+    if stm is not None:
+        object.__setattr__(stm, '_time_owner', weakref.ref(model))
+    else:
+        for space in model.conceptualSpaces:
+            object.__setattr__(space.stm, '_time_owner', weakref.ref(model))
+    store = getattr(model, 'ltm', None) or getattr(model.symbolSpace, 'ltm_store', None)
     if store is not None:
         object.__setattr__(store, '_address_encoding', model.when_encoding)
     for module in tuple(model.modules()):
@@ -297,6 +298,4 @@ def install_where_registry(model):
     for sub in (model.symbolSpace.subspace,):
         object.__setattr__(sub, 'whereEncoding', model.where_encoding)
         object.__setattr__(sub, 'whenEncoding', model.when_encoding)
-    object.__setattr__(model.perceptualSpace, 'where_registry', registry)
-    object.__setattr__(model.wholeSpace, 'where_registry', registry)
     return registry

@@ -126,8 +126,10 @@ def present_tick(store):
 def name_row(store):
     """The next row name of ``store``: the count of the names it has issued,
     with this one. Names begin at one; zero names nothing."""
-    name = int(store.names_issued) + 1
+    name = (store._names_issued_value() if hasattr(store, '_names_issued_value') else int(store.names_issued)) + 1
     store.names_issued.fill_(name)
+    if hasattr(store, '_record_names_issued'):
+        store._record_names_issued(name)
     return name
 
 

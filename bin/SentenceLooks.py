@@ -8,8 +8,9 @@ activity is its salience, the request carried down by the model's way back
 ``exp(s - max s)`` of the salience of what it holds, applied once to the
 reading's values; the way up again over every occurrence of the bank gives
 the returned field, and the rows of the first Pi it lit most are what the
-look's slot of STM holds (:func:`returned`). The request assigns selection
-probabilities to the eligible words, and a word interpreted is lowered in
+look leaves in the loop's buffer (:func:`returned`), which ``push`` puts in
+STM with the look's word. The request assigns selection
+probabilities to the eligible words, and a word pushed is lowered in
 the bank's own activity over its extent.
 """
 from typing import NamedTuple
@@ -205,7 +206,7 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
 
 
 def lower(own, bank, index, rows):
-    """The done mark: a word interpreted is lowered in the bank's own
+    """The done mark: a word pushed is lowered in the bank's own
     activity over its extent (the occurrences of its reading)."""
     gone = (bank.token == index[:, None]) & rows[:, None] & (index[:, None] >= 0)
     return torch.where(gone, 0., own)
@@ -328,9 +329,16 @@ class LookFields(Sequence):
         turn, columns = index - 1, self.columns
         ids, evidence = columns['ids'][turn], columns['evidence'][turn]
         if not torch.compiler.is_compiling():
-            seats = int(columns['seats'][turn])
+            host_meta = self.__dict__.get('_host_meta')
+            if host_meta is None:
+                host_meta = torch.stack((
+                    columns['seats'].long(),
+                    columns['shared'].long(),
+                ), -1).tolist()
+                self._host_meta = host_meta
+            seats, is_shared = host_meta[turn]
             ids, evidence = ids[:seats], evidence[:seats]
-            if bool(columns['shared'][turn]):
+            if is_shared:
                 ids = ids[:, 0]
         field = ConceptualField(ids, evidence, self.where, self.when, None, self.wires)
         surprise = columns.get('surprise')
@@ -353,15 +361,34 @@ class LookInputs(NamedTuple):
 
 class LoopOperators(NamedTuple):
     """A path's compose loop as its cost reads it (:meth:`Looks.operators`)."""
-    looks: torch.Tensor
+    rounds: torch.Tensor
+    dones: torch.Tensor
     first_done: torch.Tensor
+
+
+class LookBuffer(NamedTuple):
+    """What a row's last look left, carried in the loop's state and replaced
+    by its next look (Alec, 2026-12-05: "attend() brings in about 100
+    percepts, that are available as input to the chooser (and push() also).
+    So that's a buffer that gets replaced with every look"). A look writes
+    nothing to STM; ``push`` puts the buffer's unit on the tree with its
+    percepts."""
+    # The unit the look took and no push has placed, ``[B]`` (``-1`` none: no
+    # look yet, a look that found none, a delimiter, a unit pushed).
+    unit: torch.Tensor
+    # The rows of the first Pi the look returned and their activity, ``[B, A]``.
+    percepts: torch.Tensor
+    activity: torch.Tensor
+    # The fragment the look read with its unit (:func:`FragmentRead.take`,
+    # with ``index``), where one runs.
+    fragment: dict | None
 
 
 class Looks:
     """One path's looks and grammar decisions; words arrive on demand."""
-    def __init__(self, model, walk, sid, present, *, prior=None, draw=None, kept=None, hold=None):
+    def __init__(self, model, walk, sid, present, *, prior=None, draw=None, forget=None):
         self.model, self.walk, self.sid, self.present = model, walk, sid, present
-        self.prior, self.draw, self.kept = prior, draw, kept
+        self.prior, self.draw = prior, draw
         # One choice of the compose loop at each round (attend or done),
         # and one decision at each look taken.
         self._opening = None
@@ -376,15 +403,15 @@ class Looks:
         self.supplied = getattr(model, '_attention_supplied_reading', None)
         # What the looks read and carry between steps (see begin).
         self._walk_state = None
-        # The path's STM as it stands (run's ``stack``); how a look's
-        # percepts are kept there, ``hold(percepts, activity, rows, slot,
-        # opening=)``, which keeps what a look returned in an STM slot
-        # (:meth:`Memory.STMChunks.hold`) and gives the slot; what STM holds
-        # of the looks as they end, and the field at done made from it
-        # (field_at_done).
+        # The path's STM as it stands (run's ``stack``); ``forget(rows)``,
+        # which at the opening clears the percepts the last sentence's
+        # pushes kept there (:meth:`Memory.STMChunks.forget_percepts`); what
+        # STM holds of the units pushed as the rounds end, and the field at
+        # done made from it (field_at_done).
         self.compose_state = None
-        self._hold = hold
+        self._forget = forget
         self._stack = self._held = self.done_field = None
+        self._round_branch_hint = None
 
     @property
     def fields(self):
@@ -408,18 +435,16 @@ class Looks:
                      for t in range(self._decision_count))
 
     def decision_column(self, name):
-        """One interpretation choice per stream and turn, as used for policy credit."""
+        """One column of the rounds' record per stream and turn."""
         if not self._decision_count:
             return None
         return self._look_inputs.history.decisions[name][:self._decision_count].transpose(0, 1)
 
     def source_orders(self):
-        """Original word positions in each row's interpretation order."""
+        """Original word positions in the order each row pushed them."""
         if not self._decision_count:
             return tuple([] for _ in range(len(self.present)))
-        interpreted = self.decision_column('interpreted')
-        actions = self._look_inputs.history.occurrences.actions
-        arrivals = torch.where(interpreted, actions[:, :self._decision_count], -1)
+        arrivals = torch.where(self.decision_column('pushed'), self.decision_column('word'), -1)
         return tuple([word for word in row if word >= 0] for row in arrivals.tolist())
 
     def reading(self):
@@ -444,74 +469,23 @@ class Looks:
         return torch.where(unread.any(1), order.gather(1, first)[:, 0], -1)
 
     @staticmethod
-    def _replay_options(looks, index, turn):
-        if looks.prior is None or not looks.prior._decision_count:
-            return (torch.full((len(index),), -1, dtype=torch.long, device=index.device),
-                    torch.full((len(index),), -1, dtype=torch.long, device=index.device),
-                    torch.full((len(index),), -1, dtype=torch.long, device=index.device))
-        previous = looks.prior._look_inputs.history.decisions
-        count = looks.prior._decision_count
-        slot = torch.as_tensor(turn, device=index.device).clamp_max(count - 1).reshape(1)
-        action = previous['action'].index_select(0, slot)[0]
-        bias = previous['biased'].index_select(0, slot)[0]
-        if looks.kept is not None:
-            replay_grammar = looks.present & (turn < count)
-            masked_action = torch.full((len(index),), -1, dtype=torch.long, device=index.device)
-        else:
-            at = looks.draw.get('interpret_round', torch.full_like(index, -1))
-            replay_grammar = ((turn < count)
-                              & ((looks.draw['attention_round'] < 0) | (turn < looks.draw['attention_round']))
-                              & ((at < 0) | (turn < at)))
-            masked_action = torch.where((turn < count) & (at == turn), action, -1)
-        replay_action = torch.where(replay_grammar, action, -1)
-        replay_branch = replay_grammar | (masked_action != -1)
-        replay_bias = torch.where(replay_branch, bias.long(), -1)
-        return replay_action, masked_action, replay_bias
-
-    @staticmethod
-    def _look_interpret_and_spread_core(model, owner, bank, state, where,
-                                        look_field, inventory_rows, extent, words, rows, index, found,
-                                        request, own, memory, stream, word_slots, primed=None, kind=None,
-                                        replay_action=None, masked_action=None, replay_bias=None,
-                                        spread_graph=None):
+    def _look_and_spread_core(model, owner, bank, state, where,
+                              look_field, inventory_rows, extent, words, rows, index, found,
+                              request, own, memory, stream, word_slots, primed=None, kind=None,
+                              spread_graph=None):
         word = index.clamp_min(0)
-        # A delimiter is read at its look and is not offered to interpret.
+        # A delimiter is read at its look and is never a unit to push.
         stands = found & state.delimiters.gather(1, word[:, None])[:, 0]
-        allowed = found & ~stands & (state.known.gather(1, word[:, None])[:, 0]
-                                     | torch.isfinite(words.gather(1, word[:, None])[:, 0]))
-        state.descended = state.descended | ((word_slots == word[:, None])
-                                             & (found & ~stands & ~state.known.gather(1, word[:, None])[:, 0])[:, None])
-        options = {}
-        if masked_action is not None:
-            options['masked_action'] = masked_action
-        if replay_action is not None:
-            options['replay_action'] = replay_action
-        if replay_bias is not None:
-            options['replay_bias'] = replay_bias
-        choice = state.chooser.interpret_at_look(state.keys[stream, word], allowed, **options)
-        choice.update(request=request.detach(), scores=words.detach())
-        interpreted = choice['interpreted'] & found & ~stands
+        unknown = found & ~stands & ~state.known.gather(1, word[:, None])[:, 0]
+        unit = found & ~stands & (~unknown | torch.isfinite(words.gather(1, word[:, None])[:, 0]))
+        state.descended = state.descended | ((word_slots == word[:, None]) & unknown[:, None])
+        state.record(word, torch.zeros_like(stands), stands)
         fragment = None
         if kind is not None:
             from FragmentRead import take
-            fragment = take(model, state, bank, extent, index, interpreted, kind)
-        state.record(word, interpreted, stands)
-        own = lower(own, bank, index, interpreted)
-        fragment_leaf = None
-        if fragment is not None:
-            choice['fragment_kind'] = fragment['kind']
-            choice['fragment'] = fragment['run']
-            # The other words of the run are read with the word taken.
-            others = fragment['run'] & (word_slots != index[:, None])
-            state.accepted = state.accepted | others
-            state.values = torch.where(others[..., None], state.keys, state.values)
-            extra = F.pad(others, (0, 1))
-            token = bank.token
-            W = state.known.shape[1]
-            taken_occurrences = extra.gather(1, torch.where((token >= 0) & (token < W), token, W))
-            own = torch.where(taken_occurrences, 0., own)
-            fragment_leaf = dict(index=index, taking=fragment['taking'], kind=fragment['kind'],
-                                 run=fragment['run'], idea=fragment['idea'])
+            fragment = take(model, state, bank, extent, index, unit, kind)
+            if fragment is not None:
+                fragment = dict(fragment, index=torch.where(fragment['taking'], index, -1))
         V = int(owner.nVectors)
         observed = at_rows(inventory_rows, look_field, V, len(rows), index)
         if primed is None:
@@ -524,38 +498,35 @@ class Looks:
                                  previous=kept.transpose(0, 1), graph=spread_graph)
             primed = (torch.where(rows[:, None, None], observed, kept), trace)
             memory = trace
-        return choice, interpreted, own, memory, primed, fragment_leaf
+        return unit, own, memory, primed, fragment
 
-    def _look_interpret_and_spread(self, model, owner, bank, state, where,
-                                   look_field, inventory_rows, extent, words, rows, index, found,
-                                   anticipated, request,
-                                   own, memory, stream, word_slots, turn, primed=None, kind=None):
-        """Interpret the look's word and update what the next request reads
-        of this look: with no unit delay, ``memory``, the field at the
-        reading taken spread once; with it, ``primed``, the path's kept
-        field ``(observed, trace)``: the field observed at the reading taken
-        (the delay) and what the look's cycle leaves, masked on the way down
-        by what ``request`` asked (:func:`RequestRead.prime`); ``memory`` is
-        the trace. Where the round took a fragment, ``kind`` ``[B]`` (``-1``
-        where none), the words the look returned are read as one node
-        (:func:`FragmentRead.take`)."""
-        if anticipated is not None:
-            self.look_credit.observe(
-                anticipated,
-                torch.where(found[:, None], where, -1))
-        replay_action, masked_action, replay_bias = Looks._replay_options(self, index, turn)
-        return Looks._look_interpret_and_spread_core(
+    def _look_and_spread(self, model, owner, bank, state, where,
+                         look_field, inventory_rows, extent, words, rows, index, found,
+                         request,
+                         own, memory, stream, word_slots, turn, primed=None, kind=None):
+        """What a look leaves: whether the word it found is a unit a
+        ``push`` can place (``[B]``; a delimiter is read here and is none),
+        and what the next request reads of this look: with no unit delay,
+        ``memory``, the field at the reading taken spread once; with it,
+        ``primed``, the path's kept field ``(observed, trace)``: the field
+        observed at the reading taken (the delay) and what the look's cycle
+        leaves, masked on the way down by what ``request`` asked
+        (:func:`RequestRead.prime`); ``memory`` is the trace. Where the
+        round took a fragment, ``kind`` ``[B]`` (``-1`` where none), the
+        words the look returned are read as one node
+        (:func:`FragmentRead.take`), placed by the ``push`` of its unit."""
+        return Looks._look_and_spread_core(
             model, owner, bank, state, where,
             look_field, inventory_rows, extent, words, rows, index, found,
-            request, own, memory, stream, word_slots, primed=primed, kind=kind,
-            replay_action=replay_action, masked_action=masked_action, replay_bias=replay_bias)
+            request, own, memory, stream, word_slots, primed=primed, kind=kind)
 
-    def run(self, arrive, stack=None):
-        """The path's looks. ``arrive(word, rows, reading, fragment)`` hands a word and its reading to the
-        grammar, which shifts it on the STM stack and reduces; ``stack()``
+    def run(self, stack=None):
+        """The path's looks. The grammar is the packed one of
+        ``compose_state``, for every model: its arrival deposits a word, its
+        round applies a rule the loop took. ``stack()``
         is this path's STM as it stands, which each round's choice and each
         look's request read: at the first round as the sentence begins,
-        after it as the last look's reduces left it. :meth:`begin`, then
+        after it as the last arrival or rule left it. :meth:`begin`, then
         the rounds of one loop (:meth:`_run_compose_loop`, a native while
         loop, until ``done`` is taken in every row or the budget is spent),
         then :meth:`end`. Its trace has room for the walk's work budget and
@@ -567,15 +538,13 @@ class Looks:
         try:
             self.begin(stack)
             if self._walk_state is not None:
-                if self.compose_state is not None:
-                    self._native_field_caps = self._walk_state.owner._look_field_caps(self._walk_state.bank.rows)
-                    self._run_compose_loop()
-                else:
-                    # Without the packed grammar each round is taken in turn,
-                    # the budget's rounds in all; a row that took done takes
-                    # no further look.
-                    for _ in range(max(1, int(model.attention_budget))):
-                        self._advance_round(arrive, stack)
+                owner = self._walk_state.owner
+                rows = self._walk_state.bank.rows
+                self._native_field_caps = (
+                    owner._bucketed_look_field_caps(rows)
+                    if getattr(model, '_compiled_sentence_regions', None)
+                    else owner._look_field_caps(rows))
+                self._run_compose_loop()
             return self.end()
         finally:
             stm.look_history = previous
@@ -603,32 +572,100 @@ class Looks:
             observations['surprise'] = score.new_zeros(budget, batch, 2)
         from BasicPercepts import WHERE_WIRES
         request_width = s.read.rows + (2 * WHERE_WIRES if self.supplied is None else 0)
-        decisions = dict(action=ids.new_zeros(budget, batch), interpreted=flag.new_zeros(budget, batch),
-            eligible=flag.new_zeros(budget, batch), probability=score.new_zeros(budget, batch),
-            alternatives=ids.new_zeros(budget, batch), proposal=score.new_zeros(budget, batch),
-            logits=score.new_zeros(budget, batch, 2), biased=flag.new_zeros(budget, batch),
+        # At each round: whether the row pushed and the unit it pushed
+        # (``-1`` none), and its look's request and scores.
+        decisions = dict(pushed=flag.new_zeros(budget, batch), word=ids.new_full((budget, batch), -1),
             request=score.new_zeros(budget, request_width, batch, 2), scores=score.new_zeros(budget, batch, words))
         if s.fragments:
-            decisions.update(fragment_kind=ids.new_zeros(budget, batch), fragment=flag.new_zeros(budget, batch, words))
+            decisions.update(fragment_kind=ids.new_full((budget, batch), -1), fragment=flag.new_zeros(budget, batch, words))
         return inputs.history._replace(observations=observations, decisions=decisions)
 
-    def _run_compose_loop(self):
-        """Carry the reading, narrowed fields, grammar stack and arrival history through done."""
-        from Attention import SentenceReading
+    def _open_buffer(self):
+        """The buffer as the open look leaves it: its percepts, and no unit."""
+        s, walk = self._walk_state, self.walk
+        percepts, kept = self.open_look[:2]
+        none = torch.full_like(self.present, -1, dtype=torch.long)
+        fragment = None
+        if s.fragments:
+            from FragmentRead import take
+            # A fragment of no words, for the buffer's layout.
+            fragment = take(self.model, walk, s.bank, torch.zeros_like(walk.known), none,
+                            torch.zeros_like(self.present), none)
+            if fragment is not None:
+                fragment = dict(fragment, index=none)
+        return LookBuffer(none, percepts, kept, fragment)
+
+    def _push(self, state, inputs, buffer, pushing, grammar, arrive):
+        """``push``: in the rows ``pushing`` the unit the buffer holds is
+        put on the tree as a leaf (the grammar's arrival), with the percepts
+        its look returned in the leaf's chunk; the unit is marked read and
+        lowered in the bank, and the buffer holds it no more. A fragment
+        read with it is its node, the other words of its run read with it.
+        Returns the reading's ``own``, the buffer, the grammar's state, the
+        arrival's receipt, the rows that pushed, the unit each pushed and
+        the fragment columns of the round's record."""
         from Memory import STMChunks
+        from torch.utils._pytree import tree_map
+        s = self._walk_state
+        unit, percepts, activity, fragment = buffer
+        pushing = pushing & (unit >= 0)
+        word = torch.where(pushing, unit, -1)
+        # The arrival reads the word as read: its value is the reading's.
+        state.record(word.clamp_min(0), pushing)
+        advanced, receipt = arrive(word, pushing, state, fragment, *grammar)
+        active = pushing.any()
+        grammar = tree_map(lambda old, new: torch.where(active, new, old)
+                           if torch.is_tensor(old) else old, grammar, advanced)
+        stm, lang, feedback = grammar[2]
+        stm, _ = STMChunks.hold(stm, percepts, activity, pushing, self._held_slot(stm, pushing, word))
+        grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
+        own = lower(inputs.own, s.bank, word, pushing)
+        record = {}
+        if fragment is not None:
+            taking = pushing & fragment['taking'] & (fragment['index'] == word)
+            # The other words of the run are read with the word pushed.
+            others = fragment['run'] & taking[:, None] & (s.word_slots != word[:, None])
+            state.accepted = state.accepted | others
+            state.values = torch.where(others[..., None], state.keys, state.values)
+            W = state.known.shape[1]
+            token = s.bank.token
+            gone = F.pad(others, (0, 1)).gather(1, torch.where((token >= 0) & (token < W), token, W))
+            own = torch.where(gone, 0., own)
+            record = dict(fragment_kind=torch.where(taking, fragment['kind'], -1),
+                          fragment=fragment['run'] & taking[:, None])
+            fragment = dict(fragment, taking=fragment['taking'] & ~pushing,
+                            index=torch.where(pushing, -1, fragment['index']))
+        elif s.fragments:
+            record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
+        buffer = LookBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment)
+        return own, buffer, grammar, receipt, pushing, word, record
+
+    def _run_compose_loop(self):
+        """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
+        from Attention import SentenceReading
         from Models import _carries_with_grad
         from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
         s, walk = self._walk_state, self.walk
-        open_state, arrive, close_state, record = self.compose_state
+        open_state, arrive, close_state, record, take_round, closing_cap, self._rules_open = self.compose_state
         grammar, report = open_state()
         inputs = self._look_inputs
         inputs = inputs._replace(history=self._reserve_look_history(inputs))
-        rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0])
+        # Where a rule the round takes stands in each row: at the word that
+        # last arrived (none yet, -1), or with no word left at the close,
+        # of whose rounds the row has taken ``closed``. The round's own
+        # number is the column the rule is written at.
+        count = torch.zeros_like(self.present, dtype=torch.long)
+        slots = (count - 1, count)
+        # ``syntacticOrder``: the most closing rounds a row takes (0: the
+        # budget alone bounds them).
+        self._closing_cap = int(closing_cap)
+        buffer = self._open_buffer()
+        rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer.unit)
         budget = walk.history.actions.shape[1]
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
         initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
                    None if s.forecasts is None else inputs.memory.new_zeros(
-                       len(self.present), len(s.forecasts.inventory_rows()), 2))
+                       len(self.present), len(s.forecasts.inventory_rows()), 2), slots, buffer)
 
         # Some configurations have optional columns or fixed layout integers. Only
         # tensors travel across the higher-order operator boundary.
@@ -640,62 +677,146 @@ class Looks:
                 columns[i] = value
             return tree_unflatten(columns, spec)
 
+        capturing = torch.compiler.is_compiling()
+
         def pack(state):
             values = spec.flatten_up_to(state)
-            return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
+            if capturing:
+                return tuple(values[i].clone(memory_format=torch.contiguous_format) for i in slots)
+            return tuple(values[i] for i in slots)
 
         def condition(*tensors):
-            rounds, _, _, _, _, _ = unpack(tensors)
-            return rounds[3].any()
+            rounds = unpack(tensors)[0]
+            # A round is run while a row makes a look, takes a rule or pushes.
+            return (rounds[3] | (rounds[4] >= 0) | rounds[5]).any()
 
         def body(*tensors):
-            scheduled, inputs, reading, grammar, receipts, previous_prediction = unpack(tensors)
-            rounds, left, kind, rows = scheduled
+            return _body(tensors)
+
+        def _body(tensors, *, has_word_rule=True, has_close_rule=True):
+            scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = unpack(tensors)
+            rounds, left, kind, rows, rule, pushing = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
             state.history = inputs.history.occurrences
             state.taken = state.history.turn
             turn = state.taken.reshape(1)
-            _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows))
-            _, fragment, percepts, activity, place, rows, interpreted, word, prediction = result
+            # A row that pushes puts the unit its last look took on the
+            # tree. It makes no look at this round.
+            own, buffer, grammar, receipt, pushing, word, pushed = self._push(
+                state, inputs, buffer, pushing, grammar, arrive)
+            inputs = inputs._replace(own=own)
+            receipts = tree_map(lambda column, value: column.index_copy(0, turn, value[None]), receipts, receipt)
+            before_look = inputs
+            _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows),
+                                                 dict(pushed, pushed=pushing, word=word),
+                                                 in_place=not capturing)
+            _, unit, fragment, percepts, activity, rows, index, prediction = result
+            # A row that made no look at this round (it pushed or took a
+            # rule) reads at its next look what its last look left: its
+            # field, its trace and its place stand.
+            def stands(name):
+                old, new = getattr(before_look, name), getattr(inputs, name)
+                if not (torch.is_tensor(old) and torch.is_tensor(new) and old.shape == new.shape):
+                    return new
+                return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
+            inputs = inputs._replace(**{name: stands(name) for name in (
+                'own', 'memory', 'observed', 'current', 'delimiter_context', 'where')})
             if prediction is not None:
                 prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
-            advanced, receipt = arrive(word, interpreted, state, fragment, *grammar)
-            # A delimiter or an abstention has no grammar arrival. Preserve
-            # its incoming latches and the shared predictor's admitted domain.
-            active = interpreted.any()
-            grammar = tree_map(lambda old, new: torch.where(active, new, old)
-                               if torch.is_tensor(old) else old, grammar, advanced)
-            receipts = tree_map(lambda column, value: column.index_copy(0, turn, value[None]), receipts, receipt)
-            stm, lang, feedback = grammar[2]
-            slot = self._held_slot(stm, interpreted, word)
-            stm, _ = STMChunks.hold(stm, percepts, activity, rows, slot, where=place,
-                                     when=present_band(self.model, len(rows), activity))
-            grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
-            scheduled = self._choose_round(state, rounds, inputs, stm)
-            return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts, prediction))
+            # A look replaces the row's buffer: the unit it took (none where
+            # it found none or read a delimiter) and what it returned.
+            held = buffer.fragment
+            if held is not None and fragment is not None:
+                held = {name: torch.where(rows.reshape(-1, *([1] * (value.ndim - 1))), fragment[name].to(value), value)
+                        for name, value in held.items()}
+            buffer = LookBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
+                                torch.where(rows[:, None], percepts, buffer.percepts),
+                                torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held)
+            # A word that arrived is the row's current word.
+            word_at, closed = slots
+            word_at = torch.where(pushing, word, word_at)
+            if has_word_rule or has_close_rule:
+                # A row that took a rule runs one round of the grammar, written
+                # at this round's column: at its current word while a word is
+                # left, else at the close. It made no look, so what is left to
+                # it stands as it did when the rule was offered.
+                took = rule >= 0
+                closing = took & ~(s.live & ~state.accepted).any(-1)
+                chooser = state.chooser
+                binary = rule < chooser.r_reduce
+                only_rule = (torch.where(took, torch.where(binary, 1, 2), 0),
+                             torch.where(took, torch.where(binary, rule, rule - chooser.r_reduce), 0))
+                # ``rounds`` stands after this round's choice.
+                column = (rounds.turn - 1).expand(len(took))
+                self._round_branch_hint = None if capturing else (has_word_rule, has_close_rule)
+                try:
+                    advanced = take_round(only_rule, took, closing, word_at, column,
+                                          (state.limit - column).expand(len(took)), *grammar)
+                finally:
+                    self._round_branch_hint = None
+                if capturing:
+                    active = took.any()
+                    grammar = tree_map(lambda old, new: torch.where(active, new, old)
+                                       if torch.is_tensor(old) else old, grammar, advanced)
+                else:
+                    grammar = advanced
+                slots = (word_at, closed + closing.long())
+            else:
+                slots = (word_at, closed)
+            scheduled = self._choose_round(state, rounds, inputs, grammar[2][0], slots, grammar, buffer.unit)
+            return pack((scheduled, inputs, (state.accepted, state.descended, state.values), grammar, receipts,
+                         prediction, slots, buffer))
 
-        result = _carries_with_grad(pack(initial))
-        if torch.compiler.is_compiling():
+        packed_initial = pack(initial)
+        result = _carries_with_grad(packed_initial) if capturing else packed_initial
+        rounds_run = 0
+        if capturing:
             result = torch.while_loop(condition, body, result)
         else:
             # Eager runs the same body round after round; the native loop
             # would trace the body even here, and nothing a round calls could
             # be watched as it runs.
             while bool(condition(*result)):
-                result = body(*result)
-        (self._compose_rounds, _, _, _), self._look_inputs, reading, grammar, receipts, prediction = unpack(result)
+                scheduled, _, reading, _, _, _, _, _ = unpack(result)
+                took = scheduled[4] >= 0
+                closing = took & ~(s.live & ~reading[0]).any(-1)
+                has_word_rule, has_close_rule = torch.stack((
+                    (took & ~closing).any(), (took & closing).any())).tolist()
+                result = _body(result, has_word_rule=bool(has_word_rule), has_close_rule=bool(has_close_rule))
+                rounds_run += 1
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, _, _ = unpack(result)
+        self._compose_rounds = scheduled[0]
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
         # A captured forward exports fixed-width columns. The activity flags
         # distinguish the executed turns; the recurrence itself stops at done.
         capturing = torch.compiler.is_compiling()
-        walk.taken = budget if capturing else int(walk.history.turn)
-        self._round_count = budget + 1 if capturing else int(self._compose_rounds.turn)
-        self._decision_count = self._field_count = walk.taken
-        if not walk.taken:
-            return
+        pushed_all = self._look_inputs.history.decisions['pushed']
+        if capturing:
+            walk.taken = budget
+            self._round_count = budget + 1
+            self._decision_count = self._field_count = walk.taken
+            if not walk.taken:
+                return
+            pushed = pushed_all[:walk.taken]
+            turns = range(budget)
+        else:
+            active_all = self._look_inputs.history.observations['active'].any(-1)
+            meta = torch.cat((
+                walk.history.turn.reshape(1).long(),
+                pushed_all.any(-1).long(),
+                active_all.long(),
+            )).tolist()
+            walk.taken = int(meta[0])
+            self._round_count = rounds_run + 1
+            self._decision_count = self._field_count = walk.taken
+            if not walk.taken:
+                return
+            pushed = pushed_all[:walk.taken]
+            turns = [i for i, v in enumerate(meta[1:1 + walk.taken]) if v]
+            look_active = meta[1 + budget:1 + budget + walk.taken]
         close_state(grammar)
         if prediction is not None:
             from ConceptSpread import write_look
@@ -706,21 +827,27 @@ class Looks:
         if self.model.training and self.model._sentence_training:
             from CandidateGrowth import at_look
             for turn, entry in enumerate(self.fields[1:]):
+                if not capturing and not look_active[turn]:
+                    continue
                 forecast = (s.forecasts.higher_rows, columns['kind_forecast'][turn]) if s.forecasts is not None else None
                 at_look(self.model, entry['field'], entry['extent'], entry['active'], forecast=forecast)
         if self.model.training and s.forecasts is not None:
             stages = getattr(s.owner, '_expectation_stages', None) or {}
-            last = (walk.history.turn - 1).clamp_min(0).reshape(1)
-            s.owner._expectation_stages = dict(stages, **{name: torch.where(walk.history.turn > 0,
-                columns[name].index_select(0, last)[0], stages.get(name, columns[name].new_zeros(())))
+            active_turns = columns['active'].any(-1)
+            has_active = active_turns.any()
+            idx = torch.arange(active_turns.shape[0], device=active_turns.device)
+            last = torch.where(active_turns, idx, -1).amax().clamp_min(0).reshape(1)
+            # The stages are measures, recorded detached at each look; the
+            # loop's carry (``_carries_with_grad``) gives the column a graph,
+            # which the measure kept past the sentence must not hold.
+            s.owner._expectation_stages = dict(stages, **{name: torch.where(has_active,
+                columns[name].index_select(0, last)[0], stages.get(name, columns[name].new_zeros(()))).detach()
                 for name in ('concepts', 'symbols', 'percepts')})
         if self.look_credit is not None and 'scored' in columns:
             self.look_credit.terms.extend(zip(*(columns[name][:walk.taken].unbind()
                                                for name in ('error', 'mass', 'scored')), strict=True))
-        interpreted = self._look_inputs.history.decisions['interpreted'][:walk.taken]
-        turns = range(budget) if capturing else interpreted.any(-1).nonzero().flatten().tolist()
         for turn in turns:
-            record(turn + 1, interpreted[turn], tree_map(lambda col: col[turn], receipts))
+            record(turn + 1, pushed[turn], tree_map(lambda col: col[turn], receipts))
 
     def round_column(self, name):
         """The chosen rounds as [stream, round, ...], in the layout used for credit."""
@@ -734,23 +861,28 @@ class Looks:
     def operators(self):
         """What the cost of the path reads of its compose loop
         (``WholePaths.operator_count``, ``WholePaths.not_trying``): the
-        looks taken in each row ``[B]`` (``attend`` or a fragment at a
-        round, a look that found nothing among them; ``done`` is no look),
-        and the probability the first round put on ``done`` ``[B]``, with
+        rounds each row took before its ``done`` ``[B]``, whatever each took
+        (a look, one that found nothing among them, a ``push``, or a rule, one that
+        applied nothing among them: a chooser that can take an operator
+        that fails must see its charge; Alec, 2026-12-05);
+        the ``done`` that ended each row ``[B]``, one in every row of the
+        sentence, chosen or forced at its last action (a row that pays for
+        ``done`` only where it chose it would find it cheaper not to; Alec,
+        2026-12-04); and the probability the first round put on ``done`` ``[B]``, with
         its gradient on the compose chooser's scores; zero where ``done``
         was not chosen against another operator there. None where the
         loop took no round."""
         if self._compose_rounds is None:
             return None
         history = self._compose_rounds.history
-        looks = ((history.action == 0) | (history.action >= 2)).sum(0)
+        rounds = ((history.action >= 0) & (history.action != 1)).sum(0)
+        dones = ((history.action == 1).any(0) & self.present).long()
         first = history.logits[0].softmax(-1)[:, 1]
-        return LoopOperators(looks, torch.where(history.eligible[0], first, 0.))
+        return LoopOperators(rounds, dones, torch.where(history.eligible[0], first, 0.))
 
     def _round_options(self, turn):
         """What this round's choice replays of the path it departs from
-        (``self.prior``): on the kept path every round; on an explored path
-        every round up to the departure, the round of a departure at this
+        (``self.prior``): every round up to the departure, the round of a departure at this
         round masked (the other operator taken)."""
         if self.prior is None or self.prior._compose_rounds is None:
             return {}
@@ -760,16 +892,12 @@ class Looks:
         actions = prior.history.action
         slot = turn.clamp_max(actions.shape[0] - 1).reshape(1)
         old = torch.where(turn < prior.turn, actions.index_select(0, slot)[0], -1)
-        if self.kept is not None:
-            return dict(replay_action=torch.where(self.present, old, -1))
         none = torch.full_like(old, -1)
         at_attention = self.draw['attention_round']
-        at_interpret = self.draw.get('interpret_round', none)
         at_close = self.draw.get('close_round', none)
-        # The round that takes the departing look (or the look whose
-        # interpretation departs) is replayed: its attend makes that look.
+        # The round that takes the departing look is replayed: its attend
+        # makes that look.
         replay = (((at_attention < 0) | (turn <= at_attention))
-                  & ((at_interpret < 0) | (turn <= at_interpret))
                   & ((at_close < 0) | (turn < at_close)))
         return dict(replay_action=torch.where(replay, old, -1),
                     masked_action=torch.where(at_close == turn, old, -1))
@@ -810,8 +938,12 @@ class Looks:
         from RequestRead import prepare_place_axes
         prepare_place_axes(bank)
         from Attention import ComposeRounds
+        # A round of the one loop chooses among attend, done, each fragment,
+        # where the loop applies them the compose rules, and push.
         self._compose_rounds = ComposeRounds.empty(
-            state.keys, state.history.actions.shape[1], 2 + len(state.chooser.fragment_kinds))
+            state.keys, state.history.actions.shape[1],
+            2 + len(state.chooser.fragment_kinds) + self._rule_columns(state.chooser)
+            + int(getattr(state.chooser, '_push_menu_column', own.new_zeros(0)).numel()))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -847,81 +979,93 @@ class Looks:
             word_slots=torch.arange(W, device=own.device)[None],
             compiling=compiling, regions=regions,
             narrow_fn=regions['narrow'] if regions else narrow,
-            look_interpret_fn=(regions['look_interpret_and_spread']
-                               if (regions and 'look_interpret_and_spread' in regions)
-                               else Looks._look_interpret_and_spread),
+            look_fn=regions.get('look_and_spread') if regions else None,
             # Whether a fragment runs, read once for the path: where none
             # does, a look makes no read for one.
             fragments=state.chooser.fragments_running())
-        # Look zero is the open look: attend with attention fully open, the
-        # part of a look before its interpretation (:meth:`_seen`). It
-        # interprets nothing, consults no chooser and takes no round.
+        # Look zero is the open look: attend with attention fully open
+        # (:meth:`_seen`). It takes no unit, consults no chooser and takes
+        # no round; what it returned is the loop's first buffer.
         if self.prior is not None and getattr(self.prior, 'open_look', None) is not None:
-            percepts, kept, place, where, open_reading = self.prior.open_look
+            percepts, kept, where, open_reading = self.prior.open_look
             owner._open_read()
             publish_look(owner, open_reading)
+            self.open_look = self.prior.open_look
         else:
             request = attend(model, self.present, open=True)
             _, looked, lit, open_reading = mapped_look(model, bank, request, own, open=True)
             owner._open_read()
             publish_look(owner, open_reading)
-            percepts, kept, place, where = self._seen(observation, bank, lit, looked, observation.last_where)
-            self.open_look = (percepts, kept, place, where, open_reading)
+            percepts, kept, where = self._seen(observation, bank, lit, looked, observation.last_where)
+            self.open_look = (percepts, kept, where, open_reading)
         observation.last_where = where
         self._look_inputs = LookInputs(own, memory, None if primed is None else primed[0], held,
                                        own.new_zeros(B, state.chooser.d_model), where,
                                        None if forecasts is None else forecasts.observations, self.opening_before,
                                        observation.look_history)
-        self._keep_look(percepts, kept, place, self.present, torch.zeros_like(self.present),
-                        torch.full((B,), -1, dtype=torch.long, device=own.device), opening=True)
+        # The percepts the last sentence's pushes kept in STM go: they are
+        # of another bank.
+        if self._forget is not None:
+            self._forget(self.present)
 
-    def _advance_round(self, arrive, stack):
-        held_stack = None if stack is None else stack()
-        self._compose_rounds, self._look_inputs, result = self._step_round(
-            self.walk, self._compose_rounds, self._look_inputs, held_stack)
-        self._round_count += 1
-        if result is None:
-            return False
-        self._walk_state.observation.look_history = self._look_inputs.history
-        choice, fragment, percepts, kept, place, rows, interpreted, index = result
-        self._field_count += 1
-        self._decision_count += 1
-        self._arrive(arrive, self.walk, fragment, index, interpreted)
-        self._keep_look(percepts, kept, place, rows, interpreted, index)
-        # A look that found nothing spends its round and the walk goes on:
-        # the next round's choice ends it where no word is left, the budget
-        # is spent, or done is taken.
-        return True
-
-    def _step_round(self, state, rounds, inputs, held_stack, scheduled=None):
+    def _step_round(self, state, rounds, inputs, held_stack, scheduled, pushed, *, in_place=False):
         turn = inputs.history.occurrences.turn
-        rounds, inputs, result = self._read_round(state, rounds, inputs, held_stack, scheduled)
-        if result is None:
-            return rounds, inputs, None
+        rounds, inputs, result = self._read_round(state, rounds, inputs, held_stack, scheduled, pushed)
         entry, choice, costs, *arrival = result
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
-            entry['extent'], entry['active'], entry['surprise'], choice, costs, measurements=entry.get('measurements'))
-        result = (choice, *arrival) if scheduled is None else (choice, *arrival, entry['prediction'])
-        return rounds, inputs._replace(history=history), result
+            entry['extent'], entry['active'], entry['surprise'], choice, costs,
+            measurements=entry.get('measurements'), in_place=in_place)
+        return rounds, inputs._replace(history=history), (choice, *arrival, entry['prediction'])
 
-    def _arrive(self, arrive, reading, fragment_leaf, index, interpreted):
-        model, compiling, W = self.model, self._walk_state.compiling, self._walk_state.W
-        # Each stream offers at most one word and its fragment at a look.
-        if compiling and getattr(model, '_canonical_sentence_bricks', False):
-            arrive(index, interpreted, reading, fragment_leaf)
-        elif compiling:
-            for word in range(W):
-                arrive(word, interpreted & (index == word), reading, fragment_leaf)
-        else:
-            slots = torch.where(interpreted, index, -1).tolist()
-            for word in sorted(set(slots) - {-1}):
-                arrive(word, interpreted & (index == word), reading, fragment_leaf)
+    def _rule_columns(self, chooser):
+        """How many compose rules a round of this path's loop chooses among:
+        every one the language space holds."""
+        language = getattr(self.model, 'languageSpace', None)
+        if getattr(language, '_compose_binary_availability', None) is None:
+            return 0
+        return int(chooser.r_reduce + chooser.r_apply)
 
-    def _choose_round(self, state, rounds, inputs, held_stack):
+    def _offered_rules(self, language, held_stack, words_left, open_rows, slots, grammar, rounds_turn, limit):
+        """The compose rules offered to each row at a round, ``[B, C]`` bool,
+        the binary rules and then the unary ones, and where ``done`` can be
+        taken beside them, ``[B]`` bool. The rules: those on the row's menu
+        (:meth:`LanguageSpace.needs`: the flag up, the need met by the row's
+        tree) that the grammar could take at the row's next slot
+        (``compose_state``'s last entry, ``packed_legal``: the compose
+        choice's own reading of the tree, its references and its cases),
+        where the row is open. While a word is left a rule stands at the
+        word that last arrived, so a row no word has reached is offered
+        none; with no word left it is the closing's, of which
+        ``syntacticOrder`` (where set) caps the count. Of the
+        grammar's state the unary rule that made the end of the vine is
+        read: its inverse is not offered next. ``done``: with no word left,
+        where the grammar's closing round could stop."""
+        import UnaryHistory
+        word_at, closed = slots
+        free = torch.where(words_left, word_at >= 0,
+                           closed < self._closing_cap if self._closing_cap > 0 else torch.ones_like(words_left))
+        rows = open_rows & free
+        # The history moves with the vine's entries, the newest first.
+        previous = UnaryHistory.last(grammar[2][1][22][:, 0])
+        needs = language.needs(held_stack, words_left.long(), previous_unary=previous)
+        columns = torch.cat((language._compose_binary_availability, language._compose_unary_availability))
+        column = rounds_turn.expand(len(rows))
+        with torch.no_grad():
+            could = self._rules_open(rows, ~words_left, word_at, column, (limit - column).expand(len(rows)), *grammar)
+        rules = needs.index_select(-1, columns.to(needs.device)) & could[:, :-1] & rows[:, None]
+        return rules, could[:, -1] & ~words_left
+
+    def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, pending):
+        """One round's choice: a look, ``done``, one of the compose rules
+        offered at ``slots`` (each row's current word and closing rounds
+        taken, carried by :meth:`_run_compose_loop`), or ``push`` where the
+        row's buffer holds a unit, ``pending`` ``[B]`` (``-1`` none), and
+        the tree has room for its leaf."""
         from RequestRead import lit_symbols
         s = self._walk_state
-        left = (self.present & ~rounds.closed & (state.limit > rounds.turn)
-                & (s.live & ~state.accepted).any(-1))
+        open_rows = self.present & ~rounds.closed & (state.limit > rounds.turn)
+        words_left = (s.live & ~state.accepted).any(-1)
+        left = open_rows & words_left
         chooser = state.chooser
         # Each operator's own read of the tree in prefix order (TreeRead).
         prefix = None
@@ -929,38 +1073,38 @@ class Looks:
         if held_stack is not None and language is not None and getattr(chooser, '_menu_seats', None) is not None:
             from TreeRead import node_rows
             prefix = node_rows(language, held_stack)
-        rounds, operator, rows = rounds.choose(
+        rules = done_open = None
+        if self._rule_columns(chooser):
+            rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
+                                                   rounds.turn, state.limit)
+        push_open = open_rows & (pending >= 0)
+        if held_stack is not None:
+            from Memory import STMChunks
+            push_open = push_open & STMChunks.room(held_stack)
+        rounds, operator, rows, rule, push = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit_symbols(s.owner, inputs.current)), left,
-            delimiter_context=inputs.delimiter_context, fragments=s.fragments, prefix=prefix,
+            delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,
+            done_open=done_open, open_rows=open_rows, push_open=push_open,
             **self._round_options(rounds.turn))
-        return rounds, left, operator['fragment'], rows
+        return rounds, left, operator['fragment'], rows, rule, push
 
-    def _read_round(self, state, rounds, inputs, held_stack, scheduled=None):
+    def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed):
+        """The look of one round of the loop, for the rows ``scheduled``
+        names (``left``, the fragment ``kind``, ``rows``): the round's choice
+        is the loop's own (:meth:`_choose_round`). ``pushed`` is what the
+        round's ``push`` wrote of the round's record (:meth:`_push`)."""
         s = self._walk_state
         model = self.model
         owner, bank, concepts, W, live = s.owner, s.bank, s.concepts, s.W, s.live
         forecasts, observation, read, held = s.forecasts, s.observation, s.read, s.held
         stream, word_slots = s.stream, s.word_slots
-        compiling = s.compiling or scheduled is not None
-        regions = None if scheduled is not None else s.regions
+        regions = None if s.compiling else s.regions
         own, memory, observed, current, delimiter_context, where, observations, _, history = inputs
         primed = None if observed is None else (observed, memory)
-        from CandidateGrowth import at_look
         turn = state.taken
-        if scheduled is None:
-            rounds, left, kind, rows = self._choose_round(state, rounds, inputs, held_stack)
-        else:
-            left, kind, rows = scheduled
+        left, kind, rows = scheduled
         x = read.given(held, memory, left)
         units = read.units(x, observation.request_state(model.where_registry, where), held_stack)
-        if not compiling and not bool(rows.any()):
-            return rounds, inputs, None
-        if primed is not None and scheduled is None:
-            # The concepts' step is the look: what is one step back is
-            # the field observed at the look before, this path's own.
-            with torch.no_grad():
-                owner._concept_delay_previous.copy_(primed[0].transpose(0, 1))
-                owner._concept_delay_current.zero_()
         if regions:
             from ConceptSpread import definition_depth
             _store = owner._concept_allocator.layer(0)
@@ -969,6 +1113,7 @@ class Looks:
             definition_depth(_store, _V, _store.inventory_indices(_V, own.device))
             owner._oz_keyed_rows(own.device)
             owner._mark_bank_dynamic(bank)
+            owner._mark_owner_sparse_dynamic()
             if own.ndim >= 2 and own.shape[1] >= 2:
                 torch._dynamo.maybe_mark_dynamic(own, 1)
         target = None
@@ -983,40 +1128,32 @@ class Looks:
         anticipated = (None if self.look_credit is None else
                        self.look_credit.forecast(request, current, previous))
         unread = live & ~state.accepted & rows[:, None]
-        narrow_field = narrow if scheduled is not None else s.narrow_fn
+        narrow_field = s.narrow_fn
         look_field, extent, words, looked, lit, perceived, inventory_rows = narrow_field(
             model, bank, request, own, concepts, state.known, unread, current,
-            **({} if scheduled is None else dict(field_caps=self._native_field_caps)),
-            **({} if scheduled is None or observed is None else dict(previous=observed.transpose(0, 1))))
+            field_caps=self._native_field_caps,
+            **({} if observed is None else dict(previous=observed.transpose(0, 1))))
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)
         next_field = at_rows(inventory_rows, look_field, int(owner.nVectors), len(rows))
-        percepts, kept, place, where = self._seen(observation, bank, lit, looked, where, rows)
+        percepts, kept, where = self._seen(observation, bank, lit, looked, where, rows)
         prediction = surprise = costs = None
         measurements = {}
         if forecasts is not None:
             prediction = forecasts.forecast(extent, rows, observations=observations)
-            from ConceptSpread import write_look
-            if scheduled is None:
-                write_look(forecasts.owner, forecasts.inventory_rows(), prediction, active=rows)
             if model.training:
-                if scheduled is None:
-                    costs = forecasts.stage_costs(look_field, perceived, extent, rows, observations=observations)
-                else:
-                    measurements = {name: own.new_zeros(()) for name in ('concepts', 'symbols', 'percepts')}
-                    costs = forecasts.stage_costs(look_field, perceived, extent, rows,
-                                                  observations=observations, stages=measurements)
+                measurements = {name: own.new_zeros(()) for name in ('concepts', 'symbols', 'percepts')}
+                costs = forecasts.stage_costs(look_field, perceived, extent, rows,
+                                              observations=observations, stages=measurements)
             surprise, _, observations = forecasts.after_look(
                 look_field, inventory_rows, extent, prediction, rows, observations,
-                _core_fn=regions['look_forecast_observe'] if regions else None)
+                _core_fn=regions.get('look_forecast_observe') if regions else None)
         # MTM reads only kind rows. These are views of this look's
         # forecast and stay valid while other paths run.
         kind_forecast = None if prediction is None else (
             forecasts.higher_rows, prediction[:, forecasts.order_zero_width:, 0])
-        if scheduled is None:
-            at_look(model, look_field, extent, rows, forecast=kind_forecast)
-        elif model.training and model._sentence_training and kind_forecast is not None:
+        if model.training and model._sentence_training and kind_forecast is not None:
             measurements['kind_forecast'] = kind_forecast[1]
         entry = dict(field=look_field, extent=extent, active=rows, surprise=surprise, prediction=prediction, measurements=measurements)
         replay = masked = None
@@ -1043,43 +1180,35 @@ class Looks:
         inputs = inputs._replace(history=history)
         state.history = occurrences
         state.taken = state.taken + 1
-        # A look that finds no word is interpreted like any other: its
-        # decision is written at its round, uninterpreted, so the decision
-        # columns stay one row per look.
         found = index >= 0
-        if scheduled is not None and anticipated is not None:
-            term = self.look_credit.measure(anticipated, torch.where(found[:, None], where, -1))
+        if anticipated is not None:
+            term = self.look_credit.measure(
+                anticipated, torch.where(found[:, None], where, -1),
+                _core_fn=regions.get('occurrence_credit_observe') if regions else None)
             if term is not None:
                 measurements.update(zip(('error', 'mass', 'scored'), term, strict=True))
-            anticipated = None
         before = None if primed is None else primed[0]
         kind_arg = torch.where(rows, kind, -1) if s.fragments else None
-        if scheduled is None and regions and 'look_interpret_and_spread' in regions:
-            if anticipated is not None:
-                self.look_credit.observe(
-                    anticipated,
-                    torch.where(found[:, None], where, -1),
-                    _core_fn=regions.get('occurrence_credit_observe'))
-            replay_action, masked_action, replay_bias = Looks._replay_options(self, index, turn)
+        if regions and 'look_and_spread' in regions:
             from dataclasses import replace as _dc_replace
             from ConceptSpread import structure as _spread_structure
             alloc = getattr(owner, '_concept_allocator', None)
             if alloc is not None:
                 alloc.layer(0)._symbol_members(own.device)
             spread_graph = _dc_replace(_spread_structure(owner, own.device), part_keys=())
-            choice, interpreted, own, memory, primed, fragment_leaf = s.look_interpret_fn(
+            unit, own, memory, primed, fragment_leaf = s.look_fn(
                 model, owner, bank, state, where,
                 look_field, inventory_rows, extent, words, rows, index, found,
-                request, own, memory, stream, word_slots, primed, kind_arg,
-                replay_action, masked_action, replay_bias, spread_graph)
+                request, own, memory, stream, word_slots, primed, kind_arg, spread_graph)
         else:
-            interpret = Looks._look_interpret_and_spread if scheduled is not None else s.look_interpret_fn
-            choice, interpreted, own, memory, primed, fragment_leaf = interpret(
+            unit, own, memory, primed, fragment_leaf = Looks._look_and_spread(
                 self, model, owner, bank, state, where,
                 look_field, inventory_rows, extent, words, rows, index, found,
-                anticipated, request,
+                request,
                 own, memory, stream, word_slots, turn, primed,
                 kind=kind_arg)
+        # The round's record: one row a round, a look's or a push's.
+        choice = dict(pushed, request=request.detach(), scores=words.detach())
         if model.languageSpace.delimiter_names:
             slot = index.clamp_min(0)
             seen = found & state.delimiters[stream, slot]
@@ -1087,18 +1216,15 @@ class Looks:
             start = state.spans[stream, slot, 0].clamp(0, surface.shape[1] - 1)
             delimiter_context = model.languageSpace.read_delimiter(
                 delimiter_context, surface[stream, start], seen)
-        if primed is not None and scheduled is None:
-            with torch.no_grad():
-                owner._concept_delay_current.copy_(primed[0].transpose(0, 1))
         return rounds, LookInputs(own, memory, None if primed is None else primed[0],
                                  next_field, delimiter_context, where, observations, before, history), (
-                                     entry, choice, costs, fragment_leaf, percepts, kept, place, rows, interpreted, index)
+                                     entry, choice, costs, unit, fragment_leaf, percepts, kept, rows, index)
 
     @staticmethod
     def _seen(observation, bank, lit, activity, previous, rows=None):
-        """What a look has seen before it is interpreted, shared by the open
+        """What a look has seen, shared by the open
         look and every look after its ``attend``: the rows of the first Pi
-        its map lit most (:func:`returned`), its place (:func:`look_place`),
+        its map lit most (:func:`returned`),
         and the place observed, the extent of the occurrences it passed (a
         look that then takes an occurrence observes that occurrence's place
         in its stead, ``observation.observe``), in ``rows`` (every row where
@@ -1114,7 +1240,7 @@ class Looks:
         end = torch.cat((torch.where(passed, span[..., 1], -1), -torch.ones_like(beyond)), -1).amax(-1)
         extent = torch.stack((start, end), -1)[:, None]
         where = observation.observe_look(extent, torch.where(passed.any(-1), 0, -1), previous)
-        return percepts, kept, look_place(bank, activity), where
+        return percepts, kept, where
 
     @staticmethod
     def _trace(model, owner, observed, before, rows, request, *, open=False, previous=None, graph=None):
@@ -1131,22 +1257,10 @@ class Looks:
             return prime(model, owner, observed, before, rows, asked=asked)
         return prime(model, owner, observed, before, rows, asked=asked, graph=graph)
 
-    def _keep_look(self, percepts, activity, place, rows, interpreted, index, *, opening=False):
-        """Every look is a slot of STM (plan §9.17.5.10, 3): what it returned,
-        the rows ``percepts`` ``[B, A]`` at ``activity`` ``[B, A]``, is kept
-        in the rows that looked; where its word was interpreted and shifted,
-        in that word's slot (found by the word's ``.where`` band,
-        :meth:`Memory.STMChunks.locate`), else in a slot of its own, whose
-        ``.where`` band is ``place`` ``[B, wires]`` (:func:`look_place`) and
-        whose ``.when`` band is the present's. The ``opening`` look (the open
-        look) first clears what the last sentence's looks left in STM."""
-        if self._hold is None:
-            return
-        slot = self._held_slot(None if self._stack is None else self._stack(), interpreted, index)
-        self._hold(percepts, activity, rows, slot, where=place,
-                   when=present_band(self.model, len(index), activity), opening=opening)
-
-    def _held_slot(self, stack, interpreted, index):
+    def _held_slot(self, stack, pushed, index):
+        """The chunk of the leaf a ``push`` placed for the word ``index``
+        ``[B]``, found by the word's ``.where`` band
+        (:meth:`Memory.STMChunks.locate`); ``-1`` where none."""
         from Memory import STMChunks
         from PrependedSymbols import word_view
         slot = torch.full_like(index, -1)
@@ -1154,7 +1268,7 @@ class Looks:
         if torch.is_tensor(bands) and stack is not None:
             stream = torch.arange(len(index), device=index.device)
             band = bands[stream, index.clamp(0, bands.shape[1] - 1)].detach()
-            slot = torch.where(interpreted, STMChunks.locate(stack, band), -1)
+            slot = torch.where(pushed, STMChunks.locate(stack, band), -1)
         return slot
 
     def field_at_done(self):

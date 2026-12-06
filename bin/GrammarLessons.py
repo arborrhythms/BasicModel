@@ -166,16 +166,24 @@ class ComposeLessonStates:
                 stack_arity=1 if bool(route.get('bind', torch.zeros_like(route['valid']))[row]) else 2,
                 observed_probabilities=route['probabilities'][row].detach().clone())
 
-    def sentence(self, row, positions, *, width, closing_base, closing_width, attempted):
+    def sentence(self, row, positions, *, attempted):
+        """The student's rounds of one sentence in the order they were run,
+        each with the source spans of its operands. A column is a round of
+        the sentence's loop, so the columns are in order; ``positions`` are
+        the words in the order they arrived, and a word is on the stack
+        before the first round recorded at a depth that needs it."""
         positions = positions.tolist()
         source = {position: index for index, position in enumerate(sorted(positions))}
         stack, states, operations = [], [], {}
+        waiting = [(source[position],) for position in positions]
         def visit(slot):
             if slot >= attempted.shape[1] or not bool(attempted[row, slot]):
                 return
             state = self.rounds.get((row, slot))
             if state is None:
                 raise ValueError(f'constituent lesson missed student round {row}:{slot}')
+            while waiting and state['depth'] > len(stack):
+                stack.append(waiting.pop(0))
             if state['depth'] != len(stack):
                 raise ValueError('constituent lesson provenance differs from the student stack')
             states.append(dict(state, spans=tuple(stack[-2:]),
@@ -193,12 +201,8 @@ class ComposeLessonStates:
             elif state['kind'] == 2:
                 # Unary operations preserve the source leaves, even if lossy.
                 pass
-        for position in positions:
-            stack.append((source[position],))
-            for round_index in range(3):
-                visit(3*position + round_index)
-        for offset in range(closing_width):
-            visit(closing_base + offset)
+        for column in range(attempted.shape[1]):
+            visit(column)
         return states
 
 

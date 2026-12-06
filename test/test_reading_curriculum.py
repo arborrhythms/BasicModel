@@ -204,7 +204,8 @@ def test_curriculum_gate_counts_one_word_only_for_active_rows(tmp_path,monkeypat
     from test_native_attention_field import _model
     from test_reverse_traversal import _select_completed_binary_path
     from attention_curriculum_gates import present
-    model = _model(tmp_path,monkeypatch)
+    # Repeated lift prevented the second word from reaching the field.
+    model = _model(tmp_path, monkeypatch, rules='attend push interpret surface')
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     _select_completed_binary_path(model)

@@ -364,14 +364,19 @@ def replace_composition(value, **changes):
 
 class SentenceStrata(nn.Module):
     def __init__(self, streams, words, recent, width, percept_width=0, relation_capacity=8192, *, paths=2,
-                 episodic_concepts=0):
+                 episodic_concepts=0, operators=None):
         super().__init__()
         self.words, self.streams, self.recent = int(words), int(streams), int(recent)
         if self.words < 1: raise ValueError('sentence strata require a positive word bound')
-        # A sentence has three operation rounds per word and one closing
-        # drain of two STM capacities. Unary steps and transpositions do not
-        # consume a word, so n-1 is not an operation bound.
-        self.operators = 3*self.words + 2*self.recent
+        # A rule is a round of the sentence's loop, so a sentence holds at
+        # most the loop's rounds of them (``attentionBudget``; the model
+        # hands its own, and the configured one stands where none is given).
+        # Unary steps and transpositions do not consume a word, so n-1 is
+        # not an operation bound.
+        if operators is None:
+            from util import TheXMLConfig
+            operators = int(TheXMLConfig.get('architecture.attentionBudget', default=64) or 0)
+        self.operators = max(1, int(operators))
         # Every configured path and the admitted view coexist until the close.
         self.trials = int(paths) + 1
         if self.trials < 2:

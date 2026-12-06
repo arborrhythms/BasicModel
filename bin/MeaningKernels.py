@@ -252,6 +252,11 @@ class MeaningAction(nn.Module):
         # module through the phrase's retained source reference.
         object.__setattr__(self, 'object_basis', None)
         self.modifier = modifier
+        try:
+            from util import TheXMLConfig
+            self.naive = bool(TheXMLConfig.get('architecture.naive', default=False))
+        except Exception:
+            self.naive = False
 
     def bind_basis(self, basis):
         object.__setattr__(self, 'object_basis', basis)
@@ -319,7 +324,7 @@ class MeaningAction(nn.Module):
             chart = cube_chart(lanes, bounded=False)
             result = torch.where(lanes != 0, cube_unchart(chart * ((-w if inverse else w).exp()[..., None, :])), 0.).flatten(-2)
             return exact_initial(value, result, (w == 0).all(-1, keepdim=True))
-        if inverse:
+        if inverse and self.naive:
             q, allowed = self.basis(value, object_value=object_value, group=group,
                                     object_present=object_present)
         else:
@@ -333,19 +338,26 @@ class MeaningAction(nn.Module):
         lanes = value.unflatten(-1, (2, size))
         present = lanes.ne(0)
         chart = torch.where(present, cube_chart(lanes, bounded=False), 0.)
+        basis = dict(object_value=object_value, group=group, object_present=object_present)
         if inverse:
-            # SPD restriction preserves invertibility on each fixed support.
-            action = (q * w.exp()[..., None, :]) @ q.transpose(-1, -2)
-            mask = present[..., :, None] & present[..., None, :]
-            restricted = torch.where(mask, action[..., None, :, :], 0.) + torch.diag_embed((~present).to(value))
-            # Keep the solve and its failure check tensor-valued. The implicit
-            # linalg error effect adds an unthreaded token when AOT replays a
-            # nested reconstruction branch during backward.
-            solved, info = torch.linalg.solve_ex(restricted, chart[..., None], check_errors=False)
-            torch._assert_async((info == 0).all(), 'meaning action inverse is singular')
-            changed = solved[..., 0]
+            if self.naive:
+                # Debug-only naive path: dense SPD matrix + torch.linalg.solve_ex.
+                action = (q * w.exp()[..., None, :]) @ q.transpose(-1, -2)
+                mask = present[..., :, None] & present[..., None, :]
+                restricted = torch.where(mask, action[..., None, :, :], 0.) + torch.diag_embed((~present).to(value))
+                solved, info = torch.linalg.solve_ex(restricted, chart[..., None], check_errors=False)
+                torch._assert_async((info == 0).all(), 'meaning action inverse is singular')
+                changed = solved[..., 0]
+            else:
+                from SigmaPi4 import householder_masked_pcg
+                changed = householder_masked_pcg(
+                    lambda v, transpose=False: self._basis_action(v, transpose=transpose, **basis),
+                    w,
+                    chart,
+                    present,
+                    steps=10,
+                )
         else:
-            basis = dict(object_value=object_value, group=group, object_present=object_present)
             projected = self._basis_action(chart, transpose=True, **basis)
             changed = self._basis_action(projected*w.exp()[..., None, :], **basis)
         result = torch.where(present, cube_unchart(changed), 0.).flatten(-2)

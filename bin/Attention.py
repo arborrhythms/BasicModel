@@ -1,10 +1,10 @@
-"""A sentence's reading: the words its looks interpreted, look by look, and
-the occurrence policy that selects each word.
+"""A sentence's reading: the words its rounds pushed, the looks that found
+them, and the occurrence policy that selects each look's word.
 
 A look is a request over concepts carried down onto the sentence's percept
-bank (:mod:`Salience`, :mod:`SentenceLooks`); what it returns is read by
-``interpret``. The record here is what the readers of a reading read: which
-words were interpreted and with what key, which looks had alternatives, and
+bank (:mod:`Salience`, :mod:`SentenceLooks`); what it returns is put on the
+STM tree by ``push``. The record here is what the readers of a reading read:
+which words were pushed and with what key, which looks had alternatives, and
 how many looks were taken.
 """
 from typing import NamedTuple
@@ -17,8 +17,8 @@ class Reading(NamedTuple):
     """A sentence's reading. ``actions`` holds the word each look took (-1
     where it took none); ``alternatives`` marks a look whose word was drawn
     from several eligible words, a departure's menu."""
-    values: torch.Tensor              # [B, W, D] each interpreted word's key
-    accepted: torch.Tensor            # [B, W] taken: interpreted, or a delimiter read
+    values: torch.Tensor              # [B, W, D] each pushed word's key
+    accepted: torch.Tensor            # [B, W] taken: pushed, or a delimiter read
     descended: torch.Tensor           # [B, W] read whole with no word concept
     actions: torch.Tensor             # [B, looks] the word each look took
     alternatives: torch.Tensor        # [B, looks] had multiple eligible occurrences
@@ -54,13 +54,20 @@ class RoundHistory(NamedTuple):
     proposal: torch.Tensor
     logits: torch.Tensor
     scores: torch.Tensor
+    # The fragment of the round's look and the compose rule the round took,
+    # each ``-1`` where none; and whether the round took ``push``.
+    fragment: torch.Tensor
+    rule: torch.Tensor
+    push: torch.Tensor
 
     @classmethod
     def empty(cls, keys, budget, operators):
         rows = (budget + 1, len(keys))
         return cls(keys.new_full(rows, -1, dtype=torch.long), keys.new_zeros(rows, dtype=torch.bool),
                    keys.new_zeros(rows), keys.new_zeros(rows),
-                   keys.new_zeros((*rows, operators)), keys.new_zeros((*rows, operators)))
+                   keys.new_zeros((*rows, operators)), keys.new_zeros((*rows, operators)),
+                   keys.new_full(rows, -1, dtype=torch.long), keys.new_full(rows, -1, dtype=torch.long),
+                   keys.new_zeros(rows, dtype=torch.bool))
 
     def record(self, turn, choice):
         index = turn.reshape(1)
@@ -70,8 +77,7 @@ class RoundHistory(NamedTuple):
     def choice(self, turn):
         values = {name: column[turn] for name, column in zip(self._fields, self)}
         action = values['action']
-        return dict(values, attend=action == 0, looks=action != 1,
-                    fragment=torch.where(action >= 2, action - 2, -1))
+        return dict(values, attend=action == 0, looks=(action == 0) | (values['fragment'] >= 0))
 
 
 class ComposeRounds(NamedTuple):
@@ -85,11 +91,31 @@ class ComposeRounds(NamedTuple):
         return cls(keys.new_zeros((), dtype=torch.long), keys.new_zeros(len(keys), dtype=torch.bool),
                    RoundHistory.empty(keys, budget, operators))
 
-    def choose(self, chooser, key, left, **options):
-        choice = chooser.choose_look(key, left, **options)
+    def choose(self, chooser, key, left, *, open_rows=None, push_open=None, **options):
+        """One round's choice. Returns the rounds after it, the choice, the
+        rows that make a look, the compose rule each row took (``-1``
+        none) and the rows that push. A row's rounds end by ``done`` (Alec,
+        2026-12-04): a row that makes no look, takes no rule and does not
+        push is closed, and its action at this
+        round is ``done`` whatever was named for it (a replayed look with no
+        word left, a replayed rule in a row out of turns, a replayed push
+        with no unit to place). ``open_rows``
+        ``[B]``: the rows with a turn left, where a rule can be taken (every
+        row where not given). ``push_open`` ``[B]``: the rows where ``push``
+        can be taken (none where not given)."""
+        choice = chooser.choose_look(key, left, push_open=push_open, **options)
         rows = left & choice['looks']
+        rule = torch.where(rows, -1, choice['rule'])
+        if open_rows is not None:
+            rule = torch.where(open_rows, rule, -1)
+        push = choice['push'] & push_open if push_open is not None else torch.zeros_like(rows)
+        ends = ~(rows | (rule >= 0) | push)
+        none = torch.full_like(rule, -1)
+        choice = dict(choice, action=torch.where(ends, 1, choice['action']), attend=choice['attend'] & ~ends,
+                      looks=choice['looks'] & ~ends, fragment=torch.where(ends, none, choice['fragment']),
+                      rule=rule, push=push)
         history = self.history.record(self.turn, choice)
-        return ComposeRounds(self.turn + 1, self.closed | ~rows, history), choice, rows
+        return ComposeRounds(self.turn + 1, self.closed | ends, history), choice, rows, rule, push
 
 
 class SentenceReading:
@@ -98,7 +124,7 @@ class SentenceReading:
                  exploit=None, departure=None, replay_until=None, delimiters=None):
         self.chooser, self.keys, self.spans = chooser, keys, spans
         self.known, self.native_poles, self.limit = known, poles, limit
-        # The units the cut stands alone: looked at and read, never interpreted.
+        # The units the cut stands alone: looked at and read, never pushed.
         self.delimiters = torch.zeros_like(known) if delimiters is None else delimiters
         self.width, self.exploit = width, exploit
         self.departure = spans.new_full((len(keys),), -1) if departure is None else departure
@@ -111,11 +137,11 @@ class SentenceReading:
                                    alternatives.clone(), probabilities.clone(), probabilities.clone())
         self.taken = 0
 
-    def record(self, index, interpreted, read=None):
-        """The word ``index`` interpreted where ``interpreted``; a delimiter
+    def record(self, index, pushed, read=None):
+        """The word ``index`` pushed where ``pushed``; a delimiter
         at ``index`` is taken, unread no more, where ``read``."""
         at = torch.arange(self.known.shape[1], device=index.device)[None] == index[:, None]
-        picked = at & interpreted[:, None]
+        picked = at & pushed[:, None]
         taken = picked if read is None else picked | (at & read[:, None])
         self.accepted = self.accepted | taken
         self.values = torch.where(picked[..., None], self.keys, self.values)

@@ -4,12 +4,15 @@ from Memory import STM0
 import torch
 
 
-def _model(tmp_path, monkeypatch):
+def _model(tmp_path, monkeypatch, rules=None):
+    """``rules``: the operators that run (``rulesAvailable``), the default
+    where not given."""
     import util
     from test_compiled_word_chunk import _tiny_canonical_model
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'})
+        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
+        language_overrides=None if rules is None else {'rulesAvailable': rules})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     return model
@@ -17,7 +20,9 @@ def _model(tmp_path, monkeypatch):
 
 @pytest.mark.usefixtures('taught_models')
 def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, monkeypatch):
-    model = _model(tmp_path, monkeypatch)
+    # Repeated bind used the remaining rounds after one word. Let the
+    # supplied pair form a surface after both words arrive.
+    model = _model(tmp_path, monkeypatch, rules='attend push interpret surface')
     from reading_fixtures import read_in_source_order
     read_in_source_order(model, monkeypatch)
     registries = []
@@ -90,15 +95,19 @@ def test_new_run_resets_trial_scratch_even_if_the_body_raises(tmp_path, monkeypa
 
 @pytest.mark.usefixtures('taught_models')
 def test_trial_leaf_mask_does_not_leak_to_the_next_trial_or_commit(tmp_path, monkeypatch):
-    model = _model(tmp_path, monkeypatch)
+    # A model that has learned no grammar: its reading's operators are named.
+    from test_item18_expect import READING
+    model = _model(tmp_path, monkeypatch, READING)
     from SentenceAttention import SentenceField
     import SentenceCredit
     departure = SentenceCredit.departure
     def compose_departure(_narrowing, compose, **options):
         # Whole paths may depart after composition. This contract explicitly
         # exercises a second compose path so both leaf masks are observed.
+        # Which rule a round takes is the loop round's own departure (its
+        # ``closings``); the compose choice's are the taken rule's variants.
         return departure(None, compose, active=options['active'],
-            compose_round=options['compose_round'], used=options['used'])
+            compose_round=options['compose_round'], closings=options['closings'], used=options['used'])
     monkeypatch.setattr(SentenceCredit, 'departure', compose_departure)
     original = model._sentence_path_cost
     masks = []
@@ -129,22 +138,27 @@ def test_reversed_candidate_reads_keep_native_field_order_without_teacher(tmp_pa
     model = _model(tmp_path, monkeypatch)
     _select_completed_binary_path(model)
     chooser = model._stm_reducer()
-    chooser.interpret_bias = 0.  # This reading deliberately declines the first offer.
-    interpret = chooser.choose_interpret
-    from reading_fixtures import SourceOrder
+    choose_look = chooser.choose_look
+    from reading_fixtures import SourceOrder, push_action, pushing
     class LastFirst(SourceOrder):
         def positions(self, forms, spans):
             return [row[::-1] for row in super().positions(forms, spans)]
     # The words are read last first (a supplied reading).
     monkeypatch.setattr(model, '_attention_supplied_reading', LastFirst(), raising=False)
     chooser.trial_choices = []
-    def read(word, allowed, **options):
-        single = allowed.any().item()
-        if single:
+    def read(key, can_attend, **options):
+        # This reading deliberately declines the first push it is offered
+        # and looks again; every later one is taken. The other rounds are
+        # the chooser's.
+        push = pushing(chooser, options, can_attend)
+        if push.any().item():
             chooser.trial_choices.append(None)
-        options['replay_action'] = (allowed & (len(chooser.trial_choices) > 1)).long()
-        return interpret(word, allowed, **options)
-    monkeypatch.setattr(chooser,'choose_interpret',read)
+        given = options.get('replay_action')
+        given = torch.full_like(can_attend, -1, dtype=torch.long) if given is None else given
+        supplied = torch.full_like(given, push_action(chooser, options) if len(chooser.trial_choices) > 1 else 0)
+        options['replay_action'] = torch.where(push & (given < 0), supplied, given)
+        return choose_look(key, can_attend, **options)
+    monkeypatch.setattr(chooser,'choose_look',read)
     try:
         inputs = model.inputSpace.prepInput(['alpha beta', 'beta alpha'])
         model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=2,

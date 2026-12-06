@@ -49,32 +49,33 @@ _CROSS_OWNER_AST_ALIASES = frozenset({
     "symbolSpace",
 })
 
-# Explicit Phase 4 tightened ratchet limits:
+# Explicit Phase 1/2/4 tightened ratchet limits:
 # (max_mutable_containers, max_cross_owner_refs)
 OWNER_RATCHET_LIMITS = {
-    "BasicModel": (13, 2),
+    # 14 since push became a round of the loop: this fixture now makes a compose
+    # departure, whose record (_last_compose_score_function) the model keeps.
+    "BasicModel": (14, 2),
     "PartSpace": (8, 1),
     "WholeSpace": (7, 2),
-    "ConceptualSpace": (10, 3),
+    "ConceptualSpace": (10, 2),
     "SymbolSpace": (1, 0),
     "ShortTermMemory": (1, 1),
     "MediumTermMemory": (5, 0),
-    "LTM0": (1, 1),
+    "LTM0": (1, 0),
 }
-MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 235
+MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 225
 
 
 def _canonical_owners(model):
-    cs = model.conceptualSpaces[-1]
     return {
         "BasicModel": model,
         "PartSpace": model.perceptualSpace,
         "WholeSpace": model.wholeSpace,
-        "ConceptualSpace": cs,
+        "ConceptualSpace": model.conceptualSpaces[-1],
         "SymbolSpace": model.symbolSpace,
-        "ShortTermMemory": cs.stm,
-        "MediumTermMemory": cs.mtm,
-        "LTM0": model.symbolSpace.ltm_store,
+        "ShortTermMemory": model.stm,
+        "MediumTermMemory": model.mtm,
+        "LTM0": model.ltm,
     }
 
 
@@ -168,6 +169,25 @@ def test_data_ownership_contract_audit_and_ratchet():
         mtm = _canonical_owners(model)["MediumTermMemory"]
         assert torch.is_tensor(mtm._close_ticks._values) and torch.is_tensor(mtm._close_ticks._present)
         assert torch.is_tensor(mtm._access_clocks._ticks) and torch.is_tensor(mtm._access_clocks._present)
+
+        from Memory import IdeaRows, LTM0, LTM1, MediumTermMemory, Memory, ShortTermMemory, StagedIdeas
+        assert Memory.Ideas is IdeaRows and Memory.Relations is LTM1
+        assert model.ltm.m0 is model.ltm
+        assert model.ltm.m1 is model.ltm.parts
+        assert model.stm.m0 is model.stm._thought_stores
+        assert isinstance(model.stm.m1, tuple)
+        assert all(isinstance(x, Memory) for x in (model.stm, model.mtm, model.ltm))
+        assert {"stm", "mtm", "ltm", "perceptualSpace", "symbolSpace"}.issubset(model._modules)
+        assert all(cs.stm is model.stm and cs.mtm is model.mtm for cs in model.conceptualSpaces)
+        assert model.symbolSpace.ltm_store is model.ltm
+        assert model.percept_expectation is model.perceptualSpace.percept_expectation
+        assert model.where_registry is model.perceptualSpace.where_registry
+        assert [n for n, mod in model.named_modules() if isinstance(mod, ShortTermMemory)] == ["stm"]
+        assert [n for n, mod in model.named_modules() if isinstance(mod, MediumTermMemory)] == ["mtm"]
+        assert [
+            n for n, mod in model.named_modules()
+            if isinstance(mod, LTM0) and not isinstance(mod, StagedIdeas)
+        ] == ["ltm"]
     finally:
         default_dev, dev_str, backend, mode = saved
         torch.set_default_device(default_dev)
@@ -222,6 +242,8 @@ def test_lazy_last_leaf_readings_preserves_shape():
 def test_static_ast_cross_owner_private_writes_ratchet():
     hits = []
     for path in sorted(BIN.glob("*.py")):
+        if not path.stem.isidentifier():
+            continue
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign):
@@ -312,6 +334,177 @@ def test_basicmodel_diagnostics_opt_out_keeps_credit():
         assert "_last_open_attention" not in model.__dict__
         credit = model._last_sentence_credit
         assert credit["winner"].shape[0] == len(texts)
+    finally:
+        default_dev, dev_str, backend, mode = saved
+        torch.set_default_device(default_dev)
+        util.init_device(dev_str)
+        util.init_compile_backend(backend)
+        util.init_compile_mode(mode)
+
+
+def test_memory_hierarchy_and_m0_m1_representations():
+    from Memory import (
+        OCCURRENCE,
+        RELATION,
+        SYMBOL,
+        IdeaRows,
+        LTM0,
+        LTM1,
+        MediumTermMemory,
+        Memory,
+        MTM0,
+        MTM1,
+        ShortTermMemory,
+        STM0,
+        STM1,
+        STMChunks,
+        StagedIdeas,
+    )
+    import copy
+    import util
+
+    util.init_config()
+    assert issubclass(ShortTermMemory, Memory)
+    assert issubclass(MediumTermMemory, Memory)
+    assert issubclass(LTM0, Memory)
+    assert Memory.Ideas is IdeaRows and Memory.Relations is LTM1
+    assert issubclass(MTM0, Memory.Ideas) and issubclass(MTM1, Memory.Relations)
+    assert ShortTermMemory.memory_tier == "stm"
+    assert MediumTermMemory.memory_tier == "mtm"
+    assert LTM0.memory_tier == "ltm"
+    assert StagedIdeas.memory_tier == "mtm"
+    assert MTM0.memory_tier == "mtm"
+
+    assert set(STMChunks.M0_FIELDS) | set(STMChunks.M1_FIELDS) == set(STMChunks.FIELDS)
+    assert set(STMChunks.M0_FIELDS).isdisjoint(set(STMChunks.M1_FIELDS))
+    assert (STMChunks.OCCURRENCE, STMChunks.SYMBOL, STMChunks.RELATION) == (OCCURRENCE, SYMBOL, RELATION) == (1, 2, 3)
+
+    # Phase 3: MediumTermMemory token/name/pending/sighting/placement ledgers via MTM0/MTM1.
+    mtm = MediumTermMemory(8, n_vectors=16)
+    assert isinstance(mtm.m0_tokens, MTM0) and isinstance(mtm.m0_tokens, Memory.Ideas)
+    assert isinstance(mtm.m0_placements, MTM0)
+    assert isinstance(mtm.m1_tokens, Memory.Relations)
+    assert isinstance(mtm.m1_pending, Memory.Relations)
+    assert isinstance(mtm.m1_sightings, Memory.Relations)
+    occ = ("ltm", "stm-v1", 0)
+    tok = mtm.open(occ, kind=5, when=1, value=torch.ones(4, device="cpu"))
+    tid = mtm.entries[tok].transient
+    assert tid is not None
+    assert len(mtm.m0_tokens) == 1
+    assert mtm.m1_tokens.find((SYMBOL, int(tid)), (SYMBOL, 5)) is not None
+    assert mtm.m1_tokens.find((OCCURRENCE, 0), (SYMBOL, int(tid))) is not None
+
+    mtm.promote(tok, 7)
+    assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
+    assert mtm.m1_tokens.find((SYMBOL, int(tid)), (SYMBOL, 5)) is None
+    assert mtm.m1_tokens.find((OCCURRENCE, 0), (SYMBOL, 7)) is not None
+
+    from Meaning import ConceptualMeaning
+    mtm.hold_pending(occ, ConceptualMeaning.from_description(torch.ones(4, device="cpu"), role_refs=(occ, None, None), bindings={'_open_references': (('referent', 0),)}))
+    assert len(mtm.m1_pending) == 1
+    assert mtm.sight(42, 9) == 1
+    assert len(mtm.m1_sightings) == 1
+    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 1)) is not None
+    mtm.record_placement_context(0, object(), 13)
+    assert len(mtm.m0_placements) == 1
+    assert mtm.m0_placements.row_name(0) == 0
+
+    copied_entries = copy.deepcopy(mtm.entries)
+    assert type(copied_entries) is dict and tok in copied_entries
+
+    saved_state = mtm.state()
+    mtm.forget(occ)
+    assert len(mtm.m0_tokens) == 0
+    assert len(mtm.m1_tokens) == 0
+    mtm.restore(saved_state)
+    assert len(mtm.m0_tokens) == 1
+    assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
+
+    # Phase 4: ShortTermMemory lossless (STM0, STM1) projection from STMChunks.
+    stm = ShortTermMemory(batch=1, capacity=4, concept_dim=6, nodes=8).to("cpu")
+    with torch.no_grad():
+        stm._live_buffer[0, 0] = torch.arange(1.0, 7.0, device="cpu")
+        stm._live_buffer[0, 1] = torch.arange(11.0, 17.0, device="cpu")
+        stm._live_buffer[0, 2] = torch.arange(21.0, 27.0, device="cpu")
+        stm._live_chunk_truth[0, 0] = torch.tensor([0.8, 0.0], device="cpu")
+        stm._live_chunk_children[0, 2] = torch.tensor([0, 1], device="cpu")
+        stm._live_chunk_stack[0, 2] = 0
+        stm._live_depth[0] = 1
+    stm0, stm1 = stm.export_m0_m1(stream=0)
+    assert isinstance(stm0, STM0) and isinstance(stm0, Memory.Ideas)
+    assert isinstance(stm1, STM1) and isinstance(stm1, Memory.Relations)
+    assert len(stm0) == 3
+    assert len(stm1) == 1
+    assert stm1.find((OCCURRENCE, 0), (OCCURRENCE, 1)) is not None
+    torch.testing.assert_close(stm0.slots[:3].cpu(), stm._live_buffer[0, :3].cpu(), rtol=0, atol=0)
+    assert abs(stm0.trust[0].item() - 0.8) < 1e-6
+
+    # STM0 preallocated _working_slots and StoreRow M0/M1 view.
+    assert len(stm0._working_slots) == stm0.capacity
+    stm0.working[stm0.row_name(0)] = {"sentence_kind": "idea"}
+    assert stm0._working_slots[0] == {"sentence_kind": "idea"}
+    assert stm0.working.get(stm0.row_name(0)) == {"sentence_kind": "idea"}
+    stm0.compact_rows([0])
+    assert stm0._working_slots[0] == {"sentence_kind": "idea"}
+    stm0.expire()
+    assert all(slot is None for slot in stm0._working_slots)
+    row_stores = stm._thought_stores[0]
+    assert isinstance(row_stores.m0_of(0), STM0) and isinstance(row_stores.m0_of(0), Memory.Ideas)
+    assert isinstance(row_stores.m1_of(0), STM1) and isinstance(row_stores.m1_of(0), Memory.Relations)
+    assert bool(row_stores.live_mask()[0])
+
+
+def test_doc_spans_single_owner_and_transient_reset():
+    from Models import BaseModel
+    from data import Data
+    import util
+
+    saved = (torch.get_default_device(), str(util.TheDevice.get()), util.TheCompileBackend, util.TheCompileMode)
+    util.init_device("cpu")
+    util.init_compile_backend("none")
+    util.init_config()
+    try:
+        model, _ = BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
+        ps = model.perceptualSpace
+        ispace = model.inputSpace
+        assert "doc_spans" not in ps.__dict__
+        assert "doc_sources" not in ps.__dict__
+        assert "doc_spans" not in ispace.__dict__
+        assert "doc_sources" not in ispace.__dict__
+        assert ps.doc_spans == [] and ps.doc_sources == []
+        from Spaces import Embedding
+        if isinstance(ps.subspace.what, Embedding):
+            assert ps.doc_spans is ps.subspace.what.doc_spans
+            assert ps.doc_sources is ps.subspace.what.doc_sources
+        else:
+            class _FakeEmb(Embedding):
+                def __init__(self):
+                    torch.nn.Module.__init__(self)
+                    self.doc_spans = [[("a", (0, 1))]]
+                    self.doc_sources = [torch.tensor([1], dtype=torch.uint8)]
+            fake = _FakeEmb()
+            orig_what = ps.subspace.what
+            try:
+                ps.subspace.what = fake
+                assert ps.doc_spans is fake.doc_spans
+                assert ps.doc_sources is fake.doc_sources
+            finally:
+                ps.subspace.what = orig_what
+
+        for name in (
+            "_last_sentence_field", "_last_field_cost", "_last_sentence_understanding",
+            "_last_output_walk_trace", "_last_output_comparison",
+            "_last_thought_comparison", "_last_answer_target",
+        ):
+            setattr(model, name, object())
+        model.dispatch_per_row_reset([True])
+        assert model._last_sentence_field is None
+        for name in (
+            "_last_field_cost", "_last_sentence_understanding",
+            "_last_output_walk_trace", "_last_output_comparison",
+            "_last_thought_comparison", "_last_answer_target",
+        ):
+            assert name not in model.__dict__
     finally:
         default_dev, dev_str, backend, mode = saved
         torch.set_default_device(default_dev)

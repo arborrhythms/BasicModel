@@ -45,16 +45,6 @@ def _counted(monkeypatch):
         finally:
             where.pop()
     monkeypatch.setattr(SentenceLooks, 'read_look', perceived)
-    run = SentenceLooks.Looks.run
-    def running(self, arrive, **k):
-        def arriving(*a, **kk):
-            where.append('arrive')
-            try:
-                return arrive(*a, **kk)
-            finally:
-                where.pop()
-        return run(self, arriving, **k)
-    monkeypatch.setattr(SentenceLooks.Looks, 'run', running)
     return counts
 
 

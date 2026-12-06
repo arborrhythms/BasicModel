@@ -107,8 +107,15 @@ def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, 
     model = model_with(tmp_path, monkeypatch, words + (text,), cut=taught_cut())
     try:
         bank = opened_bank(model, monkeypatch, text)
-        concepts = model._attention_word_concepts[:, :len(words)]
-        at = 2
+        from test_item17_places import staged
+        target = 'Felix'
+        at = staged(model).index(target)
+        concepts = model._attention_word_concepts
+        # This request is for Felix alone. Its untaught Sigma also reads
+        # neighboring percepts at random weights.
+        from symbol_fixtures import centre_only
+        owner = model._concept_owner()
+        centre_only(owner, *sorted(set(owner._concept_allocator.brought.values())))
         lo, hi = (int(v) for v in bank.where[0, at])
         request = SentenceLooks.word_request(model, concepts, torch.tensor([at]))
         with torch.no_grad():
@@ -120,9 +127,7 @@ def test_2_a_words_symbol_returns_its_rows_and_no_others(tmp_path, monkeypatch, 
         within = {row for row, spans in read.items() if any(lo <= a and b <= hi for a, b in spans)}
         elsewhere = {row for row, spans in read.items() if spans and all(b <= lo or a >= hi for a, b in spans)}
         longer = {row for row, spans in read.items() if any(a <= lo and hi <= b and b - a > hi - lo for a, b in spans)}
-        basic = model._concept_owner().basic_percepts
-        word_row = basic.words.get(int(concepts[0, at])) if hasattr(basic, 'words') else None
-        print(dict(word=words[at], span=(lo, hi), returned=returned,
+        print(dict(word=target, span=(lo, hi), returned=returned,
                    values=[round(float(v), 4) for v in values[0][rows[0] >= 0]],
                    within=sorted(within), inside_only=sorted(inside), elsewhere=sorted(elsewhere),
                    longer=sorted(longer)))
@@ -201,8 +206,8 @@ def test_3_a_concepts_ask_is_its_own_and_its_symbol_is_passed_only_from_above(tm
 
 
 def test_4_a_look_slot_holds_rows_of_the_first_pi_on_one_lane(tmp_path, monkeypatch, eager_reading):
-    """A look's slot of STM holds rows of the first Pi and their values on
-    one lane, with its ``.where`` band; ``hold`` and ``held_percepts``
+    """The chunk of a unit pushed holds the rows of the first Pi its look
+    returned and their values on one lane; ``hold`` and ``held_percepts``
     agree."""
     from Memory import STMChunks
     from BasicPercepts import WHERE_WIRES
@@ -211,14 +216,11 @@ def test_4_a_look_slot_holds_rows_of_the_first_pi_on_one_lane(tmp_path, monkeypa
     state = STMChunks.empty(1, 8, 4, percepts=4)
     gate = torch.tensor([True])
     rows, values = torch.tensor([[5, 2, -1, -1]]), torch.tensor([[.5, .25, 0., 0.]])
-    band = torch.full((1, WHERE_WIRES), .5)
-    state, slot = STMChunks.hold(state, rows, values, gate, where=band, opening=True)
+    state, slot = STMChunks.hold(state, rows, values, gate, torch.tensor([0]))
     percepts, activity, wires = STMChunks.held_percepts(state)
     assert activity.shape == percepts.shape == (1, STMChunks.nodes(8), 4)
     assert percepts[0, int(slot)].tolist() == rows[0].tolist()
     assert activity[0, int(slot)].tolist() == values[0].tolist()
-    assert wires[0, int(slot)].tolist() == band[0].tolist()
-    assert int(state[STMChunks.REFS][0, int(slot), 0, 0]) == STMChunks.LOOK
     text = 'This is Felix'
     model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text))
     try:
@@ -233,7 +235,7 @@ def test_4_a_look_slot_holds_rows_of_the_first_pi_on_one_lane(tmp_path, monkeypa
         bank = path._walk_state.bank
         held = [c for c in range(percepts.shape[1]) if bool((percepts[0, c] >= 0).any())]
         print(dict(slots=held, rows=[[int(r) for r in percepts[0, c].tolist() if r >= 0] for c in held]))
-        assert len(held) == 2 and activity.shape == percepts.shape
+        assert len(held) == 1 and activity.shape == percepts.shape
         for c in held:
             assert set(int(r) for r in percepts[0, c].tolist() if r >= 0) <= set(bank.rows)
             assert bool(wires[0, c].any())
@@ -245,7 +247,7 @@ def test_4_a_look_slot_holds_rows_of_the_first_pi_on_one_lane(tmp_path, monkeypa
 
 
 def test_5_the_field_at_done_reads_no_table_of_the_bank(tmp_path, monkeypatch, eager_reading):
-    """``field_at_done`` on two held slots reads no table of the bank: no
+    """``field_at_done`` on the slot of a unit pushed reads no table of the bank: no
     call of ``table_of`` and none of ``read_bank``."""
     import BasicPercepts
     from test_item14_single_output import forced_looks, supervise
@@ -261,7 +263,7 @@ def test_5_the_field_at_done_reads_no_table_of_the_bank(tmp_path, monkeypatch, e
         model.End()
         path = paths[-1]
         percepts = path._held[0]
-        assert int((percepts[0] >= 0).any(-1).sum()) == 2
+        assert int((percepts[0] >= 0).any(-1).sum()) == 1
         calls = dict(table_of=0, read_bank=0)
         table_of, read_bank = BasicPercepts.table_of, BasicPercepts.BasicPercepts.read_bank
 
@@ -333,7 +335,7 @@ def test_6_a_concept_for_in_one_slot_and_against_in_another_shows_both(tmp_path,
 
 
 def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatch, eager_reading):
-    """On a training step with one look, on the last word, whose request is
+    """On a training step with one look, on the last word and pushed, whose request is
     that word's symbol (taken as a leaf and made small, in the test only),
     the gradient of the answer's cost reaches the request."""
     import SentenceLooks
@@ -346,9 +348,11 @@ def test_7_the_answers_charge_reaches_the_request_of_a_look(tmp_path, monkeypatc
     model = model_with(tmp_path, monkeypatch, ('This', 'is', 'Felix', text), cut=taught_cut())
     try:
         supervise(model, monkeypatch, [text])
-        # One look, then done, forced in the test only.
+        # One look, the push of its unit, then done, forced in the test only.
+        from reading_fixtures import push_where_offered
+        push_where_offered(model, monkeypatch)
         monkeypatch.setattr(SentenceLooks.Looks, '_round_options', lambda self, turn: dict(
-            replay_action=torch.full_like(self.present, 0 if len(self.rounds) < 1 else 1, dtype=torch.long)))
+            replay_action=torch.where(turn < 1, 0, torch.where(turn < 2, -1, 1)).expand(len(self.present))))
         requests, word_request = [], SentenceLooks.word_request
 
         def kept_request(*args, **kwargs):
