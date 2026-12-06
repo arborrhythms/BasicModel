@@ -495,7 +495,7 @@ def _looks_recorded(monkeypatch, model):
         from Salience import concepts_asked
         paths[-1]['observed'].append(at_rows(inventory(owner_, look_field), look_field,
                                              int(owner_.nVectors), len(rows), index))
-        request = args[2]
+        request = args[1]
         # A round that takes a rule makes no look: no row is in it.
         paths[-1]['looked'].append(bool(rows.any()))
         paths[-1]['asked'].append(concepts_asked(owner_, request[:model_.request_read.rows].detach()).transpose(0, 1))

@@ -19727,29 +19727,6 @@ class BasicModel(BaseModel):
                     # dormant below capacity, so a below-cap sentence's padding
                     # never trips the reduce -- the pre-filled configs that DO
                     # reach cap fill every column, i.e. have no padding).
-                    # Relative protection (depth-3 campaign, 2026-07-13 +
-                    # review finding same day): computed ONCE per word from
-                    # the rules the PREVIOUS fires populated, and threaded
-                    # into the capacity demand and the online pressure
-                    # decision below — the batch-global _max_depth_host mirror
-                    # otherwise force-folds a finished relative row below its
-                    # protected depth-3 end-state. Eager-only, like the
-                    # per-word fire that feeds it (compile has no per-word
-                    # rules to read). Depth <= 3 rows are never the rows
-                    # actually at capacity, so protection cannot block a
-                    # genuinely forced fold.
-                    _protect = None
-                    if (not torch.compiler.is_compiling()
-                            and stm._buffer is not None):
-                        _Bp = int(stm._buffer.shape[0])
-                        _rel = self._sentence_relative_mask(
-                            _Bp, device=stm._buffer.device)
-                        _protect = torch.where(
-                            _rel,
-                            torch.full((_Bp,), 3, dtype=stm._depth.dtype,
-                                       device=_rel.device),
-                            torch.ones(_Bp, dtype=stm._depth.dtype,
-                                       device=_rel.device))
                     _concept_orders = getattr(
                         CS_sub, "_concept_orders", None)
                     if (torch.is_tensor(_concept_orders)
@@ -19854,18 +19831,6 @@ class BasicModel(BaseModel):
                     and not torch.compiler.is_compiling()):
                 idea_bd = self._maybe_concept_index_read(idea_bd)
             if stm is not None and a_result.active_host:
-                _protect = None
-                if (not torch.compiler.is_compiling()
-                        and stm._buffer is not None):
-                    _Bp = int(stm._buffer.shape[0])
-                    _rel = self._sentence_relative_mask(
-                        _Bp, device=stm._buffer.device)
-                    _protect = torch.where(
-                        _rel,
-                        torch.full((_Bp,), 3, dtype=stm._depth.dtype,
-                                   device=_rel.device),
-                        torch.ones(_Bp, dtype=stm._depth.dtype,
-                                   device=_rel.device))
                 _concept_orders = a_result.concept_orders
                 if (torch.is_tensor(_concept_orders)
                         and _concept_orders.dim() == 2
@@ -19904,19 +19869,6 @@ class BasicModel(BaseModel):
                     snap = stm.snapshot()
                     if torch.is_tensor(snap):
                         grammar_snapshot = snap.detach().clone()
-
-                _protect = None
-                if (not torch.compiler.is_compiling()
-                        and stm._buffer is not None):
-                    _Bp = int(stm._buffer.shape[0])
-                    _rel = self._sentence_relative_mask(
-                        _Bp, device=stm._buffer.device)
-                    _protect = torch.where(
-                        _rel,
-                        torch.full((_Bp,), 3, dtype=stm._depth.dtype,
-                                   device=_rel.device),
-                        torch.ones(_Bp, dtype=stm._depth.dtype,
-                                   device=_rel.device))
 
             contribution = torch.where(
                 a_result.gate_b_1, idea_bd, torch.zeros_like(idea_bd))

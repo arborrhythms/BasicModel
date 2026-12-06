@@ -525,7 +525,7 @@ class Looks:
 
     def _look_interpret_and_spread(self, model, owner, bank, state, where,
                                    look_field, inventory_rows, extent, words, rows, index, found,
-                                   anticipated, request,
+                                   request,
                                    own, memory, stream, word_slots, turn, primed=None, kind=None):
         """Interpret the look's word and update what the next request reads
         of this look: with no unit delay, ``memory``, the field at the
@@ -536,10 +536,6 @@ class Looks:
         the trace. Where the round took a fragment, ``kind`` ``[B]`` (``-1``
         where none), the words the look returned are read as one node
         (:func:`FragmentRead.take`)."""
-        if anticipated is not None:
-            self.look_credit.observe(
-                anticipated,
-                torch.where(found[:, None], where, -1))
         replay_action, masked_action, replay_bias = Looks._replay_options(self, index, turn)
         return Looks._look_interpret_and_spread_core(
             model, owner, bank, state, where,
@@ -876,8 +872,6 @@ class Looks:
             from LookForecast import OccurrenceCredit
             self.look_credit = (self.prior.look_credit.fork() if self.prior is not None and self.prior.look_credit is not None
                                 else OccurrenceCredit(owner, bank, choose_extent=False))
-        compiling = torch.compiler.is_compiling()
-        regions = None if compiling else getattr(model, '_compiled_sentence_regions', None)
         from types import SimpleNamespace
         self._walk_state = SimpleNamespace(
             owner=owner, bank=bank, concepts=concepts, W=W, live=live, supplied_order=self._supplied_order(state),
@@ -886,11 +880,6 @@ class Looks:
             read=model.request_read, held=held,
             stream=torch.arange(B, device=own.device),
             word_slots=torch.arange(W, device=own.device)[None],
-            compiling=compiling, regions=regions,
-            narrow_fn=regions['narrow'] if regions else narrow,
-            look_interpret_fn=(regions['look_interpret_and_spread']
-                               if (regions and 'look_interpret_and_spread' in regions)
-                               else Looks._look_interpret_and_spread),
             # Whether a fragment runs, read once for the path: where none
             # does, a look makes no read for one.
             fragments=state.chooser.fragments_running())
@@ -916,16 +905,13 @@ class Looks:
         self._keep_look(percepts, kept, place, self.present, torch.zeros_like(self.present),
                         torch.full((B,), -1, dtype=torch.long, device=own.device), opening=True)
 
-    def _step_round(self, state, rounds, inputs, held_stack, scheduled=None):
+    def _step_round(self, state, rounds, inputs, held_stack, scheduled):
         turn = inputs.history.occurrences.turn
         rounds, inputs, result = self._read_round(state, rounds, inputs, held_stack, scheduled)
-        if result is None:
-            return rounds, inputs, None
         entry, choice, costs, *arrival = result
         history = inputs.history.record(turn, state.history.actions.shape[1], entry['field'],
             entry['extent'], entry['active'], entry['surprise'], choice, costs, measurements=entry.get('measurements'))
-        result = (choice, *arrival) if scheduled is None else (choice, *arrival, entry['prediction'])
-        return rounds, inputs._replace(history=history), result
+        return rounds, inputs._replace(history=history), (choice, *arrival, entry['prediction'])
 
     def _rule_columns(self, chooser):
         """How many compose rules a round of this path's loop chooses among:
@@ -964,10 +950,10 @@ class Looks:
         rules = needs.index_select(-1, columns.to(needs.device)) & could[:, :-1] & rows[:, None]
         return rules, could[:, -1] & ~words_left
 
-    def _choose_round(self, state, rounds, inputs, held_stack, slots=None, grammar=None):
-        """One round's choice. ``slots`` (each row's next slot for a rule,
-        carried by :meth:`_run_compose_loop`) puts the compose rules on it;
-        without it the round chooses among the looks and ``done`` alone."""
+    def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar):
+        """One round's choice: a look, ``done``, or one of the compose rules
+        offered at ``slots`` (each row's current word and closing rounds
+        taken, carried by :meth:`_run_compose_loop`)."""
         from RequestRead import lit_symbols
         s = self._walk_state
         open_rows = self.present & ~rounds.closed & (state.limit > rounds.turn)
@@ -981,7 +967,7 @@ class Looks:
             from TreeRead import node_rows
             prefix = node_rows(language, held_stack)
         rules = done_open = None
-        if slots is not None and self._rule_columns(chooser):
+        if self._rule_columns(chooser):
             rules, done_open = self._offered_rules(language, held_stack, words_left, open_rows, slots, grammar,
                                                    rounds.turn, state.limit)
         rounds, operator, rows, rule = rounds.choose(
@@ -991,42 +977,21 @@ class Looks:
             **self._round_options(rounds.turn))
         return rounds, left, operator['fragment'], rows, rule
 
-    def _read_round(self, state, rounds, inputs, held_stack, scheduled=None):
+    def _read_round(self, state, rounds, inputs, held_stack, scheduled):
+        """The look of one round of the loop, for the rows ``scheduled``
+        names (``left``, the fragment ``kind``, ``rows``): the round's choice
+        is the loop's own (:meth:`_choose_round`)."""
         s = self._walk_state
         model = self.model
         owner, bank, concepts, W, live = s.owner, s.bank, s.concepts, s.W, s.live
         forecasts, observation, read, held = s.forecasts, s.observation, s.read, s.held
         stream, word_slots = s.stream, s.word_slots
-        compiling = s.compiling or scheduled is not None
-        regions = None if scheduled is not None else s.regions
         own, memory, observed, current, delimiter_context, where, observations, _, history = inputs
         primed = None if observed is None else (observed, memory)
-        from CandidateGrowth import at_look
         turn = state.taken
-        if scheduled is None:
-            rounds, left, kind, rows, _ = self._choose_round(state, rounds, inputs, held_stack)
-        else:
-            left, kind, rows = scheduled
+        left, kind, rows = scheduled
         x = read.given(held, memory, left)
         units = read.units(x, observation.request_state(model.where_registry, where), held_stack)
-        if not compiling and not bool(rows.any()):
-            return rounds, inputs, None
-        if primed is not None and scheduled is None:
-            # The concepts' step is the look: what is one step back is
-            # the field observed at the look before, this path's own.
-            with torch.no_grad():
-                owner._concept_delay_previous.copy_(primed[0].transpose(0, 1))
-                owner._concept_delay_current.zero_()
-        if regions:
-            from ConceptSpread import definition_depth
-            _store = owner._concept_allocator.layer(0)
-            _V = int(owner.nVectors)
-            _store.spread_indices(_V, own.device)
-            definition_depth(_store, _V, _store.inventory_indices(_V, own.device))
-            owner._oz_keyed_rows(own.device)
-            owner._mark_bank_dynamic(bank)
-            if own.ndim >= 2 and own.shape[1] >= 2:
-                torch._dynamo.maybe_mark_dynamic(own, 1)
         target = None
         if self.supplied is not None:
             target = self._supplied(state)
@@ -1039,11 +1004,10 @@ class Looks:
         anticipated = (None if self.look_credit is None else
                        self.look_credit.forecast(request, current, previous))
         unread = live & ~state.accepted & rows[:, None]
-        narrow_field = narrow if scheduled is not None else s.narrow_fn
-        look_field, extent, words, looked, lit, perceived, inventory_rows = narrow_field(
+        look_field, extent, words, looked, lit, perceived, inventory_rows = narrow(
             model, bank, request, own, concepts, state.known, unread, current,
-            **({} if scheduled is None else dict(field_caps=self._native_field_caps)),
-            **({} if scheduled is None or observed is None else dict(previous=observed.transpose(0, 1))))
+            field_caps=self._native_field_caps,
+            **({} if observed is None else dict(previous=observed.transpose(0, 1))))
         if not perceived.keys and getattr(bank, 'row_keys', ()):
             from dataclasses import replace as _dc_replace
             perceived = _dc_replace(perceived, keys=bank.row_keys)
@@ -1053,26 +1017,17 @@ class Looks:
         measurements = {}
         if forecasts is not None:
             prediction = forecasts.forecast(extent, rows, observations=observations)
-            from ConceptSpread import write_look
-            if scheduled is None:
-                write_look(forecasts.owner, forecasts.inventory_rows(), prediction, active=rows)
             if model.training:
-                if scheduled is None:
-                    costs = forecasts.stage_costs(look_field, perceived, extent, rows, observations=observations)
-                else:
-                    measurements = {name: own.new_zeros(()) for name in ('concepts', 'symbols', 'percepts')}
-                    costs = forecasts.stage_costs(look_field, perceived, extent, rows,
-                                                  observations=observations, stages=measurements)
+                measurements = {name: own.new_zeros(()) for name in ('concepts', 'symbols', 'percepts')}
+                costs = forecasts.stage_costs(look_field, perceived, extent, rows,
+                                              observations=observations, stages=measurements)
             surprise, _, observations = forecasts.after_look(
-                look_field, inventory_rows, extent, prediction, rows, observations,
-                _core_fn=regions['look_forecast_observe'] if regions else None)
+                look_field, inventory_rows, extent, prediction, rows, observations)
         # MTM reads only kind rows. These are views of this look's
         # forecast and stay valid while other paths run.
         kind_forecast = None if prediction is None else (
             forecasts.higher_rows, prediction[:, forecasts.order_zero_width:, 0])
-        if scheduled is None:
-            at_look(model, look_field, extent, rows, forecast=kind_forecast)
-        elif model.training and model._sentence_training and kind_forecast is not None:
+        if model.training and model._sentence_training and kind_forecast is not None:
             measurements['kind_forecast'] = kind_forecast[1]
         entry = dict(field=look_field, extent=extent, active=rows, surprise=surprise, prediction=prediction, measurements=measurements)
         replay = masked = None
@@ -1103,39 +1058,18 @@ class Looks:
         # decision is written at its round, uninterpreted, so the decision
         # columns stay one row per look.
         found = index >= 0
-        if scheduled is not None and anticipated is not None:
+        if anticipated is not None:
             term = self.look_credit.measure(anticipated, torch.where(found[:, None], where, -1))
             if term is not None:
                 measurements.update(zip(('error', 'mass', 'scored'), term, strict=True))
-            anticipated = None
         before = None if primed is None else primed[0]
         kind_arg = torch.where(rows, kind, -1) if s.fragments else None
-        if scheduled is None and regions and 'look_interpret_and_spread' in regions:
-            if anticipated is not None:
-                self.look_credit.observe(
-                    anticipated,
-                    torch.where(found[:, None], where, -1),
-                    _core_fn=regions.get('occurrence_credit_observe'))
-            replay_action, masked_action, replay_bias = Looks._replay_options(self, index, turn)
-            from dataclasses import replace as _dc_replace
-            from ConceptSpread import structure as _spread_structure
-            alloc = getattr(owner, '_concept_allocator', None)
-            if alloc is not None:
-                alloc.layer(0)._symbol_members(own.device)
-            spread_graph = _dc_replace(_spread_structure(owner, own.device), part_keys=())
-            choice, interpreted, own, memory, primed, fragment_leaf = s.look_interpret_fn(
-                model, owner, bank, state, where,
-                look_field, inventory_rows, extent, words, rows, index, found,
-                request, own, memory, stream, word_slots, primed, kind_arg,
-                replay_action, masked_action, replay_bias, spread_graph)
-        else:
-            interpret = Looks._look_interpret_and_spread if scheduled is not None else s.look_interpret_fn
-            choice, interpreted, own, memory, primed, fragment_leaf = interpret(
-                self, model, owner, bank, state, where,
-                look_field, inventory_rows, extent, words, rows, index, found,
-                anticipated, request,
-                own, memory, stream, word_slots, turn, primed,
-                kind=kind_arg)
+        choice, interpreted, own, memory, primed, fragment_leaf = Looks._look_interpret_and_spread(
+            self, model, owner, bank, state, where,
+            look_field, inventory_rows, extent, words, rows, index, found,
+            request,
+            own, memory, stream, word_slots, turn, primed,
+            kind=kind_arg)
         if model.languageSpace.delimiter_names:
             slot = index.clamp_min(0)
             seen = found & state.delimiters[stream, slot]
@@ -1143,9 +1077,6 @@ class Looks:
             start = state.spans[stream, slot, 0].clamp(0, surface.shape[1] - 1)
             delimiter_context = model.languageSpace.read_delimiter(
                 delimiter_context, surface[stream, start], seen)
-        if primed is not None and scheduled is None:
-            with torch.no_grad():
-                owner._concept_delay_current.copy_(primed[0].transpose(0, 1))
         return rounds, LookInputs(own, memory, None if primed is None else primed[0],
                                  next_field, delimiter_context, where, observations, before, history), (
                                      entry, choice, costs, fragment_leaf, percepts, kept, place, rows, interpreted, index)

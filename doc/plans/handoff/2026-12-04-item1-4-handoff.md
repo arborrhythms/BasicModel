@@ -1007,6 +1007,169 @@ output." The reading
   row's last word arrived.
 - `SentenceFork`: a waiting departure is found by its column; `pending`, `phase` removed.
 
+**Alec's answers to five questions of the push/interpret plan (2026-12-05, to the session
+that took the work over; the questions are numbered as in section 5 of
+`doc/plans/2026-12-05-item1-4-push-and-interpret.md`).** His words, each after the question
+as it was put to him:
+
+- Question 8 ("Is a path charged one operatorCost for each round taken, whether or not the
+  round's operator applied?"): "if the chooser can choose an unsuccessful operation, it
+  needs to see the penalty for doing so, otherwise it won't learn."
+- Question 3 ("does a look not followed by push leave its word unread and open to a later
+  look?"): "Let's be clear; attend() brings in about 100 percepts, that are available as
+  input to the chooser (and push() also). So that's a buffer that gets replaced with every
+  look, and it's a subset of the input (for most inputs when part/whole space is large)."
+- Question 15 ("is it acceptable as babbling that an untaught row reads words and pushes
+  none, and that a supplied reading must supply each push?"): "Attend() is just just
+  looking in a different place, selecting different input, it does not result in writing
+  to stm via push(), writing to cognition by pop(), or writing to action by output()."
+- Question 10 ("does attentionBudget stay at 32 or rise to 64, now that a word costs two
+  or three turns?"): "Cane be 64, no problem:"
+- Question 11 ("does push open at age 1.5 with interpret, or from the start beside
+  attend?"): "Presumably push and output are necessary in the model where both thought an
+  action follow from STM"
+
+My reading, which is mine and not his:
+
+- 8: every round taken is charged one `operatorCost`, a round whose operator applied
+  nothing included. Step 1 of the plan as written.
+- 3: a look writes nothing and marks nothing read. What it leaves is one buffer of the
+  percepts it brought in (the rows a look keeps are bounded by `attendedPercepts`, 256 at the default in
+  `data/model.xml`, where he says about 100), which the chooser and
+  `push()` read and which the next look replaces. So a word looked at and not pushed can be
+  looked at again, and what `push()` puts on the tree is what the buffer holds at that
+  round: the plan's "pending unit" is this buffer. Not said by him: whether a look's
+  percepts are still kept in a `LOOK` chunk of STM as today, since by his answer to 15
+  `attend()` does not write to STM. Asked.
+- 15: yes. A row that only looks has written nothing anywhere, and that is what looking
+  is. Three writes are named, each by its own operator: `push()` to STM, `pop()` to
+  cognition, `output()` to action. A supplied reading therefore supplies each `push`.
+- 10: the default `attentionBudget` becomes 64 in `data/model.xml` and `data/model.xsd`.
+- 11: `push` is needed as early as `output` is, since both thought and action are fed
+  from STM. I read this as `push` opening in the chart's first row, with `output` at age
+  1.0, not at 1.5 with `interpret`. Asked, since he did not name an age.
+
+**Whether attending registers in STM (Alec, 2026-12-05, after the answers above).** His
+words: "Both of these questions can be determined from psychological studies. `push` opens
+in the age chart whenever STM becomes operative, and we only need push() if attend() does
+not automatically write to STM. So, my question for psychological literature: Is attend()
+something which always registers something in STM? * If so, there is no push(). In this
+case, we will want to pop() to forget (lets assume the FIFO can be emptied at its head by
+either thought() (was pop) or action() (was output). * If not, we need to push() things
+onto STM. Then there is no (less?) need for pop()." and "As to what age something happens
+at, that is not my decision, that comes from studies of infant behavior." Told the answer
+below, he said: "Great. Lets write this".
+
+The answer given him: no, attending does not by itself register an item in STM, so
+`push()` is needed. Each reference was checked on 2026-12-05 against a publisher's or
+index's record or abstract found by search (title, authors, journal, volume, pages); none
+was read in full, and the two marked "secondary" were checked only through later papers
+that describe them.
+
+- Sperling, G. (1960). The information available in brief visual presentations.
+  *Psychological Monographs: General and Applied*, 74, 1-29. More is seen than can be
+  reported; only the cued part is transferred from a large short-lived store. (Secondary.)
+- Chun, M. M., & Potter, M. C. (1995). A two-stage model for multiple target detection in
+  rapid serial visual presentation. *Journal of Experimental Psychology: Human Perception
+  and Performance*, 21(1), 109-127. Detection first, then a capacity-limited consolidation
+  into a store that lasts. (Secondary.)
+- Jolicoeur, P., & Dell'Acqua, R. (1998). The demonstration of short-term consolidation.
+  *Cognitive Psychology*, 36(2), 138-202. doi:10.1006/cogp.1998.0684. Encoding into STM is
+  a process of its own, limited in capacity; where it is not engaged no STM trace is made.
+- Chen, H., & Wyble, B. (2015). Amnesia for object attributes: Failure to report attended
+  information that had just reached conscious awareness. *Psychological Science*, 26(2),
+  203-210. An attribute used to find a target cannot be reported on a surprise question.
+  Their follow-up (2016, *Journal of Experimental Psychology: Human Perception and
+  Performance*, 42(2), "Attribute amnesia reflects a lack of memory consolidation for
+  attended information") finds the effect nearly gone once the item must be held.
+- Against it in part: Marshall, L., & Bays, P. M. (2013). Obligatory encoding of
+  task-irrelevant features depletes working memory resources. *Journal of Vision*,
+  13(2):21, 1-13. doi:10.1167/13.2.21. Once an object is encoded its irrelevant features
+  are encoded too, automatically; maintaining them is voluntary.
+- On the age: Ross-Sheehy, S., Oakes, L. M., & Luck, S. J. (2003). The development of
+  visual short-term memory capacity in infants. *Child Development*. As later papers
+  describe it: one item held at 4 to 6 months, several by 8 to 10 months. (Secondary; its
+  volume and pages were not checked.)
+
+What follows, my reading and not his words: `push()` is a chosen operator; `attend()`
+replaces the look buffer and writes nothing to STM, so the look's percepts are carried in
+the loop's state and not in a `LOOK` chunk of STM; what `push()` writes is the whole
+attended object; letting go is voluntary too, which leaves `drop()` a place though the
+need for `pop()` as forgetting is less; STM is operative well before the chart's age 1.0,
+so `push` opens in the chart's first row. In his message he calls the two ways of emptying
+the FIFO's head `thought()` ("was pop") and `action()` ("was output"); whether those are
+to be the operators' names is not asked yet.
+
+**Where this conversation stopped (2026-12-05), and what comes next.** Alec closed the
+three item 1.4 conversations of 2026-12-04 and 12-05 with a check-in on `main`, so that
+item 1.4 and item 1.3 go on in parallel. Two paragraphs, as he asked.
+
+*For the Claude session that continues item 1.4.* The loop's round and the grammar's stage
+are on `main`: one loop, one menu, a rule written at its round, `done` forced and charged,
+the answer's error above the operators' cost, and the legacy of the three rounds removed
+(see "Legacy cleanup" below for what is left and why). The next work is the push/interpret
+plan (`doc/plans/2026-12-05-item1-4-push-and-interpret.md`), whose steps 1 and 2 Alec's
+answers above unblock: step 1, a path pays one `operatorCost` for each round taken; step
+2, `push` is an action of the round and the look's inner `interpret` and `interpretBias`
+go, with the look's buffer in the loop's state, `attentionBudget` 64 in `data/model.xml`
+and `data/model.xsd`, and `push` in the first row of `data/lessons/age-chart.json`. Still
+his to answer before the later steps: questions 1, 2, 4, 5, 6, 7, 9, 12, 13 and 14 of that
+plan, (a) to (j) of its section 4a, and the questions of the two sibling plans. Nothing of
+steps 1 or 2 is coded.
+
+*For Codex.* Your brief is `doc/plans/handoff/2026-12-05-item1-4-for-codex.md` and it
+stands; its section 3.0 is the list of 25 tests that fail at `4aae5c446a` and pass on the
+`main` baseline. Since it was written the legacy cleanup changed `bin/SentenceLooks.py` (`_read_round`, `_step_round` and `_choose_round` take
+every argument, `_look_interpret_and_spread` takes no `anticipated`, the walk state has no
+`regions`, `narrow_fn` or `look_interpret_fn`) and removed three unused `_protect` blocks
+in `bin/Models.py`. Cut your branch from `main` at this check-in. The failing tests of
+your sections 3.2 to 3.4 are yours; the plans, the age chart, `push()`, `interpret()` and
+`output` are not.
+
+**Legacy cleanup (2026-12-05, on Alec's word: "You can do legacy cleanup.").** Removed, with
+no change meant to any result:
+
+- `bin/SentenceLooks.py`: `_read_round`, `_step_round` and `_choose_round` took a round the
+  loop had not scheduled (`scheduled is None`, `slots=None`), which no caller made since
+  `Looks._advance_round` went. Those branches are gone: the round's own choice inside
+  `_read_round`, the host read `bool(rows.any())`, the writes to the concept delay buffers
+  at a look, `write_look` and `at_look` inside the round (both are made after the loop),
+  and `stage_costs` without its measures. `_look_interpret_and_spread` no longer takes
+  `anticipated`: the loop measures its look credit before it.
+- The same file: the hooks that called item 1.2's four compiled look regions, which only
+  that path reached (`regions`, `narrow_fn`, `look_interpret_fn`, `compiling` of the walk
+  state; the prelude under `if regions:`; `_core_fn` to `forecasts.after_look`). Decided
+  by me, not ruled on: I took his ruling of 2026-12-04, as this file records it above
+  (compiled sentence regions may be lost to the one loop and ported back; not his words),
+  to cover removing uncalled hooks. The regions are still built, and
+  `doc/plans/handoff/2026-12-04-item1-2-from-item1-4.md` section 1 says what went and
+  where to read it.
+- `bin/Models.py`: the three `_protect` computations of the per-word bodies, whose result
+  nothing read, and the comment that described them.
+
+Tested on ArborStudio (the working tree exported, the set of "Picking this up" with
+`test_item135_look_history`, `test_native_attention_field` and `test_math_chain`, ten
+workers): 472 passed, 13 failed. Eight of the 13 are on the lists of the Codex brief or of
+"Failing, with what is known". Three were `test_item14_unit_delay`, whose stub of
+`_look_interpret_and_spread` read `request` by position; the stub reads the new position
+(no assertion changed) and the file passes. `test_whole_paths::test_kept_verbal_output…`
+failed once (`One of the differentiated Tensors does not require grad`) and passed when run
+again, on this tree and on the head before it. `test_item17_looks::test_30_33a_35_36_42…`
+(`assert [0] == [0, 2]`) fails the same way on the head before the cleanup (`18c60b6796`)
+and passed in the whole-suite run at `4aae5c446a`; not traced, and not on Codex's list.
+
+Left, each waiting on something:
+
+- `_peer_stage_c` (`bin/Models.py`) still reads a word's rounds as the trace's columns
+  `3 * word + 0..2`. It belongs to `_run_peer_word_pipeline`, one of the three word
+  carriers that take no loop; whether those go is question 2 of
+  `doc/plans/2026-12-05-item1-4-loop-for-non-sentence-input.md`.
+- `OccurrenceCredit.observe` (`bin/LookForecast.py`) has no caller under `bin/` now; it is
+  beside the region `occurrence_credit_observe`, which step 2 of the item 1.2 note
+  decides.
+- The docstring of `test_item14_loop_takes_rules::test_outside_a_sentence_no_compose_rule_is_taken`
+  (step 1 of the same plan changes that test).
+
 **The columns become the loop's rounds: plan (2026-12-05, not built).** Two layouts of one
 slab cannot stand together, so this is one change. Found while reading: a row's trace holds
 one sentence at a time (`_compose_round_owners` gives every active word sentence 0, and the
@@ -1050,9 +1213,9 @@ whole-suite run of the baseline to compare, so the 137 are not attributed. Most 
 ## Host reads left in a sentence's path
 
 - The thought episode (item 6 above).
-- `bin/SentenceLooks.py`: `_read_round`'s `bool(rows.any())` on the eager path; `_arrive`'s
-  `.tolist()`; after the loop, `int(walk.history.turn)`, `int(self._compose_rounds.turn)`
-  and `.nonzero().tolist()`.
+- `bin/SentenceLooks.py`, after the loop: `int(walk.history.turn)`,
+  `int(self._compose_rounds.turn)` and `.nonzero().tolist()`. (`_read_round`'s
+  `bool(rows.any())` went with the legacy cleanup of 2026-12-05; `_arrive` went earlier.)
 
 ## Failing tests, with causes
 

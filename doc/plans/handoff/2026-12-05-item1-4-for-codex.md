@@ -280,6 +280,22 @@ Needing his call; leave the tests failing and do not work around them:
 - The ages given to operators in `data/lessons/age-chart.json` (`opens`) are a draft.
 - `lift` and `lower_unary` undo one another and are not declared inverses.
 
+## 5a. Changed after this file was written (2026-12-05)
+
+A legacy cleanup followed: in `bin/SentenceLooks.py`, `_read_round`, `_step_round` and
+`_choose_round` take every argument (no round outside the loop's schedule),
+`_look_interpret_and_spread` takes no `anticipated`, and the walk state has no `regions`,
+`narrow_fn` or `look_interpret_fn`; in `bin/Models.py` three unused `_protect` blocks are
+gone. A test or stub that calls those with the old arguments needs the new ones. Alec's
+later answers on `push()` are in the long record under "Alec's answers to five questions"
+and "Whether attending registers in STM"; they change nothing that is yours.
+
+One more failure for your list, seen after this file was written:
+`test_item17_looks::test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_unknown_word`
+(`assert [0] == [0, 2]`: a supplied reading does not take the word not yet known). It
+fails at `18c60b6796` and after the cleanup alike, one run each, and passed in the
+whole-suite run at `4aae5c446a`. Not traced.
+
 ## 6. Where to commit
 
 Work on a branch of your own cut from `main` after the merge (or from
