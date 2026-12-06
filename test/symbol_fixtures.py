@@ -170,11 +170,9 @@ def brought_at_one(owner):
     sigma = owner.install_order_zero()
     with torch.no_grad():
         for percept, row in _concept_alloc_of(owner).brought.items():
-            # The concept's own row is its slot's diagonal: W there is its number.
-            place = sigma.diagonal(int(row))
-            if place is None or sigma.inputs_read(int(row))[0] != int(percept):
-                raise ValueError(f'concept row {row} does not hold its percept {percept} as its diagonal')
-            sigma.value[place] = 1.
+            # Order zero can be pivotless. Address the percept the concept
+            # actually reads in either layout.
+            write_place(sigma, int(row), int(percept), 1.)
 
 
 def weigh(cs, position, weight, *, negated=False):

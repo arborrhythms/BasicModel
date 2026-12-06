@@ -393,6 +393,7 @@ def test_omission_target_one_matches_removing_omission_from_the_native_path(tmp_
     import util
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     initial = torch.random.get_rng_state().clone()
+    cut_rng = None
     states = []
     for removed in (False, True):
         torch.random.set_rng_state(initial)
@@ -401,6 +402,14 @@ def test_omission_target_one_matches_removing_omission_from_the_native_path(tmp_
             architecture_overrides={'omissionTarget': 1})
         model._tensor_peer_while_eager = True
         model.inputSpace.data.has_supervised_outputs = False
+        # The cut draws independently of torch's default generator. Replay
+        # its initial stream as well so only omission differs between runs.
+        cut = model.wholeSpace.member_cut
+        generator = cut._generator(cut.codes.device)
+        if cut_rng is None:
+            cut_rng = generator.get_state()
+        else:
+            generator.set_state(cut_rng)
         with monkeypatch.context() as patch:
             if removed:
                 patch.setattr(Omission, 'stage', lambda owner: setattr(owner, '_omission_targets', None))

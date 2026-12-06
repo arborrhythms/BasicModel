@@ -178,7 +178,7 @@ def test_disabled_sentence_prediction_leaves_adam_momentum_unused():
     before = predictor.detach().clone()
     from Layers import Error
     disc = SimpleNamespace()
-    observation = dict(observed_depths=[1], observed=[root],
+    observation = dict(observed_depths=[1], observed=[root], arrival_count=torch.ones(1, dtype=torch.long),
         mask=torch.tensor([True]), layout='stm', roles=None, meanings=[None], reference_plans=[],
         clauses=[None])
     from Understanding import ConceptualField
@@ -209,3 +209,35 @@ def test_disabled_sentence_prediction_leaves_adam_momentum_unused():
     assert predictor.grad is None
     optimizer.step()
     torch.testing.assert_close(predictor, before, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_shared_word_folds_preserve_each_streams_values_and_gradients(compiled):
+    from SentenceCompose import cached_word_sources
+
+    def read(table, positions, active, cache):
+        def fold(index):
+            value = table[index, torch.arange(len(index))]
+            return value.sin(), value.cos()
+        return cached_word_sources(fold, cache, positions, active)
+
+    if compiled:
+        read = torch.compile(read, backend="eager", fullgraph=True)
+    table = torch.linspace(-1, 1, 12).reshape(3, 2, 1, 2).requires_grad_()
+    cache = (torch.zeros(3, 2, dtype=torch.bool),
+             torch.zeros_like(table, requires_grad=True), torch.zeros_like(table, requires_grad=True))
+    loss, expected_loss = 0., 0.
+    # The second stream first arrives on round two. One stream reuses an
+    # earlier position while the other reads a new one, then both replay.
+    for indices, active in (([1, 0], [True, False]), ([1, 2], [True, True]),
+                            ([0, 2], [True, True]), ([1, 2], [True, True])):
+        positions, active = torch.tensor(indices), torch.tensor(active)
+        (parts, wholes), cache = read(table, positions, active, cache)
+        expected = table[positions, torch.arange(2)][active]
+        torch.testing.assert_close(parts[active], expected.sin())
+        torch.testing.assert_close(wholes[active], expected.cos())
+        loss = loss + parts[active].sum() + wholes[active].sum()
+        expected_loss = expected_loss + expected.sin().sum() + expected.cos().sum()
+    assert cache[0].tolist() == [[True, False], [True, False], [False, True]]
+    torch.testing.assert_close(torch.autograd.grad(loss, table)[0],
+                               torch.autograd.grad(expected_loss, table)[0])

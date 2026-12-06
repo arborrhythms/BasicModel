@@ -21740,7 +21740,7 @@ class BasicModel(BaseModel):
     def _run_sentence_word_bricks(self, words, active, sentence_ids, stm, sub, sym,
                                 lang, empty_feedback, perceive, symbolize, native_support, compose_word,
                                 *, incoming_trust, word_sources=None):
-        from SentenceCompose import select_rows
+        from SentenceCompose import cached_word_sources, select_rows
         from WholePaths import finish as finish_path, credit as path_credit, objectives as path_objectives
         trust = incoming_trust
         # Raw forward enters here without runBatch's eager setup. Compiled
@@ -21921,6 +21921,9 @@ class BasicModel(BaseModel):
             speculative = single and self.explore_paths and self.grammar_phases.vector
             shared_sources = (self.conceptualSpace.stm.reserve_word_sources(W, sub[3], sub[4])
                               if speculative and word_sources is not None else None)
+            if shared_sources is not None:
+                banks = _carries_with_grad(tuple(bank.zero_() for bank in shared_sources))
+                shared_sources = (active.new_zeros(W, B), *banks)
             opening_history = self.percept_expectation.history(B) if speculative else None
             if speculative:
                 opening_expected, opening_loss = self._percept_expected, self._percept_arrival_loss
@@ -22183,8 +22186,10 @@ class BasicModel(BaseModel):
                     if shared_sources is None:
                         payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
                     else:
-                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub,
-                                                sources=word_sources(index))
+                        sources, updated = cached_word_sources(word_sources, sub[-1], safe, rows)
+                        payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub[:-1],
+                                                sources=sources)
+                        sub = (*sub, updated)
                     payload, sym = symbolize(payload, empty_feedback, index, None, sym)
                     payload, percept, receipt = packed_percept(
                         self.percept_expectation, percept, forecast, payload, sub[1], safe, rows)
@@ -22224,7 +22229,8 @@ class BasicModel(BaseModel):
                     compound_snap = ((compound_field.codes, compound_field.valid)
                                      if fork is None and not torch.compiler.is_compiling()
                                      else compound_field.snapshot())
-                    return sub, sym, path, latches, percept, field_state, compound_snap, lanes
+                    initial_sub = sub if shared_sources is None else (*sub, shared_sources)
+                    return initial_sub, sym, path, latches, percept, field_state, compound_snap, lanes
 
                 def open_compose_loop():
                     from ModelAttention import percept_bank_rows
@@ -22240,11 +22246,14 @@ class BasicModel(BaseModel):
                     return state, (percept, costs, reports)
 
                 def close_arrivals(advanced):
-                    nonlocal sub, sym, path, latches
+                    nonlocal sub, sym, path, latches, shared_sources
                     if len(advanced) == 9:
                         fork.use_loop_state(advanced[-1])
                         advanced = advanced[:-1]
                     sub, sym, path, latches, percept, field_state, compounds, symbol_field.source_lanes = advanced
+                    if shared_sources is not None:
+                        shared_sources = sub[-1]
+                        sub = sub[:-1]
                     if not torch.compiler.is_compiling():
                         compound_field.codes, compound_field.valid = (
                             (value.detach().clone() if (fork is not None or value._base is not None) else value.detach())

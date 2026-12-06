@@ -15,6 +15,27 @@ def compile_word_brick(function, *, initial_phase=None):
                            backend=backend, fullgraph=True, dynamic=False)
 
 
+def cached_word_sources(fold, cache, positions, active):
+    """Read the live part and whole folds at each stream's source position."""
+    seen, *banks = cache
+    streams = torch.arange(len(active), device=positions.device)
+    cached = tuple(bank[positions, streams] for bank in banks)
+    present = seen[positions, streams]
+    missing = active & ~present
+    if torch.compiler.is_compiling():
+        fresh = torch.cond(missing.any(), lambda: fold(positions),
+                           lambda: tuple(value.clone() for value in cached))
+    elif bool(missing.any()):
+        fresh = fold(positions)
+    else:
+        return cached, cache
+    sources = tuple(torch.where(missing[:, None, None], value, prior)
+                    for value, prior in zip(fresh, cached, strict=True))
+    banks = tuple(bank.index_put((positions, streams), value)
+                  for bank, value in zip(banks, sources, strict=True))
+    return sources, (seen.index_put((positions, streams), present | active), *banks)
+
+
 def fork_perception(cache):
     """Give a compose trial fresh leaves, with an exact pullback to perception.
 

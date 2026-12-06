@@ -57,8 +57,10 @@ def test_native_reads_one_supported_word_and_charges_only_kept_trial(tmp_path, m
             admitted = trial['admission'].bool()
             assert admitted.tolist() == [[True, False, True]] * 2
             assert (trial['when'][:, 0, 1] <= trial['when'][:, 2, 0]).all()
-            assert len(trial['reads']) == 2
-            assert all(read['rows'].all() for read in trial['reads'])
+            # Rows can push on different rounds. The report groups by
+            # round and unit, while source order is a per-stream property.
+            for row in range(len(admitted)):
+                assert [int(entry['index']) for entry in trial['reads'] if entry['rows'][row]] == [0, 2]
         assert report['iterations'].tolist() == [2, 2]
         assert all(m.counts['look'] > 0 for m in model._attention_meters)
         assert all('serial-word-loop' not in m.counts for m in model._attention_meters)
