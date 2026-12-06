@@ -1,6 +1,6 @@
 # Item 1.4 debugging report, 2026-12-06
 
-Branch `item1-4` includes Claude’s handoff at `36d34833a7`. Commit `ccaf41dff1` repairs STM occurrence allocation and the tests listed below. The scorer follow-up exercises both settings of `minimalWFF`.
+Branch `item1-4` includes Claude’s handoff at `36d34833a7`. Commit `ccaf41dff1` repairs STM occurrence allocation and the tests listed below. Scorer follow-up `2bd1c11e11` exercises both settings of `minimalWFF`.
 
 ## Section 3.1
 
@@ -14,7 +14,7 @@ Branch `item1-4` includes Claude’s handoff at `36d34833a7`. Commit `ccaf41dff1
 | `item17_reading_memory::closed_operand_keeps_its_explicit_identity_and_gradient_through_stm` | Fixed the production allocator. A bulk word write advanced `names_issued` but left the single-row name cursor behind. The next write could repeat occurrence zero, making identity lookup resolve a different row. Preparation and bulk append now synchronize the cursor, and reused lexical rows clear their identity flag. The test checks uniqueness, identity and gradients. |
 | `item17_reading_memory::the_stm_head_names_the_operators_and_their_operands` | Supplied pushes and the offered surface operation for the tree whose operator, operands and repeated occurrences the test inspects. |
 | `item17_reading_memory::retained_occurrence_references_survive_stm_expiry_and_restore` | The fixture overwrote an allocation counter directly. A local occurrence received name 1 and shadowed the external LTM occurrence named 1. Allocate the first local occurrence through `append_idea(name=10)` so both allocators observe the reservation. |
-| `sentence_compose::real_sentence_bricks_train_and_carry_context[False]` | Open performance regression. Both candidate readings invoke the physical fold for the same word. In `BasicModel._run_sentence_word_bricks`, `reserve_word_sources` allocates the shared storage, but `packed_arrival` only checks that it exists and calls `word_sources(index)` again. A repair needs to carry populated positions per stream across both walks and preserve the shared backward pass. Exploration can also be the first walk to reach a word. |
+| `sentence_compose::real_sentence_bricks_train_and_carry_context[False]` | Fixed in `e003649bad`. The first walk allocated shared storage but the second called `word_sources(index)` again. The round now carries the live part and whole folds and records which positions each stream has filled. A candidate can reuse a fold or read a new position. Each candidate still computes its own forecast and symbolic state. Eager and compiled gradient checks cover a mixed batch of new and revisited positions. No end-to-end speed measurement was made. |
 | `sentence_compose::disabled_sentence_prediction_leaves_adam_momentum_unused` | The synthetic observation omitted the arrival count consumed by the path-cost code. Supplied one arrival and retained the checks for an absent predictor gradient and an exactly unchanged Adam parameter. |
 
 ## Section 3.2
