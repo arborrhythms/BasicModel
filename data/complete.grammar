@@ -228,12 +228,12 @@
       <rule>intuit_argout1 = intuit.thought(intuit_argin1)</rule>
       <rule>implies_argout1 = implies.thought(implies_argin1, implies_argin2)</rule>
       <!-- §27.1: <rule>gain_argout1 = gain.thought(gain_argin1)</rule> -->
-      <rule>output_argout1 = output.thought(output_argin1)</rule>
+      <rule>act_argout1 = act.thought(act_argin1)</rule>
       <rule>measure_argout1 = measure.thought(measure_argin1)</rule>
     </thought>
 
     <generate>
-      <operator>output</operator>
+      <operator>act</operator>
       <operator>name</operator>
       <rule>interpret_argin1 = interpret.reverse(interpret_argout1)</rule>
       <!-- §27.1: <rule>sign_argin1 = sign.reverse(sign_argout1)</rule> -->

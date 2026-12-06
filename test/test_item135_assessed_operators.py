@@ -7,9 +7,9 @@ def test_assessed_operators_open_at_their_earned_age(tmp_path, monkeypatch):
     model = running(tmp_path, monkeypatch, 'attend done')
     try:
         language = model.languageSpace
-        assert 'output' in language.rule_names
+        assert 'act' in language.rule_names
         assert open_assessed_operators(language, .75) == ()
-        expected = tuple(name for name in ('push', 'output', 'surface') if name in language.rule_names)
+        expected = tuple(name for name in ('push', 'act', 'surface') if name in language.rule_names)
         assert open_assessed_operators(language, 1.) == expected
         assert open_assessed_operators(language, 1.) == ()
         assert not language.runs('interpret')

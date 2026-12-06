@@ -52,9 +52,9 @@ def case(omitted=False, relation=False):
             answer = host.resolveAnswer(understanding, What.present(0))
             idea, ready, _, _ = host._materialize_answer_idea(understanding, answer, What.present(0))
             # In the complete grammar the answer is the operands of the
-            # executed output(meaning) calls, and a closing with no emission
+            # executed act(meaning) calls, and a closing with no emission
             # is silent (778e41ce78). No thought was executed here.
-            assert 'output' in host.grammatical_thoughts.executable_operation_ids
+            assert 'act' in host.grammatical_thoughts.executable_operation_ids
             assert not answer.selected_thoughts and answer.answer_meanings == ((),)
             assert not idea.any()
             assert ready.all() and answer.resolved

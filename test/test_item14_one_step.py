@@ -159,19 +159,19 @@ def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monke
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        language_overrides={'rulesAvailable': '* -done -push -output'})
+        language_overrides={'rulesAvailable': '* -done -push -act'})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     try:
         language = model.languageSpace
-        assert not bool(language.runs('push')) and not bool(language.runs('output'))
+        assert not bool(language.runs('push')) and not bool(language.runs('act'))
         paths = rounds(monkeypatch)
         read(model, 'alpha gamma')
         assert any(path.decisions for path in paths), 'the looks still run'
         for path in paths:
             for decision in path.decisions:
                 assert not bool(decision['pushed'].any())
-        offered = (SimpleNamespace(semantic_id='output'), SimpleNamespace(semantic_id='ask'))
+        offered = (SimpleNamespace(semantic_id='act'), SimpleNamespace(semantic_id='ask'))
         monkeypatch.setattr(ThoughtStream, '_candidates', lambda *args, **kwargs: offered)
         taken = ThoughtStream.candidates(model.grammatical_thoughts, None, None, None, (), stm=None)
         assert [request.semantic_id for request in taken] == ['ask']

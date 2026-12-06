@@ -352,11 +352,15 @@ to an occurrence in either direction. `attend` and the field operators
 them acts on an interval of the input. Attention has no act that accepts a
 word. What the walk has done is kept as concepts in the slots of episodic
 memory, which the chooser reads ([STM](STM.md#1-stm-data-model)). Beside the
-looks, `next` moves a row's place one link on along the STM tree's vine, to
-the head after the end, so a run along the vine and round to the head again is
-a rehearsal of what was read (`STMChunks.advance`); it is an operator of the
-model's inventory whatever the grammar declares (`LanguageSpace.TREE_OPERATORS`),
-with a running flag in `rule_available`.
+looks, two operators act on the root of a row's STM tree, the head of its
+vine (`STMChunks.root`). `drop` removes the root with what is under it
+(`STMChunks.drop`). `next` is push(drop): it puts the root at the end of the
+vine (`STMChunks.next`), so that reading the root and taking `next`, again and
+again, goes through the vine in order and comes round, which is how a row does
+one thing after another. Each is taken by a round of the compose loop, an
+action of its choice after `push`, where the tree has a root. They are
+operators of the model's inventory whatever the grammar declares
+(`LanguageSpace.TREE_OPERATORS`), each with a running flag in `rule_available`.
 
 Every look is perceived and conceptualized, whether or not it returns a
 word: the concepts of every order are given from its activity, and its field
@@ -818,8 +822,8 @@ One chooser scores every operator. `MLPTransformChooser` scores an operator
 from the state it reads, a candidate result, role context, its row of the
 chooser's table and position. Its table has a row for each compose rule and for
 `attend`, `done` and each fragment, a row for each operator of the inventory
-that has none of these (each thought operator, `output`, the delimiters,
-`next`), and a row for each choice of the generate walk (`extend`, `table`).
+that has none of these (each thought operator, `act`, the delimiters,
+`next`, `drop`), and a row for each choice of the generate walk (`extend`, `table`).
 It is the only chooser of acts ("The Transform chooser should be
 MLP-only"). `<architecture><transformChooserHidden>` selects its
 hidden width (`0` means `max(8, d_model)`) and `transformChooserDepth` selects
@@ -859,8 +863,8 @@ and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
 needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
 binary rule made anywhere in the tree, `attend` and a fragment a word left, a
 thought operator the nodes it reads (one for a unary operator and `query`, two
-for a binary one), a generate rule, `output`, `name` and `next` a node in the
-tree, and `done` nothing; a unary rule is not on it straight after its own
+for a binary one), a generate rule, `act`, `name`, `next` and `drop` a node in
+the tree, and `done` nothing; a unary rule is not on it straight after its own
 inverse. Rules act at the end of the vine: a binary rule on its last two
 entries, a unary rule on its last. The compose loop reads `attend`, `done` and
 the fragments from this menu (`choose_look`), and the compose rounds' chooser

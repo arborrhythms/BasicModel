@@ -15,7 +15,7 @@ the bank's own activity over its extent.
 """
 from typing import NamedTuple
 from collections.abc import Sequence
-from Memory import STMLookHistory
+from Memory import STMChunks, STMLookHistory
 import torch
 from torch.nn import functional as F
 
@@ -382,6 +382,10 @@ class LookBuffer(NamedTuple):
     # The fragment the look read with its unit (:func:`FragmentRead.take`,
     # with ``index``), where one runs.
     fragment: dict | None
+    # What ``act`` has painted of the row's one output: the readings of each
+    # root a round acted on, side by side, and how many
+    # (:meth:`Memory.STMChunks.paint`). ``None`` where the path has no tree.
+    painted: tuple | None = None
 
 
 class Looks:
@@ -410,7 +414,7 @@ class Looks:
         # done made from it (field_at_done).
         self.compose_state = None
         self._forget = forget
-        self._stack = self._held = self.done_field = None
+        self._stack = self._held = self._painted = self.done_field = None
         self._round_branch_hint = None
 
     @property
@@ -604,10 +608,9 @@ class Looks:
         Returns the reading's ``own``, the buffer, the grammar's state, the
         arrival's receipt, the rows that pushed, the unit each pushed and
         the fragment columns of the round's record."""
-        from Memory import STMChunks
         from torch.utils._pytree import tree_map
         s = self._walk_state
-        unit, percepts, activity, fragment = buffer
+        unit, percepts, activity, fragment = buffer[:4]
         pushing = pushing & (unit >= 0)
         word = torch.where(pushing, unit, -1)
         # The arrival reads the word as read: its value is the reading's.
@@ -637,7 +640,7 @@ class Looks:
                             index=torch.where(pushing, -1, fragment['index']))
         elif s.fragments:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
-        buffer = LookBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment)
+        buffer = LookBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted)
         return own, buffer, grammar, receipt, pushing, word, record
 
     def _run_compose_loop(self):
@@ -660,6 +663,11 @@ class Looks:
         # budget alone bounds them).
         self._closing_cap = int(closing_cap)
         buffer = self._open_buffer()
+        if grammar[2][0] is not None:
+            # Nothing is painted yet: readings of no node, and none counted.
+            tree = grammar[2][0]
+            none = STMChunks.held_percepts(tree, torch.zeros_like(STMChunks.held(tree)))
+            buffer = buffer._replace(painted=(*none, torch.zeros_like(tree[STMChunks.DEPTH])))
         rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer.unit)
         budget = walk.history.actions.shape[1]
         receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
@@ -687,15 +695,16 @@ class Looks:
 
         def condition(*tensors):
             rounds = unpack(tensors)[0]
-            # A round is run while a row makes a look, takes a rule or pushes.
-            return (rounds[3] | (rounds[4] >= 0) | rounds[5]).any()
+            # A round is run while a row makes a look, takes a rule, pushes
+            # or takes a tree operator.
+            return (rounds[3] | (rounds[4] >= 0) | rounds[5] | (rounds[6] >= 0)).any()
 
         def body(*tensors):
             return _body(tensors)
 
         def _body(tensors, *, has_word_rule=True, has_close_rule=True):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = unpack(tensors)
-            rounds, left, kind, rows, rule, pushing = scheduled
+            rounds, left, kind, rows, rule, pushing, tree = scheduled
             state = object.__new__(SentenceReading)
             state.__dict__.update(walk.__dict__)
             state.accepted, state.descended, state.values = reading
@@ -733,10 +742,22 @@ class Looks:
                         for name, value in held.items()}
             buffer = LookBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
                                 torch.where(rows[:, None], percepts, buffer.percepts),
-                                torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held)
+                                torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held,
+                                buffer.painted)
             # A word that arrived is the row's current word.
             word_at, closed = slots
             word_at = torch.where(pushing, word, word_at)
+            # A row that took ``next`` or ``drop`` turns or shortens its
+            # tree; one that took ``act`` paints its root's readings on its
+            # one output. It makes no look and runs no round of the grammar.
+            stm, lang, feedback = grammar[2]
+            if stm is not None:
+                names = self.model.languageSpace.TREE_OPERATORS
+                if buffer.painted is not None:
+                    buffer = buffer._replace(painted=STMChunks.paint(
+                        buffer.painted, STMChunks.act(stm, tree == names.index('act'))))
+                stm = STMChunks.drop(STMChunks.next(stm, tree == names.index('next')), tree == names.index('drop'))
+                grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_word_rule or has_close_rule:
                 # A row that took a rule runs one round of the grammar, written
                 # at this round's column: at its current word while a word is
@@ -786,8 +807,9 @@ class Looks:
                     (took & ~closing).any(), (took & closing).any())).tolist()
                 result = _body(result, has_word_rule=bool(has_word_rule), has_close_rule=bool(has_close_rule))
                 rounds_run += 1
-        scheduled, self._look_inputs, reading, grammar, receipts, prediction, _, _ = unpack(result)
+        scheduled, self._look_inputs, reading, grammar, receipts, prediction, _, buffer = unpack(result)
         self._compose_rounds = scheduled[0]
+        self._painted = buffer.painted
         walk.accepted, walk.descended, walk.values = reading
         walk.history = self._look_inputs.history.occurrences
         # A captured forward exports fixed-width columns. The activity flags
@@ -817,6 +839,12 @@ class Looks:
             pushed = pushed_all[:walk.taken]
             turns = [i for i, v in enumerate(meta[1:1 + walk.taken]) if v]
             look_active = meta[1 + budget:1 + budget + walk.taken]
+        # The rounds have ended: the tree is computed (``interpret``, left
+        # uncompiled in the loop, and each node over it).
+        stm, lang, feedback = grammar[2]
+        if stm is not None and not capturing:
+            from TreeEvaluation import compiled
+            grammar = (*grammar[:2], (compiled(self.model.languageSpace, stm), lang, feedback), *grammar[3:])
         close_state(grammar)
         if prediction is not None:
             from ConceptSpread import write_look
@@ -939,11 +967,13 @@ class Looks:
         prepare_place_axes(bank)
         from Attention import ComposeRounds
         # A round of the one loop chooses among attend, done, each fragment,
-        # where the loop applies them the compose rules, and push.
+        # where the loop applies them the compose rules, push, and the
+        # tree's operators.
         self._compose_rounds = ComposeRounds.empty(
             state.keys, state.history.actions.shape[1],
             2 + len(state.chooser.fragment_kinds) + self._rule_columns(state.chooser)
-            + int(getattr(state.chooser, '_push_menu_column', own.new_zeros(0)).numel()))
+            + int(getattr(state.chooser, '_push_menu_column', own.new_zeros(0)).numel())
+            + int(getattr(state.chooser, '_tree_menu_columns', own.new_zeros(0)).numel()))
         # A record that nothing reads (§19.125): each reading's .where
         # wires and code on the .what columns, at its bracket in the bank.
         from Places import readings
@@ -1079,14 +1109,20 @@ class Looks:
                                                    rounds.turn, state.limit)
         push_open = open_rows & (pending >= 0)
         if held_stack is not None:
-            from Memory import STMChunks
             push_open = push_open & STMChunks.room(held_stack)
-        rounds, operator, rows, rule, push = rounds.choose(
+        # ``next`` and ``drop``: where the row's tree has a root and the
+        # operator runs.
+        tree_open = None
+        if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
+            runs = torch.stack([language.runs(name).reshape(()) for name in language.TREE_OPERATORS])
+            rooted = open_rows & (STMChunks.root(held_stack) >= 0)
+            tree_open = rooted[:, None] & runs.to(rooted.device)[None]
+        rounds, operator, rows, rule, push, tree = rounds.choose(
             chooser, round_key(chooser, held_stack, s.held, lit_symbols(s.owner, inputs.current)), left,
             delimiter_context=inputs.delimiter_context, prefix=prefix, rules=rules,
-            done_open=done_open, open_rows=open_rows, push_open=push_open,
+            done_open=done_open, open_rows=open_rows, push_open=push_open, tree_open=tree_open,
             **self._round_options(rounds.turn))
-        return rounds, left, operator['fragment'], rows, rule, push
+        return rounds, left, operator['fragment'], rows, rule, push, tree
 
     def _read_round(self, state, rounds, inputs, held_stack, scheduled, pushed):
         """The look of one round of the loop, for the rows ``scheduled``
@@ -1261,7 +1297,6 @@ class Looks:
         """The chunk of the leaf a ``push`` placed for the word ``index``
         ``[B]``, found by the word's ``.where`` band
         (:meth:`Memory.STMChunks.locate`); ``-1`` where none."""
-        from Memory import STMChunks
         from PrependedSymbols import word_view
         slot = torch.full_like(index, -1)
         bands = word_view(self.model.inputSpace, 'symbol_where')
@@ -1295,11 +1330,23 @@ class Looks:
             # No bank, or a bank of no occurrence (an image alone): what
             # stands is what the opening read.
             return opened
-        field = slot_readings(self.model, *self._held)
+        field = slot_readings(self.model, *self.output_readings())
         K = s.bank.where.shape[1]
         if opened is not None and opened.where.shape[1] > K:
             field = beside(field, opened, K)
         return field
+
+    def output_readings(self):
+        """What the row's one output is painted from, as the looks ended
+        (``percepts``, ``activity`` and ``.where`` wires, each a column a
+        reading): what ``act`` painted in the rows that acted, and in a row
+        that never did everything its tree holds, the ``act`` of its close
+        (:meth:`Memory.STMChunks.held_percepts`)."""
+        if self._painted is None:
+            return self._held
+        acted = self._painted[3] > 0
+        return tuple(torch.where(acted.reshape(-1, *([1] * (whole.ndim - 1))), part.to(whole), whole)
+                     for part, whole in zip(self._painted[:3], self._held))
 
     def end(self):
         """Close the path's looks: with the unit delay, its kept field is
@@ -1322,7 +1369,6 @@ class Looks:
             Looks._commit(s.owner, self.final)
         self.done_field = None
         if s is not None and self._stack is not None:
-            from Memory import STMChunks
             self._held = STMChunks.held_percepts(self._stack())
         return self.walk.reading()
 

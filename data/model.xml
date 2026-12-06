@@ -614,7 +614,7 @@
           </symbols>
         </compose>
         <generate>
-          <operator>output</operator>
+          <operator>act</operator>
           <operator>name</operator>
           <rule>interpret_argin1 = interpret.reverse(interpret_argout1)</rule>
           <percepts>

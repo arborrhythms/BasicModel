@@ -1249,7 +1249,7 @@ The desired answer enters loss preparation only after the model response is
 fixed.
 
 **Answers, silence and referents.** In the complete grammar, each executed
-`output(meaning)` contributes its operand to the answer in execution order.
+`act(meaning)` contributes its operand to the answer in execution order.
 The writer realizes the resulting sequence. A closing with no emission
 returns silence. An operand may be a witnessed symbol held in STM or a
 conclusion the thought reached. A thought grammar without the production

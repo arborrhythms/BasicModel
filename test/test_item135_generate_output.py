@@ -8,7 +8,7 @@ def test_a_walk_can_choose_output_twice_after_assessment_opens_it(tmp_path, monk
     model = running(tmp_path, monkeypatch, 'attend done')
     try:
         language = model.languageSpace
-        assert 'output' in language.generate_operators
+        assert 'act' in language.generate_operators
         width = language._generate_policy_width
         event = torch.rand(1, 2, width)
         ids = torch.tensor([[1, 2]])
@@ -19,7 +19,7 @@ def test_a_walk_can_choose_output_twice_after_assessment_opens_it(tmp_path, monk
                     initial_references=ids, return_references=True, return_trace=True)
         (unused, count, pending, *_), refs = walk()
         assert count.item() == 0 and pending.item() and not refs.any()
-        language.make_available('output')
+        language.make_available('act')
         (words, count, pending, _, actions, *_), refs = walk()
         assert count.item() == 2 and not pending.item()
         assert torch.equal(refs[:, :2], ids)
@@ -34,7 +34,7 @@ def test_name_changes_an_object_reference_before_each_output(tmp_path, monkeypat
     from OutputOccurrences import naming_references
     from test_definition_rows import admit
 
-    model = running(tmp_path, monkeypatch, 'attend done output')
+    model = running(tmp_path, monkeypatch, 'attend done act')
     try:
         language = model.languageSpace
         pairs = [admit(model, word) for word in ('cat', 'dog')]

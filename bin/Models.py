@@ -9370,7 +9370,7 @@ class BasicModel(BaseModel):
         registry = getattr(self, "grammatical_thoughts", None)
         from Output import no_thought_rules
         without_thought = no_thought_rules(self)
-        explicit_output = 'output' in getattr(registry, 'executable_operation_ids', ())
+        explicit_output = 'act' in getattr(registry, 'executable_operation_ids', ())
         if without_thought:
             # A closing may offer a row and return without selecting any action.
             selected_thoughts = tuple((row, result) for row, result in selected_thoughts
@@ -13901,8 +13901,8 @@ class BasicModel(BaseModel):
                         menu.left, menu.right, expected=expected_arguments))
                 reference = stack_refs[ar, pos]
                 named = reference > 0
-                if 'output' in getattr(language, 'generate_operators', ()):
-                    named = named & language.runs('output')
+                if 'act' in getattr(language, 'generate_operators', ()):
+                    named = named & language.runs('act')
                 # A supplied identity already names this terminal. It needs
                 # no numerical identification or nearest-code projection.
                 menu = menu._replace(

@@ -83,3 +83,14 @@ def evaluate(language, tree, *, leaves=None):
         # count) is known as it stands.
         known = known | ready
     return out, computed
+
+
+def compiled(language, tree):
+    """``tree`` computed at ``done``: every node a kernel computes holds its
+    value from the leaves up (:func:`evaluate`). In the loop ``interpret``
+    made its node and computed nothing; here it is computed, and each node
+    over it again from what it now holds."""
+    values, computed = evaluate(language, tree)
+    result = list(tree)
+    result[STMChunks.BUFFER] = torch.where(computed[..., None], values.to(tree[STMChunks.BUFFER]), tree[STMChunks.BUFFER])
+    return tuple(result)

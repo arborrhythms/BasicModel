@@ -98,7 +98,7 @@ def test_production_operands_are_available_before_the_answer_is_scored(tmp_path,
 
         def observe_choice(root, active, actions, **kwargs):
             refs = [item.request.constituents[0].role_refs[0] for item in actions
-                    if item is not None and item.semantic_id == 'output' and item.request.constituents]
+                    if item is not None and item.semantic_id == 'act' and item.request.constituents]
             menus.append({owner.interpret.lexical_form(ref[1]) for ref in refs if ref and ref[0] == 'sym'})
             return choose(root, active, actions, **kwargs)
 

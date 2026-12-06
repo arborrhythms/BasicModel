@@ -17,7 +17,7 @@ def materialize(result):
     from Queries import _freeze_boundary_value
     from Meaning import ConceptualMeaning
     evidence = dict(result.evidence)
-    if result.semantic_id in ('query', 'intuit', 'output') or evidence.get('pushed'):
+    if result.semantic_id in ('query', 'intuit', 'act') or evidence.get('pushed'):
         return result  # These effects have no returned semantic operand.
     meaning = evidence.get('meaning')
     if meaning is None:
@@ -120,13 +120,13 @@ def _candidates(registry, root, active, current, records, descriptions=(), *, st
     # what holds one back is only what it reads.
     requests = list(registry.controller_candidates(root, active, current,
         descriptions=descriptions, result_meanings=meanings))
-    if 'output' in registry.executable_operation_ids:
+    if 'act' in registry.executable_operation_ids:
         for operand in (*operands, *meanings, current):
             mask_len = (sum(operand.role_mask_flags()) if hasattr(operand, 'role_mask_flags')
                         else int(operand.role_mask.sum()))
             if not has_open_slots(operand) and mask_len in (1, 3):
-                requests.append(ThoughtOperationCandidate(registry.operation_spec('output'),
-                    registry.form('output', operand)))
+                requests.append(ThoughtOperationCandidate(registry.operation_spec('act'),
+                    registry.form('act', operand)))
     if 'infer' in registry.executable_operation_ids:
         for where, premise in premises:
             from Intuition import held_terms
@@ -245,7 +245,7 @@ def completion_result(meaning, result, *, applied=True):
 
 def integrate(registry, goal, result, records, *, stm, work=None):
     """Compose witnesses already read into serial slots; never search LTM here."""
-    if result is None or result.semantic_id == 'output':
+    if result is None or result.semantic_id == 'act':
         return goal
     if result.semantic_id == 'query' or result.evidence.get('knowing_written') or result.evidence.get('pushed'):
         # System 1 changes the field or loads STM. A later selected operation

@@ -184,14 +184,14 @@ number of presentations.
 After scoring the chart, the assessment enables the operators listed in
 the earned rows of `data/lessons/age-chart.json` that the model's grammar
 declares. Passing 1.00 opens output and the surface rule for sequences.
-In the complete generate grammar, choosing `output` emits the terminal
+In the complete generate grammar, choosing `act` emits the terminal
 at the top of the stack. When another operand remains, the chooser runs
 again and can emit the next terminal. The two choices appear separately
 in the action trace.
 Passing 1.50 opens interpretation and naming. For an object reference,
 `name` looks up its witnessed word. Choosing it replaces the reference
 on the stack with that word and keeps the concept activation. A subsequent
-`output` emits the word. An object with no unique spelling supplies no
+`act` emits the word. An object with no unique spelling supplies no
 naming action. Passing 1.75 opens binding, and 2.75 opens addition for counting. The assessment reports which flags it raised.
 
 The chart's `opens` are the order in which the operators are learned

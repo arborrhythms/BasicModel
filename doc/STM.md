@@ -120,8 +120,7 @@ dropping the oldest.
 only place: nothing is held off it. Its right side is the vine. A node's
 `STACK` is its place on the vine counted from the head (0, the root, the first
 entry of the sentence) to the end (`DEPTH - 1`, the newest), $-1$ for a node off
-the vine. Each vine entry links to the entry made after it, and the end links
-back to the head, so the entries are a circular list (`STMChunks.links`).
+the vine.
 `CHILDREN` names a binary node's left and right ($-1$ none). A node is held when it is on the vine or a child of a held node
 (`STMChunks.held`). Readers address the vine newest first: position 0 is the end
 (`STMChunks.at`, `stack_indices`).
@@ -154,9 +153,11 @@ place a new node can join what is there: an entry inside the vine already has
 the entry after it on its right, and joining two inside entries would cross a
 link. Swap exchanges the left and right of one node a binary rule made, the
 one whose value best matches the choice's candidate (`STMChunks.swap_node`).
-`next` moves a row's place one link on along the vine, to the head after the
-end (`STMChunks.advance`), so a run along the vine followed by the head again
-is a rehearsal loop; it moves where the row reads from, not where it builds.
+The root is the head of the vine (`STMChunks.root`). `drop` removes it with
+what is under it (`STMChunks.drop`), and `next`, which is push(drop), puts it
+at the end of the vine (`STMChunks.next`), so reading the root and taking
+`next` goes through the vine in order and comes round. The tree keeps no
+separate place a row reads from.
 
 When both operands are resolved (a concept symbol, a bound identity with a
 value, or a compressed node) the result keeps its value and no references;

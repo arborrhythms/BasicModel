@@ -551,7 +551,7 @@ def test_kept_verbal_output_reaches_the_live_understanding_and_conditioner(tmp_p
         # This grammar speaks when the thought executes output. Exercise
         # that production with the live result of the transformation.
         registry = model.grammatical_thoughts
-        request = registry.form('output', value)
+        request = registry.form('act', value)
         work = QueryWorkBudget(32)
         context = model._thought_grammar_context(request, row=0, work=work, continuation=None)
         result = registry.execute(request, context)
