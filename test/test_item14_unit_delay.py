@@ -483,9 +483,14 @@ def _looks_recorded(monkeypatch, model):
             asked = None
             if not path['given']:
                 observed, before = path['opening'].clamp(0., 1.), path['carried']
+            elif not any(path['looked']):
+                # No look yet: the opening's trace stands.
+                observed, before = path['opening'].clamp(0., 1.), path['carried']
             else:
-                k = len(path['given']) - 1
-                observed, before, asked = path['observed'][k], path['given'][-1], path['asked'][k]
+                # The last round that made a look: a round that pushes or
+                # takes a rule makes none, and the trace stands over it.
+                k = max(i for i, looked in enumerate(path['looked']) if looked)
+                observed, before, asked = path['observed'][k], path['given'][k], path['asked'][k]
             path['made'].append(prime(model, owner, observed, before, asked=asked))
             path['given'].append(memory.detach().clone())
         return given(self, opened, memory, found)
@@ -544,27 +549,28 @@ def test_at_each_look_one_step_back_is_the_look_before_and_the_request_reads_the
         paths = _looks_recorded(monkeypatch, model)
         read(model, 'delta gamma beta alpha')
         path = paths[0]
-        # The looks are the rounds that took attend; the rounds after them
-        # are the close's (a rule taken where the stack does not yet fit),
-        # which make no look.
-        looks = sum(path['looked'])
-        assert path['looked'][:looks] == [True] * looks
+        # The looks are the rounds that took attend. A round that pushes the
+        # word a look took, or a rule's round at the close, makes no look.
+        at = [i for i, looked in enumerate(path['looked']) if looked]
+        looks = len(at)
+        print('rounds', len(path['looked']), 'looks at', at,
+              {name: len(path[name]) for name in ('previous', 'given', 'observed', 'made', 'asked')})
         measured = dict(looks=looks, strength=model.word_expectation_gain,
                         opening=None if path['opening'] is None else float(path['opening'].sum()),
-                        observed=[float(o.sum()) for o in path['observed']],
-                        previous=[None if p is None else float(p.sum()) for p in path['previous']],
-                        given=[float(g.sum()) for g in path['given']])
+                        observed=[float(path['observed'][i].sum()) for i in at],
+                        previous=[None if path['previous'][i] is None else float(path['previous'][i].sum()) for i in at],
+                        given=[float(path['given'][i].sum()) for i in at])
         print(measured)
         assert looks >= 2 and path['opening'] is not None and float(path['opening'].sum()) > 0
         opening = path['opening'].clamp(0., 1.)
-        assert _same(path['previous'][0], opening)
-        for k in range(1, looks):
-            assert _same(path['previous'][k], path['observed'][k - 1]), k
+        assert _same(path['previous'][at[0]], opening)
+        for before, k in zip(at, at[1:]):
+            assert _same(path['previous'][k], path['observed'][before]), k
         # The trace the sentence before left carries on into this opening.
-        for k in range(looks):
+        for k in at:
             assert _same(path['given'][k], path['made'][k]), k
-        for k in range(1, looks):
-            assert bool((path['given'][k] >= path['observed'][k - 1] * (1 - model.word_expectation_gain) - 1e-6).all())
+        for before, k in zip(at, at[1:]):
+            assert bool((path['given'][k] >= path['observed'][before] * (1 - model.word_expectation_gain) - 1e-6).all())
     finally:
         model.End()
 
