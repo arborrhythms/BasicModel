@@ -377,6 +377,8 @@ def generate_loss(language, programs, lessons, registry, word_code, *, errors=No
     n_binary = len(language._generate_binary_ops)
     stop = n_binary + len(language._generate_unary_ops)
     values, targets, numerical = [], [], []
+    illegal = []
+    symbolize, interpret = (getattr(language, name, None) for name in ('symbolize_action', 'name_action'))
     for b,(program, lesson) in enumerate(zip(programs, lessons)):
         supplied = None if lesson is None else lesson.get("generation")
         if supplied is None:
@@ -433,6 +435,10 @@ def generate_loss(language, programs, lessons, registry, word_code, *, errors=No
             parent = parent.detach()
             values.append(parent)
             targets.append(action)
+            # ``symbolize`` is legal on a reference that has a symbol and
+            # ``interpret`` on a symbol: at any other step neither is a
+            # choice of the walk.
+            illegal.append([step is not None and step != action for step in (symbolize, interpret)])
             if op is None:
                 return
             predicted = op.generate(parent)
@@ -449,6 +455,11 @@ def generate_loss(language, programs, lessons, registry, word_code, *, errors=No
     values = torch.stack(values)
     target = torch.tensor(targets, device=values.device, dtype=torch.long)
     _, logits = language.choose_generate(language.generate_policy_logits(values), return_logits=True)
+    barred = torch.zeros_like(logits, dtype=torch.bool)
+    for column, step in enumerate((symbolize, interpret)):
+        if step is not None:
+            barred[:, step] = torch.tensor([row[column] for row in illegal], device=values.device)
+    logits = logits.masked_fill(barred, torch.finfo(logits.dtype).min)
     errors.categorical('generate.choice', logits, target,
                        category='grammar', objective='output')
     return errors.total()
