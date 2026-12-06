@@ -17,3 +17,7 @@ The runtime component includes Python, OS release and architecture, PyTorch vers
 `test_shared_stack_contract_allows_unary_until_the_deadline` passed on `5d433aaa70` and failed at its child `4d535444b2`, “a unary rule leaves its node over the entry it read”. The chooser still took three unary operations followed by the required binary operation. The fixture starts with two leaves in a four-node pool. The first two unaries consume its two free nodes. The third unary and final binary cannot allocate a parent, so `STMChunks.apply_choice` leaves depth at two. A diagnostic allocation of six nodes with the same two-entry vine passed the original four-round assertions. No model change is required to demonstrate the cause.
 
 There was an earlier occurrence of the same depth symptom at the original tree conversion, `2f21fdef62` (parent `cc14bd1757` passed). The test passed again by `423315851e`. The parent/child check above identifies the regression still present on this branch.
+
+## ArborStudio cold-build result
+
+On ArborStudio (Python 3.12.13, PyTorch 2.15.0), the unmodified lesson exhausted all 528 presentations in **5,047.52 seconds** of wall time. It segmented *the cat.* as `[(0,3), (3,4), (4,7), (7,8)]` but segmented *the cat?* as `[(0,3), (3,4), (4,8)]`. The question mark was still attached to the word. The cache directory contained only the lock file after pytest exited. No partially trained model was published. This time is the single cold-build probe, not the six-file benchmark.
