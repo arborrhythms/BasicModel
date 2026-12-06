@@ -177,12 +177,18 @@ def push(state, scope, gate, *, word, index, resolved, free_ids, records, trial_
 
 
 class ChunkJournal(nn.Module):
-    def __init__(self, binary, unary, *, pool_capacity=64, percept_band=None):
+    def __init__(self, binary, unary, *, pool_capacity=64, percept_band=None, stm=None):
         super().__init__()
+        import weakref
         self.percept_band = percept_band
+        self._pool_capacity = int(pool_capacity)
+        self._stm_ref = None if stm is None else weakref.ref(stm)
         # At most mtmCapacity unresolved pool identities can be prepended.
-        # This read-only sentence snapshot carries ids, never working values.
-        self.register_buffer('pending_ids',torch.full((int(pool_capacity),),-1,dtype=torch.long),persistent=False)
+        # Canonical storage lives on STM; keep a fallback buffer only when standalone.
+        if stm is None:
+            self.register_buffer('_standalone_pending_ids', torch.full((self._pool_capacity,), -1, dtype=torch.long), persistent=False)
+        else:
+            stm.reserve_pending_ids(self._pool_capacity)
         self.trial_base = self.trial_limit = None
         def table(rules):
             return torch.tensor([(
@@ -199,6 +205,24 @@ class ChunkJournal(nn.Module):
             ) for rule in rules] or [(0,)*10], dtype=torch.long)
         self.register_buffer('binary',table(binary),persistent=False)
         self.register_buffer('unary',table(unary),persistent=False)
+
+    @property
+    def pending_ids(self):
+        ref = self.__dict__.get('_stm_ref')
+        stm = None if ref is None else ref()
+        if stm is not None:
+            return stm.pending_ids
+        return self._buffers['_standalone_pending_ids']
+
+    def attach_stm(self, stm):
+        import weakref
+        self._stm_ref = None if stm is None else weakref.ref(stm)
+        if stm is not None:
+            self._buffers.pop('_standalone_pending_ids', None)
+            stm.reserve_pending_ids(self._pool_capacity)
+        elif '_standalone_pending_ids' not in self._buffers:
+            dev = self.binary.device
+            self.register_buffer('_standalone_pending_ids', torch.full((self._pool_capacity,), -1, dtype=torch.long, device=dev), persistent=False)
 
     def rule(self, choice):
         return torch.where((choice.kind == 1)[:,None],

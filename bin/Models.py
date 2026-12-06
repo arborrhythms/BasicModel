@@ -14,6 +14,40 @@ import math, os, warnings
 import time
 from pathlib import Path
 from collections import namedtuple
+from weakref import WeakKeyDictionary, ref as _weakref
+_WHEN_HOST_CACHE = WeakKeyDictionary()
+_PRIMED_LIST_CACHE = WeakKeyDictionary()
+
+
+def _wk_get(cache, obj, default=None):
+    try:
+        return cache.get(obj, default)
+    except TypeError:
+        return default
+
+
+def _wk_set(cache, obj, value):
+    try:
+        cache[obj] = value
+    except TypeError:
+        pass
+
+
+def _wk_pop(cache, obj):
+    try:
+        cache.pop(obj, None)
+    except TypeError:
+        pass
+
+
+def _tensor_tag(t):
+    base = t._base if t._base is not None else t
+    return (_weakref(base), base._version, t.shape, t.storage_offset())
+
+
+def _tensor_tag_matches(tag, t):
+    base = t._base if t._base is not None else t
+    return tag[0]() is base and tag[1] == base._version and tag[2] == t.shape and tag[3] == t.storage_offset()
 from contextlib import contextmanager, nullcontext
 import numpy as np
 warnings.filterwarnings(
@@ -1572,6 +1606,61 @@ class BaseModel(Mereology, nn.Module):
     expectation_prime_enabled = True
     expectation_omission_threshold = 0.5
     reconstruct_in_loop = False
+
+    @property
+    def percept_expectation(self):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None and 'percept_expectation' in ps._modules:
+            return ps._modules['percept_expectation']
+        return self._modules.get('_local_percept_expectation')
+
+    @percept_expectation.setter
+    def percept_expectation(self, value):
+        ps = self._modules.get('perceptualSpace')
+        if value is None:
+            if ps is not None:
+                ps._modules.pop('percept_expectation', None)
+            self._modules.pop('_local_percept_expectation', None)
+        elif ps is not None:
+            ps.percept_expectation = value
+        else:
+            self._local_percept_expectation = value
+
+    @property
+    def where_registry(self):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None and '_where_registry' in ps.__dict__:
+            return ps.__dict__['_where_registry']
+        return self.__dict__.get('_where_registry_fallback')
+
+    @where_registry.setter
+    def where_registry(self, value):
+        ps = self._modules.get('perceptualSpace')
+        if ps is not None:
+            object.__setattr__(ps, '_where_registry', value)
+        else:
+            object.__setattr__(self, '_where_registry_fallback', value)
+
+    @property
+    def grammatical_thoughts(self):
+        if '_grammatical_thoughts_override' in self.__dict__:
+            return self.__dict__['_grammatical_thoughts_override']
+        ss = self._modules.get('symbolSpace')
+        return None if ss is None else ss.__dict__.get('grammatical_thoughts')
+
+    @grammatical_thoughts.setter
+    def grammatical_thoughts(self, value):
+        ss = self._modules.get('symbolSpace')
+        if ss is not None:
+            object.__setattr__(ss, 'grammatical_thoughts', value)
+        else:
+            object.__setattr__(self, '_grammatical_thoughts_override', value)
+
+    def _revive_ltm_post_load(self, module, incompatible_keys):
+        ss = getattr(self, 'symbolSpace', None)
+        sub = None if ss is None else getattr(ss, 'subspace', None)
+        if sub is not None and hasattr(sub, '_finish_ltm_restore'):
+            sub._finish_ltm_restore()
     # PS/WS concept binding at the serial word boundary. ``mixing`` keeps the
     # historical learned ConceptualCombine path for every existing config;
     # ``aligned`` is an explicit opt-in that preserves locations and consumes
@@ -4055,7 +4144,7 @@ class BaseModel(Mereology, nn.Module):
         conceptual = {}
         for i, cs in enumerate(list(
                 getattr(self, "conceptualSpaces", None) or ())):
-            entry = {"mtm": cs.mtm.state()}
+            entry = {}
             alloc = getattr(cs, "_concept_allocator", None)
             if alloc is not None:
                 a = {"next_id": int(getattr(alloc, "next_id", 1))}
@@ -4154,10 +4243,13 @@ class BaseModel(Mereology, nn.Module):
         memory = getattr(getattr(self, "symbolSpace", None), "what_memory", None)
         what_history = (memory.thought_extras() if memory is not None
                         and any(memory._what_slots) else None)
-        if not conceptual and not wholes and what_history is None:
+        mtm = getattr(self, "mtm", None)
+        mtm_state = mtm.state() if mtm is not None else None
+        if not conceptual and not wholes and what_history is None and mtm_state is None:
             return None
         return {
             "version": 3,
+            "mtm": mtm_state,
             "conceptual_spaces": conceptual,
             "whole_properties": wholes,
             "what_history": what_history,
@@ -4301,11 +4393,27 @@ class BaseModel(Mereology, nn.Module):
             alloc_blob = entry.get("allocator")
             if isinstance(alloc_blob, dict):
                 self._restore_allocator_extras(cs, alloc_blob)
+        _concept_owner_fn = getattr(self, "_concept_owner", None)
+        _legacy_owner = _concept_owner_fn() if callable(_concept_owner_fn) else (
+            conceptual_spaces[-1] if conceptual_spaces else None)
+        _mtm = getattr(self, "mtm", None)
+        if _legacy_owner is not None and hasattr(_legacy_owner, "similarity_codebook"):
+            _mtm_dev = _legacy_owner.similarity_codebook.W.device
+        else:
+            _first_param = next(self.parameters(), None)
+            _mtm_dev = _first_param.device if _first_param is not None else torch.device("cpu")
+        _mtm_restored = False
+        if _mtm is not None and "mtm" in extras and extras["mtm"] is not None:
+            _mtm.restore(extras["mtm"], device=_mtm_dev)
+            _mtm_restored = True
         for cs, entry in entries:
-            if 'mtm' in entry:
-                cs.mtm.restore(entry['mtm'], device=cs.similarity_codebook.W.device)
-            if 'last_epoch_mtm' in entry:
-                cs.mtm.restore(entry['last_epoch_mtm'], device=cs.similarity_codebook.W.device)
+            if not _mtm_restored and _mtm is not None and cs is _legacy_owner:
+                if 'mtm' in entry:
+                    _mtm.restore(entry['mtm'], device=_mtm_dev)
+                    _mtm_restored = True
+                if 'last_epoch_mtm' in entry:
+                    _mtm.restore(entry['last_epoch_mtm'], device=_mtm_dev)
+                    _mtm_restored = True
             if 'epoch_mtm' in entry:
                 warnings.warn('checkpoint: discarded retired initial MTM history')
             if entry.get('pending_definitions'):
@@ -4557,6 +4665,38 @@ class BaseModel(Mereology, nn.Module):
             TheMessage(f"[{self.name}] Dropped retired decomposition chooser checkpoint key {key}; "
                        "the fixed joint residual argmin is unchanged.")
 
+        # Promote-to-model-owners checkpoint key migration: remap legacy
+        # symbolSpace.subspace.ltm_store.*, conceptualSpaces.<owner>.stm.*,
+        # and percept_expectation.* keys before MemoryCheckpoint.prepare().
+        _canon_spaces = list(getattr(self, 'conceptualSpaces', None) or ())
+        _canon_idx = (
+            0 if getattr(self, 'concept_binding', 'mixing') == 'aligned'
+            else max(0, len(_canon_spaces) - 1)
+        )
+        _canon_stm_prefix = f'conceptualSpaces.{_canon_idx}.stm.'
+        _live_keys = dict(self.state_dict())
+        _legacy_ltm_prefixes = (
+            'symbolSpace.subspace.expectation._ltm_store.',
+            'symbolSpace.subspace.layers.2._ltm_store.',
+        )
+        for _k in list(state.keys()):
+            if _k.startswith(_legacy_ltm_prefixes):
+                state.pop(_k)
+            elif _k.startswith('symbolSpace.subspace.ltm_store.'):
+                _nk = 'ltm.' + _k[len('symbolSpace.subspace.ltm_store.'):]
+                state.setdefault(_nk, state.pop(_k)) if _nk in state else state.__setitem__(_nk, state.pop(_k))
+            elif _k.startswith('conceptualSpaces.') and '.stm.' in _k:
+                if _k.startswith(_canon_stm_prefix):
+                    _nk = 'stm.' + _k[len(_canon_stm_prefix):]
+                    state.setdefault(_nk, state.pop(_k)) if _nk in state else state.__setitem__(_nk, state.pop(_k))
+                else:
+                    state.pop(_k)
+            elif _k.startswith('percept_expectation.'):
+                _nk = 'perceptualSpace.' + _k
+                if _nk in _live_keys and _k not in _live_keys:
+                    state[_nk] = state.pop(_k)
+                    attention_transforms[_k] = (_nk, None, None)
+
         from MemoryCheckpoint import prepare
         prepare(self, state)
         from GrammarConceptCheckpoint import prepare as prepare_grammar_concepts
@@ -4571,7 +4711,9 @@ class BaseModel(Mereology, nn.Module):
             raise ValueError('percept expectation private optimizer retired; checkpoint requires arrival-state migration')
         percept = getattr(self, 'percept_expectation', None)
         if percept is not None:
-            if percept_state is None and int(state.get('percept_expectation.updates', 0)):
+            if percept_state is None and (
+                    int(state.get('perceptualSpace.percept_expectation.updates', 0))
+                    or int(state.get('percept_expectation.updates', 0))):
                 raise ValueError('trained percept expectation checkpoint lacks arrival-state continuation')
             if percept_state is not None:
                 percept.restore_continuation(percept_state)
@@ -5063,9 +5205,9 @@ class BaseModel(Mereology, nn.Module):
                 )
 
         # Retired occurrence columns and index caches are not restore inputs.
-        from Memory import LTM0
+        from Memory import LTM0, StagedIdeas
         index_owners = [name for name, module in self.named_modules(remove_duplicate=False)
-                        if isinstance(module, LTM0)]
+                        if isinstance(module, LTM0) and not isinstance(module, StagedIdeas)]
         retired_leaf_columns = {name + '.' + column for name in index_owners
             for column in ('leaf_codes', 'leaf_offsets', 'leaf_complete', 'index_stream',
                            'posting_codes', 'posting_roles', 'posting_rows',
@@ -5704,6 +5846,43 @@ class BasicModel(BaseModel):
         registry = _boundary_registry(self)
         concept_owner = registry.space if registry is not None else self.conceptualSpace
         from ConceptSpread import rule_order
+        if torch.is_tensor(primed):
+            target = (concept_owner._priming_target()
+                      if hasattr(concept_owner, '_priming_target')
+                      and not torch.compiler.is_compiling() else None)
+            if (target is not None and not torch.compiler.is_compiling()
+                    and not primed.is_inference()):
+                desire = target._desire
+                expected = target._expected_knowing
+                serial = bool(getattr(target, '_serial_concept_path', False))
+                cached = _wk_get(_PRIMED_LIST_CACHE, self)
+                if (cached is not None
+                        and _tensor_tag_matches(cached[0], desire)
+                        and _tensor_tag_matches(cached[1], expected)
+                        and cached[2] == serial):
+                    row_map = cached[3]
+                else:
+                    row_map = {}
+                    _wk_set(_PRIMED_LIST_CACHE, self,
+                            (_tensor_tag(desire), _tensor_tag(expected), serial, row_map))
+                _primed_list = row_map.get(row)
+                if _primed_list is None:
+                    flags = (primed.reshape(-1) > 1.).tolist()
+                    _primed_list = [i for i, v in enumerate(flags) if v]
+                    row_map[row] = _primed_list
+            else:
+                _p_cache = getattr(self, '_cached_primed_list', None)
+                if (not primed.is_inference() and _p_cache is not None
+                        and isinstance(_p_cache[0], tuple)
+                        and _tensor_tag_matches(_p_cache[0], primed)):
+                    _primed_list = _p_cache[1]
+                else:
+                    flags = (primed.reshape(-1) > 1.).tolist()
+                    _primed_list = [i for i, v in enumerate(flags) if v]
+                    if not primed.is_inference() and not torch.compiler.is_compiling():
+                        self._cached_primed_list = (_tensor_tag(primed), _primed_list)
+        else:
+            _primed_list = ()
         return ThoughtGrammarContext(
             word_stream=freeze(stream),
             conceptual_space=ThoughtConceptualCapability(
@@ -5716,8 +5895,7 @@ class BasicModel(BaseModel):
                 reference_close=getattr(getattr(concept_owner, 'components', None), 'reference_close', None),
                 reference_decisions=reference_decisions,
                 expected=rule_order(concept_owner, row),
-                primed=((primed.reshape(-1) > 1.).nonzero().reshape(-1).tolist()
-                        if torch.is_tensor(primed) else ())),
+                primed=_primed_list),
             taxonomy=ThoughtTaxonomyCapability(concept_owner),
             work=work, continuation=continuation,
             stm=getattr(self._what_memory(), '_thought_stm', None),
@@ -5729,7 +5907,7 @@ class BasicModel(BaseModel):
     def _completed_query_rows(understanding):
         """Read completed field ownership, independent of sentence staging."""
         return tuple(row for row, field in enumerate(understanding.sentence_states)
-                     if field is not None and bool(field.meaning.role_mask.any()))
+                     if field is not None and any(field.meaning.role_mask_flags()))
 
     @staticmethod
     def _selected_thought_context(root, active=None, candidate=None, *, level,
@@ -5927,7 +6105,7 @@ class BasicModel(BaseModel):
             if not work.consume("context_record"):
                 break
             if record.meaning is not None:
-                short.append((record.meaning, record.support_true - record.support_false))
+                short.append((record.meaning, object.__getattribute__(record, "support_true") - object.__getattribute__(record, "support_false")))
         discourse = getattr(getattr(self, "symbolSpace", None), "expectation", None)
         chains = getattr(discourse, "_inter_context", ())
         if limit and row < len(chains):
@@ -5997,14 +6175,25 @@ class BasicModel(BaseModel):
         chosen, probability, valid, proposal_inverse = chooser.select_logits(logits,
             structural=(True,)*len(actions), masked_action=masked, replay_action=replay,
             departure_eligible=torch.isfinite(logits), alternative_logits=free_logits, return_proposal=True)
-        index = int(chosen[0])
-        if not bool(valid[0]):
+        if masked is not None:
+            _dt = torch.float64 if chosen.device.type != 'mps' else torch.float32
+            index_f, valid_f, inv_f = torch.stack((
+                chosen[0].to(_dt), valid[0].to(_dt), proposal_inverse[0].to(_dt))).tolist()
+            index, is_valid, alt_val = int(index_f), bool(valid_f), float(inv_f)
+        elif len(actions) == 1 and replay is None:
+            from Meaning import require_sentence_tensor
+            require_sentence_tensor(valid[0].bool(), 'thought selected an illegal operation')
+            index, is_valid, alt_val = 0, True, 0
+        else:
+            index_i, valid_i = torch.stack((chosen[0].long(), valid[0].long())).tolist()
+            index, is_valid, alt_val = int(index_i), bool(valid_i), len(actions) - 1
+        if not is_valid:
             raise RuntimeError('thought selected an illegal operation')
         if walk is not None:
             walk['actions'].append(index)
             walk['eligible'].append(len(actions)>1)
             walk.setdefault('choices', []).append(dict(
-                probability=probability[0,index], alternatives=(float(proposal_inverse[0]) if masked is not None else len(actions)-1),
+                probability=probability[0,index], alternatives=alt_val,
                 active=active.detached(), requests=tuple(None if a is None else a.request.detached() for a in actions),
                 action=index))
         return actions[index]
@@ -6062,7 +6251,7 @@ class BasicModel(BaseModel):
         """
         if not isinstance(meaning, ConceptualMeaning):
             raise TypeError("selected thought requires a complete ConceptualMeaning")
-        from ThoughtReferences import open_slots, evidence_pair, has_open_slots, conclude_exhausted
+        from ThoughtReferences import open_slots, evidence_pair, evidence_pair_raw, has_open_slots, conclude_exhausted
         from ThoughtStream import candidates as stream_candidates, integrate
         if type(row) is not int or row < 0:
             raise ValueError("selected thought row must be a non-negative integer")
@@ -6131,7 +6320,15 @@ class BasicModel(BaseModel):
         def support(value):
             value = 0.0 if value is None else value
             if torch.is_tensor(value):
-                value = value.detach().item()
+                detached_val = value.detach()
+                if detached_val.device.type != 'cpu':
+                    from Meaning import require_sentence_tensor
+                    require_sentence_tensor(
+                        torch.isfinite(detached_val) & (detached_val >= 0.0) & (detached_val <= 1.0),
+                        "selected evidence support must be in [0, 1]",
+                    )
+                    return detached_val
+                value = detached_val.item()
             value = float(value)
             if not math.isfinite(value) or not 0.0 <= value <= 1.0:
                 raise ValueError("selected evidence support must be in [0, 1]")
@@ -6213,7 +6410,7 @@ class BasicModel(BaseModel):
             return record
 
         def exhausted(current, reason="work_budget"):
-            positive, negative = evidence_pair(current)
+            positive, negative = evidence_pair_raw(current)
             outcome = {
                 "meaning": current,
                 "evidence": {
@@ -6417,7 +6614,7 @@ class BasicModel(BaseModel):
                            operation=semantic_id,
                            sources=checked.evidence.get('sources', refs(current)) if checked is not None else refs(current),
                            result=checked)
-            poles = evidence_pair(resolved)
+            poles = evidence_pair_raw(resolved)
             evidence = dict(evidence, support_true=poles[0], support_false=poles[1])
             return {"meaning": resolved, "evidence": evidence,
                     "result": checked, "record": record, "applied": resolved is not goal}
@@ -6435,7 +6632,7 @@ class BasicModel(BaseModel):
             from ThoughtFaces import returned_subgoal
             from ThoughtStream import completion_result
             template = parent['template']
-            poles = evidence_pair(child['meaning'])
+            poles = evidence_pair_raw(child['meaning'])
             child_evidence = dict(child['evidence'], support_true=poles[0], support_false=poles[1])
             original_result = child.get('result')
             applicable_result = completion_result(child['meaning'], original_result,
@@ -6466,7 +6663,7 @@ class BasicModel(BaseModel):
             history = tuple(item for item in memory.thought_history(b=row)
                 if item.episode == episode and item.level == memory.thought_state(b=row).level)
             resolved = child['meaning'] if asking else integrate(registry, goal, raw, history, stm=self.conceptualSpace.stm, work=meter)
-            poles = evidence_pair(resolved)
+            poles = evidence_pair_raw(resolved)
             evidence = dict(child_evidence, query_signature='ask', support_true=poles[0], support_false=poles[1])
             return dict(meaning=resolved, evidence=evidence, result=raw, record=returned,
                         applied=asking or resolved is not goal)
@@ -6572,7 +6769,7 @@ class BasicModel(BaseModel):
             from Intuition import judge
             outcome['meaning'] = judge(outcome['meaning'], tuple(record for record in
                 memory.thought_history(b=row) if record.episode == episode))
-            poles = evidence_pair(outcome['meaning'])
+            poles = evidence_pair_raw(outcome['meaning'])
             outcome['evidence'] = dict(outcome['evidence'], support_true=poles[0], support_false=poles[1])
             state = memory.thought_state(b=row)
             if state is None:
@@ -7246,13 +7443,17 @@ class BasicModel(BaseModel):
         self._what_recall_sentence_history = {}
         self._what_recall_batch_size = None
         from Memory import MediumTermMemory
+        import weakref
         identity_owner = self._concept_owner()
-        caller_pool = identity_owner.mtm
-        identity_owner.mtm = MediumTermMemory(caller_pool.capacity, horizon=caller_pool.horizon,
+        caller_pool = self.mtm
+        _prev_refs = [(cs, cs.__dict__.get('_mtm_ref')) for cs in self.conceptualSpaces]
+        temp_mtm = MediumTermMemory(caller_pool.capacity, horizon=caller_pool.horizon,
             n_vectors=identity_owner.nVectors, field_width=caller_pool.field_width,
             match_part=caller_pool.match_part)
-        import weakref
-        identity_owner.mtm._owner = weakref.ref(identity_owner)
+        temp_mtm._owner = weakref.ref(identity_owner)
+        self.mtm = temp_mtm
+        for cs in self.conceptualSpaces:
+            object.__setattr__(cs, '_mtm_ref', weakref.ref(temp_mtm))
         try:
             with sequence:
                 for source_index, (text, trust) in enumerate(zip(texts, trusts)):
@@ -7272,7 +7473,12 @@ class BasicModel(BaseModel):
                             cs.Reset(hard=True)
                     self._clear_recall_history()
         finally:
-            identity_owner.mtm = caller_pool
+            self.mtm = caller_pool
+            for cs, prev_ref in _prev_refs:
+                if prev_ref is None:
+                    cs.__dict__.pop('_mtm_ref', None)
+                else:
+                    object.__setattr__(cs, '_mtm_ref', prev_ref)
             for name, value in recalled.items():
                 if value is absent:
                     self.__dict__.pop(name, None)
@@ -8069,7 +8275,7 @@ class BasicModel(BaseModel):
             import torch._functorch.config as _aot_config
             _aot_config.donated_buffer = False
             if device_type == "mps":
-                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "24")
+                os.environ.setdefault("BASICMODEL_MPS_IOBUF", "16")
                 os.environ.setdefault("BASICMODEL_MPS_FUSE", "64")
                 os.environ.setdefault("BASICMODEL_MPS_REALIZE", "8")
             from CompilerEffects import compile_inductor, retained_backward_compiler
@@ -8095,18 +8301,16 @@ class BasicModel(BaseModel):
             if _alloc is not None:
                 _tbl = _alloc.symbol_table()
                 _tbl.pi.to(device_type)
-            _cs._compiled_cs_read_bank = (None if _is_inductor
-                                          else _compile_region(type(_cs)._cs_read_bank_impl))
-        _maybe_compile = (lambda fn: fn) if _is_inductor else _compile_region
+            _cs._compiled_cs_read_bank = _compile_region(type(_cs)._cs_read_bank_impl)
         self._compiled_sentence_regions = {
-            'narrow': _maybe_compile(SentenceLooks.narrow),
-            'look_and_spread': _maybe_compile(SentenceLooks.Looks._look_and_spread_core),
+            'narrow': _compile_region(SentenceLooks.narrow),
+            'look_and_spread': _compile_region(SentenceLooks.Looks._look_and_spread_core),
             'look_forecast_observe': _compile_region(LookForecast._look_observe_core),
             'occurrence_credit_observe': _compile_region(LookForecast._occurrence_observe_core),
-            'field_reverse': _maybe_compile(FieldReverse._reverse_core),
-            'sentence_charge': _maybe_compile(SentenceField.charge),
-            'sentence_reconstruct': _maybe_compile(SentenceField._reconstruct_core),
-            'sentence_open_field': _maybe_compile(SentenceField.open_field),
+            'field_reverse': _compile_region(FieldReverse._reverse_core),
+            'sentence_charge': _compile_region(SentenceField.charge),
+            'sentence_reconstruct': _compile_region(SentenceField._reconstruct_core),
+            'sentence_open_field': _compile_region(SentenceField.open_field),
             'symbol_field_anticipate': _compile_region(SymbolField._anticipate_core),
             'symbol_field_read': _compile_region(SymbolField._read_core),
             'symbol_field_arrive': _compile_region(SymbolField._arrive_core),
@@ -8118,7 +8322,7 @@ class BasicModel(BaseModel):
         _journal = None if _lang is None else getattr(_lang, "chunk_journal", None)
         if _journal is not None:
             _journal._compiled_regions = self._compiled_sentence_regions
-        _compiled_count = 8 if _is_inductor else len(self._compiled_sentence_regions)
+        _compiled_count = len(self._compiled_sentence_regions)
         TheMessage(
             f"Whole-sentence region compile ({compile_backend} on {device_type}): "
             f"{_compiled_count} fullgraph tensor regions enabled")
@@ -12757,8 +12961,14 @@ class BasicModel(BaseModel):
                     surface_valid & candidates[..., None], scored_targets, scored_valid, ready,
                     priming=weights)
                 return w+1, total + torch.where(w < n_score, cost, 0.)
-            _, total = _reconstruction_while_loop(cond, body, _carries_with_grad((
-                torch.zeros((), device=S.device, dtype=torch.long), S.new_zeros(B))))
+            if not torch.compiler.is_compiling() and T <= 64:
+                total = S.new_zeros(B)
+                w_indices = torch.arange(T, device=S.device, dtype=torch.long)
+                for w_i in range(T):
+                    _, total = body(w_indices[w_i], total)
+            else:
+                _, total = _reconstruction_while_loop(cond, body, _carries_with_grad((
+                    torch.zeros((), device=S.device, dtype=torch.long), S.new_zeros(B))))
             eligible = scope.any(-1) & candidates.any(-1)
             cost = torch.where(eligible, total / n_score.clamp_min(1), 0.)
             cost = cost + torch.where(eligible,
@@ -14315,7 +14525,15 @@ class BasicModel(BaseModel):
 
     def present(self) -> int:
         """The one sentence/thought clock carried in each idea's .when band."""
-        return int(self.when_time)
+        wt = self.when_time
+        if not torch.compiler.is_compiling() and not wt.is_inference():
+            cached = _wk_get(_WHEN_HOST_CACHE, self)
+            if cached is not None and _tensor_tag_matches(cached[0], wt):
+                return cached[1]
+            val = int(wt)
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(wt), val, None))
+            return val
+        return int(wt)
 
     def _advance_when_time(self):
         """Advance the one clock for a sentence or newly deposited thought."""
@@ -14327,31 +14545,60 @@ class BasicModel(BaseModel):
         """Set the one clock and make the code of the present beside it."""
         if torch.is_tensor(tick):
             self.when_time.copy_(tick.to(self.when_time))
-            self._encode_present()
+            if tick.device.type == 'cpu' and not torch.compiler.is_compiling() and not self.when_time.is_inference():
+                tick_int = int(tick)
+                code_tuple = self._encode_present(tick_int)
+                _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(self.when_time), tick_int, code_tuple))
+            else:
+                _wk_pop(_WHEN_HOST_CACHE, self)
+                self._encode_present()
             return self.when_time
         from RowTime import HORIZON
         tick = int(tick)
         if not 0 <= tick <= HORIZON:
             raise OverflowError('model time exceeds the declared row-time ladder horizon')
         self.when_time.fill_(tick)
-        self._encode_present()
+        code_tuple = self._encode_present(tick)
+        if not torch.compiler.is_compiling() and not self.when_time.is_inference():
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(self.when_time), tick, code_tuple))
         return tick
 
-    def _encode_present(self):
+    def _encode_present(self, tick_int=None):
         from RowTime import encoder
         cs = getattr(self, 'conceptualSpace', None)
         stm = None if cs is None else getattr(cs, 'stm', None)
         state = None if stm is None else getattr(stm, 'model_state', None)
-        if state is not None and getattr(state, 'when_code', None) is not None:
-            state.when_code = encoder().encode(
-                self.when_time.to(state.when_code.device)).to(state.when_code)
+        target = (state.when_code if (state is not None and getattr(state, 'when_code', None) is not None)
+                  else self.when_code)
+        if tick_int is not None and not torch.compiler.is_compiling():
+            code_cpu = encoder().encode(torch.tensor(tick_int, dtype=torch.long)).to(dtype=target.dtype)
+            encoded = code_cpu.to(target.device)
+            code_tuple = tuple(code_cpu.tolist())
         else:
-            self.when_code.copy_(encoder().encode(
-                self.when_time.to(self.when_code.device)).to(self.when_code))
+            encoded = encoder().encode(self.when_time.to(target.device)).to(target)
+            code_tuple = None
+        if state is not None and getattr(state, 'when_code', None) is not None:
+            state.when_code = encoded
+        else:
+            self.when_code.copy_(encoded)
+        return code_tuple
 
     def present_code(self):
         """The code of the present, held on the model beside the clock."""
         return self.when_code
+
+    def present_code_host(self):
+        wt = self.when_time
+        if not torch.compiler.is_compiling() and not wt.is_inference():
+            cached = _wk_get(_WHEN_HOST_CACHE, self)
+            matched = cached is not None and _tensor_tag_matches(cached[0], wt)
+            if matched and cached[2] is not None:
+                return cached[2]
+            tick_int = cached[1] if matched else int(wt)
+            vals = tuple(self.present_code().tolist())
+            _wk_set(_WHEN_HOST_CACHE, self, (_tensor_tag(wt), tick_int, vals))
+            return vals
+        return tuple(self.present_code().tolist())
 
     def _composes_sentences(self):
         language = getattr(getattr(self, 'symbolSpace', None), 'languageLayer', None)
@@ -15889,6 +16136,9 @@ class BasicModel(BaseModel):
                 "_omission_targets", "_sentence_gradient_objectives",
                 "_projection_writers", "_objective_gradient_writers",
                 "_reading_lesson_reports", "_path_comparisons", "_last_open_attention",
+                "_sentence_field_report", "_last_field_cost", "_last_sentence_understanding",
+                "_last_output_walk_trace", "_last_output_comparison", "_last_thought_comparison",
+                "_last_answer_target",
                 "_what_pending", "_what_policy_records", "_what_root_symbols",
                 "_what_episode_steps", "_what_referents", "_what_recall_sentence_history",
                 "_scalar_present", "_realized_steps_epoch",
@@ -17069,6 +17319,13 @@ class BasicModel(BaseModel):
         # has a concreteSpace/wholeSpace to populate. The j-iteration
         # count reported to runBatch is still the configured value.
         T = max(1, int(n_stages))
+        from Memory import ShortTermMemory, MediumTermMemory, ModelState
+        import weakref
+        self.stm = ShortTermMemory(
+            batch=self.perceptualSpace.nStreams,
+            capacity=int(TheXMLConfig.space("ConceptualSpace", "stmCapacity")),
+            concept_dim=int(conceptOutputShape[1]),
+        )
         self.conceptualSpaces = nn.ModuleList()
         # A canonical aligned/property-basis model has one unpartitioned
         # conceptual namespace.  Build its large physical Codebook once at
@@ -17229,6 +17486,8 @@ class BasicModel(BaseModel):
                 derived_similarity_codebook=_serial_requested,
                 order_limit=self.concept_order_limit,
                 order_reservations=order_reservations,
+                stm=self.stm,
+                mtm=False,
             )
             if _shared_concept_fold_support is not None:
                 object.__setattr__(
@@ -17254,8 +17513,27 @@ class BasicModel(BaseModel):
         # Terminal convenience aliases are routing references; the ModuleLists
         # above are the sole structural owners.
         object.__setattr__(self, 'conceptualSpace', self.conceptualSpaces[-1])
-        from Memory import ModelState
-        self.conceptualSpace.stm.model_state = ModelState()
+        _mtm_host = (self.conceptualSpaces[0]
+                     if _share_concept_dictionary else self.conceptualSpaces[-1])
+        self.mtm = MediumTermMemory(
+            int(TheXMLConfig.space("ConceptualSpace", "mtmCapacity")),
+            horizon=int(TheXMLConfig.space("ConceptualSpace", "mtmHorizon")),
+            n_vectors=_mtm_host.nVectors,
+            field_width=int(_mtm_host.outputShape[0]),
+        )
+        self.mtm._owner = weakref.ref(_mtm_host)
+        self.mtm.match_part, self.mtm.mint_count = (
+            _mtm_host.concept_match_part, _mtm_host.concept_mint_count)
+        for _cs_stage in self.conceptualSpaces:
+            object.__setattr__(_cs_stage, '_mtm_ref', weakref.ref(self.mtm))
+        _stm_owner_ref = weakref.ref(_mtm_host)
+        def _stm_external(store):
+            store._external_memory = lambda: (
+                _stm_owner_ref()._closed_clause_store()
+                if _stm_owner_ref() is not None else None)
+        for _stm_stores in self.stm._thought_stores:
+            _stm_stores.each(_stm_external)
+        self.stm.model_state = ModelState()
 
         # §6d reference-partitioned codebook update law (GrammarOpsPass;
         # author 2026-06-11): percepts are shaped by the parallel pass,
@@ -17448,6 +17726,9 @@ class BasicModel(BaseModel):
         # buffer from ConceptualSpace's column layout, builds each space_role's
         # SyntacticLayer, and back-wires the home spaces so
         # compose/decompose routes through ``self.symbolSpace``.
+        from Language import SymbolSubSpace
+        self.ltm = SymbolSubSpace.build_ltm_store(
+            self.perceptualSpace, self.conceptualSpace, self.wholeSpace)
         self.symbolSpace = SymbolSpace(
             perceptualSpace=self.perceptualSpace,
             conceptualSpace=self.conceptualSpace,
@@ -17459,9 +17740,12 @@ class BasicModel(BaseModel):
             # Symbol identities/operators live in CS WHAT coordinates.  The
             # 128-D WholeSpace property basis is upstream and never sizes SS.
             symbol_dim=concept_dim,
+            ltm_store=self.ltm,
+            stm=self.stm,
         )
         import weakref
-        self.symbolSpace.ltm_store._temporal_owner = weakref.ref(self.conceptualSpace.stm.model_state)
+        self.ltm._temporal_owner = weakref.ref(self.stm.model_state)
+        self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
         # Scheduling ownership is separate from SymbolSpace's parameter/state
         # ownership. Keep a non-registering model reference so state_dict does
         # not acquire a second LanguageLayer path.
@@ -17472,18 +17756,16 @@ class BasicModel(BaseModel):
         # sentence boundary.  This is the one production grammar-to-thought
         # bridge; the preserved legacy reasoner owns no grammar registry.
         object.__setattr__(
-            self, 'grammatical_thoughts',
+            self.symbolSpace, 'grammatical_thoughts',
             GrammaticalThoughtRegistry.install(
                 self._concept_owner() if _share_concept_dictionary else self.conceptualSpace,
                 TheGrammar))
-        object.__setattr__(
-            self.symbolSpace, 'grammatical_thoughts', self.grammatical_thoughts)
         # The thought candidates read which operators run from the language
         # space's flags (ThoughtStream.candidates); a reference, not a
         # submodule.
         object.__setattr__(self.grammatical_thoughts, '_rule_owner', self.languageSpace)
         from MemoryIndex import configure_model_index
-        configure_model_index(self, self.symbolSpace.ltm_store)
+        configure_model_index(self, self.ltm)
 
 
         # Mereological order-raising (doc/specs/mereological-order-raising.md).
@@ -17668,7 +17950,7 @@ class BasicModel(BaseModel):
         self.symbol_field_loss_weight = float(TheXMLConfig.training('symbolFieldLossWeight', .1))
         # Every construction entry point owns the same causal P statistic.
         from Expectation import PerceptExpectation
-        self.percept_expectation = PerceptExpectation(
+        self.perceptualSpace.percept_expectation = PerceptExpectation(
             int(getattr(getattr(self.conceptualSpace.similarity_codebook,"mereology",None),
                         "percept_width", self.perceptualSpace.nWhat)),
             streams=self.conceptualSpace.nStreams,
@@ -21521,6 +21803,7 @@ class BasicModel(BaseModel):
                     _radix = self.perceptualSpace.percept_store
                     _raw_dev = opened.where.device
                     _prepared_forms = (byte_rows(_radix).to(_raw_dev), store_forms(_radix, _raw_dev))
+                    self._concept_owner()._mark_tree_dynamic(_prepared_forms)
                     self._sentence_target = charge_fn(self, self._opening_errors, 'reconstruction_order_zero',
                         self._sentence_order_zero_reverse, opened, present, hidden=False, text_width=text_width,
                         prepared_forms=_prepared_forms)
@@ -21566,6 +21849,8 @@ class BasicModel(BaseModel):
             def meters_for(reading):
                 if torch.compiler.is_compiling():
                     return torch.where(present, reading.looks.detach(), 0)
+                if not sentence_meters:
+                    return ()
                 from copy import copy
                 meters = tuple(copy(meter) for meter in sentence_meters)
                 costs = torch.where(present, reading.looks, 0).tolist()
@@ -21831,8 +22116,13 @@ class BasicModel(BaseModel):
                     # A closing round stands at the row's last source word,
                     # where the sentence's close writes its end.
                     last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
-                    for at_close, gate, index in ((False, rows & ~closing, word.clamp(0, W - 1)),
-                                                  (True, rows & closing, last)):
+                    hint = None if looks is None else getattr(looks, '_round_branch_hint', None)
+                    run_word, run_close = (True, True) if hint is None else hint
+                    for at_close, gate, index, run_branch in (
+                            (False, rows & ~closing, word.clamp(0, W - 1), run_word),
+                            (True, rows & closing, last, run_close)):
+                        if not run_branch:
+                            continue
                         path, latches = word_step(path, latches, index, null_payload(gate), closing=at_close,
                                                   field=round_field, fork=current_fork,
                                                   symbol_field=round_symbols, compound_field=round_compounds,
@@ -22017,29 +22307,16 @@ class BasicModel(BaseModel):
                     last = torch.where(active,
                         torch.arange(W,device=words.device),-1).amax(-1)
                     D = path[0][0].shape[-1]
-                    if torch.compiler.is_compiling():
-                        rows = present & (last >= 0)
-                        index = last.clamp(0, W - 1)
-                        payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
-                            torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
-                            torch.full((B,),-1,device=words.device,dtype=torch.long),
-                            torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
-                            rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                        path, latches = word_step(path, latches, index, payload, closing=True,
-                                                      field=field, symbol_field=symbol_field, compound_field=compound_field,
-                                                      round_log=closing_round_log)
-                    else:
-                        for word in last[present].unique().tolist():
-                            rows = present & (last==word)
-                            index = torch.tensor(word,device=words.device)
-                            payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
-                                torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
-                                torch.full((B,),-1,device=words.device,dtype=torch.long),
-                                torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
-                                rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
-                            path, latches = word_step(path, latches, index, payload, closing=True,
-                                                      field=field, symbol_field=symbol_field, compound_field=compound_field,
-                                                      round_log=closing_round_log)
+                    rows = present & (last >= 0)
+                    index = last.clamp(0, W - 1)
+                    payload = (words.new_zeros(B,1,D),torch.zeros(B,1,device=words.device,dtype=torch.long),
+                        torch.full((B,),-1,device=words.device,dtype=torch.long),words.new_zeros(B),
+                        torch.full((B,),-1,device=words.device,dtype=torch.long),
+                        torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
+                        rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
+                    path, latches = word_step(path, latches, index, payload, closing=True,
+                                              field=field, symbol_field=symbol_field, compound_field=compound_field,
+                                              round_log=closing_round_log)
                 if round_log_ref is not None and round_log_ref[0] is not None:
                     _trace = self._reconstruction_stack()
                     _lang = self.languageSpace

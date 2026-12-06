@@ -87,13 +87,17 @@ class EntryRead:
                 identity = self.referent_of(row)
                 if identity is not None and identity[0] == 'ltm':
                     pending.append(identity)
-                if owner.mtm.token_of(reference) is None:
+                row_order = self.order_of_row(row)
+                existing_tok = owner.mtm.token_of(reference)
+                if existing_tok is None:
                     kind = identity[1] if identity is not None and identity[0] == 'sym' else None
                     where = self.slots[row,self.when_start-WHERE_WIRES:self.when_start] if self.when_start is not None and self.when_start >= WHERE_WIRES else None
                     native = kind if kind in owner.components.individual_ids else None
                     pool = owner.mtm
                     existing = next((key for key, entry in pool.entries.items()
-                                     if native is not None and entry.native == native), None)
+                                     if native is not None and entry.native == native
+                                     and entry.refinement.get('member_kind', 'reference') == 'reference'
+                                     and entry.refinement.get('member_order', row_order) == row_order), None)
                     if existing is None:
                         existing = pool.open(reference, kind=kind, when=tick, where=where,
                             native=native, value=self.slots[row], reading=kind,
@@ -101,7 +105,13 @@ class EntryRead:
                     else:
                         pool.bind(existing, reference, kind=kind, when=tick, where=where,
                             value=self.slots[row], reading=kind)
-                owner.mtm.record_link(reference, reference, stream, kind='reference', order=self.order_of_row(row))
+                    owner.mtm.record_link(reference, reference, stream, kind='reference', order=row_order)
+                else:
+                    entry_ref = owner.mtm.entries[existing_tok].refinement
+                    owner.mtm.record_link(
+                        reference, reference, stream,
+                        kind=None if 'member_kind' in entry_ref else 'reference',
+                        order=None if 'member_order' in entry_ref else row_order)
         return tuple(dict.fromkeys(missing))
 
     def push_recalled(self, frame, *, work, stream=0):
@@ -167,7 +177,11 @@ class EntryRead:
             from Extension import Node
             from EpisodicMemory import entry_set
             meaning = replace(meaning, extension=(Node(entry_set(self, location)),))
-        retain(stm, meaning, tuple(when.tolist()), stream,
-               int(index[stream]), pair=frame['evidence'])
+        when_vals = tuple(when.tolist())
+        idx_val = int(index[stream])
+        retain(stm, meaning, when_vals, stream,
+               idx_val, pair=frame['evidence'])
         stm.set_state(state)
+        from ThoughtChunks import _update_meta_cache_slot
+        _update_meta_cache_slot(stm, stm.state, stream, idx_val, when_vals, frame['evidence'])
         return tuple(dict.fromkeys(missing))

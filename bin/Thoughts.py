@@ -11,7 +11,9 @@ import collections
 from collections.abc import Mapping
 import math
 
-from Meaning import ConceptualMeaning, _freeze_metadata
+import torch
+
+from Meaning import ConceptualMeaning, _freeze_metadata, require_sentence_tensor
 from Queries import ThoughtResult
 from What import LTMSlot, WhatSlotOperation
 
@@ -38,6 +40,21 @@ class ThoughtRecord:
     address: tuple | None = None
     opened_by_chooser: bool = False
 
+    def __getattribute__(self, name):
+        value = object.__getattribute__(self, name)
+        if name in ("semantic_delta", "support_true", "support_false") and torch.is_tensor(value):
+            value = float(value)
+            object.__setattr__(self, name, value)
+        return value
+
+    def _copy_with(self, **changes):
+        clone = object.__new__(type(self))
+        for field_info in fields(self):
+            name = field_info.name
+            val = changes[name] if name in changes else object.__getattribute__(self, name)
+            object.__setattr__(clone, name, val)
+        return clone
+
     def __post_init__(self):
         for name in ("id", "episode", "level", "cost", "budget"):
             if type(getattr(self, name)) is not int or getattr(self, name) < 0:
@@ -62,18 +79,37 @@ class ThoughtRecord:
                 "a thinking context requires an open slot or a chooser-opened root"
             )
         for name in ("support_true", "support_false"):
-            value = float(getattr(self, name))
-            if not math.isfinite(value) or not 0 <= value <= 1:
-                raise ValueError(
-                    "thought evidence degrees must be finite and between zero and one"
+            raw_val = object.__getattribute__(self, name)
+            if torch.is_tensor(raw_val):
+                require_sentence_tensor(
+                    torch.isfinite(raw_val) & (raw_val >= 0) & (raw_val <= 1),
+                    "thought evidence degrees must be finite and between zero and one",
                 )
-        if self.meaning is None and (self.support_true or self.support_false):
-            raise ValueError(
-                "thought support requires its complete grammatical proposition"
-            )
+            else:
+                value = float(raw_val)
+                if not math.isfinite(value) or not 0 <= value <= 1:
+                    raise ValueError(
+                        "thought evidence degrees must be finite and between zero and one"
+                    )
+        if self.meaning is None:
+            for name in ("support_true", "support_false"):
+                raw_val = object.__getattribute__(self, name)
+                if torch.is_tensor(raw_val):
+                    require_sentence_tensor(
+                        raw_val == 0,
+                        "thought support requires its complete grammatical proposition",
+                    )
+                elif raw_val:
+                    raise ValueError(
+                        "thought support requires its complete grammatical proposition"
+                    )
         if not math.isfinite(float(self.pressure)) or self.pressure < 0:
             raise ValueError("thought pressure must be finite and non-negative")
-        if not math.isfinite(float(self.semantic_delta)) or self.semantic_delta < 0:
+        raw_delta = object.__getattribute__(self, "semantic_delta")
+        if torch.is_tensor(raw_delta):
+            require_sentence_tensor(torch.isfinite(raw_delta) & (raw_delta >= 0),
+                                    "thought semantic delta must be finite and non-negative")
+        elif not math.isfinite(float(raw_delta)) or raw_delta < 0:
             raise ValueError("thought semantic delta must be finite and non-negative")
         if self.evidence_kind not in (
             "unverified",
@@ -113,7 +149,7 @@ class ThoughtRecord:
         result = self.result
         if result is not None and detach:
             result = result.detached()
-        return replace(self, meaning=meaning, result=result)
+        return self._copy_with(meaning=meaning, result=result)
 
 
 @dataclass(frozen=True)
@@ -208,7 +244,7 @@ def advance(progress, record):
                 f'recorded={(record.support_true, record.support_false)}, '
                 f'references={record.meaning.role_refs}')
     if record.result is not None and 'operand_pair' in record.result.evidence:
-        computed = record.result.evidence['operand_pair'][::-1]
+        computed = tuple(float(x) for x in record.result.evidence['operand_pair'][::-1])
         if any(abs(x-y) > 1e-6 for x, y in zip(judged(computed, record),
                 (record.support_true, record.support_false))):
             raise ValueError('thought negation pair differs from replayed supports')
@@ -325,10 +361,21 @@ def settled(progress):
 def _meaning_checkpoint(meaning):
     """A meaning as a checkpoint holds it: detached cpu tensors beside its
     tensor-free metadata; ``ConceptualMeaning(**value)`` rebuilds it."""
+    meta = meaning.metadata()
+    ev_t = getattr(meaning, '_evidence_pair_t', None)
+    src_t = getattr(meaning, '_source_evidence_t', None)
+    if ev_t is not None or src_t is not None:
+        from ThoughtReferences import bindings, evidence_pair
+        b = bindings(meaning)
+        if ev_t is not None:
+            b['_evidence_pair'] = evidence_pair(meaning)
+        if src_t is not None:
+            b['_source_evidence'] = tuple(float(x) for x in src_t.detach().tolist())
+        meta = dict(meta, bindings=_freeze_metadata(b))
     return {
         "roles": meaning.roles.detach().cpu().clone(),
         "role_mask": meaning.role_mask.detach().cpu().clone(),
-        **meaning.metadata(),
+        **meta,
     }
 
 
@@ -694,7 +741,7 @@ class LevelledThoughtHistory:
         progress = self._thought_held[b]
         active = progress.state
         when = events[0].address or (active.focus_when if active is not None else None)
-        addressed = [replace(record, address=record.address or when) for record in events]
+        addressed = [record._copy_with(address=record.address or when) for record in events]
         stored = [record.snapshot(detach=not live) for record in addressed]
         # Each record advances the row's progress; validation precedes every
         # owner mutation.
@@ -748,7 +795,7 @@ class LevelledThoughtHistory:
         reserve = 1 if work_budget == 0 else 2
         self._retain_thought_history(list(self._what_slots[b]) + events, reserve)
         when = begin(self, meaning, b)
-        events[0] = replace(events[0], address=when)
+        events[0] = events[0]._copy_with(address=when)
         self._episode_live[b] = []
         try:
             return self._store_thought_events(events, b=b, reserve=reserve)
@@ -802,7 +849,7 @@ class LevelledThoughtHistory:
             meaning is not None
             and state.contexts[-1].meaning.roles.shape == meaning.roles.shape
         ):
-            delta = float(
+            delta = (
                 (meaning.roles.detach() - state.contexts[-1].meaning.roles.detach())
                 .square()
                 .mean()
@@ -874,6 +921,20 @@ class LevelledThoughtHistory:
         """Detached versioned snapshot: each row's records in ``rows`` and,
         at the same index of ``held``, the progress the row holds after
         them (:func:`_held_checkpoint`)."""
+        by_dev = {}
+        for row in self._what_slots:
+            for record in row:
+                if isinstance(record, LTMSlot):
+                    continue
+                for fname in ("semantic_delta", "support_true", "support_false"):
+                    raw = object.__getattribute__(record, fname)
+                    if torch.is_tensor(raw):
+                        by_dev.setdefault(raw.device, []).append((record, fname, raw))
+        for dev, items in by_dev.items():
+            if dev.type != "cpu" and len(items) > 1:
+                vals = torch.stack([t.detach().float() for _, _, t in items]).tolist()
+                for (record, fname, _), val in zip(items, vals):
+                    object.__setattr__(record, fname, float(val))
         rows = []
         for row in self._what_slots:
             _legacy_prefix_pressure(row)
@@ -895,6 +956,9 @@ class LevelledThoughtHistory:
                     )
                     continue
                 value = dict(record.__dict__)
+                value["semantic_delta"] = float(record.semantic_delta)
+                value["support_true"] = float(record.support_true)
+                value["support_false"] = float(record.support_false)
                 meaning = value.pop("meaning")
                 result = value.pop("result")
                 value["meaning"] = (

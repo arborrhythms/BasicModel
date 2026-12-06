@@ -662,9 +662,11 @@ def reverse(model, sub, field, *, _core_fn=None):
                 if t.ndim > d and t.shape[d] >= 2:
                     torch._dynamo.maybe_mark_dynamic(t, d)
     _md(concepts, 2)
+    _md(getattr(field, 'said', None), 1)
     _md(field.where, 1)
     _md(field.when, 1)
     _md(field.wires, 1)
+    cs._mark_owner_sparse_dynamic()
     _md(rows_t, 0)
     _md(kept_what, 0)
     _md(whats, 0)

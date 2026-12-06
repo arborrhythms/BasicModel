@@ -149,23 +149,11 @@ class LookForecast:
         observations = self.observations if observations is None else observations
         live, inputs = self._outside(extent, looked, compact=False, observations=observations)
         empty = observations.new_zeros(live.shape[0])
-        compiling = torch.compiler.is_compiling()
-        if not compiling:
-            batch = live.nonzero().flatten()
-            if not len(batch):
-                return empty, empty
-            inputs = inputs.index_select(0, batch)
         evidence = self._located(field)
         actual = self.read(evidence, extent)
-        if not compiling:
-            actual = actual.index_select(0, batch)
         arrived = actual.new_zeros(len(actual), int(self.owner.nVectors), 2)
         arrived[:, self.inventory_rows()] = actual
-        if compiling:
-            concepts = torch.where(live, ConceptSpread.look_cost(self.owner, inputs, arrived, stages=stages), 0.)
-        else:
-            cost = ConceptSpread.look_cost(self.owner, inputs, arrived)
-            concepts = empty.index_add(0, batch, cost)
+        concepts = torch.where(live, ConceptSpread.look_cost(self.owner, inputs, arrived, stages=stages), 0.)
 
         # The final occurrence supplies a repeated percept address, as in the
         # sequential assignment. Stage the two index arrays in one transfer.
@@ -177,14 +165,8 @@ class LookForecast:
         values = self._in_extent(readings, extent).transpose(0, 1)
         rows, sources = torch.tensor(list(held.items()), device=values.device, dtype=torch.long).T
         observed = values.new_zeros(len(inputs), max(held) + 1, 2)
-        selected = values.index_select(0, sources)
-        if not compiling:
-            selected = selected.index_select(1, batch)
-        observed[:, rows] = selected.transpose(0, 1)
-        if compiling:
-            return concepts, torch.where(live, ConceptSpread.percept_cost(self.owner, inputs, observed, stages=stages), 0.)
-        cost = ConceptSpread.percept_cost(self.owner, inputs, observed)
-        return concepts, empty.index_add(0, batch, cost)
+        observed[:, rows] = values.index_select(0, sources).transpose(0, 1)
+        return concepts, torch.where(live, ConceptSpread.percept_cost(self.owner, inputs, observed, stages=stages), 0.)
 
     def read(self, evidence, extent):
         """Both lanes over the readings of each stream's ``extent``, at the

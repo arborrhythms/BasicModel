@@ -3,6 +3,7 @@
 import itertools, math, os, re, warnings
 from collections import namedtuple
 from contextlib import contextmanager, nullcontext
+from weakref import ref as _weakref
 import numpy as np
 import torch
 from Layers import bounded_atanh as _bounded_atanh, cube_chart, cube_unchart, assert_cube
@@ -3903,11 +3904,19 @@ class _MarkerKernel(GrammarLayer):
 
     def __init__(self, layout, index, hidden, pairs):
         super().__init__(layout[1], layout[1])
-        from SigmaPiStack import SigmaPiStack
+        from util import TheXMLConfig
         self.meaning_layout = layout
         self.kernel_index = index
-        self.stack = SigmaPiStack(layout[0], layout[1]-layout[0],
-                                 hidden=hidden, pairs=pairs, seed=index)
+        if int(TheXMLConfig.get('architecture.sigmaPiVersion', default=4)) >= 4:
+            from SigmaPi4 import SigmaPi4Stack
+            self.stack = SigmaPi4Stack(
+                layout[0], layout[1] - layout[0],
+                hidden=hidden, pairs=pairs, seed=index, reduce_output=True,
+                naive=bool(TheXMLConfig.get('architecture.naive', default=False)))
+        else:
+            from SigmaPiStack import SigmaPiStack
+            self.stack = SigmaPiStack(layout[0], layout[1]-layout[0],
+                                      hidden=hidden, pairs=pairs, seed=index)
 
     def content_operand(self, value):
         return value
@@ -6619,6 +6628,23 @@ def operator_needs(kinds, state, words_left, *, pending=None, excluded=None):
     return needs if excluded is None else needs & ~excluded
 
 
+_HASH_COEFF_CACHE = {}
+
+
+def _hash_coeffs(width: int, device: torch.device):
+    """Cached deterministic odd int64 multipliers on ``device`` for exact-check hashing."""
+    key = (width, device)
+    cached = _HASH_COEFF_CACHE.get(key)
+    if cached is None:
+        idx = torch.arange(1, width + 1, device=device, dtype=torch.int64)
+        c1 = (idx * 6364136223846793005 + 1442695040888963407) | 1
+        c2 = (idx * 2862933555777941757 + 3037000493) | 1
+        cached = (c1, c2)
+        if not torch.compiler.is_compiling():
+            _HASH_COEFF_CACHE[key] = cached
+    return cached
+
+
 class OperationSelectionLayer(nn.Module):
     """One global categorical choice over operations at all live locations.
 
@@ -6892,6 +6918,37 @@ class OperationSelectionLayer(nn.Module):
         return counts, category, positions, payload, unchanged
 
     @staticmethod
+    def _exact_distinct_representatives(content, int_keys, allowed, ids):
+        """Batched GPU exact deduplication: two odd int64 bit-hashes + direct value check."""
+        B, A, W = content.shape
+        all_keys = torch.cat([k.to(torch.int64) for k in int_keys], -1)
+        K = all_keys.shape[-1]
+        has_nan = torch.isnan(content).any(-1)
+        # Map -0.0 -> +0.0 before bitwise viewing so IEEE-equal floats share identical bits.
+        p0 = content + 0.0
+        if p0.dtype == torch.float32:
+            bits = p0.contiguous().view(torch.int32).to(torch.int64)
+        elif p0.dtype == torch.float64:
+            bits = p0.contiguous().view(torch.int64)
+        elif p0.dtype in (torch.float16, torch.bfloat16):
+            bits = p0.contiguous().view(torch.int16).to(torch.int64)
+        else:
+            bits = p0.to(torch.int64)
+        c1, c2 = _hash_coeffs(W, content.device)
+        kc1, kc2 = _hash_coeffs(K, content.device)
+        h1 = (bits * c1).sum(-1) + (all_keys * kc1).sum(-1)
+        h2 = (bits * c2).sum(-1) + (all_keys * kc2).sum(-1)
+        cand = (h1[:, :, None] == h1[:, None, :]) & (h2[:, :, None] == h2[:, None, :])
+        earlier = (ids[None, :] < ids[:, None])[None] & allowed[:, None, :] & allowed[:, :, None]
+        cand = cand & earlier & ~has_nan[:, :, None] & ~has_nan[:, None, :]
+        has_cand = cand.any(-1)
+        j_first = cand.to(torch.int8).argmax(-1)
+        exact_content = (content == content.gather(1, j_first[:, :, None].expand(B, A, W))).all(-1)
+        exact_keys = (all_keys == all_keys.gather(1, j_first[:, :, None].expand(B, A, K))).all(-1)
+        is_dup = has_cand & exact_content & exact_keys
+        return allowed & ~is_dup
+
+    @staticmethod
     def _distinct_departures(x, depth, candidates, logits, reference, n_binary, n_unary,
                              r_reduce, r_apply, stop_exact=None, reference_ids=None, pair_rewrites=None, field_binds=None,
                              order_deltas=None):
@@ -6928,21 +6985,22 @@ class OperationSelectionLayer(nn.Module):
             allowed = torch.isfinite(logits) & ~(unary[None] & unchanged)
             if stop_exact is not None:
                 allowed &= ~((ids == A-1)[None] & stop_exact[:, None])
-            representatives = []
-            for row in range(B):
-                _, content_group = torch.unique(payload[row], dim=0, return_inverse=True)
-                keys = (counts[row, :, None], category[row, :, None],
-                        positions[row, :, None], content_group[:, None])
-                if reference_ids is not None:
-                    keys += (reference_ids[row],)
-                if order_state is not None:
-                    keys += (order_state,)
-                _, group = torch.unique(torch.cat(keys, -1), dim=0, return_inverse=True)
-                permitted = allowed[row] & (group != group[reference[row].clamp(0, A-1)])
-                first = torch.full_like(ids, A).scatter_reduce(0, group,
-                    torch.where(permitted, ids, A), reduce='amin', include_self=True)
-                representatives.append(permitted & (ids == first[group]))
-            return torch.stack(representatives)
+            ref = reference.clamp(0, A - 1)
+            same_ref = (
+                (counts == counts.gather(1, ref[:, None]))
+                & (category == category.gather(1, ref[:, None]))
+                & (positions == positions.gather(1, ref[:, None]))
+                & (payload == payload.gather(1, ref[:, None, None].expand(B, 1, D))).all(-1)
+            )
+            int_keys = [counts[:, :, None], category[:, :, None], positions[:, :, None]]
+            if reference_ids is not None:
+                same_ref = same_ref & (reference_ids == reference_ids.gather(1, ref[:, None, None].expand(B, 1, reference_ids.shape[-1]))).all(-1)
+                int_keys.append(reference_ids)
+            if order_state is not None:
+                same_ref = same_ref & (order_state[None] == order_state[ref][:, None]).all(-1)
+                int_keys.append(order_state[None].expand(B, A, -1))
+            permitted = allowed & ~same_ref
+            return OperationSelectionLayer._exact_distinct_representatives(payload, int_keys, permitted, ids)
         columns = torch.arange(N, device=x.device)
         source = columns[None] + (binary[:, None] & (columns[None] > position[:, None])).long()
         states = x[:, None].expand(B, A, N, D).gather(2,
@@ -6982,23 +7040,13 @@ class OperationSelectionLayer(nn.Module):
             same_reference = same_reference & (reference_ids == ref_ids).all(-1)
         allowed = allowed & ~same_reference
         if A > 128 and not torch.compiler.is_compiling():
-            # Group exact numerical states once, instead of comparing every
-            # pair of reference variants. Integer addresses remain integer:
-            # converting them to the content dtype would merge distinct IDs.
-            representatives = []
-            for row in range(B):
-                _, content_group = torch.unique(states[row].flatten(1), dim=0,
-                                                 return_inverse=True)
-                keys = (content_group[:, None], counts[row, :, None])
-                if order_state is not None:
-                    keys += (order_state,)
-                if reference_ids is not None:
-                    keys += (reference_ids[row],)
-                _, group = torch.unique(torch.cat(keys, -1), dim=0, return_inverse=True)
-                first = torch.full_like(ids, A).scatter_reduce(0, group,
-                    torch.where(allowed[row], ids, A), reduce='amin', include_self=True)
-                representatives.append(allowed[row] & (ids == first[group]))
-            return torch.stack(representatives)
+            int_keys = [counts[:, :, None]]
+            if order_state is not None:
+                int_keys.append(order_state[None].expand(B, A, -1))
+            if reference_ids is not None:
+                int_keys.append(reference_ids)
+            return OperationSelectionLayer._exact_distinct_representatives(
+                states.flatten(2), int_keys, allowed, ids)
         representatives = []
         for first in range(0, A, 16):
             same = (states[:, first:first + 16, None] == states[:, None]).all(-1).all(-1)
@@ -7148,7 +7196,7 @@ class OperationSelectionLayer(nn.Module):
             raise ValueError('thought and compose must share the conceptual width')
         if not requests:
             raise ValueError('thought requires at least one legal candidate')
-        from ThoughtReferences import evidence_pair
+        from ThoughtReferences import evidence_pair_raw
         from ThoughtFeatures import semantic_metadata
         meanings = (active, *(active if request is None else request for request in requests))
         metadata = semantic_metadata(meanings)
@@ -7156,7 +7204,16 @@ class OperationSelectionLayer(nn.Module):
             roles = meaning.roles * meaning.role_mask.to(meaning.roles)[:, None]
             # Both independent poles are ordinary scorer inputs. Their two
             # positions are distinct, and no address is encoded as a number.
-            poles = roles.new_tensor(evidence_pair(meaning))[:, None].expand(2, self.d_model)
+            raw_pair = evidence_pair_raw(meaning)
+            if any(torch.is_tensor(x) for x in raw_pair):
+                poles_vec = torch.stack([
+                    x.detach().to(device=roles.device, dtype=roles.dtype) if torch.is_tensor(x)
+                    else roles.new_tensor(float(x))
+                    for x in raw_pair
+                ])
+            else:
+                poles_vec = roles.new_tensor(raw_pair)
+            poles = poles_vec[:, None].expand(2, self.d_model)
             pad = (-semantics.numel()) % self.d_model
             semantics = F.pad(semantics, (0, pad)).reshape(-1, self.d_model)
             return torch.cat((roles, poles, semantics), 0).detach()
@@ -7311,11 +7368,19 @@ class OperationSelectionLayer(nn.Module):
                 unary_scores = unary_scores + occupation.index_select(-1, unary_input)
             if op_prior is not None:
                 binary_scores = binary_scores + op_prior.index_select(-1, bi).detach().to(binary_scores)
-        policy_gate = torch.as_tensor(policy_grad, device=x.device)
-        def gated(value):
-            return None if value is None else torch.where(policy_gate, value, value.detach())
-        stop_scores, binary_scores, unary_scores, score_delta = (
-            gated(stop_scores), gated(binary_scores), gated(unary_scores), gated(score_delta))
+        if policy_grad is True:
+            pass
+        elif policy_grad is False:
+            stop_scores = None if stop_scores is None else stop_scores.detach()
+            binary_scores = None if binary_scores is None else binary_scores.detach()
+            unary_scores = None if unary_scores is None else unary_scores.detach()
+            score_delta = None if score_delta is None else score_delta.detach()
+        else:
+            policy_gate = policy_grad if torch.is_tensor(policy_grad) and policy_grad.device == x.device else torch.as_tensor(policy_grad, device=x.device)
+            def gated(value):
+                return None if value is None else torch.where(policy_gate, value, value.detach())
+            stop_scores, binary_scores, unary_scores, score_delta = (
+                gated(stop_scores), gated(binary_scores), gated(unary_scores), gated(score_delta))
         deadline = torch.zeros_like(depth, dtype=torch.bool)
         needs_reduction = torch.zeros_like(depth, dtype=torch.bool)
         if rounds_left is not None:
@@ -7323,9 +7388,11 @@ class OperationSelectionLayer(nn.Module):
             # to the entire STM. Parallel candidates already see that depth.
             load = depth if load_depth is None else load_depth
             limit = slots if allowance is None else allowance
-            required = (load - torch.as_tensor(limit, device=x.device)).clamp_min(0)
+            limit_v = limit.to(x.device) if torch.is_tensor(limit) else limit
+            rounds_v = rounds_left.to(x.device) if torch.is_tensor(rounds_left) else rounds_left
+            required = (load - limit_v).clamp_min(0)
             needs_reduction = required > 0
-            deadline = required >= torch.as_tensor(rounds_left, device=x.device)
+            deadline = required >= rounds_v
         if reference_data is None:
             binary_scores = binary_scores.masked_fill(self._needs_cases[None, None], -torch.inf)
             unary_scores = unary_scores.masked_fill(self._reference_leaf.index_select(0, ui)[None, None], -torch.inf)
@@ -7354,7 +7421,8 @@ class OperationSelectionLayer(nn.Module):
         if closing and rounds_left is not None:
             # A relative field can close at three slots. A reduction to two
             # needs a further round to reach one, even though three fits now.
-            stranded = (load == 3) & (torch.as_tensor(slots, device=x.device) == 3) & (rounds_left == 1)
+            slots_eq_3 = (slots.to(x.device) == 3) if torch.is_tensor(slots) else (slots == 3)
+            stranded = (load == 3) & slots_eq_3 & ((rounds_left.to(x.device) if torch.is_tensor(rounds_left) else rounds_left) == 1)
             binary_scores = binary_scores.masked_fill(stranded[:, None, None] & (~swaps & ~binds)[None, None], -torch.inf)
         # Swap cannot meet a deletion deadline.
         swap_legal = ~deadline[:, None].expand(-1, N - 1)
@@ -7371,10 +7439,10 @@ class OperationSelectionLayer(nn.Module):
             excluded = excluded.index_select(-1, ui)
             unary_scores = unary_scores.masked_fill(excluded, -torch.inf)
         stop = (stop_scores.squeeze(-1) * live).sum(-1) / depth.clamp_min(1)
-        limit = torch.as_tensor(slots, device=x.device)
+        limit_stop = slots.to(x.device) if torch.is_tensor(slots) else slots
         # In a small STM a relative row can fit while the next-word slot is
         # still occupied. Early STOP must also satisfy the phase allowance.
-        stop = stop.masked_fill((depth > limit) | needs_reduction | deadline, -torch.inf)
+        stop = stop.masked_fill((depth > limit_stop) | needs_reduction | deadline, -torch.inf)
         # The rules this choice can take as the tree stands (``[B, C]``, the
         # binary rules and then the unary ones): a rule with a variant open
         # at the end of the vine. The loop's round offers these. A last
@@ -8861,7 +8929,7 @@ class SymbolSubSpace(SubSpace):
 
     def __init__(self, perceptualSpace, conceptualSpace, wholeSpace,
                  nPercepts, nConcepts, nSymbols,
-                 concept_dim, symbol_dim):
+                 concept_dim, symbol_dim, ltm_store=None):
         """Build the chart, grammar layer, truth store, per-space_role dispatch,
         and the typed STM stack data.
 
@@ -9145,21 +9213,24 @@ class SymbolSubSpace(SubSpace):
             if all(p is not q for q in self.params):
                 self.params.append(p)
 
-        # Every completed clause uses the one row store. Coverage is a view
-        # restricted to idea rows; inference reads relations by native address.
-        _ltm_cap = int(TheXMLConfig.space(
-            "SymbolSpace", "ltmCapacity", default=max_truths) or max_truths)
-        # The input batch bounds the simultaneous stream memberships; the
-        # form event owns the clock band before the conceptual complement.
-        _paired = getattr(getattr(conceptualSpace, 'similarity_codebook', None), 'mereology', None)
         # The store holds ideas: its content is the what of an idea's event.
-        self.ltm_store = LTM0(muxed, capacity=_ltm_cap, content_width=nWhat,
-            episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
-            relation_capacity=int(TheXMLConfig.space("SymbolSpace","relationCapacity",8192)),
-            percept_width=getattr(_paired, 'percept_event_width', muxed))
-        self.truth_layer.attach_ltm(self.ltm_store)
+        if ltm_store is not None:
+            import weakref
+            object.__setattr__(self, '_ltm_store_ref', weakref.ref(ltm_store))
+            self.truth_layer.attach_ltm(ltm_store)
+        else:
+            _ltm_cap = int(TheXMLConfig.space(
+                "SymbolSpace", "ltmCapacity", default=max_truths) or max_truths)
+            # The input batch bounds the simultaneous stream memberships; the
+            # form event owns the clock band before the conceptual complement.
+            _paired = getattr(getattr(conceptualSpace, 'similarity_codebook', None), 'mereology', None)
+            self._owned_ltm_store = LTM0(muxed, capacity=_ltm_cap, content_width=nWhat,
+                episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
+                relation_capacity=int(TheXMLConfig.space("SymbolSpace","relationCapacity",8192)),
+                percept_width=getattr(_paired, 'percept_event_width', muxed))
+            self.truth_layer.attach_ltm(self._owned_ltm_store)
+            self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
         self._stateless = bool(TheXMLConfig.get("architecture.stateless"))
-        self.register_load_state_dict_post_hook(self._revive_ltm_post_load)
 
         # 6b. Category codebook -- learned embedding per derivation label.
         # The first len(TheGrammar.categories) rows are reserved one-per-
@@ -11283,6 +11354,51 @@ class SymbolSubSpace(SubSpace):
         self.clear_last_svo(int(batch))
         self.clear_sentence_completed(int(batch))
 
+    @staticmethod
+    def build_ltm_store(perceptualSpace, conceptualSpace, wholeSpace):
+        """Construct the canonical LTM0 idea + LTM1 relation store from space widths."""
+        from architecture import canonical_shape as _cshape
+        geometry_space = conceptualSpace if conceptualSpace is not None else wholeSpace
+        if geometry_space is None:
+            raise ValueError(
+                "SymbolSubSpace requires ConceptualSpace geometry (or a "
+                "legacy WholeSpace fallback).")
+        sub = geometry_space.subspace
+        muxed = int(getattr(sub, 'muxedSize', 0) or getattr(sub, 'nWhat', 0) or 0)
+        nWhere, nWhen = (int(v) for v in _cshape("SymbolSpace"))
+        if muxed <= nWhere + nWhen:
+            nWhere, nWhen = 0, 0
+        nWhat = max(0, muxed - nWhere - nWhen)
+        try:
+            max_truths = int(TheXMLConfig.get("SymbolSpace.truthMaxEntries"))
+        except (KeyError, TypeError, ValueError):
+            max_truths = 1024
+        _ltm_cap = int(TheXMLConfig.space(
+            "SymbolSpace", "ltmCapacity", default=max_truths) or max_truths)
+        _paired = getattr(getattr(conceptualSpace, 'similarity_codebook', None), 'mereology', None)
+        return LTM0(muxed, capacity=_ltm_cap, content_width=nWhat,
+            episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
+            relation_capacity=int(TheXMLConfig.space("SymbolSpace", "relationCapacity", 8192)),
+            percept_width=getattr(_paired, 'percept_event_width', muxed))
+
+    @property
+    def ltm_store(self):
+        ref = self.__dict__.get('_ltm_store_ref')
+        if ref is not None:
+            return ref()
+        return self._modules.get('_owned_ltm_store')
+
+    @ltm_store.setter
+    def ltm_store(self, value):
+        import weakref
+        if value is None:
+            self.__dict__.pop('_ltm_store_ref', None)
+            self._modules.pop('_owned_ltm_store', None)
+        elif '_owned_ltm_store' in self._modules and '_ltm_store_ref' not in self.__dict__:
+            self._modules['_owned_ltm_store'] = value
+        else:
+            object.__setattr__(self, '_ltm_store_ref', weakref.ref(value))
+
     def _revive_ltm_post_load(self, module, incompatible_keys):
         """Restoring the tables changes no retained claim's trust."""
         self._finish_ltm_restore()
@@ -11498,7 +11614,7 @@ class LanguageSpace(nn.Module):
     it chooses immutable operation results for ConceptualSpace to apply
     instead of constructing or mutating the next CS state.
     """
-    def __init__(self, symbol_space):
+    def __init__(self, symbol_space, stm=None):
         super().__init__()
         self.operator_cost = configured_operator_cost()
         self.not_trying_cost = configured_not_trying_cost()
@@ -11557,7 +11673,8 @@ class LanguageSpace(nn.Module):
             pool_capacity=int(TheXMLConfig.space('ConceptualSpace','mtmCapacity')),
             percept_band=next((getattr(getattr(op,'gl',op),'percept_band',None)
                 for op in self.language_layer.operation_layer.ops
-                if getattr(getattr(op,'gl',op),'percept_band',None) is not None),None))
+                if getattr(getattr(op,'gl',op),'percept_band',None) is not None),None),
+            stm=stm)
         # One immutable reservation candidate per constructed MTM pool seat;
         # trial assignments themselves live only in chunks and their journal.
         self.register_buffer('_free_transient_ids', torch.full((int(TheXMLConfig.space(
@@ -12039,6 +12156,17 @@ class LanguageSpace(nn.Module):
             return False
         if torch.compiler.is_compiling():
             return True
+        ra = self.rule_available
+        if not ra.is_inference():
+            base = ra._base if ra._base is not None else ra
+            cached = self.__dict__.get('_fragments_run_cache')
+            if (cached is not None and cached[0]() is base and cached[1] == base._version
+                    and cached[2] == ra.shape and cached[3] == ra.storage_offset()):
+                return cached[4]
+            val = bool(self.available_fragments().any())
+            self.__dict__['_fragments_run_cache'] = (
+                _weakref(base), base._version, ra.shape, ra.storage_offset(), val)
+            return val
         return bool(self.available_fragments().any())
 
     def make_available(self, name):
@@ -12061,7 +12189,18 @@ class LanguageSpace(nn.Module):
         it, and there the answer is made by the generate walk."""
         if torch.compiler.is_compiling():
             return False
-        return not bool(self.rule_available.index_select(0, self._answer_operators).any())
+        ra = self.rule_available
+        if not ra.is_inference():
+            base = ra._base if ra._base is not None else ra
+            cached = self.__dict__.get('_answers_once_cache')
+            if (cached is not None and cached[0]() is base and cached[1] == base._version
+                    and cached[2] == ra.shape and cached[3] == ra.storage_offset()):
+                return cached[4]
+            val = not bool(ra.index_select(0, self._answer_operators).any())
+            self.__dict__['_answers_once_cache'] = (
+                _weakref(base), base._version, ra.shape, ra.storage_offset(), val)
+            return val
+        return not bool(ra.index_select(0, self._answer_operators).any())
 
     def available_rules(self, label):
         """``[R]`` bool: which of ``label``'s rules (``compose_binary``,
@@ -12812,7 +12951,7 @@ class LanguageSpace(nn.Module):
                 else:
                     return None
             return ConceptualMeaning(
-                torch.stack(roles), canonical.role_mask,
+                torch.stack(roles), canonical.role_mask_flags(),
                 polarity=canonical.polarity, role_refs=canonical.role_refs,
                 bindings=canonical.bindings, scope=canonical.scope)
 
@@ -12869,7 +13008,7 @@ class LanguageSpace(nn.Module):
                 return None
             try:
                 signature = signature_for(ConceptualMeaning(
-                    canonical.roles, canonical.role_mask,
+                    canonical.roles, canonical.role_mask_flags(),
                     **canonical.metadata()))
             except (RuntimeError, ValueError):
                 return None
@@ -12877,12 +13016,12 @@ class LanguageSpace(nn.Module):
                 return None
             role = operation.operand_roles[0]
             slot = {"argin1": 0, "argin2": 2}.get(role)
-            if slot is None or not bool(canonical.role_mask[slot]):
+            if slot is None or not canonical.role_mask_flags()[slot]:
                 return None
             roles = list(canonical.roles.unbind(0))
             roles[slot] = leaves[operand_index]
             return ConceptualMeaning(
-                torch.stack(roles), canonical.role_mask,
+                torch.stack(roles), canonical.role_mask_flags(),
                 polarity=canonical.polarity, role_refs=canonical.role_refs,
                 bindings=canonical.bindings, scope=canonical.scope)
 
@@ -12905,7 +13044,7 @@ class LanguageSpace(nn.Module):
             try:
                 probe = ConceptualMeaning(
                     torch.stack((leaves[left], leaves[middle], leaves[right])),
-                    torch.ones(3, dtype=torch.bool, device=leaves.device),
+                    (True, True, True),
                     role_refs=(("sym", int(native_ids[left])), vp_ref,
                                ("sym", int(native_ids[right]))))
                 operation = signature_for(probe).operation
@@ -13022,9 +13161,8 @@ class LanguageSpace(nn.Module):
                     values[slot] = leaves[item]
                     refs[slot] = ("sym", int(native_ids[item]))
             result = ConceptualMeaning(
-                torch.stack(values), torch.tensor(
-                    ["argin1" in operation.operand_roles, True, "argin2" in operation.operand_roles],
-                    device=leaves.device),
+                torch.stack(values),
+                ("argin1" in operation.operand_roles, True, "argin2" in operation.operand_roles),
                 role_refs=tuple(refs), constituents=tuple(children))
             return result
 
@@ -14006,7 +14144,8 @@ class SymbolSpace(Space):
     relevance_weights = priming_weights
 
     def __init__(self, perceptualSpace, conceptualSpace, wholeSpace,
-                 nPercepts, nConcepts, nSymbols, concept_dim, symbol_dim):
+                 nPercepts, nConcepts, nSymbols, concept_dim, symbol_dim,
+                 ltm_store=None, stm=None):
         nn.Module.__init__(self)
         self._codebook_parameter_version = 0
         self._codebook_structure_versions = {}
@@ -14020,6 +14159,7 @@ class SymbolSpace(Space):
             nSymbols=nSymbols,
             concept_dim=concept_dim,
             symbol_dim=symbol_dim,
+            ltm_store=ltm_store,
         )
         # The coordinator owns grammar/STM state; its durable slot Bases and
         # Encodings are registered exactly once on this Space.
@@ -14027,7 +14167,7 @@ class SymbolSpace(Space):
         # First-class scheduling boundary.  It holds a non-registering
         # reference to this SymbolSpace, so LanguageLayer parameters and state
         # remain registered exactly once under SymbolSubSpace.
-        self.languageSpace = LanguageSpace(self)
+        self.languageSpace = LanguageSpace(self, stm=stm)
         # LanguageSpace is held by SymbolSpace, not listed in model.spaces.
         # Its generate walk's choices are rows of the operation layer's
         # chooser, whose parameters this Space already owns.
@@ -14101,6 +14241,22 @@ class SymbolSpace(Space):
     # only catches MISSING attrs), so we override them to run the subspace's
     # implementation. (Step 2 of the decomposition migrates the grammar half UP
     # into this Space; these delegations shrink as that lands.)
+    def configure_symbol_entries(self, streams, words, prepend, width):
+        from PrependedSymbols import SymbolEntries
+        self.symbol_entries = SymbolEntries(streams, words, prepend, width)
+
+    @property
+    def where_registry(self):
+        override = self.__dict__.get('_where_registry_override')
+        if override is not None:
+            return override
+        ref = self.__dict__.get('_address_model')
+        model = None if ref is None else ref()
+        if model is None:
+            return None
+        ps = getattr(model, 'perceptualSpace', None)
+        return None if ps is None else getattr(ps, 'where_registry', None)
+
     def _clear_word_references(self, batch=None):
         """Word references belong to one forward; hard reset also clears a row."""
         for name in ('rows', 'orders', 'mask', 'presences', 'evidence'):

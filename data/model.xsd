@@ -499,6 +499,7 @@
       <xs:element name="ergodic" type="xs:boolean" minOccurs="0"/>
       <xs:element name="naive" type="xs:boolean" minOccurs="0"/>
       <xs:element name="sigmaPi" type="sigmaPiEnum" minOccurs="0"/>
+      <xs:element name="sigmaPiVersion" type="xs:positiveInteger" minOccurs="0"/>
       <!-- Trial-split: fraction of training batches run as pure next-idea
            prediction trials (reconstruction terms zeroed). 0.0 -> off ->
            byte-identical. -->

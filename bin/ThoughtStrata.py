@@ -29,7 +29,6 @@ class View:
             if '_role_mask' in metadata:
                 contents = [head, *contents]
             raw_mask = tuple(bool(x) for x in metadata.get('_role_mask', metadata.get('_roles')))
-            mask = torch.tensor(raw_mask, dtype=torch.bool, device=roles.device)
             occupied = [i for i, v in enumerate(raw_mask) if v]
             for role, member in zip(occupied, contents[:len(occupied)], strict=True):
                 roles[role] = store.point_of_row(('ltm', store.address_domain, member[1]))
@@ -64,6 +63,7 @@ class StoreRow:
     def __init__(self, places, make):
         self.places, self._make, self._made, self._bound = int(places), make, {}, None
         self._setup = []
+        self._live_mask = torch.zeros(self.places, dtype=torch.bool, device='cpu')
 
     def __len__(self):
         return self.places
@@ -81,7 +81,20 @@ class StoreRow:
                 store.to(self._device)
             for setup in self._setup:
                 setup(store)
+            self._live_mask[place] = True
         return store
+
+    def m0_of(self, place):
+        """Canonical STM0 (M0) store at tree place ``place``."""
+        return self[place]
+
+    def m1_of(self, place):
+        """Canonical STM1 (M1) relation store at tree place ``place``."""
+        return self[place].parts
+
+    def live_mask(self):
+        """Boolean CPU tensor of shape ``[places]`` marking initialized slots."""
+        return self._live_mask
 
     def each(self, setup):
         """Apply ``setup`` to every store of the row, made or not yet."""
@@ -174,7 +187,7 @@ def write(store, meaning, *, key):
     store.expire()
     store.to(device=meaning.roles.device, dtype=meaning.roles.dtype)
     def append(point, bindings, entry=None):
-        value = replace(ConceptualMeaning.from_description(point.detach()), bindings=bindings)
+        value = ConceptualMeaning.from_description(point.detach()).annotated(bindings=bindings)
         row = store.append_meaning(value, entry=entry)
         return OCCURRENCE, store.row_name(row)
     def retain(value):

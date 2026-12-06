@@ -138,7 +138,7 @@ def test_integrated_checkpoint_restores_allocator_and_identity_caches(tmp_path):
     assert restored_alloc.layer()._cols == [column]
     assert restored_alloc.layer().column_rows(column) == (0,)
     torch.testing.assert_close(
-        restored_alloc.layer().values.detach(), torch.tensor([0.625]))
+        restored_alloc.layer().values.detach(), torch.tensor([0.625], device="cpu"))
     assert not hasattr(restored_cs, "_joint_concepts")
     assert not hasattr(restored_cs, "_percept_word_concept")
     assert restored_cs._recognized_words == {"cat": 7}

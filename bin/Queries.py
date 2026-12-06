@@ -385,8 +385,8 @@ def _validate_argument(value, kind):
             concept_reference(value)
         elif not torch.is_tensor(value) or value.ndim != 1 or not value.numel():
             raise TypeError('query concept argument requires a typed reference or one full-width vector')
-        elif not bool(torch.isfinite(value).all()):
-            raise FloatingPointError('query concept argument must be finite')
+        else:
+            require_sentence_tensor(torch.isfinite(value).all(), 'query concept argument must be finite', FloatingPointError)
     else:
         raise ValueError(f'unknown query argument type {kind!r}')
 
@@ -719,10 +719,16 @@ class ThoughtConceptualCapability:
         """Independent lane magnitudes; form directions carry no negative pole."""
         form = object.__getattribute__(self, '_ThoughtConceptualCapability__form_width')
         if form == self.width:
-            return dict(value=value.detach(), support_true=float(value.norm().clamp(0, 1)), support_false=0.)
+            norm = value.norm().clamp(0, 1).detach()
+            return dict(value=value.detach(),
+                        support_true=norm if norm.device.type != 'cpu' else float(norm),
+                        support_false=0.)
         positive, negative = value[form:].chunk(2, -1)
-        return dict(value=value.detach(), support_true=float(positive.norm().clamp(0, 1)),
-                    support_false=float(negative.norm().clamp(0, 1)))
+        pair = torch.stack((positive.norm(), negative.norm())).clamp(0, 1).detach()
+        if pair.device.type != 'cpu':
+            return dict(value=value.detach(), support_true=pair[0], support_false=pair[1])
+        st, sf = pair.tolist()
+        return dict(value=value.detach(), support_true=float(st), support_false=float(sf))
 
     def negate(self, value):
         from MeaningCodes import exchange
@@ -2476,9 +2482,7 @@ class GrammaticalThoughtRegistry:
             if value.shape != vp_payload.shape:
                 raise ValueError('thought operand must have the full conceptual width')
             payloads[self._slot_for_operand(role)] = value.to(vp_payload)
-        mask = torch.tensor(
-            [bool('argin1' in occupied_roles), True, bool('argin2' in occupied_roles)],
-            dtype=torch.bool, device=vp_payload.device)
+        mask = (bool('argin1' in occupied_roles), True, bool('argin2' in occupied_roles))
         result = ConceptualMeaning(torch.stack(payloads), mask,
             polarity=polarity, role_refs=tuple(references), bindings=bindings,
             scope=scope, constituents=tuple(constituents))
@@ -2585,11 +2589,11 @@ class GrammaticalThoughtRegistry:
             # A concept value keeps a typed reference as provenance where one
             # exists, but ``execute`` uses its full-width signed value.
             references[slot] = reference
-        mask = torch.tensor(
-            [bool('argin1' in operation.operand_roles and 'argin1' not in open_roles),
-             True,
-             bool('argin2' in operation.operand_roles and 'argin2' not in open_roles)],
-            dtype=torch.bool, device=vp_payload.device)
+        mask = (
+            bool('argin1' in operation.operand_roles and 'argin1' not in open_roles),
+            True,
+            bool('argin2' in operation.operand_roles and 'argin2' not in open_roles),
+        )
         def portable(value):
             # A new request owns its operands, not the source's local child
             # table. Drop a binding as a whole if any of its values address
@@ -2727,7 +2731,7 @@ class GrammaticalThoughtRegistry:
                 if request.semantic_id == 'isPart':
                     # LTM occurrence provenance is not a taxonomy concept.
                     # Enforce the executor's operand contract before scoring.
-                    if request.open_roles or not all(bool(request.request.role_mask[slot])
+                    if request.open_roles or not all(request.request.role_mask_flags()[slot]
                                                       for slot in (0, 2)):
                         continue
                     for slot in (0, 2):

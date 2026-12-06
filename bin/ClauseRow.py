@@ -56,9 +56,11 @@ class ClausePredicate:
     name: str
 
     def __post_init__(self):
-        if (not torch.is_tensor(self.point) or self.point.ndim != 1
-                or not bool(torch.isfinite(self.point).all())):
+        if (not torch.is_tensor(self.point) or self.point.ndim != 1):
             raise ValueError('a clause predicate requires one finite grammar value')
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor(torch.isfinite(self.point).all(),
+                                'a clause predicate requires one finite grammar value', ValueError)
         if not isinstance(self.name, str) or not self.name:
             raise ValueError('a clause predicate requires its grammar operation name')
 
@@ -237,6 +239,79 @@ class ClauseRows:
         part = self.parts.row(symbol)
         owner = self._concept_owner()
         alloc = _concept_alloc_of(owner)
+        left, right = self.parts.references(symbol)
+        pos_t, neg_t = self.parts.evidence(symbol)
+        scalar_vals = [
+            float(pos_t.item()) if torch.is_tensor(pos_t) and pos_t.device.type == 'cpu' else None,
+            float(neg_t.item()) if torch.is_tensor(neg_t) and neg_t.device.type == 'cpu' else None,
+        ]
+        dev_checks = []
+        dev_targets = []
+        if scalar_vals[0] is None:
+            dev_checks.append(pos_t.detach().to(self.slots.device, dtype=torch.float32) if torch.is_tensor(pos_t) else self.slots.new_tensor(pos_t, dtype=torch.float32))
+            dev_targets.append(('scalar', 0))
+        if scalar_vals[1] is None:
+            dev_checks.append(neg_t.detach().to(self.slots.device, dtype=torch.float32) if torch.is_tensor(neg_t) else self.slots.new_tensor(neg_t, dtype=torch.float32))
+            dev_targets.append(('scalar', 1))
+        slots_tensor = self.slots
+        band_state = self.__dict__.get('_part_row_band_cache')
+        band_ver = (id(slots_tensor), getattr(slots_tensor, '_version', None))
+        if band_state is None or band_state[0] != band_ver:
+            band_cache = {}
+            band_state = (band_ver, band_cache)
+            self.__dict__['_part_row_band_cache'] = band_state
+        else:
+            band_cache = band_state[1]
+        ref_flags = {}
+        new_occ_rows = {}
+        for reference in (left, right):
+            kind, value = reference
+            if kind == OCCURRENCE and reference not in ref_flags:
+                row = self.index_of_row(value)
+                if row is not None:
+                    row_i = int(row)
+                    cached = band_cache.get(row_i)
+                    i_time = len(scalar_vals)
+                    if cached is not None and (self.when_start is None or cached[1] is not None):
+                        scalar_vals.append(1.0 if cached[0] else 0.0)
+                        if self.when_start is not None:
+                            i_where = len(scalar_vals)
+                            scalar_vals.append(1.0 if cached[1] else 0.0)
+                        else:
+                            i_where = None
+                    else:
+                        scalar_vals.append(0.0)
+                        dev_checks.append(self.entry_time(row_i).ne(0).any().to(slots_tensor.device))
+                        dev_targets.append(('scalar', i_time))
+                        new_occ_rows[row_i] = [i_time, None]
+                        if self.when_start is not None:
+                            i_where = len(scalar_vals)
+                            scalar_vals.append(0.0)
+                            dev_checks.append(slots_tensor[row_i, self.when_start - WHERE_WIRES:self.when_start].ne(0).any().to(slots_tensor.device))
+                            dev_targets.append(('scalar', i_where))
+                            new_occ_rows[row_i][1] = i_where
+                        else:
+                            i_where = None
+                    ref_flags[reference] = (i_time, i_where)
+            elif kind == RELATION and reference not in ref_flags:
+                head = head_idea(self, value)
+                if head is not None and self.when_start is not None:
+                    i_where = len(scalar_vals)
+                    scalar_vals.append(0.0)
+                    dev_checks.append(head[self.when_start - WHERE_WIRES:self.when_start].ne(0).any().to(slots_tensor.device))
+                    dev_targets.append(('scalar', i_where))
+                    ref_flags[reference] = (i_where,)
+                else:
+                    ref_flags[reference] = (None,)
+        # Single device->host transfer for any uncached evidence pair and time/where flags.
+        if dev_checks:
+            fetched = torch.stack([c.to(torch.float32) if c.dtype != torch.float32 else c for c in dev_checks]).tolist()
+            for (_, idx), val in zip(dev_targets, fetched):
+                scalar_vals[idx] = float(val)
+            for row_i, (i_t, i_w) in new_occ_rows.items():
+                band_cache[row_i] = (bool(scalar_vals[i_t]), None if i_w is None else bool(scalar_vals[i_w]))
+        pair = (scalar_vals[0], scalar_vals[1])
+
         def types(reference):
             kind, value = reference
             result = set(alloc.symbol_types.get(value, ())) if kind == SYMBOL else set()
@@ -245,17 +320,36 @@ class ClauseRows:
             if kind == SYMBOL and alloc.order_of(value) > 1:
                 result.add('kind')
             if kind == OCCURRENCE:
-                row = self.index_of_row(value)
-                if row is not None:
-                    if bool(self.entry_time(row).ne(0).any()):
+                indices = ref_flags.get(reference)
+                if indices is not None:
+                    i_time, i_where = indices
+                    if scalar_vals[i_time]:
                         result.add('situation')
-                    if self.when_start is not None and bool(self.slots[row, self.when_start-WHERE_WIRES:self.when_start].ne(0).any()):
+                    if i_where is not None and scalar_vals[i_where]:
                         result.add('spatial')
+                else:
+                    row = self.index_of_row(value)
+                    if row is not None:
+                        has_time_t = self.entry_time(row).ne(0).any()
+                        if self.when_start is not None:
+                            has_where_t = self.slots[row, self.when_start-WHERE_WIRES:self.when_start].ne(0).any()
+                            has_time, has_where = torch.stack((has_time_t, has_where_t)).tolist()
+                            if has_time:
+                                result.add('situation')
+                            if has_where:
+                                result.add('spatial')
+                        elif bool(has_time_t):
+                            result.add('situation')
             if kind == RELATION:
                 result.add('situation')
-                head = head_idea(self, value)
-                if head is not None and self.when_start is not None and bool(head[self.when_start-WHERE_WIRES:self.when_start].ne(0).any()):
-                    result.add('spatial')
+                indices = ref_flags.get(reference)
+                if indices is not None:
+                    if indices[0] is not None and scalar_vals[indices[0]]:
+                        result.add('spatial')
+                else:
+                    head = head_idea(self, value)
+                    if head is not None and self.when_start is not None and bool(head[self.when_start-WHERE_WIRES:self.when_start].ne(0).any()):
+                        result.add('spatial')
             return result
         readings = self.parts.readings(symbol, types)
         relation = ('implies' if 'conditional' in readings else
@@ -266,9 +360,8 @@ class ClauseRows:
             if reading == 'equal' and 'equality' not in readings:
                 raise ValueError('equality requires singleton membership')
             relation = reading
-        left, right = self.parts.references(symbol)
         roles = self.slots.new_zeros(3, self.nDim)
-        mask = torch.zeros(3, dtype=torch.bool, device=roles.device)
+        mask = [False, False, False]
         refs = [None, None, None]
         def place(slot, reference):
             value = point(self, reference)
@@ -319,11 +412,10 @@ class ClauseRows:
             marks['_reference_sites'] = tuple(sites)
         if unresolved:
             marks['_unresolved_operands'] = tuple(unresolved)
-        pair = tuple(float(pole) for pole in self.parts.evidence(symbol))
         # A chain view exposes only its actual operands. An absent third
         # grammatical role is not a missing referent manufactured by storage.
         marks['_chain_view'] = True
-        meaning = with_slots(ConceptualMeaning(roles, mask, role_refs=tuple(refs),
+        meaning = with_slots(ConceptualMeaning(roles, tuple(mask), role_refs=tuple(refs),
             sentence_kind='relation', bindings=marks), opened, pair=pair)
         return dict(part, meaning=meaning, head_point=head_idea(self, symbol), occurrence=('sym', symbol), row_id=symbol,
             refs=part['refs'].clone(), readings=readings, evidence=pair,
@@ -586,6 +678,7 @@ class ClauseRows:
             # The live closing keeps its working roles, without saving them
             # beside either stratum. This is also the binder's immediate read.
             for value in nodes:
+                v_flags = value.meaning.role_mask_flags()
                 refs = []
                 for role, ref in enumerate(value.refs):
                     if isinstance(ref, ClausePredicate):
@@ -596,7 +689,7 @@ class ClauseRows:
                         ref = self.semantic_reference(ref)
                     else:
                         ref = value.meaning.role_refs[role]
-                    if ref is not None and not bool(value.meaning.role_mask[role]):
+                    if ref is not None and not v_flags[role]:
                         ref = None
                     refs.append(ref)
                 written_rows['meaning', id(value)] = replace(value.meaning, role_refs=tuple(refs))

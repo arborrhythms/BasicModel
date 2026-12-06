@@ -45,6 +45,8 @@ class FeatureTable:
         self.percepts = indices([percept for _, percept in keys])
         self.weights = torch.tensor([pairs[key] for key in keys], device=device).reshape(-1)
         self.towers = []
+        self._tower_kinds = []
+        id_w = basic.identity_width
         for side in (0, 1):
             percepts, members = [], []
             for percept, pair in enumerate(basic.occurrences[:len(basic.index)]):
@@ -52,6 +54,9 @@ class FeatureTable:
                     percepts.append(percept)
                     members.append(member)
             self.towers.append((indices(percepts), indices(members)))
+            has_val = any(m < -id_w for m in members)
+            has_nat = any(m >= -id_w for m in members)
+            self._tower_kinds.append((has_val, has_nat))
         # Percept IDs are issued in increasing order. Their positions in
         # this index are the physical seats in the owning place table.
         self.place_ids = indices(list(basic.place_rows))
@@ -74,19 +79,27 @@ class FeatureTable:
             lookup = percepts.new_full((len(basic.occurrences),), -1)
             lookup[percepts] = torch.arange(len(percepts), device=percepts.device)
             blocks = []
-            for side, ((parents, members), width) in enumerate(zip(
-                    self.towers, (basic.identity_width, basic.property_width))):
-                block = basic.value_codes.new_full((len(percepts), width), float(side))
-                target = lookup[parents]
-                selected = target >= 0
-                if width and bool(selected.any()):
-                    refs = members[selected]
-                    if side and basic.whole is None and bool((refs >= -basic.identity_width).any()):
-                        raise ValueError('basic percept property read requires its WholeSpace')
-                    codes = basic.whole_codes(refs) if side else basic.part_codes(refs)
-                    block.scatter_reduce_(0, target[selected, None].expand_as(codes), codes,
+            sentinel = len(percepts)
+            for side, ((parents, members), width, kind_hint) in enumerate(zip(
+                    self.towers, (basic.identity_width, basic.property_width), self._tower_kinds)):
+                if not width:
+                    blocks.append(basic.value_codes.new_empty((len(percepts), 0)))
+                    continue
+                block = basic.value_codes.new_full((len(percepts) + 1, width), float(side))
+                if parents.numel():
+                    target = lookup[parents]
+                    selected = target >= 0
+                    if side and basic.whole is None and kind_hint[1]:
+                        require_sentence_tensor(~(selected & (members >= -basic.identity_width)).any(),
+                                                'basic percept property read requires its WholeSpace')
+                    dummy = 0 if kind_hint[1] else -basic.identity_width - 1
+                    safe_refs = torch.where(selected, members, dummy)
+                    codes = (basic.whole_codes(safe_refs, kind_hint=kind_hint) if side
+                             else basic.part_codes(safe_refs, kind_hint=kind_hint))
+                    dest = torch.where(selected, target, sentinel)
+                    block.scatter_reduce_(0, dest[:, None].expand_as(codes), codes,
                                           reduce='amin' if side else 'amax', include_self=False)
-                blocks.append(block)
+                blocks.append(block[:len(percepts)])
             result = torch.cat(blocks, -1)
         # A place's row has no parts and no wholes to be read from, and
         # keeps no what (:meth:`BasicPercepts.code`).
@@ -118,10 +131,19 @@ class FeatureTable:
         forms[selected] = codes[inverse[len(percepts):]]
         # Match the native sum's reduction length and order exactly. Padding
         # unequal lists or accumulating one float at a time can change the last bit.
-        start = counts.cumsum(0) - counts
-        for count in torch.unique(counts[counts > 0]).tolist():
-            group = (counts == count).nonzero().flatten()
-            take = start[group, None] + torch.arange(count, device=rows.device)
+        counts_list = counts.tolist()
+        start = 0
+        by_count = {}
+        row_starts = []
+        for idx, c in enumerate(counts_list):
+            row_starts.append(start)
+            if c > 0:
+                by_count.setdefault(c, []).append(idx)
+            start += c
+        for count, group_rows in by_count.items():
+            group = rows.new_tensor(group_rows)
+            starts = rows.new_tensor([row_starts[i] for i in group_rows])
+            take = starts[:, None] + torch.arange(count, device=rows.device)
             weight = weights[take]
             forms[group] = ((codes[inverse[take]] * weight[..., None]).sum(1) / weight.sum(1, keepdim=True)).clamp(0, 1)
         return forms

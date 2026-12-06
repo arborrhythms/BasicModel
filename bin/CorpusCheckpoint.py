@@ -59,7 +59,7 @@ def collect(model):
         stm={name: dict(fields={key: detached(getattr(module, key)) for key in stm_fields()},
                         metadata={key: int(getattr(module, key)) for key in STM_META})
              for name, module in stm_owners(model).items()},
-        mtm=[space.mtm.state() for space in model.conceptualSpaces],
+        mtm=model.mtm.state(),
         document_covers=detached(getattr(model, '_document_covers', {})),
         curriculum_batches=int(getattr(model, '_curriculum_batches', 0)))
 
@@ -88,13 +88,29 @@ def restore(model, state):
                 raise ValueError('corpus priming ledger differs from construction')
             writes.append((target, value))
     spaces = list(model.conceptualSpaces)
-    if len(state.get('mtm', ())) != len(spaces):
+    raw_mtm = state.get('mtm')
+    if isinstance(raw_mtm, list):
+        if len(raw_mtm) != len(spaces):
+            raise ValueError('corpus identity owners differ from construction')
+        owner = model._concept_owner()
+        owner_idx = spaces.index(owner) if owner in spaces else -1
+        mtm_saved = raw_mtm[owner_idx]
+    elif isinstance(raw_mtm, dict):
+        mtm_saved = raw_mtm
+    else:
         raise ValueError('corpus identity owners differ from construction')
     stms = stm_owners(model)
-    if set(state.get('stm', ())) != set(stms):
+    raw_stm = state.get('stm', {})
+    if isinstance(raw_stm, dict) and 'stm' in stms and 'stm' not in raw_stm:
+        owner = model._concept_owner()
+        owner_idx = spaces.index(owner) if owner in spaces else max(0, len(spaces) - 1)
+        legacy_key = f'conceptualSpaces.{owner_idx}.stm'
+        if legacy_key in raw_stm and set(raw_stm) == {f'conceptualSpaces.{i}.stm' for i in range(len(spaces))}:
+            raw_stm = {'stm': raw_stm[legacy_key]}
+    if set(raw_stm) != set(stms):
         raise ValueError('corpus working-memory owners differ from construction')
     for name, module in stms.items():
-        saved = state['stm'][name]
+        saved = raw_stm[name]
         meta, values = saved.get('metadata', {}), saved.get('fields', {})
         if (set(meta) != set(STM_META) or any(type(v) is not int for v in meta.values())
                 or not 1 <= meta['_active_batch'] <= module._init_batch
@@ -134,10 +150,9 @@ def restore(model, state):
     for target, value in writes:
         target.copy_(value.to(target.device))
     for name, module in stms.items():
-        for key, value in state['stm'][name]['metadata'].items():
+        for key, value in raw_stm[name]['metadata'].items():
             setattr(module, key, value)
-    for space, saved in zip(spaces, state['mtm']):
-        space.mtm.restore(saved, device=space.similarity_codebook.W.device)
+    model.mtm.restore(mtm_saved, device=model._concept_owner().similarity_codebook.W.device)
     if context is not None:
         expectation.ensure_batch(context['batch'])
         device = next(expectation.parameters()).device

@@ -3,9 +3,9 @@
 Trial-local STM updates are functional; a discarded trial changes no retained
 store. The kept close retains STM's working set, commits MTM's identities and
 writes LTM's durable ideas and relations. State keys and layouts do not depend
-on this module path. STMChunks keeps its own reference tags, which differ from
-LTM1's tags. ShortTermMemory still owns its unchanged shift/reduce scorer; that
-coupling is carried for a later round.
+on this module path. STMChunks shares canonical OCCURRENCE, SYMBOL, and RELATION
+tags with Memory/LTM1. ShortTermMemory still owns its unchanged shift/reduce
+scorer; that coupling is carried for a later round.
 """
 from __future__ import annotations
 
@@ -82,13 +82,22 @@ class STMChunks:
     # The operator that made a rule's node: its concept (``-1`` for a leaf).
     # The operator is a node of the tree; no trace beside the tree names it.
     OPERATOR = 21
-    SYMBOL, IDENTITY_REF, ACTION, RELATION, OCCURRENCE = range(1, 6)
+    OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
+    IDENTITY_REF, ACTION = 4, 5
     FIELDS =('buffer', 'depth', 'orders', 'grammar_orders', 'concept_rows',
               'concept_activations', 'chunk_refs', 'chunk_identity', 'chunk_timeline',
               'chunk_stack', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
               'chunk_heads', 'chunk_percepts', 'chunk_percept_activity',
               'chunk_children', 'chunk_place', 'chunk_named', 'chunk_vine',
               'chunk_operator')
+    # Partition of batched STM fields into M0 (idea content/metadata) and
+    # M1 (tree topology, vine stack, and relational structure).
+    M0_FIELDS = ('buffer', 'orders', 'grammar_orders', 'concept_rows',
+                 'concept_activations', 'chunk_identity', 'chunk_timeline',
+                 'chunk_where', 'chunk_when', 'chunk_truth', 'chunk_percepts',
+                 'chunk_percept_activity', 'chunk_named', 'chunk_operator')
+    M1_FIELDS = ('chunk_refs', 'chunk_heads', 'chunk_children', 'chunk_stack',
+                 'chunk_read', 'chunk_place', 'chunk_vine', 'depth')
     # Fields whose empty value is -1; the rest are zero.
     _MINUS = (ORDERS, GRAMMAR, ROWS, IDENTITY, STACK, PERCEPTS, CHILDREN, 21)
     # Fields that are not one value for each node of the tree.
@@ -878,9 +887,10 @@ class STMLookHistory(NamedTuple):
         return cls(occurrences, {}, {}, like.new_zeros(2, len(present), device=present.device), torch.zeros_like(present))
 
     @staticmethod
-    def _write(columns, values, turn, budget):
+    def _write(columns, values, turn, budget, *, in_place=False):
         slot = turn.reshape(1)
         written = {}
+        compiling = torch.compiler.is_compiling()
         for name, value in values.items():
             before = columns.get(name)
             if before is None:
@@ -897,10 +907,14 @@ class STMLookHistory(NamedTuple):
                     padding = value.new_full((width - value.shape[0], *value.shape[1:]),
                                              -1 if name == 'ids' else 0)
                     value = torch.cat((value, padding))
-            written[name] = before.index_copy(0, slot, value.unsqueeze(0))
+            if (in_place and not compiling and not before.requires_grad and not value.requires_grad
+                    and before.dtype == value.dtype):
+                written[name] = before.index_copy_(0, slot, value.unsqueeze(0))
+            else:
+                written[name] = before.index_copy(0, slot, value.unsqueeze(0))
         return written
 
-    def record(self, turn, budget, field, extent, active, surprise, choice, costs, *, measurements=None):
+    def record(self, turn, budget, field, extent, active, surprise, choice, costs, *, measurements=None, in_place=False):
         ids = field.concept_ids
         shared = ids.ndim == 1
         if shared:
@@ -911,12 +925,14 @@ class STMLookHistory(NamedTuple):
             values['surprise'] = surprise
         if measurements:
             values.update(measurements)
-        observations = self._write(self.observations, values, turn, budget)
+        observations = self._write(self.observations, values, turn, budget, in_place=in_place)
         decisions = self.decisions
         if choice is not None:
-            decisions = self._write(decisions, choice, turn, budget)
+            decisions = self._write(decisions, choice, turn, budget, in_place=in_place)
         if costs is None:
-            return STMLookHistory(self.occurrences, observations, decisions, self.errors.clone(), self.active.clone())
+            return STMLookHistory(self.occurrences, observations, decisions,
+                                  self.errors if in_place else self.errors.clone(),
+                                  self.active if in_place else self.active.clone())
         errors = torch.stack(costs)
         return STMLookHistory(self.occurrences, observations, decisions, self.errors.to(errors) + errors, self.active | active)
 
@@ -1061,7 +1077,1270 @@ class ModelState(torch.nn.Module):
         return torch.cat((location, self.when_code.expand(len(start), -1).to(location)), -1)
 
 
-class ShortTermMemory(MemoryStore, Layer):
+class _CountedRows:
+    """Host topology writers already know the occupied extent they publish."""
+
+    def _init_count(self):
+        self.register_buffer('count', torch.tensor(0, dtype=torch.long))
+        self._remember_count(0)
+
+    def _remember_count(self, value):
+        count = self.count
+        if not torch.compiler.is_compiling() and not count.is_inference():
+            self._count_cache = (count, count._version, value)
+
+    def _write_count(self, value):
+        self.count.fill_(value)
+        self._remember_count(value)
+
+    def _known_count(self):
+        """The published extent, if the tensor has not changed since publication."""
+        if torch.compiler.is_compiling():
+            return None
+        count = self.count
+        cached = self.__dict__.get('_count_cache')
+        if not count.is_inference() and cached is not None and cached[0] is count and cached[1] == count._version:
+            return cached[2]
+        return None
+
+    def __len__(self):
+        value = self._known_count()
+        if value is not None:
+            return value
+        value = int(self.count)
+        self._remember_count(value)
+        return value
+
+
+class Memory(MemoryStore, nn.Module):
+    """Common base class for all model memories (STM, MTM, LTM).
+
+    Canonical reference tags and the shared ``Ideas`` (M0) and
+    ``Relations`` (M1) data structures are defined within this scope.
+    """
+    OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
+    VERSION = VERSION
+    NULL_CONCEPT = NULL_CONCEPT
+    memory_tier = 'memory'
+
+    def __init__(self, *args, **kwargs):
+        if args or kwargs:
+            super().__init__(*args, **kwargs)
+        else:
+            nn.Module.__init__(self)
+
+    @property
+    def m0(self):
+        return None
+
+    @property
+    def m1(self):
+        return None
+
+    class Ideas(ClauseRows, EntryRead, _CountedRows, MemoryStore, Layer):
+        """The common idea read; durability and working syntax have separate owners."""
+        columns = ('slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names')
+        caches = ('_observation_revision', '_coordinate_counts', '_coordinate_joint')
+        auxiliary = {'count': 'occupied seats', 'names_issued': 'row names issued',
+            'percept_layout': 'construction geometry', 'truth_schema': 'checkpoint layout',
+            'forget_passes': 'pass count', 'forget_sentences': 'kept sentence count',
+            'forget_last_sentence': 'last scheduled pass', 'forget_pending': 'scheduled pass'}
+
+        def __init__(self, width, capacity, *, percept_width, episodic_concepts=0,
+                     relation_capacity=8192, read_capacity=None, content_width=None,
+                     relation_type=None):
+            super().__init__(width, width)
+            self.nDim, self.capacity = int(width), int(capacity)
+            self.percept_width, self.episodic_capacity = int(percept_width), int(episodic_concepts)
+            if self.capacity <= 0 or not 0 <= self.percept_width <= self.nDim or self.episodic_capacity < 0:
+                raise ValueError('invalid idea construction')
+            self.content_width = self.nDim if content_width is None else int(content_width)
+            self.when_start = self.percept_width-4 if self.percept_width >= WHERE_WIRES+4 else None
+            self.ltm_window = int(TheXMLConfig.get('architecture.ltmWindow', default=1024) if read_capacity is None else read_capacity)
+            if self.ltm_window <= 0:
+                raise ValueError('ltmWindow must be positive')
+            self.register_buffer('slots', torch.zeros(self.capacity,self.nDim))
+            self.register_buffer('episodic_concepts', torch.full((self.capacity,self.episodic_capacity),-1,dtype=torch.long))
+            self._mark_empty_episodes()
+            self.register_buffer('episodic_values', torch.zeros(self.capacity,self.episodic_capacity))
+            self.register_buffer('trust', torch.zeros(self.capacity))
+            self.register_buffer('referent', torch.stack((torch.zeros(self.capacity,dtype=torch.long),
+                torch.full((self.capacity,),-1,dtype=torch.long)), -1))
+            self.register_buffer('activity', torch.zeros(self.capacity))
+            self._init_count()
+            # A row is named by a count of the names issued; its time is the
+            # model's present, stamped in its when band.
+            self.register_buffer('row_names',torch.full((self.capacity,),-1,dtype=torch.long))
+            self.register_buffer('names_issued', torch.tensor(0,dtype=torch.long))
+            self.register_buffer('percept_layout', torch.tensor(self.percept_width,dtype=torch.long))
+            self.register_buffer('truth_schema', torch.tensor(19,dtype=torch.long))
+            for name in ('forget_passes','forget_sentences','forget_last_sentence'):
+                self.register_buffer(name,torch.tensor(0,dtype=torch.long))
+            self.register_buffer('forget_pending',torch.tensor(False))
+            from MemoryActivity import Activity
+            self.activity_config = Activity.from_xml()
+            import weakref
+            object.__setattr__(self,'parts',(Memory.Relations if relation_type is None else relation_type)(relation_capacity))
+            self.parts._occurrence_store = weakref.ref(self)
+            self.clear_caches()
+
+        def _apply(self, fn, recurse=True):
+            res = super()._apply(fn, recurse=recurse)
+            parts = self.__dict__.get('parts')
+            if recurse and parts is not None:
+                parts._apply(fn, recurse=True)
+            return res
+
+        def _mark_empty_episodes(self):
+            column = self.episodic_concepts
+            self._empty_episode_version = None if torch.compiler.is_compiling() or column.is_inference() else (weakref.ref(column), column._version)
+
+        def _episode_reserves(self, symbol):
+            """A freshly cleared episode bank cannot reserve a relation name."""
+            if not self.episodic_capacity or not len(self):
+                return False
+            column = self.episodic_concepts
+            n = len(self)
+            if not torch.compiler.is_compiling() and not column.is_inference():
+                empty = self._empty_episode_version
+                if empty is not None and empty[0]() is column and empty[1] == column._version:
+                    return False
+                present_cache = self.__dict__.get('_episode_present_cache')
+                if (present_cache is not None and present_cache[0] is column
+                        and present_cache[1] == column._version and present_cache[2] == n):
+                    return symbol in present_cache[3]
+                present = frozenset(v for v in column[:n].reshape(-1).tolist() if v >= 0)
+                self._episode_present_cache = (column, column._version, n, present)
+                return symbol in present
+            return bool(column[:n].eq(symbol).any())
+
+        def _names_issued_value(self) -> int:
+            cached = self.__dict__.get('_names_issued_cache')
+            if (not torch.compiler.is_compiling() and not self.names_issued.is_inference()
+                    and cached is not None and cached[0] is self.names_issued
+                    and cached[1] == self.names_issued._version):
+                return cached[2]
+            val = int(self.names_issued)
+            if not torch.compiler.is_compiling() and not self.names_issued.is_inference():
+                self.__dict__['_names_issued_cache'] = (self.names_issued, self.names_issued._version, val)
+            return val
+
+        def _record_names_issued(self, value: int):
+            if not torch.compiler.is_compiling() and not self.names_issued.is_inference():
+                self.__dict__['_names_issued_cache'] = (self.names_issued, self.names_issued._version, int(value))
+
+        def _occupied_names(self):
+            """Rebuild after checkpoint restore, compaction, or external writes."""
+            column = self.row_names
+            cached = self.__dict__.get('_name_cache')
+            if torch.compiler.is_compiling() and cached is not None:
+                return cached
+            n = len(self)
+            if (not torch.compiler.is_compiling() and not column.is_inference() and cached is not None
+                    and cached[0] is column and cached[1] == column._version and len(cached[2]) >= n):
+                if len(cached[2]) > n:
+                    del cached[2][n:]
+                return cached
+            names = column[:n].tolist() if n else []
+            index = {}
+            for seat, name in enumerate(names):
+                index.setdefault(name, seat)
+            cached = (column, None if torch.compiler.is_compiling() or column.is_inference() else column._version, names, index)
+            self._name_cache = cached
+            return cached
+
+        def _write_name(self, row, name):
+            column, _, names, index = self._occupied_names()
+            column[row] = name
+            if row == len(names) and not torch.compiler.is_compiling() and not column.is_inference():
+                names.append(name)
+                index.setdefault(name, row)
+                self._name_cache = (column, column._version, names, index)
+
+        def row_name(self, row):
+            row = int(row)
+            if 0 <= row < len(self):
+                return self._occupied_names()[2][row]
+            return int(self.row_names[row])
+
+        def index_of_row(self, reference):
+            seat = self._occupied_names()[3].get(int(reference))
+            if torch.compiler.is_compiling():
+                return seat
+            return seat if seat is not None and seat < len(self) else None
+
+        def clear_caches(self):
+            for name in self.caches:
+                setattr(self, name, None)
+            self.__dict__.pop('_referent_cache', None)
+            self.__dict__.pop('_next_row_name', None)
+            self.__dict__.pop('_names_issued_cache', None)
+            self.__dict__.pop('_name_cache', None)
+            self.__dict__.pop('_trust_host_cache', None)
+            self.__dict__.pop('_activity_host_cache', None)
+            self.__dict__.pop('_slot_band_flags', None)
+
+        def _occupied_referents(self):
+            column = self.referent
+            cached = self.__dict__.get('_referent_cache')
+            if torch.compiler.is_compiling() and cached is not None:
+                return cached
+            n = len(self)
+            if (not torch.compiler.is_compiling() and not column.is_inference() and cached is not None
+                    and cached[0] is column and cached[1] == column._version and len(cached[2]) >= n):
+                if len(cached[2]) > n:
+                    del cached[2][n:]
+                return cached
+            refs = column[:n].tolist() if n else []
+            cached = (column, None if torch.compiler.is_compiling() or column.is_inference() else column._version, refs)
+            self._referent_cache = cached
+            return cached
+
+        def _write_referent(self, row, reference):
+            column, _, refs = self._occupied_referents()
+            column[row] = column.new_tensor(reference)
+            if row == len(refs) and not torch.compiler.is_compiling() and not column.is_inference():
+                refs.append(list(reference))
+                self._referent_cache = (column, column._version, refs)
+
+        def rebuild_caches(self):
+            self._ensure_observations()
+
+        @property
+        def _idea_revision(self):
+            return id(self.slots), self.slots._version, id(self.referent), self.referent._version, len(self)
+
+        def _observation_order(self, owner, pair):
+            reference = self._decode_referent(*pair)
+            return 0 if reference is None or owner is None else max(0,owner._concept_source_order(reference))
+
+        def _ensure_observations(self):
+            if self._observation_revision == self._idea_revision:
+                return
+            support = (self.slots[:len(self)].detach() >= .3).float()
+            owner = self.owner()
+            count = 1 if owner is None else len(owner._order_caps())
+            if owner is None:
+                orders = self.referent.new_zeros(len(self))
+            else:
+                orders = self.referent.new_tensor([self._observation_order(owner, pair)
+                    for pair in self.referent[:len(self)].tolist()])
+            separate = support[None] * (torch.arange(count,device=support.device)[:,None] == orders)[...,None]
+            self._coordinate_counts = separate.sum(1)
+            self._coordinate_joint = separate.transpose(1,2) @ separate
+            self._observation_revision = self._idea_revision
+
+        def coordinate_exclusion_mask(self, start=0, *, order=None):
+            """Pairs with eight disjoint observations on each side, in the owner's coordinates."""
+            self._ensure_observations()
+            if len(self) < 16 or (order is not None and not 0 <= order < len(self._coordinate_counts)):
+                return None
+            eligible = self._coordinate_counts >= 8
+            joint = self._coordinate_joint
+            if order is not None:
+                eligible, joint = eligible[order], joint[order]
+            eligible[..., :int(start)] = False
+            return eligible[..., :, None] & eligible[..., None, :] & (joint == 0)
+
+        def coordinate_exclusions(self, start=0, *, order=None):
+            """Enumerate the observed pairs once for callers that need named coordinates."""
+            mask = self.coordinate_exclusion_mask(start, order=order)
+            return () if mask is None else tuple(map(tuple, mask.triu(1).nonzero().tolist()))
+
+        def _append_cache_state(self):
+            return self._observation_revision == self._idea_revision
+
+        def _append_cached(self, row, valid, reference):
+            if valid:
+                support = (self.slots[row].detach() >= .3).float()
+                order = self._observation_order(self.owner(), reference)
+                self._coordinate_counts[order].add_(support)
+                self._coordinate_joint[order].add_(support[:, None] * support[None, :])
+                self._observation_revision = self._idea_revision
+
+        def validate_referents(self, state, prefix, names):
+            count = int(state[prefix+'count'])
+            refs = state[prefix+'referent']
+            if not 0 <= count <= self.capacity or refs.shape != self.referent.shape:
+                raise ValueError('invalid idea referent checkpoint column')
+            kinds, values = refs[:count].unbind(-1)
+            valid = ((values == -1) & (kinds == 0)) | ((kinds == SYMBOL) & (values > 0))
+            valid |= (kinds == OCCURRENCE) & torch.isin(values, names[:count].to(values))
+            if not bool(valid.all()):
+                raise ValueError('idea referent names an unavailable occurrence or concept')
+
+        @property
+        def time(self):
+            return self.slots[:,:0] if self.when_start is None else self.slots[:,self.when_start:self.when_start+4]
+
+        def owner(self):
+            ref = self.__dict__.get('_concept_owner')
+            return None if ref is None else ref()
+
+        def referent_of(self, index):
+            idx = int(index)
+            if 0 <= idx < len(self):
+                return self._decode_referent(*self._occupied_referents()[2][idx])
+            return self._decode_referent(*self.referent[idx].tolist())
+
+        def _decode_referent(self, tag, value):
+            return ('sym',value) if tag == SYMBOL else ('ltm',self.address_domain,value) if tag == OCCURRENCE else None
+
+        def order_of_row(self, row, seen=None, *, reference=Ellipsis):
+            if reference is Ellipsis:
+                reference = self.referent_of(row)
+            owner = self.owner()
+            if reference is None and owner is not None:
+                pending = owner.mtm.pending.get(self.occurrence_of(row))
+                if pending is not None:
+                    meaning = pending[1]
+                    marks = dict(meaning.bindings)
+                    reference = marks.get('_identity') or meaning.role_refs[0]
+                    forward = marks.get('_forward_references', ())
+                    if reference is None and len(forward) == 1 and forward[0][0] == 0:
+                        reference = ('sym', forward[0][1])
+            if reference is None:
+                return 0
+            seen = set() if seen is None else set(seen)
+            name = ('occurrence', self.address_domain, self.row_name(row))
+            if name in seen:
+                return -1
+            seen.add(name)
+            if reference[0] == 'ltm':
+                target = self.location(reference)
+                return -1 if target is None else self.order_of_row(target,seen)
+            return 0 if owner is None else owner._concept_allocator.order_of(reference[1], seen)
+
+        def occurrence_of(self, index):
+            if isinstance(index,tuple) and index[:1] == ('sym',):
+                return index
+            if not 0 <= int(index) < len(self):
+                raise IndexError('unavailable idea')
+            return ('ltm',self.address_domain,self.row_name(index))
+
+        def raw_meaning_of(self, index):
+            if isinstance(index,tuple):
+                return self.part_row(index[1])['meaning']
+            if not 0 <= int(index) < len(self):
+                raise IndexError('unavailable idea')
+            return self._idea_description(index, self.referent_of(index))
+
+        def _idea_description(self, index, reference):
+            return ConceptualMeaning.from_description(self.slots[int(index)].detach(),
+                role_refs=(reference, None, None), sentence_kind='idea')
+
+        def meaning_of(self, index):
+            value = self.raw_meaning_of(index)
+            return self.read_reference_bindings(index,value)
+
+        @staticmethod
+        def _idea_evidence(value):
+            return max(value, 0.), max(-value, 0.)
+
+        def _host_scalar_at(self, col_name, cache_name, row):
+            col = getattr(self, col_name)
+            row = int(row)
+            can_cache = not torch.compiler.is_compiling() and not col.is_inference()
+            if can_cache:
+                cached = self.__dict__.get(cache_name)
+                if cached is not None and cached[0] is col and cached[1] == col._version and row in cached[2]:
+                    return cached[2][row]
+                n = max(len(self), row + 1)
+                vals = col[:n].tolist()
+                table = {i: v for i, v in enumerate(vals)}
+                self.__dict__[cache_name] = (col, col._version, table)
+                return table[row]
+            return float(col[row])
+
+        def _record_host_scalar(self, col_name, cache_name, row, value):
+            col = getattr(self, col_name)
+            if torch.compiler.is_compiling() or col.is_inference():
+                return
+            cached = self.__dict__.get(cache_name)
+            val = float(value)
+            if cached is not None and cached[0] is col and cached[1] == col._version:
+                cached[2][int(row)] = val
+            else:
+                self.__dict__[cache_name] = (col, col._version, {int(row): val})
+
+        def evidence_of(self, index):
+            return self._idea_evidence(self._host_scalar_at('trust', '_trust_host_cache', index))
+
+        def sentence_row(self, index):
+            """The retained meaning, order and evidence consumed at sentence close."""
+            if isinstance(index, tuple):
+                return self.part_row(index[1])
+            trust = self._host_scalar_at('trust', '_trust_host_cache', index)
+            return dict(trust=trust, evidence=self._idea_evidence(trust),
+                        order=self.order_of_row(index), meaning=self.meaning_of(index))
+
+        def row(self, index):
+            if isinstance(index, tuple):
+                return self.part_row(index[1])
+            return dict(self.sentence_row(index), point=self.slots[int(index)],
+                        referent=self.referent_of(index),
+                        activity=self._host_scalar_at('activity', '_activity_host_cache', index),
+                        row_id=self.row_name(index), time=self.entry_time(index).clone(),
+                        occurrence=self.occurrence_of(index))
+
+        def ideas(self):
+            return torch.arange(len(self),device=self.slots.device)
+
+        def _fit(self, value):
+            if value is None:
+                return self.slots.new_zeros(self.nDim)
+            value=value.reshape(-1).to(self.slots)
+            if len(value) == self.nDim:
+                return value
+            out=self.slots.new_zeros(self.nDim)
+            out[:min(len(value),self.nDim)]=value[:self.nDim]
+            return out
+
+        def _validate_local_references(self, meaning):
+            """Check retained operands before a write; no metadata is stored here."""
+            pending = [meaning.role_refs, meaning.bindings, meaning.scope]
+            while pending:
+                value = pending.pop()
+                if isinstance(value, dict):
+                    pending.extend(value.values())
+                elif isinstance(value, (tuple, list)):
+                    if value and isinstance(value[0], str) and value[0] in ('ltm', 'thought'):
+                        if (len(value) != 3 or not isinstance(value[1], str)
+                                or type(value[2]) is not int or value[2] < 0):
+                            raise ValueError('invalid semantic occurrence reference')
+                        if value[:2] == ('ltm', self.address_domain) and self.location(tuple(value)) is None:
+                            reader = self.__dict__.get('_external_memory')
+                            external = None if reader is None else reader()
+                            if external is None or external is self or external.location(tuple(value)) is None:
+                                raise ValueError('semantic constituent occurrence is unavailable')
+                    else:
+                        pending.extend(value)
+
+        def _reference_value(self,reference):
+            if reference is None:
+                return 0,-1
+            if reference[0] == 'sym' and len(reference) == 2 and int(reference[1]) > 0:
+                return SYMBOL,int(reference[1])
+            if reference[:2] == ('ltm',self.address_domain) and len(reference) == 3 and int(reference[2]) >= 0:
+                if self.location(reference) is None:
+                    raise ValueError('referent names an unavailable idea')
+                return OCCURRENCE,int(reference[2])
+            raise ValueError('a referent must name a concept or a retained idea')
+
+        def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None):
+            if not isinstance(meaning,ConceptualMeaning) or meaning.roles.shape[-1] != self.nDim:
+                raise ValueError('idea width differs from its store')
+            occupied=[i for i, v in enumerate(meaning.role_mask_flags()) if v]
+            if len(occupied) != 1:
+                raise ValueError('LTM0 stores one idea; write semantic pairs through write_clause')
+            self._validate_local_references(meaning)
+            if evidence is None:
+                if not math.isfinite(float(trust)):
+                    raise ValueError('idea trust must be finite')
+                trust = max(-1., min(1., float(trust)))
+            pair=(max(float(trust),0.),max(-float(trust),0.)) if evidence is None else tuple(map(float,evidence))
+            slot_idx = occupied[0]
+            if referent is None:
+                referent=meaning.role_refs[slot_idx] or dict(meaning.bindings).get('_identity')
+            reference=self._reference_value(referent)
+            if entry is None and isinstance(self,LTM0) and meaning.extension:
+                from EpisodicMemory import for_meaning
+                entry=for_meaning(self,meaning)
+            return self._append_point(meaning.roles[slot_idx], pair, reference, entry,
+                                      surprise, meaning)
+
+        def _append_point(self, point, pair, reference, entry, surprise, meaning):
+            if len(pair) != 2 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in pair):
+                raise ValueError('idea trust must be finite and in [-1, 1]')
+            values=([pair[0]] if pair[0] else [])+([-pair[1]] if pair[1] else []) or [0.]
+            if len(self)+len(values)>self.capacity:
+                raise OverflowError('LTM0 construction capacity exhausted; forgetting is required')
+            first=len(self)
+            for value in values:
+                row=len(self)
+                cache = self._append_cache_state()
+                self._write_point(row,point)
+                self.trust[row]=value
+                self._record_host_scalar('trust', '_trust_host_cache', row, value)
+                self._write_referent(row, reference)
+                self._write_count(row + 1)
+                self._append_cached(row, cache, reference)
+                if entry is not None:
+                    for name,data in zip(('episodic_concepts','episodic_values'),entry):
+                        getattr(self,name)[row].copy_(data.detach())
+                from MemoryActivity import written
+                written(self,row,surprise)
+                if meaning is not None:
+                    self._keep_working(row,meaning,reference)
+            from MemoryActivity import written_complete
+            written_complete(self, range(first,len(self)))
+            return first
+
+        def append_idea(self,point,**kwargs):
+            return self.append_meaning(ConceptualMeaning.from_description(self._fit(point)),**kwargs)
+
+        def _keep_working(self,row,meaning,reference):
+            owner=self.owner()
+            if owner is not None:
+                owner.mtm.hold_pending(self.occurrence_of(row),meaning)
+
+        def append_relation(self,part,whole,*,truth_plus=0.,truth_minus=0.,surprise=-1.):
+            return ('sym',self.parts.add(part,whole,truth_plus=truth_plus,truth_minus=truth_minus,surprise=surprise))
+
+        @torch.no_grad()
+        def compact_rows(self,keep):
+            keep_list = (None if torch.is_tensor(keep) else [int(r) for r in keep])
+            keep=torch.as_tensor(keep,device=self.slots.device,dtype=torch.long)
+            n_before = len(self)
+            issued_before = (None if not torch.compiler.is_compiling() and not self.names_issued.is_inference()
+                             and self.__dict__.get('_names_issued_cache') is None
+                             else self._names_issued_value()) if not torch.compiler.is_compiling() else None
+            if keep_list is not None:
+                if keep_list and (len(set(keep_list)) != len(keep_list) or any(r < 0 or r >= n_before for r in keep_list)):
+                    raise ValueError('invalid retained idea seats')
+                keep_sorted = sorted(keep_list)
+                keep = self.slots.new_tensor(keep_sorted, dtype=torch.long)
+                kept_set = set(keep_sorted)
+            else:
+                if keep.numel():
+                    if len(keep.unique()) != len(keep) or bool(((keep<0)|(keep>=n_before)).any()):
+                        raise ValueError('invalid retained idea seats')
+                    keep = keep.sort().values
+                keep_sorted = keep.tolist() if keep.numel() else []
+                kept_set = set(keep_sorted)
+            owner = self.owner()
+            if owner is not None:
+                removed = [self.occurrence_of(row) for row in range(n_before) if row not in kept_set]
+            if len(keep_sorted) < n_before:
+                self._forget_transitions(keep)
+            temporal = self.__dict__.get('_temporal_owner')
+            if temporal is not None and temporal() is not None and len(keep_sorted) < n_before:
+                temporal().forget_heads(self.row_names[keep], relations=False)
+            prev_names_cache = self.__dict__.get('_name_cache') if not torch.compiler.is_compiling() else None
+            prev_ref_cache = self.__dict__.get('_referent_cache') if not torch.compiler.is_compiling() else None
+            for name in self.columns:
+                value = getattr(self, name)
+                retained = value.index_select(0, keep) if keep.numel() else None
+                value.fill_(-1 if name == 'episodic_concepts' else 0)
+                if name == 'referent':
+                    value[:, 1] = -1
+                if retained is not None:
+                    value[:len(keep_sorted)].copy_(retained)
+            self._write_count(len(keep_sorted))
+            if not keep_sorted:
+                self._mark_empty_episodes()
+            self.clear_caches()
+            if issued_before is not None:
+                self._record_names_issued(issued_before)
+            if prev_names_cache is not None and prev_names_cache[0] is self.row_names and len(prev_names_cache[2]) >= n_before:
+                old_names = prev_names_cache[2]
+                new_names = [old_names[r] for r in keep_sorted]
+                new_index = {n: seat for seat, n in enumerate(new_names)}
+                self._name_cache = (self.row_names, self.row_names._version, new_names, new_index)
+            elif not keep_sorted and not self.row_names.is_inference():
+                self._name_cache = (self.row_names, self.row_names._version, [], {})
+            if prev_ref_cache is not None and prev_ref_cache[0] is self.referent and len(prev_ref_cache[2]) >= n_before:
+                old_refs = prev_ref_cache[2]
+                new_refs = [old_refs[r] for r in keep_sorted]
+                self._referent_cache = (self.referent, self.referent._version, new_refs)
+            elif not keep_sorted and not self.referent.is_inference():
+                self._referent_cache = (self.referent, self.referent._version, [])
+            if owner is not None:
+                for reference in removed:
+                    owner.mtm.pending.pop(reference,None)
+                    owner.mtm.forget(reference)
+
+        @torch.no_grad()
+        def _forget_transitions(self, keep):
+            """Drop the transitions that name a row not in ``keep``, and the last
+            idea of a stream when it is such a row: a forgotten idea leaves no
+            link behind."""
+            transitions = self.parts.__dict__.get('_transition_rows')
+            last = self.__dict__.get('_transitions_last')
+            if not transitions and not last:
+                return
+            names = self.row_names[:len(self)]
+            gone = set(names.tolist()) - set(names.index_select(0, keep).tolist())
+            if transitions:
+                drop = {row for row, pair in self.parts.reference_pairs(sorted(transitions)).items()
+                        if any(kind == OCCURRENCE and value in gone for kind, value in pair)}
+                if drop:
+                    self.parts.retain([row for row in self.parts.indices().tolist() if row not in drop])
+            if last:
+                for stream in [stream for stream, name in last.items() if name in gone]:
+                    del last[stream]
+
+        @torch.no_grad()
+        def reset(self):
+            self.compact_rows(())
+            for name in ('forget_passes','forget_sentences','forget_last_sentence','forget_pending'):
+                getattr(self,name).zero_()
+
+
+
+        def read_structure(self, reference, *, max_nodes=128, max_depth=16,
+                           max_records=1024):
+            """Read actual chain references; an idea has no stored derivation."""
+            for name, value in (("max_nodes", max_nodes), ("max_depth", max_depth),
+                                ("max_records", max_records)):
+                if type(value) is not int or value < 0:
+                    raise ValueError(f"{name} must be a non-negative integer")
+            if not isinstance(reference, tuple) or reference[:1] not in (('ltm',), ('sym',)):
+                raise ValueError('structure requires an idea or chain reference')
+            from ChainRead import envelope
+            incomplete, occurrences, rows, edges, visited = [], [], [], [], set()
+            pending, scanned = [(reference, 0)], 0
+            while pending:
+                current, depth = pending.pop()
+                if current in visited:
+                    continue
+                if depth > max_depth:
+                    incomplete.append('depth_limit'); continue
+                if len(visited) >= max_nodes:
+                    incomplete.append('node_limit'); break
+                if scanned >= max_records:
+                    incomplete.append('record_limit'); break
+                index = self.location(current)
+                if index is None:
+                    incomplete.append('unavailable_reference'); continue
+                scanned += 1
+                visited.add(current)
+                value = {key: self._snapshot_tensor(item) if torch.is_tensor(item) else item
+                         for key, item in self.row(index).items()}
+                if value['meaning'] is None:
+                    incomplete.append('unavailable_metadata'); continue
+                occurrences.append(current); rows.append(value)
+                if isinstance(index, tuple):
+                    children = [(role, envelope(self, ref)) for role, ref in
+                        enumerate(self.parts.references(index[1])) if ref[0] != SYMBOL]
+                    edges.extend((current, role, child) for role, child in children)
+                    pending.extend((child, depth + 1) for _, child in reversed(children))
+            return dict(occurrences=tuple(occurrences), rows=tuple(rows), edges=tuple(edges),
+                        records_scanned=scanned, incomplete=tuple(dict.fromkeys(incomplete)))
+
+
+        def relations(self, reading=None):
+            """Native Part symbols, optionally selected by their arguments' types."""
+            rows = self.parts.indices()
+            if reading is None or reading == 'part':
+                return rows
+            required = {'implies': 'conditional', 'equal': 'equality',
+                        'definition': 'definition', 'attribution': 'attribution',
+                        'subsumption': 'subsumption'}[reading]
+            return rows.new_tensor([row for row in rows.tolist()
+                                    if required in self.part_row(row)['readings']])
+
+    class Relations(_CountedRows, MemoryStore, nn.Module):
+        """A tagged ordered pair, its two trust lanes, and its activity."""
+        OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
+        columns = ('refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity')
+        caches = ('_pairs', '_parts', '_wholes', '_references', '_endpoints', '_index_version',
+                  'relation_order', '_order_revision', 'effective_plus',
+                  'effective_minus', '_effective_source', '_effective_addresses', '_effective_levels')
+        auxiliary = {'count': 'occupied relation rows', 'layout_version': 'checkpoint schema'}
+
+        def __init__(self, capacity=8192):
+            super().__init__()
+            self.capacity = int(capacity)
+            if self.capacity < 2:
+                raise ValueError('LTM1 needs a reserved zero and a relation seat')
+            self.allocate = self.handle_reserved = None
+            self.register_buffer('refs', torch.full((self.capacity, 2), -1, dtype=torch.long))
+            self.register_buffer('ref_kinds', torch.zeros(self.capacity, 2, dtype=torch.int8))
+            for name in ('truth_plus', 'truth_minus', 'activity'):
+                self.register_buffer(name, torch.zeros(self.capacity))
+            self._init_count()
+            self.register_buffer('layout_version', torch.tensor(VERSION, dtype=torch.long))
+            self.register_buffer('relation_order', torch.full((self.capacity,), -1, dtype=torch.long), persistent=False)
+            # These are physical relation and concept seats. Logical names in refs
+            # retain their full width. Every candidate STM1 reserves this workspace.
+            address_dtype = torch.int32 if self.capacity <= 2**31 else torch.int64
+            self.register_buffer('_effective_addresses', self.refs.new_zeros(
+                self.capacity, 3, dtype=address_dtype), persistent=False)
+            for name in ('effective_plus', 'effective_minus'):
+                self.register_buffer(name, torch.zeros(self.capacity), persistent=False)
+            from MemoryActivity import Activity
+            self.activity_config = Activity.from_xml()
+            self._concept_owner = None
+            self._symbol_epoch = 0
+            self.clear_caches()
+
+        def _clear_index(self):
+            self._pairs, self._parts, self._wholes, self._references, self._endpoints = {}, {}, {}, {}, {}
+
+        def clear_caches(self):
+            self._clear_index()
+            self._index_version = self._order_revision = None
+            self.relation_order.fill_(-1)
+            self._effective_source = None
+            self._effective_levels = None
+            self.effective_plus.zero_()
+            self.effective_minus.zero_()
+
+        def rebuild_caches(self):
+            self._index()
+            self._sort()
+            self.refresh_effective()
+
+        def _reserved_handle(self, row):
+            if self.handle_reserved is not None and self.handle_reserved(row):
+                return True
+            if self.rows_referencing(SYMBOL, row):
+                return True
+            ref = getattr(self, '_occurrence_store', None)
+            store = None if ref is None else ref()
+            return store is not None and store._episode_reserves(row)
+
+        @property
+        def revision(self):
+            return (id(self.refs), self.refs._version, self.ref_kinds._version,
+                    self.truth_plus._version, self.truth_minus._version, self.count._version)
+
+        @property
+        def _topology_revision(self):
+            return (id(self.refs), self.refs._version, id(self.ref_kinds), self.ref_kinds._version, id(self.count), self.count._version)
+
+        @property
+        def symbol_revision(self):
+            return (id(self), self._symbol_epoch)
+
+        @torch.no_grad()
+        def refresh_effective(self):
+            """Read endpoint confidence in dependency order, without evidential access.
+
+            The source pair is unchanged. An allocated concept contributes its
+            for-lane radius, and a relation endpoint its stronger effective lane.
+            Operators contribute no factor.
+            """
+            owner = None if self._concept_owner is None else self._concept_owner()
+            trust = None if owner is None else owner.similarity_codebook.trust
+            revision = (self.revision, None if trust is None else trust.revision)
+            if revision == self._effective_source:
+                return
+            levels = self._effective_read_levels(owner)
+            for packed in levels:
+                rows, concepts = packed[:, 0], packed[:, 1:]
+                kinds, refs = self.ref_kinds[rows], self.refs[rows]
+                # Symbols and occurrences can address spaces larger than LTM1.
+                children = torch.where(kinds == RELATION, refs, 0)
+                weights = torch.maximum(self.effective_plus[children], self.effective_minus[children])
+                weights = torch.where(kinds == RELATION, weights, 1.)
+                if trust is not None and len(trust.lengths):
+                    tdev = trust.allocated.device
+                    address = concepts.clamp_min(0).to(tdev)
+                    allocated = trust.allocated[address].to(weights.device)
+                    weights = torch.where((concepts >= 0) & allocated,
+                                          trust.lengths[address, 0].to(weights), weights)
+                scale = weights.amin(-1)
+                self.effective_plus[rows] = self.truth_plus[rows] * scale
+                self.effective_minus[rows] = self.truth_minus[rows] * scale
+            self._effective_source = revision
+
+        def _effective_read_levels(self, owner):
+            """Stage direct operand addresses in dependency order when topology or seating changes."""
+            self._sort()
+            self._index()
+            seats = {}
+            if owner is not None:
+                for kind, value in self._references:
+                    if kind == SYMBOL and value in owner._concept_allocator.concepts:
+                        row = owner._concept_row_of(value)
+                        if row is not None:
+                            seats[value] = row
+            revision = self._topology_revision
+            saved = self._effective_levels
+            if saved is None or saved[:2] != (revision, seats):
+                from graphlib import TopologicalSorter
+                graph = TopologicalSorter({row: [value for kind, value in pair if kind == RELATION]
+                                           for row, pair in self._endpoints.items()})
+                graph.prepare()
+                records, sizes = [], []
+                while graph.is_active():
+                    level = graph.get_ready()
+                    sizes.append(len(level))
+                    records.extend((row, *(seats.get(value, -1) if kind == SYMBOL else -1
+                                           for kind, value in self._endpoints[row])) for row in level)
+                    graph.done(*level)
+                if records:
+                    addresses = self._effective_addresses
+                    if addresses.dtype == torch.int32 and max(seats.values(), default=-1) >= 2**31:
+                        self._effective_addresses = addresses = addresses.long()
+                    addresses[:len(records)].copy_(addresses.new_tensor(records))
+                self._effective_levels = (revision, seats, sizes)
+            sizes = self._effective_levels[2]
+            return self._effective_addresses[:sum(sizes)].split(sizes) if sizes else ()
+
+        @property
+        def effective_revision(self):
+            self.refresh_effective()
+            # Removing the last relation performs no effective-pair writes. A
+            # derived reader must still observe that the underlying table changed.
+            return (self.revision, self.effective_plus._version, self.effective_minus._version)
+
+        def evidence(self, row):
+            if not self.contains(row):
+                raise IndexError('unavailable relation')
+            self.refresh_effective()
+            from MemoryActivity import accessed
+            accessed(self, row)
+            return self.effective_plus[row], self.effective_minus[row]
+
+        @staticmethod
+        def reference(value, kind=SYMBOL):
+            if isinstance(value, (tuple, list)):
+                if len(value) != 2:
+                    raise ValueError('a relation reference requires its tag and value')
+                kind, value = value
+            kind, value = int(kind), int(value)
+            if kind not in (OCCURRENCE, SYMBOL, RELATION) or value == -1 or (kind != OCCURRENCE and value <= 0):
+                raise ValueError('invalid tagged relation reference')
+            return kind, value
+
+        @contextmanager
+        def sentence_handles(self):
+            """Track which names can denote a relation during this presentation.
+
+            The opening index includes mutations since the last presentation.
+            A newly published handle joins it immediately. Retention can leave
+            an extra candidate, whose actual denotation the reader still checks.
+            """
+            if self.__dict__.get('_sentence_handles') is not None:
+                yield
+                return
+            self._index()
+            self._sentence_handles = set(self._endpoints)
+            try:
+                yield
+            finally:
+                self._sentence_handles = None
+
+        def _index(self):
+            if self._index_version == self._topology_revision:
+                return
+            self._clear_index()
+            for row, (left, right) in self.reference_pairs(self.indices()).items():
+                if (left, right) in self._pairs:
+                    raise ValueError('duplicate tagged relation')
+                self._index_pair(row, left, right)
+            self._index_version = self._topology_revision
+
+        def _index_pair(self, row, left, right):
+            import bisect
+            self._pairs[left, right] = row
+            self._endpoints[row] = left, right
+            handles = self.__dict__.get('_sentence_handles')
+            if handles is not None:
+                handles.add(row)
+            if row in self.__dict__.get('_transition_rows', ()):
+                # A transition is neither a part nor a kind (:meth:`add_transition`).
+                return
+            bisect.insort(self._parts.setdefault(right, []), left, key=lambda ref: self._pairs[ref, right])
+            bisect.insort(self._wholes.setdefault(left, []), right, key=lambda ref: self._pairs[left, ref])
+            for reference in {left, right}:
+                bisect.insort(self._references.setdefault(reference, []), row)
+
+        def protected_references(self, rows=None):
+            """The references the relations hold. A transition is not one: it is
+            dropped with the idea it names, which it does not keep."""
+            pending = self.indices().tolist() if rows is None else list(rows)
+            transitions = self.__dict__.get('_transition_rows')
+            if rows is None and transitions:
+                pending = [row for row in pending if row not in transitions]
+            seen, references = set(), set()
+            while pending:
+                pairs = self.reference_pairs(pending)
+                seen.update(pairs)
+                for pair in pairs.values():
+                    references.update(pair)
+                children = {value for pair in pairs.values() for kind, value in pair if kind == RELATION}
+                pending = sorted(children - seen)
+                if pending and not all(self.contains_rows(pending)):
+                    raise ValueError('dangling relation reference')
+            return references
+
+        @torch.no_grad()
+        def sequence(self, references):
+            """Join ordered operands. A single occurrence or subexpression is already a head."""
+            operands = iter(reversed(references))
+            head = next(operands, None)
+            for left in operands:
+                head = RELATION, self.add(left, head, truth_plus=1.)
+            return head
+
+        @torch.no_grad()
+        def add_transition(self, before, after):
+            """Record that the idea named ``after`` followed the idea named
+            ``before`` (``architecture.ideaTransitions``): a pair of occurrence
+            references, held as an observation and neither counted nor read. A
+            pair already held is that link, and is not marked again.
+
+            The link is a relation of this LTM1, the one store of relations,
+            told apart from the others by its mark (:meth:`transition_rows`).
+            It is read as neither a part nor a kind: :meth:`parts` and
+            :meth:`wholes` do not give it, so it gives no concept or idea an
+            order or a member."""
+            pair = (OCCURRENCE, int(before)), (OCCURRENCE, int(after))
+            row = self.find(*pair)
+            if row is not None:
+                return row
+            row = self.add(*pair, truth_plus=1.)
+            self.__dict__.setdefault('_transition_rows', set()).add(row)
+            left, right = pair
+            for table, key, value in ((self._parts, right, left), (self._wholes, left, right)):
+                held = table.get(key)
+                if held is not None and value in held:
+                    held.remove(value)
+                    if not held:
+                        del table[key]
+            return row
+
+        def transition_rows(self):
+            """The handles of the transitions recorded by ``add_transition``."""
+            return frozenset(self.__dict__.get('_transition_rows', ()))
+
+        def leaves(self, head):
+            """Follow a typed head left to right, preserving repeated occurrences."""
+            pending = [] if head is None else [head]
+            while pending:
+                kind, name = pending.pop()
+                if kind == RELATION:
+                    left, right = self.references(name)
+                    pending.extend((right, left))
+                else:
+                    yield kind, name
+
+        def add(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL), truth_plus=0., truth_minus=0.,
+                surprise=-1., symbol=None):
+            left, right = self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1])
+            if (SYMBOL, NULL_CONCEPT) in (left, right):
+                raise ValueError('a null-concept cannot be a relation endpoint')
+            truth_plus, truth_minus = float(truth_plus), float(truth_minus)
+            if any(not math.isfinite(x) or not 0 <= x <= 1 for x in (truth_plus, truth_minus)):
+                raise ValueError('relation trust has two independent lanes in [0, 1]')
+            if not math.isfinite(float(surprise)) or not (surprise == -1. or 0 <= surprise <= 1.):
+                raise ValueError('relation surprise must be unknown or in [0, 1]')
+            for kind, value in (left, right):
+                if kind == RELATION and not self.contains(value):
+                    raise ValueError('relation child must exist before its parent')
+            row = self.find(left, right)
+            self._sort()
+            new = row is None
+            if new:
+                if symbol is not None:
+                    row = int(symbol)
+                elif self.allocate is None:
+                    # find() synchronized the live endpoint index above. Preserve
+                    # first-free order, including holes left by retention.
+                    row = next((cid for cid in range(1, self.capacity)
+                                if cid not in self._endpoints and not self._reserved_handle(cid)), None)
+                    if row is None:
+                        raise OverflowError('LTM1 capacity exhausted; forgetting is required')
+                else:
+                    row = int(self.allocate())
+                if not 0 < row < self.capacity:
+                    raise OverflowError('LTM1 handle exceeds its constructed capacity')
+                if self.contains(row):
+                    raise RuntimeError('a live relation cannot be reassigned')
+                self.refs[row] = self.refs.new_tensor((left[1], right[1]))
+                self.ref_kinds[row] = self.ref_kinds.new_tensor((left[0], right[0]))
+                self.relation_order[len(self)] = row
+                self._write_count(len(self) + 1)
+                self._order_revision = self._topology_revision
+            elif symbol is not None and int(symbol) != row:
+                raise ValueError('a tagged pair already has a different handle')
+            if right[0] == SYMBOL and (left[0] == SYMBOL or right[1] in getattr(self, '_class_rows', ())):
+                # The topology cache compares the original scalar observation
+                # before rounding it into the trust columns.
+                if new or truth_plus > float(self.truth_plus[row]) or truth_minus > float(self.truth_minus[row]):
+                    self._symbol_epoch += 1
+            self.truth_plus[row].clamp_min_(truth_plus)
+            self.truth_minus[row].clamp_min_(truth_minus)
+            from MemoryActivity import written, accessed
+            if new:
+                written(self, row, surprise)
+                self._index_pair(row, left, right)
+                self._index_version = self._topology_revision
+            else:
+                accessed(self, row)
+            return row
+
+        @torch.no_grad()
+        def retain(self, indices):
+            indices = torch.as_tensor(indices, dtype=torch.long, device=self.refs.device)
+            source = getattr(self, '_occurrence_store', None)
+            source = None if source is None else source()
+            temporal = getattr(source, '_temporal_owner', None)
+            if not indices.numel():
+                if temporal is not None and temporal() is not None:
+                    temporal().forget_heads(indices, relations=True)
+                # An expiring trial has no retained dependencies. Reset the
+                # physical rows and publish the known empty order directly.
+                if not len(self):
+                    removed_symbol = False
+                elif self._index_version == self._topology_revision:
+                    removed_symbol = any(right[0] == SYMBOL for _, right in self._endpoints.values())
+                else:
+                    removed_symbol = bool((self.ref_kinds[:, 1] == SYMBOL).any())
+                self._symbol_epoch += int(removed_symbol)
+                for name in self.columns:
+                    getattr(self, name).fill_(-1 if name == 'refs' else 0)
+                self._write_count(0)
+                self.relation_order.fill_(-1)
+                self._clear_index()
+                self._order_revision = self._index_version = self._topology_revision
+                self.__dict__.pop('_transition_rows', None)
+                return
+            selected = set(indices.tolist())
+            if self.__dict__.get('_transition_rows'):
+                self._transition_rows &= selected
+            if len(selected) != len(indices) or not all(self.contains_rows(indices)):
+                raise ValueError('invalid LTM1 retention selection')
+            if any(kind == RELATION and child not in selected for pair in self.reference_pairs(indices).values() for kind, child in pair):
+                raise ValueError('cannot discard a retained relation dependency')
+            if temporal is not None and temporal() is not None and len(indices) < len(self):
+                temporal().forget_heads(indices, relations=True)
+            erase = torch.ones(self.capacity, dtype=torch.bool, device=self.refs.device)
+            erase[indices] = False
+            if bool((erase & self.ref_kinds[:, 1].eq(SYMBOL)).any()):
+                self._symbol_epoch += 1
+            for name in self.columns:
+                getattr(self, name)[erase] = -1 if name == 'refs' else 0
+            self._write_count(len(indices))
+            self._index()
+            self._sort()
+
+        def _save_to_state_dict(self, destination, prefix, keep_vars):
+            """The relations' state, and the marks of the transitions
+            (:meth:`add_transition`), ``transitions`` ``[capacity]``: true at
+            each relation row that is a transition."""
+            super()._save_to_state_dict(destination, prefix, keep_vars)
+            marks = torch.zeros(self.capacity, dtype=torch.bool)
+            rows = sorted(self.__dict__.get('_transition_rows', ()))
+            if rows:
+                marks[torch.tensor(rows, dtype=torch.long)] = True
+            destination[prefix + 'transitions'] = marks
+
+        def _load_from_state_dict(self, state, prefix, *args, **kwargs):
+            import warnings
+            version = state.get(prefix+'layout_version')
+            if version is None or int(version) not in (5, VERSION):
+                raise ValueError('unsupported LTM1 checkpoint layout')
+            # The marks of transitions are restored with the relations they
+            # mark; a checkpoint saved without them marks none.
+            marks = state.pop(prefix+'transitions', None)
+            if marks is not None and tuple(marks.shape) != (self.capacity,):
+                raise ValueError('transition marks differ from construction')
+            self.__dict__.pop('_transition_rows', None)
+            allowed = {*self.columns, 'count', 'layout_version'}
+            for key in tuple(state):
+                if key.startswith(prefix) and key[len(prefix):] not in allowed:
+                    state.pop(key)
+                    warnings.warn('LTM1 checkpoint: dropped retired field or cache '+key[len(prefix):])
+            state[prefix+'layout_version'] = self.layout_version.clone()
+            if prefix+'activity' not in state:
+                state[prefix+'activity'] = torch.where(state[prefix+'ref_kinds'][:,0] != 0,
+                    torch.full_like(self.activity,self.activity_config.default), 0.)
+            for name in self.columns:
+                value = state.get(prefix+name)
+                target = getattr(self, name)
+                if value is None or value.shape != target.shape or value.dtype != target.dtype:
+                    raise ValueError('relation checkpoint column differs from construction')
+            refs, kinds = state[prefix+'refs'], state[prefix+'ref_kinds']
+            occupied = kinds.ne(0).any(-1)
+            valid = ((kinds >= OCCURRENCE) & (kinds <= RELATION)).all(-1)
+            if bool((occupied & ~valid).any()) or bool((~occupied & refs.ne(-1).any(-1)).any()):
+                raise ValueError('invalid restored reference tags')
+            seen = set()
+            for row in occupied.nonzero().flatten().tolist():
+                if row == 0:
+                    raise ValueError('zero is not a relation handle')
+                pair = tuple(self.reference((int(k), int(v))) for k, v in zip(kinds[row], refs[row]))
+                if pair in seen:
+                    raise ValueError('duplicate restored tagged relation')
+                seen.add(pair)
+                if any(k == RELATION and (v >= self.capacity or not bool(occupied[v])) for k, v in pair):
+                    raise ValueError('dangling restored relation reference')
+            if int(occupied.sum()) != int(state.get(prefix+'count', -1)):
+                raise ValueError('relation count disagrees with occupied rows')
+            self.ordered_rows(refs,kinds)
+            for name in ('truth_plus','truth_minus','activity'):
+                values = state[prefix+name]
+                if not bool(torch.isfinite(values).all() & (values >= 0).all() & (values <= 1).all()):
+                    raise ValueError('invalid restored relation '+name)
+            if marks is not None:
+                # A transition is indexed as neither a part nor a kind.
+                marked = (marks.to(device=occupied.device, dtype=torch.bool) & occupied).nonzero().flatten().tolist()
+                if marked:
+                    self.__dict__['_transition_rows'] = set(marked)
+            super()._load_from_state_dict(state, prefix, *args, **kwargs)
+            self.clear_caches()
+            self._symbol_epoch += 1
+            self.rebuild_caches()
+
+        @staticmethod
+        def ordered_rows(refs, kinds):
+            """Topological order for a live slab or an epoch snapshot."""
+            rows = kinds[:, 0].ne(0).nonzero().flatten()
+            children = {row: [v for k, v in pair if k == RELATION]
+                        for row, pair in LTM1._read_pairs(refs, kinds, rows).items()}
+            visiting, visited, ordered = set(), set(), []
+            for root in children:
+                pending = [(root, False)]
+                while pending:
+                    row, finished = pending.pop()
+                    if finished:
+                        visiting.remove(row)
+                        visited.add(row)
+                        ordered.append(row)
+                    elif row in visiting:
+                        raise ValueError('cyclic relation reference')
+                    elif row not in visited:
+                        if row not in children:
+                            raise ValueError('dangling relation reference')
+                        visiting.add(row)
+                        pending.append((row, True))
+                        pending.extend((value, False) for value in children[row])
+            return ordered
+
+
+        @torch.no_grad()
+        def _sort(self):
+            """Keep the constructed order slab in dependency order; handles stay stable."""
+            if self._order_revision == self._topology_revision:
+                return
+            ordered = self.ordered_rows(self.refs, self.ref_kinds)
+            self.relation_order.fill_(-1)
+            if ordered:
+                self.relation_order[:len(ordered)] = self.relation_order.new_tensor(ordered)
+            self._order_revision = self._topology_revision
+
+
+        @staticmethod
+        def _read_pairs(refs, kinds, rows):
+            # One transfer for both tagged endpoints and the row they belong to.
+            packed = torch.cat((rows[:, None], kinds[rows], refs[rows]), dim=1)
+            return {row: ((ka, a), (kb, b)) for row, ka, kb, a, b in packed.tolist()}
+
+        def reference_pairs(self, rows):
+            """Read the requested handles, preserving their order, including after reuse."""
+            if torch.is_tensor(rows):
+                rows = rows.tolist()
+            if self._index_version == self._topology_revision:
+                try:
+                    return {i: self._endpoints[i] for i in rows}
+                except KeyError:
+                    raise IndexError('unavailable relation') from None
+            handles = torch.as_tensor(rows, dtype=torch.long, device=self.refs.device)
+            if not all(self.contains_rows(rows)):
+                raise IndexError('unavailable relation')
+            return self._read_pairs(self.refs, self.ref_kinds, handles)
+
+        def reference_if_present(self, row):
+            """A bounded traversal may reach a symbol that is not a relation."""
+            row = int(row)
+            if self._index_version == self._topology_revision:
+                return self._endpoints.get(row)
+            if not self.contains(row):
+                return None
+            return tuple(zip(self.ref_kinds[row].tolist(), self.refs[row].tolist()))
+
+        def references(self, row):
+            pair = self.reference_if_present(row)
+            if pair is None:
+                raise IndexError('unavailable relation')
+            return pair
+
+        def indices(self):
+            return self.ref_kinds[:, 0].ne(0).nonzero().flatten()
+
+        def contains_rows(self, rows):
+            if self._index_version == self._topology_revision:
+                rows = rows.tolist() if torch.is_tensor(rows) else rows
+                return [i in self._endpoints for i in rows]
+            handles = torch.as_tensor(rows, dtype=torch.long, device=self.refs.device)
+            admitted = (handles > 0) & (handles < self.capacity)
+            return (admitted & self.ref_kinds[handles.clamp(0, self.capacity-1)].ne(0).all(-1)).tolist()
+
+        def contains(self, row):
+            row = int(row)
+            if self._index_version == self._topology_revision:
+                return row in self._endpoints
+            return 0 < row < self.capacity and bool(self.ref_kinds[row].ne(0).all())
+
+        def find(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL)):
+            self._index()
+            return self._pairs.get((self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1])))
+
+
+        def parts(self, whole):
+            self._index()
+            values = tuple(self._parts.get(self.reference(whole), ()))
+            return values if isinstance(whole, tuple) else tuple(v for k, v in values if k == SYMBOL)
+
+
+        def wholes(self, part):
+            self._index()
+            values = tuple(self._wholes.get(self.reference(part), ()))
+            return values if isinstance(part, tuple) else tuple(v for k, v in values if k == SYMBOL)
+
+
+        def rows_referencing(self, kind, value):
+            self._index()
+            return tuple(self._references.get(self.reference(value, kind), ()))
+
+
+        def stratum(self, row):
+            return 2 if any(kind == RELATION for kind, _ in self.references(row)) else 1
+
+
+        def remove(self, part, whole):
+            row = self.find(part, whole)
+            if row is not None:
+                self.retain([i for i in self.indices().tolist() if i != row])
+
+
+        def remove_symbol(self, symbol):
+            removed = set(self.rows_referencing(SYMBOL, symbol))
+            if self.contains(symbol):
+                removed.add(int(symbol))
+            pending = list(removed)
+            while pending:
+                for parent in self.rows_referencing(RELATION, pending.pop()):
+                    if parent not in removed:
+                        removed.add(parent); pending.append(parent)
+            self.retain([i for i in self.indices().tolist() if i not in removed])
+
+
+        def row(self, index):
+            if not self.contains(index):
+                raise IndexError('unavailable relation')
+            return {name: getattr(self, name)[int(index)] for name in self.columns}
+
+
+        def readings(self, index, types):
+            left_ref, right_ref = self.references(index)
+            left, right = set(types(left_ref)), set(types(right_ref))
+            readings = []
+            if 'situation' in left and 'situation' in right:
+                readings.append('conditional')
+            if 'situation' in left and 'speech_individual' in right:
+                readings.append('attribution')
+            if left_ref != right_ref and 'object' in left and 'word' in right:
+                readings.append('definition')
+            if 'kind' in left and 'kind' in right:
+                readings.append('subsumption')
+            if 'singleton' in right and 'definition' not in readings:
+                readings.append('equality')
+            if 'spatial' in left and 'spatial' in right:
+                readings.append('part')
+            return tuple(readings)
+
+IdeaRows = Memory.Ideas
+LTM1 = Memory.Relations
+
+
+class ShortTermMemory(Memory, Layer):
+    memory_tier = 'stm'
     """Runtime idea stack plus shift/reduce scorer for ConceptualSpace.
 
     Newest ideas live at slot 0; capacity defaults to 8 and is configurable
@@ -1069,6 +2348,32 @@ class ShortTermMemory(MemoryStore, Layer):
     """
 
     DEFAULT_CAPACITY = 8
+
+    @property
+    def m0(self):
+        return self._thought_stores
+
+    @property
+    def m1(self):
+        return tuple(store.parts for row in self._thought_stores for store in row)
+
+    @torch.no_grad()
+    def reserve_pending_ids(self, pool_capacity, device=None):
+        cap = int(pool_capacity)
+        dev = self._live_buffer.device if device is None else torch.device(device)
+        if self.pending_ids.shape != (cap,) or self.pending_ids.device != dev:
+            self.register_buffer('pending_ids', torch.full((cap,), -1, dtype=torch.long, device=dev), persistent=False)
+        return self.pending_ids
+
+    @torch.no_grad()
+    def reserve_sentence_seen_rows(self, seen_cap, batch=None, device=None):
+        cap = int(seen_cap)
+        b = int(self._active_batch if batch is None else batch)
+        dev = self._live_buffer.device if device is None else torch.device(device)
+        cur = self.__dict__.get('_buffers', {}).get('_sentence_seen_rows')
+        if cur is None or cur.shape != (b, cap) or cur.device != dev:
+            self.register_buffer('_sentence_seen_rows', torch.full((b, cap), -1, dtype=torch.long, device=dev), persistent=False)
+        return self._sentence_seen_rows
 
     def reserve_look_history(self, like, streams, budget):
         """Reserve the initial STM columns from which each candidate takes its own copy."""
@@ -1126,6 +2431,10 @@ class ShortTermMemory(MemoryStore, Layer):
         self.register_buffer('_chunk_prop_slab', None, persistent=False)
         self.register_buffer('_chunk_prop_count', None, persistent=False)
         self._thought_contents = tuple((None,) * nodes for _ in range(batch))
+        _mtm_cap = int(TheXMLConfig.space('ConceptualSpace', 'mtmCapacity', default=64) or 64)
+        self.register_buffer('pending_ids', torch.full((_mtm_cap,), -1, dtype=torch.long), persistent=False)
+        self.register_buffer('_sentence_seen_rows', torch.empty((batch, 0), dtype=torch.long), persistent=False)
+        object.__setattr__(self, '_thought_slot_live', torch.zeros((batch, nodes), dtype=torch.bool, device='cpu'))
         from ThoughtStrata import construct
         object.__setattr__(self, '_thought_stores', construct(batch, nodes, concept_dim,
             episodic_concepts=int(TheXMLConfig.space('SymbolSpace', 'episodicConcepts', 4)),
@@ -1160,6 +2469,11 @@ class ShortTermMemory(MemoryStore, Layer):
         self.register_buffer('_chunk_prop_count', None, persistent=False)
         self._thought_contents = tuple((None,) * nodes for _ in range(batch))
         self._empty_look_history = None
+        if hasattr(self, '_sentence_seen_rows') and self._sentence_seen_rows is not None:
+            cap = int(self._sentence_seen_rows.shape[1])
+            self.register_buffer('_sentence_seen_rows', torch.full(
+                (batch, cap), -1, dtype=torch.long, device=dev), persistent=False)
+        object.__setattr__(self, '_thought_slot_live', torch.zeros((batch, nodes), dtype=torch.bool, device='cpu'))
         from ThoughtStrata import construct
         stores = construct(
             batch, nodes, self._init_concept_dim,
@@ -1387,6 +2701,9 @@ class ShortTermMemory(MemoryStore, Layer):
             self._assign_live(self, '_live_'+name, value.detach().to(device=device, dtype=target))
         gate = torch.ones(batch, dtype=torch.bool, device=self._buffer.device)
         self.set_state(STMChunks.soft_reset_rows(self.state, gate))
+        if not torch.compiler.is_compiling():
+            from ThoughtChunks import _init_meta_cache
+            _init_meta_cache(self, self.state, batch)
         from ClauseScope import ClauseScope
         self._clause_state = ClauseScope.reset(self._clause_state[:batch].to(self._buffer.device), gate)
 
@@ -1742,17 +3059,45 @@ class ShortTermMemory(MemoryStore, Layer):
     def is_empty(self, b):
         return self.size(b) == 0
 
+    def m0_fields(self):
+        """Slice of batched STM state belonging to M0 (ideas and scalar metadata)."""
+        state = self.state
+        return {name: state[i] for i, name in enumerate(STMChunks.FIELDS) if name in STMChunks.M0_FIELDS}
+
+    def m1_fields(self):
+        """Slice of batched STM state belonging to M1 (tree/vine topology and relations)."""
+        state = self.state
+        return {name: state[i] for i, name in enumerate(STMChunks.FIELDS) if name in STMChunks.M1_FIELDS}
+
+    @property
+    def thought_m0_stores(self):
+        return tuple(tuple(row.m0_of(p) for p in range(len(row)) if p in row._made)
+                     for row in self._thought_stores[:self._active_batch])
+
+    @property
+    def thought_m1_stores(self):
+        return tuple(tuple(row.m1_of(p) for p in range(len(row)) if p in row._made)
+                     for row in self._thought_stores[:self._active_batch])
+
+    def mark_thought_slot(self, row, index, live=True):
+        live_t = self.__dict__.get('_thought_slot_live')
+        if live_t is not None and 0 <= int(row) < live_t.shape[0] and 0 <= int(index) < live_t.shape[1]:
+            live_t[int(row), int(index)] = bool(live)
+
     def clear(self, b=None, *, hard=True):
         if hard and hasattr(self, 'strata'):
             self.strata.clear(b)
         if hard:
             contents = list(self._thought_contents)
+            live_t = self.__dict__.get('_thought_slot_live')
             for row in range(self._init_batch) if b is None else (b,):
                 for store in self._thought_stores[row]:
                     store.expire()
                 # Epoch time can repeat in a different chunk seat. Expired
                 # views must leave with their stores, not match that new tick.
                 contents[row] = (None,) * self.nodes
+                if live_t is not None and 0 <= row < live_t.shape[0]:
+                    live_t[row].zero_()
             self._thought_contents = tuple(contents)
         gate = torch.ones(self._active_batch, dtype=torch.bool, device=self._buffer.device) if b is None else (
             torch.arange(self._active_batch, device=self._buffer.device) == int(b))
@@ -1761,6 +3106,43 @@ class ShortTermMemory(MemoryStore, Layer):
         self.set_state(state)
         from ClauseScope import ClauseScope
         self._clause_state = ClauseScope.reset(self.ensure_clause_state(), gate)
+
+    @torch.no_grad()
+    def export_m0_m1(self, stream=0, *, capacity=None):
+        """Materialize stream ``stream``'s held STMChunks tree as canonical (STM0, STM1)."""
+        s = int(stream)
+        if not 0 <= s < self._active_batch:
+            raise IndexError(f'STM stream {s} out of range [0, {self._active_batch})')
+        state = self.state
+        held = STMChunks.held(state)[s]
+        nodes = [int(n) for n in held.nonzero(as_tuple=False).flatten().tolist()]
+        width = int(self._live_buffer.shape[-1])
+        cap = max(1, len(nodes)) if capacity is None else max(1, int(capacity))
+        dev, dtype = self._live_buffer.device, self._live_buffer.dtype
+        stm0 = STM0(width, cap, relation_capacity=max(2, 2 * cap + 2)).to(device=dev, dtype=dtype)
+        node_to_name = {}
+        for node in nodes:
+            pair = self._live_chunk_truth[s, node].detach().tolist()
+            ev = (min(1.0, max(0.0, float(pair[0]))), min(1.0, max(0.0, float(pair[1]))))
+            row = stm0.append_idea(self._live_buffer[s, node].detach(), evidence=ev)
+            node_to_name[node] = stm0.row_name(row)
+        for node in nodes:
+            left_node, right_node = (int(x) for x in self._live_chunk_children[s, node].tolist())
+            if left_node in node_to_name and right_node in node_to_name:
+                stm0.parts.add(
+                    (OCCURRENCE, node_to_name[left_node]),
+                    (OCCURRENCE, node_to_name[right_node]),
+                    truth_plus=1.0,
+                )
+            elif left_node in node_to_name:
+                op = int(self._live_chunk_operator[s, node])
+                right_ref = (
+                    (SYMBOL, op)
+                    if op > 0 and op != NULL_CONCEPT
+                    else (OCCURRENCE, node_to_name[node])
+                )
+                stm0.parts.add((OCCURRENCE, node_to_name[left_node]), right_ref, truth_plus=1.0)
+        return stm0, stm0.parts
 
 @dataclass(frozen=True)
 class Name:
@@ -2114,7 +3496,58 @@ class _AccessClockTensorMap(collections.abc.MutableMapping):
         return {k: v.copy() for k, v in self._rows.items()}
 
 
-class MediumTermMemory(MemoryStore):
+class _SyncedLedgerDict(dict):
+    """Host dictionary view that marks MTM's M0/M1 ledgers dirty on mutation."""
+
+    def __init__(self, initial=(), *, owner=None, **kwargs):
+        super().__init__(initial, **kwargs)
+        object.__setattr__(self, '_mtm_owner', None if owner is None else weakref.ref(owner))
+
+    def _dirty(self):
+        ref = self.__dict__.get('_mtm_owner')
+        owner = None if ref is None else ref()
+        if owner is not None:
+            owner.mark_ledgers_dirty()
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self._dirty()
+
+    def __delitem__(self, key):
+        super().__delitem__(key)
+        self._dirty()
+
+    def pop(self, key, *args):
+        res = super().pop(key, *args)
+        self._dirty()
+        return res
+
+    def popitem(self):
+        res = super().popitem()
+        self._dirty()
+        return res
+
+    def clear(self):
+        super().clear()
+        self._dirty()
+
+    def setdefault(self, key, default=None):
+        missing = key not in self
+        res = super().setdefault(key, default)
+        if missing:
+            self._dirty()
+        return res
+
+    def update(self, *args, **kwargs):
+        super().update(*args, **kwargs)
+        self._dirty()
+
+    def __deepcopy__(self, memo):
+        return copy.deepcopy(dict(self), memo)
+
+
+class MediumTermMemory(Memory):
+    memory_tier = 'mtm'
     """References form a path across kept closes; values are computed on read.
 
     The pool owns membership and recorded action operands, never a second
@@ -2127,15 +3560,16 @@ class MediumTermMemory(MemoryStore):
             raise ValueError('mtmCapacity must be positive')
         if type(horizon) is not int or horizon < 1:
             raise ValueError('mtmHorizon must be positive')
+        super().__init__()
         self.capacity = int(capacity)
         self.horizon = horizon
         self._close_ticks = _StreamClockTensorMap()
         self._access_clocks = _AccessClockTensorMap(capacity=self.capacity)
-        self.entries = {}
-        self.names = {}
-        self.pending = {}
+        self._entries = _SyncedLedgerDict(owner=self)
+        self._names = _SyncedLedgerDict(owner=self)
+        self._pending = _SyncedLedgerDict(owner=self)
         self.pending_step = 0
-        self._placement_contexts = {}
+        self._placement_contexts_map = _SyncedLedgerDict(owner=self)
         self.field_width = min(256, int(n_vectors)) if field_width is None else int(field_width)
         # The parthood bar (conceptMatchPart) is set by the owner from the
         # model's configuration; a pool without one matches only by the
@@ -2143,16 +3577,262 @@ class MediumTermMemory(MemoryStore):
         self.match_part = None if match_part is None else float(match_part)
         self.mint_count = int(mint_count)
         # The readings of each form not yet nominated, by reading.
-        self.sightings = {}
+        self._sightings = _SyncedLedgerDict(owner=self)
         if (self.field_width < 1 or self.mint_count < 1
                 or (self.match_part is not None and not 0 < self.match_part <= 1)):
             raise ValueError('invalid familiar-tier construction bounds')
         self.candidate_counter = 0
+        self._ledger_dirty = False
         # One reserved id for each possible unpromoted MTM token. These lie
         # beyond nVectors, never in the codebook, and are reused only after
         # their owner expires or acquires a durable symbol.
-        self.transient_ids = torch.arange(int(n_vectors), int(n_vectors)+self.capacity, dtype=torch.long, device='cpu')
-        self.transient_used = torch.zeros(self.capacity, dtype=torch.bool, device='cpu')
+        self.register_buffer('transient_ids', torch.arange(int(n_vectors), int(n_vectors)+self.capacity, dtype=torch.long, device='cpu'), persistent=False)
+        self.register_buffer('transient_used', torch.zeros(self.capacity, dtype=torch.bool, device='cpu'), persistent=False)
+        object.__setattr__(self, '_token_ideas', MTM0(max(1, WHERE_WIRES), self.capacity, percept_width=0, relation_capacity=max(64, 4 * self.capacity)))
+        object.__setattr__(self, '_token_relations', Memory.Relations(max(64, 4 * self.capacity)))
+        object.__setattr__(self, '_pending_relations', Memory.Relations(max(64, 2 * self.capacity)))
+        object.__setattr__(self, '_sighting_relations', Memory.Relations(max(64, 4 * self.capacity)))
+        object.__setattr__(self, '_placement_ideas', MTM0(max(1, WHERE_WIRES), max(16, self.capacity), percept_width=0, relation_capacity=8))
+
+    @property
+    def entries(self):
+        return self._entries
+
+    @entries.setter
+    def entries(self, value):
+        self._entries = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    @property
+    def names(self):
+        return self._names
+
+    @names.setter
+    def names(self, value):
+        self._names = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    @property
+    def pending(self):
+        return self._pending
+
+    @pending.setter
+    def pending(self, value):
+        self._pending = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    @property
+    def sightings(self):
+        return self._sightings
+
+    @sightings.setter
+    def sightings(self, value):
+        self._sightings = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    @property
+    def _placement_contexts(self):
+        return self._placement_contexts_map
+
+    @_placement_contexts.setter
+    def _placement_contexts(self, value):
+        self._placement_contexts_map = value if isinstance(value, _SyncedLedgerDict) and value.__dict__.get('_mtm_owner') and value.__dict__['_mtm_owner']() is self else _SyncedLedgerDict(value, owner=self)
+        self._ledger_dirty = True
+
+    def _apply(self, fn):
+        # Keep host transient bookkeeping tensors pinned to CPU across model.to(device).
+        saved = (self._buffers.get('transient_ids'), self._buffers.get('transient_used'))
+        self._buffers['transient_ids'] = None
+        self._buffers['transient_used'] = None
+        try:
+            return super()._apply(fn)
+        finally:
+            self._buffers['transient_ids'] = saved[0]
+            self._buffers['transient_used'] = saved[1]
+
+    @property
+    def m0(self):
+        return self.__dict__.get('_staged_ideas')
+
+    @property
+    def m0_tokens(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_token_ideas')
+
+    @property
+    def m0_placements(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_placement_ideas')
+
+    @property
+    def m1(self):
+        return self.__dict__.get('_candidate_relations')
+
+    @property
+    def m1_pairs(self):
+        return self.__dict__.get('_candidate_pairs')
+
+    @property
+    def m1_tokens(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_token_relations')
+
+    @property
+    def m1_pending(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_pending_relations')
+
+    @property
+    def m1_sightings(self):
+        self._ensure_mtm_ledgers()
+        return self.__dict__.get('_sighting_relations')
+
+    def mark_ledgers_dirty(self):
+        self._ledger_dirty = True
+
+    def _ensure_mtm_ledgers(self):
+        if self.__dict__.get('_ledger_dirty', False):
+            self._sync_mtm_ledgers()
+
+    @staticmethod
+    def _reset_relations_ledger(rel, needed):
+        cap_needed = max(64, int(needed))
+        if rel is None or rel.capacity < cap_needed:
+            return Memory.Relations(max(cap_needed, 2 * (0 if rel is None else rel.capacity)))
+        if len(rel):
+            rel.retain(())
+        return rel
+
+    @torch.no_grad()
+    def _sync_mtm_ledgers(self):
+        """Mirror MTM entries, names, pending, sightings and placements into canonical MTM0/MTM1 tables."""
+        entries = self._entries
+        names = self._names
+        pending = self._pending
+        sightings = self._sightings
+        placements = self._placement_contexts_map
+
+        # 1. MTM0 token ideas table.
+        ideas = self.__dict__.get('_token_ideas')
+        needed_tokens = max(1, len(entries))
+        if ideas is None or ideas.capacity < needed_tokens:
+            ideas = MTM0(max(1, WHERE_WIRES), max(needed_tokens, self.capacity, 2 * (0 if ideas is None else ideas.capacity)),
+                         percept_width=0, relation_capacity=max(64, 4 * needed_tokens))
+            object.__setattr__(self, '_token_ideas', ideas)
+        elif len(ideas):
+            ideas.reset()
+        row_keys = {}
+        for row_i, (token_key, entry) in enumerate(entries.items()):
+            row_keys[token_key] = row_i
+            if torch.is_tensor(entry.where) and entry.where.numel():
+                vec = entry.where.detach().to('cpu', dtype=ideas.slots.dtype).reshape(-1)
+                ideas.slots[row_i].zero_()
+                take = min(vec.numel(), ideas.nDim)
+                ideas.slots[row_i, :take].copy_(vec[:take])
+            else:
+                ideas.slots[row_i].zero_()
+            ideas.trust[row_i] = 0.0 if entry.pending else 1.0
+            ideas.activity[row_i] = float(entry.count)
+            ideas.row_names[row_i] = row_i
+            sym_ref = entry.kind if (entry.kind is not None and 0 < int(entry.kind) != NULL_CONCEPT) else (
+                entry.symbol if (entry.symbol is not None and 0 < int(entry.symbol) != NULL_CONCEPT) else None)
+            ideas.referent[row_i, 0] = SYMBOL if sym_ref is not None else 0
+            ideas.referent[row_i, 1] = int(sym_ref) if sym_ref is not None else -1
+        ideas._write_count(len(entries))
+        ideas.clear_caches()
+        ideas.token_rows = row_keys
+
+        # 2. MTM1 token typing, promotion, and occurrence->token name edges.
+        rel = self._reset_relations_ledger(self.__dict__.get('_token_relations'), len(entries) * 2 + len(names) + 8)
+        object.__setattr__(self, '_token_relations', rel)
+        for entry in entries.values():
+            anchor = entry.transient if entry.transient is not None else entry.symbol
+            if anchor is None:
+                continue
+            anchor_id = int(anchor)
+            if anchor_id <= 0 or anchor_id == NULL_CONCEPT:
+                continue
+            if entry.kind is not None:
+                kind_id = int(entry.kind)
+                if kind_id > 0 and kind_id != NULL_CONCEPT:
+                    rel.add((SYMBOL, anchor_id), (SYMBOL, kind_id), truth_plus=1.0)
+            if entry.transient is not None and entry.symbol is not None:
+                sym_id = int(entry.symbol)
+                if sym_id > 0 and sym_id != NULL_CONCEPT:
+                    rel.add((SYMBOL, anchor_id), (SYMBOL, sym_id), truth_plus=1.0)
+        for occ_addr, name_obj in names.items():
+            if not (isinstance(occ_addr, tuple) and len(occ_addr) == 3 and isinstance(occ_addr[2], int) and occ_addr[2] >= 0):
+                continue
+            token_entry = entries.get(name_obj.token)
+            anchor = None if token_entry is None else (
+                token_entry.transient if token_entry.transient is not None else token_entry.symbol)
+            if anchor is None:
+                continue
+            anchor_id = int(anchor)
+            if 0 < anchor_id != NULL_CONCEPT:
+                rel.add((OCCURRENCE, int(occ_addr[2])), (SYMBOL, anchor_id),
+                        ref_kinds=(OCCURRENCE, SYMBOL), truth_plus=1.0)
+
+        # 3. MTM1 pending ledger.
+        p_rel = self._reset_relations_ledger(self.__dict__.get('_pending_relations'), len(pending) + 8)
+        object.__setattr__(self, '_pending_relations', p_rel)
+        p_offset = max([int(ref[2]) for ref in pending if isinstance(ref, tuple) and len(ref) == 3 and isinstance(ref[2], int) and ref[2] >= 0], default=-1) + 1
+        next_p = p_offset
+        for ref, (step, _meaning) in pending.items():
+            if isinstance(ref, tuple) and len(ref) == 3 and isinstance(ref[2], int) and ref[2] >= 0:
+                occ_id = int(ref[2])
+            else:
+                occ_id = next_p
+                next_p += 1
+            p_rel.add((OCCURRENCE, occ_id), (SYMBOL, max(1, int(step) + 1)),
+                      ref_kinds=(OCCURRENCE, SYMBOL), truth_plus=1.0)
+
+        # 4. MTM1 sightings ledger.
+        live_sightings = [(k, v) for k, v in sightings.items() if v]
+        s_rel = self._reset_relations_ledger(self.__dict__.get('_sighting_relations'), len(live_sightings) + 8)
+        object.__setattr__(self, '_sighting_relations', s_rel)
+        s_offset = max([int(k) for k, _ in live_sightings if isinstance(k, int) and not isinstance(k, bool) and k > 0], default=0) + 1
+        next_s = s_offset
+        for k, readings in live_sightings:
+            if isinstance(k, int) and not isinstance(k, bool) and k > 0:
+                key_id = int(k)
+            else:
+                key_id = next_s
+                next_s += 1
+            s_rel.add((SYMBOL, key_id), (SYMBOL, len(readings)), truth_plus=1.0)
+
+        # 5. MTM0 placement contexts ledger.
+        p_ideas = self.__dict__.get('_placement_ideas')
+        needed_places = max(1, len(placements))
+        if p_ideas is None or p_ideas.capacity < needed_places:
+            p_ideas = MTM0(max(1, WHERE_WIRES), max(16, needed_places, 2 * (0 if p_ideas is None else p_ideas.capacity)),
+                           percept_width=0, relation_capacity=8)
+            object.__setattr__(self, '_placement_ideas', p_ideas)
+        elif len(p_ideas):
+            p_ideas.reset()
+        for row_i, (batch_idx, (_ctx, pkey)) in enumerate(sorted(placements.items())):
+            p_ideas.slots[row_i].zero_()
+            p_ideas.trust[row_i] = 1.0
+            p_ideas.activity[row_i] = 1.0
+            p_ideas.row_names[row_i] = int(batch_idx) if isinstance(batch_idx, int) and batch_idx >= 0 else row_i
+            if isinstance(pkey, int) and not isinstance(pkey, bool) and 0 < pkey != NULL_CONCEPT:
+                p_ideas.referent[row_i, 0] = SYMBOL
+                p_ideas.referent[row_i, 1] = int(pkey)
+            else:
+                p_ideas.referent[row_i, 0] = 0
+                p_ideas.referent[row_i, 1] = -1
+        p_ideas._write_count(len(placements))
+        p_ideas.clear_caches()
+        self._ledger_dirty = False
+
+    @torch.no_grad()
+    def _sync_token_relations(self):
+        """Synchronize MTM token, name, pending, sighting, and placement M0/M1 tables."""
+        self.mark_ledgers_dirty()
+
+    @property
+    def pair_relations(self):
+        return self.__dict__.get('_candidate_pairs')
 
     @property
     def closes(self):
@@ -2211,9 +3891,9 @@ class MediumTermMemory(MemoryStore):
         inventory = int(self.transient_ids[0])
         dtype = torch.float32 if device.type == 'mps' else torch.float64
         if base is None:
-            self._candidate_relations = MTM1(room, strength=self.penalty(), inventory=inventory, things=things).to(
-                device=device, dtype=dtype)
-            self._candidate_pairs = MTMPairRows(room, strength=self.penalty()).to(device=device, dtype=dtype)
+            object.__setattr__(self, '_candidate_relations', MTM1(room, strength=self.penalty(), inventory=inventory, things=things).to(
+                device=device, dtype=dtype))
+            object.__setattr__(self, '_candidate_pairs', MTMPairRows(room, strength=self.penalty()).to(device=device, dtype=dtype))
             for pool in (self._candidate_pairs, self._candidate_relations):
                 pool._remember_count(0)
         else:
@@ -2230,7 +3910,7 @@ class MediumTermMemory(MemoryStore):
             staged = StagedIdeas(durable.nDim, durable.capacity, content_width=durable.content_width,
                 percept_width=durable.percept_width, relation_capacity=2,
                 episodic_concepts=durable.episodic_capacity).to(durable.slots)
-            self._staged_ideas = staged
+            object.__setattr__(self, '_staged_ideas', staged)
         elif ((staged.nDim, staged.percept_width, staged.episodic_capacity) !=
               (durable.nDim, durable.percept_width, durable.episodic_capacity)):
             raise ValueError('staged ideas disagree with the destination layout')
@@ -2333,10 +4013,11 @@ class MediumTermMemory(MemoryStore):
             # A thought's constituent can be a view of an expiring STM
             # store. Pending grammar owns its values, not that store or
             # the operator modules of a trial's extension tree.
+            flags = value.role_mask_flags()
             return ConceptualMeaning(value.roles.detach().clone(),
-                value.role_mask.detach().clone(), **value.metadata(),
+                flags, **value.metadata(),
                 constituents=tuple(owned(child) for child in value.constituents))
-        self.pending[reference]=(self.pending_step,replace(owned(meaning),bindings=marks))
+        self.pending[reference]=(self.pending_step,owned(meaning).annotated(bindings=marks))
 
     def pending_meaning(self,reference,value):
         pending=self.pending.get(reference)
@@ -2361,8 +4042,11 @@ class MediumTermMemory(MemoryStore):
     def _where(where, previous=None):
         if where is None:
             return torch.zeros(WHERE_WIRES) if previous is None else MemoryStore._snapshot_tensor(previous)
-        if not torch.is_tensor(where) or where.shape != (WHERE_WIRES,) or not torch.isfinite(where).all():
+        if not torch.is_tensor(where) or where.shape != (WHERE_WIRES,):
             raise ValueError('identity where requires a place\'s finite percept coordinates')
+        from Meaning import require_sentence_tensor
+        require_sentence_tensor(torch.isfinite(where).all(),
+                                'identity where requires a place\'s finite percept coordinates')
         return MemoryStore._snapshot_tensor(where)
 
     def promote(self, token, symbol):
@@ -2372,6 +4056,7 @@ class MediumTermMemory(MemoryStore):
         entry = self.entries[key]
         self._release_id(entry)
         self.entries[key] = replace(entry, symbol=int(symbol), transient=None, pending=False)
+        self._sync_token_relations()
         reference = getattr(self, '_owner', None)
         owner = None if reference is None else reference()
         if owner is not None:
@@ -2705,12 +4390,14 @@ class MediumTermMemory(MemoryStore):
                 when=when,
                 pending=entry.pending and pending, where=self._where(where, entry.where))
             self.names[occurrence] = Name(occurrence, reading)
+            self._sync_token_relations()
             return occurrence
         self._room(retain)
         identity = self._allocate_id(transient)
         self.entries[occurrence] = Token((occurrence,), kind, 1, when, (Timeline(()),),
             native=native, pending=pending, transient=identity, where=self._where(where))
         self.names[occurrence] = Name(occurrence, reading)
+        self._sync_token_relations()
         return occurrence
 
     def append_path(self, key, occurrence, *, kind, when, where, stream, order, concept=None):
@@ -2750,6 +4437,7 @@ class MediumTermMemory(MemoryStore):
             pending=entry.pending and kind in (None, NULL_CONCEPT),
             count=entry.count + 1, when=when, where=self._where(where, entry.where))
         self.names[occurrence] = Name(token, reading)
+        self._sync_token_relations()
         return token
 
     def alternative(self, token, *, when, before=None):
@@ -2804,6 +4492,7 @@ class MediumTermMemory(MemoryStore):
         if occurrence in self.entries and (self.entries[occurrence].order is not None or occurrence[:1] == ('collection',)):
             self._release_id(self.entries.pop(occurrence))
             self.accesses.pop(occurrence, None)
+            self._sync_token_relations()
             return
         name = self.names.pop(occurrence, None)
         if name is not None:
@@ -2820,6 +4509,7 @@ class MediumTermMemory(MemoryStore):
                         refinement['alternative_mentions'] if member != occurrence)
                 self.entries[token] = replace(entry, occurrences=tuple(
                     address for address in entry.occurrences if address != occurrence), refinement=refinement)
+            self._sync_token_relations()
     def forget(self, occurrence):
         self._detach(occurrence)
         # One event can witness a subject and an object in different identities.
@@ -2841,6 +4531,7 @@ class MediumTermMemory(MemoryStore):
             self.entries[token] = replace(entry, occurrences=uses, refinement=refinement, timelines=tuple(
                 Timeline(tuple(event for event in timeline.events if event.occurrence != occurrence))
                 for timeline in entry.timelines))
+        self._sync_token_relations()
 
     def merge(self, token, into, *, when):
         """Join a pending object without moving the antecedent's existing uses."""
@@ -2891,6 +4582,7 @@ class MediumTermMemory(MemoryStore):
             retained[stream] = max(count, retained.get(stream, 0))
         self._release_id(previous)
         del self.entries[source]
+        self._sync_token_relations()
         return target
 
     def close(self, store, *, stream=None, references=()):
@@ -2927,6 +4619,7 @@ class MediumTermMemory(MemoryStore):
                 self.entries[key] = replace(entry, readings=readings,
                     count=len(readings) if entry.order is not None else entry.count)
 
+        self._sync_token_relations()
         self._close_staged_ideas(store)
 
     def state(self):
@@ -2992,6 +4685,7 @@ class MediumTermMemory(MemoryStore):
             self.closes, self.accesses = {}, {}
             self.transient_used.zero_()
             self.candidate_counter = 0
+            self._sync_token_relations()
             return
         if not isinstance(state, dict) or state.get('version') not in (8, 9, 10, 11, 12, 13, 14):
             raise ValueError('unsupported MTM transient pool version')
@@ -3143,7 +4837,7 @@ class MediumTermMemory(MemoryStore):
             raise ValueError('identity checkpoint transient assignments are inconsistent')
         staged = (StagedIdeas.restored(state.get('staged_ideas'), self.__dict__.get('_owner'), device)
                   if state['version'] == 14 else None)
-        self._staged_ideas = staged
+        object.__setattr__(self, '_staged_ideas', staged)
         self.transient_used.copy_(used.cpu())
         self.entries, self.names = entries, names
         self.pending = copy.deepcopy(state.get('pending', {}))
@@ -3153,518 +4847,22 @@ class MediumTermMemory(MemoryStore):
         self.migration_report = dict(source=state['version'], target=12,
             dropped_values=sum(len(record['timelines']) for record in state['entries']) if state['version'] < 12 else 0,
             dropped_event_after=sum(len(timeline[0]) for record in state['entries'] for timeline in record['timelines']) if state['version'] < 12 else 0)
+        self._sync_token_relations()
 
 
-class _CountedRows(MemoryStore):
-    """Host topology writers already know the occupied extent they publish."""
-
-    def _init_count(self):
-        self.register_buffer('count', torch.tensor(0, dtype=torch.long))
-        self._remember_count(0)
-
-    def _remember_count(self, value):
-        count = self.count
-        if not torch.compiler.is_compiling() and not count.is_inference():
-            self._count_cache = (count, count._version, value)
-
-    def _write_count(self, value):
-        self.count.fill_(value)
-        self._remember_count(value)
-
-    def _known_count(self):
-        """The published extent, if the tensor has not changed since publication."""
-        if torch.compiler.is_compiling():
-            return None
-        count = self.count
-        cached = self.__dict__.get('_count_cache')
-        if not count.is_inference() and cached is not None and cached[0] is count and cached[1] == count._version:
-            return cached[2]
-        return None
-
-    def __len__(self):
-        value = self._known_count()
-        if value is not None:
-            return value
-        value = int(self.count)
-        self._remember_count(value)
-        return value
-
-
-class IdeaRows(ClauseRows, EntryRead, _CountedRows, Layer):
-    """The common idea read; durability and working syntax have separate owners."""
-    columns = ('slots', 'episodic_concepts', 'episodic_values', 'trust', 'referent', 'activity', 'row_names')
-    caches = ('_observation_revision', '_coordinate_counts', '_coordinate_joint')
-    auxiliary = {'count': 'occupied seats', 'names_issued': 'row names issued',
-        'percept_layout': 'construction geometry', 'truth_schema': 'checkpoint layout',
-        'forget_passes': 'pass count', 'forget_sentences': 'kept sentence count',
-        'forget_last_sentence': 'last scheduled pass', 'forget_pending': 'scheduled pass'}
-
-    def __init__(self, width, capacity, *, percept_width, episodic_concepts=0,
-                 relation_capacity=8192, read_capacity=None, content_width=None,
-                 relation_type=None):
-        super().__init__(width, width)
-        self.nDim, self.capacity = int(width), int(capacity)
-        self.percept_width, self.episodic_capacity = int(percept_width), int(episodic_concepts)
-        if self.capacity <= 0 or not 0 <= self.percept_width <= self.nDim or self.episodic_capacity < 0:
-            raise ValueError('invalid idea construction')
-        self.content_width = self.nDim if content_width is None else int(content_width)
-        self.when_start = self.percept_width-4 if self.percept_width >= WHERE_WIRES+4 else None
-        self.ltm_window = int(TheXMLConfig.get('architecture.ltmWindow', default=1024) if read_capacity is None else read_capacity)
-        if self.ltm_window <= 0:
-            raise ValueError('ltmWindow must be positive')
-        self.register_buffer('slots', torch.zeros(self.capacity,self.nDim))
-        self.register_buffer('episodic_concepts', torch.full((self.capacity,self.episodic_capacity),-1,dtype=torch.long))
-        self._mark_empty_episodes()
-        self.register_buffer('episodic_values', torch.zeros(self.capacity,self.episodic_capacity))
-        self.register_buffer('trust', torch.zeros(self.capacity))
-        self.register_buffer('referent', torch.stack((torch.zeros(self.capacity,dtype=torch.long),
-            torch.full((self.capacity,),-1,dtype=torch.long)), -1))
-        self.register_buffer('activity', torch.zeros(self.capacity))
-        self._init_count()
-        # A row is named by a count of the names issued; its time is the
-        # model's present, stamped in its when band.
-        self.register_buffer('row_names',torch.full((self.capacity,),-1,dtype=torch.long))
-        self.register_buffer('names_issued', torch.tensor(0,dtype=torch.long))
-        self.register_buffer('percept_layout', torch.tensor(self.percept_width,dtype=torch.long))
-        self.register_buffer('truth_schema', torch.tensor(19,dtype=torch.long))
-        for name in ('forget_passes','forget_sentences','forget_last_sentence'):
-            self.register_buffer(name,torch.tensor(0,dtype=torch.long))
-        self.register_buffer('forget_pending',torch.tensor(False))
-        from MemoryActivity import Activity
-        self.activity_config = Activity.from_xml()
-        import weakref
-        object.__setattr__(self,'parts',(LTM1 if relation_type is None else relation_type)(relation_capacity))
-        self.parts._occurrence_store = weakref.ref(self)
-        self.clear_caches()
-
-    def _mark_empty_episodes(self):
-        column = self.episodic_concepts
-        self._empty_episode_version = None if torch.compiler.is_compiling() or column.is_inference() else (weakref.ref(column), column._version)
-
-    def _episode_reserves(self, symbol):
-        """A freshly cleared episode bank cannot reserve a relation name."""
-        if not self.episodic_capacity or not len(self):
-            return False
-        column = self.episodic_concepts
-        if not torch.compiler.is_compiling():
-            empty = self._empty_episode_version
-            if empty is not None and empty[0]() is column and empty[1] == column._version:
-                return False
-        return bool(column[:len(self)].eq(symbol).any())
-
-    def _occupied_names(self):
-        """Rebuild after checkpoint restore, compaction, or external writes."""
-        column = self.row_names
-        cached = self.__dict__.get('_name_cache')
-        if torch.compiler.is_compiling() and cached is not None:
-            return cached
-        n = len(self)
-        if (not torch.compiler.is_compiling() and not column.is_inference() and cached is not None
-                and cached[0] is column and cached[1] == column._version and len(cached[2]) >= n):
-            return cached
-        names = column[:n].tolist() if n else []
-        index = {}
-        for seat, name in enumerate(names):
-            index.setdefault(name, seat)
-        cached = (column, None if torch.compiler.is_compiling() or column.is_inference() else column._version, names, index)
-        self._name_cache = cached
-        return cached
-
-    def _write_name(self, row, name):
-        column, _, names, index = self._occupied_names()
-        column[row] = name
-        if row == len(names) and not torch.compiler.is_compiling() and not column.is_inference():
-            names.append(name)
-            index.setdefault(name, row)
-            self._name_cache = (column, column._version, names, index)
-
-    def row_name(self, row):
-        row = int(row)
-        if 0 <= row < len(self):
-            return self._occupied_names()[2][row]
-        return int(self.row_names[row])
-
-    def index_of_row(self, reference):
-        seat = self._occupied_names()[3].get(int(reference))
-        if torch.compiler.is_compiling():
-            return seat
-        return seat if seat is not None and seat < len(self) else None
-
-    def clear_caches(self):
-        for name in self.caches:
-            setattr(self, name, None)
-
-    def rebuild_caches(self):
-        self._ensure_observations()
-
-    @property
-    def _idea_revision(self):
-        return id(self.slots), self.slots._version, id(self.referent), self.referent._version, len(self)
-
-    def _observation_order(self, owner, pair):
-        reference = self._decode_referent(*pair)
-        return 0 if reference is None or owner is None else max(0,owner._concept_source_order(reference))
-
-    def _ensure_observations(self):
-        if self._observation_revision == self._idea_revision:
-            return
-        support = (self.slots[:len(self)].detach() >= .3).float()
-        owner = self.owner()
-        count = 1 if owner is None else len(owner._order_caps())
-        if owner is None:
-            orders = self.referent.new_zeros(len(self))
-        else:
-            orders = self.referent.new_tensor([self._observation_order(owner, pair)
-                for pair in self.referent[:len(self)].tolist()])
-        separate = support[None] * (torch.arange(count,device=support.device)[:,None] == orders)[...,None]
-        self._coordinate_counts = separate.sum(1)
-        self._coordinate_joint = separate.transpose(1,2) @ separate
-        self._observation_revision = self._idea_revision
-
-    def coordinate_exclusion_mask(self, start=0, *, order=None):
-        """Pairs with eight disjoint observations on each side, in the owner's coordinates."""
-        self._ensure_observations()
-        if len(self) < 16 or (order is not None and not 0 <= order < len(self._coordinate_counts)):
-            return None
-        eligible = self._coordinate_counts >= 8
-        joint = self._coordinate_joint
-        if order is not None:
-            eligible, joint = eligible[order], joint[order]
-        eligible[..., :int(start)] = False
-        return eligible[..., :, None] & eligible[..., None, :] & (joint == 0)
-
-    def coordinate_exclusions(self, start=0, *, order=None):
-        """Enumerate the observed pairs once for callers that need named coordinates."""
-        mask = self.coordinate_exclusion_mask(start, order=order)
-        return () if mask is None else tuple(map(tuple, mask.triu(1).nonzero().tolist()))
-
-    def _append_cache_state(self):
-        return self._observation_revision == self._idea_revision
-
-    def _append_cached(self, row, valid, reference):
-        if valid:
-            support = (self.slots[row].detach() >= .3).float()
-            order = self._observation_order(self.owner(), reference)
-            self._coordinate_counts[order].add_(support)
-            self._coordinate_joint[order].add_(support[:, None] * support[None, :])
-            self._observation_revision = self._idea_revision
-
-    def validate_referents(self, state, prefix, names):
-        count = int(state[prefix+'count'])
-        refs = state[prefix+'referent']
-        if not 0 <= count <= self.capacity or refs.shape != self.referent.shape:
-            raise ValueError('invalid idea referent checkpoint column')
-        kinds, values = refs[:count].unbind(-1)
-        valid = ((values == -1) & (kinds == 0)) | ((kinds == SYMBOL) & (values > 0))
-        valid |= (kinds == OCCURRENCE) & torch.isin(values, names[:count].to(values))
-        if not bool(valid.all()):
-            raise ValueError('idea referent names an unavailable occurrence or concept')
-
-    @property
-    def time(self):
-        return self.slots[:,:0] if self.when_start is None else self.slots[:,self.when_start:self.when_start+4]
-
-    def owner(self):
-        ref = self.__dict__.get('_concept_owner')
-        return None if ref is None else ref()
-
-    def referent_of(self, index):
-        return self._decode_referent(*self.referent[int(index)].tolist())
-
-    def _decode_referent(self, tag, value):
-        return ('sym',value) if tag == SYMBOL else ('ltm',self.address_domain,value) if tag == OCCURRENCE else None
-
-    def order_of_row(self, row, seen=None, *, reference=Ellipsis):
-        if reference is Ellipsis:
-            reference = self.referent_of(row)
-        owner = self.owner()
-        if reference is None and owner is not None:
-            pending = owner.mtm.pending.get(self.occurrence_of(row))
-            if pending is not None:
-                meaning = pending[1]
-                marks = dict(meaning.bindings)
-                reference = marks.get('_identity') or meaning.role_refs[0]
-                forward = marks.get('_forward_references', ())
-                if reference is None and len(forward) == 1 and forward[0][0] == 0:
-                    reference = ('sym', forward[0][1])
-        if reference is None:
-            return 0
-        seen = set() if seen is None else set(seen)
-        name = ('occurrence', self.address_domain, self.row_name(row))
-        if name in seen:
-            return -1
-        seen.add(name)
-        if reference[0] == 'ltm':
-            target = self.location(reference)
-            return -1 if target is None else self.order_of_row(target,seen)
-        return 0 if owner is None else owner._concept_allocator.order_of(reference[1], seen)
-
-    def occurrence_of(self, index):
-        if isinstance(index,tuple) and index[:1] == ('sym',):
-            return index
-        if not 0 <= int(index) < len(self):
-            raise IndexError('unavailable idea')
-        return ('ltm',self.address_domain,self.row_name(index))
-
-    def raw_meaning_of(self, index):
-        if isinstance(index,tuple):
-            return self.part_row(index[1])['meaning']
-        if not 0 <= int(index) < len(self):
-            raise IndexError('unavailable idea')
-        return self._idea_description(index, self.referent_of(index))
-
-    def _idea_description(self, index, reference):
-        return ConceptualMeaning.from_description(self.slots[int(index)].detach(),
-            role_refs=(reference, None, None), sentence_kind='idea')
-
-    def meaning_of(self, index):
-        value = self.raw_meaning_of(index)
-        return self.read_reference_bindings(index,value)
-
-    @staticmethod
-    def _idea_evidence(value):
-        return max(value, 0.), max(-value, 0.)
-
-    def evidence_of(self, index):
-        return self._idea_evidence(float(self.trust[int(index)]))
-
-    def sentence_row(self, index):
-        """The retained meaning, order and evidence consumed at sentence close."""
-        if isinstance(index, tuple):
-            return self.part_row(index[1])
-        trust = float(self.trust[int(index)])
-        return dict(trust=trust, evidence=self._idea_evidence(trust),
-                    order=self.order_of_row(index), meaning=self.meaning_of(index))
-
-    def row(self, index):
-        if isinstance(index, tuple):
-            return self.part_row(index[1])
-        return dict(self.sentence_row(index), point=self.slots[int(index)],
-                    referent=self.referent_of(index), activity=float(self.activity[int(index)]),
-                    row_id=self.row_name(index), time=self.entry_time(index).clone(),
-                    occurrence=self.occurrence_of(index))
-
-    def ideas(self):
-        return torch.arange(len(self),device=self.slots.device)
-
-    def _fit(self, value):
-        if value is None:
-            return self.slots.new_zeros(self.nDim)
-        value=value.reshape(-1).to(self.slots)
-        if len(value) == self.nDim:
-            return value
-        out=self.slots.new_zeros(self.nDim)
-        out[:min(len(value),self.nDim)]=value[:self.nDim]
-        return out
-
-    def _validate_local_references(self, meaning):
-        """Check retained operands before a write; no metadata is stored here."""
-        pending = [meaning.role_refs, meaning.bindings, meaning.scope]
-        while pending:
-            value = pending.pop()
-            if isinstance(value, dict):
-                pending.extend(value.values())
-            elif isinstance(value, (tuple, list)):
-                if value and isinstance(value[0], str) and value[0] in ('ltm', 'thought'):
-                    if (len(value) != 3 or not isinstance(value[1], str)
-                            or type(value[2]) is not int or value[2] < 0):
-                        raise ValueError('invalid semantic occurrence reference')
-                    if value[:2] == ('ltm', self.address_domain) and self.location(tuple(value)) is None:
-                        reader = self.__dict__.get('_external_memory')
-                        external = None if reader is None else reader()
-                        if external is None or external is self or external.location(tuple(value)) is None:
-                            raise ValueError('semantic constituent occurrence is unavailable')
-                else:
-                    pending.extend(value)
-
-    def _reference_value(self,reference):
-        if reference is None:
-            return 0,-1
-        if reference[0] == 'sym' and len(reference) == 2 and int(reference[1]) > 0:
-            return SYMBOL,int(reference[1])
-        if reference[:2] == ('ltm',self.address_domain) and len(reference) == 3 and int(reference[2]) >= 0:
-            if self.location(reference) is None:
-                raise ValueError('referent names an unavailable idea')
-            return OCCURRENCE,int(reference[2])
-        raise ValueError('a referent must name a concept or a retained idea')
-
-    def append_meaning(self,meaning,*,trust=0.,evidence=None,surprise=-1.,referent=None,entry=None):
-        if not isinstance(meaning,ConceptualMeaning) or meaning.roles.shape[-1] != self.nDim:
-            raise ValueError('idea width differs from its store')
-        occupied=meaning.role_mask.nonzero().flatten()
-        if len(occupied) != 1:
-            raise ValueError('LTM0 stores one idea; write semantic pairs through write_clause')
-        self._validate_local_references(meaning)
-        if evidence is None:
-            if not math.isfinite(float(trust)):
-                raise ValueError('idea trust must be finite')
-            trust = max(-1., min(1., float(trust)))
-        pair=(max(float(trust),0.),max(-float(trust),0.)) if evidence is None else tuple(map(float,evidence))
-        if referent is None:
-            referent=meaning.role_refs[int(occupied[0])] or dict(meaning.bindings).get('_identity')
-        reference=self._reference_value(referent)
-        if entry is None and isinstance(self,LTM0) and meaning.extension:
-            from EpisodicMemory import for_meaning
-            entry=for_meaning(self,meaning)
-        return self._append_point(meaning.roles[int(occupied[0])], pair, reference, entry,
-                                  surprise, meaning)
-
-    def _append_point(self, point, pair, reference, entry, surprise, meaning):
-        if len(pair) != 2 or any(not math.isfinite(v) or not 0 <= v <= 1 for v in pair):
-            raise ValueError('idea trust must be finite and in [-1, 1]')
-        values=([pair[0]] if pair[0] else [])+([-pair[1]] if pair[1] else []) or [0.]
-        if len(self)+len(values)>self.capacity:
-            raise OverflowError('LTM0 construction capacity exhausted; forgetting is required')
-        first=len(self)
-        for value in values:
-            row=len(self)
-            cache = self._append_cache_state()
-            self._write_point(row,point)
-            self.trust[row]=value
-            self.referent[row]=self.referent.new_tensor(reference)
-            self._write_count(row + 1)
-            self._append_cached(row, cache, reference)
-            if entry is not None:
-                for name,data in zip(('episodic_concepts','episodic_values'),entry):
-                    getattr(self,name)[row].copy_(data.detach())
-            from MemoryActivity import written
-            written(self,row,surprise)
-            if meaning is not None:
-                self._keep_working(row,meaning,reference)
-        from MemoryActivity import written_complete
-        written_complete(self, range(first,len(self)))
-        return first
-
-    def append_idea(self,point,**kwargs):
-        return self.append_meaning(ConceptualMeaning.from_description(self._fit(point)),**kwargs)
-
-    def _keep_working(self,row,meaning,reference):
-        owner=self.owner()
-        if owner is not None:
-            owner.mtm.hold_pending(self.occurrence_of(row),meaning)
-
-    def append_relation(self,part,whole,*,truth_plus=0.,truth_minus=0.,surprise=-1.):
-        return ('sym',self.parts.add(part,whole,truth_plus=truth_plus,truth_minus=truth_minus,surprise=surprise))
-
-    @torch.no_grad()
-    def compact_rows(self,keep):
-        keep=torch.as_tensor(keep,device=self.slots.device,dtype=torch.long)
-        if keep.numel():
-            if len(keep.unique()) != len(keep) or bool(((keep<0)|(keep>=len(self))).any()):
-                raise ValueError('invalid retained idea seats')
-            keep = keep.sort().values
-        owner = self.owner()
-        if owner is not None:
-            kept = set(keep.tolist()) if keep.numel() else set()
-            removed = [self.occurrence_of(row) for row in range(len(self)) if row not in kept]
-        if len(keep) < len(self):
-            self._forget_transitions(keep)
-        temporal = self.__dict__.get('_temporal_owner')
-        if temporal is not None and temporal() is not None and len(keep) < len(self):
-            temporal().forget_heads(self.row_names[keep], relations=False)
-        for name in self.columns:
-            value = getattr(self, name)
-            retained = value.index_select(0, keep) if keep.numel() else None
-            value.fill_(-1 if name == 'episodic_concepts' else 0)
-            if name == 'referent':
-                value[:, 1] = -1
-            if retained is not None:
-                value[:len(keep)].copy_(retained)
-        self._write_count(len(keep))
-        if not keep.numel():
-            self._mark_empty_episodes()
-        self.clear_caches()
-        if owner is not None:
-            for reference in removed:
-                owner.mtm.pending.pop(reference,None)
-                owner.mtm.forget(reference)
-
-    @torch.no_grad()
-    def _forget_transitions(self, keep):
-        """Drop the transitions that name a row not in ``keep``, and the last
-        idea of a stream when it is such a row: a forgotten idea leaves no
-        link behind."""
-        transitions = self.parts.__dict__.get('_transition_rows')
-        last = self.__dict__.get('_transitions_last')
-        if not transitions and not last:
-            return
-        names = self.row_names[:len(self)]
-        gone = set(names.tolist()) - set(names.index_select(0, keep).tolist())
-        if transitions:
-            drop = {row for row, pair in self.parts.reference_pairs(sorted(transitions)).items()
-                    if any(kind == OCCURRENCE and value in gone for kind, value in pair)}
-            if drop:
-                self.parts.retain([row for row in self.parts.indices().tolist() if row not in drop])
-        if last:
-            for stream in [stream for stream, name in last.items() if name in gone]:
-                del last[stream]
-
-    @torch.no_grad()
-    def reset(self):
-        self.compact_rows(())
-        for name in ('forget_passes','forget_sentences','forget_last_sentence','forget_pending'):
-            getattr(self,name).zero_()
-
-
-
-    def read_structure(self, reference, *, max_nodes=128, max_depth=16,
-                       max_records=1024):
-        """Read actual chain references; an idea has no stored derivation."""
-        for name, value in (("max_nodes", max_nodes), ("max_depth", max_depth),
-                            ("max_records", max_records)):
-            if type(value) is not int or value < 0:
-                raise ValueError(f"{name} must be a non-negative integer")
-        if not isinstance(reference, tuple) or reference[:1] not in (('ltm',), ('sym',)):
-            raise ValueError('structure requires an idea or chain reference')
-        from ChainRead import envelope
-        incomplete, occurrences, rows, edges, visited = [], [], [], [], set()
-        pending, scanned = [(reference, 0)], 0
-        while pending:
-            current, depth = pending.pop()
-            if current in visited:
-                continue
-            if depth > max_depth:
-                incomplete.append('depth_limit'); continue
-            if len(visited) >= max_nodes:
-                incomplete.append('node_limit'); break
-            if scanned >= max_records:
-                incomplete.append('record_limit'); break
-            index = self.location(current)
-            if index is None:
-                incomplete.append('unavailable_reference'); continue
-            scanned += 1
-            visited.add(current)
-            value = {key: self._snapshot_tensor(item) if torch.is_tensor(item) else item
-                     for key, item in self.row(index).items()}
-            if value['meaning'] is None:
-                incomplete.append('unavailable_metadata'); continue
-            occurrences.append(current); rows.append(value)
-            if isinstance(index, tuple):
-                children = [(role, envelope(self, ref)) for role, ref in
-                    enumerate(self.parts.references(index[1])) if ref[0] != SYMBOL]
-                edges.extend((current, role, child) for role, child in children)
-                pending.extend((child, depth + 1) for _, child in reversed(children))
-        return dict(occurrences=tuple(occurrences), rows=tuple(rows), edges=tuple(edges),
-                    records_scanned=scanned, incomplete=tuple(dict.fromkeys(incomplete)))
-
-
-    def relations(self, reading=None):
-        """Native Part symbols, optionally selected by their arguments' types."""
-        rows = self.parts.indices()
-        if reading is None or reading == 'part':
-            return rows
-        required = {'implies': 'conditional', 'equal': 'equality',
-                    'definition': 'definition', 'attribution': 'attribution',
-                    'subsumption': 'subsumption'}[reading]
-        return rows.new_tensor([row for row in rows.tolist()
-                                if required in self.part_row(row)['readings']])
-
-
-
-class LTM0(IdeaRows):
+class LTM0(Memory, Memory.Ideas):
+    memory_tier = 'ltm'
     """One immutable signed claim, typed referent and flat extension per row,
     named by a count and stamped with the present."""
     address_domain='name-v1'
+
+    @property
+    def m0(self):
+        return self
+
+    @property
+    def m1(self):
+        return self.parts
 
     def __init__(self,nDim,capacity=1024,content_width=None,*,percept_width=None,
                  relation_capacity=8192,read_capacity=None,episodic_concepts=0):
@@ -3708,10 +4906,14 @@ class LTM0(IdeaRows):
             getattr(self, column)[first:end].copy_(torch.cat(values))
         self.referent[first:end].copy_(referents)
         self.row_names[first:end].copy_(names)
-        self.names_issued.copy_(torch.maximum(self.names_issued, names.amax()))
+        new_issued = max(self._names_issued_value(), int(names.amax().item()))
+        self.names_issued.clamp_min_(new_issued)
+        self._record_names_issued(new_issued)
         if written:
             self.activity[first:end] = self.activity_config.default
         self._write_count(end)
+        self.__dict__.pop('_trust_host_cache', None)
+        self.__dict__.pop('_activity_host_cache', None)
         return range(first, end)
 
     @torch.no_grad()
@@ -3795,7 +4997,10 @@ class LTM0(IdeaRows):
 
 
 
+
+LongTermMemory = LTM0
 class StagedIdeas(LTM0):
+    memory_tier = 'mtm'
     """Native idea rows owned by MTM until their last referring token expires."""
     def __init__(self, width, capacity, **layout):
         # An isolated semantic store can have no perceptual clock coordinates.
@@ -3852,619 +5057,21 @@ class StagedIdeas(LTM0):
         write_time(self, row, present_stamp(durable))
         if isinstance(durable, STM0):
             # STM counts the next free name; LTM counts names already issued.
-            name = int(durable.names_issued)
+            name = durable._names_issued_value() if hasattr(durable, '_names_issued_value') else int(durable.names_issued)
             durable.names_issued.add_(1)
+            if hasattr(durable, '_record_names_issued'):
+                durable._record_names_issued(name + 1)
         else:
             name = name_row(durable)
         self._write_name(row, name)
         self.names_issued.fill_(name)
-
-
-class LTM1(_CountedRows, nn.Module):
-    """A tagged ordered pair, its two trust lanes, and its activity."""
-    OCCURRENCE, SYMBOL, RELATION = OCCURRENCE, SYMBOL, RELATION
-    columns = ('refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity')
-    caches = ('_pairs', '_parts', '_wholes', '_references', '_endpoints', '_index_version',
-              'relation_order', '_order_revision', 'effective_plus',
-              'effective_minus', '_effective_source', '_effective_addresses', '_effective_levels')
-    auxiliary = {'count': 'occupied relation rows', 'layout_version': 'checkpoint schema'}
-
-    def __init__(self, capacity=8192):
-        super().__init__()
-        self.capacity = int(capacity)
-        if self.capacity < 2:
-            raise ValueError('LTM1 needs a reserved zero and a relation seat')
-        self.allocate = self.handle_reserved = None
-        self.register_buffer('refs', torch.full((self.capacity, 2), -1, dtype=torch.long))
-        self.register_buffer('ref_kinds', torch.zeros(self.capacity, 2, dtype=torch.int8))
-        for name in ('truth_plus', 'truth_minus', 'activity'):
-            self.register_buffer(name, torch.zeros(self.capacity))
-        self._init_count()
-        self.register_buffer('layout_version', torch.tensor(VERSION, dtype=torch.long))
-        self.register_buffer('relation_order', torch.full((self.capacity,), -1, dtype=torch.long), persistent=False)
-        # These are physical relation and concept seats. Logical names in refs
-        # retain their full width. Every candidate STM1 reserves this workspace.
-        address_dtype = torch.int32 if self.capacity <= 2**31 else torch.int64
-        self.register_buffer('_effective_addresses', self.refs.new_zeros(
-            self.capacity, 3, dtype=address_dtype), persistent=False)
-        for name in ('effective_plus', 'effective_minus'):
-            self.register_buffer(name, torch.zeros(self.capacity), persistent=False)
-        from MemoryActivity import Activity
-        self.activity_config = Activity.from_xml()
-        self._concept_owner = None
-        self._symbol_epoch = 0
-        self.clear_caches()
-
-    def _clear_index(self):
-        self._pairs, self._parts, self._wholes, self._references, self._endpoints = {}, {}, {}, {}, {}
-
-    def clear_caches(self):
-        self._clear_index()
-        self._index_version = self._order_revision = None
-        self.relation_order.fill_(-1)
-        self._effective_source = None
-        self._effective_levels = None
-        self.effective_plus.zero_()
-        self.effective_minus.zero_()
-
-    def rebuild_caches(self):
-        self._index()
-        self._sort()
-        self.refresh_effective()
-
-    def _reserved_handle(self, row):
-        if self.handle_reserved is not None and self.handle_reserved(row):
-            return True
-        if self.rows_referencing(SYMBOL, row):
-            return True
-        ref = getattr(self, '_occurrence_store', None)
-        store = None if ref is None else ref()
-        return store is not None and store._episode_reserves(row)
-
-    @property
-    def revision(self):
-        return (id(self.refs), self.refs._version, self.ref_kinds._version,
-                self.truth_plus._version, self.truth_minus._version, self.count._version)
-
-    @property
-    def _topology_revision(self):
-        return (id(self.refs), self.refs._version, id(self.ref_kinds), self.ref_kinds._version, id(self.count), self.count._version)
-
-    @property
-    def symbol_revision(self):
-        return (id(self), self._symbol_epoch)
-
-    @torch.no_grad()
-    def refresh_effective(self):
-        """Read endpoint confidence in dependency order, without evidential access.
-
-        The source pair is unchanged. An allocated concept contributes its
-        for-lane radius, and a relation endpoint its stronger effective lane.
-        Operators contribute no factor.
-        """
-        owner = None if self._concept_owner is None else self._concept_owner()
-        trust = None if owner is None else owner.similarity_codebook.trust
-        revision = (self.revision, None if trust is None else trust.revision)
-        if revision == self._effective_source:
-            return
-        levels = self._effective_read_levels(owner)
-        for packed in levels:
-            rows, concepts = packed[:, 0], packed[:, 1:]
-            kinds, refs = self.ref_kinds[rows], self.refs[rows]
-            # Symbols and occurrences can address spaces larger than LTM1.
-            children = torch.where(kinds == RELATION, refs, 0)
-            weights = torch.maximum(self.effective_plus[children], self.effective_minus[children])
-            weights = torch.where(kinds == RELATION, weights, 1.)
-            if trust is not None and len(trust.lengths):
-                tdev = trust.allocated.device
-                address = concepts.clamp_min(0).to(tdev)
-                allocated = trust.allocated[address].to(weights.device)
-                weights = torch.where((concepts >= 0) & allocated,
-                                      trust.lengths[address, 0].to(weights), weights)
-            scale = weights.amin(-1)
-            self.effective_plus[rows] = self.truth_plus[rows] * scale
-            self.effective_minus[rows] = self.truth_minus[rows] * scale
-        self._effective_source = revision
-
-    def _effective_read_levels(self, owner):
-        """Stage direct operand addresses in dependency order when topology or seating changes."""
-        self._sort()
-        self._index()
-        seats = {}
-        if owner is not None:
-            for kind, value in self._references:
-                if kind == SYMBOL and value in owner._concept_allocator.concepts:
-                    row = owner._concept_row_of(value)
-                    if row is not None:
-                        seats[value] = row
-        revision = self._topology_revision
-        saved = self._effective_levels
-        if saved is None or saved[:2] != (revision, seats):
-            from graphlib import TopologicalSorter
-            graph = TopologicalSorter({row: [value for kind, value in pair if kind == RELATION]
-                                       for row, pair in self._endpoints.items()})
-            graph.prepare()
-            records, sizes = [], []
-            while graph.is_active():
-                level = graph.get_ready()
-                sizes.append(len(level))
-                records.extend((row, *(seats.get(value, -1) if kind == SYMBOL else -1
-                                       for kind, value in self._endpoints[row])) for row in level)
-                graph.done(*level)
-            if records:
-                addresses = self._effective_addresses
-                if addresses.dtype == torch.int32 and max(seats.values(), default=-1) >= 2**31:
-                    self._effective_addresses = addresses = addresses.long()
-                addresses[:len(records)].copy_(addresses.new_tensor(records))
-            self._effective_levels = (revision, seats, sizes)
-        sizes = self._effective_levels[2]
-        return self._effective_addresses[:sum(sizes)].split(sizes) if sizes else ()
-
-    @property
-    def effective_revision(self):
-        self.refresh_effective()
-        # Removing the last relation performs no effective-pair writes. A
-        # derived reader must still observe that the underlying table changed.
-        return (self.revision, self.effective_plus._version, self.effective_minus._version)
-
-    def evidence(self, row):
-        if not self.contains(row):
-            raise IndexError('unavailable relation')
-        self.refresh_effective()
-        from MemoryActivity import accessed
-        accessed(self, row)
-        return self.effective_plus[row], self.effective_minus[row]
-
-    @staticmethod
-    def reference(value, kind=SYMBOL):
-        if isinstance(value, (tuple, list)):
-            if len(value) != 2:
-                raise ValueError('a relation reference requires its tag and value')
-            kind, value = value
-        kind, value = int(kind), int(value)
-        if kind not in (OCCURRENCE, SYMBOL, RELATION) or value == -1 or (kind != OCCURRENCE and value <= 0):
-            raise ValueError('invalid tagged relation reference')
-        return kind, value
-
-    @contextmanager
-    def sentence_handles(self):
-        """Track which names can denote a relation during this presentation.
-
-        The opening index includes mutations since the last presentation.
-        A newly published handle joins it immediately. Retention can leave
-        an extra candidate, whose actual denotation the reader still checks.
-        """
-        if self.__dict__.get('_sentence_handles') is not None:
-            yield
-            return
-        self._index()
-        self._sentence_handles = set(self._endpoints)
-        try:
-            yield
-        finally:
-            self._sentence_handles = None
-
-    def _index(self):
-        if self._index_version == self._topology_revision:
-            return
-        self._clear_index()
-        for row, (left, right) in self.reference_pairs(self.indices()).items():
-            if (left, right) in self._pairs:
-                raise ValueError('duplicate tagged relation')
-            self._index_pair(row, left, right)
-        self._index_version = self._topology_revision
-
-    def _index_pair(self, row, left, right):
-        import bisect
-        self._pairs[left, right] = row
-        self._endpoints[row] = left, right
-        handles = self.__dict__.get('_sentence_handles')
-        if handles is not None:
-            handles.add(row)
-        if row in self.__dict__.get('_transition_rows', ()):
-            # A transition is neither a part nor a kind (:meth:`add_transition`).
-            return
-        bisect.insort(self._parts.setdefault(right, []), left, key=lambda ref: self._pairs[ref, right])
-        bisect.insort(self._wholes.setdefault(left, []), right, key=lambda ref: self._pairs[left, ref])
-        for reference in {left, right}:
-            bisect.insort(self._references.setdefault(reference, []), row)
-
-    def protected_references(self, rows=None):
-        """The references the relations hold. A transition is not one: it is
-        dropped with the idea it names, which it does not keep."""
-        pending = self.indices().tolist() if rows is None else list(rows)
-        transitions = self.__dict__.get('_transition_rows')
-        if rows is None and transitions:
-            pending = [row for row in pending if row not in transitions]
-        seen, references = set(), set()
-        while pending:
-            pairs = self.reference_pairs(pending)
-            seen.update(pairs)
-            for pair in pairs.values():
-                references.update(pair)
-            children = {value for pair in pairs.values() for kind, value in pair if kind == RELATION}
-            pending = sorted(children - seen)
-            if pending and not all(self.contains_rows(pending)):
-                raise ValueError('dangling relation reference')
-        return references
-
-    @torch.no_grad()
-    def sequence(self, references):
-        """Join ordered operands. A single occurrence or subexpression is already a head."""
-        operands = iter(reversed(references))
-        head = next(operands, None)
-        for left in operands:
-            head = RELATION, self.add(left, head, truth_plus=1.)
-        return head
-
-    @torch.no_grad()
-    def add_transition(self, before, after):
-        """Record that the idea named ``after`` followed the idea named
-        ``before`` (``architecture.ideaTransitions``): a pair of occurrence
-        references, held as an observation and neither counted nor read. A
-        pair already held is that link, and is not marked again.
-
-        The link is a relation of this LTM1, the one store of relations,
-        told apart from the others by its mark (:meth:`transition_rows`).
-        It is read as neither a part nor a kind: :meth:`parts` and
-        :meth:`wholes` do not give it, so it gives no concept or idea an
-        order or a member."""
-        pair = (OCCURRENCE, int(before)), (OCCURRENCE, int(after))
-        row = self.find(*pair)
-        if row is not None:
-            return row
-        row = self.add(*pair, truth_plus=1.)
-        self.__dict__.setdefault('_transition_rows', set()).add(row)
-        left, right = pair
-        for table, key, value in ((self._parts, right, left), (self._wholes, left, right)):
-            held = table.get(key)
-            if held is not None and value in held:
-                held.remove(value)
-                if not held:
-                    del table[key]
-        return row
-
-    def transition_rows(self):
-        """The handles of the transitions recorded by ``add_transition``."""
-        return frozenset(self.__dict__.get('_transition_rows', ()))
-
-    def leaves(self, head):
-        """Follow a typed head left to right, preserving repeated occurrences."""
-        pending = [] if head is None else [head]
-        while pending:
-            kind, name = pending.pop()
-            if kind == RELATION:
-                left, right = self.references(name)
-                pending.extend((right, left))
-            else:
-                yield kind, name
-
-    def add(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL), truth_plus=0., truth_minus=0.,
-            surprise=-1., symbol=None):
-        left, right = self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1])
-        if (SYMBOL, NULL_CONCEPT) in (left, right):
-            raise ValueError('a null-concept cannot be a relation endpoint')
-        truth_plus, truth_minus = float(truth_plus), float(truth_minus)
-        if any(not math.isfinite(x) or not 0 <= x <= 1 for x in (truth_plus, truth_minus)):
-            raise ValueError('relation trust has two independent lanes in [0, 1]')
-        if not math.isfinite(float(surprise)) or not (surprise == -1. or 0 <= surprise <= 1.):
-            raise ValueError('relation surprise must be unknown or in [0, 1]')
-        for kind, value in (left, right):
-            if kind == RELATION and not self.contains(value):
-                raise ValueError('relation child must exist before its parent')
-        row = self.find(left, right)
-        self._sort()
-        new = row is None
-        if new:
-            if symbol is not None:
-                row = int(symbol)
-            elif self.allocate is None:
-                # find() synchronized the live endpoint index above. Preserve
-                # first-free order, including holes left by retention.
-                row = next((cid for cid in range(1, self.capacity)
-                            if cid not in self._endpoints and not self._reserved_handle(cid)), None)
-                if row is None:
-                    raise OverflowError('LTM1 capacity exhausted; forgetting is required')
-            else:
-                row = int(self.allocate())
-            if not 0 < row < self.capacity:
-                raise OverflowError('LTM1 handle exceeds its constructed capacity')
-            if self.contains(row):
-                raise RuntimeError('a live relation cannot be reassigned')
-            self.refs[row] = self.refs.new_tensor((left[1], right[1]))
-            self.ref_kinds[row] = self.ref_kinds.new_tensor((left[0], right[0]))
-            self.relation_order[len(self)] = row
-            self._write_count(len(self) + 1)
-            self._order_revision = self._topology_revision
-        elif symbol is not None and int(symbol) != row:
-            raise ValueError('a tagged pair already has a different handle')
-        if right[0] == SYMBOL and (left[0] == SYMBOL or right[1] in getattr(self, '_class_rows', ())):
-            # The topology cache compares the original scalar observation
-            # before rounding it into the trust columns.
-            if new or truth_plus > float(self.truth_plus[row]) or truth_minus > float(self.truth_minus[row]):
-                self._symbol_epoch += 1
-        self.truth_plus[row].clamp_min_(truth_plus)
-        self.truth_minus[row].clamp_min_(truth_minus)
-        from MemoryActivity import written, accessed
-        if new:
-            written(self, row, surprise)
-            self._index_pair(row, left, right)
-            self._index_version = self._topology_revision
-        else:
-            accessed(self, row)
-        return row
-
-    @torch.no_grad()
-    def retain(self, indices):
-        indices = torch.as_tensor(indices, dtype=torch.long, device=self.refs.device)
-        source = getattr(self, '_occurrence_store', None)
-        source = None if source is None else source()
-        temporal = getattr(source, '_temporal_owner', None)
-        if not indices.numel():
-            if temporal is not None and temporal() is not None:
-                temporal().forget_heads(indices, relations=True)
-            # An expiring trial has no retained dependencies. Reset the
-            # physical rows and publish the known empty order directly.
-            if self._index_version == self._topology_revision:
-                removed_symbol = any(right[0] == SYMBOL for _, right in self._endpoints.values())
-            else:
-                removed_symbol = bool((self.ref_kinds[:, 1] == SYMBOL).any())
-            self._symbol_epoch += int(removed_symbol)
-            for name in self.columns:
-                getattr(self, name).fill_(-1 if name == 'refs' else 0)
-            self._write_count(0)
-            self.relation_order.fill_(-1)
-            self._clear_index()
-            self._order_revision = self._index_version = self._topology_revision
-            self.__dict__.pop('_transition_rows', None)
-            return
-        selected = set(indices.tolist())
-        if self.__dict__.get('_transition_rows'):
-            self._transition_rows &= selected
-        if len(selected) != len(indices) or not all(self.contains_rows(indices)):
-            raise ValueError('invalid LTM1 retention selection')
-        if any(kind == RELATION and child not in selected for pair in self.reference_pairs(indices).values() for kind, child in pair):
-            raise ValueError('cannot discard a retained relation dependency')
-        if temporal is not None and temporal() is not None and len(indices) < len(self):
-            temporal().forget_heads(indices, relations=True)
-        erase = torch.ones(self.capacity, dtype=torch.bool, device=self.refs.device)
-        erase[indices] = False
-        if bool((erase & self.ref_kinds[:, 1].eq(SYMBOL)).any()):
-            self._symbol_epoch += 1
-        for name in self.columns:
-            getattr(self, name)[erase] = -1 if name == 'refs' else 0
-        self._write_count(len(indices))
-        self._index()
-        self._sort()
-
-    def _save_to_state_dict(self, destination, prefix, keep_vars):
-        """The relations' state, and the marks of the transitions
-        (:meth:`add_transition`), ``transitions`` ``[capacity]``: true at
-        each relation row that is a transition."""
-        super()._save_to_state_dict(destination, prefix, keep_vars)
-        marks = torch.zeros(self.capacity, dtype=torch.bool)
-        rows = sorted(self.__dict__.get('_transition_rows', ()))
-        if rows:
-            marks[torch.tensor(rows, dtype=torch.long)] = True
-        destination[prefix + 'transitions'] = marks
-
-    def _load_from_state_dict(self, state, prefix, *args, **kwargs):
-        import warnings
-        version = state.get(prefix+'layout_version')
-        if version is None or int(version) not in (5, VERSION):
-            raise ValueError('unsupported LTM1 checkpoint layout')
-        # The marks of transitions are restored with the relations they
-        # mark; a checkpoint saved without them marks none.
-        marks = state.pop(prefix+'transitions', None)
-        if marks is not None and tuple(marks.shape) != (self.capacity,):
-            raise ValueError('transition marks differ from construction')
-        self.__dict__.pop('_transition_rows', None)
-        allowed = {*self.columns, 'count', 'layout_version'}
-        for key in tuple(state):
-            if key.startswith(prefix) and key[len(prefix):] not in allowed:
-                state.pop(key)
-                warnings.warn('LTM1 checkpoint: dropped retired field or cache '+key[len(prefix):])
-        state[prefix+'layout_version'] = self.layout_version.clone()
-        if prefix+'activity' not in state:
-            state[prefix+'activity'] = torch.where(state[prefix+'ref_kinds'][:,0] != 0,
-                torch.full_like(self.activity,self.activity_config.default), 0.)
-        for name in self.columns:
-            value = state.get(prefix+name)
-            target = getattr(self, name)
-            if value is None or value.shape != target.shape or value.dtype != target.dtype:
-                raise ValueError('relation checkpoint column differs from construction')
-        refs, kinds = state[prefix+'refs'], state[prefix+'ref_kinds']
-        occupied = kinds.ne(0).any(-1)
-        valid = ((kinds >= OCCURRENCE) & (kinds <= RELATION)).all(-1)
-        if bool((occupied & ~valid).any()) or bool((~occupied & refs.ne(-1).any(-1)).any()):
-            raise ValueError('invalid restored reference tags')
-        seen = set()
-        for row in occupied.nonzero().flatten().tolist():
-            if row == 0:
-                raise ValueError('zero is not a relation handle')
-            pair = tuple(self.reference((int(k), int(v))) for k, v in zip(kinds[row], refs[row]))
-            if pair in seen:
-                raise ValueError('duplicate restored tagged relation')
-            seen.add(pair)
-            if any(k == RELATION and (v >= self.capacity or not bool(occupied[v])) for k, v in pair):
-                raise ValueError('dangling restored relation reference')
-        if int(occupied.sum()) != int(state.get(prefix+'count', -1)):
-            raise ValueError('relation count disagrees with occupied rows')
-        self.ordered_rows(refs,kinds)
-        for name in ('truth_plus','truth_minus','activity'):
-            values = state[prefix+name]
-            if not bool(torch.isfinite(values).all() & (values >= 0).all() & (values <= 1).all()):
-                raise ValueError('invalid restored relation '+name)
-        if marks is not None:
-            # A transition is indexed as neither a part nor a kind.
-            marked = (marks.to(device=occupied.device, dtype=torch.bool) & occupied).nonzero().flatten().tolist()
-            if marked:
-                self.__dict__['_transition_rows'] = set(marked)
-        super()._load_from_state_dict(state, prefix, *args, **kwargs)
-        self.clear_caches()
-        self._symbol_epoch += 1
-        self.rebuild_caches()
-
-    @staticmethod
-    def ordered_rows(refs, kinds):
-        """Topological order for a live slab or an epoch snapshot."""
-        rows = kinds[:, 0].ne(0).nonzero().flatten()
-        children = {row: [v for k, v in pair if k == RELATION]
-                    for row, pair in LTM1._read_pairs(refs, kinds, rows).items()}
-        visiting, visited, ordered = set(), set(), []
-        for root in children:
-            pending = [(root, False)]
-            while pending:
-                row, finished = pending.pop()
-                if finished:
-                    visiting.remove(row)
-                    visited.add(row)
-                    ordered.append(row)
-                elif row in visiting:
-                    raise ValueError('cyclic relation reference')
-                elif row not in visited:
-                    if row not in children:
-                        raise ValueError('dangling relation reference')
-                    visiting.add(row)
-                    pending.append((row, True))
-                    pending.extend((value, False) for value in children[row])
-        return ordered
-
-
-    @torch.no_grad()
-    def _sort(self):
-        """Keep the constructed order slab in dependency order; handles stay stable."""
-        if self._order_revision == self._topology_revision:
-            return
-        ordered = self.ordered_rows(self.refs, self.ref_kinds)
-        self.relation_order.fill_(-1)
-        if ordered:
-            self.relation_order[:len(ordered)] = self.relation_order.new_tensor(ordered)
-        self._order_revision = self._topology_revision
-
-
-    @staticmethod
-    def _read_pairs(refs, kinds, rows):
-        # One transfer for both tagged endpoints and the row they belong to.
-        packed = torch.cat((rows[:, None], kinds[rows], refs[rows]), dim=1)
-        return {row: ((ka, a), (kb, b)) for row, ka, kb, a, b in packed.tolist()}
-
-    def reference_pairs(self, rows):
-        """Read the requested handles, preserving their order, including after reuse."""
-        if torch.is_tensor(rows):
-            rows = rows.tolist()
-        if self._index_version == self._topology_revision:
-            try:
-                return {i: self._endpoints[i] for i in rows}
-            except KeyError:
-                raise IndexError('unavailable relation') from None
-        handles = torch.as_tensor(rows, dtype=torch.long, device=self.refs.device)
-        if not all(self.contains_rows(rows)):
-            raise IndexError('unavailable relation')
-        return self._read_pairs(self.refs, self.ref_kinds, handles)
-
-    def reference_if_present(self, row):
-        """A bounded traversal may reach a symbol that is not a relation."""
-        row = int(row)
-        if self._index_version == self._topology_revision:
-            return self._endpoints.get(row)
-        if not self.contains(row):
-            return None
-        return tuple(zip(self.ref_kinds[row].tolist(), self.refs[row].tolist()))
-
-    def references(self, row):
-        pair = self.reference_if_present(row)
-        if pair is None:
-            raise IndexError('unavailable relation')
-        return pair
-
-    def indices(self):
-        return self.ref_kinds[:, 0].ne(0).nonzero().flatten()
-
-    def contains_rows(self, rows):
-        if self._index_version == self._topology_revision:
-            rows = rows.tolist() if torch.is_tensor(rows) else rows
-            return [i in self._endpoints for i in rows]
-        handles = torch.as_tensor(rows, dtype=torch.long, device=self.refs.device)
-        admitted = (handles > 0) & (handles < self.capacity)
-        return (admitted & self.ref_kinds[handles.clamp(0, self.capacity-1)].ne(0).all(-1)).tolist()
-
-    def contains(self, row):
-        row = int(row)
-        if self._index_version == self._topology_revision:
-            return row in self._endpoints
-        return 0 < row < self.capacity and bool(self.ref_kinds[row].ne(0).all())
-
-    def find(self, part, whole, *, ref_kinds=(SYMBOL, SYMBOL)):
-        self._index()
-        return self._pairs.get((self.reference(part, ref_kinds[0]), self.reference(whole, ref_kinds[1])))
-
-
-    def parts(self, whole):
-        self._index()
-        values = tuple(self._parts.get(self.reference(whole), ()))
-        return values if isinstance(whole, tuple) else tuple(v for k, v in values if k == SYMBOL)
-
-
-    def wholes(self, part):
-        self._index()
-        values = tuple(self._wholes.get(self.reference(part), ()))
-        return values if isinstance(part, tuple) else tuple(v for k, v in values if k == SYMBOL)
-
-
-    def rows_referencing(self, kind, value):
-        self._index()
-        return tuple(self._references.get(self.reference(value, kind), ()))
-
-
-    def stratum(self, row):
-        return 2 if any(kind == RELATION for kind, _ in self.references(row)) else 1
-
-
-    def remove(self, part, whole):
-        row = self.find(part, whole)
-        if row is not None:
-            self.retain([i for i in self.indices().tolist() if i != row])
-
-
-    def remove_symbol(self, symbol):
-        removed = set(self.rows_referencing(SYMBOL, symbol))
-        if self.contains(symbol):
-            removed.add(int(symbol))
-        pending = list(removed)
-        while pending:
-            for parent in self.rows_referencing(RELATION, pending.pop()):
-                if parent not in removed:
-                    removed.add(parent); pending.append(parent)
-        self.retain([i for i in self.indices().tolist() if i not in removed])
-
-
-    def row(self, index):
-        if not self.contains(index):
-            raise IndexError('unavailable relation')
-        return {name: getattr(self, name)[int(index)] for name in self.columns}
-
-
-    def readings(self, index, types):
-        left_ref, right_ref = self.references(index)
-        left, right = set(types(left_ref)), set(types(right_ref))
-        readings = []
-        if 'situation' in left and 'situation' in right:
-            readings.append('conditional')
-        if 'situation' in left and 'speech_individual' in right:
-            readings.append('attribution')
-        if left_ref != right_ref and 'object' in left and 'word' in right:
-            readings.append('definition')
-        if 'kind' in left and 'kind' in right:
-            readings.append('subsumption')
-        if 'singleton' in right and 'definition' not in readings:
-            readings.append('equality')
-        if 'spatial' in left and 'spatial' in right:
-            readings.append('part')
-        return tuple(readings)
+        self._record_names_issued(name)
 
 
 
+class MTM0(StagedIdeas):
+    """Canonical MTM idea store (M0) for both staged ideas and token ledgers."""
+    memory_tier = 'mtm'
 class MTM1(LTM1):
     """Provisional kind-to-symbol entries in native relation slots.
 
@@ -5027,6 +5634,79 @@ class STM1(LTM1):
         self.edges.fill_(-1)
 
 
+class _WorkingSlotView(collections.abc.MutableMapping):
+    """Dict-compatible view over preallocated slot-indexed ``STM0._working_slots``."""
+
+    def __init__(self, store):
+        self._store = store
+
+    def __getitem__(self, key):
+        seat = self._store.index_of_row(key)
+        if seat is not None:
+            val = self._store._working_slots[seat]
+            if val is not None:
+                return val
+        if key in self._store._working_overflow:
+            return self._store._working_overflow[key]
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        seat = self._store.index_of_row(key)
+        if seat is not None:
+            val = self._store._working_slots[seat]
+            if val is not None:
+                return val
+        return self._store._working_overflow.get(key, default)
+
+    def __setitem__(self, key, value):
+        seat = self._store.index_of_row(key)
+        if seat is not None:
+            self._store._working_slots[seat] = value
+            self._store._working_overflow.pop(key, None)
+        else:
+            self._store._working_overflow[key] = value
+
+    def __delitem__(self, key):
+        seat = self._store.index_of_row(key)
+        if seat is not None and self._store._working_slots[seat] is not None:
+            self._store._working_slots[seat] = None
+            return
+        if key in self._store._working_overflow:
+            del self._store._working_overflow[key]
+            return
+        raise KeyError(key)
+
+    def __iter__(self):
+        store = self._store
+        n = len(store)
+        seen = set()
+        for row in range(n):
+            if store._working_slots[row] is not None:
+                name = store.row_name(row)
+                seen.add(name)
+                yield name
+        for key in list(store._working_overflow):
+            if key not in seen:
+                yield key
+
+    def __len__(self):
+        store = self._store
+        count = sum(1 for row in range(len(store)) if store._working_slots[row] is not None)
+        return count + len(store._working_overflow)
+
+    def clear(self):
+        slots = self._store._working_slots
+        for i in range(len(slots)):
+            slots[i] = None
+        self._store._working_overflow.clear()
+
+    def copy(self):
+        return dict(self.items())
+
+    def __deepcopy__(self, memo):
+        return copy.deepcopy(dict(self.items()), memo)
+
+
 class STM0(IdeaRows):
     """Transient ideas and syntax, without LTM0's durable time contract."""
     address_domain='stm-v1'
@@ -5034,8 +5714,23 @@ class STM0(IdeaRows):
     def __init__(self,width,capacity,*,percept_width=0,relation_capacity=2,episodic_concepts=0):
         super().__init__(width,capacity,percept_width=percept_width,episodic_concepts=episodic_concepts,
             relation_capacity=relation_capacity,read_capacity=capacity,relation_type=STM1)
-        self.working={}
+        self._working_slots = [None] * self.capacity
+        self._working_overflow = {}
         self.generation=0
+        self._next_row_name=0
+
+    @property
+    def working(self):
+        return _WorkingSlotView(self)
+
+    @working.setter
+    def working(self, mapping):
+        self._working_slots = [None] * self.capacity
+        self._working_overflow = {}
+        if mapping:
+            view = self.working
+            for key, value in mapping.items():
+                view[key] = value
 
     def _write_point(self,row,point):
         # Functional replacement retains the live graph of the pinned tree.
@@ -5043,11 +5738,12 @@ class STM0(IdeaRows):
             self.slots=self.slots.index_copy(0,self.count.new_full((1,),row),point[None])
         name = self.__dict__.get('_next_row_name')
         if name is None:
-            name = int(self.names_issued)
+            name = self._names_issued_value()
         self._write_name(row, name)
+        new_issued = max(self._names_issued_value(), name + 1)
         self.names_issued.clamp_min_(name + 1)
-        if '_next_row_name' in self.__dict__:
-            self._next_row_name = name + 1
+        self._record_names_issued(new_issued)
+        self._next_row_name = name + 1
 
     def _keep_working(self,row,meaning,reference):
         super()._keep_working(row,meaning,reference)
@@ -5071,22 +5767,38 @@ class STM0(IdeaRows):
             self._next_row_name = name
 
     def append_meaning(self,meaning,*,name=None,**kwargs):
+        saved_next = self.__dict__.get('_next_row_name') if name is not None else None
         self._reserve_idea_name(name)
         try:
             return super().append_meaning(meaning,**kwargs)
         finally:
-            self.__dict__.pop('_next_row_name', None)
+            if name is not None:
+                if saved_next is None:
+                    self.__dict__.pop('_next_row_name', None)
+                else:
+                    self._next_row_name = max(saved_next, self.__dict__.get('_next_row_name', saved_next))
 
     def _load_from_state_dict(self, state, prefix, *args, **kwargs):
         if int(state[prefix+'truth_schema']) != int(self.truth_schema):
             raise ValueError('STM0 checkpoint layout of before the one clock is refused')
         self.validate_referents(state, prefix, state[prefix+'row_names'])
+        self.__dict__.pop('_next_row_name', None)
         super()._load_from_state_dict(state, prefix, *args, **kwargs)
 
     def compact_rows(self,keep):
-        keys={self.row_name(row) for row in keep}
-        super().compact_rows(keep)
-        self.working={key:value for key,value in self.working.items() if key in keys}
+        if torch.is_tensor(keep):
+            indices = sorted(int(r) for r in keep.tolist()) if keep.numel() else []
+            keep_arg = indices
+        else:
+            indices = sorted(int(r) for r in keep)
+            keep_arg = indices
+        keys = {self.row_name(row) for row in indices}
+        kept_slots = [self._working_slots[row] for row in indices]
+        kept_overflow = {k: v for k, v in self._working_overflow.items() if k in keys}
+        super().compact_rows(keep_arg)
+        self._working_slots[:] = [None] * self.capacity
+        self._working_slots[:len(kept_slots)] = kept_slots
+        self._working_overflow = kept_overflow
 
     def expire(self):
         if len(self):
@@ -5095,3 +5807,4 @@ class STM0(IdeaRows):
         self.working.clear()
         self.parts.expire()
         self.generation+=1
+        self._next_row_name=0
