@@ -96,16 +96,13 @@ class Observer:
             return activity(field, concepts, known, extent, own, bank)
         patch.setattr(SentenceLooks, 'word_activity', observed_activity)
         native_run = Looks.run
-        def measured_path(path, arrive, **kwargs):
+        def measured_path(path, **kwargs):
             state = path.walk
             before = self.attend_count
             arrivals = []
-            def arrived(index, rows, reading, fragment):
-                arrivals.append(dict(index=int(index), rows=rows.tolist()))
-                return arrive(index, rows, reading, fragment)
             lanes_seen.append({})
             try:
-                result = native_run(path, arrived, **kwargs)
+                result = native_run(path, **kwargs)
             finally:
                 lanes = lanes_seen.pop()
             live = ((state.spans[..., 1] > state.spans[..., 0]) & path.present[:, None])

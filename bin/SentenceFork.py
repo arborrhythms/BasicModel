@@ -41,10 +41,9 @@ class SentenceFork:
         self.joined = torch.zeros_like(active)
         self.taken = torch.zeros_like(active)
         self.current_rows = active.clone()
-        self.phase = None
         self.reservoir = [None] * max(1, int(capacity))
 
-    def loop_state(self, stm, lang, latches, compounds, closing_budget):
+    def loop_state(self, stm, lang, latches, compounds):
         """Reserve the same grammar prefix saved at an eligible operation inside a word."""
         if self.explore:
             return self.joined, self.taken
@@ -52,8 +51,8 @@ class SentenceFork:
             return self.count, tuple(self.reservoir)
         from torch.utils._pytree import tree_map
         # Only the operation values, relation flags, and case journal are local
-        # to a word's three choices and its bounded closing.
-        width = 3 + closing_budget
+        # to the one round.
+        width = 1
         case = lang[31:]
         if case:
             case = (*case[:3], case[3][:, :width], case[4][:, :width], case[5])
@@ -177,7 +176,7 @@ class SentenceFork:
         return (latches if self.latches is None else
                 select_rows(tuple(latches), self.latches, take))
 
-    def round_visits(self, word, slots, *, closing, width):
+    def round_visits(self, slots):
         """Read the retained departures for one phase in one transfer.
 
         A stream joins at its first matching round. Subsequent rounds no
@@ -192,9 +191,7 @@ class SentenceFork:
         visited = joins.long().cumsum(-1) > 0
         before = torch.nn.functional.pad(visited, (1, 0))[:, :-1]
         joins = joins & ~before
-        pending = waiting & (self.word == word) & ((self.slot >= 3 * width) == closing)
-        if self.phase is not None and closing != (self.phase == 'closing'):
-            pending = torch.zeros_like(pending)
+        pending = waiting & (self.slot[:, None] == slots).any(-1)
         waiting_here = (pending[:, None] & ~before).any(0)
         return torch.stack((waiting_here, joins.any(0), selected.any(0)), -1)
 
@@ -210,11 +207,3 @@ class SentenceFork:
         if not self.explore:
             return None
         return torch.where(self.selected & (self.slot == slot), self.action, -1)
-
-    def pending(self, word, *, closing, width):
-        if not self.explore:
-            return False
-        if self.phase is not None and closing != (self.phase == 'closing'):
-            return False
-        return bool((self.selected & self.current_rows & ~self.joined & (self.word == word)
-                     & ((self.slot >= 3 * width) == closing)).any())

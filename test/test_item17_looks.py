@@ -364,8 +364,8 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     from symbol_fixtures import brought_at_one
     brought_at_one(model._concept_owner())
     run, seen = Looks.run, []
-    def observed(self, arrive, **kwargs):
-        result = run(self, arrive, **kwargs)
+    def observed(self, **kwargs):
+        result = run(self, **kwargs)
         seen.append(result)
         return result
     monkeypatch.setattr(Looks, 'run', observed)
@@ -450,8 +450,8 @@ def test_38b_the_reading_lesson_by_grades(tmp_path, monkeypatch):
     texts = ('alpha gamma', 'beta delta', 'alpha delta', 'beta gamma')
     model = nominated_lesson(tmp_path, monkeypatch, texts)
     run, seen, paths = Looks.run, [], []
-    def observed(self, arrive, **kwargs):
-        result = run(self, arrive, **kwargs)
+    def observed(self, **kwargs):
+        result = run(self, **kwargs)
         seen.append(result)
         paths.append(self)
         return result
@@ -639,8 +639,8 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         monkeypatch.setattr(SentenceLooks, 'mapped_look', watched)
         looks = []
         run = SentenceLooks.Looks.run
-        def observed(self, arrive, **kwargs):
-            result = run(self, arrive, **kwargs)
+        def observed(self, **kwargs):
+            result = run(self, **kwargs)
             looks.append(int(result.looks[0]))
             return result
         monkeypatch.setattr(SentenceLooks.Looks, 'run', observed)
@@ -680,8 +680,8 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         # 42: a supplied reading takes the word not yet known.
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
         seen = []
-        def kept(self, arrive, **kwargs):
-            result = run(self, arrive, **kwargs)
+        def kept(self, **kwargs):
+            result = run(self, **kwargs)
             seen.append(result)
             return result
         monkeypatch.setattr(SentenceLooks.Looks, 'run', kept)

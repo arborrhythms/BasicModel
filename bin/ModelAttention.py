@@ -249,8 +249,8 @@ def stage_input(model):
         counts = present.to(torch.long).tolist()
         for meter, count in zip(model._attention_meters, counts, strict=True):
             meter.size_for_presentation(model.attention_budget, count)
-    # Zero is the ordinary-composition control: no bracket walk or thought
-    # read is performed. The stem still supplies every word to the VP path.
+    # Zero is no chosen operation: no walk is opened, so no word is looked
+    # at, none arrives and none is composed (Models._run_sentence_word_bricks).
     if W == 0:return
     fi=getattr(model.perceptualSpace,'_forward_input',None) or {}
     texts=fi.get('pool_word_texts', fi.get('word_texts')) or ()

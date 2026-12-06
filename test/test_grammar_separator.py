@@ -75,9 +75,18 @@ def test_mixing_delimiter_is_perceived_not_pushed_and_said_again(monkeypatch, un
     push = ShortTermMemory.functional_push_step_masked
     def observed_push(*args):
         frame = inspect.currentframe().f_back
-        if frame.f_code.co_name == 'stage_cs_lang':
-            pushes.append((int(frame.f_locals['index']), args[2].detach().clone(),
-                           bool(frame.f_locals.get('at_close'))))
+        # The loop calls its arrival at every round, its gate naming the
+        # rows a word arrives in (no host read decides whether to call it):
+        # a call whose gate opens no row is a round at which nothing
+        # arrived, not a position reaching the word brick. A rule's round
+        # (a column given) deposits no word and is not the close. An
+        # arrival names its word in each row.
+        at_close = bool(frame.f_locals.get('at_close'))
+        if (frame.f_code.co_name == 'stage_cs_lang' and frame.f_locals.get('round_column') is None
+                and (at_close or bool(args[2].any()))):
+            positions = frame.f_locals['index'].reshape(-1).unique()
+            pushes.append((int(positions) if positions.numel() == 1 else tuple(positions.tolist()),
+                           args[2].detach().clone(), at_close))
         return push(*args)
     monkeypatch.setattr(ShortTermMemory, 'functional_push_step_masked', staticmethod(observed_push))
     commit = model._commit_sentence

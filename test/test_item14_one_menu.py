@@ -273,3 +273,50 @@ def test_every_operator_reads_the_tree_and_the_activations_over_symbols(built):
     ops.menu_scores(ops.tree_read(state, (codes, lanes))).sum().backward()
     assert ops.symbol_projection.weight.grad is not None and ops.symbol_projection.weight.grad.abs().sum() > 0
     assert codes.grad is None
+
+
+def test_a_round_that_took_its_rule_leaves_the_choice_that_rule_alone(monkeypatch):
+    """The loop's round takes a rule from the one menu; the compose choice
+    that applies it is given that rule alone (``only_rule``): every other
+    rule and stopping are off it, in the rows that named a rule; a row that
+    named none chooses as before; a rule that cannot be taken leaves the row
+    to stop."""
+    from Language import OperationSelectionLayer
+
+    class Add(torch.nn.Module):
+        def forward(self, left, right):
+            return left + right
+
+    class Times(torch.nn.Module):
+        def forward(self, left, right):
+            return left * right
+
+    class Negate(torch.nn.Module):
+        def forward(self, value):
+            return -value
+    grammar = Language.Grammar()
+    grammar.configure({'compose': {'F': ['sum(F,F)', 'product(F,F)', 'not(F)']}})
+    monkeypatch.setattr(Language, 'TheGrammar', grammar)
+    layer = OperationSelectionLayer(d_model=2, ops=[Add(), Times()], unary_ops=[Negate()])
+    x = torch.tensor([[[1., 2.], [3., 4.]]]).expand(4, -1, -1)
+    # Rows: the second binary rule, the unary rule, none named, and a binary
+    # rule where one entry stands.
+    depth = torch.tensor([2, 2, 2, 1])
+    kind = torch.tensor([1, 2, 0, 1])
+    local = torch.tensor([1, 0, 0, 0])
+    _, path, free = layer(x, depth=depth)
+    _, path, route = layer(x, depth=depth, only_rule=(kind, local))
+    logits, open_ = route['logits'], torch.isfinite(route['logits'])
+    nb = layer.r_reduce
+    # Row 0: the second binary rule alone.
+    assert open_[0].tolist() == [False, True, False, False, False]
+    assert int(route['kind'][0]) == 1 and int(route['op'][0]) == 1
+    # Row 1: the unary rule at the end of the vine alone.
+    assert open_[1].nonzero().flatten().tolist() == [nb + 1]
+    assert int(route['kind'][1]) == 2 and int(route['op'][1]) == 0
+    # Row 2 named no rule: its choice is what it was.
+    assert torch.equal(logits[2], free['logits'][2])
+    # Row 3: a binary rule needs two entries; nothing of it can be taken,
+    # and the row stops.
+    assert open_[3].tolist() == [False, False, False, False, True]
+    assert int(route['kind'][3]) == 0

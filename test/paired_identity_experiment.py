@@ -46,7 +46,7 @@ def kept_programs(model, records, current):
         if kwargs.get('admit'):
             chart = model._concept_owner().components._ready()
             start, end = chart.meaning_start, chart.content_width
-            positions = model._derivation_program(int(sid))[0]
+            positions = model._parse_program(int(sid))[0]
             for b, entry in enumerate(result['entries']):
                 if entry is None:
                     continue

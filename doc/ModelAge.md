@@ -194,6 +194,16 @@ on the stack with that word and keeps the concept activation. A subsequent
 `output` emits the word. An object with no unique spelling supplies no
 naming action. Passing 1.75 opens binding, and 2.75 opens addition for counting. The assessment reports which flags it raised.
 
+The chart's `opens` are the order in which the operators are learned
+(`Assessment.operator_order`): each operator of the grammar is opened by one
+row, so the grammar is introduced gradually. Negation and `ask` open after
+the first sentences are read. A model given every operator before it can
+read repeats them, as a child babbles; that is learned away and not
+forbidden. The default configuration still starts with every operator but
+`done` running, so the order acts only on a model whose `rulesAvailable`
+starts with fewer. A test of named operators as a unit names what runs and
+need not follow the order.
+
 The complete grammar declares sixteen delimiter roles. When a look lands on
 a single byte that the learned cut treats as a delimiter, its learned
 weights over the available roles update the context for the next compose

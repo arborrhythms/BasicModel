@@ -39,12 +39,12 @@ def test_fresh_reader_interprets_each_word_once(monkeypatch, eager_reading):
         return observe(expectation, state, forecast, payload, native, index, rows)
 
     def observe_walk(path, *args, **kwargs):
-        opened, packed, closed, record = path.compose_state
+        opened, packed, closed, record, *rounds = path.compose_state
         def word_step(word, rows, *rest):
             if bool(rows.any()):
                 words.append(int(word[rows][0]))
             return packed(word, rows, *rest)
-        path.compose_state = opened, word_step, closed, record
+        path.compose_state = opened, word_step, closed, record, *rounds
         result = run(path, *args, **kwargs)
         calls.append(path.walk.taken)
         offers.extend(int(d['index'][0]) for d in path.decisions if torch.isfinite(d['logits'][0, 1]))

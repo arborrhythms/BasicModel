@@ -753,9 +753,9 @@ def test_each_look_records_its_request_and_the_where_and_code_of_its_word(tmp_pa
         banks = []
         from SentenceLooks import Looks
         run = Looks.run
-        def kept(self, arrive, **kwargs):
+        def kept(self, **kwargs):
             try:
-                return run(self, arrive, **kwargs)
+                return run(self, **kwargs)
             finally:
                 banks.append(model.perceptualSpace.sentence_bank())
         monkeypatch.setattr(Looks, 'run', kept)
@@ -841,7 +841,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
         V = int(owner.nVectors)
         rows, starts = [], []
         run = Looks.run
-        def probe(self, arrive, **kwargs):
+        def probe(self, **kwargs):
             bank = model.perceptualSpace.sentence_bank(self.sid)
             if bank is not None and not rows_done[0]:
                 rows_done[0] = True
@@ -872,7 +872,7 @@ def test_a_request_for_a_place_against_its_neighbours(tmp_path, monkeypatch):
                                       returned_taken=bool(torch.isfinite(returned[p]))
                                       and int(returned.argmax()) == p)
                     rows.append(record)
-            return run(self, arrive, **kwargs)
+            return run(self, **kwargs)
         monkeypatch.setattr(Looks, 'run', probe)
         rows_done, text_now = [False], [None]
         texts = tuple(dict.fromkeys(lesson))

@@ -67,8 +67,10 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     chooser = model._stm_reducer()
     chooser.interpret_bias = 0.  # Exercise the learned choice, including abstention.
     interpret = chooser.choose_interpret
-    from reading_fixtures import SourceOrder
+    from reading_fixtures import SourceOrder, take_no_rule
     model._attention_supplied_reading = SourceOrder()
+    # The subject is the looks: each round is supplied, and takes no rule.
+    take_no_rule(model, monkeypatch)
     events, extents = [], []
     declined = False
 
@@ -90,16 +92,19 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         return observe(expectation,state,forecast,payload,native,index,rows)
 
     run = SentenceLooks.Looks.run
-    def watched_run(path,arrive,stack=None):
+    def watched_run(path, stack=None):
         if path.compose_state is not None:
-            opened,packed,closed,record = path.compose_state
+            opened, packed, closed, record, *rounds = path.compose_state
             def word_step(word,rows,*rest):
                 if bool(rows.any()):
                     events.append(('word',int(word[rows][0])))
                 return packed(word,rows,*rest)
-            path.compose_state = opened,word_step,closed,record
-        return run(path,arrive,stack)
+            path.compose_state = opened, word_step, closed, record, *rounds
+        result = run(path, stack)
+        walked.append(path)
+        return result
 
+    walked = []
     look = SentenceLooks.mapped_look
     def counted(*args, **kwargs):
         result = look(*args, **kwargs)
@@ -122,8 +127,15 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         # A declined word is asked for again at the next look.
         assert words == [0,2,4]
         # The two delimiters are read as any unit is, each at its own look.
-        assert len(calls) == len(words) + 2 + (1 if leave_first else 0)
-        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[-1]
+        # The looks are the rounds that took attend; the rounds after them
+        # are the close's (a rule taken where the stack does not yet fit:
+        # item 1.4, step 4 iii), which make no look.
+        path, = walked
+        taken = path._compose_rounds.history.action[:path._round_count, 0].tolist()
+        looks = taken.count(0)
+        assert taken[:looks] == [0] * looks and len(calls) == len(taken) - 1
+        assert looks == len(words) + 2 + (1 if leave_first else 0)
+        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[looks - 1]
         readings = model._sentence_look_fields[0][0]
         assert len(readings) == len(calls)+1
         placed = model._last_sentence_field['trials'][0]['admission'].bool()
@@ -136,13 +148,16 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
 def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, monkeypatch, eager_reading):
     """Depart at the second word's grammar decision on a real training path."""
     from test_compiled_word_chunk import _tiny_canonical_model
+    from test_item18_expect import READING
     from Corpus import admit_training_forms
     from What import WhatAnswer
     import SentenceCredit
     from SentenceLooks import Looks
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'explorePaths': 1, 'omissionTarget': 1})
+        architecture_overrides={'explorePaths': 1, 'omissionTarget': 1},
+        # The reading operators, named as a unit: this model has learned no grammar.
+        language_overrides={'rulesAvailable': READING})
     model._tensor_peer_while_eager = True
     text = 'red cat sleeps'
     admit_training_forms(model, [text])
@@ -177,18 +192,18 @@ def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, 
             draw['interpret_round'] = eligible[1:2]
         return draw
 
-    def traced(path, arrive, *args, **kwargs):
+    def traced(path, *args, **kwargs):
         # Each round of the loop hands its word to the grammar
         # (``Looks.compose_state``), after the round's look is counted
         # (``state.taken`` is then one past the look's own number).
         words = []
-        opened, packed, closed, record = path.compose_state
+        opened, packed, closed, record, *rounds = path.compose_state
         def word_step(word, rows, state, *rest):
             if bool(rows.any()):
                 words.append((int(state.taken) - 1, int(word[rows][0])))
             return packed(word, rows, state, *rest)
-        path.compose_state = opened, word_step, closed, record
-        result = run(path, arrive, *args, **kwargs)
+        path.compose_state = opened, word_step, closed, record, *rounds
+        result = run(path, *args, **kwargs)
         paths.append(path)
         arrivals.append(words)
         return result

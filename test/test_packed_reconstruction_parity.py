@@ -15,7 +15,9 @@ ATOL, RTOL = 1e-6, 1e-5
 
 
 def build_model(tmp_path, *, active_vectors=None, word_capacity=32,
-                separate_chooser=None, reconstruction_jitter=None):
+                separate_chooser=None, reconstruction_jitter=None, rules=None):
+    """``rules``: the operators that run (``rulesAvailable``), the default
+    where not given."""
     import Language
     from Models import BaseModel
     from data import TheData
@@ -32,6 +34,8 @@ def build_model(tmp_path, *, active_vectors=None, word_capacity=32,
     if active_vectors is not None:
         source = source.replace("<activeVectors>4096</activeVectors>",
                                 f"<activeVectors>{active_vectors}</activeVectors>", 1)
+    if rules is not None:
+        source = source.replace('</grammar>', f'</grammar><rulesAvailable>{rules}</rulesAvailable>', 1)
     for old, new in (
         ("<occurrenceCapacity>8</occurrenceCapacity>",
          f"<occurrenceCapacity>{word_capacity}</occurrenceCapacity>"),

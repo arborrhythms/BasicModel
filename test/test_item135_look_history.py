@@ -244,7 +244,7 @@ def test_packed_word_arrivals_carry_their_own_places_and_stack_support(monkeypat
         identity = word + 100
         evidence = field.arrival_evidence(word, (None, None, identity, None, identity), (), rows)
         state = Arrivals(*columns).record(*evidence, rows)
-        return (turn + 1, field.move_support(window, word, rows, language), *state)
+        return (turn + 1, field.move_support(window, word, rows, language, arrives=True), *state)
 
     count, window, *columns = torch.while_loop(lambda turn, *rest: turn < 2, step,
         (words.new_zeros(()), field.support_window, *initial))
@@ -260,16 +260,17 @@ def test_packed_word_arrivals_carry_their_own_places_and_stack_support(monkeypat
     torch.testing.assert_close(placed.support[0, :, 0], poles[0, 3:])
     torch.testing.assert_close(placed.support[1, 0, 0], poles[1, 3])
 
-    # The final close uses group zero, an earlier word its own close group.
+    # A rule the loop took is followed at its round's column, each row's own.
     rules = [SimpleNamespace(method_name=name) for name in ('compose', 'swap')]
     monkeypatch.setattr(Language, 'TheGrammar', SimpleNamespace(rules=rules))
-    columns = torch.zeros(batch, 3 * width + 4 * width, dtype=torch.long)
+    columns = torch.zeros(batch, 8, dtype=torch.long)
     actions = torch.zeros_like(columns)
-    actions[0, 3 * width] = actions[1, 3 * width + 4 * 4] = 2
-    columns[1, 3 * width + 4 * 4] = 1
+    actions[0, 5] = actions[1, 7] = 2
+    columns[1, 7] = 1
     import Models
     monkeypatch.setattr(Models, '_reconstruction_while_loop', torch.while_loop)
-    closed = field.move_support(window, words[0], live[0], (None, columns, actions, actions.bool()), closing=True)
+    closed = field.move_support(window, words[0], live[0], (None, columns, actions, actions.bool()),
+                                column=torch.tensor([5, 7]))
     assert closed.tolist() == [[[1, 1], [0, 0]], [[0, 0], [1, 0]]]
 
 

@@ -61,6 +61,9 @@ class Trace:
             return getattr(rules[op], 'method_name', type(rules[op]).__name__) if 0 <= op < len(rules) else '-'
 
         def chosen(state, row_gate, **kw):
+            if kw.get('legality'):
+                # A reading of what a round could take: nothing is chosen.
+                return choose(state, row_gate, **kw)
             view = STMChunks.stack_view(state)
             depth = int(view[1][0])
             if bool(row_gate.reshape(-1)[0]):

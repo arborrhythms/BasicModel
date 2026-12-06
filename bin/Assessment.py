@@ -273,14 +273,14 @@ def _attention_trace(model):
             current[-1]['requests'].append([[row, stream] for row, stream in asked])
         return result
 
-    def observed_run(path, arrive, **kwargs):
+    def observed_run(path, **kwargs):
         if path.model is not model:
-            return run(path, arrive, **kwargs)
+            return run(path, **kwargs)
         state = path.walk
         item = dict(requests=[], limit=state.limit.tolist(), spans=state.spans.tolist())
         current.append(item)
         try:
-            result = run(path, arrive, **kwargs)
+            result = run(path, **kwargs)
             item.update(actions=result.actions.tolist(), accepted=result.accepted.tolist(),
                         descended=result.descended.tolist(), looks=result.looks.tolist(), turns=[
                             dict(extent=field['extent'].tolist(), active=field['active'].tolist(),
@@ -540,6 +540,22 @@ def begin_echo_lesson(model):
     for name in raised:
         language.make_available(name)
     return raised
+
+
+def operator_order():
+    """The order in which the operators are learned, ``(age, name)`` in the
+    chart's order (``data/lessons/age-chart.json``, each row's ``opens``):
+    passing the row of that age opens the operator for the lessons after
+    it. The grammar is introduced by this order and not all at once: a
+    chooser offered every operator before it reads takes them over and
+    over (Alec, 2026-12-05: "Babies babble. Repeated unaries are part of
+    the learning process."; negation and ``ask`` wait for a basic
+    understanding). ``attend`` runs from the start and
+    :func:`begin_echo_lesson` raises ``done``; the fragments and the
+    delimiters are not in the order. A test of named operators as a unit
+    need not follow it: it names what runs (``rulesAvailable``)."""
+    from AgeChart import measured_rows
+    return tuple((row['age'], name) for row in measured_rows() for name in row.get('opens', ()))
 
 
 def open_assessed_operators(language, earned):

@@ -170,7 +170,7 @@ def test_native_observer_uses_owned_individual_not_enclosing_sentence(monkeypatc
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1,2,dtype=torch.bool)),
         _sentence_observation=lambda *a,**k:dict(entries=(entry,)),
-        _derivation_program=lambda *a:(torch.arange(2)[None],))
+        _parse_program=lambda *a:(torch.arange(2)[None],))
     with native_observer(model) as captured:
         model._sentence_observation(None,0,None,admit=True)
         token=captured[0][0]['tokens'][0]
@@ -231,7 +231,7 @@ def test_observer_reports_discarded_mint_and_unadmitted_leaf_by_reason(monkeypat
         symbolSpace=SimpleNamespace(ltm_store=fixture.store),
         inputSpace=SimpleNamespace(_word_active_mask=torch.ones(1,2,dtype=torch.bool)),
         _sentence_observation=lambda *a,**k:dict(entries=(entry,)),
-        _derivation_program=lambda *a:(torch.arange(2)[None],))
+        _parse_program=lambda *a:(torch.arange(2)[None],))
     with native_observer(model) as captured:
         model._sentence_observation(None,0,None,admit=True)
         fixture.store.write_clause(clause,written_rows={},stream=0)

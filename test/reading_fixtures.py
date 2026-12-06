@@ -459,3 +459,49 @@ def read_in_source_order(model, monkeypatch):
         return interpret(word, allowed, **options)
 
     monkeypatch.setattr(chooser, 'choose_interpret', read)
+
+
+def take_offered_rules(model, monkeypatch):
+    """Supply the loop's operator at every round, for tests of what follows
+    the choice: after each look one compose rule, the first the round is
+    offered, where it is offered one; then the next look; with no word left
+    one rule more where one is offered, then ``done``. Returns the rounds'
+    offers as they are made, ``[B, C]`` each."""
+    chooser = model._stm_reducer()
+    choose_look = chooser.choose_look
+    held, offers = {}, []
+
+    def round_choice(key, can_attend, **options):
+        rules = options.get('rules')
+        if rules is not None and options.get('replay_action') is None:
+            looks = 2 + len(chooser.fragment_kinds)
+            took, could = held.get('took'), held.get('could')
+            if took is None or took.shape != can_attend.shape:
+                took, could = torch.zeros_like(can_attend), torch.ones_like(can_attend)
+            # The close begins where no word is left: one rule more there.
+            took = took & ~(could & ~can_attend)
+            offered = rules.any(-1) & ~took
+            options['replay_action'] = torch.where(
+                offered, looks + rules.long().argmax(-1), torch.where(can_attend, 0, 1))
+            held['took'] = torch.where(offered, True, took & ~can_attend)
+            held['could'] = can_attend.clone()
+            offers.append(rules.clone())
+        return choose_look(key, can_attend, **options)
+
+    monkeypatch.setattr(chooser, 'choose_look', round_choice)
+    return offers
+
+
+def take_no_rule(model, monkeypatch):
+    """Supply the loop's operator at every round, for tests of the looks
+    alone: ``attend`` while a word is left, then ``done``; no compose rule
+    is taken, so each round but the last makes a look."""
+    chooser = model._stm_reducer()
+    choose_look = chooser.choose_look
+
+    def round_choice(key, can_attend, **options):
+        if options.get('rules') is not None and options.get('replay_action') is None:
+            options['replay_action'] = torch.where(can_attend, 0, 1)
+        return choose_look(key, can_attend, **options)
+
+    monkeypatch.setattr(chooser, 'choose_look', round_choice)

@@ -76,7 +76,7 @@ def observe(model):
         if not kwargs.get('admit'):
             return value
         current_sid[0] = int(sid)
-        positions = model._derivation_program(int(sid))[0]
+        positions = model._parse_program(int(sid))[0]
         chart = model._concept_owner().components._ready()
         for b, program in enumerate(value['entries']):
             if not bool(active[b]):

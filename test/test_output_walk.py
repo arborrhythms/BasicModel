@@ -319,7 +319,7 @@ def test_output_ignores_input_derivation_on_conceptual_slots(monkeypatch):
             out = m._forward_with_compiled_sentence_state(None)
             m._publish_compiled_sentence_state(out)
         T = m._walk_budget()
-        targets = m._derivation_targets(None, T)
+        targets = m._parse_program(None)[2][:, :T]
         assert bool((targets >= 0).any())
         idea = m._walk_operand(m._sentence_end_state(None))
         _stop(m)
@@ -686,7 +686,7 @@ def test_reverseoutput_evaluation_uses_its_policy_with_input_trace_present(monke
             m._publish_compiled_sentence_state(out)
             assert not bool(m._attention_words.accepted.any())
             assert not bool(m._stm_single_S.any())
-            targets = m._derivation_targets(None, m._walk_budget())
+            targets = m._parse_program(None)[2][:, :m._walk_budget()]
             assert not bool((targets >= 0).any())
             choices = [t.clone() for t in m._reconstruction_stack().choices()]
             _stop(m)

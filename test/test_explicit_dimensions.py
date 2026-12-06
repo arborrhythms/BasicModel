@@ -200,15 +200,18 @@ def _run_xor_grammar_in_process():
     from Models import BasicModel, ModelFactory
     from SentenceLooks import Looks
     arrivals = defaultdict(list)
-    arrive = Looks._arrive
+    run = Looks.run
     commit = BasicModel._commit_sentence
 
-    def capture_arrival(looks, receive, reading, fragment, index, interpreted):
+    def capture_arrival(looks, **options):
+        # The words that arrived, from the looks the one loop made.
+        result = run(looks, **options)
         if not looks.model._sentence_training:
             forms = looks.model._attention_forms[0]
-            for row in interpreted.nonzero().flatten().tolist():
-                arrivals[row].append(forms[row][int(index[row])])
-        return arrive(looks, receive, reading, fragment, index, interpreted)
+            for decision in looks.decisions:
+                for row in decision['interpreted'].nonzero().flatten().tolist():
+                    arrivals[row].append(forms[row][int(decision['index'][row])])
+        return result
 
     def capture(model, state, sid, active, *args):
         if not model._sentence_training:
@@ -221,7 +224,7 @@ def _run_xor_grammar_in_process():
             model._grammar_gate_reconstructions = texts
             model._grammar_gate_unavailable = unavailable.detach().cpu().tolist()
         return commit(model, state, sid, active, *args)
-    with patch.object(Looks, '_arrive', capture_arrival), patch.object(BasicModel, '_commit_sentence', capture):
+    with patch.object(Looks, 'run', capture_arrival), patch.object(BasicModel, '_commit_sentence', capture):
         results = ModelFactory.run("data/XOR_grammar.xml")
     model = results[0][2]  # (name, rCorrect, model)
     # One reconstruction (seventeenth pass, item 8): the open field's

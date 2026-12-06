@@ -145,21 +145,15 @@ def test_live_sentence_uses_heads_and_device_costs_without_index_replay(monkeypa
     from ParseForest import ParseForest
     from WholePaths import application_cost, load_cost
     model = _fresh_model(str(Path(_PROJECT) / 'data/XOR_grammar.xml'))[0]
-    old_schedule, new_schedule = model._derivation_program, model._parse_program
+    new_schedule = model._parse_program
     observed = []
     def schedule(sentence=None):
         result = new_schedule(sentence)
-        expected = old_schedule(sentence, padded=True)
-        for b in range(len(result[0])):
-            torch.testing.assert_close(result[0][b][result[0][b] >= 0], expected[0][b][expected[0][b] >= 0], rtol=0, atol=0)
-            torch.testing.assert_close(result[1][b][result[1][b, :, 0] >= 0],
-                                       expected[1][b][expected[1][b, :, 0] >= 0], rtol=0, atol=0)
         observed.append(True)
         return result
     def forbidden(*args, **kwargs):
         raise AssertionError('ordinary sentence replayed an action stack')
     monkeypatch.setattr(model, '_parse_program', schedule)
-    monkeypatch.setattr(model, '_derivation_program', forbidden)
     monkeypatch.setattr(ReadingIndex, '__init__', forbidden)
     original = model._sentence_observation
     def observation(*args, **kwargs):

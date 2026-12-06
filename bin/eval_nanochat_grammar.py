@@ -566,7 +566,8 @@ def trace_serial_grammar(model, text):
         if kwargs.get('admit'):
             trace = model._reconstruction_stack()
             for name in ('_choice_rule_ids', '_choice_arities', '_choice_mask',
-                         '_choice_positions', '_choice_attempted'):
+                         '_choice_positions', '_choice_attempted',
+                         '_parse_order', '_parse_word_events'):
                 captured[name] = getattr(trace, name).detach().clone()
         return result
     model._sentence_observation = capture
@@ -582,13 +583,18 @@ def trace_serial_grammar(model, text):
     attempted = trace._choice_attempted
     active = model.inputSpace._word_active_mask
     width = active.shape[1]
-    def counts(start, end):
-        live = mask[:, start:end]
-        return dict(binary=int((live & (arities[:, start:end] == 2)).sum()),
-                    unary=int((live & (arities[:, start:end] == 1)).sum()),
-                    stop=int((attempted[:, start:end] & ~live).sum()))
-    online = counts(0, 3 * width)
-    closing = counts(3 * width, rules.shape[1])
+    # A column is a round of the sentence's loop. A rule is the closing's
+    # where no word was left: it was applied after the row's last word
+    # arrived (each word's stamp is the count of rules applied before it).
+    last = trace._parse_word_events[..., 0].amax(1, keepdim=True)
+    late = (trace._parse_order >= 0) & (trace._parse_order >= last)
+    def counts(columns):
+        live = mask & columns
+        return dict(binary=int((live & (arities == 2)).sum()),
+                    unary=int((live & (arities == 1)).sum()),
+                    stop=int((attempted & columns & ~mask).sum()))
+    online = counts(~late)
+    closing = counts(late)
     part_ids = getattr(model.inputSpace, '_ar_word_part_ids', None)
     part_mask = getattr(model.inputSpace, '_ar_word_part_mask', None)
     word_cut = getattr(model.inputSpace, '_ar_word_truncated_mask', None)
