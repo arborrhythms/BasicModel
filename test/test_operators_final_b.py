@@ -81,7 +81,7 @@ def forced_prefix_certificate():
     from MereologicalCodes import MereologicalCodes
     path = Path(__file__).resolve().parents[1] / 'test/fixtures/2026-10-06-operators-round2c/disjunction-initial-rng.pt'
     original_forward = OperationSelectionLayer.forward
-    original_interpret = OperationSelectionLayer.choose_interpret
+    original_round = OperationSelectionLayer.choose_look
     commit, begin = BasicModel._commit_sentence, MereologicalCodes.begin_forward
     reads, snapshots = [], []
     def snapshot(derived):
@@ -96,10 +96,23 @@ def forced_prefix_certificate():
         from operation_fixtures import selected_action
         with selected_action(module, torch.where(depth>1,binary.index(1),stop)):
             return original_forward(module,x,**kw)
-    def interpret(module, word, allowed, **options):
-        # The certificate prescribes a completed reading of both words.
-        options['replay_action'] = allowed.long()
-        return original_interpret(module, word, allowed, **options)
+    def pushed(module, key, can_attend, **options):
+        # The certificate prescribes a completed reading of both words:
+        # each word a look takes is pushed at the round after it.
+        from reading_fixtures import push_action, pushing
+        push = pushing(module, options, can_attend)
+        given = options.get('replay_action')
+        given = torch.full_like(can_attend, -1, dtype=torch.long) if given is None else given
+        # With both words on the tree the round takes the rule it is
+        # offered (the grammar's one, disjunction), then done.
+        rules = options.get('rules')
+        looks = 2 + len(module.fragment_kinds)
+        rule = (torch.full_like(given, -1) if rules is None else
+                torch.where(rules.any(-1) & ~can_attend, looks + rules.long().argmax(-1), -1))
+        supplied = torch.where(push, push_action(module, options),
+                               torch.where(can_attend, 0, torch.where(rule >= 0, rule, 1)))
+        options['replay_action'] = torch.where(given < 0, supplied, given)
+        return original_round(module, key, can_attend, **options)
     def capture(m,state,sid,active,*args):
         texts,unavailable=m.reconstruct_grammar_sentence(state,sid,active)
         bank=m._sentence_primed_bank; root=state[1][6][:,sid]
@@ -126,15 +139,21 @@ def forced_prefix_certificate():
             meaning_norm=bank.codes[...,104:].norm().item(),
             form_snapshot=id(m._concept_owner().similarity_codebook.mereology._forms)))
         return commit(m,state,sid,active,*args)
+    # The cut is taught before the certificate's patches: its teaching
+    # model is not the certificate's.
+    from taught_cut import install, taught_cut
+    cut = taught_cut()
     with torch.random.fork_rng(), patch.object(OperationSelectionLayer,'forward',disjunction), \
-         patch.object(OperationSelectionLayer,'choose_interpret',interpret), \
+         patch.object(OperationSelectionLayer,'choose_look',pushed), \
          patch.object(BasicModel,'_commit_sentence',capture), \
          patch.object(MereologicalCodes,'begin_forward',snapshot):
         torch.set_rng_state(torch.load(path, weights_only=True))
         model,_,data=_fresh_model('data/XOR_grammar.xml')
         try:
             from reading_fixtures import SourceOrder
-            # The words are read in their order (a supplied reading).
+            # The words are read in their order (a supplied reading), cut
+            # by the taught cut: an untaught model reads a row as one word.
+            install(model, cut)
             model._attention_supplied_reading = SourceOrder()
             derived=model._concept_owner().similarity_codebook.mereology
             assert derived.context_width == 128
@@ -198,9 +217,10 @@ def test_both_training_trials_share_bootstrap_snapshot(monkeypatch, tmp_path, ea
         for _ in range(3):
             snapshots.clear()
             model.runEpoch(optimizer=optimizer, batchSize=4, split='train', max_batches=1)
-            reading_departure = any(bool(((draw['walk'] >= 0) & (draw['walk'] < 3)).any())
-                for audit in model._sentence_credit_audits for draw in audit['departures'])
-            assert len(snapshots) == (2 if reading_departure else 1)
+            # One trial, and a second where a departure was drawn: at a look
+            # or at a round of the loop where more than one operator could
+            # be taken (after a look, push beside done).
+            assert len(snapshots) in (1, 2)
             calls.append(len(snapshots))
             if len(snapshots) == 2:
                 assert snapshots[0][0] == snapshots[1][0]

@@ -8100,7 +8100,7 @@ class BasicModel(BaseModel):
         _maybe_compile = (lambda fn: fn) if _is_inductor else _compile_region
         self._compiled_sentence_regions = {
             'narrow': _maybe_compile(SentenceLooks.narrow),
-            'look_interpret_and_spread': _maybe_compile(SentenceLooks.Looks._look_interpret_and_spread_core),
+            'look_and_spread': _maybe_compile(SentenceLooks.Looks._look_and_spread_core),
             'look_forecast_observe': _compile_region(LookForecast._look_observe_core),
             'occurrence_credit_observe': _compile_region(LookForecast._occurrence_observe_core),
             'field_reverse': _maybe_compile(FieldReverse._reverse_core),
@@ -16819,7 +16819,7 @@ class BasicModel(BaseModel):
         # pre-migration construction path until they are converted explicitly.
 
         self.bindingDepth = bindingDepth
-        self.attention_budget = int(TheXMLConfig.get('architecture.attentionBudget',default=32))
+        self.attention_budget = int(TheXMLConfig.get('architecture.attentionBudget',default=64))
         if self.attention_budget < 0:raise ValueError('attentionBudget must be nonnegative')
         self.concept_order_limit = max(0,int(TheXMLConfig.get('architecture.conceptLayers'))-1)
 
@@ -21644,20 +21644,18 @@ class BasicModel(BaseModel):
                     draw = self._sentence_departure
                     forced = (compose_slots[None] == draw['compose_round'][:,None])
                     self._compose_forced_slots = forced
-                    closes = draw.get('close_round', torch.full_like(draw['interpret_round'], -1))
+                    closes = draw.get('close_round', torch.full_like(draw['attention_round'], -1))
                     # The rows whose reading runs again from the departure: a
-                    # look's, an interpretation's or a round's of the compose loop.
-                    rereads = draw['narrowing'] | (draw['interpret_round'] >= 0) | (closes >= 0)
+                    # look's or a round's of the compose loop.
+                    rereads = draw['narrowing'] | (closes >= 0)
                     fork.start(dict(draw, narrowing=rereads))
                     self._compose_sampling_scale = trace._choice_alternative_counts * (
                         draw['walk_count'] * draw['walk_rounds'])[:,None]
                     if greedy_attention is not None:
                         departure = draw['attention_round']
-                        # Look zero is the opening. At interpretation n the first
-                        # n attention actions, including the one reaching it, replay.
-                        replay_until = torch.where(departure >= 0, departure, torch.where(
-                            draw['interpret_round'] >= 0, draw['interpret_round'],
-                            torch.where(closes >= 0, closes, self.attention_budget)))
+                        # Look zero is the opening.
+                        replay_until = torch.where(departure >= 0, departure,
+                            torch.where(closes >= 0, closes, self.attention_budget))
                         reading_walk = self._attention_open(exploit=greedy_attention, departure=departure,
                             replay_until=replay_until, sentence=sid, spent_override=attention_spent)
                 field = symbol_field = compound_field = replay = None
@@ -21973,16 +21971,14 @@ class BasicModel(BaseModel):
                 looks = None
                 separate_closing = field is not None or reading_walk is not None
                 if reading_walk is not None:
-                    def hold(percepts, activity, rows, slot, *, where=None, when=None, opening=False):
-                        # What a look returned, kept in this path's STM.
+                    def forget(rows):
+                        # The percepts the last sentence's pushes kept in
+                        # this path's STM go at its opening.
                         nonlocal path
-                        stm, slot = STMChunks.hold(path[0], percepts, activity, rows, slot,
-                                                   where=where, when=when, opening=opening)
-                        path = stm, path[1], path[2]
-                        return slot
+                        path = STMChunks.forget_percepts(path[0], rows), path[1], path[2]
                     looks = Looks(self,reading_walk,sid,present,
                         prior=None if exploit is None else look_trials[0],
-                        draw=None if exploit is None else draw,hold=hold)
+                        draw=None if exploit is None else draw,forget=forget)
                     # Each path reads its own parse: the STM its trial restored
                     # and its own words have shifted and reduced since.
                     # The one loop takes the grammar's rounds, for every
@@ -22116,18 +22112,13 @@ class BasicModel(BaseModel):
                 trace = self._reconstruction_stack()
                 owners, _, _ = self._compose_round_owners(trace._choice_actions)
                 eligible = trace._choice_attempted & trace._choice_explorable & (owners == sid)
-                interpretations = (look_trials[0].decision_column('eligible')
-                                   if look_trials and look_trials[0] is not None else None)
                 # The compose loop's rounds where more than one operator could
-                # be taken (attend, done, a fragment). With neither done nor a
-                # fragment running none can be, and a reading with no look
-                # offers no round.
+                # be taken (attend, done, a fragment, a rule, push). A reading
+                # with no look offers no round.
                 walked = look_trials[0] if look_trials else None
-                language = self.languageSpace
-                closings = (None if walked is None or not walked._round_count or (interpretations is None
-                    and not bool(language.runs('done')) and not language.fragments_run()) else
+                closings = (None if walked is None or not walked._round_count else
                     walked.round_column('eligible'))
-                return eligible, dict(interpretations=interpretations, closings=closings,
+                return eligible, dict(closings=closings,
                     binds=path.observation['bind_decisions'][0], thought=path.thinking.eligible(present),
                     output=None if path.output_trace is None else path.output_trace[1])
 
@@ -22241,24 +22232,14 @@ class BasicModel(BaseModel):
                             candidate.registry.add('expectation.bind_score_function', policy,
                                 category='expectation', objective='expectation', side='A')
                         looks = look_trials[path_index]
-                        if looks is not None and credit['interpret']:
-                            from SentenceCredit import score_function
-                            probabilities = looks.decision_column('probability')
-                            corrections = looks.decision_column('proposal')
-                            chosen = torch.arange(probabilities.shape[1], device=words.device)[None] == draw['interpret_round'][:,None]
-                            policy,_ = score_function(probabilities,
-                                corrections*(draw['walk_count']*draw['walk_rounds'])[:,None],chosen,pair)
-                            from ObjectiveOwnership import policy_objective
-                            candidate.registry.add('output.interpret_score_function',policy,
-                                category='output',objective=policy_objective(self,'compose','chooser'),side='A')
                         if looks is not None and looks._round_count and credit.get('close', False):
-                            # The compose loop's choice of attend or done at
-                            # the departing round, by the same score function.
+                            # The compose loop's choice at the departing
+                            # round, by the same score function.
                             from SentenceCredit import score_function
                             from ObjectiveOwnership import policy_objective
                             probabilities = looks.round_column('probability')
                             corrections = looks.round_column('proposal')
-                            at = draw.get('close_round', torch.full_like(draw['interpret_round'], -1))
+                            at = draw.get('close_round', torch.full_like(draw['attention_round'], -1))
                             chosen = torch.arange(probabilities.shape[1],device=words.device)[None] == at[:,None]
                             policy,_ = score_function(probabilities,
                                 corrections*(draw['walk_count']*draw['walk_rounds'])[:,None],chosen,pair)

@@ -178,7 +178,7 @@ def taken(walked, b):
         if kind is None or int(kind[b]) < 0:
             continue
         words = decision['fragment'][b].nonzero().flatten().tolist()
-        found[int(decision['index'][b])] = (int(kind[b]), tuple(words))
+        found[int(decision['word'][b])] = (int(kind[b]), tuple(words))
     return found
 
 
@@ -274,9 +274,10 @@ def complete(model, observations, selected, present, registry, sid, looks=()):
         slots = list(orders[b])
         if len(slots) != len(program.leaves):
             continue
-        # The round whose look took each word.
+        # The round whose look took each word pushed: the last look at it.
+        pushed = {int(d['word'][b]) for d in walked.decisions if bool(d['pushed'][b])}
         rounds = {int(d['index'][b]): d['round'] for d in walked.decisions
-                  if bool(d['interpreted'][b]) and 'round' in d}
+                  if int(d['index'][b]) in pushed and 'round' in d}
         for at, words, name in constituents(language, program, slots):
             k = by_operation.get(name)
             if k is None:

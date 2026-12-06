@@ -44,7 +44,7 @@ def test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_
     from test_item17_places import model_for, nominate, observe_runs, staged
     from test_item18_expect import read
     # Repeated non consumed turns needed by the supplied reading.
-    model = model_for(tmp_path, monkeypatch, rules='attend interpret')
+    model = model_for(tmp_path, monkeypatch, rules='attend push interpret')
     try:
         nominate(model, ('This is Felix.',))
         seen = observe_runs(monkeypatch)
@@ -60,6 +60,7 @@ def test_a_supplied_reading_in_order_scores_in_order_and_the_exchanged_one_does_
         scored = {}
         for name, parts in (('in order', words), ('exchanged', [words[1], words[0], *words[2:]])):
             seen.clear()
+            from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
             with torch.no_grad(), supplied_reading(model, [parts]):
                 read(model, text)
             model.End()

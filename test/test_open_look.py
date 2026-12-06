@@ -186,9 +186,9 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
             primed.append((observed, before, rows, asked, trace))
             return trace
 
-        def recorded_hold(state, percepts, activity, gate, slot=None, *, where=None, when=None, opening=False):
-            holds.append((opening, slot))
-            return hold(state, percepts, activity, gate, slot, where=where, when=when, opening=opening)
+        def recorded_hold(state, percepts, activity, gate, slot):
+            holds.append((gate, slot))
+            return hold(state, percepts, activity, gate, slot)
 
         def recorded_attend(model_, units, *, open=False):
             request = attend(model_, units, open=open)
@@ -208,7 +208,7 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
         monkeypatch.setattr(SentenceLooks.Looks, 'begin', recorded_begin)
         read(model, 'delta gamma beta alpha')
         rows = model.request_read.rows
-        print(dict(after=after, requests=[open for open, _ in requests], holds=[h[0] for h in holds]))
+        print(dict(after=after, requests=[open for open, _ in requests], holds=len(holds)))
         assert requests and requests[0][0], 'look zero is the open attend'
         request = requests[0][1]
         assert bool((request[:rows, :, 0] == 1).all()) and float(request[:rows, :, 1].abs().sum()) == 0.
@@ -221,9 +221,9 @@ def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable
         # Look zero's cycle has nothing masked.
         observed, before, rows_, asked, trace = primed[0]
         assert asked is None and rows_ is None
-        # The opening keeps its slot of its own in STM, and the looks after it theirs.
-        assert holds and holds[0] == (True, holds[0][1]) and bool((holds[0][1] < 0).all())
-        assert any(not opening for opening, _ in holds)
+        # A look keeps nothing in STM, the open look among them: what is
+        # kept there is kept by a push, in the chunk of the unit pushed.
+        assert all(bool((slot[gate] >= 0).all()) for gate, slot in holds)
     finally:
         model.End()
 
@@ -312,8 +312,7 @@ def test_the_open_pass_primes_and_reconstructs_with_nothing_of_system_two(tmp_pa
     try:
         monkeypatch.setattr(SentenceField, 'open_field', within(SentenceField.open_field, keep=True))
         monkeypatch.setattr(SentenceLooks, 'open_look', within(SentenceLooks.open_look))
-        for name in ('choose_look', 'interpret_at_look'):
-            watched(Language.OperationSelectionLayer, name)
+        watched(Language.OperationSelectionLayer, 'choose_look')
         watched(Spaces.ConceptualSpace, 'interpret_word')
         watched(Interpret.InterpretLayer, 'forward')
         read(model, 'delta gamma beta alpha')

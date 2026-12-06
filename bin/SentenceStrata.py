@@ -375,7 +375,7 @@ class SentenceStrata(nn.Module):
         # not an operation bound.
         if operators is None:
             from util import TheXMLConfig
-            operators = int(TheXMLConfig.get('architecture.attentionBudget', default=32) or 0)
+            operators = int(TheXMLConfig.get('architecture.attentionBudget', default=64) or 0)
         self.operators = max(1, int(operators))
         # Every configured path and the admitted view coexist until the close.
         self.trials = int(paths) + 1

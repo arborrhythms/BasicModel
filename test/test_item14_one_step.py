@@ -26,9 +26,9 @@ def rounds(monkeypatch):
 @pytest.mark.usefixtures('taught_models')
 def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
     """Each look is a round of the one loop: the rounds recorded hold one
-    attend for each look and end with done. A round between may take a
-    compose rule (step 4, iii): it makes no look, and its turn takes no
-    word."""
+    attend for each look and end with done. A round between may push the
+    unit the last look took or take a compose rule (step 4, iii): it makes
+    no look, and its turn takes no word."""
     from test_item18_expect import READING, lesson, read
     model = lesson(tmp_path, monkeypatch, READING)
     try:
@@ -43,7 +43,10 @@ def test_a_run_makes_its_looks_through_the_loop(tmp_path, monkeypatch):
             for action, decision in zip(actions, path.decisions):
                 assert action != 1
                 if action != 0:
-                    assert int(decision['index'][0]) == -1 and not bool(decision['interpreted'][0])
+                    assert int(decision['index'][0]) == -1
+                # A round pushes a unit or none: never the round of a look.
+                assert bool(decision['pushed'][0]) == (int(decision['word'][0]) >= 0)
+                assert not (action == 0 and bool(decision['pushed'][0]))
         assert any(actions_of(path).count(0) >= 2 for path in paths)
     finally:
         model.End()
@@ -54,10 +57,13 @@ def test_c_with_the_reading_operators_three_words_are_read_to_the_end_and_closed
         tmp_path, monkeypatch):
     """With the reading operators (``test_item18_expect.READING``) running: the words are read to the end and the
     sentence is closed by done. A round takes attend while a word is left,
-    or a compose rule the grammar can take at that round (step 4,
+    the push of the unit a look took (supplied: an untaught chooser may
+    never push), or a compose rule the grammar can take at that round (step 4,
     iii: the model chooses when to compose), and the last takes done."""
+    from reading_fixtures import push_where_offered
     from test_item18_expect import READING, lesson, read
     model = lesson(tmp_path, monkeypatch, READING)
+    push_where_offered(model, monkeypatch)
     try:
         language = model.languageSpace
         assert bool(language.runs('attend')) and bool(language.runs('interpret'))
@@ -98,7 +104,7 @@ def test_d_with_done_running_the_round_is_chosen_recorded_and_replayed(tmp_path,
             none = torch.full_like(draw['walk'], -1)
             for name in SentenceCredit.WALKS:
                 draw[name + '_round'] = none.clone()
-            draw.update(walk=torch.ones_like(none), interpret_round=none.clone(),
+            draw.update(walk=torch.ones_like(none),
                         close_round=torch.zeros_like(none), narrowing=torch.zeros_like(none, dtype=torch.bool))
             drawn.append(draw)
             return draw
@@ -144,7 +150,7 @@ def test_e_a_flag_raised_by_make_available_is_saved_and_loaded(tmp_path, monkeyp
         fresh.End()
 
 
-def test_f_interpret_and_a_thought_operator_not_running_are_not_taken(tmp_path, monkeypatch):
+def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from test_compiled_word_chunk import _tiny_canonical_model
     from test_item18_expect import read
@@ -153,18 +159,18 @@ def test_f_interpret_and_a_thought_operator_not_running_are_not_taken(tmp_path, 
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        language_overrides={'rulesAvailable': '* -done -interpret -output'})
+        language_overrides={'rulesAvailable': '* -done -push -output'})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     try:
         language = model.languageSpace
-        assert not bool(language.runs('interpret')) and not bool(language.runs('output'))
+        assert not bool(language.runs('push')) and not bool(language.runs('output'))
         paths = rounds(monkeypatch)
         read(model, 'alpha gamma')
         assert any(path.decisions for path in paths), 'the looks still run'
         for path in paths:
             for decision in path.decisions:
-                assert not bool(decision['interpreted'].any())
+                assert not bool(decision['pushed'].any())
         offered = (SimpleNamespace(semantic_id='output'), SimpleNamespace(semantic_id='ask'))
         monkeypatch.setattr(ThoughtStream, '_candidates', lambda *args, **kwargs: offered)
         taken = ThoughtStream.candidates(model.grammatical_thoughts, None, None, None, (), stm=None)

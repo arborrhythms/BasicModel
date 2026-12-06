@@ -890,6 +890,11 @@ def test_resolved_recall_keeps_its_program_after_memory_advances(tmp_path, monke
     # This ownership check selects a past field explicitly. An untrained
     # parse of the fixture must not replace it with an unrelated thought.
     monkeypatch.setattr(m, '_run_selected_sentence_thoughts', lambda *a, **kw: ())
+    # The subject is the recall of a past field: each word a look takes is
+    # pushed, supplied in the test only (an untaught chooser may push none,
+    # and a sentence with nothing on its tree leaves nothing to recall).
+    from reading_fixtures import push_where_offered
+    push_where_offered(m, monkeypatch)
     # MTM nominates the words on their concept_mint_count-th reading
     # (sigma-pi §21, rule 20): the words exist before the first reading.
     from nomination_fixtures import nominated_forms

@@ -29,7 +29,6 @@
     <!-- Path-cost units per step for the working-memory load left, as a
          fraction of the allowance; the chooser reads the rounds left. -->
     <reductionCost>1</reductionCost>
-    <interpretBias>1</interpretBias>
     <!-- The pairs of words a sentence may tie (WordTies). -->
     <wordTieCapacity>256</wordTieCapacity>
     <!-- The candidate entries held at a look, and the penalty on each. -->
@@ -126,7 +125,7 @@
     <intuitionCapacity>4096</intuitionCapacity>
     <!-- One completed selected grammatical question owns this many shared
          controller/query-work units. Policy sampling remains separately off. -->
-    <attentionBudget>32</attentionBudget>
+    <attentionBudget>64</attentionBudget>
     <!-- Room for the places met (rows of where wires); the host path grows it. -->
     <placeCapacity>1024</placeCapacity>
     <!-- Retain both overlapping meaning lanes at the mask input. -->
@@ -626,15 +625,16 @@
       <interpretation>0.5</interpretation>
       <!-- The operators that run at the start, by name, separated by
            spaces: the compose and generate rules, the compose loop's
-           attend, done and fragments (lowerFragment and so on, one for
-           each composing operation with a result), interpret, and each
+           attend, done, push and fragments (lowerFragment and so on, one
+           for each composing operation with a result), interpret, and each
            thought operator. "*" is every one that is not a fragment,
            "*Fragment" every fragment, empty is none; "-name" or
            "-*Fragment" leaves out what it names, whatever else names it.
            An operator that does not run is never taken: a rule is on
            neither the compose chooser's menu nor the walk's. Where done
-           does not run, the compose loop takes attend while a word is
-           left, then done. A fragment not running is still taught which
+           does not run, a row's rounds end when no operator can be taken
+           or its turns are spent. Nothing reaches the STM tree but by
+           push. A fragment not running is still taught which
            is taken. The curriculum raises the flags as it teaches
            (LanguageSpace.make_available); they are saved with the model. -->
       <rulesAvailable>* -done</rulesAvailable>

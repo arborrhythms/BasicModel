@@ -83,8 +83,6 @@ class STMChunks:
     # The operator is a node of the tree; no trace beside the tree names it.
     OPERATOR = 21
     SYMBOL, IDENTITY_REF, ACTION, RELATION, OCCURRENCE = range(1, 6)
-    # A chunk made by a look alone, holding nothing but the look's percepts.
-    LOOK = 6
     FIELDS =('buffer', 'depth', 'orders', 'grammar_orders', 'concept_rows',
               'concept_activations', 'chunk_refs', 'chunk_identity', 'chunk_timeline',
               'chunk_stack', 'chunk_read', 'chunk_where', 'chunk_when', 'chunk_truth',
@@ -546,56 +544,32 @@ class STMChunks:
 
 
     @staticmethod
-    def hold(state, percepts, activity, gate, slot=None, *, where=None, when=None, opening=False):
+    def hold(state, percepts, activity, gate, slot):
         """Keep what a look returned, its rows of the first Pi ``percepts``
-        ``[B, A]`` (``-1`` none) and their activity ``[B, A]``, in the rows
-        ``gate``: in the chunk ``slot`` ``[B]`` where it is given and above
-        ``-1`` (the chunk of the look's word), else in a chunk a look alone
-        holds: its first reference of kind ``LOOK`` with the count of such
-        looks, its ``.where`` band ``where`` ``[B, wires]`` and its ``.when``
-        band ``when`` ``[B, 4]`` (where given), nothing else written and no
-        read marked, so that to the grammar and to the request it is a free
-        chunk, and an arrival that needs it takes it as any free chunk
-        (:meth:`allocate_chunk`), its percepts with it. Such a chunk is an
-        empty one (the last), else the oldest a look alone holds; a stream
-        with neither keeps nothing. At a sentence's ``opening`` the percepts
-        the last sentence's looks left go first, and with them the chunks a
-        look alone held: they are of another bank. Returns the state and the
-        chunk ``[B]`` (``-1`` none)."""
+        ``[B, A]`` (``-1`` none) and their activity ``[B, A]``, in the chunk
+        ``slot`` ``[B]`` of the unit ``push`` placed, in the rows ``gate``
+        where ``slot`` is above ``-1``. A look alone keeps nothing in STM:
+        what it returned stands in the loop's own buffer until a ``push``
+        (Alec, 2026-12-05). Returns the state and the chunk ``[B]`` (``-1``
+        none)."""
+        live = gate.reshape(-1).bool() & (slot >= 0)
+        state = list(state)
+        state[STMChunks.PERCEPTS] = STMChunks.write(state[STMChunks.PERCEPTS], slot,
+            percepts.to(state[STMChunks.PERCEPTS]), live)
+        state[STMChunks.PERCEPT_ACTIVITY] = STMChunks.write(state[STMChunks.PERCEPT_ACTIVITY], slot,
+            activity.to(state[STMChunks.PERCEPT_ACTIVITY]), live)
+        return tuple(state), torch.where(live, slot, -1)
+
+    @staticmethod
+    def forget_percepts(state, gate):
+        """At a sentence's opening, in the rows ``gate``: the percepts the
+        last sentence's pushes kept go; they are of another bank."""
         gate = gate.reshape(-1).bool()
         state = list(state)
-        refs = state[STMChunks.REFS]
-        if opening:
-            looked = gate[:, None] & (refs[..., 0, 0] == STMChunks.LOOK)
-            state = list(STMChunks.clear(tuple(state), looked))
-            state[STMChunks.PERCEPTS] = torch.where(gate[:, None, None], -1, state[STMChunks.PERCEPTS])
-            state[STMChunks.PERCEPT_ACTIVITY] = torch.where(
-                gate[:, None, None], 0., state[STMChunks.PERCEPT_ACTIVITY])
-            refs = state[STMChunks.REFS]
-        own = gate if slot is None else gate & (slot < 0)
-        C = refs.shape[1]
-        positions = torch.arange(C, device=gate.device)[None]
-        looked = refs[..., 0, 0] == STMChunks.LOOK
-        empty = ~STMChunks.held(tuple(state)) & (state[STMChunks.READ] == 0) & ~looked
-        last_empty = torch.where(empty, positions, -1).amax(-1)
-        count = torch.where(looked, refs[..., 0, 1], torch.iinfo(torch.long).max)
-        oldest = torch.where(looked.any(-1), count.argmin(-1), -1)
-        index = torch.where(own, torch.where(last_empty >= 0, last_empty, oldest), -1)
-        target = index if slot is None else torch.where(own, index, slot)
-        live = gate & (target >= 0)
-        mark = refs.new_zeros(len(gate), 2, 2)
-        mark[:, 0, 0] = STMChunks.LOOK
-        mark[:, 0, 1] = torch.where(looked, refs[..., 0, 1], 0).amax(-1) + 1
-        alone = own & (index >= 0)
-        state[STMChunks.REFS] = STMChunks.write(refs, index, mark, alone)
-        for field, band in ((STMChunks.WHERE, where), (STMChunks.WHEN, when)):
-            if band is not None:
-                state[field] = STMChunks.write(state[field], index, band.to(state[field]), alone)
-        state[STMChunks.PERCEPTS] = STMChunks.write(state[STMChunks.PERCEPTS], target,
-            percepts.to(state[STMChunks.PERCEPTS]), live)
-        state[STMChunks.PERCEPT_ACTIVITY] = STMChunks.write(state[STMChunks.PERCEPT_ACTIVITY], target,
-            activity.to(state[STMChunks.PERCEPT_ACTIVITY]), live)
-        return tuple(state), torch.where(live, target, -1)
+        state[STMChunks.PERCEPTS] = torch.where(gate[:, None, None], -1, state[STMChunks.PERCEPTS])
+        state[STMChunks.PERCEPT_ACTIVITY] = torch.where(
+            gate[:, None, None], 0., state[STMChunks.PERCEPT_ACTIVITY])
+        return tuple(state)
 
     @staticmethod
     def held_percepts(state):

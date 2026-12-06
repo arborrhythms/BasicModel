@@ -209,8 +209,8 @@ def _run_xor_grammar_in_process():
         if not looks.model._sentence_training:
             forms = looks.model._attention_forms[0]
             for decision in looks.decisions:
-                for row in decision['interpreted'].nonzero().flatten().tolist():
-                    arrivals[row].append(forms[row][int(decision['index'][row])])
+                for row in decision['pushed'].nonzero().flatten().tolist():
+                    arrivals[row].append(forms[row][int(decision['word'][row])])
         return result
 
     def capture(model, state, sid, active, *args):

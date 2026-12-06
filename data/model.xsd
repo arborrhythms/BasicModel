@@ -51,7 +51,6 @@
       <xs:element name="explorePaths" type="xs:nonNegativeInteger" minOccurs="0"/>
       <xs:element name="operatorCost" type="nonNegativeFloat" minOccurs="0"/>
       <xs:element name="reductionCost" type="nonNegativeFloat" minOccurs="0"/>
-      <xs:element name="interpretBias" type="unitInterval" minOccurs="0"/>
       <xs:element name="wordTieCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="candidateCapacity" type="xs:positiveInteger" minOccurs="0"/>
       <xs:element name="candidatePenalty" type="nonNegativeFloat" minOccurs="0"/>

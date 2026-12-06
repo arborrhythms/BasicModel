@@ -21,7 +21,7 @@ def recorded(model, monkeypatch):
 
     def chosen(self, state, rounds, inputs, held_stack, *slots):
         result = choose(self, state, rounds, inputs, held_stack, *slots)
-        choices.append(dict(reads=len(reads), rows=result[3].detach().clone(),
+        choices.append(dict(reads=len(reads), arrivals=len(arrivals), rows=result[3].detach().clone(),
                             stack=None if held_stack is None else tuple(v.detach().clone() for v in held_stack)))
         return result
 
@@ -121,9 +121,11 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             for k, entry in enumerate(reads):
                 last = [held for at, held in arrivals if at <= k][-1]
                 assert torch.equal(STMChunks.request_view(entry['stack']), STMChunks.request_view(last)), (text, k)
-            # So is the stack each round's choice reads.
+            # So is the stack each round's choice reads: the last an
+            # arrival or a rule left before the choice (a push is the first
+            # thing of the round after its choice).
             for c in choices:
-                last = [held for at, held in arrivals if at <= c['reads']][-1]
+                last = arrivals[c['arrivals'] - 1][1]
                 assert torch.equal(STMChunks.request_view(c['stack']), STMChunks.request_view(last)), (text, c['reads'])
             depths = [int(entry['stack'][STMChunks.DEPTH][0]) for entry in reads]
             print(text, 'depth read at each look', depths)

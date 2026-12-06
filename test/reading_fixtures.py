@@ -185,7 +185,8 @@ def force_absolute_reading(model):
     """Force an absolute grammar for untrained provisioning mechanism fixtures.
 
     Both binary absolute operators remain eligible for the explore deviation;
-    a unary negation permits a deviation from a one-slot stop. This is an
+    a unary negation permits a deviation from a one-slot stop. Each unit a
+    look takes is pushed (:func:`pushing_rounds`). This is an
     explicit supplied reading, never a claim about learned parsing.
     """
     layer = model.languageSpace._tree_layer(2)
@@ -218,6 +219,10 @@ def force_absolute_reading(model):
         return stop, forced
     layer.chooser.score_binary = binary_scores
     layer.chooser.score_unary = unary_scores
+    # A supplied reading puts its words on the tree: each unit a look takes
+    # is pushed (an untaught chooser may push none).
+    reducer = model._stm_reducer()
+    reducer.choose_look = pushing_rounds(reducer)
 
 
 @contextmanager
@@ -446,27 +451,65 @@ class SourceOrder:
                 for extents in spans.tolist()]
 
 
+def push_action(chooser, options):
+    """The action number of ``push`` at a round: the last of the choice,
+    after attend, done, each fragment and the rules the round is offered."""
+    rules = options.get('rules')
+    return 2 + len(chooser.fragment_kinds) + (0 if rules is None else rules.shape[-1])
+
+
+def pushing(chooser, options, can_attend):
+    """The rows a supplied round pushes: those ``push`` is offered, where it
+    runs."""
+    offered = options.get('push_open')
+    if offered is None or not chooser._push_menu_column.numel():
+        return torch.zeros_like(can_attend)
+    runs = chooser.operator_runs('push')
+    return offered if runs is None else offered & runs
+
+
+def pushing_rounds(chooser):
+    """The chooser's round with the ``push`` of each unit a look takes
+    supplied at the round after the look; every other round's choice is the
+    chooser's."""
+    choose_look = chooser.choose_look
+
+    def round_choice(key, can_attend, **options):
+        push = pushing(chooser, options, can_attend)
+        given = options.get('replay_action')
+        given = torch.full_like(can_attend, -1, dtype=torch.long) if given is None else given
+        options['replay_action'] = torch.where(push & (given < 0), push_action(chooser, options), given)
+        return choose_look(key, can_attend, **options)
+    return round_choice
+
+
+def push_where_offered(model, monkeypatch):
+    """Supply the ``push`` of each unit a look takes, at the round after
+    the look, for tests of what the model does with its words on the tree:
+    an untaught chooser may look at a word again and again and never push
+    it, and the model's loop forces no push. Every other round's choice is
+    the chooser's."""
+    chooser = model._stm_reducer()
+    monkeypatch.setattr(chooser, 'choose_look', pushing_rounds(chooser))
+
+
 def read_in_source_order(model, monkeypatch):
     """Supply each sentence's reading in source order for tests of a later
     grammar or credit decision: at each look the request for the next unread
-    word, which the grammar's option at the look interprets."""
+    word, and at the round after it the ``push`` that puts the word on the
+    tree (:func:`push_where_offered`, in the test only: the model's loop
+    forces no push). Every other round's choice is the chooser's."""
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
-    chooser = model._stm_reducer()
-    interpret = chooser.choose_interpret
-
-    def read(word, allowed, **options):
-        options['replay_action'] = allowed.long()
-        return interpret(word, allowed, **options)
-
-    monkeypatch.setattr(chooser, 'choose_interpret', read)
+    push_where_offered(model, monkeypatch)
 
 
 def take_offered_rules(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of what follows
-    the choice: after each look one compose rule, the first the round is
-    offered, where it is offered one; then the next look; with no word left
-    one rule more where one is offered, then ``done``. Returns the rounds'
-    offers as they are made, ``[B, C]`` each."""
+    the choice: after each look the ``push`` of the unit it took, then one
+    compose rule, the first the round is offered, where it is offered one;
+    then the next look; with no word left one rule more where one is
+    offered, then ``done``. Returns the rounds' offers as they are made,
+    ``[B, C]`` each."""
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
     held, offers = {}, []
@@ -478,12 +521,13 @@ def take_offered_rules(model, monkeypatch):
             took, could = held.get('took'), held.get('could')
             if took is None or took.shape != can_attend.shape:
                 took, could = torch.zeros_like(can_attend), torch.ones_like(can_attend)
+            push = pushing(chooser, options, can_attend)
             # The close begins where no word is left: one rule more there.
             took = took & ~(could & ~can_attend)
-            offered = rules.any(-1) & ~took
-            options['replay_action'] = torch.where(
-                offered, looks + rules.long().argmax(-1), torch.where(can_attend, 0, 1))
-            held['took'] = torch.where(offered, True, took & ~can_attend)
+            offered = rules.any(-1) & ~took & ~push
+            options['replay_action'] = torch.where(push, push_action(chooser, options), torch.where(
+                offered, looks + rules.long().argmax(-1), torch.where(can_attend, 0, 1)))
+            held['took'] = torch.where(push, took, torch.where(offered, True, took & ~can_attend))
             held['could'] = can_attend.clone()
             offers.append(rules.clone())
         return choose_look(key, can_attend, **options)
@@ -494,14 +538,17 @@ def take_offered_rules(model, monkeypatch):
 
 def take_no_rule(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of the looks
-    alone: ``attend`` while a word is left, then ``done``; no compose rule
-    is taken, so each round but the last makes a look."""
+    and their words alone: ``attend`` while a word is left, the ``push`` of
+    each unit a look takes at the round after it, then ``done``; no compose
+    rule is taken."""
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
 
     def round_choice(key, can_attend, **options):
-        if options.get('rules') is not None and options.get('replay_action') is None:
-            options['replay_action'] = torch.where(can_attend, 0, 1)
+        if options.get('replay_action') is None:
+            push = pushing(chooser, options, can_attend)
+            options['replay_action'] = torch.where(push, push_action(chooser, options),
+                                                   torch.where(can_attend, 0, 1))
         return choose_look(key, can_attend, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)

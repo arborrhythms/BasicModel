@@ -1502,8 +1502,8 @@ The psychological motivation is recorded in
 
 **`interpret`: word-concept to object-concept.** At a look, `interpret`
 takes the most active word concept of the returned set and replaces the
-word by its object, with probability `interpretBias` and otherwise as the
-grammar's chooser decides ([Language](Language.md#the-looks)). The object is
+word by its object ([Language](Language.md#the-looks)); the word itself
+reaches the tree by `push`. The object is
 the concept that the word reads and that reads the word; a word with no
 object stands for itself. `Interpret.define` states such a reading each way
 (`ConceptualSpace.read_each_other`); `DefinitionIndex` is a cache rebuilt

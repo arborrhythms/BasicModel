@@ -52,7 +52,9 @@ _CROSS_OWNER_AST_ALIASES = frozenset({
 # Explicit Phase 4 tightened ratchet limits:
 # (max_mutable_containers, max_cross_owner_refs)
 OWNER_RATCHET_LIMITS = {
-    "BasicModel": (13, 2),
+    # 14 since push became a round of the loop: this fixture now makes a compose
+    # departure, whose record (_last_compose_score_function) the model keeps.
+    "BasicModel": (14, 2),
     "PartSpace": (8, 1),
     "WholeSpace": (7, 2),
     "ConceptualSpace": (10, 3),

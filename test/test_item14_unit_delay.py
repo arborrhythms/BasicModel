@@ -454,7 +454,7 @@ def _looks_recorded(monkeypatch, model):
     owner = model._concept_owner()
     paths = []
     run, look, given = SentenceLooks.Looks.run, SentenceLooks.mapped_look, RequestRead.given
-    interpret = SentenceLooks.Looks._look_interpret_and_spread
+    interpret = SentenceLooks.Looks._look_and_spread
 
     def kept(name):
         held = getattr(owner, name, None)
@@ -504,7 +504,7 @@ def _looks_recorded(monkeypatch, model):
     monkeypatch.setattr(SentenceLooks.Looks, 'run', recorded_run)
     monkeypatch.setattr(SentenceLooks, 'mapped_look', recorded_look)
     monkeypatch.setattr(RequestRead, 'given', recorded_given)
-    monkeypatch.setattr(SentenceLooks.Looks, '_look_interpret_and_spread', recorded_interpret)
+    monkeypatch.setattr(SentenceLooks.Looks, '_look_and_spread', recorded_interpret)
     return paths
 
 

@@ -470,7 +470,7 @@ def main():
                         after = growth_state()
                         # These diagnostic reads use the original tensor
                         # method so they do not count as model host calls.
-                        indices = [methods['tolist'](torch.where(step['interpreted'], step['index'], -1))
+                        indices = [methods['tolist'](torch.where(step['pushed'], step['word'], -1))
                                    for step in walk.decisions]
                         shared_arrivals = methods['tolist'](predictor.context_count[:len(counts)] - counts)
                         shared_updates = methods['tolist'](predictor.updates - updates)

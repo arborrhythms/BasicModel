@@ -65,23 +65,25 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
     from nomination_fixtures import nominated_sentences; nominated_sentences(model, [text])
     model.eval()
     chooser = model._stm_reducer()
-    chooser.interpret_bias = 0.  # Exercise the learned choice, including abstention.
-    interpret = chooser.choose_interpret
-    from reading_fixtures import SourceOrder, take_no_rule
+    choose_look = chooser.choose_look
+    from reading_fixtures import SourceOrder, push_action, pushing
     model._attention_supplied_reading = SourceOrder()
-    # The subject is the looks: each round is supplied, and takes no rule.
-    take_no_rule(model, monkeypatch)
+    # The subject is the looks and their words: each round is supplied, a
+    # look while a word is left and the push of the unit it took at the
+    # round after it, and takes no rule. ``leave_first``: the first push
+    # offered is not taken, and the row looks again.
     events, extents = [], []
     declined = False
 
-    def optional(word, allowed, **kw):
+    def optional(key, can_attend, **options):
         nonlocal declined
-        take = allowed.clone()
-        if leave_first and not declined and bool(allowed.any()):
-            take.zero_()
+        push = pushing(chooser, options, can_attend)
+        if leave_first and not declined and bool(push.any()):
+            push = torch.zeros_like(push)
             declined = True
-        kw['replay_action'] = take.long()
-        return interpret(word,allowed,**kw)
+        options['replay_action'] = torch.where(push, push_action(chooser, options),
+                                               torch.where(can_attend, 0, 1))
+        return choose_look(key, can_attend, **options)
 
     # Each round of the loop hands its word to the grammar
     # (``Looks.compose_state``), which perceives it (``packed_percept``).
@@ -113,7 +115,7 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
             extents.append(result[1].detach().clone())
         return result
 
-    monkeypatch.setattr(chooser,'choose_interpret',optional)
+    monkeypatch.setattr(chooser,'choose_look',optional)
     monkeypatch.setattr(ModelAttention,'packed_percept',brick)
     monkeypatch.setattr(SentenceLooks.Looks,'run',watched_run)
     monkeypatch.setattr(SentenceLooks,'mapped_look',counted)
@@ -124,18 +126,23 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         words = [event[1] for event in events if event[0]=='word']
         bricks = [event[1] for event in events if event[0]=='brick']
         assert bricks == words and len(set(words)) == len(words)
-        # A declined word is asked for again at the next look.
+        # A word looked at and not pushed is asked for again at the next look.
         assert words == [0,2,4]
         # The two delimiters are read as any unit is, each at its own look.
-        # The looks are the rounds that took attend; the rounds after them
-        # are the close's (a rule taken where the stack does not yet fit:
-        # item 1.4, step 4 iii), which make no look.
+        # The looks are the rounds that took attend; a word's push is the
+        # round after its look, and makes no look.
         path, = walked
-        taken = path._compose_rounds.history.action[:path._round_count, 0].tolist()
+        history = path._compose_rounds.history
+        taken = history.action[:path._round_count, 0].tolist()
+        pushes = history.push[:path._round_count, 0].tolist()
         looks = taken.count(0)
-        assert taken[:looks] == [0] * looks and len(calls) == len(taken) - 1
+        assert len(calls) == len(taken) - 1
         assert looks == len(words) + 2 + (1 if leave_first else 0)
-        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[looks - 1]
+        assert sum(pushes) == len(words)
+        assert all(taken[turn - 1] == 0 for turn, push in enumerate(pushes) if push)
+        assert path.source_orders() == ([0, 2, 4],)
+        last_look = max(turn for turn, action in enumerate(taken) if action == 0)
+        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[last_look]
         readings = model._sentence_look_fields[0][0]
         assert len(readings) == len(calls)+1
         placed = model._last_sentence_field['trials'][0]['admission'].bool()
@@ -144,102 +151,13 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         model.End()
 
 
-@pytest.mark.usefixtures('taught_models')
-def test_10_interpret_departure_keeps_the_focus_that_reached_its_word(tmp_path, monkeypatch, eager_reading):
-    """Depart at the second word's grammar decision on a real training path."""
-    from test_compiled_word_chunk import _tiny_canonical_model
-    from Corpus import admit_training_forms
-    from What import WhatAnswer
-    import SentenceCredit
-    from SentenceLooks import Looks
-    model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
-        concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        architecture_overrides={'explorePaths': 1, 'omissionTarget': 1},
-        # Repeated bind left no second word at which to test a departure.
-        language_overrides={'rulesAvailable': 'attend interpret'})
-    model._tensor_peer_while_eager = True
-    text = 'red cat sleeps'
-    admit_training_forms(model, [text])
-    # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
-    from nomination_fixtures import nominated_sentences; nominated_sentences(model, [text])
-    model.inputSpace.data.has_supervised_outputs = True
-    monkeypatch.setattr(model.inputSpace.data, 'what', WhatAnswer.silence)
-    chooser = model._stm_reducer()
-    chooser.interpret_bias = 0.  # The departure is in the learned interpretation.
-    interpret, depart, run = chooser.choose_interpret, SentenceCredit.departure, Looks.run
-    paths, arrivals = [], []
-    from reading_fixtures import SourceOrder
-    model._attention_supplied_reading = SourceOrder()
-
-    def consume(word, allowed, **options):
-        # No departure at this look: no masked action is named (``-1`` in
-        # every row, or none given).
-        masked = options.get('masked_action')
-        if masked is None or not bool((masked >= 0).any()):
-            options['replay_action'] = allowed.long()
-        return interpret(word, allowed, **options)
-
-    def choose(*args, **options):
-        draw = depart(*args, **options)
-        if 'interpretations' in options:
-            eligible = options['interpretations'][0].nonzero().flatten()
-            assert len(eligible) >= 2
-            for name in SentenceCredit.WALKS:
-                draw[name + '_round'].fill_(-1)
-            draw['walk'].fill_(1)
-            draw['narrowing'].zero_()
-            draw['interpret_round'] = eligible[1:2]
-        return draw
-
-    def traced(path, *args, **kwargs):
-        # Each round of the loop hands its word to the grammar
-        # (``Looks.compose_state``), after the round's look is counted
-        # (``state.taken`` is then one past the look's own number).
-        words = []
-        opened, packed, closed, record, *rounds = path.compose_state
-        def word_step(word, rows, state, *rest):
-            if bool(rows.any()):
-                words.append((int(state.taken) - 1, int(word[rows][0])))
-            return packed(word, rows, state, *rest)
-        path.compose_state = opened, word_step, closed, record, *rounds
-        result = run(path, *args, **kwargs)
-        paths.append(path)
-        arrivals.append(words)
-        return result
-
-    monkeypatch.setattr(chooser, 'choose_interpret', consume)
-    monkeypatch.setattr(SentenceCredit, 'departure', choose)
-    monkeypatch.setattr(Looks, 'run', traced)
-    try:
-        source = model.inputSpace.prepInput([text])
-        model.runBatch(train=True, optimizer=model.getOptimizer(lr=.003), batchSize=1,
-                       batch_override=(source, torch.empty(1, 0)))
-        base, other = paths
-        turn = int(other.draw['interpret_round'])
-        assert arrivals[0][0] == arrivals[1][0] and arrivals[0][0][0] < turn
-        assert [a for a in arrivals[0] if a[0] < turn] == [a for a in arrivals[1] if a[0] < turn]
-        for i in range(turn+1):
-            torch.testing.assert_close(base.fields[i]['extent'], other.fields[i]['extent'])
-            assert base.decisions[i]['index'].equal(other.decisions[i]['index'])
-            if i < turn:
-                assert base.decisions[i]['action'].equal(other.decisions[i]['action'])
-        assert base.decisions[turn]['interpreted'].item()
-        assert not other.decisions[turn]['interpreted'].item()
-    finally:
-        model.End()
-
-
-def test_4_verbal_xor_offers_its_declared_interpretation():
+def test_4_verbal_xor_declares_interpret_as_a_compose_rule_alone():
     from test_mm_xor import _fresh_model
     model, _, _ = _fresh_model('data/XOR_grammar.xml')
     try:
-        chooser = model._stm_reducer()
-        pure = torch.tensor([True, False])
-        word = torch.zeros(2, chooser.d_model)
-        choice = chooser.choose_interpret(word, pure)
-        assert choice['eligible'].tolist() == [True, False]
-        assert torch.isfinite(choice['logits'][:, 0]).all()
-        assert torch.isfinite(choice['logits'][:, 1]).tolist() == [True, False]
+        # ``interpret`` is a unary rule column of the round's one menu.
+        language = model.languageSpace
+        assert 'interpret' in [rule.method_name for rule in language._compose_unary_rules]
         # Lexical naming is performed with the word bank at a terminal.
         # A grammar's implicit inverse menu obeys the same contract as an
         # explicitly declared generate section.
@@ -254,9 +172,9 @@ def test_4_verbal_xor_offers_its_declared_interpretation():
 def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_reading):
     """Outside a sentence nothing is admitted, and so nothing is said.
 
-    The grammar interprets only at a sentence's looks. A read with no
-    sentence (a stem read, as the word evaluator makes) takes no look and
-    admits no word. Alec, 2026-11-19 (1.8 §68.89): "we will just output nothing
+    A word reaches the tree only by a round of a sentence's loop. A read
+    with no sentence (a stem read, as the word evaluator makes) takes no
+    round and admits no word. Alec, 2026-11-19 (1.8 §68.89): "we will just output nothing
     for non-WFF parses."
     """
     from test_packed_reconstruction_parity import build_model
@@ -265,11 +183,11 @@ def test_5_a_read_with_no_sentence_admits_no_word(tmp_path, monkeypatch, eager_r
     read_in_source_order(model, monkeypatch)
     calls = []
     chooser = model._stm_reducer()
-    interpret = chooser.interpret_at_look
+    choose_look = chooser.choose_look
     def observed(*args, **kwargs):
         calls.append(None)
-        return interpret(*args, **kwargs)
-    monkeypatch.setattr(chooser, 'interpret_at_look', observed)
+        return choose_look(*args, **kwargs)
+    monkeypatch.setattr(chooser, 'choose_look', observed)
     raw = model.inputSpace.prepInput(['first second last'])
     with torch.no_grad():
         model._lex_embed_stem(raw)

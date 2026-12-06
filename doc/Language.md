@@ -364,18 +364,16 @@ is kept beside the sentence's own. Then, before `attend` acts again, the
 grammar has its option. The attention MLP requests concepts, and their
 evidence at the eligible occurrences supplies the scores for a softmax.
 Training samples one occurrence from those probabilities. Evaluation takes
-the most probable occurrence, drawing fairly between exact ties. The grammar
-may interpret the selected word. `architecture.interpretBias` (0 to 1, default 1) is
-the probability that the call is made without asking the chooser; in the
-remaining share the grammar's chooser decides it as it decides its other
-one-operand rules (`OperationSelectionLayer.choose_interpret`, `interpret`
-against abstaining), and that decision is recorded, explored and credited
-like its others (`interpret_at_look`). At 1 every offered word is
-interpreted; the bias is to be lowered later, so that a word is interpreted
-when experience shows it is worth it. A word that is
-interpreted is deposited in the tree and composed as it arrives, and it is
+the most probable occurrence, drawing fairly between exact ties. A look
+writes nothing to STM: what it returned stands in the loop's buffer, which
+the next look replaces. `push` is an operator of the round's one menu
+(`OperationSelectionLayer.choose_look`), offered where the buffer holds a
+unit and the tree has room; its choice is recorded, explored and credited
+like every other round's. A word that is
+pushed is deposited in the tree as a leaf, with the percepts its look
+returned, and it is
 lowered in the bank's activity over its extent, so that the next request
-finds the next word. A word that is looked at and not interpreted stays a
+finds the next word. A word that is looked at and not pushed stays a
 word: its concepts are active in the field, but it is no leaf and joins no
 tree.
 
@@ -629,10 +627,9 @@ Peirce's icon, where the percept stands for itself and the leaf value is
 readings chosen by the compose chooser with ordinary credit: `sign`,
 Peirce's index, which opens the pointed-at occurrence's MTM token with the
 null-concept as its kind; or the symbol, the object above, the interpreted
-leaf left standing as that object, with no operation of its own. Two
-things are forced now. The call of `interpret` at a look is made with
-probability `architecture.interpretBias`, set to 1
-([Grammar](#grammar)); a word never interpreted is no leaf. Given the call,
+leaf left standing as that object, with no operation of its own. One
+thing is forced now. A word reaches the tree by `push`, a choice of the
+round ([Grammar](#grammar)); a word never pushed is no leaf. For a leaf,
 the leaf takes the word's object (`InterpretLayer.mandatory`), the chooser
 takes the second decision only, and `Interpret.leaf_readings` checks that
 every forced leaf ends as a sign or a symbol. The eager word transaction is
@@ -1214,9 +1211,8 @@ and has the rest commented out.
   successor ([Training](Training.md)).
 - **Attention finds a word for grammar.** `attend` asks for concepts, and
   the look returns a set of concepts at their tokens. Where that set holds
-  a word concept the grammar may call `interpret` on the selected occurrence,
-  with probability `interpretBias` and otherwise by its chooser
-  ([The looks](#the-looks)).
+  a word concept a later round may `push` the selected occurrence onto the
+  tree ([The looks](#the-looks)).
 
 ## Exist and thought operations at the completed boundary
 

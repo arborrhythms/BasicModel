@@ -12,6 +12,8 @@ def test_native_sentence_carries_grammar_through_done(tmp_path, monkeypatch, tau
     from test_item18_expect import READING
     model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
+    # The push of each word is supplied in the test only: the loop forces none.
+    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
     model.eval()
     original = Looks.run
     paths = []
@@ -57,6 +59,8 @@ def test_native_training_keeps_one_topology_until_sentence_close(tmp_path, monke
     from test_item18_expect import READING
     model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
+    # The push of each word is supplied in the test only: the loop forces none.
+    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
     paths, committed, brick_idx = [], [], [0]
     native = Looks._run_compose_loop
     run = Looks.run
@@ -116,6 +120,8 @@ def test_captured_compose_graph_contains_the_complete_reading(tmp_path, monkeypa
     from test_item18_expect import READING
     model = lesson(tmp_path, monkeypatch, READING)
     model._attention_supplied_reading = SourceOrder()
+    # The push of each word is supplied in the test only: the loop forces none.
+    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
     model.eval()
     graphs = []
     def backend(graph, inputs):
@@ -222,6 +228,8 @@ def test_native_loop_keeps_the_last_forecast_of_each_reading(tmp_path, monkeypat
     model = lesson(tmp_path, monkeypatch, READING)
     model.eval()
     model._attention_supplied_reading = SourceOrder()
+    # The push of each word is supplied in the test only: the loop forces none.
+    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
     original, forecast = Looks.run, LookForecast.forecast
     finished = []
 

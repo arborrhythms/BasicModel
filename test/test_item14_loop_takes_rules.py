@@ -73,10 +73,10 @@ def test_a_row_that_took_a_rule_stays_open(monkeypatch):
     left = torch.tensor([True, False, False])
     rules = torch.tensor([[True, True], [False, True], [False, False]])
     rounds = ComposeRounds.empty(key, 4, 4)
-    rounds, choice, rows, rule = rounds.choose(chooser, key, left, rules=rules,
-                                               replay_action=torch.tensor([2, 3, -1]))
+    rounds, choice, rows, rule, push = rounds.choose(chooser, key, left, rules=rules,
+                                                     replay_action=torch.tensor([2, 3, -1]))
     # Row 0 took the binary rule, row 1 the unary one; row 2 had nothing.
-    assert rule.tolist() == [0, 1, -1] and not rows.any()
+    assert rule.tolist() == [0, 1, -1] and not rows.any() and not push.any()
     assert rounds.closed.tolist() == [False, False, True]
     assert rounds.history.rule[0].tolist() == [0, 1, -1]
     assert rounds.history.choice(0)['looks'].tolist() == [False, False, False]
@@ -137,9 +137,12 @@ def test_the_grammar_runs_one_round_for_each_rule_the_loop_took(tmp_path, monkey
         actions = history.action[:count, 0].tolist()
         rules = history.rule[:count, 0].tolist()
         print('rounds', actions, 'rules', rules)
-        # The last round is done, and a round that took a rule made no look.
+        # The last round is done, and a round that took a rule made no look
+        # and no push: push is the action after the rules.
         assert actions[-1] == 1
-        assert [a - looks if a >= looks else -1 for a in actions] == rules
+        push = looks + path._rule_columns(chooser)
+        assert [a - looks if looks <= a < push else -1 for a in actions] == rules
+        assert actions.count(push) == sum(int(d['word'][0]) >= 0 for d in path.decisions)
         took = [r for r in rules if r >= 0]
         assert took, 'no round took a rule'
         assert actions.count(0) == sum(int(d['index'][0]) >= 0 for d in path.decisions)
@@ -152,7 +155,7 @@ def test_the_grammar_runs_one_round_for_each_rule_the_loop_took(tmp_path, monkey
         assert len(made) == len(took)
         order = iter(made)
         for turn, action in enumerate(actions):
-            if action < looks:
+            if rules[turn] < 0:
                 continue
             choice = next(order)
             kind, local = choice['only_rule']
@@ -202,10 +205,10 @@ def test_done_is_the_one_end_of_a_rows_rounds(monkeypatch):
     # left, or a rule in a row with no turn left, is recorded as done.
     rounds = ComposeRounds.empty(key, 4, 4)
     turns_left = torch.tensor([True, False, True, False])
-    rounds, choice, rows, rule = rounds.choose(
+    rounds, choice, rows, rule, push = rounds.choose(
         chooser, key, none, rules=rules, done_open=could_stop, open_rows=turns_left,
         replay_action=torch.tensor([0, 3, 3, 1]))
-    assert not rows.any() and rule.tolist() == [-1, -1, 1, -1]
+    assert not rows.any() and not push.any() and rule.tolist() == [-1, -1, 1, -1]
     assert rounds.history.action[0].tolist() == [1, 1, 3, 1]
     assert rounds.closed.tolist() == [True, True, False, True]
     assert choice['looks'].tolist() == [False] * 4 and choice['rule'].tolist() == [-1, -1, 1, -1]
@@ -216,7 +219,7 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
     ``limit``: the turns the row has. ``every_rule``: each round takes a
     rule whenever one is offered."""
     from SentenceLooks import Looks
-    from reading_fixtures import SourceOrder
+    from reading_fixtures import SourceOrder, push_action, pushing
     from test_item18_expect import lesson, read
     model = lesson(tmp_path, monkeypatch)
     model._attention_supplied_reading = SourceOrder()
@@ -245,6 +248,9 @@ def _read_through(tmp_path, monkeypatch, *, limit=None, every_rule=False):
             rules = options.get('rules')
             if rules is not None and options.get('replay_action') is None:
                 options['replay_action'] = torch.where(rules.any(-1), looks + rules.long().argmax(-1), -1)
+                # A push is taken before a rule: the unit is on the tree first.
+                options['replay_action'] = torch.where(pushing(chooser, options, can_attend),
+                                                       push_action(chooser, options), options['replay_action'])
             return choose_look(key, can_attend, **options)
 
         monkeypatch.setattr(chooser, 'choose_look', greedy)
@@ -268,7 +274,8 @@ def test_a_sentence_ends_by_done_though_done_does_not_run(tmp_path, monkeypatch)
     print('rounds', actions)
     assert actions[-1] == 1 and 1 not in actions[:-1]
     assert bool(path._compose_rounds.closed.all())
-    assert any(a >= looks for a in actions)
+    rules = path._compose_rounds.history.rule[:path._round_count, 0].tolist()
+    assert any(r >= 0 for r in rules)
     # Nothing but the row's turns bounds the rules it takes: done is the
     # round after the last of them at the latest.
     assert len(actions) <= int(path.walk.limit[0]) + 1

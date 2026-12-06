@@ -145,21 +145,25 @@ def test_b_with_a_generate_rule_running_the_answer_is_made_by_the_walk(tmp_path,
 
 def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, eager_reading):
     """On a training step of a sentence whose bank holds more occurrences
-    than a look returns (``attendedPercepts`` 8) and where looks are taken,
-    the answer's cost has a gradient on the weights of ``RequestRead`` that
-    is not zero: each look's slot of STM holds the activity it read, the
-    request carried down, and the single output reverses every slot STM
-    holds (``Looks.field_at_done``). Printed beside it: the gradient on
+    than a look returns (``attendedPercepts`` 8) and where looks are taken
+    and their units pushed (the pushes supplied,
+    ``reading_fixtures.push_where_offered``), the answer's cost has a
+    gradient on the weights of ``RequestRead`` that is not zero: the chunk
+    of each unit pushed holds the activity its look read, the request
+    carried down, and the single output reverses every slot STM holds
+    (``Looks.field_at_done``). Printed beside it: the gradient on
     each weight, and on the two parts of the request itself (the concepts
     asked, and the place asked)."""
     import SentenceLooks
     import WholePaths
     from test_item17_echo import echo
     from test_item17_places import nominate
-    model = running(tmp_path, monkeypatch, 'attend', architecture={'attendedPercepts': 8})
+    from reading_fixtures import push_where_offered
+    model = running(tmp_path, monkeypatch, 'attend push', architecture={'attendedPercepts': 8})
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix'])
+        push_where_offered(model, monkeypatch)
         seen = observe(model, monkeypatch)
         requests, attend = [], SentenceLooks.attend
 
@@ -199,12 +203,14 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
 
 
 def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_reading):
-    """With ``attend`` and ``done`` running, the answer of a path with no
-    look and of one with one look (``forced_looks``, in the test only) is
-    one output (``Output.single_output``) and no walk. The field it
-    reverses (``Looks.field_at_done``) is every slot STM holds side by
-    side, each slot one reading: the opening's, which holds the rows of the
-    first Pi the bank lights at its own activity, and the look's."""
+    """With ``attend``, ``push`` and ``done`` running, the answer of a path
+    with no look and of one with one look whose unit is pushed
+    (``forced_looks``, in the test only) is one output
+    (``Output.single_output``) and no walk. The field it reverses
+    (``Looks.field_at_done``) is every slot STM holds side by side, each
+    slot one reading: none with no push, since a look writes nothing to
+    STM, and with the push the leaf's, which holds the rows of the first Pi
+    its look returned."""
     import Output
     from SentenceLooks import Looks
     from Understanding import HeldField
@@ -237,12 +243,13 @@ def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_
         forcing = forced_looks(monkeypatch)
         A = attended_capacity()
         for looks in (0, 1):
-            forcing.clear(); forcing['looks'] = looks; paths.clear(); made.clear()
+            forcing.clear(); forcing.update(looks=looks, order=(0,)); paths.clear(); made.clear()
             with torch.no_grad():
                 echo(model, 0, 'Felix This is', train=False, optimizer=None)
             model.End()
             path = paths[-1]
-            assert len(path.decisions) == looks and len(made) == 1, 'one output for the one path'
+            assert sum(int(d['index'][0]) >= 0 for d in path.decisions) == looks
+            assert len(made) == 1, 'one output for the one path'
             field = made[0]
             percepts, _, _ = path._held
             held = (percepts[0] >= 0).any(-1)
@@ -250,12 +257,10 @@ def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_
             print('looks', looks, '| slots held', int(held.sum()), '| readings', field.evidence.shape[2],
                   '| rows in the bank', len(bank.rows))
             assert isinstance(field, HeldField) and field.evidence.shape[2] == percepts.shape[1]
-            assert int(held.sum()) == 1 + looks
-            from Memory import STMChunks
-            marks = path._stack()[STMChunks.REFS][0, :, 0, 1]
-            opening = min((c for c in range(percepts.shape[1]) if bool(held[c])), key=lambda c: int(marks[c]))
-            rows = [int(r) for r in percepts[0, opening].tolist() if r >= 0]
-            assert rows and set(rows) <= set(bank.rows) and len(rows) <= A, 'the opening holds rows of the first Pi'
+            assert int(held.sum()) == looks
+            for leaf in held.nonzero().reshape(-1).tolist():
+                rows = [int(r) for r in percepts[0, leaf].tolist() if r >= 0]
+                assert rows and set(rows) <= set(bank.rows) and len(rows) <= A, 'the leaf holds rows of the first Pi'
     finally:
         model.End()
 
@@ -266,7 +271,7 @@ def test_d_the_assessment_raises_done_for_the_echo_lesson(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
         assert not bool(language.runs('done'))
-        assert begin_echo_lesson(model) == ('done',)
+        assert begin_echo_lesson(model) == ('push', 'done')
         assert bool(language.runs('done')) and bool(language.runs('attend'))
         assert language.answers_once(), 'attend and done alone: still one output'
         assert begin_echo_lesson(model) == ()
@@ -296,7 +301,7 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
     row = next(cases for age, _, cases in chart() if age == 1.0)
     model = running(tmp_path, monkeypatch, 'attend')
     try:
-        assert begin_echo_lesson(model) == ('done',)
+        assert begin_echo_lesson(model) == ('push', 'done')
         nominate(model, tuple(case.text for case in row) + tuple(case.text for case in lesson))
         answers = [case.answer for case in lesson]
         supervise(model, monkeypatch, answers)
@@ -386,7 +391,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
     chosen = [n // 2 for n in lengths]
     model = running(tmp_path, monkeypatch, 'attend', words=16, width=128)
     try:
-        assert begin_echo_lesson(model) == ('done',)
+        assert begin_echo_lesson(model) == ('push', 'done')
         nominate(model, tuple(words) + tuple(' '.join(row) for row in inputs))
         supervise(model, monkeypatch, [row[at] for row, at in zip(inputs, chosen)])
         looks, single, run = [], Output.single_output, Looks.run
@@ -416,6 +421,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
                 if supplied is None:
                     echo(model, index, text, train=False, optimizer=None)
                 else:
+                    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
                     with supplied_reading(model, [supplied]):
                         echo(model, index, text, train=False, optimizer=None)
             model.End()
@@ -482,66 +488,147 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
 
 def forced_looks(monkeypatch):
     """Looks forced from outside, for a measurement only: while the dict
-    returned holds ``looks``, ``attend`` is taken at that many first rounds
-    and ``done`` after; while it holds ``order``, the n-th look is on word
-    ``order[n]``. Empty, the model chooses."""
+    returned holds ``looks``, ``attend`` is taken until that many looks are
+    made, each unit a look takes is pushed at the round after it (where
+    ``push`` runs; no unit is, while it holds ``push`` false), and ``done``
+    is taken after; while it holds ``order``,
+    the n-th look is on word ``order[n]``. Empty, the model chooses."""
+    from Attention import ComposeRounds
     from SentenceLooks import Looks
+    from reading_fixtures import push_action, pushing
     forcing = {}
-    options, loop = Looks._round_options, Looks._run_compose_loop
+    options, loop, choose = Looks._round_options, Looks._run_compose_loop, ComposeRounds.choose
 
     def forced_options(self, turn):
-        if 'looks' not in forcing:
-            return options(self, turn)
-        # The round's own count, a tensor: the loop's rounds are not counted
-        # on the host.
-        look = turn.reshape(()) < forcing['looks']
-        action = torch.where(look, 0, 1)
-        return dict(replay_action=torch.zeros_like(self.present, dtype=torch.long) + action)
+        return {} if 'looks' in forcing else options(self, turn)
+
+    def forced_choose(self, chooser, key, left, **given):
+        if 'looks' in forcing:
+            # The looks made are counted from the rounds' own record, a
+            # tensor: the loop's rounds are not counted on the host.
+            made = (self.history.action == 0).sum(0)
+            push = pushing(chooser, given, left) & bool(forcing.get('push', True))
+            given['replay_action'] = torch.where(
+                push, push_action(chooser, given), torch.where(made < forcing['looks'], 0, 1))
+        return choose(self, chooser, key, left, **given)
 
     def forced_word(self, state):
         order = state.spans.new_tensor(list(forcing['order']) + [-1])
-        at = torch.as_tensor(state.taken, device=order.device).reshape(()).clamp(0, len(order) - 1)
-        return order.index_select(0, at.reshape(1)).expand(len(self.present))
+        made = (state.history.actions >= 0).sum(1).amax().clamp(0, len(order) - 1)
+        return order.index_select(0, made.reshape(1)).expand(len(self.present))
 
     def forced_loop(self):
         if 'order' in forcing and self.supplied is None:
             self.supplied = True
         return loop(self)
     monkeypatch.setattr(Looks, '_round_options', forced_options)
+    monkeypatch.setattr(ComposeRounds, 'choose', forced_choose)
     monkeypatch.setattr(Looks, '_supplied', forced_word)
     monkeypatch.setattr(Looks, '_run_compose_loop', forced_loop)
     return forcing
 
 
-def test_i_every_look_is_a_slot_of_stm():
-    """A look's percepts are kept in a place of their own, or in the place
-    given (its word's), and the places held are the newest looks'. A place a
-    look alone holds is a free place to the grammar (no read marked, nothing
-    but its percepts), so an arrival takes it as it would take it empty; at
-    a sentence's opening the places a look alone held leave and the others'
-    percepts go (``Memory.STMChunks.hold``)."""
+def test_i_a_look_alone_keeps_nothing_in_stm_and_a_push_keeps_its_percepts():
+    """What a look returned is kept in STM only by a push, in the chunk of
+    the unit pushed (``Memory.STMChunks.hold``): with no chunk given
+    nothing is written. At a sentence's opening the percepts the last
+    sentence's pushes kept go (``Memory.STMChunks.forget_percepts``)."""
     from Memory import STMChunks
     state = STMChunks.empty(1, 8, 4, percepts=4)
-    places = STMChunks.nodes(8)
     gate = torch.tensor([True])
-    for n in range(places + 2):
-        state, slot = STMChunks.hold(state, torch.tensor([[n, -1, -1, -1]]), torch.ones(1, 4),
-                                     gate, opening=n == 0)
-    percepts, activity, _ = STMChunks.held_percepts(state)
-    assert sorted(int(p) for p in percepts[0, :, 0]) == list(range(2, places + 2)), 'the newest'
-    assert (state[STMChunks.REFS][0, :, 0, 0] == STMChunks.LOOK).all()
-    assert not state[STMChunks.READ].any() and not state[STMChunks.BUFFER].any()
-    empty = STMChunks.empty(1, 8, 4, percepts=4)
-    taken, index = STMChunks.allocate_chunk(state, gate)
-    assert int(index) == int(STMChunks.allocate_chunk(empty, gate)[1]), 'taken as a free place'
-    assert int((STMChunks.held_percepts(taken)[0][0, :, 0] >= 0).sum()) == places - 1
+    alone, slot = STMChunks.hold(state, torch.tensor([[5, -1, -1, -1]]), torch.ones(1, 4),
+                                 gate, torch.tensor([-1]))
+    assert int(slot) == -1 and all(a.equal(b) for a, b in zip(alone, state))
     word = 3
     state, slot = STMChunks.hold(state, torch.tensor([[42, -1, -1, -1]]), torch.ones(1, 4),
                                  gate, torch.tensor([word]))
     assert int(slot) == word and int(state[STMChunks.PERCEPTS][0, word, 0]) == 42
-    state, _ = STMChunks.hold(state, torch.tensor([[7, -1, -1, -1]]), torch.ones(1, 4), gate, opening=True)
+    assert not state[STMChunks.READ].any() and not state[STMChunks.BUFFER].any()
     percepts, _, _ = STMChunks.held_percepts(state)
-    assert sorted(int(p) for p in percepts[0, :, 0] if p >= 0) == [7], 'the last sentence\'s looks leave'
+    assert sorted(int(p) for p in percepts[0, :, 0] if p >= 0) == [42]
+    state = STMChunks.forget_percepts(state, gate)
+    assert not (STMChunks.held_percepts(state)[0] >= 0).any(), 'the last sentence\'s percepts leave'
+
+
+def _one_look(tmp_path, monkeypatch, *, push):
+    """Read ``This is Felix`` with one look forced on its unit, pushed or not;
+    returns the path, what the look returned (``Looks._seen``) and the tree
+    as the looks end."""
+    from Assessment import begin_echo_lesson
+    from SentenceLooks import Looks
+    from test_item17_echo import echo
+    from test_item17_places import nominate
+    text = 'This is Felix'
+    model = running(tmp_path, monkeypatch, 'attend')
+    try:
+        assert begin_echo_lesson(model) == ('push', 'done')
+        nominate(model, ('This', 'is', 'Felix', text))
+        supervise(model, monkeypatch, [text])
+        paths, seen = [], []
+        run, look = Looks.run, Looks._seen
+
+        def kept(self, *args, **kwargs):
+            result = run(self, *args, **kwargs)
+            paths.append(self)
+            return result
+
+        def returned(observation, bank, lit, activity, previous, rows=None):
+            result = look(observation, bank, lit, activity, previous, rows)
+            # The open look names no rows; a round with no look, no row.
+            if rows is not None and bool(rows[0]):
+                seen.append(result)
+            return result
+        monkeypatch.setattr(Looks, 'run', kept)
+        monkeypatch.setattr(Looks, '_seen', staticmethod(returned))
+        # The look is on the sentence's one unit: an untaught request may find none.
+        forced_looks(monkeypatch).update(looks=1, push=push, order=(0,))
+        with torch.no_grad():
+            echo(model, 0, text, train=False, optimizer=None)
+        path = paths[-1]
+        (looked,) = seen
+        return path, looked, path._stack()
+    finally:
+        model.End()
+
+
+def test_j_a_look_and_then_push_leave_one_leaf_at_the_end_of_the_vine(tmp_path, monkeypatch, eager_reading):
+    """A look and the ``push`` after it leave one leaf, at the end of the
+    vine, that holds the word's value, with the percepts the look returned
+    in its chunk; the word is read."""
+    from Memory import STMChunks
+    path, (percepts, kept, _), stack = _one_look(tmp_path, monkeypatch, push=True)
+    looked = [int(d['index'][0]) for d in path.decisions if int(d['index'][0]) >= 0]
+    pushed = [int(d['word'][0]) for d in path.decisions if bool(d['pushed'][0])]
+    print(dict(looked=looked, pushed=pushed, depth=int(stack[STMChunks.DEPTH][0])))
+    assert len(looked) == 1 and pushed == looked
+    word, = pushed
+    assert path.walk.accepted[0].nonzero().reshape(-1).tolist() == [word]
+    assert int(stack[STMChunks.DEPTH][0]) == 1
+    held = STMChunks.held(stack)[0].nonzero().reshape(-1).tolist()
+    leaf, = held
+    assert int(stack[STMChunks.STACK][0, leaf]) == 0 and stack[STMChunks.CHILDREN][0, leaf].eq(-1).all()
+    assert int(stack[STMChunks.OPERATOR][0, leaf]) == -1
+    # The leaf is the word's: its chunk carries the word's place in the input.
+    assert path._held_slot(stack, torch.tensor([True]), torch.tensor([word])).tolist() == [leaf]
+    assert bool(stack[STMChunks.BUFFER][0, leaf].abs().sum() > 0)
+    assert (percepts[0] >= 0).any()
+    assert stack[STMChunks.PERCEPTS][0, leaf].tolist() == percepts[0].tolist()
+    assert int((stack[STMChunks.PERCEPTS][0] >= 0).any(-1).sum()) == 1
+
+
+def test_k_a_look_with_no_push_leaves_the_vine_as_it_was(tmp_path, monkeypatch, eager_reading):
+    """A look no ``push`` follows writes nothing to STM: no node on the
+    tree, no percepts held, and the unit it took unread."""
+    from Memory import STMChunks
+    path, (percepts, kept, _), stack = _one_look(tmp_path, monkeypatch, push=False)
+    looked = [int(d['index'][0]) for d in path.decisions if int(d['index'][0]) >= 0]
+    assert len(looked) == 1 and (percepts[0] >= 0).any()
+    assert not any(bool(d['pushed'][0]) for d in path.decisions)
+    assert int(stack[STMChunks.DEPTH][0]) == 0 and not STMChunks.held(stack)[0].any()
+    assert not (stack[STMChunks.PERCEPTS][0] >= 0).any()
+    assert not path.walk.accepted[0].any()
+    live = path.walk.spans[0, :, 1] > path.walk.spans[0, :, 0]
+    assert bool(live[looked[0]])
 
 
 @pytest.mark.slow
@@ -572,7 +659,7 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
     at = count // 2
     model = running(tmp_path, monkeypatch, 'attend', words=count, width=1 << (len(text) - 1).bit_length())
     try:
-        assert begin_echo_lesson(model) == ('done',)
+        assert begin_echo_lesson(model) == ('push', 'done')
         nominate(model, tuple(words))
         supervise(model, monkeypatch, [text])
         made, paths = {}, []

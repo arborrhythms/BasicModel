@@ -6528,7 +6528,7 @@ def operator_ceiling():
     is more (a compose rule is a round of that loop, so the rounds cover
     it); the ``done`` that ends the loop; and the output's trips
     (``generateBudget``)."""
-    rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=32) or 0)
+    rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=64) or 0)
     words = int(TheXMLConfig.get('architecture.occurrenceCapacity'))
     trips = int(TheXMLConfig.get('architecture.generateBudget', default=32))
     return max(rounds, words) + 1 + trips
@@ -6552,10 +6552,12 @@ def operator_scores(logits, cost):
 # column each: nothing (``done``); a word left in the input (``attend``, a
 # fragment); one node on the vine (a unary rule, ``interpret``, a unary
 # thought operator, ``query``); two nodes on the vine (a binary rule, a binary
-# thought operator); a node a binary rule made (swap); and a node in the tree
-# (a generate rule, ``output``, ``name``, ``next``).
-NEED_NOTHING, NEED_WORD, NEED_END, NEED_PAIR, NEED_BINARY_NODE, NEED_TREE = range(6)
-NEEDS = 6
+# thought operator); a node a binary rule made (swap); a node in the tree
+# (a generate rule, ``output``, ``name``, ``next``); and a unit the row's last
+# look took, not yet pushed, with room for its leaf (``push``).
+NEED_KINDS = (NEED_NOTHING, NEED_WORD, NEED_END, NEED_PAIR, NEED_BINARY_NODE, NEED_TREE,
+              NEED_PENDING) = tuple(range(7))
+NEEDS = len(NEED_KINDS)
 
 
 # The stores an operator may write (item 1.4, Alec 2026-12-04: an operator's
@@ -6569,12 +6571,15 @@ STORE_STM, STORE_ACTIVATION, STORE_CONCEPTS, STORE_LTM, STORE_DISCOURSE, STORE_P
     'stm', 'activation', 'concepts', 'ltm', 'discourse', 'percepts')
 # What each kind of operator declares. A rule of the grammar rewrites the end
 # of the vine and the activation it reads; a look sets the activation and
-# keeps its place in the tree; ``next`` moves the row's place; ``done`` writes
+# keeps its place in the tree; ``push`` puts the unit the last look took on
+# the tree as a leaf and lowers it in the activation; ``next`` moves the
+# row's place; ``done`` writes
 # nothing; a generate rule, ``output`` and ``name`` walk the tree. A thought
 # operator declares the subsystems it writes (``Queries.THOUGHT_EXECUTORS``,
 # ``write_scope``), each read here as its store.
 RULE_WRITES = frozenset((STORE_STM, STORE_ACTIVATION))
 LOOK_WRITES = frozenset((STORE_STM, STORE_ACTIVATION))
+PUSH_WRITES = frozenset((STORE_STM, STORE_ACTIVATION))
 TREE_WRITES = frozenset((STORE_STM,))
 GENERATE_WRITES = frozenset((STORE_STM,))
 SUBSYSTEM_STORES = {'SERIAL': STORE_STM, 'KNOWING': STORE_ACTIVATION, 'SYMBOLIC': STORE_ACTIVATION,
@@ -6593,19 +6598,23 @@ def thought_writes(semantic_id):
                      if scope.name in SUBSYSTEM_STORES)
 
 
-def operator_needs(kinds, state, words_left, *, excluded=None):
+def operator_needs(kinds, state, words_left, *, pending=None, excluded=None):
     """``[B, R]`` bool: which operators can be taken in each row. ``kinds``
     ``[R, NEEDS]`` marks each operator's needs, any one of which suffices (an
     operator with a compose and a generate face needs what either needs);
-    each need is a comparison on the row's STM tree ``state`` and the words
-    left in its input ``words_left`` ``[B]``. ``excluded`` ``[B, R]`` takes
+    each need is a comparison on the row's STM tree ``state``, the words
+    left in its input ``words_left`` ``[B]`` and the unit its last look took
+    and no ``push`` has placed, ``pending`` ``[B]`` (``-1`` none; none in any
+    row where not given). ``excluded`` ``[B, R]`` takes
     operators off (a unary rule straight after its own inverse)."""
     from Memory import STMChunks
     depth = state[STMChunks.DEPTH]
     held = STMChunks.held(state)
     binary_node = (held & (state[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+    unit = (torch.zeros_like(binary_node) if pending is None
+            else (pending.to(depth.device) >= 0) & STMChunks.room(state))
     have = torch.stack((torch.ones_like(binary_node), torch.as_tensor(words_left, device=depth.device) > 0,
-                        depth >= 1, depth >= 2, binary_node, held.any(-1)), -1)
+                        depth >= 1, depth >= 2, binary_node, held.any(-1), unit), -1)
     needs = (have[:, None, :] & kinds.to(have.device)[None]).any(-1)
     return needs if excluded is None else needs & ~excluded
 
@@ -6648,10 +6657,8 @@ class OperationSelectionLayer(nn.Module):
         self.register_buffer('_bind_rules', torch.tensor(self.bind_rules, dtype=torch.bool), persistent=False)
         self.register_buffer('_unary_order_delta_rules', torch.tensor(self.unary_order_deltas, dtype=torch.long),
                              persistent=False)
-        matches = [i for i, op in enumerate(declared) if getattr(op, 'rule_name', None) == 'interpret']
-        if len(matches) > 1:
+        if sum(getattr(op, 'rule_name', None) == 'interpret' for op in declared) > 1:
             raise ValueError('interpret has more than one unary declaration')
-        self.interpret_index = next(iter(matches), None)
         from FragmentRead import LEAF_READINGS
         self.register_buffer('_reference_leaf', torch.tensor([
             getattr(op, 'rule_name', None) in LEAF_READINGS for op in declared
@@ -6673,7 +6680,6 @@ class OperationSelectionLayer(nn.Module):
         self.structural_ops = tuple(operator_is_structural(op) for op in self.ops)
         self.unary_structural_ops = tuple(operator_is_structural(op) for op in self.unary_ops)
         from Expectation import unit, positive
-        self.interpret_bias = unit(TheXMLConfig.get('architecture.interpretBias', default=1.), 'interpretBias')
         self.exploration_fraction = unit(TheXMLConfig.training('explorationUniformFraction', .5), 'explorationUniformFraction')
         if self.exploration_fraction == 0.:
             raise ValueError('explorationUniformFraction must be positive')
@@ -6704,15 +6710,18 @@ class OperationSelectionLayer(nn.Module):
         with torch.random.fork_rng(devices=[]):
             self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
 
-    def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None):
+    def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None):
         """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
         columns of ``attend``, ``done`` and each fragment (``look_columns``),
         the table rows of the generate walk's choices (``generate_rows``,
-        none where not given), and the menu columns of the compose rules, the
+        none where not given), the menu columns of the compose rules, the
         binary rules and then the unary ones (``rule_columns``; where not
         given the first columns, the layout before a language space names
-        its inventory)."""
+        its inventory), and the menu column of ``push`` (``push_column``;
+        a menu with none has no ``push`` on a round's choice)."""
         device = self._look_operator_rows.device
+        self.register_buffer('_push_menu_column', torch.as_tensor(
+            [] if push_column is None else [push_column], dtype=torch.long, device=device), persistent=False)
         if rule_columns is None:
             rule_columns = torch.arange(self.r_reduce + self.r_apply)
         self.register_buffer('_rule_menu_columns', torch.as_tensor(rule_columns, dtype=torch.long, device=device),
@@ -7003,26 +7012,6 @@ class OperationSelectionLayer(nn.Module):
             representatives.append(allowed[:, first:first + 16] & ~duplicates)
         return torch.cat(representatives, -1)
 
-    def choose_interpret(self, word, allowed, *, masked_action=None, replay_action=None):
-        """Grammar's existing unary scorer chooses interpretation or abstention."""
-        if self.interpret_index is None:
-            allowed = torch.zeros_like(allowed)
-            logits = word.new_zeros(len(word), 2)
-        else:
-            index = torch.tensor([self.interpret_index], device=word.device)
-            key = word.detach()[:, None]
-            copy, apply = self.chooser.score_unary(key, key[:, :, None],
-                op_offset=self.r_reduce, op_indices=index)
-            logits = torch.cat((copy[:, 0, :1], apply[:, 0]-self.operator_cost), -1)
-        logits = torch.stack((logits[:, 0], logits[:, 1].masked_fill(~allowed, -torch.inf)), -1)
-        action, probabilities, valid, proposal = self.select_logits(logits,
-            structural=(True, True), masked_action=masked_action,
-            replay_action=replay_action, departure_eligible=torch.isfinite(logits),
-            return_proposal=True)
-        return dict(action=action, interpreted=allowed & action.eq(1), eligible=allowed,
-                    probability=probabilities.gather(1, action[:, None])[:, 0],
-                    alternatives=allowed.long(), proposal=proposal, logits=logits)
-
     def operator_runs(self, name):
         """Whether the operator ``name`` runs, a 0-dim bool tensor read from
         the language space's running flags (:meth:`LanguageSpace.runs`);
@@ -7037,8 +7026,8 @@ class OperationSelectionLayer(nn.Module):
         owner = getattr(self, '_rule_owner', None)
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
-    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, fragments=None, delimiter_context=None,
-                    prefix=None, rules=None, done_open=None):
+    def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, delimiter_context=None,
+                    prefix=None, rules=None, done_open=None, push_open=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7051,6 +7040,14 @@ class OperationSelectionLayer(nn.Module):
         tree's read (:meth:`tree_read`), and none pays a cost: the choice is
         the scorer's alone. Where one alone can be taken it is
         taken; where none, ``done`` is.
+
+        ``push_open`` ``[B]`` bool offers ``push``, where the row's last
+        look took a unit no ``push`` has placed and the tree has room for
+        its leaf (``Looks._choose_round``) and ``push`` runs: the last
+        action of the choice, after the rules, scored by its own column of
+        the same menu. A round that takes it makes no look: the unit is put
+        on the tree (the grammar's arrival). Not given, or on a menu with
+        no ``push``, it is not on the round's choice.
 
         ``rules`` ``[B, C]`` bool offers the compose rules, the binary rules
         and then the unary ones, each where the row's tree meets its need
@@ -7068,12 +7065,12 @@ class OperationSelectionLayer(nn.Module):
 
         ``replay_action`` (``-1`` where none) takes the recorded action;
         ``masked_action`` (``-1`` where none) is a departure from it, another
-        operator that can be taken, drawn by :meth:`select_logits` where a
-        fragment runs (``fragments``, :meth:`fragments_running` where not
-        given). Every fragment is scored whether or not it runs, for its
+        operator that can be taken, drawn by :meth:`select_logits`. Every
+        fragment is scored whether or not it runs, for its
         teaching (``FragmentRead.complete``). Returns
         the choice: ``action``, ``attend`` ``[B]`` bool, ``looks`` (a look is
         made: attend or a fragment), ``fragment`` (``k``, ``-1`` where none),
+        ``push`` ``[B]`` bool,
         ``eligible`` (more than one could be taken), ``probability`` of the
         action, ``proposal`` (the departure's inverse proposal, zero where
         none), ``logits`` and ``scores`` (every operator's, before what can
@@ -7105,84 +7102,36 @@ class OperationSelectionLayer(nn.Module):
                 columns = torch.arange(rules.shape[-1], device=legal.device)
                 rules = rules | (columns[None] == (replay_action - looks)[:, None])
             legal = torch.cat((legal, rules), -1)
-            done_only = torch.arange(legal.shape[-1], device=legal.device) == 1
+        pushes = legal.shape[-1]
+        if push_open is not None and self._push_menu_column.numel():
+            scores = torch.cat((scores, menu.index_select(-1, self._push_menu_column)), -1)
+            runs_push = self.operator_runs('push')
+            push_legal = push_open if runs_push is None else push_open & runs_push
+            if replay_action is not None:
+                # A push the path replays was offered on the path it replays.
+                push_legal = push_legal | (replay_action == pushes)
+            legal = torch.cat((legal, push_legal[:, None]), -1)
+        done_only = torch.arange(legal.shape[-1], device=legal.device) == 1
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
         eligible = legal.sum(-1) > 1
         replay = torch.full_like(can_attend, -1, dtype=torch.long) if replay_action is None else replay_action
-        departing = None
-        proposal = logits.new_zeros(len(logits))
-        if (masked_action is not None and rules is None
-                and not (fragments if fragments is not None else self.fragments_running())):
-            # With no fragment running the departure is the other of attend
-            # and done, taken with proposal one; nothing is drawn.
-            exchange = (masked_action >= 0) & eligible
-            replay = torch.where(exchange, 1 - masked_action.clamp(0, 1), replay)
-            proposal = torch.where(exchange, 1., proposal)
-        elif masked_action is not None:
-            departing = torch.where(eligible, masked_action, -1)
-        action, probabilities, valid, drawn = self.select_logits(
+        departing = None if masked_action is None else torch.where(eligible, masked_action, -1)
+        action, probabilities, valid, proposal = self.select_logits(
             logits, structural=(True,) * logits.shape[-1], masked_action=departing,
             replay_action=replay, departure_eligible=legal, return_proposal=True)
-        proposal = proposal + drawn
         action = torch.where(valid, action, legal.long().argmax(-1))
         fragment = torch.where((action >= 2) & (action < looks), action - 2, -1)
-        rule = torch.where(action >= looks, action - looks, -1)
+        push = (action == pushes) & (legal.shape[-1] > pushes)
+        rule = torch.where((action >= looks) & (action < pushes), action - looks, -1)
         binary = rule < self.r_reduce
         return dict(action=action, attend=action.eq(0), looks=action.eq(0) | (fragment >= 0),
-                    fragment=fragment, eligible=eligible,
+                    fragment=fragment, push=push, eligible=eligible,
                     probability=probabilities.gather(1, action[:, None])[:, 0],
                     proposal=proposal, logits=logits, scores=scores, rule=rule,
                     rule_kind=torch.where(rule < 0, 0, torch.where(binary, 1, 2)),
                     rule_local=torch.where(rule < 0, 0, torch.where(binary, rule, rule - self.r_reduce)))
-
-    def interpret_at_look(self, word, allowed, *, replay_bias=None, **options):
-        """Take a declared call by bias, or consult the learned grammar.
-        ``interpret`` is taken only where it runs."""
-        runs = self.operator_runs('interpret')
-        allowed = allowed if runs is None else allowed & runs
-        if self.interpret_bias == 0.:
-            decision = self.choose_interpret(word, allowed, **options)
-            decision['biased'] = torch.zeros_like(allowed)
-            return decision
-
-        offered = allowed if self.interpret_index is not None else torch.zeros_like(allowed)
-        if self.interpret_bias == 1.:
-            biased = offered
-        else:
-            if replay_bias is None:
-                replay_bias = torch.full_like(offered, -1, dtype=torch.long)
-            if torch.compiler.is_compiling():
-                # Fixed-width draw keeps the compiled graph static (replay parity holds within a mode).
-                fresh_mask = offered & (replay_bias < 0)
-                biased = (offered & (replay_bias == 1)) | (
-                    fresh_mask & (torch.rand(len(offered), device=word.device) < self.interpret_bias))
-            else:
-                fresh = (offered & (replay_bias < 0)).nonzero().flatten()
-                biased = offered & (replay_bias == 1)
-                if len(fresh):
-                    biased[fresh] = torch.rand(len(fresh), device=word.device) < self.interpret_bias
-
-        action = biased.long()
-        logits = word.new_full((len(word), 2), -torch.inf).scatter_(1, action[:, None], 0.)
-        result = dict(action=action, interpreted=biased, eligible=torch.zeros_like(offered),
-                      probability=word.new_ones(len(word)), alternatives=torch.zeros_like(action),
-                      proposal=word.new_zeros(len(word)), logits=logits)
-        if torch.compiler.is_compiling():
-            free_mask = offered & ~biased
-            choice = self.choose_interpret(word, offered,
-                **{key: value for key, value in options.items() if value is not None})
-            result = {key: torch.where(free_mask[:, None] if value.ndim > 1 else free_mask, choice[key], value)
-                      for key, value in result.items()}
-        else:
-            free = (offered & ~biased).nonzero().flatten()
-            if len(free):
-                choice = self.choose_interpret(word[free], offered[free],
-                    **{key: value[free] for key, value in options.items() if value is not None})
-                result = {key: value.index_copy(0, free, choice[key]) for key, value in result.items()}
-        result['biased'] = biased
-        return result
 
     def thought_logits(self, active, requests, *, operators=None, tree=None):
         """Thought locations use the compose scorer and its one categorical law.
@@ -11771,16 +11720,21 @@ class LanguageSpace(nn.Module):
     # row's place one link on along the vine (:meth:`Memory.STMChunks.advance`).
     # Every model holds it.
     TREE_OPERATORS = ('next',)
+    # ``push`` puts the unit a row's last look took on its STM tree as a
+    # leaf (the grammar's arrival). Every model holds it: a look writes
+    # nothing to STM, and nothing reaches the tree but by ``push``
+    # (Alec, 2026-12-05).
+    PUSH_OPERATOR = 'push'
 
     def _configure_rule_availability(self):
         """One running flag for each operator the model holds, by its name:
         the compose rules and the walk's generate rules (§19.135, 6), the
         compose loop's ``attend`` and ``done``, ``interpret``, each thought
-        operator of the grammar's ``<thought>`` section, and the tree's
-        ``next``. An operator
+        operator of the grammar's ``<thought>`` section, the tree's
+        ``next`` and ``push``. An operator
         that does not run is never taken: a rule is on neither the compose
-        chooser's menu nor the walk's, ``attend`` and ``done`` are not chosen
-        at a round, ``interpret`` is not taken at a look, and a thought
+        chooser's menu nor the walk's, ``attend``, ``done`` and ``push`` are
+        not chosen at a round, and a thought
         operator is not a thought candidate. The key
         ``SymbolSpace.language.rulesAvailable`` names the operators that run
         at the start: ``*`` every one that is not a fragment, ``*Fragment``
@@ -11810,7 +11764,8 @@ class LanguageSpace(nn.Module):
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
         base = tuple(n for n in grammar_names if n != 'name') + common
-        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, *delimiters, *self.generate_operators, *kinds)))
+        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.PUSH_OPERATOR, *delimiters,
+                                     *self.generate_operators, *kinds)))
         # Positional checkpoints from before operator names were saved.
         self._pre_delimiter_rules = tuple(dict.fromkeys((*base, *kinds)))
         self._post_delimiter_rules = tuple(dict.fromkeys((*base, *kinds, *delimiters, *self.generate_operators)))
@@ -11892,6 +11847,8 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_TREE] = True
             if name == 'attend' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
+            if name == self.PUSH_OPERATOR:
+                kinds[i, NEED_PENDING] = True
             if not kinds[i].any():
                 kinds[i, NEED_NOTHING] = True
         self.register_buffer('_operator_needs', kinds, persistent=False)
@@ -11908,6 +11865,8 @@ class LanguageSpace(nn.Module):
                 declare(i, RULE_WRITES)
             if name == 'attend':
                 declare(i, LOOK_WRITES)
+            if name == self.PUSH_OPERATOR:
+                declare(i, PUSH_WRITES)
             if name in self.TREE_OPERATORS:
                 declare(i, TREE_WRITES)
             if name in generate or name in self.generate_operators:
@@ -11966,13 +11925,15 @@ class LanguageSpace(nn.Module):
                 rows.append(tools + own.index(name))
         columns = [names.index('attend'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
         operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own),
-                                  rule_columns=[names.index(name) for name in (*binary, *unary)])
+                                  rule_columns=[names.index(name) for name in (*binary, *unary)],
+                                  push_column=names.index(self.PUSH_OPERATOR))
 
-    def needs(self, state, words_left, *, previous_unary=None):
+    def needs(self, state, words_left, *, previous_unary=None, pending=None):
         """``[B, R]`` bool: the operators of :attr:`rule_names` on each row's
         menu: those whose flag in :attr:`rule_available` is up and whose need
-        (:func:`operator_needs`) the row's STM tree ``state`` and its words
-        left ``words_left`` ``[B]`` meet. A unary rule is not on the menu
+        (:func:`operator_needs`) the row's STM tree ``state``, its words
+        left ``words_left`` ``[B]`` and the unit its last look took
+        ``pending`` ``[B]`` meet. A unary rule is not on the menu
         straight after its own inverse: ``previous_unary`` ``[B]`` is the
         compose unary rule (its local index, ``-1`` none) that made the end of
         the vine."""
@@ -11982,7 +11943,7 @@ class LanguageSpace(nn.Module):
             inverse = operations._unary_inverse_pairs[previous_unary.clamp_min(0)] & (previous_unary >= 0)[:, None]
             columns = F.one_hot(self._unary_menu_columns, len(self.rule_names)).to(inverse.device)
             excluded = (inverse.long() @ columns.long()) > 0
-        needs = operator_needs(self._operator_needs, state, words_left, excluded=excluded)
+        needs = operator_needs(self._operator_needs, state, words_left, pending=pending, excluded=excluded)
         return needs & self.rule_available.to(needs.device)
 
     def operator_concept(self, kind, local):
@@ -13549,6 +13510,7 @@ class LanguageSpace(nn.Module):
         readback_scores). There is no tunable purity cutoff. Equal fits prefer
         two readable, progressing children, including a known chunk's parts.
         An inverse that merely repeats its parent is not a decomposition.
+        Nor is one stored code twice a decomposition of a one-code parent.
         A tie between different one-code explanations is not singular.
         """
         from Generative import absolute_residual, EXACT_RESIDUAL_TOLERANCE
@@ -13617,6 +13579,11 @@ class LanguageSpace(nn.Module):
             right_readable = (valid & (bank == rf[:, None]).all(-1)).any(-1)
             progress = (((lf - value).square().mean(-1) > tolerance)
                         & ((rf - value).square().mean(-1) > tolerance))
+            # A parent that is one terminal code is repeated, not decomposed,
+            # by one stored code twice: a word's other snapshot can lie so
+            # near it that a fold of the snapshot with itself (or the stored
+            # whole form) lands on the word within the tolerance.
+            progress = progress & ~(singular & (left == right).all(-1))
             proposals.append(admissible & left_readable & right_readable & progress)
             if form_width is not None:
                 from FormCentroids import fit

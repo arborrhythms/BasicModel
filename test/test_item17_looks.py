@@ -353,13 +353,13 @@ def test_31_33d_a_request_returns_what_it_asks_and_words_returns_every_word(tmp_
 
 
 def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
-    """With interpretBias at one each word of a sentence is read once: none
+    """With each push supplied (the supplied reading) each word of a sentence is read once: none
     twice, none left; the order is the draw's."""
     from SentenceLooks import Looks
     from test_item18_expect import read
     from taught_cut import taught_cut
     # The untaught row repeated ask after its first look.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend interpret')
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push interpret')
     # Each word's concept reads its own row: its weight there written at one
     # by hand (the model begins it at random), so that every word is found.
     from symbol_fixtures import brought_at_one
@@ -613,7 +613,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     from reading_fixtures import SourceOrder
     from taught_cut import taught_cut
     # Repeated bind left no turn for the supplied unknown word.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend interpret')
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push interpret')
     try:
         # 33 (a).
         registry = model.where_registry
@@ -681,6 +681,8 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         torch.testing.assert_close(again, first, rtol=0, atol=0)
         # 42: a supplied reading takes the word not yet known.
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        # The push of each word is supplied in the test only: the loop forces none.
+        from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
         seen = []
         def kept(self, **kwargs):
             result = run(self, **kwargs)

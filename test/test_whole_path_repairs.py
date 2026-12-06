@@ -176,7 +176,7 @@ def test_two_explore_paths_credit_their_own_compose_and_attention_state(tmp_path
         result = {name + '_round': torch.full_like(at, -1) for name in SentenceCredit.WALKS}
         result.update(walk=torch.ones_like(at), rounds=compose.sum(-1),
             walk_count=torch.ones_like(at), walk_rounds=compose.sum(-1) - len(used),
-            narrowing=torch.zeros_like(active), compose_round=at, interpret_round=torch.full_like(at, -1),
+            narrowing=torch.zeros_like(active), compose_round=at,
             round=at + (0 if narrowing is None else narrowing.alternatives.shape[1]))
         return result
     def credit(state, costs):

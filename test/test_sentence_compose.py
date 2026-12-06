@@ -94,6 +94,8 @@ def test_real_sentence_bricks_train_and_carry_context(tmp_path, monkeypatch, com
     # The words are read in their order (a supplied reading).
     from reading_fixtures import SourceOrder
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    # The push of each word is supplied in the test only: the loop forces none.
+    from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
     original = model._sentence_train_step
     def step(loss):
         events.append(('step', float(loss.detach())))

@@ -94,6 +94,8 @@ def test_81_expectation_restores_the_omitted_native_word(tmp_path, monkeypatch):
         from reading_fixtures import SourceOrder
         # The words are read in their order (a supplied reading).
         monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+        # The push of each word is supplied in the test only: the loop forces none.
+        from reading_fixtures import push_where_offered; push_where_offered(model, monkeypatch)
         looks, extents = [], []
         forecast, write = LookForecast.forecast, ConceptSpread.write_look
         def forecast_extent(self, extent, looked=None, **kwargs):

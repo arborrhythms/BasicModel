@@ -16,7 +16,7 @@ def test_grammar_deposits_each_word_with_its_own_code(tmp_path, monkeypatch, con
         from test_compiled_word_chunk import _tiny_canonical_model
         # Repeated bind and non exhausted the budget after the first word.
         model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', batch_size=4,
-            language_overrides={'rulesAvailable': 'attend interpret'})
+            language_overrides={'rulesAvailable': 'attend push interpret'})
         model.reconstruct_in_loop = False
         model._tensor_peer_while_eager = True
         model._chart_compose_per_word = lambda: None

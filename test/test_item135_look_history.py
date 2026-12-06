@@ -68,9 +68,8 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
 
     def step(turn, closed, *columns):
         rounds = ComposeRounds(turn, closed, RoundHistory(*columns))
-        after, _, _ = rounds.choose(chooser, keys, ~closed & (turn < 2),
-                                    replay_action=replay.index_select(0, turn.reshape(1))[0],
-                                    fragments=True)
+        after, *_ = rounds.choose(chooser, keys, ~closed & (turn < 2),
+                                  replay_action=replay.index_select(0, turn.reshape(1))[0])
         return after.turn, after.closed, *after.history
 
     def running(turn, closed, *columns):
@@ -87,14 +86,16 @@ def test_compose_round_history_records_the_grammar_choice_through_done():
     assert saved.eligible.tolist() == [[True, True], [True, False], [False, False]]
     for t in range(3):
         expected = chooser.choose_look(keys, saved.action[:t].ne(1).all(0) & (t < 2),
-                                       replay_action=replay[t], fragments=True)
-        for name, value in expected.items():
-            torch.testing.assert_close(saved.choice(t)[name], value)
+                                       replay_action=replay[t])
+        # The history keeps each round's own columns; what a choice derives
+        # from them (a rule's kind and its place in its kind) is not kept.
+        for name, value in saved.choice(t).items():
+            torch.testing.assert_close(value, expected[name])
     # A loss on round zero reaches the chooser after the terminal round.
     from Models import _carries_with_grad
     weight = chooser.chooser.mlp[-1].weight
     trained = torch.while_loop(running, step, _carries_with_grad(initial))
-    first = chooser.choose_look(keys, ~rounds.closed, replay_action=replay[0], fragments=True)
+    first = chooser.choose_look(keys, ~rounds.closed, replay_action=replay[0])
     actual, = torch.autograd.grad(RoundHistory(*trained[2:]).probability[0].sum(), weight)
     direct, = torch.autograd.grad(first['probability'].sum(), weight)
     assert direct.abs().sum() > 0
