@@ -39,9 +39,9 @@ On ArborStudio (Python 3.12.13, PyTorch 2.15.0), the unmodified lesson exhausted
 | 3.04 | 10,024 | `SigmaPi4.cgls_solve_free` | `_compact_back`, `back` |
 | 2.91 | 523,802 | `torch.cat` | `Memory.set_state`, `RowTime.compared`, operation selection `forward` |
 
-## Six-file benchmark status
+## Initial benchmark with the original lesson
 
-The unchanged baseline run uses two pytest workers with `--dist loadfile` on ArborStudio. The cold cache probe above produced no valid file, so there is no measured warm wall time or speedup. The six-file pass/fail comparison and the question of whether any test requires its own unseeded build remain open. The successful cache tests use small controlled tensors to exercise the storage path. They do not establish equivalent outcomes for the six integration files.
+The six-file uncached run on ArborStudio used two workers with `--dist loadfile`. It was stopped when the varied lesson was approved so the timed runs could use identical examples. The original lesson's failed cold probe gives no warm time or six-file comparison. The storage tests above exercise key checking and concurrency with controlled tensors.
 
 ## Varied closing lesson
 
