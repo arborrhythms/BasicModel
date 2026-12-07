@@ -231,8 +231,15 @@ class ActivationPredictor(nn.Module):
                                      nn.Linear(hidden, 2 * self.width))
         self.local = nn.Linear(4, 2)
 
+    def illuminate(self, operator):
+        """The process units selected by one operator-only round."""
+        padding = self.context[0].in_features - self.width
+        drive = self.context[0](torch.nn.functional.pad(operator, (0, padding)))
+        soft = drive.sigmoid()
+        return (drive > 0).to(drive) + (soft - soft.detach())
+
     def forward(self, keys, context, activation=None, now=None, key_orders=None,
-                key_age=None, age_start=None, *, bound=None):
+                key_age=None, age_start=None, *, bound=None, illumination=None):
         """``keys`` are the bank as it is held, made once a sentence. Where
         ``key_age`` is given, it stands for the four coordinates of each key
         from ``age_start`` (their stamps in the bank), so that only those are
@@ -284,18 +291,22 @@ class ActivationPredictor(nn.Module):
             now = now[:, None].expand(-1, count, -1)
         if now.shape != (keys.shape[0], count, 4):
             raise ValueError('activation predictor age requires four coordinates per stream and order')
-        if bound is not None:
-            # An applied VP occupies the first context seat and its participant
-            # the second. Use the same forward weights on the VP first. Each
-            # resulting lane gates the participant entering the next pass.
-            verb, participant = context[:, 0].chunk(2, -1)
-            silence = torch.zeros_like(verb)
-            cue = torch.cat((verb, silence, silence, silence, torch.zeros_like(now[:, 0])), -1)
-            gates = self.context(cue).reshape(-1, 2, self.width).sigmoid()
-            conditioned = (gates * participant[:, None]).flatten(1)
-            zero = torch.where(bound[:, None], conditioned, context[:, 0])
+        if bound is None:
+            query = self.context(torch.cat((context, field.flatten(-2), now), -1))
+        else:
+            # Root of an application: the VP arrives first, with all
+            # hidden units eligible. Retain its selection through the NP
+            # round. The VP has no second route through the operand seats.
+            participant = context[:, 0, self.width:]
+            if illumination is None:
+                illumination = self.illuminate(context[:, 0, :self.width])
+            operand = torch.cat((torch.zeros_like(participant), participant), -1)
+            zero = torch.where(bound[:, None], operand, context[:, 0])
             context = torch.cat((zero[:, None], context[:, 1:]), 1)
-        query = self.context(torch.cat((context, field.flatten(-2), now), -1)).reshape(keys.shape[0], count, 2, self.width)
+            units = self.context[1](self.context[0](torch.cat((context, field.flatten(-2), now), -1)))
+            first = torch.where(bound[:, None], units[:, 0] * illumination, units[:, 0])
+            query = self.context[2](torch.cat((first[:, None], units[:, 1:]), 1))
+        query = query.reshape(keys.shape[0], count, 2, self.width)
         scores = []
         for start in range(0, keys.shape[1], 1024):
             key = keys[:, start:start + 1024]

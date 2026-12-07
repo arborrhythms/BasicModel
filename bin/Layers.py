@@ -14762,7 +14762,7 @@ class SymbolExpectation(Layer):
     @property
     def _ltm_store(self):
         ref = self.__dict__.get('_ltm_store_ref')
-        return ref() if callable(ref) else ref
+        return None if ref is None else ref()
 
     @_ltm_store.setter
     def _ltm_store(self, value):

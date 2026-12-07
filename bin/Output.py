@@ -161,7 +161,22 @@ def intensity(model, construction):
     where the answer carries no field."""
     if construction.answer_field is None:
         return None
-    return model.outputSpace.read_field(construction.answer_field, model._concept_owner())
+    owner = model._concept_owner()
+    values = model.outputSpace.read_field(construction.answer_field, owner)
+    if not getattr(model, 'answers_intensity', False) or not len(values) or values[0].numel() != 1:
+        return values
+    # An explicitly resolved atomic intensity already owns a learned inverse
+    # in the percept alphabet. Other concepts use the dense field readout.
+    for row, source in enumerate(getattr(construction.derivation, 'row_sources', ())):
+        if source != 'grounded':
+            continue
+        meaning, = construction.derivation.answer_meanings[row]
+        concept = meaning.role_refs[0][1]
+        percepts = owner.concept_percepts(owner._concept_row_of(concept))
+        if len(percepts) == 1 and owner.basic_percepts.is_value(percepts[0]):
+            values = values.index_copy(0, torch.tensor([row], device=values.device),
+                owner.basic_percepts.felt(percepts).to(values).reshape_as(values[row:row+1]))
+    return values
 
 
 def emitted_meanings(episode):

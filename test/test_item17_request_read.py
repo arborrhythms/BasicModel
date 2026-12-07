@@ -29,6 +29,29 @@ def test_endpoint_request_separates_same_start_parts_and_has_a_live_gradient():
     assert torch.equal(scores(readings=2), torch.zeros(2))
 
 
+def test_attend_selects_two_times_at_one_place_and_loads_an_older_read():
+    from types import SimpleNamespace
+    from BasicPercepts import WHERE_WIRES, WHEN_WIRES, muxed
+    from RequestRead import RequestRead, spatial_match
+    read = RequestRead(3, 4)
+    legacy = {k: v for k, v in read.state_dict().items() if not k.startswith('when.')}
+    read.load_state_dict(legacy)
+    times = torch.eye(WHEN_WIRES)[:2][None]
+    where = torch.zeros(1, 2, WHERE_WIRES)
+    coordinates = torch.cat((where, times), -1)
+    bank = SimpleNamespace(table=muxed(torch.zeros(1, 2, 1), torch.stack((coordinates, 1-coordinates), -1)),
+                           width=1, when_band=times, span=torch.zeros(1, 2, 2), registry=None, place_axes=None)
+    for wanted in (0, 1):
+        with torch.no_grad():
+            read.when.bias.copy_(times[0, wanted])
+        direction = read(torch.ones(1, 4))[read.rows:, :, 0].T
+        for readings in (None, 2):
+            scores = spatial_match(bank, direction, readings=readings)
+            assert scores.argmax(-1).item() == wanted
+            scores[0, wanted].backward(retain_graph=True)
+        assert read.when.weight.grad[wanted].abs().sum() > 0
+
+
 def test_the_request_starts_small_on_every_concept_and_is_taught_from_its_read():
     from RequestRead import RequestRead
     read = RequestRead(6, 8)
@@ -115,8 +138,11 @@ def test_two_observed_fixations_train_the_shared_request(tmp_path, monkeypatch, 
     model = build(tmp_path, monkeypatch)
     try:
         nominate(model, ('This', 'is', 'This is'))
-        # This check measures learning from two model-chosen fixations.
-        # The trained "is" can also occur inside "This".
+        # The budget counts all operations. Schedule two attend rounds so a
+        # retain or done choice cannot consume the second observation. The
+        # model still requests and selects both fixation locations itself.
+        from test_item14_single_output import forced_looks
+        forced_looks(monkeypatch).update(looks=2, push=False)
         model.attention_budget = 2
         recorded = []
         register = OccurrenceCredit.register

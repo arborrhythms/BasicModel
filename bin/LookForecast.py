@@ -222,14 +222,34 @@ class OccurrenceCredit:
         other.terms = []
         return other
 
-    def forecast(self, request, field=None, previous=None):
-        """The same descending content request, at the same field ``field``,
-        and native place query used to look."""
+    def forecast(self, request, field=None, previous=None, *, attended=None):
+        """Reverse the focused concept field onto the attended percept rows,
+        then locate the prediction with the look's place and time request."""
         from RequestRead import spatial_match
-        from Salience import asked_rows
+        from Salience import reverse
         rows = self.owner.nVectors
-        # A row asked below zero is forecast inactive (kept within 0 to 1).
-        what = asked_rows(self.owner, self.bank.rows, request[:rows], field, previous).transpose(0, 1)
+        # Predict the percept content before accepting the fixation. The
+        # current activated field is already charted by the forward read.
+        if field is None:
+            what = request.new_zeros(request.shape[1], len(self.bank.rows))
+        else:
+            # Undo the chart and its unit delay at the actual field. A
+            # request is a gain: reducing charted activity before subtracting
+            # the entire preceding tick can suppress every percept.
+            actual = reverse(self.owner, field, self.bank.rows, charted=True, previous=previous)
+            focused = field * request[:rows, :, None, :1]
+            # Measure the requested share of each percept's support with the
+            # same projection on the whole and focused fields, without undoing
+            # the delay a second time. An open request has unit gain.
+            paired = torch.cat((field, focused), dim=2)
+            support, selected = reverse(self.owner, paired, self.bank.rows).chunk(2, dim=2)
+            positive = support > 0
+            gain = torch.where(positive, selected / torch.where(positive, support, 1.), 0.)
+            what = (actual.clamp(0., 1.) * gain.clamp(0., 1.)).amax(-1).T
+        if attended is not None:
+            ids = self.bank.row_ids
+            kept = (ids[None, :, None] == attended[:, None, :]).any(-1)
+            what = what * kept
         where = spatial_match(self.bank, request[rows:, :, 0].T, choose_extent=self.choose_extent)
         return what.clamp(0., 1.)[:, None] * where.sigmoid()[..., None]
 

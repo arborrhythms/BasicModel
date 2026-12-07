@@ -4,7 +4,7 @@ import torch
 from Extension import ConceptSet, Context, Node, combine
 
 
-def matches(store, forest, *, start=None):
+def matches(store, forest, *, start=None, stop=None):
     """Evaluate each operand over the whole row window, then its operators.
 
     A stored against reading opposes the positive question, and vice versa.
@@ -13,8 +13,9 @@ def matches(store, forest, *, start=None):
     from EpisodicMemory import matches as product
     from FieldLogic import reduce
     start = max(0,len(store)-store.ltm_window) if start is None else start
-    concepts, values = store.episodic_concepts[start:len(store)],store.episodic_values[start:len(store)]
-    indices = torch.arange(start,len(store),device=concepts.device)
+    stop = len(store) if stop is None else stop
+    concepts, values = store.episodic_concepts[start:stop],store.episodic_values[start:stop]
+    indices = torch.arange(start,stop,device=concepts.device)
     owner_ref = store.__dict__.get('_concept_owner')
     owner = None if owner_ref is None else owner_ref()
     def operand(field):

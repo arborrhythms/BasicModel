@@ -334,3 +334,28 @@ def test_atomic_only_regularization_and_temporal_identity():
     for name in ('basic', 'kinds'):
         assert torch.equal(getattr(single, name), getattr(expected, name))
         assert torch.equal(getattr(many, name)[0], getattr(expected, name))
+
+
+def test_fresh_points_descend_the_real_hierarchy_with_separate_bindings(monkeypatch):
+    from FieldProjection import extend
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import readable, weigh
+    space = _cs(nS=64, order=2)
+    first, second = [_mint_row(space, 0, cid) for cid in (9101, 9102)]
+    a, b = [_mint_row(space, 1, cid) for cid in (9201, 9202)]
+    readable(space, first, second, a, b)
+    for higher, lower in ((a, first), (b, second)):
+        weigh(space, space.add_concept_edge(higher, lower), 1.)
+    codes = torch.zeros(space.nVectors, 2)
+    codes[a, 0] = codes[b, 1] = 1.
+    monkeypatch.setattr(space.similarity_codebook, 'lookup_rows', lambda rows: codes[rows])
+    points = torch.tensor([[[.8, -.2], [.6, -.4]]], requires_grad=True)
+    where = torch.tensor([[[2, 3], [5, 6]]])
+    field = extend(space, points, order=1, where=where)
+    def lanes(cid):
+        return field.evidence[field.concept_ids.tolist().index(cid), 0]
+    torch.testing.assert_close(lanes(9101)[:, 0], points[0, :, 0])
+    torch.testing.assert_close(lanes(9102)[:, 1], -points[0, :, 1])
+    torch.testing.assert_close(field.where, where)
+    lanes(9101)[0, 0].backward()
+    assert points.grad[0, 0, 0] > 0 and not points.grad[0, 1].any()

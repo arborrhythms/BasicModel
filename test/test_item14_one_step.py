@@ -164,7 +164,7 @@ def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monke
     model.inputSpace.data.has_supervised_outputs = False
     try:
         language = model.languageSpace
-        assert not bool(language.runs('push')) and not bool(language.runs('act'))
+        assert not bool(language.runs('retain')) and not bool(language.runs('act'))
         paths = rounds(monkeypatch)
         read(model, 'alpha gamma')
         assert any(path.decisions for path in paths), 'the looks still run'

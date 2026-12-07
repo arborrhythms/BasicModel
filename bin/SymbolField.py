@@ -1,6 +1,16 @@
 """The shared predictor read when a composed symbol enters working memory."""
+from typing import NamedTuple
+
 import torch
 from Expectation import ActivationPredictor, gain_field, symbol_activations, SymbolRead
+
+
+class ProcessFocus(NamedTuple):
+    units: torch.Tensor
+    bound: torch.Tensor
+    subject: torch.Tensor
+    verb: torch.Tensor
+    root: torch.Tensor
 
 
 def _anticipate_core(owner, source_lanes, values, orders, identities,
@@ -19,12 +29,23 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
         identities=identities, bank_ids=bank_addresses,
         key_orders=bank_orders, value_orders=orders)
     bound = None
+    forecast_source = source
     if application is not None:
-        roles, bound = application
-        zero = torch.where(bound[:, None], roles, context[:, 0])
+        illumination, bound, subject = application.units, application.bound, application.subject
+        batch = torch.arange(len(subject), device=values.device)
+        # The observed bank still includes the VP. In the selected
+        # participant's order-zero forecast, the verb can act only through
+        # its process units, including when the verb itself has a bank key.
+        at = (batch, subject)
+        noun = symbol_activations(keys, values[at][:, None], occupied[at][:, None],
+            source_lanes[at][:, None], identities=identities[at][:, None],
+            bank_ids=bank_addresses, key_orders=bank_orders, value_orders=orders[at][:, None])
+        forecast_source = torch.where((bound[:, None] & (bank_orders == 0))[..., None], noun, source)
+        operand = torch.cat((torch.zeros_like(values[at]), values[at]), -1)
+        zero = torch.where(bound[:, None], operand, context[:, 0])
         context = torch.cat((zero[:, None], context[:, 1:]), 1)
-    inputs = owner._prediction_inputs((keys, context, source), orders=bank_orders)
-    logits = owner._inter_predictor(*inputs, bound=bound) if bound is not None else owner._inter_predictor(*inputs)
+    inputs = owner._prediction_inputs((keys, context, forecast_source), orders=bank_orders)
+    logits = owner._inter_predictor(*inputs, bound=bound, illumination=illumination) if bound is not None else owner._inter_predictor(*inputs)
     return keys, logits, context, source, occupied
 
 
@@ -76,6 +97,7 @@ class SymbolField:
         self.pending = None
         self.source_lanes = None
         self.before = None
+        self.process_state = ()
 
     def receipt_columns(self, loss):
         """Shapes of the cost and report produced by one arriving word."""
@@ -87,7 +109,45 @@ class SymbolField:
                       orders=orders, content=evidence, gain=evidence[..., 0])
         return [loss], [report]
 
-    def anticipate(self, state, *, language=None):
+    def focus_process(self, state, language, *, previous=(), written=None):
+        """Present the VP and retain its illumination and the pending NP address.
+
+        The returned tensors belong to this traversal. A competing trial can
+        hold a different illumination over the same intact STM tree.
+        """
+        from TreeRead import prediction_operands
+        if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):
+            return None
+        operands = prediction_operands(language, state)
+        if operands is None:
+            return None
+        verb, bound, subject = operands
+        rows = torch.arange(len(verb), device=verb.device)
+        from Memory import STMChunks
+        root = STMChunks.at(state)
+        reuse = None
+        if previous:
+            reuse = (bound & previous.bound & (subject == previous.subject)
+                    & (verb == previous.verb) & (root == previous.root))
+            if written is not None:
+                reuse = reuse & ~written
+        cue = state[0][rows, verb].detach()
+        store = self.owner._ltm_store
+        start = None if store is None else store.when_start
+        if start is not None:
+            from RowTime import how_far_back, present_stamp
+            age = how_far_back(present_stamp(store).to(cue), cue[..., start:start+4])
+            cue = torch.cat((cue[..., :start], age, cue[..., start+4:]), -1)
+        if reuse is not None:
+            # A tree rotation may expose a different clause on some streams.
+            # Only those streams may supply fresh VP evidence to this round.
+            cue = torch.where(reuse[:, None], 0., cue)
+        units = self.owner.word_predictor.illuminate(cue)
+        if reuse is not None:
+            units = torch.where(reuse[:, None], previous.units, units)
+        return ProcessFocus(units, bound, subject, verb, root)
+
+    def anticipate(self, state, *, language=None, application=None):
         if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):
             self.pending = None
             return
@@ -105,10 +165,8 @@ class SymbolField:
                 if torch.is_tensor(_t) and _t.ndim >= 1 and _t.shape[0] >= 2:
                     torch._dynamo.maybe_mark_dynamic(_t, 0)
         fn = regions['symbol_field_anticipate'] if regions else _anticipate_core
-        application = None
-        if language is not None:
-            from TreeRead import prediction_operands
-            application = prediction_operands(language, state)
+        if language is not None and application is None:
+            application = self.focus_process(state, language, previous=self.process_state)
         keys, logits, context, source, occupied = fn(
             self.owner, lanes, values, state[2], state[4], bk, ba, bo, application)
         self.pending = keys, logits, context, source

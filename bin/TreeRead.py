@@ -89,9 +89,7 @@ def prediction_operands(language, tree):
     subject, verb = tree[STMChunks.CHILDREN][row, slot].unbind(-1)
     bound = ((root >= 0) & (symbol >= 0) & (tree[STMChunks.OPERATOR][row, slot] == symbol)
              & (subject >= 0) & (verb >= 0))
-    values = tree[STMChunks.BUFFER]
-    roles = torch.cat((values[row, verb.clamp_min(0)], values[row, subject.clamp_min(0)]), -1)
-    return roles, bound
+    return verb.clamp_min(0), bound, subject.clamp_min(0)
 
 
 def node_rows(language, tree):

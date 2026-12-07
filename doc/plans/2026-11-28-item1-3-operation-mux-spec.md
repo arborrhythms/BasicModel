@@ -223,7 +223,9 @@ Each block is pseudocode for an observation through the model's ordinary input, 
    check that interpretation and the object named by the answer recover the taught referent
    ```
 
-   Start from stage B in [the word–intensity test](../../test/test_item14_meta_concept.py). Stage C explicitly states a definition and is a control. Use the learned association in the subsequent stages.
+   The [ordinary naming lesson](../../test/test_item14_meta_concept.py) learns the association at stage B. Stage C explicitly supplies a definition as a control. Consecutive, isolated word and pixel readings in one training stream give a directed LTM1 transition between two M0 occurrences. Each occurrence keeps its own time and the admitted concept in its episodic extension. The same links train the sequence predictor during replay.
+
+   Each direction must recur at least twice (or the concept nomination count, if greater), and the partner must have a strict majority among cross-modal successors in each direction. Consolidation then writes the reciprocal concept columns through `interpret.define`. An isolated naming cue resolves to the grounded object. The generate grammar can say its name, and a scalar output can read its learned intensity from the percept alphabet. The [two-name lesson](../../test/test_item13_reciprocal_naming.py) checks both directions with the grader's answers exchanged, after a stream reset and promotion of a teaching occurrence. This lesson covers atomic intensities. Generalization over a collection of objects remains a separate measure.
 
 3. **Learn the sequence over LTM references.**
 

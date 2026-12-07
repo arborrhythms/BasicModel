@@ -226,10 +226,24 @@ def close_bracket(owner, field, bracket):
 
 def stimulate(owner, point, *, order=0, where=None, when=None):
     """Candidate coverage on each lane, then upward definition closure."""
+    return _project(owner, point, order, where, when, descending=False)
+
+
+def extend(owner, point, *, order=0, where=None, when=None):
+    """Extend each bound point down the learned hierarchy in its own reading.
+
+    The points need no identity in the inventory. Their matched seats carry
+    both evidence lanes through the native transpose, keeping the batch and
+    participant axes separate until the basic-level field is read.
+    """
+    return _project(owner, point, order, where, when, descending=True)
+
+
+def _project(owner, point, order, where, when, *, descending):
     if point.ndim == 2:
         point = point[:, None]
     if point.ndim != 3:
-        raise ValueError('stimulate expects batch by reading by code')
+        raise ValueError('point projection expects batch by reading by code')
     rows = inventory(owner)
     requested = torch.as_tensor(order, device=point.device, dtype=torch.long)
     native = requested.new_tensor([owner._row_order(row) for row in rows])
@@ -251,7 +265,13 @@ def stimulate(owner, point, *, order=0, where=None, when=None):
         if collections:
             direct = torch.stack([collections.get(row, direct[i]) for i, row in enumerate(rows)])
     direct = direct * (native[:, None, None] == requested)[..., None]
-    evidence = close(owner, rows, direct)
+    if descending:
+        evidence = direct
+        if rows and bool((requested > 0).any()):
+            addresses = requested.new_tensor(rows)
+            evidence = owner.cs_reverse_presence(direct, inventory_rows=addresses)
+    else:
+        evidence = close(owner, rows, direct)
     B, E = point.shape[:2]
     if where is None:
         where = torch.zeros(B, E, 2, device=point.device, dtype=torch.long)
