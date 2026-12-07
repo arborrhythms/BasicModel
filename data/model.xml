@@ -325,6 +325,8 @@
     <sigmaInputs>8</sigmaInputs>
     <!-- Dense candidate pool per Sigma/Pi layer competing to admit new sparse entries. -->
     <candidateNodes>8</candidateNodes>
+    <!-- Maximum consolidation replay passes per call (power of two; item 1.35). -->
+    <consolidationRepeats>16</consolidationRepeats>
     <!-- Every Sigma entry, at every order, begins at a random start drawn
          from a normal of this standard deviation over the square root of
          the concept's inputs; a diagonal at one plus it. -->
