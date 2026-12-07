@@ -24,6 +24,10 @@ def test_two_kept_sentences_join_the_copular_observation_and_teach_once(monkeypa
     from ReferenceContext import SituationAddress
     from test_clause_acceptance import SentenceFixture
     f = SentenceFixture(monkeypatch)
+    # The verb teacher learns the retired clause rule's state change; this
+    # test declares that rule.
+    from chunk_fixtures import declare_compose
+    declare_compose(f, 'change')
     action = action_with_basis(f.cs.nDim, capacity=2)  # the fixture concept width (_D)
     for word, value in (('subject', .2), ('move', .3), ('property', .4)):
         symbol = f.noun(word, order=int(word == 'subject'))
@@ -97,6 +101,10 @@ def test_copular_join_is_kept_and_fires_the_previous_verb_teacher(monkeypatch):
     from ClauseRow import Clause, ClausePredicate
     from Meaning import ConceptualMeaning
     f = SentenceFixture(monkeypatch)
+    # The verb teacher learns the retired clause rule's state change; this
+    # test declares that rule.
+    from chunk_fixtures import declare_compose
+    declare_compose(f, 'change')
     action = action_with_basis(f.cs.nDim, capacity=2)  # the fixture concept width (_D)
     for word, value in (('subject', .2), ('move', .3), ('property', .4)):
         symbol = f.noun(word, order=int(word == 'subject'))

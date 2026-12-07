@@ -44,10 +44,10 @@ def operation_fixture(monkeypatch):
     speech = f.language.parts_of_speech
     leaves = tuple(Composition(bank.lookup_rows(owner._concept_row_of(word)),
         reference=word, word_id=word, order=0) for word in words)
-    composition = Composition(leaves[0].point, leaves, operation='change', formal_name='change')
+    composition = Composition(leaves[0].point, leaves, operation='compound', formal_name='compound')
     clause = Clause(ConceptualMeaning.from_description(composition.point),
                     composition=composition, point=composition.point)
-    index = next(i for i, rule in enumerate(f.binary) if rule.method_name == 'change')
+    index = next(i for i, rule in enumerate(f.binary) if rule.method_name == 'compound')
     program = SimpleNamespace(word_ids=torch.tensor(words),
         actions=torch.tensor([[0,-1,0],[0,-1,1],[1,index,-1]]))
     return f, words, clause, program
@@ -63,18 +63,18 @@ def test_shared_word_teaches_another_argument_without_dividing_existing_authorit
     address = f.store.write_clause(clause, evidence=(.8,.6))
     assert isinstance(address, int)
     before = f.store.trust[:len(f.store)].clone()
-    prior_seat = positive_length(f.cs, speech.seats['change'].concept)
+    prior_seat = positive_length(f.cs, speech.seats['compound'].concept)
     revision = speech.revision
-    learned_operation(speech, 'verb', (words[0],), (), count=1)
+    learned_operation(speech, 'part', (words[0],), (), count=1)
     assert speech.revision != revision
     # This authority test supplies coincident argument classes; geometry
     # acquisition and competing classes are measured separately.
     from placement_fixtures import place_at
     for cid in speech.concepts.values(): place_at(speech.owner, cid, [1.,0.,0.,0.])
-    measure = speech.operation('change')
+    measure = speech.operation('compound')
     radius = -math.expm1(-1/3)
     assert measure['uses'] == 1 and measure['definiteness'] == pytest.approx((radius, radius))
-    assert positive_length(f.cs, speech.seats['change'].concept) == prior_seat
+    assert positive_length(f.cs, speech.seats['compound'].concept) == prior_seat
     torch.testing.assert_close(f.store.trust[:len(f.store)], before)
 
 
@@ -91,9 +91,9 @@ def test_empty_occupants_count_uses_without_inventing_a_class(monkeypatch):
         speech.observe_kept(program, f.binary, f.unary)
         place_types(speech.owner)
     assert all(not speech.members(arg) for arg in speech.arguments)
-    assert speech.operation('change')['definiteness'] == (0.,0.)
-    assert speech.operation('change')['uses'] == 3
-    assert positive_length(f.cs, speech.seats['change'].concept) == 0.
+    assert speech.operation('compound')['definiteness'] == (0.,0.)
+    assert speech.operation('compound')['uses'] == 3
+    assert positive_length(f.cs, speech.seats['compound'].concept) == 0.
 
 
 def test_argument_confidence_uses_member_agreement_instead_of_competing_roles():
@@ -131,17 +131,17 @@ def test_curriculum_measurements_match_hand_counts_and_lexical_report(monkeypatc
     owner.interpret.define(words[0], a)
     owner.interpret.define(words[1], b)
     speech = f.language.parts_of_speech
-    learned_operation(speech, 'change', (words[0],), (words[1],), count=3)
+    learned_operation(speech, 'compound', (words[0],), (words[1],), count=3)
     measured = owner.trust_measurements()
     assert measured['admitted_words'] == 3 and measured['stable_words'] == 2
     assert measured['stable_word_fraction'] == pytest.approx(2/3)
     # No trust is held between a word and its object: both named words denote.
     assert measured['named_words'] == 2 and measured['denoting_words'] == 2
     assert measured['denoting_word_fraction'] == 1.
-    assert measured['operations']['change']['uses'] == 3
-    assert measured['operations']['change']['definiteness'] == pytest.approx((-math.expm1(-1.),)*2)
-    assert 'trust' not in measured['operations']['change']
-    assert positive_length(owner, speech.seats['change'].concept) > 0
+    assert measured['operations']['compound']['uses'] == 3
+    assert measured['operations']['compound']['definiteness'] == pytest.approx((-math.expm1(-1.),)*2)
+    assert 'trust' not in measured['operations']['compound']
+    assert positive_length(owner, speech.seats['compound'].concept) > 0
     model = SimpleNamespace(_concept_owner=lambda: owner, languageSpace=f.language)
     report = lexical_report(model, ['dax','wug','blick'])
     assert report['trust_measurements'] == measured

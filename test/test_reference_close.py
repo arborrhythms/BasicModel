@@ -397,8 +397,9 @@ def test_deferred_reference_request_survives_kept_trial_detachment(monkeypatch):
     from chunk_fixtures import record, higher_word
     f.noun('object', order=1)
     higher_word(f, 'object')
-    program, _, _ = record(f, ('change', ('lower_unary', 'object'), 'predicate'),
-                           leaf_orders=(2,0))
+    from reading_fixtures import application
+    program, _, _ = record(f, application('predicate', ('lower_unary', 'object')),
+                           leaf_orders=(0,2))
     scored = finish_clause(f.language, program, registry=f.registry)
     retained = program.detached()
     committed = finish_clause(f.language, retained, registry=f.registry)
@@ -438,15 +439,16 @@ def test_kept_journal_supplies_np_content_predicate_and_positional_provenance(mo
     from chunk_fixtures import record, higher_word
     f.noun('object', order=description_order-1)
     higher_word(f, 'object')
-    program, _, _ = record(f, ('change', ('lower_unary', 'object'), 'predicate'),
-                           leaf_orders=(description_order, 0))
+    from reading_fixtures import application
+    program, _, _ = record(f, application('predicate', ('lower_unary', 'object')),
+                           leaf_orders=(0, description_order))
     clause = finish_clause(f.language, program, registry=f.registry)
     mentions = constituents(clause)
     assert len(mentions) == 1 and mentions[0].order == description_order-1
     request = mentions[0].reference_request
-    assert request['mode'] == 'bind' and request['leaves'] == (0,) and request['role'] == 0
-    torch.testing.assert_close(mentions[0].point, program.leaves[0], rtol=0, atol=0)
-    torch.testing.assert_close(request['predicate'], program.leaves[1], rtol=0, atol=0)
+    assert request['mode'] == 'bind' and request['leaves'] == (1,) and request['role'] == 0
+    torch.testing.assert_close(mentions[0].point, program.leaves[1], rtol=0, atol=0)
+    torch.testing.assert_close(request['predicate'], program.leaves[0], rtol=0, atol=0)
     # Unary lower has no separate marker/cue operand (§27.1).
     assert request.get('cue') is None
     torch.testing.assert_close(clause.point, program.end_state[0], rtol=0, atol=0)

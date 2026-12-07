@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from test_clause_acceptance import SentenceFixture
+from reading_fixtures import application
 from nomination_fixtures import recurrent_word
 
 
@@ -74,7 +75,7 @@ def test_answer_read_checks_a_named_composite_before_descending_its_head(monkeyp
     from BindingAnswers import matches
     from Meaning import ConceptualMeaning
     f = SentenceFixture(monkeypatch)
-    row = f.store.write_clause(f.clause(('verb', ('verb', 'content', 'ending'), 'outer')))
+    row = f.store.write_clause(f.clause(application(application('content', 'ending'), 'outer')))
     reference = f.store.occurrence_of(row)
     named = f.store.raw_meaning_of(row).role_refs[0][1]
     word = recurrent_word(f.cs.interpret, [83], [], form='bound-name')
@@ -98,7 +99,7 @@ def test_answer_read_follows_admitted_surface_with_a_composed_marker(monkeypatch
     f.words['unbound-form'] = marker, marker
     row = f.store.write_clause(f.clause(('surface',
         ('surface', 'marker-object', 'unbound-form'),
-        ('verb', 'content', 'ending'))))
+        application('content', 'ending'))))
     reference = f.store.raw_meaning_of(row).role_refs[0]
     value = replace(ConceptualMeaning.from_description(f.store.slots[row]),
         role_refs=(reference, None, None), bindings={'_bound_roles': (('referent', 0),)})

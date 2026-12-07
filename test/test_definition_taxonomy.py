@@ -8,7 +8,7 @@ import torch
 
 from Spaces import _concept_alloc_of
 from test_word_interpretation import _operator
-from reading_fixtures import finish_reading
+from reading_fixtures import application, finish_reading
 from test_clause_acceptance import SentenceFixture
 from definition_fixtures import witness_object
 from nomination_fixtures import recurrent_word
@@ -139,7 +139,7 @@ def test_closing_binds_subject_form_to_particular_without_widening_compose_acces
     from ClauseJournal import finish_clause
     member_id = f.noun('cat', order=1)
     higher_word(f, 'cat')
-    entry, _, _ = record(f, ('change', ('lower_unary', 'cat'), 'runs'), leaf_orders=(2,0))
+    entry, _, _ = record(f, application('runs', ('lower_unary', 'cat')), leaf_orders=(0,2))
     clause = finish_clause(f.language, entry, registry=f.registry)
     written = {}
     f.store.write_clause(clause, written_rows=written)
@@ -165,7 +165,7 @@ def test_referenced_phrase_admission_is_atomic(monkeypatch, invalid):
     from Memory import LTM0
     from Meaning import ConceptualMeaning
     f = SentenceFixture(monkeypatch)
-    clause = f.clause(('part', 'cat', ('change', 'chases', 'mouse')))
+    clause = f.clause(('part', 'cat', application('chases', 'mouse')))
     assert clause.refs[2] == ('clause', 0)
     if invalid == 'width':
         child = clause.children[0]
@@ -196,13 +196,13 @@ def test_referenced_phrase_admission_is_atomic(monkeypatch, invalid):
 def test_selected_anaphor_form_binds_to_its_own_end_particular(monkeypatch):
     f = SentenceFixture(monkeypatch)
     prior = f.store.write_clause(f.clause('cat'))
-    entry = f.program(('change', 'he', 'rests'))
+    entry = f.program(application('rests', 'he'))
     refs = entry.concept_ids.clone()
     from Occurrence import operand_name
-    refs[0] = operand_name(f.store.row_name(prior))
+    refs[1] = operand_name(f.store.row_name(prior))
     values = entry.leaves.clone()
-    values[0] = f.store.point_of_row(int(refs[0]))
-    entry = replace(entry, reference_ids=refs, reference_orders=torch.tensor([1, -1]),
+    values[1] = f.store.point_of_row(int(refs[1]))
+    entry = replace(entry, reference_ids=refs, reference_orders=torch.tensor([-1, 1]),
                     reference_values=values)
     clause = finish_reading(f.language, entry, registry=f.registry)
     row = f.store.write_clause(clause)

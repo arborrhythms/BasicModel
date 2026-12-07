@@ -37,7 +37,8 @@ def sentence_cost(resolver, plans, *, active=None, enabled=True):
         active[:,None].long(),root[:,None],torch.zeros(len(plans),1,dtype=torch.long),
         active[:,None],SimpleNamespace(meaning_start=None),torch.tensor(0),open_field=empty)
     observation = dict(reference_plans=plans, entries=(None,)*len(plans),
-        clauses=(None,)*len(plans), meanings=(None,)*len(plans))
+        clauses=(None,)*len(plans), meanings=(None,)*len(plans),
+        arrival_count=active.long())
     model = SimpleNamespace(reconstruct_in_loop=True, _sentence_reconstruction=enabled,
         loss=SimpleNamespace(reconstruction_scale=7.),
         symbol_field_loss_weight=0., symbolSpace=SimpleNamespace(expectation=None),

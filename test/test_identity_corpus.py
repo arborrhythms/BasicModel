@@ -162,7 +162,8 @@ def test_native_observer_uses_owned_individual_not_enclosing_sentence(monkeypatc
     from chunk_fixtures import record, higher_word
     fixture.noun('cat', order=1)
     higher_word(fixture, 'cat')
-    entry, _, _=record(fixture, ('change',('lower_unary','cat'),'runs'), leaf_orders=(2,0))
+    from reading_fixtures import application
+    entry, _, _=record(fixture, application('runs',('lower_unary','cat')), leaf_orders=(0,2))
     clause=finish_clause(fixture.language,entry,registry=fixture.registry)
     from chunk_fixtures import recall
     resolver=fixture.cs.components.reference_close
@@ -173,7 +174,7 @@ def test_native_observer_uses_owned_individual_not_enclosing_sentence(monkeypatc
         _parse_program=lambda *a:(torch.arange(2)[None],))
     with native_observer(model) as captured:
         model._sentence_observation(None,0,None,admit=True)
-        token=captured[0][0]['tokens'][0]
+        token=captured[0][0]['tokens'][1]
         assert token['requested'] and token['reference'] is None
         assert token['selected_reference']==-1
         assert token['missing_reason']=='mint_awaits_row_write'
@@ -199,13 +200,13 @@ def test_native_observer_uses_owned_individual_not_enclosing_sentence(monkeypatc
         token_key=fixture.cs.mtm.token_of(fixture.store.occurrence_of(child))
         identity=fixture.cs.mtm.entries[token_key]
         target=identity.symbol if identity.symbol is not None else identity.transient
-        bound, _, _=record(fixture, ('change',('bind',('lower_unary','cat')),'runs'),
-            frames=(frame,), bind_targets={0:target}, leaf_orders=(2,0))
+        bound, _, _=record(fixture, application('runs',('bind',('lower_unary','cat'))),
+            frames=(frame,), bind_targets={0:target}, leaf_orders=(0,2))
         entry=bound
         model._sentence_observation(None,1,None,admit=True)
-        assert captured[1][0]['tokens'][0]['reference']==address
+        assert captured[1][0]['tokens'][1]['reference']==address
         label=dict(id='mint-bind',family='determiner',probe=None,
-            mentions=[dict(id='m0',sentence=0,word=0),dict(id='m1',sentence=1,word=0)],
+            mentions=[dict(id='m0',sentence=0,word=1),dict(id='m1',sentence=1,word=1)],
             row_pair=dict(mentions=['m0','m1'],expected=1))
         graded=score_document(label,grade_capture(label,captured,0))
         assert graded['rows']['correct'] and graded['rows']['resolved']

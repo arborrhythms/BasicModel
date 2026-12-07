@@ -52,8 +52,9 @@ def _build_model():
     model, _cfg = Models.BasicModel.from_config(
         os.path.join(_DATA_DIR, 'MentalModel.xml'))
     layer = model.symbolSpace.languageLayer.operation_layer
+    # The pending application closes an absolute clause at compound.
     absolute = next(i for i, rule in enumerate(model.languageSpace._compose_binary_rules)
-                    if rule.method_name == 'change')
+                    if rule.method_name == 'compound')
     def binary(x, candidate, *_a, **_k):
         scores = x.new_full(candidate.shape[:-1], -1e6)
         if scores.shape[-1]:
