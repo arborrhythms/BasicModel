@@ -48,7 +48,7 @@ def test_pi_is_a_replay_relaxes_contractive_weight_to_trust():
     slots_half = _matching_slots(pi_half, 0, 3)
     assert stats_half["admitted"] == 1
     assert len(slots_half) == 1
-    w_half = float(pi_half.weights()[slots_half[0]])
+    w_half = float(pi_half.weights()[slots_half[0]].item())
     assert 1.0 <= w_half <= 2.0 + 1e-5
     assert 0.5 - 1e-5 <= ratio_half < 1.0
 
@@ -57,7 +57,7 @@ def test_pi_is_a_replay_relaxes_contractive_weight_to_trust():
     slots_full = _matching_slots(pi_full, 0, 3)
     assert stats_full["admitted"] == 1
     assert len(slots_full) == 1
-    assert abs(float(pi_full.weights()[slots_full[0]]) - 1.0) <= 1e-5
+    assert abs(float(pi_full.weights()[slots_full[0]].item()) - 1.0) <= 1e-5
     assert ratio_full >= 1.0 - 1e-5
 
 
@@ -136,7 +136,7 @@ def test_zeroed_entries_are_forgotten_and_refresh_svd_buffers():
     y = torch.zeros((1, sigma.max_out))
     y[0, 0] = 1.0
     rec = sigma.reverse_linear(y)
-    assert float(rec.abs().max()) <= 1e-6
+    assert float(rec.detach().abs().max()) <= 1e-6
 
 
 def test_empty_pending_leaves_all_parameters_unchanged():
@@ -163,3 +163,108 @@ def test_empty_pending_leaves_all_parameters_unchanged():
     assert torch.equal(pi.raw_values.detach(), snap["p_raw"])
     assert torch.equal(pi.candidate_weight.detach(), snap["p_cand"])
     assert torch.equal(pi.svd_u, snap["p_u"])
+
+
+def _seed_store_rows():
+    from test_cs_sparse_weights import _cs, _mint_row
+    cs = _cs(nS=64, order=3)
+    store = cs._concept_allocator.layer(0)
+    a_id, b_id = cs.new_concept(), cs.new_concept()
+    a_row = _mint_row(cs, 0, a_id)
+    b_row = _mint_row(cs, 1, b_id)
+    store.symbol_table.principal(a_row, a_id)
+    store.symbol_table.principal(b_row, b_id)
+    return cs, store, a_id, b_id, a_row, b_row
+
+
+def test_space_queues_relation_without_admitting_until_consolidation():
+    cs, store, a_id, b_id, a_row, b_row = _seed_store_rows()
+    cs.queue_relation(a_id, b_id, row_handle=0, kind="has-a", trust=0.5)
+    assert len(cs.pending_relations()) == 1
+    found = store.sigma_of(b_row)
+    assert found is None or found[1].find(found[2], store.column_of_row(a_row)) is None
+
+    cs.admit_pending()
+    assert cs.pending_relations() == []
+    _, sigma, local = store.sigma_of(b_row)
+    place = sigma.find(local, store.column_of_row(a_row))
+    assert place is not None
+    assert float(sigma.w()[place].detach()) >= 0.5
+
+
+def test_space_consolidation_reads_ltm1_evidence_and_rejects_unverified():
+    from Memory import SYMBOL
+    from test_cs_sparse_weights import _mint_row
+    cs, store, a_id, b_id, a_row, b_row = _seed_store_rows()
+    # Occupy b_row's diagonal slot first so a_row lands in a non-diagonal slot starting < 0.5.
+    anchor_id = cs.new_concept()
+    anchor_row = _mint_row(cs, 0, anchor_id)
+    store.symbol_table.principal(anchor_row, anchor_id)
+    assert store.state(b_row, store.column_of_row(anchor_row)) is not None
+
+    handle = cs._concept_allocator.parts.add((SYMBOL, a_id), (SYMBOL, b_id), truth_plus=0.5, truth_minus=0.0)
+    cs.queue_relation(a_id, b_id, row_handle=handle, kind="has-a")
+    rejected = cs.consolidate_pending(evidence_fn=lambda _h: False)
+    assert rejected == {"replayed": 0, "rejected": 1, "admitted": 0, "forgotten": 0}
+    found = store.sigma_of(b_row)
+    assert found is None or found[1].find(found[2], store.column_of_row(a_row)) is None
+
+    cs.queue_relation(a_id, b_id, row_handle=handle, kind="has-a")
+    accepted = cs.consolidate_pending()
+    assert accepted["admitted"] == 1
+    assert accepted["replayed"] >= 1
+    _, sigma, local = store.sigma_of(b_row)
+    col = store.column_of_row(a_row)
+    place = sigma.find(local, col)
+    assert place is not None
+    assert float(sigma.w()[place].detach()) >= 0.5
+
+    # Repeating the same relation at satisfied trust admits no duplicate and stops with replayed == 0.
+    w_before = sigma.value.detach().clone()
+    cs.queue_relation(a_id, b_id, row_handle=handle, kind="has-a")
+    repeat = cs.consolidate_pending()
+    assert repeat == {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
+    assert torch.equal(sigma.value.detach(), w_before)
+
+
+def test_space_consolidation_extends_full_row_onto_tied_concept():
+    from test_cs_sparse_weights import _cs, _mint_row
+    cs = _cs(nS=64, order=3)
+    store = cs._concept_allocator.layer(0)
+    members = []
+    for k in range(9):
+        mid = cs.new_concept()
+        mrow = _mint_row(cs, 0, mid)
+        store.symbol_table.principal(mrow, mid)
+        members.append((mid, mrow))
+    kind_id = cs.new_concept()
+    kind_row = _mint_row(cs, 1, kind_id)
+    store.symbol_table.principal(kind_row, kind_id)
+    for _, mrow in members[:8]:
+        assert store.state(kind_row, store.column_of_row(mrow)) is not None
+    _, sigma, local = store.sigma_of(kind_row)
+    first_eight_table = sigma.table[local].clone()
+    first_eight_weights = sigma.value.detach().view(sigma.nOutput, sigma.K)[local].clone()
+
+    m9_id, m9_row = members[8]
+    cs.queue_relation(m9_id, kind_id, row_handle=0, kind="has-a", trust=0.5)
+    stats = cs.consolidate_pending()
+    assert stats["admitted"] == 1
+    assert torch.equal(sigma.table[local], first_eight_table)
+    assert torch.equal(sigma.value.detach().view(sigma.nOutput, sigma.K)[local], first_eight_weights)
+    tied = store.tied(kind_row)
+    assert len(tied) == 1
+    _, ext_sigma, ext_local = store.sigma_of(tied[0])
+    place = ext_sigma.find(ext_local, store.column_of_row(m9_row))
+    assert place is not None
+    assert float(ext_sigma.w()[place].detach()) >= 0.5
+
+
+def test_space_consolidation_empty_pending_is_noop():
+    cs, store, a_id, b_id, a_row, b_row = _seed_store_rows()
+    assert cs.implies(a_id, b_id)
+    _, sigma, _ = store.sigma_of(b_row)
+    snap = sigma.value.detach().clone()
+    stats = cs.consolidate_pending()
+    assert stats == {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
+    assert torch.equal(sigma.value.detach(), snap)

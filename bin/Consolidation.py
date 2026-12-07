@@ -199,3 +199,94 @@ class Consolidation:
         stats["forgotten"] += self._forget_and_refresh(sigma_layer, dirty_sigma)
         stats["forgotten"] += self._forget_and_refresh(pi_layer, dirty_pi)
         return stats
+
+    @staticmethod
+    def _find_store_entry(store, ant_row: int, cons_row: int):
+        ant_cols = {store.column_of_row(r) for r in store.ladder_rows_of(ant_row).values()}
+        for rung in store.ladder_rows_of(cons_row).values():
+            for cand_row in (rung, *store.tied(rung)):
+                found = store.sigma_of(cand_row)
+                if found is None:
+                    continue
+                _, sigma, local = found
+                for col in ant_cols:
+                    place = sigma.find(local, col)
+                    if place is not None:
+                        return sigma, local, col, int(place)
+        return None
+
+    def run_on_space(
+        self,
+        cs,
+        *,
+        optimizer=None,
+        evidence_fn: Optional[Callable[[int], bool]] = None,
+        max_repeats: Optional[int] = None,
+    ) -> dict[str, int]:
+        """Drain and replay ``cs.pending_relations()`` against LTM1 evidence and concept stores."""
+        pending = cs.clear_pending_relations()
+        stats = {"replayed": 0, "rejected": 0, "admitted": 0, "forgotten": 0}
+        if not pending:
+            return stats
+
+        limit = self.repeats if max_repeats is None else max(1, int(max_repeats))
+        alloc = getattr(cs, "_concept_allocator", None)
+        if alloc is None:
+            return stats
+        store = alloc.layer(0)
+        ltm1 = getattr(alloc, "parts", None)
+        check_fn = self.verified if evidence_fn is None else evidence_fn
+
+        for rel in pending:
+            if not bool(check_fn(rel.row_handle)):
+                stats["rejected"] += 1
+                continue
+            if ltm1 is not None and rel.row_handle > 0 and ltm1.contains(rel.row_handle):
+                plus, minus = ltm1.evidence(rel.row_handle)
+                trust = max(float(plus), float(minus))
+            else:
+                trust = float(rel.trust)
+            if trust <= 0.0:
+                stats["rejected"] += 1
+                continue
+
+            ant_row, cons_row = cs._relation_rows(rel.antecedent, rel.consequent)
+            if ant_row is None or cons_row is None or ant_row == cons_row:
+                stats["rejected"] += 1
+                continue
+
+            if rel.kind == "has-a":
+                entry = self._find_store_entry(store, ant_row, cons_row)
+                if entry is None:
+                    if not cs.implies(rel.antecedent, rel.consequent):
+                        stats["rejected"] += 1
+                        continue
+                    stats["admitted"] += 1
+                    entry = self._find_store_entry(store, ant_row, cons_row)
+                    if entry is None:
+                        continue
+                sigma, _local, _col, place = entry
+                if bool(sigma.place_negated[place]):
+                    sigma.twin(place, optimizer)
+                floor = 1.0 if int(sigma.place_kind[place]) == sigma.DIAGONAL else 0.0
+                for _ in range(limit):
+                    ratio = sigma.w()[place]
+                    if float(ratio.detach()) >= trust:
+                        break
+                    stats["replayed"] += 1
+                    loss = F.relu(trust - ratio)
+                    (grad_val,) = torch.autograd.grad(loss, [sigma.value])
+                    with torch.no_grad():
+                        sigma.value.data[place].sub_(self._SIGMA_LR * grad_val[place])
+                        sigma.value.data[place].clamp_(min=floor)
+            elif rel.kind == "is-a":
+                table = store.symbol_table
+                member = table.symbol_of.get(int(rel.antecedent))
+                if member is not None and table.is_made(cons_row) and member != cons_row:
+                    if table.pi.find(cons_row, member) is None:
+                        table.admit(cons_row, rel.antecedent, weight=1.0)
+                        stats["admitted"] += 1
+            else:
+                raise ValueError(f"unknown PendingRelation kind {rel.kind!r}")
+
+        return stats

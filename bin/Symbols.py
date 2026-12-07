@@ -60,7 +60,8 @@ class SymbolTable:
             from SigmaPi4 import SparsePi4
             self.pi = SparsePi4(
                 capacity, capacity, capacity * self.ENTRIES_PER_ROW,
-                naive=bool(TheXMLConfig.get('architecture.naive', default=False)))
+                naive=bool(TheXMLConfig.get('architecture.naive', default=False)),
+                n_candidates=int(TheXMLConfig.get('architecture.candidateNodes', default=8)))
         else:
             self.pi = SparsePiLDU(capacity, capacity, capacity * self.ENTRIES_PER_ROW)
 

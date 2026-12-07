@@ -15464,6 +15464,53 @@ class ConceptualSpace(Space):
         stated = [self.implies(right, left), self.implies(left, right)]
         return all(stated)
 
+    @property
+    def consolidation(self):
+        """Lazy inter-pass consolidation driver (:class:`Consolidation.Consolidation`)."""
+        cons = self.__dict__.get('_consolidation')
+        if cons is None:
+            from Consolidation import Consolidation
+            cons = self.__dict__['_consolidation'] = Consolidation()
+        return cons
+
+    def queue_relation(self, antecedent: int, consequent: int, row_handle: int = 0,
+                       *, kind: str = 'has-a', trust: float = 1.0):
+        """Queue a parthood relation for inter-pass consolidation without admitting it yet."""
+        from Consolidation import PendingRelation
+        rel = PendingRelation(
+            antecedent=int(antecedent),
+            consequent=int(consequent),
+            row_handle=int(row_handle),
+            kind=str(kind),
+            trust=float(trust),
+        )
+        self.__dict__.setdefault('_pending_relations', []).append(rel)
+        return rel
+
+    def pending_relations(self) -> list:
+        """Return queued pending relations awaiting consolidation."""
+        return list(self.__dict__.get('_pending_relations', ()))
+
+    def clear_pending_relations(self) -> list:
+        """Drain and return queued pending relations."""
+        queue = self.__dict__.get('_pending_relations')
+        if not queue:
+            return []
+        drained = list(queue)
+        queue.clear()
+        return drained
+
+    def _relation_rows(self, antecedent: int, consequent: int):
+        return self._concept_row_of(int(antecedent)), self._concept_row_of(int(consequent))
+
+    @torch.no_grad()
+    def consolidate_pending(self, optimizer=None, *, evidence_fn=None, max_repeats=None) -> dict:
+        """Replay queued LTM relations through :meth:`consolidation`."""
+        with torch.enable_grad():
+            return self.consolidation.run_on_space(
+                self, optimizer=optimizer, evidence_fn=evidence_fn, max_repeats=max_repeats
+            )
+
     def implies(self, antecedent, consequent):
         """A link: concept ``antecedent`` implies concept ``consequent``. The
         consequent states an entry on the antecedent's column
@@ -16041,6 +16088,8 @@ class ConceptualSpace(Space):
         store = None if alloc is None else alloc._layers.get(0)
         if store is not None and hasattr(store, 'admit_pending'):
             store.admit_pending()
+        if self.__dict__.get('_pending_relations'):
+            self.consolidate_pending(optimizer)
 
     def cs_read_percept_field(self, perception, *, publish=True, keep=True, live_caps=None):
         """The order-zero concepts of the current open-attention percept field.
