@@ -10296,7 +10296,7 @@ class BasicModel(BaseModel):
                              device=words.device)
         return generated(self, words, n_emitted, output_truncated, bank,
                          self._last_output_walk_trace, when=when, places=given, delimiters=runs,
-                         depths=occupied.long().sum(-1),
+                         depths=occupied.long().sum(-1), naming_rows=naming_rows,
                          references=tuple(tuple(row) for row in said))
 
     from RowTime import produced as _produced_sentence

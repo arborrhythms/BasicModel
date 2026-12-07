@@ -12,10 +12,11 @@ from test_item16_scene_field import known, present
 from test_item17_echo import answer_text
 
 
+@pytest.mark.parametrize('concept_rows', [96, 512])
 @torch.random.fork_rng(devices=[])
-def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch):
+def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch, concept_rows):
     torch.manual_seed(13)
-    model = naming_model(tmp_path, monkeypatch, concept_rows=96, ltm_capacity=256)
+    model = naming_model(tmp_path, monkeypatch, concept_rows=concept_rows, ltm_capacity=256)
     use_eager_reading(monkeypatch)
     names, levels = ('two', 'five'), (50, 125)
     words = [dict(text=name, scene=None) for name in names]
@@ -69,6 +70,10 @@ def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch):
             with torch.no_grad():
                 pred = answered(model, monkeypatch, pixels[i], names[1-i], train=False, optimizer=optimizer)
                 assert answer_text(pred) == name
+                # Both outputs belong to the same construction, even when the
+                # grader asks for only the name.
+                spoken = model._last_answer_construction
+                assert intensity(model, spoken).item() == pytest.approx(levels[i] / 255., abs=.5 / 255.)
                 answered(model, monkeypatch, words[i], torch.tensor([[levels[1-i] / 255.]]),
                          train=False, optimizer=optimizer)
                 value = intensity(model, model._last_answer_construction).item()
