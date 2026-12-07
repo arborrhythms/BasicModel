@@ -112,7 +112,7 @@ def test_alias_catalog_reordering_preserves_shared_identity_and_separate_policy(
         assert result._generate_choices == 3 and list(result.parameters()) == []
         assert list(result.decomposition_chooser.parameters()) == []
         assert {name for name in result.state_dict() if not name.startswith('_generate_')} == {
-            'parts_of_speech._extra_state', 'rule_available', '_extra_state'}
+            'parts_of_speech._extra_state', 'rule_available', 'tree_available', '_extra_state'}
         return result
 
     first = catalog(("CS", "SS"))

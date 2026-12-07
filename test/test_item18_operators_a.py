@@ -18,11 +18,11 @@ def test_69_complete_inventory():
               'intersection', 'union', 'add', 'subtract', 'multiply', 'divide',
               'change', 'lift', 'lower', 'verb', 'compound', 'marker',
               'modifier', 'preposition', 'surface', 'swap', 'bind'}
-    assert names('compose') == common | {'sign'}
-    assert names('generate') == common - {'bind'}
+    assert names('compose') == common | {'sign', 'symbolize', 'measure'}
+    assert names('generate') == (common | {'symbolize'}) - {'bind'}
     assert names('thought') == {'ask', 'query', 'part', 'whole', 'not', 'non',
         'bind', 'isTrue', 'exist', 'isPart', 'isWhole', 'isEqual', 'infer',
-        'inferBackward', 'intuit', 'implies', 'define', 'act'}
+        'inferBackward', 'intuit', 'implies', 'define', 'act', 'measure'}
     assert all('referent' not in row.attrib for section in ('compose', 'generate', 'thought')
                for row in root.findall('Symbolic/' + section + '/rule'))
 
