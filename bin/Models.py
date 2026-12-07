@@ -9042,6 +9042,7 @@ class BasicModel(BaseModel):
                             self._sentence_look_fields = {}
                             self._sentence_done_fields = {}
                             self._modules['_sentence_order_zero_reverse'] = None
+                            self._sentence_backward_done = False
                             for _name in ('_answer_attention_obs', '_last_output_comparison',
                                           '_last_output_walk_trace', '_sentence_answer_cost',
                                           '_sentence_answer_predictions', '_sentence_answer_raw_cost',
@@ -9123,8 +9124,16 @@ class BasicModel(BaseModel):
                             if _compiling_exec and owner is not None:
                                 from Places import sync_compiled_places
                                 sync_compiled_places(owner)
+                            if self.__dict__.pop('_sentence_backward_done', False):
+                                for _attr in ('_sentence_cost_registry', '_opening_errors'):
+                                    _reg = self.__dict__.get(_attr)
+                                    if hasattr(_reg, 'release'):
+                                        _reg.release()
+                                self.__dict__['_sentence_symbol_field'] = None
+                                self.__dict__['_sentence_gradient_objectives'] = None
                             return out
                         finally:
+                            self.__dict__.pop('_sentence_backward_done', None)
                             self.__dict__.pop('_deferred_sentence_losses', None)
                             self.__dict__.pop('_deferred_native_commits', None)
                             self.__dict__.pop('_deferred_growth_commits', None)
@@ -20604,6 +20613,10 @@ class BasicModel(BaseModel):
         self._advance_codebook_parameter_versions()
         self._assert_finite_train_state('after sentence optimizer.step')
         optimizer.zero_grad()
+        self._sentence_backward_done = True
+        registry = self.__dict__.get('_sentence_cost_registry')
+        if hasattr(registry, 'release'):
+            registry.release()
 
     @staticmethod
     def _snapshot_sentence_state(state):
@@ -22358,6 +22371,7 @@ class BasicModel(BaseModel):
                     looks.compose_state = (open_compose_loop, packed_arrival, close_arrivals,
                                            record_arrival, packed_round, int(self.syntacticOrder),
                                            packed_legal)
+                    looks._round_log_ref = round_log_ref
                     reading = looks.run(stack=lambda: path[0])
                     if exploit is None:
                         greedy_attention = reading
@@ -22538,6 +22552,9 @@ class BasicModel(BaseModel):
                             if fork is not None:
                                 fork.start(dict(draw, narrowing=draw['narrowing']))
                         score(candidate, True, reuse=not reading)
+                if look_trials and look_trials[0] is not None:
+                    look_trials[0]._prefix_checkpoints = None
+                    look_trials[0]._final_receipts = None
                 from SentenceCredit import path_comparison
                 parts = torch.stack(cost_parts, 1)
                 audit = path_comparison(parts, present)
@@ -22611,6 +22628,9 @@ class BasicModel(BaseModel):
                 chosen = select_paths([path.state for path in complete_paths], selected)
                 reconstruction = select_paths([path.reconstruction for path in complete_paths], selected)
             finally:
+                if look_trials and look_trials[0] is not None:
+                    look_trials[0]._prefix_checkpoints = None
+                    look_trials[0]._final_receipts = None
                 pending_steps.clear()
                 self._attention_meters = sentence_meters
                 self._sentence_pullback = None
