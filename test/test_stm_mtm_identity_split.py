@@ -144,3 +144,27 @@ def test_stm_parse_table_and_mtm_trial_overlay_isolation():
     assert committed == 1
     assert mtm.entries[token].kind == 2
     assert mtm.entries[token].when == 7
+
+
+def test_pack_free_transient_ids_fullgraph_compile_parity():
+    from Memory import MediumTermMemory
+    import torch._dynamo
+
+    mtm = MediumTermMemory(capacity=8, n_vectors=16)
+    mtm.transient_used[0] = True
+    mtm.transient_used[3] = True
+    mtm.transient_used[6] = True
+
+    eager_packed, eager_count = mtm.pack_free_transient_ids()
+
+    def fn():
+        return mtm.pack_free_transient_ids()
+
+    compiled = torch.compile(fn, backend="eager", fullgraph=True)
+    torch._dynamo.reset()
+    torch._dynamo.utils.counters.clear()
+    comp_packed, comp_count = compiled()
+    breaks = dict(torch._dynamo.utils.counters.get("graph_break", {}))
+    assert not breaks, f"unexpected graph breaks: {breaks}"
+    assert torch.equal(comp_packed, eager_packed)
+    assert int(comp_count) == int(eager_count)

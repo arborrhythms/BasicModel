@@ -417,6 +417,7 @@ class Looks:
         self._final_receipts = None
         self._round_log_ref = None
         self._node_rows_cache = None
+        self._hop_safe = True
 
     @property
     def fields(self):
@@ -998,7 +999,16 @@ class Looks:
         rounds_run = start_round
         if capturing:
             result = _carries_with_grad(pack(initial))
-            result = torch.while_loop(condition, body, result)
+            if getattr(self, '_hop_safe', True):
+                result = torch.while_loop(condition, body, result)
+            else:
+                # Non-canonical perception mutates Space carriers in place, which
+                # torch.while_loop forbids as an external HOP side effect; unroll
+                # over the static budget while staying inside one fullgraph capture.
+                for _ in range(budget):
+                    active = condition(*result)
+                    stepped = body(*result)
+                    result = tuple(torch.where(active, new, old) for old, new in zip(result, stepped))
             loop_out = unpack(result)
         else:
             # Eager runs the same body round after round; skip pytree pack/unpack

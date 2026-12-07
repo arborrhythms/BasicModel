@@ -5834,11 +5834,14 @@ class MediumTermMemory(Memory):
     @torch.no_grad()
     def pack_free_transient_ids(self, device=None):
         """Pack unused transient MTM identities to the front, padded with ``-1``."""
-        free = self.transient_ids[~self.transient_used]
-        n_free = int(free.numel())
-        packed = self.transient_ids.new_full((self.capacity,), -1)
-        if n_free:
-            packed[:n_free] = free
+        avail = ~self.transient_used
+        order = avail.long().argsort(descending=True, stable=True)
+        packed = torch.where(
+            avail.index_select(0, order),
+            self.transient_ids.index_select(0, order),
+            -1,
+        )
+        n_free = avail.sum() if torch.compiler.is_compiling() else int(avail.sum().item())
         if device is not None:
             packed = packed.to(device=device)
         return packed, n_free

@@ -49,7 +49,6 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   `test_item14_positive_evidence.py` (1), `test_operators_round2c.py` (1-2),
   `test_prepared_answer_boundary.py` (1-2), `test_operators_round4a.py` (1),
   `test_output_synthesis.py` (3), `test_trial_policy_ownership.py` (2),
-  `test_sentence_fullgraph_regions.py` (1: "HOP: Unsafe side effect" in `torch.while_loop`),
   `test_item17_looks.py::test_15`.
 - **Found in the review of item 1.2's landing** (`0023f45beb..d48fbd9beb`, reviewed 2026-12-07 on
   CPU, eager; the compiled path and MPS were not reviewed):
