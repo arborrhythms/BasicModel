@@ -3,7 +3,7 @@
 Each test is one bullet: the vine counted from the head with the newest at
 the end, the push and its drop with eight entries on the vine or
 every place held, a binary and a unary rule at the end of the vine, the leaves in preorder, swap by content, the
-inverse of a unary, the root, ``next`` and ``drop``, and the two resets.
+inverse of a unary, the root, ``next`` and ``dequeue``, and the two resets.
 """
 from types import SimpleNamespace
 
@@ -223,21 +223,21 @@ def test_next_with_one_entry_or_none_changes_nothing():
     assert all(torch.equal(a, b) for a, b in zip(after, one))
 
 
-def test_drop_removes_the_root_and_what_is_under_it():
+def test_dequeue_removes_the_root_and_what_is_under_it():
     state = three()
     gate = torch.tensor([True, True])
     state = C.apply_choice(state, choice(1, gate))
     # The vine reads 10, then the node over 11 and 12.
     state = C.next(state, gate)
     held = int(C.held(state)[0].sum())
-    state = C.drop(state, torch.tensor([True, False]))
+    state = C.dequeue(state, torch.tensor([True, False]))
     assert read_order(state, 0) == [10] and int(state[C.DEPTH][0]) == 1
     assert int(C.held(state)[0].sum()) == held - 3
     assert read_order(state, 1) == [11, 12, 10]
 
 
-def test_drop_with_an_empty_tree_changes_nothing():
-    state = C.drop(empty(), torch.tensor([True, True]))
+def test_dequeue_with_an_empty_tree_changes_nothing():
+    state = C.dequeue(empty(), torch.tensor([True, True]))
     assert int(C.held(state).sum()) == 0 and state[C.DEPTH].tolist() == [0, 0]
 
 

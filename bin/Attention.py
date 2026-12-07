@@ -3,7 +3,7 @@ them, and the occurrence policy that selects each look's word.
 
 A look is a request over concepts carried down onto the sentence's percept
 bank (:mod:`Salience`, :mod:`SentenceLooks`); what it returns is put on the
-STM tree by ``push``. The record here is what the readers of a reading read:
+STM tree by ``enqueue``. The record here is what the readers of a reading read:
 which words were pushed and with what key, which looks had alternatives, and
 how many looks were taken.
 """
@@ -55,7 +55,7 @@ class RoundHistory(NamedTuple):
     logits: torch.Tensor
     scores: torch.Tensor
     # The fragment of the round's look and the compose rule the round took,
-    # each ``-1`` where none; and whether the round took ``push``.
+    # each ``-1`` where none; and whether the round took ``enqueue``.
     fragment: torch.Tensor
     rule: torch.Tensor
     push: torch.Tensor
@@ -104,7 +104,7 @@ class ComposeRounds(NamedTuple):
         illegal choices execute as no-ops marked in ``choice['failed']``.
         ``open_rows`` ``[B]``: the rows with a turn left, where a rule can be
         taken (every row where not given). ``push_open`` ``[B]``: the rows
-        where ``push`` can be taken (none where not given). ``tree_open``
+        where ``enqueue`` can be taken (none where not given). ``tree_open``
         ``[B, T]``: where each tree operator can be taken (none where not
         given). ``rule_exec`` ``[B, C]``: optional execution-time arity check
         applied after the chooser picks freely under ``learned_legality``."""

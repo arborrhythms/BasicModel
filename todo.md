@@ -26,8 +26,6 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
 - **`test_item12_optimization.py::test_step5_compact_back_rows_and_salience_above_parity`.**
   `Salience.above` differs from its dense reference by 2.5e-4 in one value of 64. Item 1.2's; the
   tolerance is not to be loosened.
-- **Alias `push` for `retain`.** `rulesAvailable` in `bin/Language.py` still maps `push` to
-  `retain` after the rename (`9d27e6104a`); no legacy names are kept.
 - **Order zero's periodic selection undoes what a lesson taught.** Every `wiringPeriod` (1024)
   optimizer steps `OrderZeroWiring.select` gives each row its stated inputs and then the inputs
   nearest it in the wiring space, whatever weights the row has learned. Measured in
@@ -122,6 +120,10 @@ Standing rules:
   2026-09-21). Exception (Alec, 2026-11-09): Codex builds item 0.5 while Claude builds item 1. Items
   1.4 and 1.5 are code-reviewed before they are combined (Alec, 2026-11-26); item 1.5's work is
   now under items 1.4 and 1.2 (Alec, 2026-11-28).
+- **Three buffers, three moves (Alec, 2026-12-07).** `attend` fills the percept buffer, `enqueue`
+  puts what it holds in STM, `dequeue` takes the oldest STM entry into the output buffer, and `act`
+  emits that buffer ([ModelLoop](doc/ModelLoop.md#system1-operations)). The loop holds no `retain`,
+  `drop`, `push` or `pop`, and no motor queue apart from STM.
 - **Access by symbol or percept (Alec, 2026-12-07).** What is outside the conceptual space reaches a
   concept by its symbol or its percept, each of which has a `.where`, never by the concept:
   "conceptual accesses outside of CS happen by corresponding symbol or percept"

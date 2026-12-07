@@ -602,17 +602,17 @@ def units_across_modality(model):
 
 
 #: The operators that run in the echo lesson (plan §9.11, §9.15, 5):
-#: ``attend``, ``retain`` to put what a look took in STM, where the answer
+#: ``attend``, ``enqueue`` to put what a look took in STM, where the answer
 #: is read from, and ``done`` to close the sentence. With no generate rule and
 #: no thought operator running, the answer is one output
 #: (:meth:`Language.LanguageSpace.answers_once`).
-ECHO_OPERATORS = ('attend', 'retain', 'done')
+ECHO_OPERATORS = ('attend', 'enqueue', 'done')
 
 
 def begin_echo_lesson(model):
     """Raise the operators of the echo lesson (:data:`ECHO_OPERATORS`) that
     do not run yet (:meth:`Language.LanguageSpace.make_available`), the
-    assessment's step from ``attend`` alone to ``attend``, ``retain`` and ``done``.
+    assessment's step from ``attend`` alone to ``attend``, ``enqueue`` and ``done``.
     Returns the names raised. The operators of the stages after the 1.00
     row (``doc/ModelAge.md``, "How the tasks are taught") are not raised
     here."""
@@ -632,7 +632,7 @@ def operator_order():
     over (Alec, 2026-12-05: "Babies babble. Repeated unaries are part of
     the learning process."; negation and ``ask`` wait for a basic
     understanding). ``attend`` runs from the start and
-    :func:`begin_echo_lesson` raises ``retain`` and ``done``; the fragments and the
+    :func:`begin_echo_lesson` raises ``enqueue`` and ``done``; the fragments and the
     delimiters are not in the order. A test of named operators as a unit
     need not follow it: it names what runs (``rulesAvailable``)."""
     from AgeChart import measured_rows

@@ -159,7 +159,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
     from test_item17_echo import echo
     from test_item17_places import nominate
     from reading_fixtures import push_where_offered
-    model = running(tmp_path, monkeypatch, 'attend push', architecture={'attendedPercepts': 8})
+    model = running(tmp_path, monkeypatch, 'attend enqueue', architecture={'attendedPercepts': 8})
     try:
         nominate(model, ('This', 'is', 'Felix', 'Felix This is'))
         supervise(model, monkeypatch, ['Felix'])
@@ -203,7 +203,7 @@ def test_c_the_answer_cost_gives_the_request_a_gradient(tmp_path, monkeypatch, e
 
 
 def test_c_the_one_output_reverses_every_slot_held(tmp_path, monkeypatch, eager_reading):
-    """With ``attend``, ``push`` and ``done`` running, the answer of a path
+    """With ``attend``, ``enqueue`` and ``done`` running, the answer of a path
     with no look and of one with one look whose unit is pushed
     (``forced_looks``, in the test only) is one output
     (``Output.single_output``) and no walk. The field it reverses
@@ -271,7 +271,7 @@ def test_d_the_assessment_raises_done_for_the_echo_lesson(tmp_path, monkeypatch)
     try:
         language = model.languageSpace
         assert not bool(language.runs('done'))
-        assert begin_echo_lesson(model) == ('retain', 'done')
+        assert begin_echo_lesson(model) == ('enqueue', 'done')
         assert bool(language.runs('done')) and bool(language.runs('attend'))
         assert language.answers_once(), 'attend and done alone: still one output'
         assert begin_echo_lesson(model) == ()
@@ -301,7 +301,7 @@ def test_e_a_short_run_of_the_echo_lesson(tmp_path, monkeypatch, eager_reading):
     row = next(cases for age, _, cases in chart() if age == 1.0)
     model = running(tmp_path, monkeypatch, 'attend')
     try:
-        assert begin_echo_lesson(model) == ('retain', 'done')
+        assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, tuple(case.text for case in row) + tuple(case.text for case in lesson))
         answers = [case.answer for case in lesson]
         supervise(model, monkeypatch, answers)
@@ -391,7 +391,7 @@ def test_f_the_wide_look_and_one_look_as_the_input_grows(tmp_path, monkeypatch, 
     chosen = [n // 2 for n in lengths]
     model = running(tmp_path, monkeypatch, 'attend', words=16, width=128)
     try:
-        assert begin_echo_lesson(model) == ('retain', 'done')
+        assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, tuple(words) + tuple(' '.join(row) for row in inputs))
         supervise(model, monkeypatch, [row[at] for row, at in zip(inputs, chosen)])
         looks, single, run = [], Output.single_output, Looks.run
@@ -490,7 +490,7 @@ def forced_looks(monkeypatch):
     """Looks forced from outside, for a measurement only: while the dict
     returned holds ``looks``, ``attend`` is taken until that many looks are
     made, each unit a look takes is pushed at the round after it (where
-    ``push`` runs; no unit is, while it holds ``push`` false), and ``done``
+    ``enqueue`` runs; no unit is, while it holds ``enqueue`` false), and ``done``
     is taken after; while it holds ``order``,
     the n-th look is on word ``order[n]``. Empty, the model chooses."""
     from Attention import ComposeRounds
@@ -528,7 +528,7 @@ def forced_looks(monkeypatch):
     return forcing
 
 
-def test_i_a_look_alone_keeps_nothing_in_stm_and_a_push_keeps_its_percepts():
+def test_i_a_look_alone_keeps_nothing_in_stm_and_an_enqueue_keeps_its_percepts():
     """What a look returned is kept in STM only by a push, in the chunk of
     the unit pushed (``Memory.STMChunks.hold``): with no chunk given
     nothing is written. At a sentence's opening the percepts the last
@@ -561,7 +561,7 @@ def _one_look(tmp_path, monkeypatch, *, push):
     text = 'This is Felix'
     model = running(tmp_path, monkeypatch, 'attend')
     try:
-        assert begin_echo_lesson(model) == ('retain', 'done')
+        assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, ('This', 'is', 'Felix', text))
         supervise(model, monkeypatch, [text])
         paths, seen = [], []
@@ -592,7 +592,7 @@ def _one_look(tmp_path, monkeypatch, *, push):
 
 
 def test_j_a_look_and_then_push_leave_one_leaf_at_the_end_of_the_vine(tmp_path, monkeypatch, eager_reading):
-    """A look and the ``push`` after it leave one leaf, at the end of the
+    """A look and the ``enqueue`` after it leave one leaf, at the end of the
     vine, that holds the word's value, with the percepts the look returned
     in its chunk; the word is read."""
     from Memory import STMChunks
@@ -617,7 +617,7 @@ def test_j_a_look_and_then_push_leave_one_leaf_at_the_end_of_the_vine(tmp_path, 
 
 
 def test_k_a_look_with_no_push_leaves_the_vine_as_it_was(tmp_path, monkeypatch, eager_reading):
-    """A look no ``push`` follows writes nothing to STM: no node on the
+    """A look no ``enqueue`` follows writes nothing to STM: no node on the
     tree, no percepts held, and the unit it took unread."""
     from Memory import STMChunks
     path, (percepts, kept, _), stack = _one_look(tmp_path, monkeypatch, push=False)
@@ -659,7 +659,7 @@ def test_g_the_percepts_of_a_look_measured(tmp_path, monkeypatch, eager_reading)
     at = count // 2
     model = running(tmp_path, monkeypatch, 'attend', words=count, width=1 << (len(text) - 1).bit_length())
     try:
-        assert begin_echo_lesson(model) == ('retain', 'done')
+        assert begin_echo_lesson(model) == ('enqueue', 'done')
         nominate(model, tuple(words))
         supervise(model, monkeypatch, [text])
         made, paths = {}, []

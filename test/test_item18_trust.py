@@ -195,7 +195,7 @@ def test_55_served_truths_run_the_activity_pass_before_writing_under_pressure(tr
 
 @pytest.mark.usefixtures('taught_models')
 @pytest.mark.parametrize(('conversation', 'truth_model'),
-    [(False, 'attend push symbolize interpret conjunction'), (True, 'attend symbolize interpret conjunction')],
+    [(False, 'attend enqueue symbolize interpret conjunction'), (True, 'attend symbolize interpret conjunction')],
     indirect=['truth_model'], ids=['False', 'True'])
 def test_51_training_and_serving_keep_the_same_open_answer_and_different_authority(truth_model, monkeypatch, conversation):
     from Extension import Context, Node

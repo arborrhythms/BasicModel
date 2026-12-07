@@ -159,12 +159,12 @@ def test_f_push_and_a_thought_operator_not_running_are_not_taken(tmp_path, monke
     monkeypatch.setattr(util, 'TheCompileBackend', 'none')
     model = _tiny_canonical_model(tmp_path, monkeypatch, word_buckets='8', input_width=32,
         concept_rows=32, training_overrides={'reconstructionPlacement': 'eager'},
-        language_overrides={'rulesAvailable': '* -done -push -act'})
+        language_overrides={'rulesAvailable': '* -done -enqueue -act'})
     model._tensor_peer_while_eager = True
     model.inputSpace.data.has_supervised_outputs = False
     try:
         language = model.languageSpace
-        assert not bool(language.runs('retain')) and not bool(language.runs('act'))
+        assert not bool(language.runs('enqueue')) and not bool(language.runs('act'))
         paths = rounds(monkeypatch)
         read(model, 'alpha gamma')
         assert any(path.decisions for path in paths), 'the looks still run'

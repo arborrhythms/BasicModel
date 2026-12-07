@@ -452,24 +452,24 @@ class SourceOrder:
 
 
 def push_action(chooser, options):
-    """The action number of ``push`` at a round: the last of the choice,
+    """The action number of ``enqueue`` at a round: the last of the choice,
     after attend, done, each fragment and the rules the round is offered."""
     rules = options.get('rules')
     return 2 + len(chooser.fragment_kinds) + (0 if rules is None else rules.shape[-1])
 
 
 def pushing(chooser, options, can_attend):
-    """The rows a supplied round pushes: those ``push`` is offered, where it
+    """The rows a supplied round pushes: those ``enqueue`` is offered, where it
     runs."""
     offered = options.get('push_open')
     if offered is None or not chooser._push_menu_column.numel():
         return torch.zeros_like(can_attend)
-    runs = chooser.operator_runs('retain')
+    runs = chooser.operator_runs('enqueue')
     return offered if runs is None else offered & runs
 
 
 def pushing_rounds(chooser):
-    """The chooser's round with the ``push`` of each unit a look takes
+    """The chooser's round with the ``enqueue`` of each unit a look takes
     supplied at the round after the look; every other round's choice is the
     chooser's."""
     choose_look = chooser.choose_look
@@ -484,7 +484,7 @@ def pushing_rounds(chooser):
 
 
 def push_where_offered(model, monkeypatch):
-    """Supply the ``push`` of each unit a look takes, at the round after
+    """Supply the ``enqueue`` of each unit a look takes, at the round after
     the look, for tests of what the model does with its words on the tree:
     an untaught chooser may look at a word again and again and never push
     it, and the model's loop forces no push. Every other round's choice is
@@ -496,7 +496,7 @@ def push_where_offered(model, monkeypatch):
 def read_in_source_order(model, monkeypatch):
     """Supply each sentence's reading in source order for tests of a later
     grammar or credit decision: at each look the request for the next unread
-    word, and at the round after it the ``push`` that puts the word on the
+    word, and at the round after it the ``enqueue`` that puts the word on the
     tree (:func:`push_where_offered`, in the test only: the model's loop
     forces no push). Every other round's choice is the chooser's."""
     monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
@@ -504,7 +504,7 @@ def read_in_source_order(model, monkeypatch):
 
 
 def take_named_rules(model, monkeypatch, names):
-    """Supply the loop's operator at every round: the ``push`` of each unit
+    """Supply the loop's operator at every round: the ``enqueue`` of each unit
     at the round after its look; then, of the unary rules ``names``, the
     first in that order the round is offered, round after round while one
     is; then the next look; with no word left, ``done``."""
@@ -531,7 +531,7 @@ def take_named_rules(model, monkeypatch, names):
 
 def take_binary_rules(model, monkeypatch, operation=None):
     """Supply the loop's operator at every round, for tests of a completed
-    binary tree: the ``push`` of each unit at the round after its look;
+    binary tree: the ``enqueue`` of each unit at the round after its look;
     then a binary rule wherever the round is offered one (``operation``
     where named, else the first offered that makes a node of two: not
     ``swap``, not ``bind``); then the next look; with no word left and no
@@ -560,7 +560,7 @@ def take_binary_rules(model, monkeypatch, operation=None):
 
 def take_offered_rules(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of what follows
-    the choice: after each look the ``push`` of the unit it took, then one
+    the choice: after each look the ``enqueue`` of the unit it took, then one
     compose rule, the first the round is offered, where it is offered one;
     then the next look; with no word left one rule more where one is
     offered, then ``done``. Returns the rounds' offers as they are made,
@@ -594,7 +594,7 @@ def take_offered_rules(model, monkeypatch):
 
 def take_no_rule(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of the looks
-    and their words alone: ``attend`` while a word is left, the ``push`` of
+    and their words alone: ``attend`` while a word is left, the ``enqueue`` of
     each unit a look takes at the round after it, then ``done``; no compose
     rule is taken, at any round a replayed path leaves free either."""
     chooser = model._stm_reducer()

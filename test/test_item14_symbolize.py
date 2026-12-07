@@ -50,7 +50,7 @@ def _nodes(tree, concept):
 
 
 def test_interpret_sits_above_symbolize_and_symbolize_above_a_word(tmp_path, monkeypatch):
-    model, tree = _read(tmp_path, monkeypatch, 'attend push symbolize interpret')
+    model, tree = _read(tmp_path, monkeypatch, 'attend enqueue symbolize interpret')
     try:
         language = model.languageSpace
         symbolize, interpret = _concept(language, 'symbolize'), _concept(language, 'interpret')
@@ -67,7 +67,7 @@ def test_interpret_sits_above_symbolize_and_symbolize_above_a_word(tmp_path, mon
 
 
 def test_interpret_is_not_offered_where_no_symbolize_is_under_it(tmp_path, monkeypatch):
-    model, tree = _read(tmp_path, monkeypatch, 'attend push interpret')
+    model, tree = _read(tmp_path, monkeypatch, 'attend enqueue interpret')
     try:
         assert not _nodes(tree, _concept(model.languageSpace, 'interpret'))
     finally:
@@ -77,7 +77,7 @@ def test_interpret_is_not_offered_where_no_symbolize_is_under_it(tmp_path, monke
 def test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word(tmp_path, monkeypatch):
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson
-    model = install(lesson(tmp_path, monkeypatch, 'attend push symbolize interpret'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'attend enqueue symbolize interpret'), taught_cut())
     try:
         from test_item17_places import nominate
         nominate(model, ('alpha', 'gamma', 'beta', 'alpha gamma beta'))
@@ -110,7 +110,7 @@ def test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word(tmp_pa
 def test_there_is_no_name_operator(tmp_path, monkeypatch):
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson
-    model = install(lesson(tmp_path, monkeypatch, 'attend push symbolize interpret'), taught_cut())
+    model = install(lesson(tmp_path, monkeypatch, 'attend enqueue symbolize interpret'), taught_cut())
     try:
         language = model.languageSpace
         assert 'name' not in language.rule_names and 'name' not in language.generate_operators

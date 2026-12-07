@@ -1,4 +1,7 @@
-"""Compose-loop tree controls and motor output."""
+"""Compose-loop tree controls and motor output: ``enqueue`` puts the
+attended unit in STM, ``dequeue`` takes the oldest STM entry into the output
+buffer, ``act`` emits that buffer (Alec, 2026-12-07)."""
+import pytest
 import torch
 
 from Memory import STMChunks as C
@@ -10,7 +13,7 @@ painted = []
 
 def supplied(model, monkeypatch, after):
     """Supply each round's operator: ``attend`` while a word is left, the
-    ``push`` of each unit at the round after it, then the tree operators
+    ``enqueue`` of each unit at the round after it, then the tree operators
     named in ``after`` one a round, then ``done``. Returns the tree as each
     round's choice read it."""
     from SentenceLooks import Looks
@@ -51,7 +54,7 @@ def read(tmp_path, monkeypatch, after):
     from test_item18_expect import lesson, read
     # The taught cut: each word of the sentence is a unit of its own.
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend done retain next drop act enqueue dequeue'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend done enqueue next act dequeue'), cut)
     try:
         # Each word is known before the sentence is read: a leaf holds its
         # word's percepts.
@@ -79,15 +82,6 @@ def test_next_taken_by_a_round_puts_the_root_at_the_end(tmp_path, monkeypatch):
     assert int(C.root(after)[0]) == order[1]
 
 
-def test_drop_discards_the_queued_entry(tmp_path, monkeypatch):
-    trees = read(tmp_path, monkeypatch, ['enqueue', 'drop'])
-    before, after = trees[-2], trees[-1]
-    order = leaves(before)
-    assert leaves(after) == order
-    assert len(order) == 3
-    assert filled(painted[-1]) == []
-
-
 def filled(readings):
     """Row 0's painted readings: the percept rows of each filled column."""
     percepts = readings[0][0]
@@ -103,17 +97,95 @@ def test_done_without_act_leaves_motor_output_empty(tmp_path, monkeypatch):
     assert filled(painted[-1]) == []
 
 
-def test_enqueued_output_survives_tree_rotation(tmp_path, monkeypatch):
+def test_dequeue_takes_the_oldest_entry_off_the_tree(tmp_path, monkeypatch):
+    trees = read(tmp_path, monkeypatch, ['dequeue'])
+    before, after = trees[-2], trees[-1]
+    order = leaves(before)
+    assert len(order) == 3
+    assert leaves(after) == order[1:]
+    assert int(C.root(after)[0]) == order[1]
+    # The entry stands in the output buffer; nothing is emitted without act.
+    assert filled(painted[-1]) == []
+
+
+def generated(monkeypatch):
+    """Record what each dequeue generated: what the entry held and what the
+    way back gave, row 0's filled columns."""
     from SentenceLooks import Looks
-    original = Looks._prepare_output
-    prepared = []
+    original, record = Looks._generate, []
 
-    def record(self, inputs):
-        pattern = original(self, inputs)
-        prepared.append(tuple(pattern[0][0].tolist()))
-        return pattern
+    def generate(self, readings):
+        record.append(None)                      # generating: the way back is this entry's
+        result = original(self, readings)
+        record[-1] = (filled((readings[0],)), filled((result[0],)))
+        return result
+    monkeypatch.setattr(Looks, '_generate', generate)
+    return record
 
-    monkeypatch.setattr(Looks, '_prepare_output', record)
-    trees = read(tmp_path, monkeypatch, ['enqueue', 'next', 'dequeue', 'act'])
-    assert filled(painted[-1]) == [prepared[-1]]
-    assert leaves(trees[-1]) != leaves(trees[-5])
+
+def test_act_emits_what_a_dequeue_generated(tmp_path, monkeypatch):
+    record = generated(monkeypatch)
+    trees = read(tmp_path, monkeypatch, ['dequeue', 'act'])
+    before = trees[-3]
+    (held, made), = record
+    assert held == [of(before, leaves(before)[0])]
+    assert made and filled(painted[-1]) == made
+
+
+def test_a_dequeued_entry_is_generated_by_the_way_back_to_the_basic_percepts(tmp_path, monkeypatch):
+    import Salience
+    from SentenceLooks import strongest
+    reverse, calls = Salience.reverse, []
+
+    def recorded(owner, concepts, rows, **kwargs):
+        values = reverse(owner, concepts, rows, **kwargs)
+        if record and record[-1] is None:
+            calls.append((kwargs, concepts, len(rows), values))
+        return values
+    monkeypatch.setattr(Salience, 'reverse', recorded)
+    record = generated(monkeypatch)
+    read(tmp_path, monkeypatch, ['dequeue'])
+    (kwargs, concepts, count, values), = calls
+    assert kwargs == {'charted': True}
+    # Every basic percept is asked, of concepts the entry's percepts lit.
+    assert values.shape[0] == count and bool((concepts > 0).any())
+    column = values[:, 0].amax(-1)
+    ids, _ = strongest(range(count), column[:, None])
+    assert record[0][1] == [tuple(ids[0].tolist())]
+
+
+def test_entries_are_emitted_oldest_first(tmp_path, monkeypatch):
+    record = generated(monkeypatch)
+    trees = read(tmp_path, monkeypatch, ['dequeue', 'act', 'dequeue', 'act', 'dequeue', 'act'])
+    before = trees[-7]
+    assert [held for held, _ in record] == [[of(before, slot)] for slot in leaves(before)]
+    assert filled(painted[-1]) == [column for _, made in record for column in made]
+    assert leaves(trees[-1]) == []
+
+
+def test_next_changes_which_entry_a_dequeue_takes(tmp_path, monkeypatch):
+    record = generated(monkeypatch)
+    trees = read(tmp_path, monkeypatch, ['next', 'dequeue', 'act'])
+    before = trees[-4]
+    assert record[0][0] == [of(before, leaves(before)[1])]
+    assert filled(painted[-1]) == record[0][1]
+
+
+def test_act_is_not_offered_while_the_output_buffer_is_empty(tmp_path, monkeypatch):
+    with pytest.raises(AssertionError, match='act'):
+        read(tmp_path, monkeypatch, ['act'])
+
+
+def test_dequeue_is_not_offered_on_an_empty_tree(tmp_path, monkeypatch):
+    with pytest.raises(AssertionError, match='dequeue'):
+        read(tmp_path, monkeypatch, ['dequeue', 'dequeue', 'dequeue', 'dequeue'])
+
+
+def test_the_loop_holds_no_retain_drop_or_push(tmp_path, monkeypatch):
+    from Language import LanguageSpace
+    assert LanguageSpace.TREE_OPERATORS == ('next', 'act', 'dequeue')
+    assert LanguageSpace.ENQUEUE_OPERATOR == 'enqueue'
+    from test_item18_expect import lesson
+    for gone in ('retain', 'drop', 'push'):
+        with pytest.raises(ValueError, match='rulesAvailable'):
+            lesson(tmp_path, monkeypatch, f'attend done {gone}').End()

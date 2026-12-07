@@ -6,7 +6,7 @@ of the conceptual field (:mod:`RequestRead`), over concepts; an occurrence's
 activity is its salience, the request carried down by the model's way back
 (:func:`Salience.reverse`), capped at its own activity. Reading the bank with that activity gives
 the returned field, and the rows of the first Pi it lit most are what the
-look leaves in the loop's buffer (:func:`returned`), which ``retain`` puts in
+look leaves in the loop's buffer (:func:`returned`), which ``enqueue`` puts in
 STM with the look's word. The request assigns selection
 probabilities to the eligible words, and a retained word is lowered in
 the bank's own activity over its extent.
@@ -359,13 +359,12 @@ class LoopOperators(NamedTuple):
     failed: torch.Tensor | None = None
 
 
-from MotorQueue import MotorBuffer
 
 
 class LookBuffer(NamedTuple):
     """What a row's last look left, carried in the loop's state and replaced
     by its next look. Motor state travels across looks independently. A look writes
-    nothing to STM; ``retain`` puts the buffer's unit on the tree with its
+    nothing to STM; ``enqueue`` puts the buffer's unit on the tree with its
     percepts."""
     # The unit the look took and no push has placed, ``[B]`` (``-1`` none: no
     # look yet, a look that found none, a delimiter, a unit pushed).
@@ -377,10 +376,14 @@ class LookBuffer(NamedTuple):
     # with ``index``), where one runs.
     fragment: dict | None
     # What ``act`` has painted of the row's one output: the readings of each
-    # prepared pattern emitted, side by side, and how many
+    # output buffer emitted, side by side, and how many
     # (:meth:`Memory.STMChunks.paint`). ``None`` where the path has no tree.
     painted: tuple | None = None
-    motor: MotorBuffer | None = None
+    # The output buffer: the entry the row's last ``dequeue`` took off its
+    # STM tree, generated down to the basic percepts
+    # (:meth:`Looks._generate`), which ``act`` emits. ``None`` where neither
+    # operator runs.
+    output: tuple | None = None
 
 
 class Looks:
@@ -510,7 +513,7 @@ class Looks:
                          request,
                          own, memory, stream, word_slots, turn, primed=None, kind=None):
         """What a look leaves: whether the word it found is a unit a
-        ``retain`` can place (``[B]``; a delimiter is read here and is none),
+        ``enqueue`` can place (``[B]``; a delimiter is read here and is none),
         and what the next request reads of this look: with no unit delay,
         ``memory``, the field at the reading taken spread once; with it,
         ``primed``, the path's kept field ``(observed, trace)``: the field
@@ -519,7 +522,7 @@ class Looks:
         (:func:`RequestRead.prime`); ``memory`` is the trace. Where the
         round took a fragment, ``kind`` ``[B]`` (``-1`` where none), the
         words the look returned are read as one node
-        (:func:`FragmentRead.take`), placed by the ``retain`` of its unit."""
+        (:func:`FragmentRead.take`), placed by the ``enqueue`` of its unit."""
         return Looks._look_and_spread_core(
             model, owner, bank, state, where,
             look_field, inventory_rows, extent, words, rows, index, found,
@@ -600,8 +603,8 @@ class Looks:
                 fragment = dict(fragment, index=none)
         return LookBuffer(none, percepts, kept, fragment)
 
-    def _retain(self, state, inputs, buffer, pushing, grammar, arrive):
-        """``retain``: in the rows ``pushing`` the unit the buffer holds is
+    def _enqueue(self, state, inputs, buffer, pushing, grammar, arrive):
+        """``enqueue``: in the rows ``pushing`` the unit the buffer holds is
         put on the tree as a leaf (the grammar's arrival), with the percepts
         its look returned in the leaf's chunk; the unit is marked read and
         lowered in the bank, and the buffer holds it no more. A fragment
@@ -641,11 +644,11 @@ class Looks:
                             index=torch.where(pushing, -1, fragment['index']))
         elif s.fragments:
             record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
-        buffer = LookBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted, buffer.motor)
+        buffer = LookBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted, buffer.output)
         return own, buffer, grammar, receipt, pushing, word, record
 
     def _no_push(self, state, buffer):
-        """What :meth:`_retain` returns of a round where no row pushes: the
+        """What :meth:`_enqueue` returns of a round where no row pushes: the
         rows that pushed (none), the unit each pushed (none) and the
         fragment columns of the round's record."""
         s = self._walk_state
@@ -691,15 +694,37 @@ class Looks:
             return int(start_round)
         return 0
 
-    def _prepare_output(self, inputs):
+    def _generate(self, readings):
+        """Generate a dequeued entry down to the basic percepts, the way a
+        look reads them up taken back (Alec, 2026-12-07: "so that motor
+        cortex is an exact analog of the somatosensory cortex"). ``readings``
+        is what the entry holds (:meth:`Memory.STMChunks.act`): each leaf a
+        column of its rows of the first Pi, their activity and its ``.where``
+        wires. Each column is read up to its concepts as a look's field is
+        (:func:`slot_readings`) and those concepts are taken down the model's
+        way back (:func:`Salience.reverse`) to every basic percept; the
+        strongest of them stand in the output buffer at what the way back
+        gave them, at the leaf's ``.where``. A column whose concepts give no
+        basic percept a presence is empty. Every weight on the way keeps its
+        gradient."""
         from Salience import reverse
+        from SentenceField import inventory
         owner = self._walk_state.owner
+        percepts, activity, where = readings
+        B, C, A = percepts.shape
+        field = slot_readings(self.model, percepts, activity, where)
+        seats = inventory(owner, field)
+        evidence = field.evidence[:, :B].clamp(0., 1.)                                    # [S, B, C, 2]
+        S, V = evidence.shape[0], int(owner.nVectors)
+        seats = seats[:, None].expand(S, B) if seats.ndim == 1 else seats[:, :B]
+        index = torch.where(seats >= 0, seats, V)[:, :, None, None].expand_as(evidence)
+        concepts = evidence.new_zeros(V + 1, B, C, 2).scatter_reduce(0, index, evidence, 'amax')[:V]
         rows = range(len(owner.basic_percepts.index))
-        field = inputs.current.transpose(0, 1)[:, :, None]
-        values = reverse(owner, field, rows, charted=True).squeeze(-1)
-        percepts, activity = strongest(rows, values)
-        where = self.model.where_registry.band(inputs.where[:, 0])
-        return percepts, activity, where
+        values = reverse(owner, concepts, rows, charted=True)                             # [R, B, C]
+        generated, strength = strongest(rows, values.reshape(len(rows), B * C))
+        filled = (percepts >= 0).any(-1)[..., None]
+        return (torch.where(filled, generated.reshape(B, C, A), -1),
+                strength.reshape(B, C, A).to(activity) * filled, where)
 
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
@@ -798,10 +823,9 @@ class Looks:
                 none = STMChunks.held_percepts(tree, torch.zeros_like(STMChunks.held(tree)))
                 buffer = buffer._replace(painted=(*none, torch.zeros_like(tree[STMChunks.DEPTH])))
                 language = self.model.languageSpace
-                motor_enabled = torch.compiler.is_compiling() or bool(language.tree_runs()[1:].any())
-                if motor_enabled:
-                    motor = MotorBuffer.empty(none).prepare(self._prepare_output(inputs), self.present)
-                    buffer = buffer._replace(motor=motor)
+                if torch.compiler.is_compiling() or bool(language.tree_runs()[1:].any()):
+                    # The output buffer is empty until a dequeue fills it.
+                    buffer = buffer._replace(output=none)
             rounds = self._choose_round(walk, self._compose_rounds, inputs, grammar[2][0], slots, grammar, buffer)
             receipts = tree_map(lambda t: t.new_zeros((budget, *t.shape)), report)
             initial = (rounds, inputs, (walk.accepted, walk.descended, walk.values), grammar, receipts,
@@ -853,7 +877,7 @@ class Looks:
             # A row that pushes puts the unit its last look took on the
             # tree. It makes no look at this round.
             if has_push:
-                own, buffer, grammar, receipt, pushing, word, pushed = self._retain(
+                own, buffer, grammar, receipt, pushing, word, pushed = self._enqueue(
                     state, inputs, buffer, pushing, grammar, arrive)
                 inputs = inputs._replace(own=own)
                 receipts = tree_map(lambda col, val: _write_receipt(turn, col, val), receipts, receipt)
@@ -889,9 +913,7 @@ class Looks:
                 buffer = LookBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
                                     torch.where(rows[:, None], percepts, buffer.percepts),
                                     torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held,
-                                    buffer.painted, buffer.motor)
-                if buffer.motor is not None:
-                    buffer = buffer._replace(motor=buffer.motor.prepare(self._prepare_output(inputs), rows))
+                                    buffer.painted, buffer.output)
             else:
                 B_rows = len(rows)
                 history = inputs.history
@@ -919,11 +941,19 @@ class Looks:
                 stm, lang, feedback = grammar[2]
                 if stm is not None:
                     names = self.model.languageSpace.TREE_OPERATORS
-                    if buffer.motor is not None:
-                        motor = buffer.motor.step(tree == names.index('enqueue'), tree == names.index('dequeue'),
-                                                  drop=tree == names.index('drop'))
-                        emitted = motor.emission(tree == names.index('act'))
-                        buffer = buffer._replace(motor=motor, painted=STMChunks.paint(buffer.painted, emitted))
+                    if buffer.output is not None:
+                        # ``act`` emits what the output buffer holds; ``dequeue``
+                        # takes the root, the oldest entry, off the tree into it.
+                        acting = tree == names.index('act')
+                        emitted = (torch.where(acting[:, None, None], buffer.output[0], -1), *buffer.output[1:])
+                        taking = (tree == names.index('dequeue')) & (STMChunks.root(stm) >= 0)
+                        taken = STMChunks.act(stm, taking)
+                        if torch.compiler.is_compiling() or bool(taking.any()):
+                            taken = self._generate(taken)
+                        output = tuple(torch.where(taking.reshape(-1, *([1] * (old.ndim - 1))), new.to(old), old)
+                                       for old, new in zip(buffer.output, taken))
+                        stm = STMChunks.dequeue(stm, taking)
+                        buffer = buffer._replace(output=output, painted=STMChunks.paint(buffer.painted, emitted))
                     stm = STMChunks.next(stm, tree == names.index('next'))
                     grammar = (*grammar[:2], (stm, lang, feedback), *grammar[3:])
             if has_word_rule or has_close_rule:
@@ -1128,7 +1158,7 @@ class Looks:
         """What the cost of the path reads of its compose loop
         (``WholePaths.operator_count``, ``WholePaths.not_trying``): the
         rounds each row took before its ``done`` ``[B]``, whatever each took
-        (a look, one that found nothing among them, a ``retain``, or a rule, one that
+        (a look, one that found nothing among them, a ``enqueue``, or a rule, one that
         applied nothing among them: a chooser that can take an operator
         that fails must see its charge; Alec, 2026-12-05);
         the ``done`` that ended each row ``[B]``, one in every row of the
@@ -1364,7 +1394,7 @@ class Looks:
     def _choose_round(self, state, rounds, inputs, held_stack, slots, grammar, buffer):
         """One round's choice: a look, ``done``, one of the compose rules
         offered at ``slots`` (each row's current word and closing rounds
-        taken, carried by :meth:`_run_compose_loop`), or ``retain`` where the
+        taken, carried by :meth:`_run_compose_loop`), or ``enqueue`` where the
         row's buffer holds a unit, ``pending`` ``[B]`` (``-1`` none), and
         the tree has room for its leaf."""
         from RequestRead import lit_symbols
@@ -1400,18 +1430,17 @@ class Looks:
         learned = bool(getattr(language, 'learned_legality', False))
         has_room = STMChunks.room(held_stack) if held_stack is not None else torch.ones_like(open_rows)
         push_open = open_rows & (buffer.unit >= 0) & has_room
-        # Next requires a root. Motor operations depend on each row's buffers.
+        # Next and dequeue require a root; act requires an output buffer that
+        # holds something.
         tree_open = None
-        motor_ready = torch.zeros_like(open_rows)
-        motor_queued = torch.zeros_like(open_rows)
+        output_ready = torch.zeros_like(open_rows)
         rooted = (open_rows & (STMChunks.root(held_stack) >= 0)
                   if held_stack is not None else torch.zeros_like(open_rows))
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
             runs = language.tree_runs()
-            motor = buffer.motor
-            gates = (torch.zeros_like(rooted),) * 3 if motor is None else motor.available()
-            motor_ready, motor_room, motor_queued = gates
-            tree_open = torch.stack((rooted, motor_queued, motor_ready, motor_room, motor_queued), -1)
+            if buffer.output is not None:
+                output_ready = (buffer.output[0] >= 0).flatten(1).any(-1)
+            tree_open = torch.stack((rooted, output_ready, rooted), -1)
             tree_open = tree_open & open_rows[:, None] & runs.to(rooted.device)[None]
         rules = done_open = loop_context = rule_exec = None
         if learned:
@@ -1431,8 +1460,7 @@ class Looks:
                 norm_depth,
                 depth_two,
                 rooted.to(torch.float32),
-                motor_ready.to(torch.float32),
-                motor_queued.to(torch.float32),
+                output_ready.to(torch.float32),
             ), dim=-1)
             if self._rule_columns(chooser):
                 rules = self._static_rule_availability(language, left.device)[None].expand(len(open_rows), -1)
@@ -1465,7 +1493,7 @@ class Looks:
         """The look of one round of the loop, for the rows ``scheduled``
         names (``left``, the fragment ``kind``, ``rows``): the round's choice
         is the loop's own (:meth:`_choose_round`). ``pushed`` is what the
-        round's ``retain`` wrote of the round's record (:meth:`_retain`)."""
+        round's ``enqueue`` wrote of the round's record (:meth:`_enqueue`)."""
         s = self._walk_state
         model = self.model
         owner, bank, concepts, W, live = s.owner, s.bank, s.concepts, s.W, s.live
@@ -1631,7 +1659,7 @@ class Looks:
         return prime(model, owner, observed, before, rows, asked=asked, graph=graph)
 
     def _held_slot(self, stack, pushed, index):
-        """The chunk of the leaf a ``retain`` placed for the word ``index``
+        """The chunk of the leaf a ``enqueue`` placed for the word ``index``
         ``[B]``, found by the word's ``.where`` band
         (:meth:`Memory.STMChunks.locate`); ``-1`` where none."""
         from PrependedSymbols import word_view

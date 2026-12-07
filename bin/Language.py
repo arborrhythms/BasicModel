@@ -1257,7 +1257,7 @@ class Grammar:
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done', 'next', 'drop', 'act', 'retain', 'enqueue', 'dequeue')
+        unknown = [name for name in names if name not in ('attend', 'done', 'next', 'act', 'enqueue', 'dequeue')
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
@@ -6719,9 +6719,10 @@ def operator_scores(logits, cost):
 # thought operator, ``query``); two nodes on the vine (a binary rule, a binary
 # thought operator); a node a binary rule made (swap); a node in the tree
 # (a generate rule, ``act``, ``name``, ``next``); and a unit the row's last
-# look took, not yet pushed, with room for its leaf (``retain``).
+# look took, not yet in STM, with room for its leaf (``enqueue``); and an
+# output buffer that holds something (``act``).
 NEED_KINDS = (NEED_NOTHING, NEED_WORD, NEED_END, NEED_PAIR, NEED_BINARY_NODE, NEED_TREE,
-              NEED_PENDING, NEED_PREPARED, NEED_QUEUE_ROOM, NEED_QUEUED) = tuple(range(10))
+              NEED_PENDING, NEED_PREPARED) = tuple(range(8))
 NEEDS = len(NEED_KINDS)
 
 
@@ -6736,8 +6737,9 @@ STORE_STM, STORE_ACTIVATION, STORE_CONCEPTS, STORE_LTM, STORE_DISCOURSE, STORE_P
     'stm', 'activation', 'concepts', 'ltm', 'discourse', 'percepts')
 # What each kind of operator declares. A rule of the grammar rewrites the end
 # of the vine and the activation it reads; a look sets the activation and
-# keeps its place in the tree; ``retain`` puts the unit the last look took on
-# the tree as a leaf and lowers it in the activation; ``next`` moves the
+# keeps its place in the tree; ``enqueue`` puts the unit the last look took on
+# the tree as a leaf and lowers it in the activation; ``dequeue`` takes the
+# oldest entry off the tree into the output buffer; ``next`` moves the
 # row's place; ``done`` writes
 # nothing; a generate rule, ``act`` and ``name`` walk the tree. A thought
 # operator declares the subsystems it writes (``Queries.THOUGHT_EXECUTORS``,
@@ -6763,14 +6765,15 @@ def thought_writes(semantic_id):
                      if scope.name in SUBSYSTEM_STORES)
 
 
-def operator_needs(kinds, state, words_left, *, pending=None, excluded=None, motor=None):
+def operator_needs(kinds, state, words_left, *, pending=None, excluded=None, prepared=None):
     """``[B, R]`` bool: which operators can be taken in each row. ``kinds``
     ``[R, NEEDS]`` marks each operator's needs, any one of which suffices (an
     operator with a compose and a generate face needs what either needs);
     each need is a comparison on the row's STM tree ``state``, the words
     left in its input ``words_left`` ``[B]`` and the unit its last look took
-    and no ``retain`` has placed, ``pending`` ``[B]`` (``-1`` none; none in any
-    row where not given). ``excluded`` ``[B, R]`` takes
+    and no ``enqueue`` has placed, ``pending`` ``[B]`` (``-1`` none; none in any
+    row where not given), and whether its output buffer holds something,
+    ``prepared`` ``[B]`` bool (nothing where not given). ``excluded`` ``[B, R]`` takes
     operators off (a unary rule straight after its own inverse)."""
     from Memory import STMChunks
     depth = state[STMChunks.DEPTH]
@@ -6778,9 +6781,9 @@ def operator_needs(kinds, state, words_left, *, pending=None, excluded=None, mot
     binary_node = (held & (state[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
     unit = (torch.zeros_like(binary_node) if pending is None
             else (pending.to(depth.device) >= 0) & STMChunks.room(state))
-    gates = (torch.zeros_like(binary_node),) * 3 if motor is None else motor.available()
+    ready = torch.zeros_like(binary_node) if prepared is None else prepared.to(depth.device)
     have = torch.stack((torch.ones_like(binary_node), torch.as_tensor(words_left, device=depth.device) > 0,
-                        depth >= 1, depth >= 2, binary_node, held.any(-1), unit, *gates), -1)
+                        depth >= 1, depth >= 2, binary_node, held.any(-1), unit, ready), -1)
     needs = (have[:, None, :] & kinds.to(have.device)[None]).any(-1)
     return needs if excluded is None else needs & ~excluded
 
@@ -6803,7 +6806,7 @@ def _hash_coeffs(width: int, device: torch.device):
 
 
 class OperationSelectionLayer(nn.Module):
-    LOOP_CONTEXT_DIM = 8
+    LOOP_CONTEXT_DIM = 7
     """One global categorical choice over operations at all live locations.
 
     The slab width and round budget are static. Only the occupied depth changes;
@@ -6913,9 +6916,9 @@ class OperationSelectionLayer(nn.Module):
         none where not given), the menu columns of the compose rules, the
         binary rules and then the unary ones (``rule_columns``; where not
         given the first columns, the layout before a language space names
-        its inventory), the menu column of ``retain`` (``push_column``;
-        a menu with none has no ``retain`` on a round's choice), and the menu
-        columns of the tree's operators, ``next``, ``drop`` and ``act``
+        its inventory), the menu column of ``enqueue`` (``push_column``;
+        a menu with none has no ``enqueue`` on a round's choice), and the menu
+        columns of the tree's operators, ``next``, ``act`` and ``dequeue``
         (``tree_columns``; a menu with none has none of them on a round's choice)."""
         device = self._look_operator_rows.device
         self.register_buffer('_tree_menu_columns', torch.as_tensor(
@@ -7264,17 +7267,17 @@ class OperationSelectionLayer(nn.Module):
         the scorer's alone. Where one alone can be taken it is
         taken; where none, ``done`` is.
 
-        ``push_open`` ``[B]`` bool offers ``retain``, where the row's last
-        look took a unit no ``retain`` has placed and the tree has room for
-        its leaf (``Looks._choose_round``) and ``retain`` runs: the last
+        ``push_open`` ``[B]`` bool offers ``enqueue``, where the row's last
+        look took a unit no ``enqueue`` has placed and the tree has room for
+        its leaf (``Looks._choose_round``) and ``enqueue`` runs: the last
         action of the choice, after the rules, scored by its own column of
         the same menu. A round that takes it makes no look: the unit is put
         on the tree (the grammar's arrival). Not given, or on a menu with
-        no ``retain``, it is not on the round's choice.
+        no ``enqueue``, it is not on the round's choice.
 
         ``tree_open`` ``[B, T]`` bool offers the tree's operators, ``next``,
-        ``drop`` and ``act`` (``LanguageSpace.TREE_OPERATORS``), each where the row's
-        tree has a root and the operator runs: the actions after ``retain``,
+        ``act`` and ``dequeue`` (``LanguageSpace.TREE_OPERATORS``), each where the row
+        has what it needs and the operator runs: the actions after ``enqueue``,
         each scored by its own column of the same menu. A round that takes
         one makes no look. Not given, or on a menu with none, they are not
         on the round's choice.
@@ -7300,7 +7303,7 @@ class OperationSelectionLayer(nn.Module):
         teaching (``FragmentRead.complete``). Returns
         the choice: ``action``, ``attend`` ``[B]`` bool, ``looks`` (a look is
         made: attend or a fragment), ``fragment`` (``k``, ``-1`` where none),
-        ``retain`` ``[B]`` bool, ``tree`` (the tree operator's place in
+        ``enqueue`` ``[B]`` bool, ``tree`` (the tree operator's place in
         ``TREE_OPERATORS``, ``-1`` where none),
         ``eligible`` (more than one could be taken), ``probability`` of the
         action, ``proposal`` (the departure's inverse proposal, zero where
@@ -7342,7 +7345,7 @@ class OperationSelectionLayer(nn.Module):
         pushes = legal.shape[-1]
         if push_open is not None and self._push_menu_column.numel():
             scores = torch.cat((scores, menu.index_select(-1, self._push_menu_column)), -1)
-            runs_push = self.operator_runs('retain')
+            runs_push = self.operator_runs('enqueue')
             push_source = row_open if learned_legality else push_open
             push_legal = push_source if runs_push is None else push_source & runs_push
             if replay_action is not None:
@@ -12161,23 +12164,24 @@ class LanguageSpace(nn.Module):
     LOOK_OPERATORS = ('attend', 'done')
     # The operators of the STM tree that are not rules: ``next`` puts a
     # row's root at the end of its vine (:meth:`Memory.STMChunks.next`),
-    # Drop discards the queue head. The motor controls share this chooser and read
-    # the prepared output pattern and the per-stream queue.
-    TREE_OPERATORS = ('next', 'drop', 'act', 'enqueue', 'dequeue')
-    # ``retain`` puts the unit a row's last look took on its STM tree as a
-    # leaf (the grammar's arrival). Every model holds it: a look writes
-    # nothing to STM, and nothing reaches the tree but by ``retain``
-    # (Alec, 2026-12-05).
-    RETAIN_OPERATOR = 'retain'
+    # ``act`` emits the row's output buffer, and ``dequeue`` takes the root,
+    # the oldest entry, off the tree into that buffer
+    # (:meth:`Memory.STMChunks.act`, :meth:`Memory.STMChunks.drop`).
+    TREE_OPERATORS = ('next', 'act', 'dequeue')
+    # ``enqueue`` puts the unit a row's last look took, what the percept
+    # buffer holds, on its STM tree as a leaf (the grammar's arrival). Every
+    # model holds it: a look writes nothing to STM, and nothing reaches the
+    # tree but by ``enqueue`` (Alec, 2026-12-05 and 2026-12-07).
+    ENQUEUE_OPERATOR = 'enqueue'
 
     def _configure_rule_availability(self):
         """One running flag for each operator the model holds, by its name:
         the compose rules and the walk's generate rules (§19.135, 6), the
         compose loop's ``attend`` and ``done``, ``interpret``, each thought
         operator of the grammar's ``<thought>`` section, the tree's
-        ``next`` and ``retain``. An operator
+        ``next`` and ``enqueue``. An operator
         that does not run is never taken: a rule is on neither the compose
-        chooser's menu nor the walk's, ``attend``, ``done`` and ``retain`` are
+        chooser's menu nor the walk's, ``attend``, ``done`` and ``enqueue`` are
         not chosen at a round, and a thought
         operator is not a thought candidate. The key
         ``SymbolSpace.language.rulesAvailable`` names the operators that run
@@ -12208,8 +12212,8 @@ class LanguageSpace(nn.Module):
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
         base = grammar_names + common
-        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS[:3], self.RETAIN_OPERATOR, *delimiters,
-                                     *self.generate_operators, *kinds, *self.TREE_OPERATORS[3:])))
+        names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.ENQUEUE_OPERATOR, *delimiters,
+                                     *self.generate_operators, *kinds)))
         # Positional checkpoints from before operator names were saved.
         self._pre_delimiter_rules = tuple(dict.fromkeys((*base, *kinds)))
         self._post_delimiter_rules = tuple(dict.fromkeys((*base, *kinds, *delimiters, *self.generate_operators)))
@@ -12218,7 +12222,6 @@ class LanguageSpace(nn.Module):
                              dtype=torch.long), persistent=False)
         raw = TheXMLConfig.get('SymbolSpace.language.rulesAvailable')
         listed = () if raw is None else tuple(str(raw).split())
-        listed = tuple({'push': 'retain', '-push': '-retain'}.get(name, name) for name in listed)
         from FragmentRead import ALL
         unknown = [name for name in listed
                    if name != '*' and name.removeprefix('-') not in (*names, ALL)]
@@ -12298,11 +12301,11 @@ class LanguageSpace(nn.Module):
                 kinds[i, NEED_PAIR if arity[name] >= 2 else NEED_END] = True
             if name in generate or name in self.generate_operators or name == 'next':
                 kinds[i, NEED_TREE] = True
-            if name in ('act', 'enqueue', 'dequeue', 'drop'):
-                kinds[i, {'act': NEED_PREPARED, 'enqueue': NEED_QUEUE_ROOM, 'dequeue': NEED_QUEUED, 'drop': NEED_QUEUED}[name]] = True
+            if name in ('act', 'dequeue'):
+                kinds[i, {'act': NEED_PREPARED, 'dequeue': NEED_END}[name]] = True
             if name == 'attend' or name in kinds_of_fragments:
                 kinds[i, NEED_WORD] = True
-            if name == self.RETAIN_OPERATOR:
+            if name == self.ENQUEUE_OPERATOR:
                 kinds[i, NEED_PENDING] = True
             if not kinds[i].any():
                 kinds[i, NEED_NOTHING] = True
@@ -12320,12 +12323,12 @@ class LanguageSpace(nn.Module):
                 declare(i, RULE_WRITES)
             if name == 'attend':
                 declare(i, LOOK_WRITES)
-            if name == self.RETAIN_OPERATOR:
+            if name == self.ENQUEUE_OPERATOR:
                 declare(i, PUSH_WRITES)
-            if name in ('next', 'drop', 'enqueue'):
+            if name == 'next':
                 declare(i, TREE_WRITES)
             if name == 'dequeue':
-                declare(i, (STORE_STM, STORE_ACTIVATION))
+                declare(i, TREE_WRITES)
             if name == 'act':
                 declare(i, (STORE_ACTIVATION,))
             if name in generate or name in self.generate_operators:
@@ -12385,10 +12388,10 @@ class LanguageSpace(nn.Module):
         columns = [names.index('attend'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
         operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own),
                                   rule_columns=[names.index(name) for name in (*binary, *unary)],
-                                  push_column=names.index(self.RETAIN_OPERATOR),
+                                  push_column=names.index(self.ENQUEUE_OPERATOR),
                                   tree_columns=[names.index(name) for name in self.TREE_OPERATORS])
 
-    def needs(self, state, words_left, *, previous_unary=None, pending=None, motor=None):
+    def needs(self, state, words_left, *, previous_unary=None, pending=None, prepared=None):
         """``[B, R]`` bool: the operators of :attr:`rule_names` on each row's
         menu: those whose flag in :attr:`rule_available` is up and whose need
         (:func:`operator_needs`) the row's STM tree ``state``, its words
@@ -12414,7 +12417,7 @@ class LanguageSpace(nn.Module):
                     columns = F.one_hot(unary_cols, len(self.rule_names)).to(inverse.device)
                     self.__dict__['_unary_menu_onehot_cache'] = (oh_key, unary_cols, columns)
             excluded = (inverse.long() @ columns.long()) > 0
-        needs = operator_needs(self._operator_needs, state, words_left, pending=pending, excluded=excluded, motor=motor)
+        needs = operator_needs(self._operator_needs, state, words_left, pending=pending, excluded=excluded, prepared=prepared)
         avail = self.rule_available
         if compiling:
             avail_dev = avail.to(needs.device)
@@ -12489,7 +12492,6 @@ class LanguageSpace(nn.Module):
             flags = self.rule_available.clone()
             slots = {name: i for i, name in enumerate(self.rule_names)}
             for i, name in enumerate(order[:len(saved)]):
-                name = 'retain' if name == 'push' else name
                 if name in slots:
                     flags[slots[name]] = saved[i]
             state_dict[key] = flags
@@ -12498,8 +12500,6 @@ class LanguageSpace(nn.Module):
         saved = state_dict.get(key)
         if saved is None:
             state_dict[key] = self.tree_available.clone()
-        elif saved.shape == (3,):
-            state_dict[key] = torch.cat((saved, self.tree_available[3:].to(saved)))
         if hasattr(self, 'delimiter_binding'):
             for name, value in (('delimiter_binding.weight', self.delimiter_binding.weight),
                                 ('delimiter_effect', self.delimiter_effect)):

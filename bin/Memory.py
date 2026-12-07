@@ -77,7 +77,7 @@ class STMChunks:
     node's left and right (``-1`` none; a unary node has a left alone). A
     node is held when it is on the vine or a child of a held node
     (:meth:`held`); nothing is held off the tree. The root is the head of
-    the vine (:meth:`root`): ``act`` reads it, ``drop`` removes it and
+    the vine (:meth:`root`): ``dequeue`` reads it and removes it and
     ``next`` puts it at the end (:meth:`next`). ``NAMED``
     marks a node that holds its identity's value: the mention a publication
     named (``ChunkJournal.publish``) or an identity given to the tree with
@@ -318,12 +318,12 @@ class STMChunks:
     @staticmethod
     def root(state):
         """``[B]``: each row's root, the head of its vine (``-1`` with no
-        node): what ``act`` reads and ``drop`` removes."""
+        node): what ``dequeue`` reads and removes."""
         return torch.where(state[STMChunks.DEPTH] > 0, STMChunks.vine(state)[:, 0], -1)
 
     @staticmethod
     def next(state, gate):
-        """``next``, push(drop): each gated row's root, with what is under
+        """``next``: each gated row's root, with what is under
         it, leaves the head of the vine and stands at its end; the entry
         after it is the root. A reader of the root so meets each entry in
         turn and comes round. A row with one entry or none is unchanged."""
@@ -336,9 +336,9 @@ class STMChunks:
 
     @staticmethod
     def act(state, gate):
-        """``act``: what each gated row's root holds, with what is under
-        it, as readings (:meth:`held_percepts`): what the row's output is
-        painted from. The root is read and stays."""
+        """What each gated row's root holds, with what is under it, as
+        readings (:meth:`held_percepts`): what ``dequeue`` puts in the
+        row's output buffer and ``act`` paints. The root is read and stays."""
         root = STMChunks.root(state)
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
         at = (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None])
@@ -366,9 +366,10 @@ class STMChunks:
                 (count + new.sum(-1)).clamp_max(columns))
 
     @staticmethod
-    def drop(state, gate):
-        """``drop``: each gated row's root is removed with what is under it;
-        nothing is done with it. The entry after it is the root."""
+    def dequeue(state, gate):
+        """``dequeue``: each gated row's root, the oldest entry, is removed
+        with what is under it (the caller reads it first, :meth:`act`). The
+        entry after it is the root."""
         root = STMChunks.root(state)
         slots = torch.arange(state[STMChunks.STACK].shape[1], device=root.device)[None]
         return STMChunks.clear(state, (gate.reshape(-1).bool() & (root >= 0))[:, None] & (slots == root[:, None]))
@@ -641,9 +642,9 @@ class STMChunks:
     def hold(state, percepts, activity, gate, slot):
         """Keep what a look returned, its rows of the first Pi ``percepts``
         ``[B, A]`` (``-1`` none) and their activity ``[B, A]``, in the chunk
-        ``slot`` ``[B]`` of the unit ``push`` placed, in the rows ``gate``
+        ``slot`` ``[B]`` of the unit ``enqueue`` placed, in the rows ``gate``
         where ``slot`` is above ``-1``. A look alone keeps nothing in STM:
-        what it returned stands in the loop's own buffer until a ``push``
+        what it returned stands in the loop's own buffer until a ``enqueue``
         (Alec, 2026-12-05). Returns the state and the chunk ``[B]`` (``-1``
         none)."""
         live = gate.reshape(-1).bool() & (slot >= 0)

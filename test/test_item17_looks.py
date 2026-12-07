@@ -354,7 +354,7 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     from test_item18_expect import read
     from taught_cut import taught_cut
     # The untaught row repeated ask after its first look.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push symbolize interpret')
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend enqueue symbolize interpret')
     # Each word's concept reads its own row: its weight there written at one
     # by hand (the model begins it at random), so that every word is found.
     from symbol_fixtures import brought_at_one
@@ -616,7 +616,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     from reading_fixtures import SourceOrder
     from taught_cut import taught_cut
     # Repeated bind left no turn for the supplied unknown word.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push symbolize interpret')
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend enqueue symbolize interpret')
     try:
         # 33 (a).
         registry = model.where_registry
