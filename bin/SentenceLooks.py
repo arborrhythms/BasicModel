@@ -193,6 +193,18 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
         strength = torch.where(valid_sup, (safe_prior - best_safe).exp(), 0.)
         strength = F.pad(strength, (0, field.evidence.shape[2] - strength.shape[1]))
         field = field.scaled_at_locations(strength)
+        # The retained percepts carry location too. Apply the request before
+        # pooling repeated percept identities across their distinct occurrences.
+        observed = reading[1]
+        if observed.events.shape[2]:
+            locations = spatial_match(bank, request[rows:, :, 0].T)
+            if observed.index is not None:
+                locations = locations.gather(1, observed.index.clamp_min(0))
+            valid = observed.spans[..., 1] > observed.spans[..., 0]
+            locations = locations.masked_fill(~valid, -torch.inf)
+            best = torch.where(valid.any(-1, keepdim=True), locations.amax(-1, keepdim=True), 0.)
+            gain = (locations - best).exp()
+            lit = (observed.events[..., 0] * gain[None]).amax(2)
     from dataclasses import replace as _dc_replace
     percept_out = reading[1]
     if torch.compiler.is_compiling() or percept_out.values.requires_grad or percept_out.events.requires_grad:

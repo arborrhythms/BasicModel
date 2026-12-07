@@ -182,8 +182,8 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
             spoken[b][gap][k] = [row, cursor]
             cursor += len(spelled[row])
         return cursor
-    named_percepts = [[] for _ in range(B)] if naming_rows is not None else None
-    anchored = torch.zeros_like(active) if naming_rows is not None else None
+    named_percepts = [[] for _ in range(B)]
+    anchored = torch.zeros_like(active)
     for b in range(B):
         cursor = say(b, 0, 0)
         for w in range(min(W, int(counts[b]))):
@@ -198,7 +198,9 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
             if places is not None and bool(places[1][b, w]):
                 start = int(places[0][b, w])
                 where[b, w] = where.new_tensor((start, start + len(raw)))
-            if naming_rows is not None and bool(naming_rows[b]) and said[b][w] is not None:
+            reference = said[b][w]
+            emitted_word = reference is not None and reference == ('sym', int(lexical[b, w]))
+            if emitted_word or (reference is not None and naming_rows is not None and bool(naming_rows[b])):
                 # The grammar emitted an identified name. Supply the percepts
                 # of that spelling to the same native writer that says a delimiter.
                 radix = model.perceptualSpace.percept_store
@@ -249,7 +251,7 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         return evidence
     evidence = torch.where(has_spelling[None, ..., None], align(realization), align(reconstruction))
     surface_spoken = spoken
-    if named_percepts is not None and any(named_percepts):
+    if any(named_percepts):
         count = max(map(len, named_percepts))
         named = selected.new_tensor([row + [(-1, -1)] * (count - len(row)) for row in named_percepts])
         surface_spoken = named if spoken is None else torch.cat((spoken, named), 1)
