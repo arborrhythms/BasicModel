@@ -353,12 +353,13 @@ them acts on an interval of the input. Attention has no act that accepts a
 word. What the walk has done is kept as concepts in the slots of episodic
 memory, which the chooser reads ([STM](STM.md#1-stm-data-model)). Beside the
 looks, two operators act on the root of a row's STM tree, the head of its
-vine (`STMChunks.root`). `drop` removes the root with what is under it
-(`STMChunks.drop`). `next` is push(drop): it puts the root at the end of the
+vine (`STMChunks.root`). `dequeue` takes the root, the oldest entry, with
+what is under it off the tree into the output buffer (`STMChunks.dequeue`),
+which `act` emits. `next` puts the root at the end of the
 vine (`STMChunks.next`), so that reading the root and taking `next`, again and
 again, goes through the vine in order and comes round, which is how a row does
 one thing after another. Each is taken by a round of the compose loop, an
-action of its choice after `push`, where the tree has a root. They are
+action of its choice after `enqueue`, where the tree has a root. They are
 operators of the model's inventory whatever the grammar declares
 (`LanguageSpace.TREE_OPERATORS`), each with a running flag in `rule_available`.
 
@@ -370,7 +371,7 @@ evidence at the eligible occurrences supplies the scores for a softmax.
 Training samples one occurrence from those probabilities. Evaluation takes
 the most probable occurrence, drawing fairly between exact ties. A look
 writes nothing to STM: what it returned stands in the loop's buffer, which
-the next look replaces. `push` is an operator of the round's one menu
+the next look replaces. `enqueue` is an operator of the round's one menu
 (`OperationSelectionLayer.choose_look`), offered where the buffer holds a
 unit and the tree has room; its choice is recorded, explored and credited
 like every other round's. A word that is
@@ -633,7 +634,7 @@ readings chosen by the compose chooser with ordinary credit: `sign`,
 Peirce's index, which opens the pointed-at occurrence's MTM token with the
 null-concept as its kind; or the symbol, the object above, the interpreted
 leaf left standing as that object, with no operation of its own. One
-thing is forced now. A word reaches the tree by `push`, a choice of the
+thing is forced now. A word reaches the tree by `enqueue`, a choice of the
 round ([Grammar](#grammar)); a word never pushed is no leaf. For a leaf,
 the leaf takes the word's object (`InterpretLayer.mandatory`), the chooser
 takes the second decision only, and `Interpret.leaf_readings` checks that
@@ -834,7 +835,7 @@ from the state it reads, a candidate result, role context, its row of the
 chooser's table and position. Its table has a row for each compose rule and for
 `attend`, `done` and each fragment, a row for each operator of the inventory
 that has none of these (each thought operator, `act`, the delimiters,
-`next`, `drop`), and a row for each choice of the generate walk (`extend`, `table`).
+`next`, `dequeue`), and a row for each choice of the generate walk (`extend`, `table`).
 It is the only chooser of acts ("The Transform chooser should be
 MLP-only"). `<architecture><transformChooserHidden>` selects its
 hidden width (`0` means `max(8, d_model)`) and `transformChooserDepth` selects
@@ -874,8 +875,9 @@ and its words left (`LanguageSpace.needs`, `operator_needs`): a binary rule
 needs two nodes on the vine, a unary rule and `interpret` one, swap a node a
 binary rule made anywhere in the tree, `attend` and a fragment a word left, a
 thought operator the nodes it reads (one for a unary operator and `query`, two
-for a binary one), a generate rule, `act`, `next` and `drop` a node in
-the tree, and `done` nothing; a unary rule is not on it straight after its own
+for a binary one), a generate rule and `next` a node in
+the tree, `dequeue` an entry on the vine, `act` an output buffer that holds
+something, and `done` nothing; a unary rule is not on it straight after its own
 inverse. Rules act at the end of the vine: a binary rule on its last two
 entries, a unary rule on its last. The compose loop reads `attend`, `done` and
 the fragments from this menu (`choose_look`), and the compose rounds' chooser
@@ -1226,7 +1228,7 @@ and has the rest commented out.
   successor ([Training](Training.md)).
 - **Attention finds a word for grammar.** `attend` asks for concepts, and
   the look returns a set of concepts at their tokens. Where that set holds
-  a word concept a later round may `push` the selected occurrence onto the
+  a word concept a later round may `enqueue` the selected occurrence onto the
   tree ([The looks](#the-looks)).
 
 ## Exist and thought operations at the completed boundary

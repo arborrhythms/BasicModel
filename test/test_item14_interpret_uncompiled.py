@@ -1,7 +1,7 @@
 """``interpret`` is left uncompiled until ``done`` (Alec, 2026-12-06: the
 words "are words still: an interpret node sits above each, uncompiled";
 "the WFF is not compiled/reduce until the end"). A round that takes it makes
-its node above the node the ``push`` left and computes nothing: the node
+its node above the node the ``enqueue`` left and computes nothing: the node
 holds what is under it. The tree is computed once, when the rounds end."""
 import torch
 
@@ -14,7 +14,7 @@ def test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done(tmp_path, 
     from taught_cut import install, taught_cut
     from test_item18_expect import lesson, read
     cut = taught_cut()
-    model = install(lesson(tmp_path, monkeypatch, 'attend push symbolize interpret'), cut)
+    model = install(lesson(tmp_path, monkeypatch, 'attend enqueue symbolize interpret'), cut)
     # Interpretation is a round's choice here, not forced at admission.
     model._concept_owner().interpret.mandatory = False
     try:

@@ -100,10 +100,8 @@
       <!-- Loop controls. Each choice takes one round. The act terminal is also
            available during generation. -->
       <operator>attend</operator>
-      <operator>retain</operator>
       <operator>enqueue</operator>
       <operator>dequeue</operator>
-      <operator>drop</operator>
       <operator>next</operator>
       <operator>act</operator>
       <operator>done</operator>

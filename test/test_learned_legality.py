@@ -13,8 +13,8 @@ def _tiny_chooser(d_model=16):
     op_bin = torch.nn.Linear(2 * d_model, d_model, bias=False)
     op_un = torch.nn.Linear(d_model, d_model, bias=False)
     chooser = OperationSelectionLayer(d_model=d_model, ops=(op_bin,), unary_ops=(op_un,))
-    # Menu layout: rules (0, 1), attend (2), done (3), push (4), tree (5..9)
-    n_tree = 5
+    # Menu layout: rules (0, 1), attend (2), done (3), enqueue (4), tree (5..7)
+    n_tree = 3
     offset = chooser.chooser.n_copy
     tool_count = len(chooser.chooser.tool_embedding)
     # Use distinct rows so each menu column is scorable cleanly.
@@ -46,14 +46,14 @@ def test_learned_legality_allows_unmasked_ops_and_checkpoint_compat():
     can_attend = torch.tensor([False, False])
     open_rows = torch.tensor([True, False])
     push_open = torch.tensor([False, False])
-    tree_open = torch.zeros(B, 5, dtype=torch.bool)
+    tree_open = torch.zeros(B, 3, dtype=torch.bool)
     rules = torch.ones(B, 2, dtype=torch.bool)
     ctx = torch.tensor([
-        [0., 0., 1., 0.125, 0., 1., 0., 0.],
-        [0., 0., 0., 0., 0., 0., 0., 0.],
+        [0., 0., 1., 0.125, 0., 1., 0.],
+        [0., 0., 0., 0., 0., 0., 0.],
     ])
 
-    rounds = ComposeRounds.empty(key, 4, 10)
+    rounds = ComposeRounds.empty(key, 4, 8)
     # Force row 0 to pick illegal 'attend' (0); row 1 is closed (open_rows=False -> forced done=1).
     replay = torch.tensor([0, 0])
     after, choice, rows, rule, push, tree = rounds.choose(
@@ -80,8 +80,8 @@ def test_loop_context_receives_grad_and_reduces_illegal_prob():
 
     key = torch.zeros(2, 16)
     ctx = torch.tensor([
-        [1., 0., 1., 0.0, 0., 0., 0., 0.],   # attend is legal
-        [0., 0., 1., 0.25, 1., 1., 0., 0.],  # attend is illegal; done is right
+        [1., 0., 1., 0.0, 0., 0., 0.],   # attend is legal
+        [0., 0., 1., 0.25, 1., 1., 0.],  # attend is illegal; done is right
     ])
     can_attend = torch.tensor([True, False])
     open_rows = torch.tensor([True, True])
