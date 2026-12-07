@@ -20202,7 +20202,7 @@ class WholeSpace(Space):
         tab = self.__dict__.setdefault("_boundary_evidence", {})
         vals = byte_idx.tolist()
         slab, columns = slab
-        atom_on, discard_on = (mask[columns] for mask in self._predicate_masks())
+        atom_on, discard_on = (mask[columns] for mask in self._predicate_masks_host_cached())
         atom_host = atom_on.tolist()
         discard_host = discard_on.tolist()
         candidates = [(("current",), current)]

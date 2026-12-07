@@ -8658,6 +8658,27 @@ class BasicModel(BaseModel):
             components.begin_forward()
         self._sentence_codes_snapshotted = True
 
+    def _refresh_invalidated_form_charts(self):
+        """Re-derive invalidated form charts after stem lexing restores W."""
+        if not getattr(self, '_sentence_codes_snapshotted', False):
+            return
+        from Spaces import _concept_alloc_of
+        seen_books = set()
+        for cs in getattr(self, 'conceptualSpaces', ()):
+            cb = getattr(cs, 'similarity_codebook', None)
+            derived = getattr(cb, 'mereology', None)
+            if derived is None or id(cb) in seen_books:
+                continue
+            seen_books.add(id(cb))
+            derived._invalidate_forms()
+            alloc = _concept_alloc_of(derived.owner)
+            layer = alloc.layer()
+            inv_rev = (id(layer._tensor_row_keys), len(layer._tensor_row_keys), getattr(layer, '_record_revision', 0))
+            derived._feature_table.inventory(alloc, derived.owner.basic_percepts, derived._form_valid)
+            key = (derived._form_revision, inv_rev, derived._feature_table.inventory_revision)
+            if derived._fast_derive_key != key:
+                derived.begin_forward()
+
     def begin_reading(self):
         """Open one reading of the input: every reader of a form until the
         next reading, and the Reset that closes it, names this reading
@@ -14373,6 +14394,7 @@ class BasicModel(BaseModel):
                 width = max(map(len, fi['word_intervals']), default=0)
                 isp._valid_len_host = min(isp._valid_len_host, width)
         stage_input(self)
+        self._refresh_invalidated_form_charts()
         attention = self._attention_words
         self._attention_words = None
         try:
@@ -14380,6 +14402,7 @@ class BasicModel(BaseModel):
             self._stage_reading_word_concepts()
         finally:
             self._attention_words = attention
+        self._refresh_invalidated_form_charts()
         self._attention_grammar_mask = self.inputSpace._ar_grammar_leaf_mask
         if attention is not None:
             from ModelAttention import handoff

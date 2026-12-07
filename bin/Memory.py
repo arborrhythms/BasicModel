@@ -393,7 +393,12 @@ class STMChunks:
     def at(state, position=0):
         """The node at a newest-first vine position (0 the end); -1 when absent."""
         depth = state[STMChunks.DEPTH]
-        place = depth - 1 - torch.as_tensor(position, device=depth.device)
+        if isinstance(position, int):
+            place = depth - (1 + position)
+        elif torch.is_tensor(position) and position.device == depth.device:
+            place = depth - 1 - position
+        else:
+            place = depth - 1 - torch.as_tensor(position, device=depth.device)
         match = (state[STMChunks.STACK] == place[:, None]) & (place[:, None] >= 0)
         found, idx = match.max(-1)
         return torch.where(found, idx, -1)
@@ -921,6 +926,20 @@ class MemoryStore:
         self.clear_caches()
 
 
+_BOOL_SCALAR_CACHE = {}
+
+
+def _cached_bool_scalar(device, flag):
+    if torch.compiler.is_compiling():
+        return torch.full((), bool(flag), dtype=torch.bool, device=device)
+    key = (device, bool(flag))
+    t = _BOOL_SCALAR_CACHE.get(key)
+    if t is None:
+        t = torch.full((), bool(flag), dtype=torch.bool, device=device)
+        _BOOL_SCALAR_CACHE[key] = t
+    return t
+
+
 class STMLookHistory(NamedTuple):
     """One sentence path's narrowed looks. A column has one tensor row per turn."""
     occurrences: LookHistory | None
@@ -967,7 +986,8 @@ class STMLookHistory(NamedTuple):
         if shared:
             ids = ids[:, None].expand(-1, len(active))
         values = dict(ids=ids, evidence=field.evidence, extent=extent, active=active,
-                      seats=ids.new_tensor(ids.shape[0]), shared=ids.new_tensor(shared, dtype=torch.bool))
+                      seats=torch.full((), ids.shape[0], dtype=ids.dtype, device=ids.device),
+                      shared=_cached_bool_scalar(ids.device, shared))
         if surprise is not None:
             values['surprise'] = surprise
         if measurements:
@@ -3669,7 +3689,7 @@ def _cache_inc_link(pool, left, right, kind_bit, *, truth_plus=1.0):
             rel = _grow_links(rel, max(rel.capacity * 2, len(rel) * 2 + 16))
             object.__setattr__(cache, 'parts', rel)
             row = rel.add(left, right, ref_kinds=(left[0], right[0]), truth_plus=truth_plus)
-        rel.link_kinds[row] = int(rel.link_kinds[row]) | bit
+        rel.link_kinds[row] = rel.link_kinds[row] | bit
 
 
 def _cache_dec_link(pool, left, right, kind_bit):
@@ -3683,9 +3703,9 @@ def _cache_dec_link(pool, left, right, kind_bit):
             del counts[key]
             row = rel.find(left, right)
             if row is not None:
-                remaining = int(rel.link_kinds[row]) & ~bit
-                rel.link_kinds[row] = remaining
-                if remaining == 0:
+                rel.link_kinds[row] = rel.link_kinds[row] & ~bit
+                if not any((left, right, b) in counts for b in (
+                        LINK_IDENTITY, LINK_PENDING, LINK_RETRIEVED, LINK_PERCEPT, LINK_SYMBOL)):
                     rel.remove(left, right)
     else:
         counts[key] = prev - 1
