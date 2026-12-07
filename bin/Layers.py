@@ -8452,6 +8452,11 @@ class WiringSpace(Layer):
     (:meth:`observe`); each positive is given ``negatives`` floating
     symbols drawn at random as negative pairs. A stated pair is a positive
     of weight one at every step. The loss moves only the positions.
+
+    To be removed (Alec, 2026-12-07): members are to be admitted by a
+    trust-weighted consolidation pass over LTM after the sentence, with no
+    wiring space (``doc/Architecture.md``, "Decided in direction: members
+    are admitted by consolidation").
     """
 
     #: The reads kept for the next loss, the latest.
@@ -8910,6 +8915,11 @@ class SigmaPiLayer(Layer):
     One expression, with no copy of the activation and no choice on a
     tensor, so a row of these is captured as one graph. ``zero=True``
     starts the Sigma at zero.
+
+    To be removed (Alec, 2026-12-07): members are to be admitted by a
+    trust-weighted consolidation pass over LTM after the sentence, with no
+    wiring space (``doc/Architecture.md``, "Decided in direction: members
+    are admitted by consolidation").
     """
 
     def __init__(self, nInput, nHidden, nOutput, *, zero=False):

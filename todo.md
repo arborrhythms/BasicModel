@@ -34,8 +34,10 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   `test_item17_echo.py::test_echo_a_word_read_whole_by_a_model_that_reads` taught for 56 rounds:
   at step 1024, of 348 reads over 45 rows 140 were dropped, the largest learned weights among
   them (0.17, against a start near 0.02), and 152 began anew; the words echoed fell from 17 of 19
-  to 4. With that step turned off the fall at step 1024 does not happen. Whether a learned read
-  should be kept is Alec's or item 1.2's to say.
+  to 4. With that step turned off the fall at step 1024 does not happen. Decided (Alec,
+  2026-12-07): the wiring space is removed and members are admitted by a consolidation pass
+  ([Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07));
+  not built, and its open points are listed there. The line leaves when that lands.
 - **The grammar-free echo cells do not converge.** `test_echo_a_word_read_whole_by_a_model_that_reads`
   and `test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` reach 16 to 18 of 19 and
   stay there (192 rounds), beside the falls above; a second fall near step 550 (round 29) is not

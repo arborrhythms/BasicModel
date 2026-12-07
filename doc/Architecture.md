@@ -1822,6 +1822,98 @@ sense, never of an object's kind. A relation between higher-order symbols
 to the shared work meter ([Taxonomy queries](TaxonomyQueries.md)); translating
 a word to its object never walks it.
 
+#### Decided in direction: members are admitted by consolidation (Alec, 2026-12-07)
+
+**Not built.** What this section removes is what the code does today, and the
+text below it ("chosen through the wiring space", "when MTM nominates it")
+describes that code until the change lands.
+
+**The decision.** The wiring space is removed, for the Sigmas and for the
+Pis: "The wiring space can be removed for both pi and sigma, but we will keep
+the rule of 8-members per and tie concepts/symbols to increase capacity as
+necessary. This should be able to work at the percepts PI also, not just the
+symbols PI." MTM nominates nothing, for either: "MTM is not doing
+nominations, or either PI or SIGMA. What it (or cognition) can do is replay
+LTM associations (like is-a or has-a) that will admit into PI and SIGMA in
+virtue of training the all-connected set of admission neurons". One mechanism
+admits a member at every layer: the percepts' Pi, the Sigma of order zero,
+and the symbols' Pi and the concepts' Sigma at each order above.
+
+**Why.** Two things.
+
+- *Takeover.* A sentence must not write its own semantics as it is read:
+  "We also don't want the initial training to train the relation between the
+  two, since that will expose the network to takeover." A relation over
+  words that are not yet stable must not become a definition
+  ([Concept and relation trust](#concept-and-relation-trust)).
+- *Two learners that disagree.* The wiring space learns positions from which
+  rows are active together (`WiringSpace.loss`), and no weight of a Sigma
+  enters that loss. Every `wiringPeriod` steps each list is selected again by
+  distance (`WiringSelector.nearest`), and a read that leaves loses its
+  weight. Measured on 2026-12-07 at `7e6677062f`, in
+  `test_item17_echo.py::test_echo_a_word_read_whole_by_a_model_that_reads`
+  taught for 56 rounds: at step 1024, 140 of 348 reads over 45 rows were
+  dropped, the largest learned weights among them, and the words echoed fell
+  from 17 of 19 to 4.
+
+**What a sentence trains, and what waits.** "'an apple is a fruit' will be an
+is-a, which is an operation over sigma. Assuming that we store that in LTM,
+we want to be able to repeat it (in the sense of network replay), so that it
+trains the weights." Reading the sentence trains the chooser and stores the
+relation in LTM. It does not train the relation between the two: "the chooser
+is trained and LTM is stored, but the semantics wait for a trust-weighted
+memory consolidation pass that happens post-sentence (or even, for humans,
+during sleep, and possibly repeated to ensure learning happens reliably on
+the weights)."
+
+**The consolidation pass.** After the sentence, a separate learning pass
+over LTM replays stored associations and so trains the admission neurons and
+the weights: "it does require a seperate learning pass over LTM
+post-sentence for verified and trust-weighted infomration." Only what is
+verified is replayed, each association weighed by its trust. The pass may be
+repeated. This is the explicit mechanism that takes nomination's place: "Its
+OK if it doesn't [nominate], but we need an explicit mechanism."
+
+**Admission neurons.** Each row has an all-connected set of admission
+neurons over its candidates; the set is "incoming rows times the number of
+candidates, so it wont be too large." Replay trains them, and what they
+admit are the row's members. A row holds at most eight; a row that needs
+more is extended by a tied concept or symbol, as a full list is now
+(`ConceptStore.tied_for`).
+
+**Who replays.** Cognition replays LTM associations in the consolidation
+pass. STM replays what the grammar composes: "STM is doing the replay for
+concepts that it wants to learn via the grammar: understanding the lesson is
+letting admissability become a part of the training set." MTM is "more of
+the 7th consciousness, a cache of what is deemed relevant from LTM and a
+means of allowing bind() to find its object."
+
+**What goes** (a removed design leaves no code, parameters or tests):
+`WiringSpace`, `WiringSelector` and `OrderZeroWiring`'s selection; the owner
+reassignment of a wiring period (`ConceptStore.reassign_owners`) and the
+selection by distance (`ConceptStore.select`); `architecture.wiringDim`,
+`wiringPeriod`, `wiringNegatives`, `sigmaSelector`; the wiring's loss
+(`Models._wiring_loss`); MTM's nomination of a row.
+
+**Not decided** (Claude's list, 2026-12-07; each changes what is built):
+
+- Whether a member's admission neuron is the same number as its weight in
+  the Sigma or the Pi, a row holding its eight largest, or a gate of its own
+  trained beside the weight. With two numbers the two can disagree again.
+- What is consolidated for a word read alone, which stores no is-a or has-a.
+  The echo tests teach a concept to put back its own percept; if a sentence
+  no longer trains weights, that weight is taught only by what the pass
+  replays for such a reading.
+- Which relation admits into which layer. Alec gave is-a as an operation over
+  Sigma. That has-a admits into a Pi is Claude's reading, not his word.
+- What makes an association verified, and whether its weight in the pass is
+  the authority that [Concept and relation trust](#concept-and-relation-trust)
+  already defines (the least of its endpoints' trusts times its stored value).
+- What a row's candidates are, which sets the size of its admission set.
+- The percepts' Pi holds sixteen entries a row today
+  (`BasicPercepts.ENTRIES_PER_ROW`); the symbols' Pi and a Sigma hold eight.
+- When a percept's row is made, with no nomination.
+
 #### The first layer: basic percepts and the concepts of order zero
 
 **A basic percept is a row of the first Pi** over its parts and wholes
