@@ -360,6 +360,13 @@ Standing rules:
    before it is combined. The design and Alec's words are in the
    [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md), §9.9 to §9.17.5.18; the
    terms are in the [Glossary](doc/Glossary.md).
+   - *Members admitted by consolidation* (Alec, 2026-12-07; the spec is
+     [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07),
+     the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md)). The wiring
+     space goes from every Sigma; a weight is bounded by the trust of what taught it; a sentence
+     stores a relation and a pass over LTM after it admits and teaches the entry. Stage 1 is the
+     Sigmas and the pass, seven tasks; stage 2, not yet planned, is the Pis and the end of MTM's
+     nomination. Not built. Three questions wait on Alec at the plan's end.
    - *A short word read inside a longer one* (moved from item 1.4; Alec, 2026-12-02: "if reading
      a unit involves a grammar operation, it should figure into the loss. If it is not, we
      should not be able to call it repeatedly", then "Mark expected failures, move to 1.35").
