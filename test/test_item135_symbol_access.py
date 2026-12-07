@@ -18,7 +18,9 @@ import torch
 #: The modules of the conceptual space itself, which hold the concepts.
 CONCEPTUAL = {'Spaces.py', 'Layers.py', 'Symbols.py', 'SigmaPi4.py'}
 
-#: Uses of ``_concept_row_of`` outside them, at ``6d13d1f581`` (2026-12-07).
+#: Uses of ``_concept_row_of`` outside them, at ``6d13d1f581`` (2026-12-07), with
+#: the three item 1.3 brought in its merge of that day (``Extension.py`` two,
+#: ``FieldProjection.py`` one), written before the order.
 HELD = {
     'Assessment.py': 2,
     'BindingAnswers.py': 1,
@@ -30,8 +32,9 @@ HELD = {
     'ConceptTrust.py': 8,
     'DefinitionFold.py': 2,
     'ExtendedRecall.py': 2,
+    'Extension.py': 2,
     'FamiliarTier.py': 10,
-    'FieldProjection.py': 3,
+    'FieldProjection.py': 4,
     'Generative.py': 1,
     'GroundedSequence.py': 3,
     'IdentityRows.py': 3,
