@@ -565,7 +565,10 @@ def open_assessed_operators(language, earned):
     for row in measured_rows():
         if row['age'] <= earned:
             for name in row.get('opens', ()):
-                if name in language.rule_names and not bool(language.runs(name)):
+                closed = not bool(language.runs(name)) or (
+                    name in language.TREE_OPERATORS
+                    and not bool(language.tree_runs()[language.TREE_OPERATORS.index(name)]))
+                if name in language.rule_names and closed:
                     language.make_available(name)
                     raised.append(name)
     return tuple(raised)

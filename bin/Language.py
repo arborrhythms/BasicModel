@@ -12013,6 +12013,13 @@ class LanguageSpace(nn.Module):
                     and '-' + name not in listed and '-' + group not in listed)
         self.register_buffer('rule_available', torch.tensor(
             [runs(name) for name in names], dtype=torch.bool))
+        # The tree's operators in the loop (``TREE_OPERATORS``) run where
+        # each is named or opened by its age (:meth:`make_available`); ``*``
+        # does not name them. An untaught chooser offered them takes them in
+        # place of the next word, and with ``act`` always on offer a row
+        # whose ``done`` does not run never closes.
+        self.register_buffer('tree_available', torch.tensor(
+            [name in listed and '-' + name not in listed for name in self.TREE_OPERATORS], dtype=torch.bool))
         for label, rules in zip(('compose_binary', 'compose_unary', 'generate_binary', 'generate_unary'), groups):
             self.register_buffer(f'_{label}_availability', torch.tensor(
                 [names.index(rule.method_name) for rule in rules], dtype=torch.long), persistent=False)
@@ -12238,6 +12245,8 @@ class LanguageSpace(nn.Module):
                 if name in slots:
                     flags[slots[name]] = saved[i]
             state_dict[key] = flags
+        # A checkpoint from before the tree's operators had their own flags.
+        state_dict.setdefault(prefix + 'tree_available', self.tree_available.clone())
         if hasattr(self, 'delimiter_binding'):
             for name, value in (('delimiter_binding.weight', self.delimiter_binding.weight),
                                 ('delimiter_effect', self.delimiter_effect)):
@@ -12284,6 +12293,14 @@ class LanguageSpace(nn.Module):
         """Raise one operator's running flag (the curriculum's step); an
         operator once running stays so."""
         self.rule_available[self.rule_names.index(name)] = True
+        if name in self.TREE_OPERATORS:
+            self.tree_available[self.TREE_OPERATORS.index(name)] = True
+
+    def tree_runs(self):
+        """``[T]`` bool: which of the tree's operators (``TREE_OPERATORS``)
+        the loop offers: those named in ``rulesAvailable`` or opened since
+        (:meth:`make_available`). A view of the flags."""
+        return self.tree_available
 
     def runs(self, name):
         """Whether the operator ``name`` runs: a 0-dim bool tensor, a view of

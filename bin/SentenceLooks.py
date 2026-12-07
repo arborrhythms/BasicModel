@@ -1114,7 +1114,7 @@ class Looks:
         # operator runs.
         tree_open = None
         if held_stack is not None and language is not None and chooser._tree_menu_columns.numel():
-            runs = torch.stack([language.runs(name).reshape(()) for name in language.TREE_OPERATORS])
+            runs = language.tree_runs()
             rooted = open_rows & (STMChunks.root(held_stack) >= 0)
             tree_open = rooted[:, None] & runs.to(rooted.device)[None]
         rounds, operator, rows, rule, push, tree = rounds.choose(
