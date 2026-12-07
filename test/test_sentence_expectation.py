@@ -23,14 +23,25 @@ def layer(batch=1, consolidated=False):
     result.set_symbol_bank(torch.eye(result.concept_dim))
     result.set_symbol_bank(torch.eye(4))
     if consolidated:
-        result._ltm_store = STM0(4, capacity=32, relation_capacity=8192)
+        own_store(result, STM0(4, capacity=32, relation_capacity=8192))
     return result
+
+
+import weakref
+_OWNED = weakref.WeakKeyDictionary()
+
+
+def own_store(model, store):
+    """The test owns the store it attaches; the layer holds only a weak reference."""
+    _OWNED[model] = store
+    model._ltm_store = store
+    return store
 
 
 def admit(model, value, *, document="a", b=0, symbols=(), activations=()):
     """Supply a retained idea to the native recent-situation writer."""
     if model._ltm_store is None:
-        model._ltm_store = STM0(model.concept_dim, capacity=model.ltm_capacity)
+        own_store(model, STM0(model.concept_dim, capacity=model.ltm_capacity))
     model.begin_document(b, document)
     point = value.reshape(-1, model.concept_dim)[0]
     index = model._ltm_store.append_idea(point, trust=1.)
