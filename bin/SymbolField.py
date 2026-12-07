@@ -2,7 +2,7 @@
 from typing import NamedTuple
 
 import torch
-from Expectation import ActivationPredictor, gain_field, symbol_activations, SymbolRead
+from Expectation import ActivationPredictor, gain_field, match_symbols, symbol_activations, SymbolRead
 
 
 class ProcessFocus(NamedTuple):
@@ -18,7 +18,6 @@ def reduced_operand(owner, tree, language, application, lanes):
     """Evaluate a bound field subtree before the predictor's tensor round."""
     from Extension import ConceptSet, DERIVED_RELATIONS, apply, scope_evidence
     from FieldLogic import TRUTH_ACTION
-    from Expectation import match_symbols
     from FieldProjection import at_order
     from Memory import STMChunks as Tree
     speech = language.parts_of_speech
@@ -40,6 +39,7 @@ def reduced_operand(owner, tree, language, application, lanes):
     owner_ref = getattr(owner._ltm_store, '_concept_owner', None)
     space = None if owner_ref is None else owner_ref()
     fields = keys.new_zeros(len(rows), len(ids), 2)
+    seats = torch.zeros_like(fields[..., 0], dtype=torch.bool)
     for row in selected.nonzero().flatten().tolist():
         # The tree is bounded and acyclic. Read the selected operator first,
         # then return each completed child to the operation that owns it.
@@ -59,7 +59,14 @@ def reduced_operand(owner, tree, language, application, lanes):
                 if returning:
                     second, first = operands.pop(), operands.pop()
                     held = apply(None, first, operation=name, owner=space)
-                    operands.append(apply(held, second, operation=name, owner=space))
+                    result = apply(held, second, operation=name, owner=space)
+                    witnesses = result.values.ne(0).any(-1)
+                    if name == 'union':
+                        operands.append(result)
+                    else:
+                        if name == 'intersection':
+                            witnesses |= torch.isin(result.ids, first.ids) & torch.isin(result.ids, second.ids)
+                        operands.append(ConceptSet(result.ids[witnesses], result.values[witnesses], result.missing))
                 else:
                     work.extend(((slot, True), (right, False), (left, False)))
                 continue
@@ -74,13 +81,18 @@ def reduced_operand(owner, tree, language, application, lanes):
             elif space is not None and int(address) < 0 and int(order) >= 0 and bool(value.any()):
                 field = at_order(space, value, order=order)
                 evidence = field.evidence[:, 0, 0]
-                leaf = ConceptSet(field.concept_ids, torch.maximum(
+                seats_here = evidence.ne(0).any(-1)
+                evidence = evidence[seats_here]
+                leaf = ConceptSet(field.concept_ids[seats_here], torch.maximum(
                     evidence * poles[0], evidence.flip(-1) * poles[1]))
             else:
                 leaf = ConceptSet(ids[:0], poles.new_empty(0, 2))
             operands.append(leaf)
-        fields[row] = operands.pop().aligned(ids)
-    return selected, fields
+        result = operands.pop()
+        fields[row] = result.aligned(ids)
+        # A unary can zero both lanes while retaining its operand's seats.
+        seats[row] = torch.isin(ids, result.ids)
+    return selected, fields, seats
 
 
 def _anticipate_core(owner, source_lanes, values, orders, identities,
@@ -108,19 +120,22 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
         # participant's order-zero forecast, the verb can act only through
         # its process units, including when the verb itself has a bank key.
         at = (batch, subject)
-        noun = symbol_activations(keys, values[at][:, None], occupied[at][:, None],
-            source_lanes[at][:, None], identities=identities[at][:, None],
+        index, matched = match_symbols(keys, values[at][:, None], identities=identities[at][:, None],
             bank_ids=bank_addresses, key_orders=bank_orders, value_orders=orders[at][:, None])
+        addressed_seat = torch.zeros_like(keys[..., 0], dtype=torch.bool).scatter(
+            1, index, matched & occupied[at][:, None])
+        noun = addressed_seat[..., None] * source_lanes[at][:, None]
         basic = (bank_orders == 0)[None]
+        participant_seats = addressed_seat & basic
         seat_scope = basic
         operand = torch.cat((torch.zeros_like(values[at]), values[at]), -1)
         zero = torch.where(bound[:, None], operand, context[:, 0])
         context = torch.cat((zero[:, None], context[:, 1:]), 1)
         if reduced is not None:
-            selected, fields = reduced
+            selected, fields, seats = reduced
             noun = torch.where(selected[:, None, None], fields, noun)
             seat_scope = basic | selected[:, None]
-            participant_seats = seat_scope
+            participant_seats = torch.where(selected[:, None], seats, participant_seats)
             # Make a geometric key per order. The two evidence lanes at
             # every participant seat remain separate in the predictor input.
             orders_here = torch.arange(context.shape[1], device=keys.device)[:, None] == bank_orders
@@ -129,7 +144,7 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
             centroid = (mass @ keys) / torch.where(total > 0, total, 1.)
             field_context = torch.cat((torch.zeros_like(centroid), centroid), -1)
             context = torch.where(selected[:, None, None], field_context, context)
-            empty = ~fields.ne(0).any((1, 2))
+            empty = ~seats.any(-1)
             illumination = torch.where((selected & empty)[:, None], 0., illumination)
         forecast_source = torch.where((bound[:, None] & seat_scope)[..., None], noun, source)
     inputs = owner._prediction_inputs((keys, context, forecast_source), orders=bank_orders)

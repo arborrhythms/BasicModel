@@ -233,6 +233,8 @@ class ActivationPredictor(nn.Module):
         # One two-lane map for every addressed participant. Its four
         # coefficients are read from the process units selected by the cue.
         self.participant_update = nn.Parameter(torch.zeros(hidden, 4))
+        # A selected participant can have neither evidence pole active.
+        self.participant_offset = nn.Parameter(torch.zeros(hidden, 2))
 
     def illuminate(self, operator):
         """The process units selected by one operator-only round."""
@@ -321,9 +323,10 @@ class ActivationPredictor(nn.Module):
                 # the noun-only forecast and apply the verb at those seats.
                 # Unresolved points still use the dense geometric forecast.
                 if participant_seats is None:
-                    participant_seats = (key_orders == 0)[None]
-                resolved = addressed & bound & ((activation != 0).any(-1) & participant_seats).any(-1)
+                    participant_seats = (key_orders == 0)[None] & activation.ne(0).any(-1)
+                resolved = addressed & bound & participant_seats.any(-1)
                 update = (illumination @ self.participant_update).reshape(-1, 2, 2) * resolved[:, None, None]
+                offset = (illumination @ self.participant_offset) * resolved[:, None]
                 dense = bound & ~resolved
             first = torch.where(dense[:, None], units[:, 0] * illumination, units[:, 0])
             query = self.context[2](torch.cat((first[:, None], units[:, 1:]), 1))
@@ -343,7 +346,7 @@ class ActivationPredictor(nn.Module):
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]
             local = self.local(torch.cat((activation[:, start:start + 1024], similarity), -1))
             if update is not None:
-                delta = activation[:, start:start + 1024] @ update
+                delta = activation[:, start:start + 1024] @ update + offset[:, None]
                 local = local + delta * participant_seats[:, start:start + 1024, None]
             scores.append(local)
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
