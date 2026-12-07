@@ -2839,7 +2839,17 @@ class SynthesizeLayer(GrammarLayer):
             # rows, or the T5 unfolded order-k prototypes) so the whole peel
             # lives in one space; ``support`` still indexes the codebook rows.
             Rs = ref[support]                                   # [k, D]
-            coeffs = torch.linalg.lstsq(Rs.t(), target).solution
+            if getattr(cls, 'naive', False):
+                coeffs = torch.linalg.lstsq(Rs.t(), target).solution
+            else:
+                from SigmaPi4 import cgls_solve_free
+                RsT = Rs.t()
+                coeffs = cgls_solve_free(
+                    lambda c: c @ Rs,
+                    lambda r: r @ RsT,
+                    target,
+                    steps=max(16, 2 * len(support)),
+                )
             residual = target - Rs.t() @ coeffs
         parts = [(r, float(c)) for r, c in zip(support, coeffs.tolist())]
         return parts, residual.reshape(whole.shape)
@@ -3728,8 +3738,19 @@ class SurfaceLayer(GrammarLayer):
         boundary = torch.where(moving & (~same_direction | (endpoint == 0)), 0., 1.)
         ratio = torch.where(interior, endpoint, 0.) / torch.where(interior, change, 1.)
         fraction = torch.where(interior, ratio, boundary).amin(-1, keepdim=True)
-        neutral = torch.linalg.solve(self.marker_map.weight,
-                                     -self.marker_map.bias.unsqueeze(-1)).squeeze(-1)
+        if getattr(self, 'naive', False):
+            neutral = torch.linalg.solve(self.marker_map.weight,
+                                         -self.marker_map.bias.unsqueeze(-1)).squeeze(-1)
+        else:
+            from SigmaPi4 import cgls_solve_free
+            W = self.marker_map.weight
+            WT = W.T
+            neutral = cgls_solve_free(
+                lambda v: v @ WT,
+                lambda r: r @ W,
+                -self.marker_map.bias,
+                steps=max(32, 2 * W.shape[-1]),
+            )
         marker = cube_unchart(neutral + fraction * (proposed - neutral))
         return marker, self.reconstruct(parent, marker, 'left')[1]
 
@@ -3753,7 +3774,18 @@ class SurfaceLayer(GrammarLayer):
         # is a valid inverse choice. The occurrence inverse supplies the
         # marker instead, retaining the uniquely determined content.
         rhs = difference / torch.where(denominator != 0, denominator, 1.) - self.marker_map.bias
-        marker_chart = torch.linalg.solve(self.marker_map.weight, rhs.unsqueeze(-1)).squeeze(-1)
+        if getattr(self, 'naive', False):
+            marker_chart = torch.linalg.solve(self.marker_map.weight, rhs.unsqueeze(-1)).squeeze(-1)
+        else:
+            from SigmaPi4 import cgls_solve_free
+            W = self.marker_map.weight
+            WT = W.T
+            marker_chart = cgls_solve_free(
+                lambda v: v @ WT,
+                lambda r: r @ W,
+                rhs,
+                steps=max(32, 2 * W.shape[-1]),
+            )
         return cube_unchart(marker_chart), reference
 
 

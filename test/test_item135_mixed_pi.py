@@ -18,14 +18,24 @@ def test_a_mixed_product_and_its_inverse_survive_restore():
         table.restore(saved, {0: 40, 1: 41})
 
 
+def unit_edge(owner, store, reader, member):
+    """Construct the single nonzero Sigma edge whose product the checks measure."""
+    from test_item17_symbols import weigh
+    position = owner.add_concept_edge(reader, member)
+    from symbol_fixtures import only_stated
+    only_stated(store, reader)
+    weigh(owner, position, 1.)
+    return position
+
+
 def test_dense_and_seated_fields_read_the_same_mixed_symbol():
     from Layers import thing_lanes
-    from test_item17_symbols import _small_space, weigh
+    from test_item17_symbols import _small_space
 
     owner, store, ids, rows = _small_space()
     _, cats, dogs, green, _ = rows
     store.symbol_table.admit(cats, ids[2], 1., lanes=(1, 0))
-    weigh(owner, owner.add_concept_edge(green, cats), 1.)
+    unit_edge(owner, store, green, cats)
     field = torch.zeros(store.nOutput, 1, 2)
     field[cats, 0, 0] = .8
     field[dogs, 0, 1] = .5
@@ -60,11 +70,11 @@ def test_a_ladder_passes_its_lanes_in_a_store_with_a_mixed_symbol():
 
 def test_reverse_attribution_uses_the_lane_read_by_each_product():
     from Layers import observed_case_closure, seat_lanes, sigma_transpose
-    from test_item17_symbols import _small_space, weigh
+    from test_item17_symbols import _small_space
 
     owner, store, ids, rows = _small_space()
     _, cats, dogs, green, _ = rows
-    weigh(owner, owner.add_concept_edge(green, cats), 1.)
+    unit_edge(owner, store, green, cats)
     seats = [cats, dogs, green]
     request = torch.tensor([[[0., 0.]], [[0., 0.]], [[.7, .2]]])
     for route, expected in [((1, 0), [.2, .7]), ((1, 1), [0., .7])]:
@@ -82,12 +92,11 @@ def test_reverse_attribution_uses_the_lane_read_by_each_product():
 
 def test_forecast_follows_each_learned_lane_in_both_directions():
     from ConceptSpread import spread, stage_values
-    from test_item17_symbols import _small_space, weigh
+    from test_item17_symbols import _small_space
 
     owner, store, ids, rows = _small_space()
     _, cats, dogs, green, _ = rows
-    position = owner.add_concept_edge(green, cats)
-    weigh(owner, position, 1.)
+    position = unit_edge(owner, store, green, cats)
     sigma, place = store.entry_place(position)
     observed = torch.zeros(owner.nVectors, 1, 2)
     observed[cats, 0, 1] = .7

@@ -105,8 +105,17 @@ class Carried:
     uncarried: int           # lit readings where no other row is lit for
 
 
-def _fit(basis, target):
-    return torch.linalg.lstsq(basis, target[:, None], driver='gelsd').solution[:, 0]
+def _fit(basis, target, *, naive: bool = False):
+    if naive:
+        return torch.linalg.lstsq(basis, target[:, None], driver='gelsd').solution[:, 0]
+    from SigmaPi4 import cgls_solve_free
+    basis_t = basis.T
+    return cgls_solve_free(
+        lambda w: w @ basis_t,
+        lambda r: r @ basis,
+        target,
+        steps=max(64, 4 * min(basis.shape[0], basis.shape[1])),
+    )
 
 
 def transfer(readings, *, tolerance=1e-6):

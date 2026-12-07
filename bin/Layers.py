@@ -1184,6 +1184,69 @@ class NonNegativeLinearLayer(LinearLayer):
         if self.hasBias:
             x = x + self._effective_bias()
         return x
+def unit_triangular_inverse(T, *, upper=True):
+    """Exact solve-free inverse of a unit triangular matrix ``[..., n, n]``.
+
+    Uses the recursive 2x2 block identity
+    ``[[A, C], [0, B]]^-1 = [[A^-1, -A^-1 C B^-1], [0, B^-1]]`` bottom-up over
+    ``ceil(log2(n))`` batched GEMMs after padding to a power of two with an
+    identity tail. Lower triangular matrices invert by transposing twice.
+    """
+    if not upper:
+        return unit_triangular_inverse(T.transpose(-1, -2), upper=True).transpose(-1, -2)
+    n = T.shape[-1]
+    if n == 0:
+        return T.clone()
+    if n == 1:
+        return torch.ones_like(T)
+    m = 1 << (n - 1).bit_length()
+    if m > n:
+        pad = m - n
+        lead = T.shape[:-2]
+        top = torch.cat((T, T.new_zeros(*lead, n, pad)), dim=-1)
+        bot_left = T.new_zeros(*lead, pad, n)
+        bot_right = torch.eye(pad, dtype=T.dtype, device=T.device).expand(*lead, pad, pad)
+        T_pad = torch.cat((top, torch.cat((bot_left, bot_right), dim=-1)), dim=-2)
+    else:
+        T_pad = T
+    lead = T_pad.shape[:-2]
+    if lead:
+        T_flat = T_pad.reshape(-1, m, m)
+        B = T_flat.shape[0]
+        inv_diag = torch.ones((B, m, 1, 1), dtype=T.dtype, device=T.device)
+        b = 1
+        while b < m:
+            g = m // (2 * b)
+            A_inv = inv_diag[:, 0::2]
+            B_inv = inv_diag[:, 1::2]
+            diag_blocks = torch.diagonal(
+                T_flat.reshape(B, g, 2 * b, g, 2 * b), dim1=1, dim2=3
+            ).movedim(-1, 1)
+            C = diag_blocks[:, :, :b, b:]
+            C_inv = -(A_inv @ C @ B_inv)
+            top_row = torch.cat((A_inv, C_inv), dim=-1)
+            bot_row = torch.cat((torch.zeros_like(A_inv), B_inv), dim=-1)
+            inv_diag = torch.cat((top_row, bot_row), dim=-2)
+            b <<= 1
+        return inv_diag[:, 0, :n, :n].reshape(*lead, n, n)
+    inv_diag = torch.ones((m, 1, 1), dtype=T.dtype, device=T.device)
+    b = 1
+    while b < m:
+        g = m // (2 * b)
+        A_inv = inv_diag[0::2]
+        B_inv = inv_diag[1::2]
+        diag_blocks = torch.diagonal(
+            T_pad.reshape(g, 2 * b, g, 2 * b), dim1=0, dim2=2
+        ).movedim(-1, 0)
+        C = diag_blocks[:, :b, b:]
+        C_inv = -(A_inv @ C @ B_inv)
+        top_row = torch.cat((A_inv, C_inv), dim=-1)
+        bot_row = torch.cat((torch.zeros_like(A_inv), B_inv), dim=-1)
+        inv_diag = torch.cat((top_row, bot_row), dim=-2)
+        b <<= 1
+    return inv_diag[0, :n, :n]
+
+
 class InvertibleLinearLayer(ErgodicLayer):
     """Exactly-invertible linear layer factored as W = L @ D_embed @ U.
 
@@ -1369,10 +1432,14 @@ class InvertibleLinearLayer(ErgodicLayer):
         Uses _d_effective() so stable=True is automatically respected."""
         L = self._L()
         U = self._U()
-        I_in  = torch.eye(self.nInput,  device=L.device, dtype=L.dtype)
-        I_out = torch.eye(self.nOutput, device=U.device, dtype=U.dtype)
-        L_inv = torch.linalg.solve_triangular(L, I_in,  upper=False, unitriangular=True)
-        U_inv = torch.linalg.solve_triangular(U, I_out, upper=True,  unitriangular=True)
+        if self.naive:
+            I_in  = torch.eye(self.nInput,  device=L.device, dtype=L.dtype)
+            I_out = torch.eye(self.nOutput, device=U.device, dtype=U.dtype)
+            L_inv = torch.linalg.solve_triangular(L, I_in,  upper=False, unitriangular=True)
+            U_inv = torch.linalg.solve_triangular(U, I_out, upper=True,  unitriangular=True)
+        else:
+            L_inv = unit_triangular_inverse(L, upper=False)
+            U_inv = unit_triangular_inverse(U, upper=True)
         d = self._d_effective()
         D_inv = F.pad(
             torch.diag(d.reciprocal()),
@@ -1399,13 +1466,18 @@ class InvertibleLinearLayer(ErgodicLayer):
         L = self._L_eff()
         d = self._d_eff()
         U = self._U_eff()
-        I_in  = torch.eye(self.nInput,  device=L.device, dtype=L.dtype)
-        I_out = torch.eye(self.nOutput, device=U.device, dtype=U.dtype)
-        L_inv = torch.linalg.solve_triangular(L, I_in,  upper=False, unitriangular=True)
-        U_inv = torch.linalg.solve_triangular(U, I_out, upper=True,  unitriangular=True)
-        D_inv = torch.zeros(self.nOutput, self.nInput, device=d.device, dtype=d.dtype)
-        for i in range(self.rank):
-            D_inv[i, i] = 1.0 / d[i]
+        if self.naive:
+            I_in  = torch.eye(self.nInput,  device=L.device, dtype=L.dtype)
+            I_out = torch.eye(self.nOutput, device=U.device, dtype=U.dtype)
+            L_inv = torch.linalg.solve_triangular(L, I_in,  upper=False, unitriangular=True)
+            U_inv = torch.linalg.solve_triangular(U, I_out, upper=True,  unitriangular=True)
+        else:
+            L_inv = unit_triangular_inverse(L, upper=False)
+            U_inv = unit_triangular_inverse(U, upper=True)
+        D_inv = F.pad(
+            torch.diag(d.reciprocal()),
+            (0, int(self.nInput) - int(self.rank),
+             0, int(self.nOutput) - int(self.rank)))
         return U_inv @ D_inv @ L_inv
 
     # --- Parameterised sequential apply / solve ---
@@ -1431,11 +1503,14 @@ class InvertibleLinearLayer(ErgodicLayer):
         return x.reshape(out_shape)
 
     def _solve_ldu(self, y, L, d, U):
-        """Solve y @ (L D U) = x exactly via triangular solves.  d is [rank].
+        """Solve y @ (L D U) = x exactly via triangular inverses.  d is [rank].
         Supports arbitrary leading batch dimensions."""
         orig_shape = y.shape
         y = y.reshape(-1, orig_shape[-1])
-        y = torch.linalg.solve_triangular(U.T, y.T, upper=False, unitriangular=True).T
+        if self.naive:
+            y = torch.linalg.solve_triangular(U.T, y.T, upper=False, unitriangular=True).T
+        else:
+            y = y @ unit_triangular_inverse(U, upper=True)
         if self.nInput <= self.nOutput:
             # rank == nInput here (min(nInput,nOutput)), so no zero-pad needed
             y = y[..., :self.rank] / d
@@ -1444,7 +1519,10 @@ class InvertibleLinearLayer(ErgodicLayer):
             pad = torch.zeros(y.shape[0], self.nInput - self.rank,
                               device=y.device, dtype=y.dtype)
             y = torch.cat([y, pad], dim=-1)
-        y = torch.linalg.solve_triangular(L.T, y.T, upper=True, unitriangular=True).T
+        if self.naive:
+            y = torch.linalg.solve_triangular(L.T, y.T, upper=True, unitriangular=True).T
+        else:
+            y = y @ unit_triangular_inverse(L, upper=False)
         out_shape = list(orig_shape); out_shape[-1] = self.nInput
         return y.reshape(out_shape)
 
@@ -1493,10 +1571,14 @@ class InvertibleLinearLayer(ErgodicLayer):
         L = self._L()
         U = self._U()
         d = self._d_effective_for_gate(gate)
-        I_in = torch.eye(self.nInput, device=L.device, dtype=L.dtype)
-        I_out = torch.eye(self.nOutput, device=U.device, dtype=U.dtype)
-        L_inv = torch.linalg.solve_triangular(L, I_in, upper=False, unitriangular=True)
-        U_inv = torch.linalg.solve_triangular(U, I_out, upper=True, unitriangular=True)
+        if self.naive:
+            I_in = torch.eye(self.nInput, device=L.device, dtype=L.dtype)
+            I_out = torch.eye(self.nOutput, device=U.device, dtype=U.dtype)
+            L_inv = torch.linalg.solve_triangular(L, I_in, upper=False, unitriangular=True)
+            U_inv = torch.linalg.solve_triangular(U, I_out, upper=True, unitriangular=True)
+        else:
+            L_inv = unit_triangular_inverse(L, upper=False)
+            U_inv = unit_triangular_inverse(U, upper=True)
         D_inv = F.pad(torch.diag(1.0 / d),
                       (0, int(self.nInput) - int(self.rank),
                        0, int(self.nOutput) - int(self.rank)))
@@ -5085,14 +5167,17 @@ class PiLayer3(Layer):
 
     ``free=True``: each ``W_k`` is any non-negative ``nInput x nOutput``
     matrix, the magnitude of its raw parameter, with no diagonal law and no
-    bias. It has no way back. A row with no weight reads one, the empty
-    product.
+    bias; ``reverse`` solves the log-domain least-squares preimage via
+    solve-free :func:`SigmaPi4.cgls_solve_free` (retaining ``pinv`` strictly
+    under ``naive=True``). Square mode uses :class:`ContractiveInvertibleLinearLayer`
+    with solve-free :func:`unit_triangular_inverse`. A row with no weight reads
+    one, the empty product.
     """
 
     def __init__(self, nInput, nOutput, *, lanes=2, free=False, scale=None,
                  naive=False, stable=True, d_max=None):
         super().__init__(nInput, nOutput)
-        self.lanes, self.free = int(lanes), bool(free)
+        self.lanes, self.free, self.naive = int(lanes), bool(free), bool(naive)
         if self.free:
             scale = 1.0 / nInput if scale is None else float(scale)
             self.raw = nn.Parameter(
@@ -5130,11 +5215,25 @@ class PiLayer3(Layer):
         return rows[..., 0, :] - rows[..., 1, :]
 
     def reverse(self, z):
-        """The exact way back of each lane, as :meth:`PiLayer2.reverse`."""
-        if self.free:
-            raise RuntimeError('a free PiLayer3 has no way back')
+        """Log-domain inverse / pseudoinverse of each lane without ``torch.linalg`` solves."""
         z = z.clamp(torch.finfo(z.dtype).tiny, 1.0)
         logs = torch.log(z)
+        if self.free:
+            W = self.raw.abs()
+            if getattr(self, 'naive', False):
+                x_lanes = torch.stack(
+                    [logs[..., k, :] @ torch.linalg.pinv(W[k]) for k in range(self.lanes)],
+                    dim=-2,
+                )
+            else:
+                from SigmaPi4 import cgls_solve_free
+                x_lanes = cgls_solve_free(
+                    lambda v: torch.einsum('...ki,kio->...ko', v, W),
+                    lambda u: torch.einsum('...ko,kio->...ki', u, W),
+                    logs,
+                    steps=min(128, max(32, 2 * min(self.nInput, self.nOutput))),
+                )
+            return torch.exp(x_lanes).clamp(0.0, 1.0)
         return torch.stack(
             [torch.exp(layer.reverse(logs[..., k, :])).clamp(0.0, 1.0)
              for k, layer in enumerate(self.lane_layers)], -2)
@@ -5181,7 +5280,18 @@ class SigmaLayer3(Layer):
             raise ValueError('too few concepts to return the input')
         bound = 1.0 - EPS_LOG
         a = torch.atanh(y.clamp(-bound, bound))
-        return signed_lanes(a @ torch.linalg.pinv(self.weight), dim=-2)
+        if getattr(self, 'naive', False):
+            return signed_lanes(a @ torch.linalg.pinv(self.weight), dim=-2)
+        from SigmaPi4 import cgls_solve_free
+        W = self.weight
+        WT = W.T
+        x = cgls_solve_free(
+            lambda v: v @ W,
+            lambda r: r @ WT,
+            a,
+            steps=min(128, max(32, 2 * self.nInput)),
+        )
+        return signed_lanes(x, dim=-2)
 
 
 class NotLayer(Layer):

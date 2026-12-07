@@ -116,12 +116,19 @@ def householder(vectors):
     return result
 
 
-def householder_action(values, vectors, *, transpose=False):
+def householder_action(values, vectors, *, transpose=False, mask=None):
     """Apply the same product of reflections without its dense matrix.
 
     Q = H1 ... Hk: Q.T acts in forward reflection order, Q in reverse.
     The carried evidence lanes add one axis beside the vector coordinates.
+    When ``mask`` is provided (shape ``[..., dim]``), each reflection vector is
+    restricted to active coordinates before normalizing/applying so inactive
+    coordinates stay strictly fixed and active coordinates get an exact
+    orthogonal reflection on the active subspace.
     """
+    if mask is not None:
+        m = mask.to(dtype=vectors.dtype, device=vectors.device).unsqueeze(-2)
+        vectors = vectors * m
     reflections = _reflection_directions(vectors).unbind(-2)
     for vector in reflections if transpose else reversed(reflections):
         norm = vector.square().sum(-1, keepdim=True)
@@ -371,3 +378,121 @@ class MeaningAction(nn.Module):
         defined = before.ne(0) & observed.ne(0)
         error = torch.where(defined, (cube_chart(predicted)-cube_chart(observed)).square(), 0.)
         return error.sum(-1) / defined.sum(-1).clamp_min(1)
+
+
+class HouseholderTemporalVerb(nn.Module):
+    """Solve-free SVD temporal verb map ``W = Q_out @ diag(d) @ Q_in^T``.
+
+    Parameterizes orthogonal input and output factors ``Q_in`` and ``Q_out``
+    as sequential Householder reflection products with signed diagonal gains
+    ``d`` (plus optional verb conditioning). Reversal computes the exact
+    1-pass Moore-Penrose pseudoinverse ``Q_in @ D^+ @ Q_out^T`` without dense
+    ``[dim, dim]`` materialization or any ``torch.linalg`` solve.
+
+    When ``mask`` is supplied (shape ``[..., dim]``), each reflection vector is
+    restricted to active coordinates *before* forming/applying its reflection so
+    inactive coordinates are annihilated and active coordinates see an exact
+    subspace-restricted orthogonal SVD whose 1-pass reverse is its exact
+    Moore-Penrose pseudoinverse.
+    """
+
+    def __init__(
+        self,
+        dim: int,
+        *,
+        reflections: int = 8,
+        verb_dim: int | None = None,
+        zero_tol: float = 1e-6,
+        damp: float = 0.0,
+        init_gain: float = 1.0,
+        identity_init: bool = False,
+    ):
+        super().__init__()
+        self.dim = int(dim)
+        self.reflections = int(reflections)
+        self.zero_tol = float(zero_tol)
+        self.damp = float(damp)
+        if self.dim <= 0:
+            raise ValueError('HouseholderTemporalVerb requires positive dim')
+        if self.reflections < 0:
+            raise ValueError('HouseholderTemporalVerb requires nonnegative reflections')
+        if identity_init:
+            if self.reflections % 2:
+                raise ValueError('identity_init requires an even number of reflections')
+            v_in = torch.zeros(self.reflections, self.dim)
+            v_out = torch.zeros(self.reflections, self.dim)
+            for i in range(self.reflections):
+                v_in[i, (i // 2) % self.dim] = 1.0
+                v_out[i, (i // 2) % self.dim] = 1.0
+        elif self.reflections > 0:
+            v_in = F.normalize(torch.randn(self.reflections, self.dim), dim=-1)
+            v_out = F.normalize(torch.randn(self.reflections, self.dim), dim=-1)
+        else:
+            v_in = torch.empty(0, self.dim)
+            v_out = torch.empty(0, self.dim)
+        self.v_in = nn.Parameter(v_in)
+        self.v_out = nn.Parameter(v_out)
+        self.gains = nn.Parameter(torch.full((self.dim,), float(init_gain)))
+        if verb_dim is not None:
+            self.verb_readout = nn.Linear(int(verb_dim), self.dim)
+            with torch.no_grad():
+                self.verb_readout.weight.zero_()
+                self.verb_readout.bias.zero_()
+        else:
+            self.verb_readout = None
+
+    def diagonal(self, *, verb=None, mask=None):
+        """Return signed diagonal gains ``d`` masked to active coordinates."""
+        d = self.gains
+        if verb is not None and self.verb_readout is not None:
+            d = d + self.verb_readout(verb)
+        if mask is not None:
+            d = torch.where(mask.to(dtype=torch.bool, device=d.device), d, torch.zeros_like(d))
+        return d
+
+    def _apply_q(self, x, vectors, *, transpose=False, mask=None):
+        if vectors.shape[-2] == 0:
+            return torch.where(mask.to(dtype=torch.bool, device=x.device), x, torch.zeros_like(x)) if mask is not None else x
+        return householder_action(x.unsqueeze(-2), vectors, transpose=transpose, mask=mask).squeeze(-2)
+
+    def forward(self, x, *, verb=None, mask=None, inverse=False):
+        """Apply ``y = W x`` (or its exact 1-pass Moore-Penrose pseudoinverse if ``inverse=True``)."""
+        if inverse:
+            return self.reverse(x, verb=verb, mask=mask)
+        if mask is not None:
+            x = torch.where(mask.to(dtype=torch.bool, device=x.device), x, torch.zeros_like(x))
+        d = self.diagonal(verb=verb, mask=mask)
+        h = self._apply_q(x, self.v_in, transpose=True, mask=mask)
+        h = h * d
+        return self._apply_q(h, self.v_out, transpose=False, mask=mask)
+
+    def reverse(self, y, *, verb=None, mask=None):
+        """Apply the exact 1-pass solve-free Moore-Penrose pseudoinverse ``W^+ y = Q_in D^+ Q_out^T y``."""
+        if mask is not None:
+            y = torch.where(mask.to(dtype=torch.bool, device=y.device), y, torch.zeros_like(y))
+        d = self.diagonal(verb=verb, mask=mask)
+        active = d.abs() > self.zero_tol
+        if self.damp > 0.0:
+            d_inv = torch.where(active, d / (d * d + self.damp * self.damp), torch.zeros_like(d))
+        else:
+            d_inv = torch.where(active, 1.0 / torch.where(active, d, torch.ones_like(d)), torch.zeros_like(d))
+        h = self._apply_q(y, self.v_out, transpose=True, mask=mask)
+        h = h * d_inv
+        return self._apply_q(h, self.v_in, transpose=False, mask=mask)
+
+    def dense_weight(self, *, verb=None, mask=None):
+        """Materialize ``W = Q_out @ diag(d) @ Q_in^T`` for tests and inspection."""
+        d = self.diagonal(verb=verb, mask=mask)
+        v_in, v_out = self.v_in, self.v_out
+        if mask is not None:
+            m = mask.to(dtype=v_in.dtype, device=v_in.device).unsqueeze(-2)
+            v_in = v_in * m
+            v_out = v_out * m
+        q_in = householder(v_in)
+        q_out = householder(v_out)
+        w = (q_out * d[..., None, :]) @ q_in.transpose(-1, -2)
+        if mask is not None:
+            active_2d = mask.to(dtype=torch.bool, device=w.device)
+            active_pair = active_2d[..., :, None] & active_2d[..., None, :]
+            w = torch.where(active_pair, w, torch.zeros_like(w))
+        return w

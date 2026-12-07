@@ -22,24 +22,70 @@ import torch
 from Memory import STMChunks
 
 
+def _cached_kernels_state(language):
+    """Return ``(found_tuple, concepts_dev, concepts_tensor)`` cached per language table version."""
+    layer = language.language_layer.operation_layer
+    speech = getattr(language, 'parts_of_speech', None)
+    symbols = None if speech is None else speech._operation_symbols
+    bin_ops = language._parse_binary_operators
+    un_ops = language._parse_unary_operators
+    key = (
+        id(layer),
+        id(symbols), -1 if symbols is None else getattr(symbols, '_version', 0),
+        id(bin_ops), getattr(bin_ops, '_version', 0),
+        id(un_ops), getattr(un_ops, '_version', 0),
+        len(language._compose_binary_rules), len(language._compose_unary_rules),
+        len(layer.ops), len(layer.unary_ops),
+        tuple(layer.pair_rewrites), tuple(layer.bind_rules),
+    )
+    cached = language.__dict__.get('_tree_eval_kernels_cache')
+    if cached is not None and cached[0] == key:
+        return cached
+    if symbols is None or not symbols.numel():
+        found = ()
+    else:
+        sym_cpu = symbols.detach().cpu().tolist()
+        bin_cpu = bin_ops.detach().cpu().tolist()
+        un_cpu = un_ops.detach().cpu().tolist()
+        found_list = []
+        for kind, rules, adapters, table_cpu in (
+                (1, language._compose_binary_rules, layer.ops, bin_cpu),
+                (2, language._compose_unary_rules, layer.unary_ops, un_cpu)):
+            if not table_cpu:
+                continue
+            last = len(table_cpu) - 1
+            for place, (rule, adapter) in enumerate(zip(rules, adapters, strict=True)):
+                if kind == 1 and (layer.pair_rewrites[place] or layer.bind_rules[place]):
+                    continue
+                if rule.method_name == 'compound':
+                    continue
+                concept = int(sym_cpu[table_cpu[min(place, last)]])
+                if concept >= 0:
+                    found_list.append((concept, 3 - kind, adapter, rule.method_name))
+        found = tuple(found_list)
+    entry = (key, found, None, None)
+    if not torch.compiler.is_compiling():
+        language.__dict__['_tree_eval_kernels_cache'] = entry
+    return entry
+
+
+def _kernels_and_concepts(language, device):
+    """Return ``(table_list, concepts_tensor)`` reusing device-cached operator concepts."""
+    key, found, concepts_dev, concepts_t = _cached_kernels_state(language)
+    if not found:
+        return [], None
+    if concepts_dev != device or concepts_t is None:
+        concepts_t = torch.tensor([entry[0] for entry in found], dtype=torch.long, device=device)
+        if not torch.compiler.is_compiling():
+            language.__dict__['_tree_eval_kernels_cache'] = (key, found, device, concepts_t)
+    return list(found), concepts_t
+
+
 def kernels(language):
     """Each compose rule that computes its node from its children:
     ``(concept, arity, adapter, name)``; ``concept`` is the operator's
     concept, the value a node's ``OPERATOR`` holds."""
-    layer = language.language_layer.operation_layer
-    found = []
-    one = torch.zeros(1, dtype=torch.long)
-    for kind, rules, adapters in ((1, language._compose_binary_rules, layer.ops),
-                                  (2, language._compose_unary_rules, layer.unary_ops)):
-        for place, (rule, adapter) in enumerate(zip(rules, adapters, strict=True)):
-            if kind == 1 and (layer.pair_rewrites[place] or layer.bind_rules[place]):
-                continue
-            if rule.method_name == 'compound':
-                continue
-            concept = int(language.operator_concept(one + kind, one + place)[0])
-            if concept >= 0:
-                found.append((concept, 3 - kind, adapter, rule.method_name))
-    return found
+    return list(_cached_kernels_state(language)[1])
 
 
 def evaluate(language, tree, *, leaves=None):
@@ -53,9 +99,8 @@ def evaluate(language, tree, *, leaves=None):
     children, operator = tree[STMChunks.CHILDREN], tree[STMChunks.OPERATOR]
     left, right = children[..., 0], children[..., 1]
     held = STMChunks.held(tree)
-    table = kernels(language)
-    concepts = torch.tensor([entry[0] for entry in table], dtype=torch.long, device=operator.device)
-    computable = held & (left >= 0) & (operator[..., None] == concepts).any(-1) if len(table) else torch.zeros_like(held)
+    table, concepts = _kernels_and_concepts(language, operator.device)
+    computable = held & (left >= 0) & (operator[..., None] == concepts).any(-1) if table else torch.zeros_like(held)
     # A leaf, and a node no kernel computes, is known as it stands.
     known = held & ~computable
     out = value
