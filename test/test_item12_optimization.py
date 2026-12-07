@@ -325,6 +325,10 @@ def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
         values: torch.Tensor
         events: torch.Tensor
         boundaries: torch.Tensor | None = None
+        # The retained percepts' own places (``PerceptField.spans``) and the
+        # order they are held in (none: the bank's).
+        spans: torch.Tensor | None = None
+        index: torch.Tensor | None = None
 
         @property
         def evidence(self):
@@ -338,7 +342,8 @@ def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
         values = torch.randn(B, E, V, device=device, requires_grad=True)
         events = torch.randn(B, E, K, device=device, requires_grad=True)
         boundaries = torch.randn(B, E, 2, device=device, requires_grad=True)
-        live_pf = DummyField(values, events, boundaries)
+        live_pf = DummyField(values, events, boundaries,
+                             spans=torch.tensor([[[0, 1], [1, 2]]], device=device))
         out_field = DummyField(values * 1.1, events * 0.9, boundaries)
         bank = SimpleNamespace(
             known=torch.ones(B, E, K, dtype=torch.bool, device=device),
