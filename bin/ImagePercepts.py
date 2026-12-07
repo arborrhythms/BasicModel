@@ -168,7 +168,8 @@ def _identified_pixels(model, field, place, levels):
     strength of its recognition. Compare hypotheses through the same pixel
     and order-zero readers, including the preceding tick.
     """
-    from SentenceField import inventory
+    from ConceptSpread import prepare_prime
+    from SentenceField import inventory, primed
     owner = model._concept_owner()
     basic = owner.basic_percepts
     columns = place.any(0).nonzero().flatten()
@@ -196,6 +197,16 @@ def _identified_pixels(model, field, place, levels):
     reference = torch.zeros_like(target)
     recognized_level = target.new_zeros(B, E)
     unique = torch.zeros_like(best, dtype=torch.bool)
+    # The primed opening includes the preceding text as well as the scene.
+    # Carry its delayed percepts into each hypothesis, even though the
+    # current pixel contributes nothing to a text row.
+    previous = owner._delay_state('percept') if owner.percept_delay else None
+    extra = []
+    if previous is not None and previous[1].shape[1] == B:
+        live = previous[1].ne(0).any((1, 2)).nonzero().flatten().tolist()
+        extra = sorted(set(live).difference(rows))
+    inputs_now = [*rows, *extra]
+    projection = prepare_prime(owner, owner.nVectors, B, target.device) if field.primed is not None else None
     for level in levels.unique():
         with torch.no_grad():
             bank = basic.value_bank(level.expand(shape), addresses, registry=model.where_registry,
@@ -203,11 +214,16 @@ def _identified_pixels(model, field, place, levels):
                                     observed=torch.ones(shape, device=place.device, dtype=torch.bool))
             bank = replace(bank, rows=tuple(rows), codes=codes)
             values = basic.read_values(bank)[:, :, 0].reshape(len(rows), B, E, 2)
-            inputs = rows
+            if extra:
+                values = F.pad(values, (0, 0, 0, 0, 0, 0, 0, len(extra)))
+            inputs = inputs_now
             if owner.percept_delay:
-                values, inputs = owner.delayed_percepts(values, rows, publish=False, keep=False)
+                values, inputs = owner.delayed_percepts(values, inputs, publish=False, keep=False)
             expected = owner.order_zero_field(values, inputs, seats)
             expected = expected * valid[..., None, None]
+            if projection is not None:
+                hypothesis = replace(field, evidence=expected, where=where, primed=None)
+                expected = primed(owner, hypothesis, prepared_prime=projection).evidence
             distance = ((expected - target.detach()).square() * valid[..., None, None]).sum((0, 3))
             closer = distance < best
             unique = closer | (unique & (distance > best))
