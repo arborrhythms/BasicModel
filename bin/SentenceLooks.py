@@ -643,6 +643,22 @@ class Looks:
         buffer = LookBuffer(torch.where(pushing, -1, unit), percepts, activity, fragment, buffer.painted)
         return own, buffer, grammar, receipt, pushing, word, record
 
+    def _no_push(self, state, buffer):
+        """What :meth:`_push` returns of a round where no row pushes: the
+        rows that pushed (none), the unit each pushed (none) and the
+        fragment columns of the round's record."""
+        s = self._walk_state
+        unit, fragment = buffer[0], buffer[3]
+        pushing = torch.zeros_like(unit, dtype=torch.bool)
+        word = torch.full_like(unit, -1)
+        record = {}
+        if fragment is not None:
+            record = dict(fragment_kind=torch.full_like(fragment['kind'], -1),
+                          fragment=fragment['run'] & pushing[:, None])
+        elif s.fragments:
+            record = dict(fragment_kind=torch.full_like(word, -1), fragment=torch.zeros_like(state.known))
+        return pushing, word, record
+
     def _run_compose_loop(self):
         """Carry the reading, narrowed fields, the look's buffer, the grammar stack and arrival history through done."""
         from Attention import SentenceReading
@@ -702,7 +718,7 @@ class Looks:
         def body(*tensors):
             return _body(tensors)
 
-        def _body(tensors, *, has_word_rule=True, has_close_rule=True):
+        def _body(tensors, *, has_push=True, has_word_rule=True, has_close_rule=True):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = unpack(tensors)
             rounds, left, kind, rows, rule, pushing, tree = scheduled
             state = object.__new__(SentenceReading)
@@ -713,10 +729,16 @@ class Looks:
             turn = state.taken.reshape(1)
             # A row that pushes puts the unit its last look took on the
             # tree. It makes no look at this round.
-            own, buffer, grammar, receipt, pushing, word, pushed = self._push(
-                state, inputs, buffer, pushing, grammar, arrive)
-            inputs = inputs._replace(own=own)
-            receipts = tree_map(lambda column, value: column.index_copy(0, turn, value[None]), receipts, receipt)
+            if has_push:
+                own, buffer, grammar, receipt, pushing, word, pushed = self._push(
+                    state, inputs, buffer, pushing, grammar, arrive)
+                inputs = inputs._replace(own=own)
+                receipts = tree_map(lambda column, value: column.index_copy(0, turn, value[None]), receipts, receipt)
+            else:
+                # No row pushes at this round: the arrival is not run. The
+                # tree, the buffer and the bank stand, and the round's
+                # receipt, read only at a round that pushed, is not written.
+                pushing, word, pushed = self._no_push(state, buffer)
             before_look = inputs
             _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows),
                                                  dict(pushed, pushed=pushing, word=word),
@@ -799,13 +821,20 @@ class Looks:
             # Eager runs the same body round after round; the native loop
             # would trace the body even here, and nothing a round calls could
             # be watched as it runs.
-            while bool(condition(*result)):
+            while True:
                 scheduled, _, reading, _, _, _, _, _ = unpack(result)
                 took = scheduled[4] >= 0
                 closing = took & ~(s.live & ~reading[0]).any(-1)
-                has_word_rule, has_close_rule = torch.stack((
-                    (took & ~closing).any(), (took & closing).any())).tolist()
-                result = _body(result, has_word_rule=bool(has_word_rule), has_close_rule=bool(has_close_rule))
+                # One read of the device a round: whether any row looks,
+                # pushes, takes a rule at a word or at the close, or takes
+                # a tree operator (``condition``).
+                has_look, has_push, has_word_rule, has_close_rule, has_tree = torch.stack((
+                    scheduled[3].any(), scheduled[5].any(), (took & ~closing).any(), (took & closing).any(),
+                    (scheduled[6] >= 0).any())).tolist()
+                if not (has_look or has_push or has_word_rule or has_close_rule or has_tree):
+                    break
+                result = _body(result, has_push=bool(has_push), has_word_rule=bool(has_word_rule),
+                               has_close_rule=bool(has_close_rule))
                 rounds_run += 1
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, _, buffer = unpack(result)
         self._compose_rounds = scheduled[0]

@@ -1242,7 +1242,9 @@ def _shared_compose(model):
              torch.zeros(1, 2, dtype=torch.long), torch.full((1, 2), -1, dtype=torch.long),
              torch.ones(1, 2))
     from chunk_fixtures import from_stack
-    state = from_stack(*state)
+    # A place for each of the two entries and for each of their four closing
+    # rounds: a round's rule, unary or binary, leaves a node of its own.
+    state = from_stack(*state, nodes=6)
     choice = model.languageSpace.choose_operation(state, torch.tensor([True]), slots=1, sample=False)
     return state, choice
 
