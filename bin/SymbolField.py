@@ -16,20 +16,21 @@ class ProcessFocus(NamedTuple):
 
 def reduced_operand(owner, tree, language, application, lanes):
     """Evaluate a bound field subtree before the predictor's tensor round."""
-    from Extension import ConceptSet, DERIVED_RELATIONS, apply
+    from Extension import ConceptSet, DERIVED_RELATIONS, apply, scope_evidence
+    from FieldLogic import TRUTH_ACTION
     from Expectation import match_symbols
     from FieldProjection import at_order
     from Memory import STMChunks as Tree
     speech = language.parts_of_speech
-    names = [name for name in ('union', 'intersection', 'part', 'whole', *DERIVED_RELATIONS) if name in speech.operations]
+    names = [name for name in ('union', 'intersection', 'part', 'whole', *DERIVED_RELATIONS, *TRUTH_ACTION) if name in speech.operations]
     if not names:
         return None
     symbols = speech._operation_symbols[[speech.operations.index(name) for name in names]]
     rows = torch.arange(len(application.subject), device=application.subject.device)
     operators = tree[Tree.OPERATOR]
     root = application.subject
-    binary = (tree[Tree.CHILDREN][rows, root, 1] >= 0)
-    selected = application.bound & binary & (operators[rows, root] >= 0)
+    has_child = tree[Tree.CHILDREN][rows, root, 0] >= 0
+    selected = application.bound & has_child & (operators[rows, root] >= 0)
     selected = selected & torch.isin(operators[rows, root], symbols.to(operators.device))
     if not bool(selected.any()):
         return None
@@ -48,7 +49,13 @@ def reduced_operand(owner, tree, language, application, lanes):
             slot, returning = work.pop()
             name = lookup.get(int(operators[row, slot]))
             left, right = tree[Tree.CHILDREN][row, slot].tolist()
-            if name is not None and left >= 0 and right >= 0:
+            if name in TRUTH_ACTION and left >= 0 and right < 0:
+                if returning:
+                    operands.append(scope_evidence(operands.pop(), name))
+                else:
+                    work.extend(((slot, True), (left, False)))
+                continue
+            if name is not None and name not in TRUTH_ACTION and left >= 0 and right >= 0:
                 if returning:
                     second, first = operands.pop(), operands.pop()
                     held = apply(None, first, operation=name, owner=space)

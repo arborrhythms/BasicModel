@@ -399,3 +399,49 @@ def test_modified_verb_keeps_conditioned_process_until_noun_arrives():
     torch.testing.assert_close(stored[Tree.BUFFER][torch.arange(2), at], point)
     torch.testing.assert_close(stored[Tree.TRUTH][torch.arange(2), at], judged)
     assert (stored[Tree.ROWS][torch.arange(2), at] < 0).all()
+
+
+def test_predictor_reads_scoped_evidence_from_stm_children():
+    from OperatorStores import UNARY
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(4, 4, 4, hidden_dim=8)
+    owner.set_symbol_bank(torch.eye(4))
+    field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    names = ['pending', 'union', 'not', 'non', 'measure']
+    marks = torch.arange(10, 15)
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(operations=names, _operation_symbols=marks))
+    active = torch.ones(1, dtype=torch.bool)
+    stores = OperatorStores()
+
+    def apply_node(tree, name):
+        stores.open(tree)
+        kind = BINARY if name == 'union' else UNARY
+        stores.write(torch.zeros(1, 4), kind, present=active, operator=marks[names.index(name)][None])
+        return stores.close()
+
+    def read(operations):
+        tree = Tree.empty(1, 12, 4, percepts=1)
+        tree, _ = Tree.deposit(tree, torch.eye(4)[2:3], active, order=0)
+        tree = apply_node(tree, 'pending')
+        lanes = torch.zeros_like(tree[Tree.TRUTH])
+        for op in operations:
+            if isinstance(op, str):
+                tree = apply_node(tree, op)
+            else:
+                tree, slot = Tree.deposit(tree, torch.eye(4)[op:op+1], active, order=0)
+                lanes[0, slot] = torch.tensor([.8, .5] if op == 0 else [.6, .6])
+        field.source_lanes = lanes
+        inputs = []
+        with owner.word_predictor.register_forward_pre_hook(lambda module, args: inputs.append(args[2])):
+            field.anticipate(tree, language=language)
+        assert not inputs[0][0, 2:].any()
+        return inputs[0][0, :2]
+
+    torch.testing.assert_close(read([0, 'not']), torch.tensor([[.5, .8], [0., 0.]]))
+    torch.testing.assert_close(read([0, 'non']), torch.zeros(2, 2))
+    torch.testing.assert_close(read([0, 'measure']), torch.tensor([[.5, 0.], [0., 0.]]))
+    torch.testing.assert_close(read([1, 'not']), torch.tensor([[0., 0.], [.6, .6]]))
+    torch.testing.assert_close(read([1, 'measure']), torch.zeros(2, 2))
+    torch.testing.assert_close(read([0, 1, 'union', 'not']), torch.tensor([[0., .8], [0., .6]]))
+    torch.testing.assert_close(read([0, 'not', 1, 'union']), torch.tensor([[.5, 0.], [.6, 0.]]))

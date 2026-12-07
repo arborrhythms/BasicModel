@@ -6,7 +6,7 @@ operation nor a determiner searches a codebook for a similar vector.
 
 from dataclasses import dataclass
 import torch
-from FieldLogic import reduce
+from FieldLogic import TRUTH_ACTION, reduce
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,10 @@ CONTENT = frozenset(('pending', 'preposition', 'preposition_unary', 'surface', '
     'implies', 'focus', 'add', 'subtract', 'multiply', 'divide',
     'sum', 'product', 'synthesize',
     'isPart', 'isEqual', 'assertPart'))
+
+
+def scope_evidence(source, operation):
+    return ConceptSet(source.ids, reduce(source.values, operation=operation), source.missing)
 
 
 def combine(operands, operation):
@@ -297,8 +301,8 @@ def compose(operator, operands, context=None):
     if name == 'interpret':
         owner = context.owner if context.owner is not None else operator.owner
         return stored(owner,interpreted(owner,source,stream=context.stream))
-    if name in ('not', 'non', 'measure'):
-        return ConceptSet(source.ids, reduce(source.values, operation=name))
+    if name in TRUTH_ACTION:
+        return scope_evidence(source, name)
     if name == 'ask' and context.open:
         return ConceptSet(source.ids,torch.zeros_like(source.values),True)
     if name == 'null':

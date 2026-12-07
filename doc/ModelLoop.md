@@ -36,6 +36,8 @@ Each completed `cognize()` advances mental time once. It pumps CS and SS using t
 
 A modifier applied to a process returns the selected predictor units. STM can mark the completed modifier–verb phrase as pending again. Its operand round then uses those units to transform the noun. The initial process field has every unit eligible. The spatial noun and temporal process have different roles even when the same application rule visits both. [Nested application test](../test/test_item13_stm_prediction.py)
 
+A verb reads the two evidence lanes at each seat of its operand. For example, in `VP(not(union(A,B)))` the union completes before the lane exchange. In `VP(union(not(A),B))` only A's lanes are exchanged. The same subtree read handles `non` and explicit `measure` before the noun enters the selected predictor. [Scoped operand test](../test/test_item13_stm_prediction.py)
+
 An M0 can hold a point read from the resulting activity without a named symbol. Selecting a point and measuring a two-lane truth are distinct reads. A point alone cannot in general reconstruct all its witnesses. Erasmus can postpone measurement until the whole scoped expression has contributed its evidence. Reading the result of an action also requires the corresponding effect to have run.
 
 ### Grammar and runtime names
