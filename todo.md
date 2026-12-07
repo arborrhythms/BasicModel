@@ -60,9 +60,8 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
     journal keeps the operand’s occurrence and event across a close. Binary field rules
     enter the STM chooser only when the grammar declares `stm="field"`.
   - The pending process gate runs over a batch and has a CPU full-graph capture test.
-    Reduction against a standalone symbol bank also passes full-graph capture. When the
-    operand needs the conceptual hierarchy, the reducer stages sparse tree topology on
-    the host. Full-graph projection through learned definitions remains open.
+    Reduction against both a standalone symbol bank and learned conceptual hierarchy
+    definitions passes full-graph capture with eager parity (`test/test_item13_stm_prediction.py`).
   - The positional checkpoint and Sigma4 marker tests pass. Recalled naming consumes
     three generation steps per addressed operand (symbolize, interpret, terminal
     emission). The budget test checks both the last insufficient and first sufficient allowance.
