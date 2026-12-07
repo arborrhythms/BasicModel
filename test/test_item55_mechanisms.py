@@ -56,6 +56,10 @@ def _serial_read(tmp_path, clock=0, offset=0):
         issued.append(int(RowTime.encoder().decode_index(result)))
         return result
     patches.setattr(RowTime, 'present_stamp', issue_time)
+    # The loop forces no push: the reading is supplied here, each push and
+    # the first offered rule, so that the certificate has a kept reading.
+    from reading_fixtures import take_offered_rules
+    take_offered_rules(model, patches)
     try:
         programs = []
         for text in ('cat sat','cat ran'):
