@@ -50,8 +50,7 @@ These operations work on the meaning and grammatical structure of the material t
   - **`parts`** — Illuminate the parts, anteceedents, or things that imply a cognitive state.
   - **`wholes`** — Illuminate the wholes, consequents, or the things that are implied by a cognitive state.
   - **`implies`** — Build a conditional relation from an antecedent and a consequent. Its conceptual evaluation asks how far the antecedent is contained in the consequent.
-  - **`interpret`** — Follow the learned association from a sign to what it denotes in context. This lets a retained word serve as an operand by virtue of its meaning.
-  - **`name`** — During generation, select a learned sign for a referent. This supplies a word that can be emitted for the object the model has in mind
+  - **`interpret(symbolize(X))`** — The two operations of the relations above, taken on a concept the tree holds: `symbolize` finds the symbol that holds X, and `interpret` finds the other concept that symbol holds. From a word this is its object, which lets a retained word serve as an operand by virtue of its meaning; from an object it is its word, which supplies a word that can be emitted for the object the model has in mind. This replaces the separate `interpret` and `name` of earlier drafts (2026-12-06).
   - **`next`** — push(drop()), which takes the head of the tree and makes it the tail, and uses the rightmost branch of that new tail to be the new head. This is a no-op fo a tree with only
   - **`bind`** — Connect an open reference in a meaning to an accessible candidate in MTM. The result records the selected referent and the evidence for that choice.
   - **`ask`** — Turn a meaning into a question, carrying forward any roles still open. A completed question can request a subgoal or a memory search for an answer.

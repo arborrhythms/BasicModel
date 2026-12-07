@@ -614,9 +614,9 @@
           </symbols>
         </compose>
         <generate>
-          <operator>output</operator>
-          <operator>name</operator>
+          <operator>act</operator>
           <rule>interpret_argin1 = interpret.reverse(interpret_argout1)</rule>
+          <rule>symbolize_argin1 = symbolize.reverse(symbolize_argout1)</rule>
           <percepts>
             <rule>P = sigma.reverse(P)</rule>
           </percepts>

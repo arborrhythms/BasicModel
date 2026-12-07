@@ -20,7 +20,7 @@ def test_shared_stack_contract_allows_unary_until_the_deadline(tmp_path, monkeyp
     # mandatory word interpretation. It is the leaf's inverse, never a
     # chooser option, so the one choosable unary is still generic.
     unary = model.languageSpace._compose_unary_rules
-    assert [rule.method_name for rule in unary if not rule.mandatory] == ['generic']
+    assert [rule.method_name for rule in unary if not rule.mandatory] == ['generic', 'symbolize']
     assert [rule.method_name for rule in unary if rule.mandatory] == ['interpret']
 
     chooser = model.languageSpace._tree_layer(2).chooser

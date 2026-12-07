@@ -1,9 +1,9 @@
 """STM as one rooted tree for each row (item 1.4, sections 3.3 and 3.4).
 
 Each test is one bullet: the vine counted from the head with the newest at
-the end, the circle, the push and its drop with eight entries on the vine or
-every place held, a binary and a unary rule at the end of the vine, inorder reading, swap by content, the
-inverse of a unary, ``next`` round the circle, and the two resets.
+the end, the push and its drop with eight entries on the vine or
+every place held, a binary and a unary rule at the end of the vine, the leaves in preorder, swap by content, the
+inverse of a unary, the root, ``next`` and ``drop``, and the two resets.
 """
 from types import SimpleNamespace
 
@@ -44,7 +44,7 @@ def tokens(state, nodes):
 
 
 def read_order(state, row=0):
-    order = C.inorder(state)[row]
+    order = C.leaf_order(state)[row]
     return [int(state[C.ORDERS][row, n]) for n in order.tolist() if n >= 0]
 
 
@@ -64,18 +64,6 @@ def test_vine_counted_from_head_newest_at_end():
     assert tokens(state, [int(head[0]), int(C.at(state)[0])]) == [10, 12]
     assert int(state[C.STACK][0, C.at(state)[0]]) == 2
     assert read_order(state) == [10, 11, 12]
-
-
-def test_end_links_to_head_and_walk_comes_round():
-    state = three()
-    links = C.links(state)
-    end, head = C.at(state)[0], C.at(state, 2)[0]
-    assert int(links[0, end]) == int(head)
-    seen, node = [], int(head)
-    for _ in range(4):
-        seen.append(int(state[C.ORDERS][0, node]))
-        node = int(links[0, node])
-    assert seen == [10, 11, 12, 10]
 
 
 def test_push_drops_new_node_with_eight_on_the_vine():
@@ -130,7 +118,6 @@ def test_binary_rule_leaves_one_node_over_the_last_two():
     assert torch.equal(state[C.BUFFER][0, node], torch.ones(WIDTH))
     assert int(state[C.STACK][0, end]) == -1 and int(state[C.STACK][0, previous]) == -1
     assert read_order(state) == [10, 11, 12]
-    assert int(C.links(state)[0, node]) == int(C.at(state, 1)[0])
 
 
 def test_unary_rule_leaves_its_node_over_the_last_entry():
@@ -197,40 +184,70 @@ def test_swap_with_no_binary_node_changes_nothing():
     assert read_order(after) == [10, 11, 12]
 
 
-def test_next_walks_from_head_round_the_circle():
+def test_the_root_is_the_head_of_the_vine():
+    state = three(torch.tensor([True, False]))
+    root = C.root(state)
+    assert int(state[C.ORDERS][0, root[0]]) == 10
+    assert int(root[1]) == -1
+
+
+def test_next_puts_the_root_at_the_end_of_the_vine():
+    """``next`` is push(drop): the root leaves the head and stands at the
+    end, so a reader of the root meets each entry in turn and comes round."""
     state = three()
     gate = torch.tensor([True, False])
     seen = []
     for _ in range(4):
-        state = C.advance(state, gate)
-        seen.append(int(state[C.ORDERS][0, state[C.PLACE][0]]))
+        seen.append(int(state[C.ORDERS][0, C.root(state)[0]]))
+        state = C.next(state, gate)
     assert seen == [10, 11, 12, 10]
-    assert int(state[C.PLACE][1]) == -1
+    assert read_order(state, 0) == [11, 12, 10]
+    assert read_order(state, 1) == [10, 11, 12]
+    assert int(state[C.DEPTH][0]) == 3
 
 
-def test_next_follows_a_place_a_rule_took():
+def test_next_carries_the_root_with_what_is_under_it():
     state = three()
     gate = torch.tensor([True, True])
-    for _ in range(3):
-        state = C.advance(state, gate)
+    state = push(C.next(C.next(state, gate), gate), 13, gate)
+    # The vine reads 12, 10, 11, 13: a binary rule joins 11 and 13 at its end.
     state = C.apply_choice(state, choice(1, gate))
-    assert int(state[C.PLACE][0]) == int(C.at(state)[0])
-    state = C.advance(state, gate)
-    assert int(state[C.PLACE][0]) == int(C.at(state, 1)[0])
+    state = C.next(C.next(state, gate), gate)
+    assert read_order(state) == [11, 13, 12, 10]
+    assert int(state[C.DEPTH][0]) == 3
 
 
-def test_next_with_an_empty_tree_keeps_no_place():
-    state = C.advance(empty(), torch.tensor([True, True]))
-    assert state[C.PLACE].tolist() == [-1, -1]
+def test_next_with_one_entry_or_none_changes_nothing():
+    one = push(empty(), 10, torch.tensor([True, False]))
+    after = C.next(one, torch.tensor([True, True]))
+    assert all(torch.equal(a, b) for a, b in zip(after, one))
+
+
+def test_drop_removes_the_root_and_what_is_under_it():
+    state = three()
+    gate = torch.tensor([True, True])
+    state = C.apply_choice(state, choice(1, gate))
+    # The vine reads 10, then the node over 11 and 12.
+    state = C.next(state, gate)
+    held = int(C.held(state)[0].sum())
+    state = C.drop(state, torch.tensor([True, False]))
+    assert read_order(state, 0) == [10] and int(state[C.DEPTH][0]) == 1
+    assert int(C.held(state)[0].sum()) == held - 3
+    assert read_order(state, 1) == [11, 12, 10]
+
+
+def test_drop_with_an_empty_tree_changes_nothing():
+    state = C.drop(empty(), torch.tensor([True, True]))
+    assert int(C.held(state).sum()) == 0 and state[C.DEPTH].tolist() == [0, 0]
 
 
 def test_soft_reset_clears_the_tree():
     state = three()
     state = C.apply_choice(state, choice(1, torch.tensor([True, True])))
-    state = C.advance(state, torch.tensor([True, True]))
+    state = C.next(state, torch.tensor([True, True]))
     state = C.soft_reset_rows(state, torch.tensor([True, False]))
     assert int(C.held(state)[0].sum()) == 0 and int(state[C.DEPTH][0]) == 0
-    assert int(state[C.PLACE][0]) == -1 and int((state[C.READ][0] > 0).sum()) == 0
+    assert int((state[C.READ][0] > 0).sum()) == 0
     assert int(C.held(state)[1].sum()) == 4
 
 
@@ -335,3 +352,27 @@ def test_prefix_reads_each_operator_before_what_it_read():
 
 def test_prefix_of_an_empty_tree_is_empty():
     assert bool((C.prefix(empty()) == -1).all())
+
+
+def test_act_reads_the_root_and_paint_puts_it_beside_what_was_painted():
+    state = three()
+    gate = torch.tensor([True, True])
+    marks = torch.arange(state[C.PERCEPTS].shape[1])[None, :, None].expand_as(state[C.PERCEPTS]).to(state[C.PERCEPTS])
+    held = list(state)
+    held[C.PERCEPTS] = torch.where(C.held(state)[..., None], marks, -1)
+    state = tuple(held)
+    empty_reading = C.held_percepts(state, torch.zeros_like(C.held(state)))
+    painted = (*empty_reading, torch.zeros(2, dtype=torch.long))
+    first = int(C.root(state)[0])
+    painted = C.paint(painted, C.act(state, torch.tensor([True, False])))
+    assert painted[3].tolist() == [1, 0]
+    assert int(painted[0][0, 0, 0]) == first and bool((painted[0][0, 1:] < 0).all())
+    assert bool((painted[0][1] < 0).all())
+    state = C.next(state, gate)
+    second = int(C.root(state)[0])
+    painted = C.paint(painted, C.act(state, gate))
+    assert painted[3].tolist() == [2, 1]
+    assert painted[0][0, :2, 0].tolist() == [first, second]
+    assert int(painted[0][1, 0, 0]) == second
+    # The root is read and stays.
+    assert int(state[C.DEPTH][0]) == 3

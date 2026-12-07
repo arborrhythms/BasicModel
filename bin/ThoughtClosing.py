@@ -156,7 +156,7 @@ def close(model, fields, *, sentence, ready, images=None, pending=None, readings
         model._thought_image = None if images is None else images.get(row)
         try:
             options = {}
-            if readings and 'output' in model.grammatical_thoughts.executable_operation_ids:
+            if readings and 'act' in model.grammatical_thoughts.executable_operation_ids:
                 program = readings[row]
                 if program is not None:
                     tree = program.tree

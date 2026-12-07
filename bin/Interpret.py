@@ -67,6 +67,8 @@ def well_formed(language, actions, count, *, forced):
 def _read_leaves(language, actions, count, *, forced):
     from ParseForest import native
     parse = native(actions)
+    # The leaves a ``symbolize`` is above, each waiting for its ``interpret``.
+    symbolized = set()
     if parse is not None:
         readings = ['symbol' if forced else 'no_op'] * count
         heads = {}
@@ -78,9 +80,13 @@ def _read_leaves(language, actions, count, *, forced):
             children = parse.operands[at]
             leaf = heads[children[0]] if len(children) == 1 else None
             rule = (language._compose_binary_rules if kind == 1 else language._compose_unary_rules)[local]
-            if rule.method_name == 'interpret':
-                if leaf is None or readings[leaf] != 'no_op':
-                    raise ValueError('interpret requires an uninterpreted leaf')
+            if rule.method_name == 'symbolize':
+                if leaf is None or readings[leaf] != 'no_op' or leaf in symbolized:
+                    raise ValueError('symbolize requires an uninterpreted leaf')
+                symbolized.add(leaf)
+            elif rule.method_name == 'interpret':
+                if leaf is None or readings[leaf] != 'no_op' or leaf not in symbolized:
+                    raise ValueError('interpret requires a symbolized leaf')
                 readings[leaf] = 'symbol'
             elif rule.method_name == 'sign':
                 if leaf is None or readings[leaf] != 'symbol':
@@ -114,9 +120,13 @@ def _read_leaves(language, actions, count, *, forced):
         operands = stack[-arity:]
         del stack[-arity:]
         leaf = operands[0] if arity == 1 else None
-        if name == 'interpret':
-            if leaf is None or readings[leaf] != 'no_op':
-                raise ValueError('interpret requires an uninterpreted leaf')
+        if name == 'symbolize':
+            if leaf is None or readings[leaf] != 'no_op' or leaf in symbolized:
+                raise ValueError('symbolize requires an uninterpreted leaf')
+            symbolized.add(leaf)
+        elif name == 'interpret':
+            if leaf is None or readings[leaf] != 'no_op' or leaf not in symbolized:
+                raise ValueError('interpret requires a symbolized leaf')
             readings[leaf] = 'symbol'
         elif name == 'sign':
             if leaf is None or readings[leaf] != 'symbol':
@@ -191,6 +201,42 @@ class SignLayer(GrammarLayer):
         return word
 
 
+class Symbol(tuple):
+    """What ``symbolize`` finds: the symbol that holds ``source``, as the
+    concepts tied through it (a word and its objects, each reading the
+    other through its column) and the one it was reached from."""
+    __slots__ = ()
+
+    def __new__(cls, source, concepts):
+        return super().__new__(cls, (int(source), tuple(int(c) for c in concepts)))
+
+    source = property(lambda self: self[0])
+    concepts = property(lambda self: self[1])
+
+
+class SymbolizeLayer(GrammarLayer):
+    """A concept's symbol (the book's symbolization, from a concept to its
+    reference). The symbol is the concept's pass-through: the node holds
+    what is under it, and ``interpret`` above it reads the other concept
+    the symbol holds."""
+    rule_name = 'symbolize'
+    arity = 1
+    space_role = 'SS'
+    invertible = True
+    mandatory = False
+
+    def __init__(self, nInput=0, nOutput=0):
+        super().__init__(nInput=nInput, nOutput=nOutput)
+
+    def forward(self, concept):
+        return concept
+
+    compose = forward
+
+    def reverse(self, symbol):
+        return symbol
+
+
 class InterpretLayer(GrammarLayer):
     rule_name = 'interpret'
     arity = 1
@@ -248,6 +294,31 @@ class InterpretLayer(GrammarLayer):
     def lexical_identities(self):
         """The current object meanings and objectless forms that can emit."""
         return tuple(dict.fromkeys((*self.owner.definitions.object_ids, *self.objectless())))
+
+    def symbolize(self, concept):
+        """The symbol that holds ``concept``: the concepts that it reads and
+        that read it, each through its column, and itself. A word's are its
+        objects and an object's are its words; a concept tied to none is
+        alone in its symbol."""
+        concept, index = int(concept), self.owner.definitions
+        tied = index.objects(concept) if concept in index.word_ids else index.words(concept)
+        return Symbol(concept, (concept, *tied))
+
+    def interpret(self, symbol, *, batch=0, order=None):
+        """The concept ``symbol`` holds other than the one it was reached
+        from: a word's expected object (:meth:`preferred_objects`), an
+        object's word (the one it is said by where it has several). The
+        source itself where the symbol holds it alone, and ``None`` where
+        several remain."""
+        others = tuple(c for c in symbol.concepts if c != symbol.source)
+        if not others:
+            return symbol.source
+        if symbol.source in self.owner.definitions.word_ids:
+            others = self.preferred_objects(others, batch=batch, order=order)
+        else:
+            from PerceptCollections import said_by
+            others = said_by(self.owner, symbol.source, others)
+        return others[0] if len(others) == 1 else None
 
     def denotations(self, word):
         """All admitted objects of the word, without discarding lower orders."""
@@ -739,10 +810,11 @@ class InterpretLayer(GrammarLayer):
         if selected is not None:
             obj = cs.definitions.deref(word, selected=selected)
         else:
-            candidates = self.preferred(word, batch=batch, order=order)
-            if len(candidates) != 1:
+            if not self.denotations(word):
                 return None
-            obj = candidates[0]
+            obj = self.interpret(self.symbolize(word), batch=batch, order=order)
+            if obj is None:
+                return None
         if getattr(cs, '_online_learning_frozen', False):
             return obj
         if occurrence is not None:
@@ -867,13 +939,10 @@ class InterpretLayer(GrammarLayer):
                 raise ValueError('interpret reverse requires the owned word bank')
             width = word_atoms.shape[-1]
             return torch.cat((self.activate(word_atoms, presence, evidence=evidence), obj[..., width:]), -1)
-        if self.no_object(obj):
-            return int(obj)
-        from PerceptCollections import said_by
-        words = said_by(self.owner, obj, self.owner.definitions.words(int(obj)))
-        if len(words) != 1:
+        word = self.interpret(self.symbolize(obj))
+        if word is None or word == int(obj) and not self.no_object(obj):
             raise ValueError('object requires a lexical selection')
-        return words[0]
+        return word
 
     generate = reverse
 

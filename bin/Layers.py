@@ -2800,7 +2800,7 @@ class GrammarLayer(Layer):
                     self.meaning_basis = MeaningBasis(width,
                         reflections=int(TheXMLConfig.space('ConceptualSpace', 'verbBasisReflections')))
                 elif (self.rule_name and self.meaning_rule is None and
-                      self.rule_name not in ('interpret', 'bind', 'swap', 'focus',
+                      self.rule_name not in ('symbolize', 'interpret', 'bind', 'swap', 'focus',
                                              'and', 'or', 'marker')):
                     from MeaningKernels import LaneKernel
                     self.meaning_kernel = LaneKernel(width)

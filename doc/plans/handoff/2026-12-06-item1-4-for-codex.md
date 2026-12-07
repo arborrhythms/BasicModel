@@ -86,7 +86,13 @@ finished when this was written.
 | `test_item55_mechanisms.py::test_surface_inverses` | `KeyError: 'lesson_slot'` in `_native_step_comparison` | The test's own code reads a key the model no longer makes. |
 | `test_signal_router_scorer.py::test_scores_and_probabilities_match_explicit_enumeration` | `Tensor-likes are not close!` | Not in the 48-file set. Fails with `minimalWFF` on or off; I have not checked whether it predates step 1. |
 
-### 3.3 Not yours
+### 3.3 From item 1.3's merge
+
+| Test | First error | Notes |
+|---|---|---|
+| `test_item135_assessed_operators.py::test_assessed_operators_open_at_their_earned_age` | `{'attend', 'done', 'measure'} == {'attend', 'done'}` | The grammar's `measure` is opened by no row of `data/lessons/age-chart.json`. Which age opens it is item 1.3's or Alec's to say; report it, do not pick a row. |
+
+### 3.4 Not yours
 
 - `test_operators_final_b.py::test_forced_not_and_or_descend_and_snapshot_certificate`: a
   residual of about `1.5e-3` against `1e-12`. The nominated word's leaf has zeros in the

@@ -168,7 +168,7 @@ def emitted_meanings(episode):
     """Each executed production contributes its operand once, in execution order."""
     return tuple(record.result.evidence['emission'] for record in getattr(episode, 'records', ())
                  if record.kind == 'thought' and record.result is not None
-                 and record.result.semantic_id == 'output' and 'emission' in record.result.evidence)
+                 and record.result.semantic_id == 'act' and 'emission' in record.result.evidence)
 
 
 def thought_answer_meanings(selected):

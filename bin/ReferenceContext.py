@@ -464,7 +464,7 @@ def bind_content(mention, order, *, word_source, inputs, interpreter, chunks, ph
 
 def prepare_operands(window, identities, flags, positions, *, orders, rules, unary_rules,
                      bank, live, active, chunk_state=None, source=None, meaning_blocks=False,
-                     signable=None, interpretable=None, word_sources=None, word_inputs=None,
+                     signable=None, interpretable=None, symbolizable=None, word_sources=None, word_inputs=None,
                      word_interpreter=None):
     """Enumerate reference variants of each operation for one global softmax.
 
@@ -810,6 +810,11 @@ def prepare_operands(window, identities, flags, positions, *, orders, rules, una
         name = getattr(rule, 'method_name', None)
         if name == 'sign':
             valid = active & signable if signable is not None else torch.zeros_like(active)
+            options = [offer(window, identities, torch.zeros_like(valid), valid)]
+        elif name == 'symbolize':
+            # The symbol is the concept's pass-through: the node holds the
+            # word under it and its reference.
+            valid = active & symbolizable if not forced and symbolizable is not None else torch.zeros_like(active)
             options = [offer(window, identities, torch.zeros_like(valid), valid)]
         elif name == 'interpret':
             # Reading initially forces interpretation at admission. Lifting

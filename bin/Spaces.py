@@ -17420,6 +17420,15 @@ class ConceptualSpace(Space):
                     shapes=[list(t.shape) for t in fields], pointers=[t.data_ptr() for t in fields])
 
     @property
+    def symbolize(self):
+        operator = self.__dict__.get('_symbolize_operator')
+        if operator is None:
+            from Interpret import SymbolizeLayer
+            operator = SymbolizeLayer()
+            object.__setattr__(self, '_symbolize_operator', operator)
+        return operator
+
+    @property
     def sign(self):
         operator = self.__dict__.get('_sign_operator')
         if operator is None:

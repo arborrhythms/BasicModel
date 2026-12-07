@@ -777,7 +777,7 @@ def inverse_menu(language, parent, live, *, basis, basis_valid, priming=None,
     if hasattr(language, 'available_rules'):
         # The final action emits one terminal and pops its operand. A grammar
         # declaring output admits that action when the curriculum opens it.
-        output = (language.runs('output').reshape(1) if 'output' in getattr(language, 'generate_operators', ())
+        output = (language.runs('act').reshape(1) if 'act' in getattr(language, 'generate_operators', ())
                   else torch.ones(1, dtype=torch.bool, device=available.device))
         taught = torch.cat((language.available_rules('generate_binary'),
                             language.available_rules('generate_unary'), output))

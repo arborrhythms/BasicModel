@@ -359,7 +359,7 @@ def test_38a_every_word_is_read_once(tmp_path, monkeypatch):
     from test_item18_expect import read
     from taught_cut import taught_cut
     # The untaught row repeated ask after its first look.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push interpret')
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push symbolize interpret')
     # Each word's concept reads its own row: its weight there written at one
     # by hand (the model begins it at random), so that every word is found.
     from symbol_fixtures import brought_at_one
@@ -490,10 +490,10 @@ def test_38b_the_reading_lesson_by_grades(tmp_path, monkeypatch):
 
 def _language():
     """A grammar of one unary rule that takes a word as its operand
-    (``op``), beside interpret and sign."""
+    (``op``), beside symbolize, interpret and sign."""
     from types import SimpleNamespace
     rule = lambda name: SimpleNamespace(method_name=name)
-    return SimpleNamespace(_compose_unary_rules=(rule('interpret'), rule('sign'), rule('op')),
+    return SimpleNamespace(_compose_unary_rules=(rule('symbolize'), rule('interpret'), rule('sign'), rule('op')),
                            _compose_binary_rules=(rule('join'),))
 
 
@@ -506,16 +506,20 @@ def test_40_a_literal_enters_only_under_a_rule_that_takes_it():
     shift = lambda word: [0, -1, word]
     unary = lambda local, at=0: [2, local, at]
     binary = lambda local: [1, local, -1]
-    # Two words, the second uninterpreted and taken by the binary rule.
-    taken = torch.tensor([shift(0), unary(0), shift(1), binary(0)])
+    # Two words, the first symbolized and interpreted, the second
+    # uninterpreted and taken by the binary rule.
+    taken = torch.tensor([shift(0), unary(0), unary(1), shift(1), binary(0)])
     assert leaf_readings(language, taken, 2, forced=False) == ('symbol', 'no_op')
     assert well_formed(language, taken, 2, forced=False)
     # One word taken by the unary rule ``op`` as a literal.
-    assert well_formed(language, torch.tensor([shift(0), unary(2)]), 1, forced=False)
+    assert well_formed(language, torch.tensor([shift(0), unary(3)]), 1, forced=False)
     # One word that nothing takes: no formula.
     assert not well_formed(language, torch.tensor([shift(0)]), 1, forced=False)
-    # Interpreted, it stands as a symbol.
-    assert well_formed(language, torch.tensor([shift(0), unary(0)]), 1, forced=False)
+    # Symbolized and interpreted, it stands as a symbol.
+    assert well_formed(language, torch.tensor([shift(0), unary(0), unary(1)]), 1, forced=False)
+    # ``interpret`` reads only a leaf that ``symbolize`` is above.
+    with pytest.raises(ValueError, match='symbolized leaf'):
+        leaf_readings(language, torch.tensor([shift(0), unary(1)]), 1, forced=False)
 
 
 def test_41_silence_is_registered_and_in_no_grammar_file():
@@ -617,7 +621,7 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
     from reading_fixtures import SourceOrder
     from taught_cut import taught_cut
     # Repeated bind left no turn for the supplied unknown word.
-    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push interpret')
+    model = nominated_lesson(tmp_path, monkeypatch, cut=taught_cut(), rules='attend push symbolize interpret')
     try:
         # 33 (a).
         registry = model.where_registry

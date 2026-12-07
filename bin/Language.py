@@ -48,7 +48,7 @@ from collections import namedtuple as _namedtuple
 # IsEqualLayer, PartLayer) physically live in this module
 # below, after the Grammar singleton.
 from Layers import GrammarLayer
-from Interpret import InterpretLayer, SignLayer, SilenceLayer
+from Interpret import InterpretLayer, SignLayer, SilenceLayer, SymbolizeLayer
 from Layers import EqualLayer
 # true/false/swap/copy/area/luminosity/isaPart were parked in bin/Legacy.py
 # in the 2026-07-17 cleanup (documented-dormant ops, not in this algebra).
@@ -1257,7 +1257,7 @@ class Grammar:
         declared = section_dict.get('operator') or ()
         declared = (declared,) if isinstance(declared, str) else tuple(declared)
         names = tuple(str(name).strip() for name in declared)
-        unknown = [name for name in names if name not in ('attend', 'done', 'next')
+        unknown = [name for name in names if name not in ('attend', 'done', 'next', 'drop', 'act')
                    and re.fullmatch(r'Delimiter[1-9][0-9]*', name) is None]
         if unknown:
             raise ValueError(f'<compose> declares operators the compose loop does not have: {unknown}')
@@ -1267,7 +1267,7 @@ class Grammar:
         """Terminal actions offered by this generate grammar."""
         declared = section_dict.get('operator', ()) if isinstance(section_dict, dict) else ()
         names = (declared,) if isinstance(declared, str) else tuple(declared)
-        if any(name not in ('name', 'output') for name in names):
+        if any(name != 'act' for name in names):
             raise ValueError(f'unknown generate terminal operator in {names}')
         self.generate_operators = names
 
@@ -1462,9 +1462,8 @@ class Grammar:
                    'what': 'ask (open references) or query (LTM lookup)',
                    'lookup': 'query', 'chunk': 'synthesize; inverse analyze',
                    'true': 'isTrue', 'queryPart': 'isPart', 'queryEqual': 'isEqual',
-                   'quantize': 'all concepts are symbolized; symbolize/conceptualize are future work',
-                   'arma': 'sentenceExpectation and gain', 'expect': 'sentenceExpectation and gain',
-                   'symbolize': 'the existing concept code; this operation remains future work'}
+                   'quantize': 'all concepts are symbolized; conceptualize is future work',
+                   'arma': 'sentenceExpectation and gain', 'expect': 'sentenceExpectation and gain'}
         if implementation in retired:
             raise ValueError(f'{implementation} is retired; use {retired[implementation]}')
 
@@ -4474,19 +4473,45 @@ def _legacy_dispatch_method_name_for_rule(rule):
     return method
 
 
-def is_naming_rule(grammar, rule):
-    """True for the generate rule that the ``name`` operator runs.
+def is_reference_rule(grammar, rule):
+    """True for the generate rules ``symbolize`` and ``interpret`` of a
+    grammar that declares both.
 
-    Naming replaces a reference on the stack with the word that names it
-    and carries the idea unchanged. It fires no host layer, so it never
-    stands between a grammar and its default-only dispatch."""
-    return (rule.method_name == 'interpret'
-            and 'name' in grammar.generate_operators
+    ``symbolize`` replaces a reference on the stack with its symbol, and
+    ``interpret`` replaces a symbol with the other concept it holds: an
+    object's word. Each carries the idea unchanged and fires no host layer,
+    so neither stands between a grammar and its default-only dispatch."""
+    declared = {r.method_name for r in grammar.rules_downward}
+    return (rule.method_name in ('symbolize', 'interpret')
+            and {'symbolize', 'interpret'} <= declared
             and rule in grammar.rules_downward)
 
 
+class SymbolReference:
+    """``symbolize`` in a walk: the stack reference becomes its symbol and the idea is unchanged."""
+
+    @staticmethod
+    def generate(parent):
+        return parent
+
+    compose = generate
+
+    @staticmethod
+    def compose_extend(concept, *, context):
+        return concept
+
+    @staticmethod
+    def generate_extend(parent, symbol, *, context):
+        return (symbol,)
+
+    @staticmethod
+    def compose_blocks(kernel, operand, **kwargs):
+        return operand
+
+
 class NameReference:
-    """Naming replaces the stack reference with its word and carries the idea unchanged."""
+    """``interpret`` in a walk: the symbol on the stack becomes the other
+    concept it holds, an object's word, and the idea is unchanged."""
 
     @staticmethod
     def generate(parent):
@@ -4695,6 +4720,7 @@ def isa_part_op(child, parent, sigma=None):
 
 GRAMMAR_LAYER_CLASSES = {
     'add': AddLayer, 'subtract': SubtractLayer, 'multiply': MultiplyLayer, 'divide': DivideLayer,
+    'symbolize':    SymbolizeLayer,
     'interpret':    InterpretLayer,
     'sign':         SignLayer,
     'silence':      SilenceLayer,
@@ -6607,7 +6633,7 @@ def operator_scores(logits, cost):
 # fragment); one node on the vine (a unary rule, ``interpret``, a unary
 # thought operator, ``query``); two nodes on the vine (a binary rule, a binary
 # thought operator); a node a binary rule made (swap); a node in the tree
-# (a generate rule, ``output``, ``name``, ``next``); and a unit the row's last
+# (a generate rule, ``act``, ``name``, ``next``); and a unit the row's last
 # look took, not yet pushed, with room for its leaf (``push``).
 NEED_KINDS = (NEED_NOTHING, NEED_WORD, NEED_END, NEED_PAIR, NEED_BINARY_NODE, NEED_TREE,
               NEED_PENDING) = tuple(range(7))
@@ -6628,7 +6654,7 @@ STORE_STM, STORE_ACTIVATION, STORE_CONCEPTS, STORE_LTM, STORE_DISCOURSE, STORE_P
 # keeps its place in the tree; ``push`` puts the unit the last look took on
 # the tree as a leaf and lowers it in the activation; ``next`` moves the
 # row's place; ``done`` writes
-# nothing; a generate rule, ``output`` and ``name`` walk the tree. A thought
+# nothing; a generate rule, ``act`` and ``name`` walk the tree. A thought
 # operator declares the subsystems it writes (``Queries.THOUGHT_EXECUTORS``,
 # ``write_scope``), each read here as its store.
 RULE_WRITES = frozenset((STORE_STM, STORE_ACTIVATION))
@@ -6782,16 +6808,21 @@ class OperationSelectionLayer(nn.Module):
             self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
         self._active_only_rules = None
 
-    def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None):
+    def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None,
+                       tree_columns=None):
         """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
         columns of ``attend``, ``done`` and each fragment (``look_columns``),
         the table rows of the generate walk's choices (``generate_rows``,
         none where not given), the menu columns of the compose rules, the
         binary rules and then the unary ones (``rule_columns``; where not
         given the first columns, the layout before a language space names
-        its inventory), and the menu column of ``push`` (``push_column``;
-        a menu with none has no ``push`` on a round's choice)."""
+        its inventory), the menu column of ``push`` (``push_column``;
+        a menu with none has no ``push`` on a round's choice), and the menu
+        columns of the tree's operators, ``next``, ``drop`` and ``act``
+        (``tree_columns``; a menu with none has none of them on a round's choice)."""
         device = self._look_operator_rows.device
+        self.register_buffer('_tree_menu_columns', torch.as_tensor(
+            () if tree_columns is None else tree_columns, dtype=torch.long, device=device), persistent=False)
         self.register_buffer('_push_menu_column', torch.as_tensor(
             [] if push_column is None else [push_column], dtype=torch.long, device=device), persistent=False)
         if rule_columns is None:
@@ -7121,7 +7152,7 @@ class OperationSelectionLayer(nn.Module):
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
     def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, delimiter_context=None,
-                    prefix=None, rules=None, done_open=None, push_open=None):
+                    prefix=None, rules=None, done_open=None, push_open=None, tree_open=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7142,6 +7173,13 @@ class OperationSelectionLayer(nn.Module):
         the same menu. A round that takes it makes no look: the unit is put
         on the tree (the grammar's arrival). Not given, or on a menu with
         no ``push``, it is not on the round's choice.
+
+        ``tree_open`` ``[B, T]`` bool offers the tree's operators, ``next``,
+        ``drop`` and ``act`` (``LanguageSpace.TREE_OPERATORS``), each where the row's
+        tree has a root and the operator runs: the actions after ``push``,
+        each scored by its own column of the same menu. A round that takes
+        one makes no look. Not given, or on a menu with none, they are not
+        on the round's choice.
 
         ``rules`` ``[B, C]`` bool offers the compose rules, the binary rules
         and then the unary ones, each where the row's tree meets its need
@@ -7164,7 +7202,8 @@ class OperationSelectionLayer(nn.Module):
         teaching (``FragmentRead.complete``). Returns
         the choice: ``action``, ``attend`` ``[B]`` bool, ``looks`` (a look is
         made: attend or a fragment), ``fragment`` (``k``, ``-1`` where none),
-        ``push`` ``[B]`` bool,
+        ``push`` ``[B]`` bool, ``tree`` (the tree operator's place in
+        ``TREE_OPERATORS``, ``-1`` where none),
         ``eligible`` (more than one could be taken), ``probability`` of the
         action, ``proposal`` (the departure's inverse proposal, zero where
         none), ``logits`` and ``scores`` (every operator's, before what can
@@ -7205,6 +7244,15 @@ class OperationSelectionLayer(nn.Module):
                 # A push the path replays was offered on the path it replays.
                 push_legal = push_legal | (replay_action == pushes)
             legal = torch.cat((legal, push_legal[:, None]), -1)
+        trees = legal.shape[-1]
+        if tree_open is not None and self._tree_menu_columns.numel():
+            scores = torch.cat((scores, menu.index_select(-1, self._tree_menu_columns)), -1)
+            tree_legal = tree_open.to(legal.device)
+            if replay_action is not None:
+                # A tree operator the path replays was offered on the path it replays.
+                columns = torch.arange(tree_legal.shape[-1], device=legal.device)
+                tree_legal = tree_legal | (columns[None] == (replay_action - trees)[:, None])
+            legal = torch.cat((legal, tree_legal), -1)
         done_only = torch.arange(legal.shape[-1], device=legal.device) == 1
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
@@ -7217,11 +7265,12 @@ class OperationSelectionLayer(nn.Module):
             replay_action=replay, departure_eligible=legal, return_proposal=True)
         action = torch.where(valid, action, legal.long().argmax(-1))
         fragment = torch.where((action >= 2) & (action < looks), action - 2, -1)
-        push = (action == pushes) & (legal.shape[-1] > pushes)
+        push = (action == pushes) & (trees > pushes)
+        tree = torch.where(action >= trees, action - trees, -1)
         rule = torch.where((action >= looks) & (action < pushes), action - looks, -1)
         binary = rule < self.r_reduce
         return dict(action=action, attend=action.eq(0), looks=action.eq(0) | (fragment >= 0),
-                    fragment=fragment, push=push, eligible=eligible,
+                    fragment=fragment, push=push, tree=tree, eligible=eligible,
                     probability=probabilities.gather(1, action[:, None])[:, 0],
                     proposal=proposal, logits=logits, scores=scores, rule=rule,
                     rule_kind=torch.where(rule < 0, 0, torch.where(binary, 1, 2)),
@@ -7927,6 +7976,12 @@ class OperationSelectionLayer(nn.Module):
         passthrough π contract (Spaces._pi_for_pass dispatch), so the stack
         stays width D without resizing the layer."""
         implementation = getattr(op,'gl',op)
+        if getattr(implementation, 'rule_name', None) == 'interpret' and not torch.compiler.is_compiling():
+            # ``interpret`` is left uncompiled: its node holds what is under
+            # it until the tree is computed at ``done``
+            # (:func:`TreeEvaluation.compiled`). A forward compiled whole
+            # cannot compute the tree there and computes it here.
+            return x
         if grammar_context is not None and hasattr(implementation,'content_operand'):
             x = implementation.content_operand(x)
         def apply(value):
@@ -9164,12 +9219,12 @@ class SymbolSubSpace(SubSpace):
         # substrates (see ``_attach_per_space_syntactic_layer``), so
         # both old and new grammar names qualify for the bypass.
         # Implicit non-operational rules (epsilon, X -> X passthrough
-        # whose method_name is None) and the naming rule (which replaces a
-        # reference with its word and fires no host layer) don't disqualify
+        # whose method_name is None) and the reference rules (which replace a
+        # reference and fire no host layer) don't disqualify
         # the bypass.
         self._grammar_is_default_only = all(
             r.method_name is None or 'field' in r.operand_kinds or (
-                r.substrate and r.arity == 1) or is_naming_rule(grammar, r)
+                r.substrate and r.arity == 1) or is_reference_rule(grammar, r)
             for r in grammar.rules
         )
 
@@ -11137,6 +11192,7 @@ class SymbolSubSpace(SubSpace):
                 builtin_layers['pi'] = fold
                 builtin_layers['sigma'] = fold  # legacy alias
             if getattr(self, 'conceptualSpace', None) is not None:
+                builtin_layers['symbolize'] = self.conceptualSpace.symbolize
                 builtin_layers['interpret'] = self.conceptualSpace.interpret
                 builtin_layers['sign'] = self.conceptualSpace.sign
             negation = getattr(space, 'propositional_negation', None)
@@ -11883,11 +11939,11 @@ class LanguageSpace(nn.Module):
         # only the learned walk chooser is gated by outputInLoop.
         for offset, rule in enumerate(TheGrammar.rules_downward if width else ()):
             arity = len(str(rule.lhs).split(','))
-            if is_naming_rule(TheGrammar, rule):
-                # Naming puts the referenced word on the output in place of
-                # the reference; the idea it carries passes on unchanged.
-                naming = rule._replace(method_name='name', surface_name='name')
-                catalog[1].append((rule.space_role, offset, naming, NameReference()))
+            if is_reference_rule(TheGrammar, rule):
+                # A reference becomes its symbol, and a symbol the word it
+                # holds; the idea either carries passes on unchanged.
+                catalog[1].append((rule.space_role, offset, rule,
+                    SymbolReference() if rule.method_name == 'symbolize' else NameReference()))
                 continue
             if arity not in catalog or not rule.method_name or getattr(rule, 'mandatory', False):
                 # Lexicalization is the mandatory leaf inverse, not a chooser.
@@ -11947,8 +12003,9 @@ class LanguageSpace(nn.Module):
             setattr(self, f"_generate_{label}_names",
                     tuple(entry[2].method_name for entry in entries))
             setattr(self, f"_generate_{label}_rules", tuple(entry[2] for entry in entries))
-        self.name_action = next((len(catalog[2]) + i for i, entry in enumerate(catalog[1])
-                                 if isinstance(entry[3], NameReference)), None)
+        self.symbolize_action, self.name_action = (
+            next((len(catalog[2]) + i for i, entry in enumerate(catalog[1]) if isinstance(entry[3], kind)), None)
+            for kind in (SymbolReference, NameReference))
         keys = [self._generate_rule_key(entry[2], arity)
                 for arity in (2, 1) for entry in catalog[arity]] + [0]
         self._host_generate_rule_keys = tuple(self._generate_rule_key(entry[2], arity, surface=False)
@@ -11975,10 +12032,12 @@ class LanguageSpace(nn.Module):
     # The compose loop's two operators: ``attend`` (one look) and ``done``
     # (the sentence closes). Every model holds both.
     LOOK_OPERATORS = ('attend', 'done')
-    # The operators of the STM tree that are not rules: ``next`` moves a
-    # row's place one link on along the vine (:meth:`Memory.STMChunks.advance`).
-    # Every model holds it.
-    TREE_OPERATORS = ('next',)
+    # The operators of the STM tree that are not rules: ``next`` puts a
+    # row's root at the end of its vine (:meth:`Memory.STMChunks.next`),
+    # ``drop`` removes the root (:meth:`Memory.STMChunks.drop`) and ``act``
+    # paints the root's readings on the row's one output
+    # (:meth:`Memory.STMChunks.act`). Every model holds them.
+    TREE_OPERATORS = ('next', 'drop', 'act')
     # ``push`` puts the unit a row's last look took on its STM tree as a
     # leaf (the grammar's arrival). Every model holds it: a look writes
     # nothing to STM, and nothing reaches the tree but by ``push``
@@ -12022,7 +12081,7 @@ class LanguageSpace(nn.Module):
         grammar_names = tuple(rule.method_name for rules in groups for rule in rules)
         common = (*self.LOOK_OPERATORS, 'interpret', *(n for n in thoughts if isinstance(n, str)))
         kinds = tuple(name for name, _ in fragments)
-        base = tuple(n for n in grammar_names if n != 'name') + common
+        base = grammar_names + common
         names = tuple(dict.fromkeys((*base, *self.TREE_OPERATORS, self.PUSH_OPERATOR, *delimiters,
                                      *self.generate_operators, *kinds)))
         # Positional checkpoints from before operator names were saved.
@@ -12046,15 +12105,23 @@ class LanguageSpace(nn.Module):
                     and '-' + name not in listed and '-' + group not in listed)
         self.register_buffer('rule_available', torch.tensor(
             [runs(name) for name in names], dtype=torch.bool))
+        # The tree's operators in the loop (``TREE_OPERATORS``) run where
+        # each is named or opened by its age (:meth:`make_available`); ``*``
+        # does not name them. An untaught chooser offered them takes them in
+        # place of the next word, and with ``act`` always on offer a row
+        # whose ``done`` does not run never closes.
+        self.register_buffer('tree_available', torch.tensor(
+            [name in listed and '-' + name not in listed for name in self.TREE_OPERATORS], dtype=torch.bool))
         for label, rules in zip(('compose_binary', 'compose_unary', 'generate_binary', 'generate_unary'), groups):
             self.register_buffer(f'_{label}_availability', torch.tensor(
                 [names.index(rule.method_name) for rule in rules], dtype=torch.long), persistent=False)
         # The operators that can make an answer of several outputs: each
         # generate rule and each thought operator (:meth:`answers_once`).
+        # ``act`` is not one: it paints the one output.
         self.register_buffer('_answer_operators', torch.tensor(sorted(
-            {names.index(rule.method_name) for rules in groups[2:] for rule in rules}
-            | {names.index(name) for name in thoughts if isinstance(name, str)}
-            | {names.index(name) for name in self.generate_operators}), dtype=torch.long),
+            ({names.index(rule.method_name) for rules in groups[2:] for rule in rules}
+             | {names.index(name) for name in thoughts if isinstance(name, str)}
+             | {names.index(name) for name in self.generate_operators}) - {names.index('act')}), dtype=torch.long),
             persistent=False)
         # Each fragment's flag, its seat among the parts of speech and
         # whether its operation carries words up.
@@ -12081,7 +12148,7 @@ class LanguageSpace(nn.Module):
         keeps its row of the chooser's tool table, and ``attend``, ``done``
         and each fragment theirs; a name only the generate walk has takes the
         row of its first choice; every other operator (``interpret`` where no
-        compose rule has it, each thought operator, ``output``, the
+        compose rule has it, each thought operator, ``act``, the
         delimiters, ``next``) a row of its own."""
         binary = tuple(rule.method_name for rule in self._compose_binary_rules)
         unary = tuple(rule.method_name for rule in self._compose_unary_rules)
@@ -12185,7 +12252,8 @@ class LanguageSpace(nn.Module):
         columns = [names.index('attend'), names.index('done'), *(names.index(kind) for kind in kinds_of_fragments)]
         operations.configure_menu(rows, columns, torch.arange(choices) + tools + len(own),
                                   rule_columns=[names.index(name) for name in (*binary, *unary)],
-                                  push_column=names.index(self.PUSH_OPERATOR))
+                                  push_column=names.index(self.PUSH_OPERATOR),
+                                  tree_columns=[names.index(name) for name in self.TREE_OPERATORS])
 
     def needs(self, state, words_left, *, previous_unary=None, pending=None):
         """``[B, R]`` bool: the operators of :attr:`rule_names` on each row's
@@ -12269,6 +12337,8 @@ class LanguageSpace(nn.Module):
                 if name in slots:
                     flags[slots[name]] = saved[i]
             state_dict[key] = flags
+        # A checkpoint from before the tree's operators had their own flags.
+        state_dict.setdefault(prefix + 'tree_available', self.tree_available.clone())
         if hasattr(self, 'delimiter_binding'):
             for name, value in (('delimiter_binding.weight', self.delimiter_binding.weight),
                                 ('delimiter_effect', self.delimiter_effect)):
@@ -12315,6 +12385,14 @@ class LanguageSpace(nn.Module):
         """Raise one operator's running flag (the curriculum's step); an
         operator once running stays so."""
         self.rule_available[self.rule_names.index(name)] = True
+        if name in self.TREE_OPERATORS:
+            self.tree_available[self.TREE_OPERATORS.index(name)] = True
+
+    def tree_runs(self):
+        """``[T]`` bool: which of the tree's operators (``TREE_OPERATORS``)
+        the loop offers: those named in ``rulesAvailable`` or opened since
+        (:meth:`make_available`). A view of the flags."""
+        return self.tree_available
 
     def runs(self, name):
         """Whether the operator ``name`` runs: a 0-dim bool tensor, a view of
@@ -12324,7 +12402,7 @@ class LanguageSpace(nn.Module):
     def answers_once(self):
         """Whether a sentence's answer is one output (plan §9.12, §9.15): no
         generate rule and no thought operator runs, so there is no walk of
-        several outputs and no ``output`` thought to choose. Then the answer
+        several outputs and no ``act`` thought to choose. Then the answer
         is the conceptual field as it stands at ``done`` reversed once
         through the percept pyramid (:func:`Output.single_output`). A host
         read of the running flags; a forward compiled whole does not make
@@ -12613,7 +12691,7 @@ class LanguageSpace(nn.Module):
             orders = torch.where(live_positions >= 0, state[2], -1)
             from ChunkJournal import SOURCE, LEAVES
             from ClauseScope import ClauseScope
-            signable = interpretable = None
+            signable = interpretable = symbolizable = None
             word_sources = None
             if reference_scope.shape[-1] > LEAVES:
                 word_sources = reference_scope[:,:,SOURCE].gather(1, source)
@@ -12623,8 +12701,14 @@ class LanguageSpace(nn.Module):
                     getattr(getattr(self._reference_bank, 'interpreter', None), 'mandatory', True))
                 signable = ((leaf & forced) |
                             (scopes[..., 0].bitwise_and(ClauseScope.INTERPRETED_LEAF) != 0))
-                interpretable = leaf & (not forced)
-                scopes = torch.stack((scopes[..., 0] | torch.where(interpretable,
+                # ``symbolize`` is above a word and ``interpret`` above a
+                # ``symbolize``; until its ``interpret``, the word is a
+                # literal to every other rule.
+                flags = scopes[..., 0]
+                symbolizable = (leaf & (not forced) & (flags.bitwise_and(
+                    ClauseScope.SYMBOLIZED_LEAF | ClauseScope.INTERPRETED_LEAF) == 0))
+                interpretable = (scopes[..., 0].bitwise_and(ClauseScope.SYMBOLIZED_LEAF) != 0) & (not forced)
+                scopes = torch.stack((scopes[..., 0] | torch.where(symbolizable | interpretable,
                     ClauseScope.UNINTERPRETED_LEAF, 0), scopes[..., 1]), -1)
             binds = any(getattr(rule, 'method_name', None) == 'bind' for rule in self._compose_binary_rules)
             references = prepare_operands(window, scopes[..., 1], scopes[..., 0], positions,
@@ -12634,7 +12718,7 @@ class LanguageSpace(nn.Module):
                                           chunk_state=chunks, source=source, signable=signable,
                                           word_sources=word_sources, word_inputs=model.inputSpace if binds else None,
                                           word_interpreter=model._concept_owner().interpret if binds else None,
-                                          interpretable=interpretable,
+                                          interpretable=interpretable, symbolizable=symbolizable,
                                           meaning_blocks=any(getattr(getattr(op, 'gl', op), 'meaning_layout', None) is not None
                                               for op in self._tree_layer(2).ops),
                                           live=(buffer, reference_scope[..., 1], orders,

@@ -9,7 +9,7 @@ from nomination_fixtures import recurrent_interpretation
 def collection_model(tmp_path, monkeypatch, eager_reading):
     # During the alpha readings the untrained model repeated lift.
     yield from make_named_scalar_model(tmp_path, monkeypatch,
-        rules='attend push interpret name output')
+        rules='attend push symbolize interpret act')
 
 
 @pytest.mark.parametrize('value, belongs', [(1., True), (2., True), (3., True), (4., False)])

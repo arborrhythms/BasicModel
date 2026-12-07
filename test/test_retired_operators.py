@@ -1,32 +1,12 @@
-"""The unused binary symbolize carrier is retired (catalogue §3.4).
+"""Retired operators stay retired under every syntax (catalogue §3.4).
 
-The complete previous class/router/numerical tests are preserved in the
-operators receipt. Mean composition belongs to SumLayer; concept admission
-belongs to interpret and quantize remains a thought-only capability.
+Mean composition belongs to SumLayer; quantize remains retired.
 """
 import pytest
 import torch
 
 
-def test_binary_symbolize_has_no_class_export_or_dispatch_registration():
-    import Language
-    import Layers
-    assert not hasattr(Language, 'SymbolizeLayer')
-    assert not hasattr(Layers, 'SymbolizeLayer')
-    assert 'symbolize' not in Language.GRAMMAR_LAYER_CLASSES
-
-
-@pytest.mark.parametrize('face', ['compose', 'generate', 'thought'])
-def test_binary_symbolize_is_rejected_in_every_face(face):
-    from Language import Grammar
-    direction = {'compose': 'forward', 'generate': 'reverse', 'thought': 'thought'}[face]
-    with pytest.raises(ValueError, match='retired'):
-        Grammar()._fill_rule_list([], {'rule':
-            f'symbolize_argout1 = symbolize.{direction}(symbolize_argin1, symbolize_argin2)'},
-            face='thought' if face == 'thought' else None)
-
-
-@pytest.mark.parametrize('name', ['symbolize', 'what', 'true', 'lookup'])
+@pytest.mark.parametrize('name', ['what', 'true', 'lookup'])
 def test_legacy_syntax_does_not_restore_retired_operators(name):
     from Language import Grammar
     with pytest.raises(ValueError, match='retired'):
@@ -44,7 +24,7 @@ def test_implementation_alias_cannot_restore_retired_carrier():
     from Language import Grammar
     with pytest.raises(ValueError, match='retired'):
         Grammar()._fill_rule_list([], {'rule': {
-            '_': 'r_argout1 = r.forward(r_argin1, r_argin2)', 'implementation': 'symbolize'}})
+            '_': 'r_argout1 = r.forward(r_argin1, r_argin2)', 'implementation': 'chunk'}})
 
 
 def test_quantization_is_removed_from_declared_thought_capabilities():

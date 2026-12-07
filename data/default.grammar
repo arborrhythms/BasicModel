@@ -41,6 +41,8 @@
       <rule operands="field">F = intersection.forward(F)</rule>
       <rule operands="field">F = union.forward(F)</rule>
 
+      <rule head="argin1">symbolize_argout1 = symbolize.forward(symbolize_argin1)</rule>
+
       <rule>interpret_argout1 = interpret.forward(interpret_argin1)</rule>
       <rule>sign_argout1 = sign.forward(sign_argin1)</rule>
       <!-- Subsymbolic tier (C): continuous activations. -->

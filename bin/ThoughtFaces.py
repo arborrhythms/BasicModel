@@ -7,7 +7,7 @@ def pair(value=None, positive=0., negative=0., *, witnesses=(), **metadata):
                 witnesses=tuple(witnesses), **metadata)
 
 
-def output(context, arguments):
+def act(context, arguments):
     """Issue a production request for one held meaning."""
     from dataclasses import replace
     from Meaning import ConceptualMeaning

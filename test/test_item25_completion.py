@@ -456,38 +456,47 @@ def test_leaf_decisions_are_two_level_and_sign_is_available_at_known_words():
     active = torch.ones_like(ids, dtype=torch.bool)
     interpreter = InterpretLayer()
     rules = tuple(SimpleNamespace(method_name=name, arity=1, reference_roles=(), reference_modes=())
-                  for name in ('interpret', 'sign'))
+                  for name in ('symbolize', 'interpret', 'sign'))
     language = SimpleNamespace(_compose_binary_rules=(), _compose_unary_rules=rules)
     bank = ReferenceBank(torch.tensor([[12, 13]]), torch.tensor([[[1., 0.], [0., 1.]]]), active,
         ~active, x[:, 0], torch.tensor([False]), interpreter=interpreter,
         associations=torch.tensor([[7, 13]]), lexical_capacity=1, close_references=True)
 
-    def menu(signable, interpretable):
+    def menu(signable, interpretable, symbolizable=None):
         return prepare_operands(x, ids, torch.zeros_like(ids), torch.zeros_like(ids), orders=torch.zeros_like(ids),
             rules=(), unary_rules=rules, bank=bank, live=None, active=active,
-            signable=signable, interpretable=interpretable)
+            signable=signable, interpretable=interpretable,
+            symbolizable=~active if symbolizable is None else symbolizable)
 
     forced = menu(active, ~active)
-    assert forced['unary_valid'][0].tolist() == [[False, True], [False, True]]
+    assert forced['unary_valid'][0].tolist() == [[False, False, True], [False, False, True]]
     assert leaf_readings(language, torch.tensor([[0, -1, 0], [0, -1, 1]]), 2, forced=True) == ('symbol', 'symbol')
-    assert leaf_readings(language, torch.tensor([[0, -1, 0], [2, 1, -1], [0, -1, 1]]),
+    assert leaf_readings(language, torch.tensor([[0, -1, 0], [2, 2, -1], [0, -1, 1]]),
                          2, forced=True) == ('sign', 'symbol')
     interpreter.mandatory = False
+    # ``symbolize`` is offered above a word, and ``interpret`` above a
+    # ``symbolize``.
+    bare = menu(~active, ~active, active)
+    assert bare['unary_ops'] == (0, 1, 1, 2)
+    assert bare['unary_valid'][0].tolist() == [[True, False, False, False]] * 2
     optional = menu(~active, active)
-    assert optional['unary_ops'] == (0, 0, 1)
-    assert optional['unary_valid'][0].tolist() == [[True, False, False], [False, True, False]]
-    assert optional['unary_refs'][0, 0, 0, 0] == 13
+    assert optional['unary_valid'][0].tolist() == [[False, True, False, False], [False, False, True, False]]
+    assert optional['unary_refs'][0, 0, 1, 0] == 13
     assert leaf_readings(language, torch.tensor([[0, -1, 0], [0, -1, 1]]), 2, forced=False) == ('no_op', 'no_op')
     interpreted = menu(active, ~active)
     assert interpreted['unary_valid'][0, :, -1].all()
-    assert leaf_readings(language, torch.tensor([[0, -1, 0], [2, 0, -1], [2, 1, -1]]),
+    assert leaf_readings(language, torch.tensor([[0, -1, 0], [2, 0, -1], [2, 1, -1], [2, 2, -1]]),
                          1, forced=False) == ('sign',)
+    # A word under a ``symbolize`` alone is not yet interpreted.
+    assert leaf_readings(language, torch.tensor([[0, -1, 0], [2, 0, -1]]), 1, forced=False) == ('no_op',)
     with pytest.raises(ValueError, match='interpreted leaf'):
+        leaf_readings(language, torch.tensor([[0, -1, 0], [2, 2, -1]]), 1, forced=False)
+    with pytest.raises(ValueError, match='symbolized leaf'):
         leaf_readings(language, torch.tensor([[0, -1, 0], [2, 1, -1]]), 1, forced=False)
     with pytest.raises(ValueError, match='uninterpreted leaf'):
         leaf_readings(language, torch.tensor([[0, -1, 0], [2, 0, -1]]), 1, forced=True)
     scope = ClauseScope((), rules)
-    assert scope.unary_interpret.tolist() == [True, False]
+    assert scope.unary_interpret.tolist() == [2, 1, 0]
     assert InterpretLayer.mandatory and not SignLayer.mandatory and SignLayer.invertible
 
 
@@ -647,8 +656,8 @@ def test_no_op_keeps_the_form_then_binds_and_acquires_a_kind(monkeypatch, tmp_pa
         f.noun(form)
     before = owner.null_concept_read()
     owner.interpret.mandatory = False
-    reading = _optional_reading(f, ('change', ('surface', ('interpret', 'The'), ('interpret', 'dog')),
-                                   ('verb', ('interpret', 'went'), 'woof')))
+    reading = _optional_reading(f, ('change', ('surface', ('interpret', ('symbolize', 'The')), ('interpret', ('symbolize', 'dog'))),
+                                   ('verb', ('interpret', ('symbolize', 'went')), 'woof')))
     decisions = leaf_readings(f.language, reading.actions, len(reading.leaves), forced=False)
     assert decisions == ('symbol', 'symbol', 'symbol', 'no_op')
     word = owner.interpret.word_for_form('woof')
@@ -748,16 +757,17 @@ def test_compose_leaf_decisions_match_eager_and_compiled(tmp_path):
     from Memory import STMChunks as chunks
     from ChunkJournal import ChunkJournal, empty_scope, SOURCE, IDENTITY, WORD, LEAVES
     from ClauseScope import ClauseScope
-    from Interpret import InterpretLayer, SignLayer
+    from Interpret import InterpretLayer, SignLayer, SymbolizeLayer
     from Language import OperationSelectionLayer, LanguageSpace, _UnaryGrammarOpAdapter
     from ReferenceContext import ReferenceBank
     from operation_fixtures import selected_action
     from test_one_backward import receipt
     interpreter, sign = InterpretLayer(), SignLayer()
     rules = tuple(SimpleNamespace(method_name=name, arity=1, reference_roles=(), reference_modes=())
-                  for name in ('interpret', 'sign'))
+                  for name in ('symbolize', 'interpret', 'sign'))
     layer = OperationSelectionLayer(d_model=2, ops=(),
-        unary_ops=(_UnaryGrammarOpAdapter(interpreter), _UnaryGrammarOpAdapter(sign)))
+        unary_ops=(_UnaryGrammarOpAdapter(SymbolizeLayer()), _UnaryGrammarOpAdapter(interpreter),
+                   _UnaryGrammarOpAdapter(sign)))
     form, obj = torch.tensor([[.25, .75]]), torch.tensor([[.8, .2]])
     bank = ReferenceBank(torch.tensor([[13]]), obj[:, None], torch.tensor([[True]]),
         torch.tensor([[False]]), form, torch.tensor([False]), interpreter=interpreter,
@@ -788,9 +798,25 @@ def test_compose_leaf_decisions_match_eager_and_compiled(tmp_path):
         return LanguageSpace.choose_operation(owner, state, torch.tensor([True]), slots=1, reference_scope=scope)
 
     records = []
-    for forced, action, kind in ((True, 1, 2), (True, 4, 0), (False, 6, 0), (False, 0, 2)):
+    # Unforced, ``symbolize`` is the word's first step (action 0) and marks
+    # it; ``interpret`` (action 1) is legal on the marked word only.
+    interpreter.mandatory = False
+    state, scope = leaf(form, 7, 0)
+    with selected_action(layer, torch.tensor([1])), pytest.raises(RuntimeError, match='no legal alternative'):
+        choose(state, scope)
+    with selected_action(layer, torch.tensor([0])):
+        choice, refs, _, _ = choose(state, scope)
+    assert choice.kind.item() == 2 and choice.local_op.item() == 0 and refs[0, 0] == 7
+    assert torch.equal(choice.candidate, form), 'the symbol is the word passed through'
+    symbolized, _ = scope_owner.apply(scope, choice, 0)
+    assert symbolized[0, 0, 0].bitwise_and(ClauseScope.SYMBOLIZED_LEAF)
+    with selected_action(layer, torch.tensor([0])), pytest.raises(RuntimeError, match='no legal alternative'):
+        choose(state, symbolized)
+    for forced, action, kind in ((True, 2, 2), (True, 6, 0), (False, 8, 0), (False, 1, 2)):
         interpreter.mandatory = forced
         state, scope = leaf(obj if forced else form, 13 if forced else 7, 1 if forced else 0)
+        if not forced and kind == 2:
+            scope = symbolized
         with selected_action(layer, torch.tensor([action])):
             eager = choose(state, scope)
             compiled = torch.compile(choose, backend='eager', fullgraph=True)(state, scope)
@@ -803,7 +829,7 @@ def test_compose_leaf_decisions_match_eager_and_compiled(tmp_path):
                 updated, _ = scope_owner.apply(scope, choice, 0)
                 assert updated[0, 0, 0].bitwise_and(ClauseScope.INTERPRETED_LEAF)
             if forced and kind == 2:
-                assert choice.order.item() == 0 and choice.local_op.item() == 1
+                assert choice.order.item() == 0 and choice.local_op.item() == 2
         torch.testing.assert_close(eager[0].candidate, compiled[0].candidate, rtol=0, atol=0)
         records.append(dict(forced=forced, selected='sign' if forced and kind else
                             'symbol' if forced else 'interpret' if kind else 'no_op',
@@ -821,7 +847,7 @@ def test_optional_interpretation_keeps_the_pending_definition_path(monkeypatch):
     f = SentenceFixture(monkeypatch)
     f.noun('kind', order=1)
     f.cs.interpret.mandatory = False
-    reading = _optional_reading(f, ('part', ('interpret', 'Name'), ('interpret', 'kind')))
+    reading = _optional_reading(f, ('part', ('interpret', ('symbolize', 'Name')), ('interpret', ('symbolize', 'kind'))))
     clause = finish_clause(f.language, reading, registry=f.registry)
     resolver = f.cs.components.reference_close
     plan = resolver.preview(clause, context(resolver, ()))

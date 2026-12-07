@@ -722,7 +722,7 @@ Smaller items from the same discussion, none of them scheduled:
 "The operator rename can also be future work." Most of the renames have since
 been made (`synthesize`/`analyze`, `ask`, `query`, `isTrue`/`exist` as pairs,
 the one `attentionBudget`, and `focus`, `interpret`, `change`, `modifier`, `swap`,
-with `name` for `interpret`'s generate face), and the code reads a rule's
+with `interpret(symbolize(X))` for both a word's object and an object's word), and the code reads a rule's
 declared properties, never its name ([Language](Language.md#grammar)). What remains:
 
 | today | the new name | decided about it |

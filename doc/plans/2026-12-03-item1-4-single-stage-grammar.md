@@ -207,10 +207,12 @@ stack beside it and no slot held off it.
   one over it. So what a rule makes hangs to the left of the vine, the vine shortens by
   one for each binary rule, and a sentence wholly reduced is one node at the root: its
   idea.
-- **Order.** The tree is read inorder. Inorder gives the words in the order they were
-  read, whatever rules have been taken.
+- **Order.** The tree is read in preorder: root, then left, then right (corrected
+  2026-12-06 by Alec; this plan said "inorder", and where it still does below, read
+  preorder). The leaves so read are the words in the order they were read, whatever rules
+  have been taken.
 - **The idea.** There is one idea to generate from: the tree, from its root. Generate
-  walks it inorder.
+  walks it in preorder.
 - **Swap** exchanges the left and right of one node made by a binary rule. The node is
   chosen by content: the chooser's state is matched against each such node and the best
   match is taken (a score for each node, as `bind_menu` scores slots today).

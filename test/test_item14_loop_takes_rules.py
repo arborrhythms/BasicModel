@@ -73,7 +73,7 @@ def test_a_row_that_took_a_rule_stays_open(monkeypatch):
     left = torch.tensor([True, False, False])
     rules = torch.tensor([[True, True], [False, True], [False, False]])
     rounds = ComposeRounds.empty(key, 4, 4)
-    rounds, choice, rows, rule, push = rounds.choose(chooser, key, left, rules=rules,
+    rounds, choice, rows, rule, push, _ = rounds.choose(chooser, key, left, rules=rules,
                                                      replay_action=torch.tensor([2, 3, -1]))
     # Row 0 took the binary rule, row 1 the unary one; row 2 had nothing.
     assert rule.tolist() == [0, 1, -1] and not rows.any() and not push.any()
@@ -205,7 +205,7 @@ def test_done_is_the_one_end_of_a_rows_rounds(monkeypatch):
     # left, or a rule in a row with no turn left, is recorded as done.
     rounds = ComposeRounds.empty(key, 4, 4)
     turns_left = torch.tensor([True, False, True, False])
-    rounds, choice, rows, rule, push = rounds.choose(
+    rounds, choice, rows, rule, push, _ = rounds.choose(
         chooser, key, none, rules=rules, done_open=could_stop, open_rows=turns_left,
         replay_action=torch.tensor([0, 3, 3, 1]))
     assert not rows.any() and not push.any() and rule.tolist() == [-1, -1, 1, -1]

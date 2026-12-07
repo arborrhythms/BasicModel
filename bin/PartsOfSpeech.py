@@ -7,7 +7,7 @@ import math
 import torch
 from torch import nn
 
-FIXED_OPERATIONS = frozenset(('interpret', 'sign', 'bind', 'part', 'whole',
+FIXED_OPERATIONS = frozenset(('symbolize', 'interpret', 'sign', 'bind', 'part', 'whole',
     'equal', 'generic', 'implies', 'assertPart'))
 CLASS_CONTIGUITY_COSINE = math.cos(math.radians(15.))
 

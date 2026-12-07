@@ -119,7 +119,11 @@ def model_for(tmp_path, monkeypatch, rules=None, *, grammar=None, architecture_o
         grammar = {rule.method_name for group in groups for rule in group}
         fragments = {name for name, _ in language._fragment_kinds}
         for name in language.rule_names:
-            if (name not in grammar or name == 'interpret') and name != 'done' and name not in fragments:
+            # The tree's operators (``next``, ``drop``, ``act``) run where a
+            # test names them: an untaught chooser offered them takes them
+            # in place of the next word.
+            if ((name not in grammar or name in ('symbolize', 'interpret')) and name != 'done'
+                    and name not in fragments and name not in language.TREE_OPERATORS):
                 language.make_available(name)
     return model
 
