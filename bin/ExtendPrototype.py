@@ -334,10 +334,18 @@ class RoleSubspaces(nn.Module):
     def __init__(self, n_concepts: int):
         super().__init__()
         self.n_concepts = int(n_concepts)
-        # Deterministic orthogonal basis via QR so agent and patient never collide.
+        # Deterministic orthogonal basis via 2-pass Modified Gram-Schmidt so agent and patient never collide.
         gen = torch.Generator(device='cpu').manual_seed(0x1313)
         mat = torch.randn(2 * self.n_concepts, 2 * self.n_concepts, device='cpu', generator=gen)
-        q, _ = torch.linalg.qr(mat)
+        cols = []
+        for j in range(mat.shape[1]):
+            v = mat[:, j].clone()
+            for _ in range(2):
+                for u in cols:
+                    v = v - torch.dot(u, v) * u
+            nrm = v.norm()
+            cols.append(v / nrm.clamp_min(1e-12))
+        q = torch.stack(cols, dim=1)
         self.register_buffer('r_agent', q[: self.n_concepts, :].contiguous())
         self.register_buffer('r_patient', q[self.n_concepts :, :].contiguous())
 

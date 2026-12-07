@@ -141,10 +141,21 @@ class SparseDictionary(ColumnDictionary):
             next_column = score.argmax(-1, keepdim=True)
             selected = torch.cat((selected, next_column), -1)
             active = matrix[selected]
-            gram = active @ active.transpose(-1, -2)
-            ridge = torch.eye(step + 1, device=values.device, dtype=values.dtype) * 1e-6
-            coordinates = torch.linalg.solve(gram + ridge,
-                projected.gather(-1, selected).unsqueeze(-1)).squeeze(-1)
+            if getattr(self, 'naive', False):
+                gram = active @ active.transpose(-1, -2)
+                ridge = torch.eye(step + 1, device=values.device, dtype=values.dtype) * 1e-6
+                coordinates = torch.linalg.solve(gram + ridge,
+                    projected.gather(-1, selected).unsqueeze(-1)).squeeze(-1)
+            else:
+                from SigmaPi4 import cgls_solve_free
+                active_t = active.transpose(-1, -2)
+                coordinates = cgls_solve_free(
+                    lambda c: (c.unsqueeze(-2) @ active).squeeze(-2),
+                    lambda r: (r.unsqueeze(-2) @ active_t).squeeze(-2),
+                    values,
+                    steps=max(12, 2 * (step + 1)),
+                    damping=1e-6,
+                )
             sparse = F.softshrink(coordinates, self.prior_scale) * scales[selected]
             proposed = torch.zeros_like(projected).scatter(-1, selected, sparse)
             recovered = proposed @ matrix

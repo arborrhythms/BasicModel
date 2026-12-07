@@ -3147,8 +3147,31 @@ class Codebook(Tensor):
         if W is None or self.codebookSize == 0:
             return
         with torch.no_grad():
-            U, _, Vh = torch.linalg.svd(W, full_matrices=False)
-            W_ortho = U @ Vh
+            if getattr(self, 'naive', False):
+                U, _, Vh = torch.linalg.svd(W, full_matrices=False)
+                W_ortho = U @ Vh
+            else:
+                norm = W.norm()
+                if float(norm) == 0.0:
+                    W_ortho = W.clone()
+                else:
+                    X = W / norm
+                    m, n = X.shape
+                    if m <= n:
+                        eye = torch.eye(m, dtype=X.dtype, device=X.device)
+                        for _ in range(30):
+                            G = X @ X.T
+                            X = 0.5 * (3.0 * eye - G) @ X
+                            if not torch.compiler.is_compiling() and float((G - eye).abs().max()) < 1e-6:
+                                break
+                    else:
+                        eye = torch.eye(n, dtype=X.dtype, device=X.device)
+                        for _ in range(30):
+                            G = X.T @ X
+                            X = 0.5 * X @ (3.0 * eye - G)
+                            if not torch.compiler.is_compiling() and float((G - eye).abs().max()) < 1e-6:
+                                break
+                    W_ortho = X
             # ``replace_W`` handles both branches (Parameter
             # in-place ``.data.copy_`` and plain-tensor reassignment).
             self.replace_W(W_ortho)

@@ -70,9 +70,16 @@ def cgls_solve_free(matvec, rmatvec, b: torch.Tensor, *,
     trailing feature vectors ``[..., F]``, ``0`` for sparse ``[slots, ...]``
     columns solved independently along axis 0).
     """
-    eps = 1e-24 if b.dtype == torch.float64 else 1e-12
+    if b.shape[sum_dim] == 0:
+        out = rmatvec(b)
+        if x_mask is not None:
+            out = torch.where(x_mask, out, torch.zeros_like(out))
+        return out
+    eps = 1e-28 if b.dtype == torch.float64 else 1e-12
     damp = float(damping)
-    r = b
+    scale = b.detach().abs().amax(dim=sum_dim, keepdim=True)
+    safe_scale = torch.where(scale > 0, scale, torch.ones_like(scale))
+    r = b / safe_scale
     s = rmatvec(r)
     if x_mask is not None:
         s = torch.where(x_mask, s, torch.zeros_like(s))
@@ -96,6 +103,7 @@ def cgls_solve_free(matvec, rmatvec, b: torch.Tensor, *,
             beta = torch.where(gamma > eps, gamma_new / gamma.clamp_min(eps), torch.zeros_like(gamma))
             p = s_new + beta * p
             gamma = gamma_new
+    x = x * safe_scale
     if x_mask is not None:
         x = torch.where(x_mask, x, torch.zeros_like(x))
     return x
