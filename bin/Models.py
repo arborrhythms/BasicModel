@@ -22023,7 +22023,7 @@ class BasicModel(BaseModel):
                 def observe_compounds(stm, rows, field, compound_field, fork):
                     if exploit is not None:
                         rows=rows & (replay | (fork.selected & fork.joined))
-                    compound_field.observe(stm, rows,
+                    LiveConstituents.observe(compound_field, stm, rows,
                         None if field is None else field.support_window)
                 def word_step(path, latches, index, payload, *, field, symbol_field, compound_field, closing=False, reading=None, occupation=None, fork=fork, round_log=None,
                               taken=None, legal=None):
@@ -23776,25 +23776,24 @@ class BasicModel(BaseModel):
                 from torch.utils._pytree import tree_flatten, tree_unflatten
                 def _clone_fresh(obj):
                     leaves, spec = tree_flatten(obj)
-                    seen = set()
                     fresh = []
                     for v in leaves:
                         if torch.is_tensor(v):
                             v = v.clone()
-                        seen.add(id(v))
                         fresh.append(v)
                     return tree_unflatten(fresh, spec)
                 def _clone_return(inputs, outputs):
                     in_leaves, _ = tree_flatten(inputs)
-                    in_ids = {id(v) for v in in_leaves if torch.is_tensor(v)}
+                    # Tensor identity comparisons are resolved while tracing.
+                    # A nested graph's intermediate tensors have no Python id.
+                    seen = [v for v in in_leaves if torch.is_tensor(v)]
                     out_leaves, spec = tree_flatten(outputs)
-                    seen = set()
                     fresh = []
                     for v in out_leaves:
-                        if torch.is_tensor(v) and (id(v) in in_ids or id(v) in seen):
-                            v = v.clone()
                         if torch.is_tensor(v):
-                            seen.add(id(v))
+                            if any(v is other for other in seen):
+                                v = v.clone()
+                            seen.append(v)
                         fresh.append(v)
                     return tree_unflatten(fresh, spec)
                 inverse_prefix = (() if fork is None or fork.explore or fork.inverse_candidates is None

@@ -771,12 +771,14 @@ class Looks:
                              torch.where(took, torch.where(binary, rule, rule - chooser.r_reduce), 0))
                 # ``rounds`` stands after this round's choice.
                 column = (rounds.turn - 1).expand(len(took))
-                self._round_branch_hint = None if capturing else (has_word_rule, has_close_rule)
+                if not capturing:
+                    self._round_branch_hint = has_word_rule, has_close_rule
                 try:
                     advanced = take_round(only_rule, took, closing, word_at, column,
                                           (state.limit - column).expand(len(took)), *grammar)
                 finally:
-                    self._round_branch_hint = None
+                    if not capturing:
+                        self._round_branch_hint = None
                 if capturing:
                     active = took.any()
                     grammar = tree_map(lambda old, new: torch.where(active, new, old)
