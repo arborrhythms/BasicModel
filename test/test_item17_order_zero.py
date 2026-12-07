@@ -236,9 +236,13 @@ def test_the_order_zero_sigma_is_wired_and_not_penalized(lesson):
     assert sigma.nnz <= sigma.capacity
     assert any(p is sigma.value for p in owner.getParameters())
     keys = {key[key.index('order_zero.'):] for key in owner.state_dict() if 'order_zero.' in key}
-    # Its numbers (the weights and each entry's two coefficients of the
-    # contrary lane), its lists, and the input each concept's slot holds (its diagonal).
-    assert keys == {'order_zero.value', 'order_zero.contrary', 'order_zero.held', 'order_zero.table'}
+    # Its numbers (the weights, each entry's two coefficients of the
+    # contrary lane and its two of the evidence common to both piles), its
+    # lists, and the input each concept's slot holds (none: order zero is
+    # built without pivots).
+    assert keys == {'order_zero.value', 'order_zero.contrary', 'order_zero.common',
+                    'order_zero.held', 'order_zero.table'}
+    assert sigma.pivotless and bool((sigma.held < 0).all())
     for row in range(sigma.nOutput):
         assert len(sigma.inputs_read(row)) <= sigma.K
     print(dict(capacity=sigma.capacity, concepts=sigma.nOutput, rows=sigma.nInput,

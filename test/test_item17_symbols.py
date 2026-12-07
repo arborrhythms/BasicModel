@@ -373,9 +373,9 @@ def test_54bd_a_words_concept_reads_its_row_and_the_teacher_tells_the_sentences_
         taught = {}
         cost = ConceptSpread.look_cost
 
-        def kept_cost(owner, before, arrived):
+        def kept_cost(owner, before, arrived, **kwargs):
             taught.setdefault(model._reading_text, []).append(arrived[0, concepts, 0].tolist())
-            return cost(owner, before, arrived)
+            return cost(owner, before, arrived, **kwargs)
         monkeypatch.setattr(ConceptSpread, 'look_cost', kept_cost)
         def draw(valid, *, training):
             # The second word, unit 2, is omitted.
@@ -773,6 +773,14 @@ def _store_things(owner):
             for position, (row, column) in enumerate(zip(store._rows, store._cols))]
 
 
+def _stated_things(owner, row):
+    """What ``row`` states. With one symbol for each column
+    (``architecture.floatingSymbolsPerColumn``) its list also selects the
+    symbols nearest it, which it does not state."""
+    store = owner._concept_allocator.layer(0)
+    return [store.thing_of_column(column) for column in store.stated_columns(row)]
+
+
 def test_cert_a_a_column_of_the_store_is_a_symbol_the_bias_or_a_concept_one_step_back(lesson_at_start):
     """(a) The store's columns are a symbol for each concept row (symbol r
     for row r), then the bias, then, with the unit delay
@@ -892,8 +900,7 @@ def test_cert_d_green_things_collect_from_the_order_below():
     assert store.concept_of_row(raised) == ids[0] and cs.concept_id_at_row(raised) == ids[0]
     _, sigma, local = store.sigma_of(raised)
     assert sigma.inputs_read(local) == [felix] and sigma.diagonal(local) is not None
-    things = {thing for row, thing, _ in _store_things(cs) if row == green}
-    assert things == {('sym', raised), ('sym', cats)}
+    assert set(_stated_things(cs, green)) == {('sym', raised), ('sym', cats)}
     assert (table.of(ids[0]), table.of(ids[1])) == (felix, cats)
     inventory = torch.tensor([raised, cats, green])
 
@@ -927,13 +934,14 @@ def test_cert_e_a_symbol_of_two_constituents_reads_their_product_once():
     table.admit(symbol, ids[2], 1.)
     kind = rows[3]
     weigh(cs, cs.add_thing_edge(kind, ('sym', symbol)), 1.)
-    assert [thing for row, thing, _ in _store_things(cs) if row == kind] == [('sym', symbol)]
+    assert _stated_things(cs, kind) == [('sym', symbol)]
+    assert [thing for row, thing, _ in _store_things(cs) if row == kind].count(('sym', symbol)) == 1
     lanes = torch.tensor([[[.5, .2]], [[.8, .5]]])
     torch.testing.assert_close(table.read(lanes, ids[1:3], [symbol])[0, 0], torch.tensor([.4, .1]))
     view = store.bind(torch.tensor(rows[1:4]))
     seats = torch.tensor([[[.5, .2]], [[.8, .5]], [[0., 0.]]])
     torch.testing.assert_close(thing_lanes(view, seats)[0, 0], torch.tensor([.4, .1]))
-    assert len(view._things) == 1
+    assert view._things.count(('sym', symbol)) == 1
 
 
 def test_cert_f_nothing_is_one_to_one():
@@ -1043,7 +1051,8 @@ def test_batched_sigma_preserves_the_bound_field_and_its_gradients():
 
 def test_the_read_above_order_zero_goes_through_each_orders_sigma(monkeypatch):
     """The way up above order zero is each order's own Sigma, called once
-    for each order on every read."""
+    on every read for each order that holds an entry; an order with none
+    is not called."""
     cs, store, _, (word, cats, dogs, _, _) = _small_space()
     weigh(cs, cs.add_concept_edge(cats, word), .5)
     seen = []
@@ -1055,15 +1064,27 @@ def test_the_read_above_order_zero_goes_through_each_orders_sigma(monkeypatch):
     inventory = [word, cats]
     cs._concept_rung_presence(_member_lanes(cs, inventory, word, (.7, .2)), 1, 2,
                               inventory_rows=torch.tensor(inventory))
-    assert seen == list(store.orders)
+    assert seen == [sigma for sigma in store.orders if sigma.nnz] and len(seen) >= 1
 
 
-def test_cert_23d_above_order_zero_a_symbol_read_by_a_weight_below_zero_reads_its_pair_denied():
+def test_cert_23d_above_order_zero_a_symbol_read_by_a_weight_below_zero_reads_its_pair_denied(monkeypatch):
     """Certificate 23 (d): above order zero a kind reads a symbol's pair as
     one signed value, for less against, by a signed weight: at -1 (written
     by hand) it is denied, and a kind of presence and one of absence over
     one owner (each through a floating symbol of its own) are each other's
-    opposite."""
+    opposite. The floating-owner scheme
+    (``architecture.floatingSymbolsPerColumn`` above one) gives each kind
+    its own symbol; at one, the default, the two kinds would read one
+    symbol, whose slot one of them holds."""
+    import test_cs_sparse_weights
+    populate = test_cs_sparse_weights._populate_test_config
+
+    def floating(*args, **kwargs):
+        from util import TheXMLConfig
+        result = populate(*args, **kwargs)
+        TheXMLConfig.set('architecture.floatingSymbolsPerColumn', 4)
+        return result
+    monkeypatch.setattr(test_cs_sparse_weights, '_populate_test_config', floating)
     cs, store, ids, rows = _small_space()
     word, cats, dogs, green, _ = rows
     weigh(cs, cs.add_concept_edge(cats, word), 1., negated=True)
@@ -1262,6 +1283,8 @@ def test_the_weighted_read_is_the_plain_product_at_weights_of_one_and_learns_ano
     table = store.symbol_table
     table.admit(cats, ids[2], 1.)
     weigh(cs, cs.add_concept_edge(green, cats), 1.)
+    # Green reads only what it states.
+    only_stated(store, green)
     plain = NotLayer.difference(torch.tensor([.8 * .5, .1 * .2]))
     at_one, _, entry = _covered_read(cs, store, rows, 1.)
     torch.testing.assert_close(at_one[0], torch.tanh(plain), rtol=0, atol=1e-6)
