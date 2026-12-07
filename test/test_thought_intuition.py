@@ -280,7 +280,7 @@ def test_native_part_narrowing_and_pervasion_replay():
             owner.similarity_codebook.W[owner._concept_row_of(ref[1])].fill_(1.)
     store.append_relation(first[1], obj[1], truth_plus=.8, truth_minus=.4)
     store.append_relation(second[1], obj[1], truth_plus=.5, truth_minus=.9)
-    question = registry.form('isPart', obj, prop)
+    question = registry.form('part', obj, prop)
     result = pervasion(owner, question, work=QueryWorkBudget(256))
     assert result['evidence_kind'] == 'pervasion'
     assert evidence_pair(result['meaning']) == pytest.approx((.5,.4))
@@ -573,7 +573,7 @@ def test_exhausted_intuit_preserves_the_goal_without_depositing_its_request(budg
     from ThoughtStream import materialize, integrate
     from ThoughtChunks import stage
     model, registry, store, refs = setup()
-    goal = registry.form('isPart', refs[0], refs[1])
+    goal = registry.form('part', refs[0], refs[1])
     request = registry.form('intuit', goal)
     stm = model.conceptualSpace.stm
     before = tuple(value.clone() for value in stm.state)
@@ -619,7 +619,7 @@ def test_returned_intuition_proof_does_not_certify_an_unchanged_parent(source_pa
     from ThoughtReferences import with_slots, evidence_pair, open_slots
     from thought_fold import fold
     model, registry, store, (a, b, c) = world()
-    goal = registry.form('isPart', a, c)
+    goal = registry.form('part', a, c)
     goal = with_slots(replace(goal, role_refs=(None, goal.role_refs[1], None)),
         (('referent', 0), ('referent', 2)), pair=source_pair)
     chosen = []
@@ -700,7 +700,7 @@ def test_exhausted_ask_child_without_result_keeps_its_evidence(monkeypatch):
     from thought_fold import fold
     model, registry, store, (a, b, c) = world()
     pair = (.75, .25)
-    goal = registry.form('isPart', a, c)
+    goal = registry.form('part', a, c)
     goal = with_slots(replace(goal, role_refs=(None, goal.role_refs[1], None)),
                       (('referent', 0), ('referent', 2)), pair=pair)
     chosen = []
@@ -733,7 +733,7 @@ def test_nested_return_keeps_empty_proof_off_known_referent_fallback(dtype, monk
     model.shared_grammar.to(dtype=dtype)
     store.to(dtype=dtype)
     source_pair = (1., 0.)
-    goal = registry.form('isPart', a, known)
+    goal = registry.form('part', a, known)
     goal = with_slots(replace(goal, roles=goal.roles.to(dtype),
         role_refs=(None, None, known), sentence_kind='relation',
         bindings=dict(_chain_view=True, _unresolved_operands=((2, known),))),

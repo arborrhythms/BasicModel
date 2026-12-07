@@ -76,7 +76,13 @@ def _open_goal(model, registry, part, whole):
     model.symbolSpace.ltm_store = store
     store.append_relation(part[1], whole[1], truth_plus=1.)
     model.conceptualSpace._concept_allocator.singletons.add(whole[1])
-    return registry.form('isPart', whole, open_roles=('argin1',))
+    # ``part`` has no open-role form: the open question is a part description
+    # whose part referent is an open slot, read as that relation from LTM.
+    source = registry.form('part', part, whole)
+    opened = replace(source, role_refs=(None, source.role_refs[1], whole),
+                     role_mask=torch.tensor([False, True, True]),
+                     bindings={'_query_relation': 'part'})
+    return with_slots(opened, (('referent', 0),), pair=(0., 0.))
 
 
 def test_subgoal_carries_the_typed_child_result_into_the_answer(monkeypatch):
@@ -129,7 +135,7 @@ def test_typed_results_survive_resolve_and_reverse_without_execution(monkeypatch
     from What import What
     model, registry, memory, part, whole = _catalog_world()
     width = model.conceptualSpace.nDim  # the world's concept width (_D)
-    query = registry.form('isPart', part, whole)
+    query = registry.form('part', part, whole)
     if kind == 'set':
         query = _stored_query(model,registry,part,whole)
         from itertools import repeat

@@ -54,6 +54,18 @@ def world():
     return model, registry, store, refs
 
 
+def open_part(registry, reference, open_role):
+    """A part question whose operand at ``open_role`` (0 or 2) is unfilled.
+
+    The complete grammar's ``part`` has no executable open-role form; the
+    controller's own relation pattern declares the Part relation it asks.
+    """
+    from ThoughtStream import query_pattern
+    closed = registry.form('part', reference, reference)
+    left, right = (None, reference) if open_role == 0 else (reference, None)
+    return query_pattern(closed, 'part', left, right)
+
+
 def run(model, q, **kwargs):
     score = kwargs.pop("score", None)
     with model._query_boundary_scope((0,)):
@@ -98,7 +110,7 @@ def chain_world(monkeypatch):
 
 def test_chain_two_queries_one_conclusion_and_both_witnesses(monkeypatch):
     model,registry,store,(a,b,c),chosen=chain_world(monkeypatch)
-    result=run(model,registry.form('isPart',a,c),work_budget=64)
+    result=run(model,registry.form('part',a,c),work_budget=64)
     assert [r.operation for r in result.records if r.kind=='thought']==['query','query','infer','conclude']
     assert len(chosen)==3 and not open_slots(result.meaning)
     assert evidence_pair(result.meaning)==(1.,0.)
@@ -114,7 +126,7 @@ def test_chain_two_queries_one_conclusion_and_both_witnesses(monkeypatch):
 
 def test_open_references_and_bound_surface_are_independent_of_thinking(monkeypatch):
     model,registry,store,(a,b,c)=world()
-    q=registry.form('isPart',a,c)
+    q=registry.form('part',a,c)
     assert open_slots(q)==() and not has_open_slots(q)
     bound=replace(with_slots(q,(),pair=(1.,0.)))
     assert not open_slots(bound)
@@ -123,7 +135,7 @@ def test_open_references_and_bound_surface_are_independent_of_thinking(monkeypat
     assert not run(model,bound).records
     relation=question(replace(q,role_refs=(a,None,c)),(('relation',1),))
     assert open_slots(relation)==(('relation',1),)
-    referent=registry.form('isPart',a,open_roles=('argin2',))
+    referent=open_part(registry,a,2)
     assert open_slots(referent)==(('referent',2),)
 
 
@@ -132,9 +144,9 @@ def test_conclude_gate_and_exhaustion_question(monkeypatch):
     def illegal(*args,**kwargs):return None
     monkeypatch.setattr(model,'_choose_selected_thought_action',illegal)
     with pytest.raises(ValueError,match='conclude'):
-        run(model,registry.form('isPart',a,open_roles=('argin2',)),work_budget=16)
+        run(model,question(open_part(registry,a,2)),work_budget=16)
     model._end_finished_selected_thought_episodes()
-    result=run(model,registry.form('isPart',a,open_roles=('argin2',)),work_budget=0)
+    result=run(model,question(open_part(registry,a,2)),work_budget=0)
     assert has_open_slots(result.meaning)
     assert result.records[0].kind == 'begin' and result.records[-1].kind == 'finish'
 
@@ -198,7 +210,7 @@ def test_nested_ask_shares_budget_but_recall_returns_no_binding(monkeypatch):
     model.conceptualSpace.add_whole(a[1],b)
     store.append_relation(a[1],b[1],truth_plus=1.)
     store._concept_owner()._concept_allocator.singletons.add(b[1])
-    child=registry.form('isPart',b,open_roles=('argin1',))
+    child=open_part(registry,b,0)
     outer=registry.form('ask',child)
     from meaning_fixtures import replay_thought_plan
     from itertools import chain, repeat
@@ -250,7 +262,7 @@ def test_modus_ponens_requires_premise_and_implication_witnesses(monkeypatch):
     from ThoughtStream import query_pattern
     memory = model._what_memory()
     attach(memory, model.conceptualSpace.stm)
-    goal = registry.form('isPart', p, q)
+    goal = registry.form('part', p, q)
     memory.begin_thought_episode(goal, work_budget=128, opened_by_chooser=True)
     premise_read = invoke(model, registry, registry.form('query', query_pattern(goal, 'truth', store.occurrence_of(source), None)))
     rule_read = invoke(model, registry, registry.form('query', query_pattern(goal, 'implies', p, q)))
@@ -438,7 +450,7 @@ def event_world(positions):
         sentence=store.append_meaning(meaning,evidence=(.8,.1))
         events[index]=store.occurrence_of(sentence)
     store.append_relation((OCCURRENCE,events[0][-1]),(OCCURRENCE,events[1][-1]),truth_plus=1.)
-    return model,registry,store,events,registry.form('isPart',a,b)
+    return model,registry,store,events,registry.form('part',a,b)
 
 
 @pytest.mark.parametrize('positions,known', [((1,2),True),((2,1),False)])
@@ -522,7 +534,7 @@ def test_null_binder_candidate_survives_native_journal_and_closing(mode):
 def test_thought_nested_writer_is_restricted_and_preflights_capacity():
     from ThoughtStream import write
     model,registry,store,(a,b,c)=world()
-    child=registry.form('isPart',a,b)
+    child=registry.form('part',a,b)
     parent=registry.form('ask',child)
     with pytest.raises(ValueError, match='multi-role thought'):
         write(model,parent,row=0)

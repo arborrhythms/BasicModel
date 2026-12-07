@@ -80,7 +80,8 @@ def test_memory_attention_is_bounded_metered_and_row_local():
     model.symbolSpace.what_memory = memory
     store = model.symbolSpace.ltm_store = LTM0(16, capacity=16)
     from ThoughtReferences import with_slots
-    question = registry.form('isPart', whole, open_roles=('argin1',))
+    from test_item6_2_thinking import open_part
+    question = open_part(registry, whole, 0)
     fact = __import__("Meaning").ConceptualMeaning.from_description(question.roles[0])
     store.append_meaning(fact,  trust=.8)
     private = store.append_meaning(replace(fact, roles=fact.roles + 30))

@@ -14,6 +14,15 @@ from ThoughtReferences import bindings, evidence_pair, has_open_slots, open_slot
 from What import What, WhatAnswer
 
 
+def _open_whole(registry, part, whole):
+    """A part question whose whole is an open referent; ``part`` itself has
+    no executable open-role form."""
+    closed = registry.form('part', part, whole)
+    opened = replace(closed, role_refs=(part, closed.role_refs[1], None),
+                     role_mask=torch.tensor([True, True, False]))
+    return with_slots(opened, (('referent', 2),), pair=(0., 0.))
+
+
 @pytest.mark.usefixtures('taught_models')
 def test_native_every_completed_field_reaches_the_chooser(tmp_path, monkeypatch, eager_reading):
     import ThoughtClosing
@@ -64,7 +73,7 @@ def test_closed_first_decision_records_only_a_chosen_episode(monkeypatch, openin
     from test_normal_thought_controller import _catalog_world
     from meaning_fixtures import replay_first_choice
     model, registry, memory, part, whole = _catalog_world()
-    value = registry.form('isPart', part, whole)
+    value = registry.form('part', part, whole)
     assert not has_open_slots(value)
     replay_first_choice(model, monkeypatch, 0 if opening else -1)
     with model._query_boundary_scope((0,)):
@@ -82,8 +91,8 @@ def test_closed_first_decision_records_only_a_chosen_episode(monkeypatch, openin
 def test_open_first_menu_keeps_the_search_rule(monkeypatch):
     from test_normal_thought_controller import _catalog_world
     from meaning_fixtures import replay_thought_plan
-    model, registry, memory, part, _ = _catalog_world()
-    value = registry.form('isPart', part, open_roles=('argin2',))
+    model, registry, memory, part, whole = _catalog_world()
+    value = _open_whole(registry, part, whole)
     def plan(root, active, actions, **kwargs):
         if memory.thought_state().work_spent == 0:
             assert None not in actions
@@ -222,8 +231,8 @@ def test_expectation_spares_exactly_the_structural_open_roles(opened):
 def test_public_open_field_uses_the_same_controller(monkeypatch):
     from test_normal_thought_controller import _catalog_world
     from meaning_fixtures import replay_thought_plan
-    model, registry, memory, part, _ = _catalog_world()
-    value = registry.form('isPart', part, open_roles=('argin2',))
+    model, registry, memory, part, whole = _catalog_world()
+    value = _open_whole(registry, part, whole)
     def plan(root, active, actions, **kwargs):
         return None if None in actions else next(a for a in actions if a.semantic_id == 'query')
     replay_thought_plan(model, monkeypatch, plan)
@@ -239,10 +248,10 @@ def test_whole_path_opening_fork_can_keep_zero_work_without_history(monkeypatch)
     from test_normal_thought_controller import _catalog_world
     from meaning_fixtures import replay_thought_plan
     model, registry, memory, part, whole = _catalog_world()
-    value = registry.form('isPart', part, whole)
+    value = registry.form('part', part, whole)
     candidates = ThoughtStream.candidates
     monkeypatch.setattr(ThoughtStream, 'candidates', lambda *a, **k:
-        tuple(item for item in candidates(*a, **k) if item.semantic_id == 'isPart')[:1])
+        tuple(item for item in candidates(*a, **k) if item.semantic_id == 'part')[:1])
     replay_thought_plan(model, monkeypatch, lambda root, active, actions, **kwargs:
         actions[0] if memory.thought_state() is None else None)
     model.train()

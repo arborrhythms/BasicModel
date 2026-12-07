@@ -25471,7 +25471,15 @@ class BasicModel(BaseModel):
                 self._end_finished_selected_thought_episodes()
 
     def _public_query_meaning(self, query, *, row=0):
-        """Convert an explicit legacy typed request, never natural language."""
+        """Convert an explicit typed request into its registered grammatical
+        VP, never natural language.
+
+        Part reads the grammar's ``part`` relation; an open side has no
+        executable form there and is refused by the registry (its neighbours
+        are a taxonomy read). Truth reads LTM evidence for the completed
+        description through ``query``. Equality names ``equal``, which a
+        grammar that withholds it (§27.1) refuses as unregistered.
+        """
         from reasoning import QuerySpec, KIND_IS_PART, KIND_IS_EQUAL, KIND_IS_TRUE
         if not isinstance(query, QuerySpec):
             raise TypeError("public reasoning requires a completed ConceptualMeaning")
@@ -25485,13 +25493,13 @@ class BasicModel(BaseModel):
                 ("argin1", query.left), ("argin2", query.right)) if value is None)
             arguments = tuple(value for value in (query.left, query.right)
                               if value is not None)
-            return registry.form("isPart", *arguments, open_roles=opened,
+            return registry.form("part", *arguments, open_roles=opened,
                                  polarity=query.desired_polarity)
         if query.predicate == KIND_IS_EQUAL:
-            return registry.form("isEqual", query.left, query.right,
+            return registry.form("equal", query.left, query.right,
                                  polarity=query.desired_polarity)
         if query.predicate == KIND_IS_TRUE:
-            return registry.form('isTrue', query.left, polarity=query.desired_polarity)
+            return registry.form('query', query.left, polarity=query.desired_polarity)
         raise ValueError("unsupported typed grammatical query")
 
     @torch.no_grad()

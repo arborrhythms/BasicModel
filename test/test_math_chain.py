@@ -313,7 +313,7 @@ def test_thought_menu_checks_open_reference_types_before_choice():
     from Memory import STM0
     ADDRESS_DOMAIN = STM0.address_domain
     model, registry, memory, part, whole = _catalog_world()
-    root = registry.form('isPart', part, whole)
+    root = registry.form('part', part, whole)
     # An existing statement occurrence is a valid closed relation operand,
     # but the open taxonomy face requires a native concept endpoint.
     source = replace(root, role_refs=(('ltm', ADDRESS_DOMAIN, 12345),

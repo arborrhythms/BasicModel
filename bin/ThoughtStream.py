@@ -55,7 +55,7 @@ def relation(registry, meaning):
         name = registry.signature_for(meaning, verify_reference=False).operation.semantic_id
     except (TypeError, ValueError):
         return bindings(meaning).get('_query_relation')
-    return {'isPart': 'part', 'isEqual': 'equal'}.get(name)
+    return {'part': 'part', 'isPart': 'part', 'isEqual': 'equal'}.get(name)
 
 
 def query_pattern(goal, kind, left, right, values=None, excluded=()):
@@ -345,8 +345,7 @@ def integrate(registry, goal, result, records, *, stm, work=None):
             positive = min(strength, frame['evidence'][0])
             if next_point == target and positive > 0:
                 return fill(goal, dict(support_true=positive, support_false=0.),
-                            witnesses=proof, operation='isPart' if kind == 'part' else
-                            'isEqual' if kind == 'equal' else 'infer')
+                            witnesses=proof, operation=kind if kind in ('part', 'equal') else 'infer')
             if positive > 0:
                 pending.append((next_point, proof, positive))
     return goal

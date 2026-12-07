@@ -125,12 +125,14 @@ def test_catalog_refinement_preserves_selected_polarity_and_semantic_metadata(mo
 
 def test_selected_boundary_query_records_one_episode_and_its_actual_work():
     model, registry, memory, part, whole = _world()
-    question = registry.form("isPart", part, whole)
+    question = registry.form("part", part, whole)
+    from Layers import Ops
+    expected = float(Ops.part(registry._payload(part), registry._payload(whole), scalar=True))
 
     with model._query_boundary_scope((0,)):
         result = model.run_selected_thought(question, row=0, work_budget=16)
 
-    assert result.evidence["support_true"] == 1
+    assert result.evidence["support_true"] == pytest.approx(expected)
     assert result.meaning.role_refs == question.role_refs
     assert not __import__("ThoughtReferences").open_slots(result.meaning)
     assert result.work.spent == memory.thought_state().work_spent
@@ -139,9 +141,9 @@ def test_selected_boundary_query_records_one_episode_and_its_actual_work():
     ordinary = [record for record in records if record.kind != "cutoff"]
     assert [record.kind for record in ordinary] == [
         "begin", "thought", "thought", "finish"]
-    assert [record.operation for record in ordinary[1:3]] == ["isPart", "conclude"]
+    assert [record.operation for record in ordinary[1:3]] == ["part", "conclude"]
     assert ordinary[1].meaning.role_refs == question.role_refs
-    assert ordinary[-1].support_true == 1
+    assert ordinary[-1].support_true == pytest.approx(expected)
     assert memory.thought_state().finished
     memory.end_what_episode()
 
@@ -149,17 +151,17 @@ def test_selected_boundary_query_records_one_episode_and_its_actual_work():
 def test_selected_history_retains_the_typed_checked_result_through_restore():
     """The one history owner keeps the actual checked result, not a summary."""
     model, registry, memory, part, whole = _world()
-    question = registry.form("isPart", part, whole)
+    question = registry.form("part", part, whole)
 
     with model._query_boundary_scope((0,)):
         selected = model.run_selected_thought(question, row=0, work_budget=16)
 
     executed = next(
         record for record in selected.records
-        if record.kind == "thought" and record.operation == "isPart")
+        if record.kind == "thought" and record.operation == "part")
     stored = executed.result
     assert stored is not None
-    assert stored.semantic_id == selected.result.semantic_id == "isPart"
+    assert stored.semantic_id == selected.result.semantic_id == "part"
     assert stored.result_kind == selected.result.result_kind == "concept"
     assert stored.request is not selected.result.request
     assert not stored.request.roles.requires_grad
@@ -172,9 +174,9 @@ def test_selected_history_retains_the_typed_checked_result_through_restore():
     restored.load_thought_extras(memory.thought_extras())
     replayed = next(
         record for record in restored.thought_history()
-        if record.kind == "thought" and record.operation == "isPart")
+        if record.kind == "thought" and record.operation == "part")
     assert replayed.result is not None
-    assert replayed.result.semantic_id == "isPart"
+    assert replayed.result.semantic_id == "part"
     assert replayed.result.result_kind == "concept"
     assert not replayed.result.request.roles.requires_grad
 
@@ -228,7 +230,7 @@ def test_what_subgoal_descends_executes_returns_and_causally_carries_evidence(mo
     from QueryWork import QueryWorkBudget
 
     from meaning_fixtures import unsupported
-    inner = registry.form('isPart', part, last)
+    inner = registry.form('part', part, last)
     inner = unsupported(replace(inner, role_refs=(part, None, last),
         bindings={'_query_relation': 'part'}), (('relation', 1),))
     prior = memory.begin_thought_episode(inner, work_budget=2)
@@ -404,7 +406,10 @@ def test_normal_controller_policy_sees_all_mandatory_roles_and_gets_credit():
         changed = replace(question, roles=roles)
         assert not torch.equal(first, chooser.thought_logits(question, (question, changed)))
         assert not torch.equal(first, chooser.thought_logits(changed, (question, question)))
-    unary = registry.form('isPart', whole, open_roles=('argin1',))
+    # ``part`` has no open-role form: a part question with its part slot open.
+    closed = registry.form('part', part, whole)
+    unary = replace(closed, role_refs=(None, closed.role_refs[1], whole),
+                    role_mask=torch.tensor([False, True, True]))
     padding = unary.roles.clone()
     padding[0].fill_(99.)
     torch.testing.assert_close(chooser.thought_logits(unary, (unary,)),

@@ -309,7 +309,8 @@ def test_intuition_may_answer_and_retired_face_is_absent():
 
 def test_question_thought_menu_offers_built_intuit(monkeypatch):
     model, registry, store, refs = world()
-    question = registry.form('isPart', refs[0], open_roles=('argin2',))
+    from test_item6_2_thinking import open_part
+    question = open_part(registry, refs[0], 2)
     observed = []
     choose = model._choose_selected_thought_action
     def inspect(root, active, actions, **kwargs):
@@ -363,7 +364,7 @@ def test_worked_token_property_line_queries_backward_and_forward_then_replays(mo
     model, registry, store, (token, kind, prop) = world()
     membership = store.append_relation(token[1], kind[1], truth_plus=.7, truth_minus=.2)
     rule_row = store.append_relation(kind[1], prop[1], truth_plus=.9, truth_minus=.3)
-    goal = registry.form('isPart', token, prop)
+    goal = registry.form('part', token, prop)
     goal = with_slots(replace(goal, bindings={'_query_relation': 'part',
         '_forward_references': ((0, token),)}), (('referent', 0),))
     selected = []
@@ -509,7 +510,7 @@ def test_chain_integration_reads_the_execution_workspace_in_an_unshared_model():
             _rule_row=frame['occurrence'], _rule_kind='part', _evidence_kind='retrieval'))
         put(execution_space.stm, with_slots(value, (), pair=(.7, 0.)), row=0)
         witnesses.append(frame['occurrence'])
-    goal = with_slots(registry.form('isPart', a, c), (), pair=(0., 0.))
+    goal = with_slots(registry.form('part', a, c), (), pair=(0., 0.))
     result = ThoughtResult('ask', 'conceptual-subgoal', 'idea', 'unverified',
         registry.form('ask', goal), MappingProxyType({}))
     resolved = integrate(registry, goal, result, (), stm=execution_space.stm)

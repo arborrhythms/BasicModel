@@ -81,11 +81,11 @@ def test_copula_fills_the_addressed_open_column_without_a_word_alias():
 
 @pytest.mark.parametrize('supported', [True, False])
 def test_one_empty_region_query_permits_conclude_and_only_source_mints(monkeypatch, supported):
-    from test_item6_2_thinking import world, run
+    from test_item6_2_thinking import world, run, open_part
     model, registry, store, (a,b,c) = world()
-    root = registry.form('isPart', a, open_roles=('argin2',))
+    root = open_part(registry, a, 2)
     root = with_slots(replace(root,
-        bindings={'_formation_records': ({'role':2, 'choice':'open', 'probability':.25},),
+        bindings={**bindings(root), '_formation_records': ({'role':2, 'choice':'open', 'probability':.25},),
                   '_source_evidence':(1.,0.) if supported else (0.,0.)}),
         (('referent',2),), pair=(1.,0.) if supported else (0.,0.))
     chosen=[]
