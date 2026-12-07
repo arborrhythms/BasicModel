@@ -30,6 +30,7 @@ OPERAND_REFRESH = PRE_REFRESH + 6
 IDEA_WRITES = OPERAND_REFRESH + 6
 BIND_READ = IDEA_WRITES + 18
 PENDING_CUE = BIND_READ + 3
+CUE_PENDING, CUE_APPLIED = 1, 2
 RECORD_WIDTH = PENDING_CUE + 1
 
 
@@ -431,7 +432,9 @@ class ChunkJournal(nn.Module):
         # SOURCE is one-based for operations and negative for shifted words.
         source = left[:, SOURCE]
         marked = chunks.gather(records[:, :, PENDING_CUE], (source - 1).clamp(0, records.shape[1]-1)[:, None])[:, 0]
-        application = pair & rule[:, 12].bool() & (source > 0) & marked.eq(1) & (right[:, IDENTITY] >= 0)
+        application = pair & rule[:, 12].bool() & (source > 0) & marked.eq(CUE_PENDING) & (right[:, IDENTITY] >= 0)
+        # Reopening a completed VP binds its previous participant as the object.
+        curried = active & rule[:, 11].bool() & (source > 0) & marked.eq(CUE_APPLIED)
         sentence = sentence | application
         event = event | application
         subject = torch.where(application, right[:, IDENTITY],
@@ -442,11 +445,13 @@ class ChunkJournal(nn.Module):
         obj = torch.where(sentence, obj, head[:, OBJECT])
         verb = torch.where(sentence, verb, head[:, VERB])
         parent[:, IDENTITY] = torch.where(event, subject, parent[:, IDENTITY])
-        parent[:, OBJECT] = torch.where(event, obj, parent[:, OBJECT])
+        parent[:, OBJECT] = torch.where(curried, left[:, IDENTITY], torch.where(event, obj, parent[:, OBJECT]))
         parent[:, VERB] = torch.where(event, verb, parent[:, VERB])
         parent[:, RESOLVED] = torch.where(sentence, right[:, RESOLVED], parent[:, RESOLVED])
         origin = torch.where(sentence, column + 1, origin)
         parent[:, EVENT] = torch.where(event, column + 1, torch.where(reset, 0, parent[:, EVENT]))
+        parent[:, EVENT] = torch.where(curried, 0, parent[:, EVENT])
+        origin = torch.where(curried, 0, origin)
         parent[:, ORIGIN] = origin
         parent[:, TIMELINE], parent[:, MODAL], parent[:, UNLOWERED] = timeline, modal, unlowered
         result_kind = torch.where(rule[:, 7].bool(), 5, torch.where(rule[:, 5].bool(), 4, 2))
@@ -492,7 +497,7 @@ class ChunkJournal(nn.Module):
         state, restored = cls._publish_core(state, subject, torch.zeros_like(timeline),
             publication_value(1, operands, candidate, prior_values),
             post & (left[:, TIMELINE] == 0) & ~later_actual, percept_band, witness=True)
-        suppress = (post | wrapped) & (head[:, EVENT] > 0)
+        suppress = (post | wrapped | curried) & (head[:, EVENT] > 0)
         mask = suppress[:, None] & (rec_pos == head[:, EVENT, None] - 1)
         suppressed_col = torch.where(mask, 1, records[:, :, 11]).unsqueeze(-1)
         records = torch.cat((records[:, :, :11], suppressed_col, records[:, :, 12:]), -1)
@@ -515,8 +520,9 @@ class ChunkJournal(nn.Module):
             torch.cat((restored, torch.ones_like(prior[:, None]), prior[:, None]), -1),
             torch.cat((opened, joined_kind[:, None], torch.full_like(prior[:, None], -1)), -1),
             torch.cat((updated, result_kind[:, None], torch.full_like(prior[:, None], -1)), -1)), 1)
+        cue_state = torch.where(application, CUE_APPLIED, rule[:, 11])
         record = torch.cat((record, previous[:, PRE_REFRESH:PRE_REFRESH + 6],
-                            refresh.reshape(batch, 6), writes.reshape(batch, 18), bind_read, rule[:, 11:12]), -1)
+                            refresh.reshape(batch, 6), writes.reshape(batch, 18), bind_read, cue_state[:, None]), -1)
         records = chunks.write(records, column, record, valid)
         base, ended = ClauseScope._apply_core(
             scope[:, :, :2], cs_binary, cs_unary, cs_binary_det, cs_unary_det,

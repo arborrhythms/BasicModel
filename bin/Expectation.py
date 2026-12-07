@@ -557,9 +557,14 @@ class SymbolRead:
     observed_mask: object = None
     orders: object = None
 
+    # Candidate eligibility is independent of both evidence lanes.
+    eligibility: object = None
+
     def gains(self, values, occupied=None, lanes=None, *, identities=None, orders=None):
         """A content view of exact raw identities, never a write to their carrier."""
-        if self.strength == 0.:
+        if self.eligibility is False:
+            return values.new_zeros(values.shape[:-1])
+        if self.strength == 0. and self.eligibility is None:
             return values.new_ones(values.shape[:-1])
         index, matched = match_symbols(self.keys, values, identities=identities, bank_ids=self.identities,
             key_orders=self.orders, value_orders=orders)
@@ -574,7 +579,10 @@ class SymbolRead:
             actual = torch.where(known[..., None], factual, actual)
         field = gain_field(actual, expected, strength=self.strength,
             epsilon=self.epsilon, saturation=self.saturation)
-        return torch.where(matched & occupied, field.gain, 1.)
+        gain = torch.where(matched & occupied, field.gain, 1.)
+        if self.eligibility is not None:
+            gain = gain * torch.where(matched & occupied, self.eligibility.gather(1, index), 0.)
+        return gain
 
 
 @dataclass(frozen=True)

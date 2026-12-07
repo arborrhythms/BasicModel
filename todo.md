@@ -528,7 +528,7 @@ Standing rules:
      operators so the available operations and their effects match the specification.
      The phase inventory is checked against the live grammar and chooser in
      `test_run_loop_inventory_matches_complete_grammar_and_chooser`. The run loop now records
-     the distinct operand roles of `verb`, `change` and `modifier` and the measured evidence formula.
+     the measured evidence formula. Pending and compound carry the cue and operand roles.
    - **Integrated language design (2026-12-04).** The shared account of predictor selection,
      modifiers, learned modal operations, measured semantic M0 and episodic replay is in the
      [NP and VP learning proposal](doc/plans/2026-12-04-new-proposal-for-language.md).
@@ -536,7 +536,11 @@ Standing rules:
      predicts the selected participant’s symbols at T1 from its state at T0. Keep the noun
      hierarchy at one time. Test automatic application on a held-out noun–verb pairing by
      changing the verb or the selected participant and reading the predicted symbols from
-     the field. Use item 1.2’s solve-free verb factorization for the inversion comparison.
+     the field. The lamp regression now compares all four forecasts from complete-grammar
+     utterances and their supplied STM trees, then clears the binding. A separate journal
+     regression checks both participant orders in a curried transitive clause. Learned
+     transitive forecasts from held-out utterances remain to be tested.
+     Use item 1.2’s solve-free verb factorization for the inversion comparison.
    - **To consider before implementation: verbs as operations**, moved from item 1.4 (Alec,
      2026-11-29: "The 'verbs as operations' part of this item should move to 1.3, as its work may
      change the way that verbs work"; [the item 1.4

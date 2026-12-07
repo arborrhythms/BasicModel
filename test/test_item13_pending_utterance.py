@@ -69,6 +69,7 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
 
 
 def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkeypatch, eager_reading):
+    torch.manual_seed(19)
     # This lesson supplies successive looks in text order, the taught word
     # cut, and three demonstrations. All grammar operations compete at evaluation.
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, input_width=32,
@@ -150,7 +151,40 @@ def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkey
 
         with monkeypatch.context() as patch, predictor.register_forward_hook(record_forecast, with_kwargs=True):
             patch.setattr(predictor, 'illuminate', record_cue)
-            result = torch.cat([utter(command)[3] for command in commands])
+            from Memory import STMChunks as Tree
+            from SymbolField import SymbolField
+            supplied, results = [], []
+            anticipate = SymbolField.anticipate
+
+            def capture_tree(field, state, **options):
+                previous_count = len(captures)
+                anticipate(field, state, **options)
+                if len(captures) > previous_count:
+                    supplied.append((tuple(t.detach().clone() for t in state),
+                                     None if field.source_lanes is None else field.source_lanes.clone()))
+
+            patch.setattr(SymbolField, 'anticipate', capture_tree)
+            for command in commands:
+                supplied.clear()
+                _, _, seats, result = utter(command)
+                tree, lanes = supplied[-1]
+                probe = SymbolField(expectation, strength=0., epsilon=1e-6, saturation='clip')
+                probe.source_lanes = lanes
+                focus = probe.focus_process(tree, language)
+                assert focus.bound.all() and focus.addressed.all()
+                with torch.no_grad():
+                    anticipate(probe, tree, language=language, application=focus)
+                torch.testing.assert_close(probe.pending[1][:, seats].sigmoid(), result, atol=.065, rtol=0)
+                # Clear the actual STM node tensors, then offer the old focus.
+                # Its numerical address alone cannot sustain the application.
+                empty = Tree.clear(tree, torch.ones_like(tree[Tree.STACK], dtype=torch.bool))
+                cleared = probe.focus_process(empty, language, previous=focus)
+                assert (cleared.units == 1).all()
+                assert not cleared.bound.any() and (cleared.root < 0).all()
+                anticipate(probe, empty, language=language, application=cleared)
+                assert not probe.read().observed.any()
+                results.append(result)
+            result = torch.cat(results)
             print('Fresh utterance, two lanes for lamp and lantern:', result.tolist())
             torch.testing.assert_close(result, expected, atol=.065, rtol=0)
             for forced in (0., 1.):

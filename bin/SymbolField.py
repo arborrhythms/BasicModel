@@ -229,7 +229,7 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
 
 
 def _arrive_core(keys, logits, values, orders, identities, rows, lanes,
-                 bank_addresses, bank_orders, strength, epsilon, saturation):
+                 bank_addresses, bank_orders, strength, epsilon, saturation, opening="everything"):
     """Score observed arrivals against anticipated logits as pure tensors."""
     present = values.ne(0).any(-1)
     occupied = present & rows[:, None]
@@ -239,10 +239,16 @@ def _arrive_core(keys, logits, values, orders, identities, rows, lanes,
     source_lanes = (torch.stack((present.to(values), torch.zeros_like(present).to(values)), -1)
                     if lanes is None else lanes.detach().clone())
     expected = logits.sigmoid()
+    attention = rows[:, None]
+    if opening == 'nothing':
+        attention = torch.zeros_like(attention)
+    elif opening == 'percepts':
+        attention = attention * observed.amax(-1)
     field = gain_field(observed, expected, strength=strength,
-        attention=rows[:, None], epsilon=epsilon, saturation=saturation)
-    loss = torch.where(rows, (observed - expected).square().mean((1, 2)), 0.)
-    return source_lanes, loss, observed, expected, field.excess, field.omission, field.content, field.gain
+        attention=attention, epsilon=epsilon, saturation=saturation)
+    loss = ((observed - expected).square() * attention[..., None]).mean((1, 2))
+    reported = expected if opening == 'everything' else field.expected
+    return source_lanes, loss, observed, reported, field.excess, field.omission, field.content, field.gain
 
 
 def _read_core(keys, logits, source, values, occupied, ids, orders,
@@ -277,6 +283,22 @@ class SymbolField:
         self.source_lanes = None
         self.before = None
         self.process_state = ()
+        self.everything()
+
+    def everything(self):
+        """Open every candidate for a noun, including identities outside the current bank."""
+        self.opening = 'everything'
+        self.process_state = ()
+
+    def nothing(self):
+        """Close every candidate even when an input or a learned prior is present."""
+        self.opening = 'nothing'
+        self.process_state = ()
+
+    def from_percepts(self):
+        """Use the stronger observed evidence lane as each candidate's eligibility."""
+        self.opening = 'percepts'
+        self.process_state = ()
 
     def receipt_columns(self, loss):
         """Shapes of the cost and report produced by one arriving word."""
@@ -301,6 +323,10 @@ class SymbolField:
         if operands is None:
             return None
         verb, bound, subject, root, addressed = operands
+        if self.opening == 'nothing':
+            hidden = self.owner.word_predictor.participant_update.shape[0]
+            units = state[0].new_zeros(len(bound), hidden)
+            return ProcessFocus(units, bound, subject, verb, root, addressed)
         rows = torch.arange(len(verb), device=verb.device)
         reuse = None
         if previous:
@@ -387,6 +413,7 @@ class SymbolField:
                 units = torch.where(nested[:, None], torch.where(valid[:, None], gate, 0.), units)
         if reuse is not None:
             units = torch.where(reuse[:, None], previous.units, units)
+        units = torch.where(root[:, None] >= 0, units, 1.)
         return ProcessFocus(units, bound, subject, verb, root, addressed)
 
     def anticipate(self, state, *, language=None, application=None):
@@ -394,6 +421,15 @@ class SymbolField:
             self.pending = None
             return
         values = state[0]
+        if self.opening == 'nothing':
+            keys = self.owner._bank_keys.detach().to(values)[None].expand(len(values), -1, -1)
+            source = values.new_zeros(*keys.shape[:2], 2)
+            logits = torch.full_like(source, torch.finfo(values.dtype).min)
+            context = values.new_zeros(len(values), self.owner._bank_order_count, 2 * values.shape[-1])
+            self.pending = keys, logits, context, source
+            self.before = (values.detach().clone(), values.ne(0).any(-1),
+                           state[4].detach().clone(), state[2].detach().clone())
+            return
         lanes = self.source_lanes
         if lanes is None:
             occupied = values.ne(0).any(-1)
@@ -433,7 +469,7 @@ class SymbolField:
         source_lanes, loss, observed, expected, excess, omission, content, gain = fn(
             keys, logits, values, orders, identities, rows, lanes,
             ba, bo,
-            self.strength, self.epsilon, self.saturation)
+            self.strength, self.epsilon, self.saturation, self.opening)
         self.source_lanes = source_lanes
         self.record_costs([loss], rows)
         # Content is read through SymbolRead at the consumer. The STM holds
@@ -462,8 +498,15 @@ class SymbolField:
         expected, actual, known = fn(
             keys, logits, source, values, occupied, ids, orders,
             ba, bo, incoming_ids, incoming_lanes, incoming_rows)
+        eligibility = None
+        if self.opening == 'nothing':
+            eligibility = False
+            expected = torch.zeros_like(expected)
+        elif self.opening == 'percepts':
+            eligibility = actual.amax(-1)
+            expected = expected * (eligibility > 0)[..., None]
         return SymbolRead(keys, expected, self.strength,
-                          self.epsilon, self.saturation, addresses, actual, known, self.owner._bank_orders)
+                          self.epsilon, self.saturation, addresses, actual, known, self.owner._bank_orders, eligibility)
 
     def record_costs(self, costs, rows):
         """Count a turn once when any stream interpreted, including in a padded trace."""
