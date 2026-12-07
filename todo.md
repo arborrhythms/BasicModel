@@ -23,16 +23,11 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
 - **`test_item18_trust.py`: 4 failed, 1 error.** The evidence of a read is sometimes exactly
   `(0.0, 0.0)`, cause not traced; `test_51[True]` raises `OverflowError: LTM0 construction
   capacity exhausted`. Not the order-zero start: they fail with a brought concept begun near one too.
-- **Order zero's periodic selection undoes what a lesson taught.** Every `wiringPeriod` (1024)
-  optimizer steps `OrderZeroWiring.select` gives each row its stated inputs and then the inputs
-  nearest it in the wiring space, whatever weights the row has learned. Measured in
-  `test_item17_echo.py::test_echo_a_word_read_whole_by_a_model_that_reads` taught for 56 rounds:
-  at step 1024, of 348 reads over 45 rows 140 were dropped, the largest learned weights among
-  them (0.17, against a start near 0.02), and 152 began anew; the words echoed fell from 17 of 19
-  to 4. With that step turned off the fall at step 1024 does not happen. Decided (Alec,
-  2026-12-07): the wiring space is removed and members are admitted by a consolidation pass
-  ([Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07));
-  not built, and its open points are listed there. The line leaves when that lands.
+- **Order zero's periodic selection undoes what a lesson taught — RESOLVED (`item1-35`).**
+  `OrderZeroWiring`, `WiringSpace`, `WiringSelector`, floating symbols, and all five wiring
+  config keys were removed (`0cebf05b6d`, `f2c8b10a4b`); both order zero (`order_zero`) and
+  `ConceptStore` now hold only admitted/stated inputs with no periodic re-selection. (Pre-1.35
+  wiring checkpoints raise `ValueError` matching `predates item 1.35`.)
 - **The grammar-free echo cells do not converge.** `test_echo_a_word_read_whole_by_a_model_that_reads`
   and `test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` reach 16 to 18 of 19 and
   stay there (192 rounds), beside the falls above; a second fall near step 550 (round 29) is not
@@ -415,35 +410,35 @@ Standing rules:
        only signed dense transforms. Built first, beginning with a toy that settles how a sparse
        positive matrix with candidate entries is held in orthogonal factors. Item 1.35 owns this matrix (Alec, 2026-12-07:
        "1.35 owns it"); item 1.3's entries on the Sigma and the Pi below are built here.
-     - The wiring space goes from every Sigma and Pi (`WiringSpace`, `OrderZeroWiring`,
-       `wiringDim`, `wiringPeriod`, `wiringNegatives`, `sigmaSelector`), and the floating symbols
-       with it (`floatingSymbolsPerColumn`). Admission is a nonzero entry of the weight matrix;
-       eight members a row (sixteen in the percepts' Pi), ties to extend.
-     - Candidates with full receptive fields, a pool of eight for each Sigma and Pi
-       (`architecture.candidateNodes`, Claude's judgment of the size), which compete. They are
-       item 1.2's scouts, renamed and repaired ("we are calling them candidates, not scouts or
-       drones. it sounds nicer. repair and reuse.").
-     - Forgetting: an entry whose weight has come to zero leaves at the next pass; a full row
-       evicts nothing and ties to extend.
-     - A sentence trains the chooser and stores its relation in LTM; a trust-weighted
-       consolidation pass over LTM after the sentence replays it, over the concept and its
-       pass-through symbol, to the candidate nodes. Replay stops when
-       `||part(a,b)|| / ||a||`, taken as the sum of activity, reaches the relation's trust; no
-       weight carries a bound. Item 1.35 owns the pass; item 1.3's sequence learning runs
-       through it.
-     - MTM nominates nothing. The luminosity check that rejects contradictions is a stub
-       ([FutureWork](doc/FutureWork.md)).
-     - The embedding is not trained by a pass of its own (Alec: "the embedding (the location of
-       concepts) is taxonomically and similarity trained (since sigma and pi, respectively)"), so
-       `trainEmbedding` goes (`data/model.xml`, two files of `bin/`).
-     - It is what the Open issues line "Order zero's periodic selection" waits on.
+     - Built on `item1-35` so far:
+       - Positive sparse SVD toy (`test/test_item135_sparse_positive_svd_toy.py`) and shared
+         `SparsePositiveSVDLayer` in `bin/Layers.py` (`candidateNodes=8`, cached consolidation
+         SVD + 1-step differentiable Cauchy `W^T` reverse, tied row extensions,
+         `forget_zeroed`); tested in `test/test_item135_sparse_positive_svd.py`.
+       - `bin/SigmaPi4.py` scouts renamed and repaired to `candidates` (`candidateNodes=8`,
+         positive-only promotion, competitive routing, promoted-row optimizer state reset;
+         `test/test_sparse_candidates.py`).
+       - `bin/Consolidation.py` (`consolidationRepeats=16`, `verified` stub citing `FutureWork`,
+         `||part(a,b)|| / ||a||` replay stopping at relation trust, LTM1 evidence lookup,
+         tied extensions, forgetting) wired into `ConceptualSpace` (`queue_relation`,
+         `pending_relations`, `consolidate_pending`, `admit_pending`; `test/test_item135_consolidation.py`).
+       - `trainEmbedding` / `trainEmbeddings` retired (`bin/Models.py`, `bin/FamiliarTier.py`,
+         `bin/NumericPercepts.py`, `bin/Spaces.py`, `data/*.xml`, `doc/Params.md`).
+       - `OrderZeroWiring`, `WiringSpace`, `WiringSelector`, floating symbols (`floatingSymbolsPerColumn`,
+         `wiringDim`, `wiringPeriod`, `wiringNegatives`, `sigmaSelector`), and `_wiring_loss`
+         removed; pre-1.35 wiring checkpoints refused (`test/test_item135_admission.py`).
+     - Still to do for #1: migrate live `OrderZero` / `ConceptStore` Sigmas, `SymbolTable.pi`, and
+       `BasicPercepts` Pis onto `SparsePositiveSVDLayer` (retiring `common`, `pivotless`,
+       `SparsePiLayer3`), route sentence relation writes (`PartClosing` / `CandidateGrowth` /
+       `ConceptIndex` / `Interpret.define`) through `pending_relations`, and update remaining
+       `doc/` files.
    - *2. A short word read inside a longer one.* Ruled (Alec, 2026-12-07): "a short word inside a
      longer one, where both are present at the perceptual level and present inside the attention
      that writes to somatosensory cortex, will give rise to two activations. thats good; it is
      the job of concepts to sort out what it wants." Nothing at the look chooses and the where
      match is not normalised. `test_32a` of `test/test_item17_looks.py` now asserts both
-     positive activations without `xfail` and passes; `test_32b` stays `xfail` awaiting item 1.35
-     #1 removing `OrderZero`'s `common` / wiring negative drift.
+     positive activations without `xfail` and passes; `test_32b` stays `xfail` (`strict=False`)
+     awaiting the live `SparsePositiveSVDLayer` migration removing `OrderZero`'s `common` drift.
    - *3. One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
      look; among other words the model learns `done` first; the answer's place varies and is
      scored by the what/where error already built; a look pays C(O), and taking no operator

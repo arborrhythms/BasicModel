@@ -375,7 +375,7 @@ PartSpace has no `<codebook>` element: the percept prototypes live on the
 
 Order-zero concepts are a Sigma over a reading's basic percept rows, each a
 presence from 0 to 1, one concept for each basic percept, each reading at most
-`architecture.sigmaInputs` rows through the wiring space; above order zero a
+`architecture.sigmaInputs` admitted rows (no wiring space); above order zero a
 Pi makes symbols over concepts and a Sigma makes the concepts. At every order
 the Not between the Pi and the Sigma gives each thing's value and its
 not-value, and the Sigma's weights are held at zero or above, each order with
@@ -942,8 +942,8 @@ the next step it is a second input of the order-zero Sigma beside the row
 itself, which is then twice as wide. The same holds one order up: each concept's
 activation one step back is a column of the concept store of its own, on which
 a kind of a higher order may hold an entry. A concept brought by a row is linked to
-the row's delayed input at zero, on its value or its not-value as the wiring
-draws; learned above zero on the not-value it reads "there now and not
+the row's delayed input at zero, on its value or its not-value; learned above zero
+on the not-value it reads "there now and not
 before". For basic percepts one step is one tick of the model's clock at
 which percepts are read: a sentence's opening; a look's read is given what is
 one step back and is not kept, so the basic percepts are compared from opening
