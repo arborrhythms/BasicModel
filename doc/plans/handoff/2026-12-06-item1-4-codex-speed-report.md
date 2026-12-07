@@ -39,12 +39,18 @@ On ArborStudio (Python 3.12.13, PyTorch 2.15.0), the unmodified lesson exhausted
 | 3.04 | 10,024 | `SigmaPi4.cgls_solve_free` | `_compact_back`, `back` |
 | 2.91 | 523,802 | `torch.cat` | `Memory.set_state`, `RowTime.compared`, operation selection `forward` |
 
-## Six-file benchmark status
+## Initial benchmark with the original lesson
 
-The unchanged baseline run uses two pytest workers with `--dist loadfile` on ArborStudio. The cold cache probe above produced no valid file, so there is no measured warm wall time or speedup. The six-file pass/fail comparison and the question of whether any test requires its own unseeded build remain open. The successful cache tests use small controlled tensors to exercise the storage path. They do not establish equivalent outcomes for the six integration files.
+The six-file uncached run on ArborStudio used two workers with `--dist loadfile`. It was stopped when the varied lesson was approved so the timed runs could use identical examples. The original lesson's failed cold probe gives no warm time or six-file comparison. The storage tests above exercise key checking and concurrency with controlled tensors.
 
 ## Varied closing lesson
 
 The revised lesson presents each word before a space and before punctuation within a four-row group. The mark alternates across readings of each group. Neither marked probe, *the cat.* or *the cat?*, occurs in the closing examples. Both probes still require a boundary before punctuation. The fixture uses unlabeled input and makes no assertion about Π or whether the readings have the same concept.
 
 A replay of the perceptual boundary updates separated the two words after 96 pair presentations and passed both closing probes after 48 marked presentations. The ArborStudio benchmark uses the full model and gives the same revised examples to the original in-process teacher and the disk-cached teacher.
+
+## Full-model build of the varied lesson
+
+The full teacher passed the word boundary and both held-out punctuation checks on ArborStudio. Building and publishing the two tensors took **768.77 s**. This cold build was timed separately from the warm six-file run.
+
+The successful build used 192 presentations. Two new Python processes then called `taught_cut()` with the builder replaced by an assertion that would fail on a miss. They loaded the same key in 0.067 s and 0.062 s, including hash computation and deserialization, excluding interpreter and module startup. Both returned CPU tensors shaped `(265,)` and `(9, 256)`. These measurements isolate fixture lookup from the six-file suite's other work.
