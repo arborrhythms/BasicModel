@@ -291,8 +291,7 @@ def test_the_request_for_a_place_at_an_untaught_start(tmp_path, monkeypatch):
                    whole_gradient=[None if r.grad is None else r.grad.abs().sum().item() for r in asked],
                    codes_norm=codes.norm(dim=-1).tolist()))
         assert asked and float(values[0].max() - values[0].min()) < 1e-3
-        # The where match passes a gradient onto a place's concept in the
-        # request at some look, so that the request can learn to ask for it.
+        # A focused look delivers a gradient to at least one requested place concept.
         assert any(g is not None and float(g.abs().sum()) > 0. for g in grads)
     finally:
         model.End()
@@ -323,12 +322,12 @@ def teach(model, forms):
 
 def looked_at(model, monkeypatch, text):
     """At each look of a reading of ``text``: the request on the place
-    concepts (its for lane, greatest and least) and the where match."""
+    concepts (its for lane, greatest and least)."""
     import SentenceLooks
     from test_item18_expect import read
     _, concept = places_of(model)
     rows = torch.tensor(sorted(concept.values()))
-    asked, original_request, original_match = [], SentenceLooks.attend, SentenceLooks.where_match
+    asked, original_request = [], SentenceLooks.attend
     def requested(model, units, *, open=False):
         request = original_request(model, units, open=open)
         if open:
@@ -337,17 +336,11 @@ def looked_at(model, monkeypatch, text):
                                   round(float(request[rows, 0, 0].min()), 4)],
                           each=[round(float(v), 4) for v in request[rows, 0, 0].tolist()]))
         return request
-    def where_match(*args):
-        match = original_match(*args)
-        asked[-1]['match'] = [round(v, 4) for v in match[0].tolist()]
-        return match
     monkeypatch.setattr(SentenceLooks, 'attend', requested)
-    monkeypatch.setattr(SentenceLooks, 'where_match', where_match)
     with torch.no_grad():
         read(model, text)
     model.End()
     monkeypatch.setattr(SentenceLooks, 'attend', original_request)
-    monkeypatch.setattr(SentenceLooks, 'where_match', original_match)
     return asked
 
 

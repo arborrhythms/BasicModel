@@ -4,13 +4,11 @@ percept bank, read up again, and what it returns handed to the grammar.
 A look (§21, rules 34, 37, 39, 79 and 80): the request is ``attend``'s read
 of the conceptual field (:mod:`RequestRead`), over concepts; an occurrence's
 activity is its salience, the request carried down by the model's way back
-(:func:`Salience.reverse`), capped at its own activity; a reading's where match is
-``exp(s - max s)`` of the salience of what it holds, applied once to the
-reading's values; the way up again over every occurrence of the bank gives
+(:func:`Salience.reverse`), capped at its own activity. Reading the bank with that activity gives
 the returned field, and the rows of the first Pi it lit most are what the
 look leaves in the loop's buffer (:func:`returned`), which ``retain`` puts in
 STM with the look's word. The request assigns selection
-probabilities to the eligible words, and a word pushed is lowered in
+probabilities to the eligible words, and a retained word is lowered in
 the bank's own activity over its extent.
 """
 from typing import NamedTuple
@@ -62,21 +60,6 @@ def publish_look(owner, reading):
     return field
 
 
-def where_match(bank, band_share, activity, readings):
-    """Each reading's where match ``[B, readings]``: the share on the where
-    wires of the occurrences it holds, each weighted by its presence in the
-    look, referred to the most salient reading through the exponential."""
-    held = reading_scope(bank, readings)
-    share = torch.where(held, (band_share * activity)[:, None, :], 0.).sum(-1)
-    live = held.any(-1)
-    has_live = live.any(-1, keepdim=True)
-    safe_share = torch.where(live, share, 0.)
-    floor = safe_share.detach().amin(-1, keepdim=True) - 1.
-    best = torch.where(live, share, floor).amax(-1, keepdim=True)
-    best_safe = torch.where(has_live, best, 0.)
-    return torch.where(live, (safe_share - best_safe).exp(), 0.)
-
-
 def bounded(share, own):
     """A look's activity over the occurrences ``[B, occurrences]``: the
     share of its map ``[B, occurrences]`` bounded by the occurrence's own
@@ -100,11 +83,10 @@ def mapped_look(model, bank, request, own, field=None, *, open=False, previous=N
     (:func:`lit_rows`). The request is carried down by the ways back over
     every occurrence (:func:`Salience.salience`, rule 79); an occurrence's
     activity is its salience bounded by its own activity; the bank is read
-    once under it, and each reading's values are multiplied once by its
-    where match on that salience (:func:`where_match`). ``open``: attention
+    once under it. Its concept evidence is the result of that reading. ``open``: attention
     is fully open (the open look, :func:`attend`), nothing is masked, and
     every occurrence is read at its own activity.
-    The final result holds the unscaled reading at its inventory rows."""
+    The final result holds the reading at its inventory rows."""
     from Salience import salience
     owner = model._concept_owner()
     if open:
@@ -113,9 +95,7 @@ def mapped_look(model, bank, request, own, field=None, *, open=False, previous=N
     share = salience(owner, bank, request, field=field, previous=previous).events
     activity = bounded(share, own)
     reading = read_look(owner, activity, bank, previous=previous, field_caps=field_caps)
-    concepts = reading[0]
-    match = where_match(bank, share, activity, concepts.evidence.shape[2])
-    return concepts.scaled_at_locations(match.to(concepts.evidence)), activity, lit_rows(reading[1]), reading
+    return reading[0], activity, lit_rows(reading[1]), reading
 
 
 def look(model, bank, request, own, field=None, *, open=False):
@@ -166,10 +146,6 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     the occurrences and each row's value under its map."""
     rows = model.request_read.rows
     general = len(request) > rows
-    prior = own.new_zeros(concepts.shape)
-    if general:
-        from RequestRead import spatial_match
-        prior = spatial_match(bank, request[rows:, :, 0].T, readings=concepts.shape[1])
     # A located hypothesis has the query's spatial log weight and the
     # returned whole's content evidence. Apply the spatial weight once.
     # Feeding it through the percept detector as well could hide a real
@@ -178,20 +154,24 @@ def narrow(model, bank, request, own, concepts, known, eligible, field=None, pre
     if field_caps is not None:
         options['field_caps'] = field_caps
     field, activity, lit, reading = mapped_look(model, bank, request[:rows], own, field, **options)
-    extent = extent_of(bank, activity, concepts.shape[1]) & eligible.any(-1, keepdim=True)
+    width = concepts.shape[1]
+    held = extent_of(bank, activity, field.evidence.shape[2])
+    extent = held[:, :width] & eligible.any(-1, keepdim=True)
     evidence = word_activity(field, concepts, known, extent, own, bank, general)
-    scores = (prior + evidence).masked_fill(~eligible, -torch.inf)
+    if general:
+        from RequestRead import spatial_match
+        prior = spatial_match(bank, request[rows:, :, 0].T, readings=field.evidence.shape[2])
+        evidence = evidence + prior[:, :width]
+    scores = evidence.masked_fill(~eligible, -torch.inf)
     if general:
         # Keep the field under the same spatial constraint for the following
         # look. Eligibility and the production of evidence preceded this cap.
-        valid_sup = scores.isfinite()
-        has_sup = valid_sup.any(1, keepdim=True)
-        safe_prior = torch.where(valid_sup, prior, 0.)
-        floor = safe_prior.detach().amin(1, keepdim=True) - 1.
-        best = torch.where(valid_sup, prior, floor).amax(1, keepdim=True)
-        best_safe = torch.where(has_sup, best, 0.)
-        strength = torch.where(valid_sup, (safe_prior - best_safe).exp(), 0.)
-        strength = F.pad(strength, (0, field.evidence.shape[2] - strength.shape[1]))
+        # Word eligibility governs the word choices. Other observed readings
+        # (including image pixels) also participate in the next field.
+        valid_sup = torch.cat((scores.isfinite(), held[:, width:]), 1)
+        located = prior.masked_fill(~valid_sup, -torch.inf)
+        best = torch.where(valid_sup.any(1, keepdim=True), located.amax(1, keepdim=True), 0.)
+        strength = (located - best).exp()
         field = field.scaled_at_locations(strength)
         # The retained percepts carry location too. Apply the request before
         # pooling repeated percept identities across their distinct occurrences.

@@ -272,16 +272,11 @@ def test_37_occurrence_policy_uses_graded_scores_and_masks_unavailable_words():
     assert proposal[1:].tolist() == [0., 0.]
 
 
-def test_34_the_where_match_multiplies_a_reading_once_at_its_start():
-    """``exp(s - max s)`` of the share on the band of each reading's start,
-    weighted by that event's presence; one where nothing of where is asked."""
+def test_34_done_lowers_only_the_selected_occurrences():
     from types import SimpleNamespace
-    from SentenceLooks import where_match, lower
-    bank = SimpleNamespace(token=torch.tensor([[0, 0, 1, 1]]), place=torch.tensor([[0, 1, 3, 4]]))
+    from SentenceLooks import lower
+    bank = SimpleNamespace(token=torch.tensor([[0, 0, 1, 1]]))
     activity = torch.ones(1, 4)
-    match = where_match(bank, torch.tensor([[2., 9., 0., 9.]]), activity, 2)
-    torch.testing.assert_close(match, torch.tensor([[1., torch.exp(torch.tensor(-2.))]]))
-    torch.testing.assert_close(where_match(bank, torch.zeros(1, 4), activity, 2), torch.ones(1, 2))
     # The done mark lowers the bank's own activity over the form's extent.
     lowered = lower(activity, bank, torch.tensor([1]), torch.tensor([True]))
     assert lowered[0].tolist() == [1., 1., 0., 0.]
@@ -710,22 +705,29 @@ def test_30_33a_35_36_42_the_bank_the_where_wires_garbage_the_same_look_and_an_u
         model.End()
 
 
-def test_37_dimming_lowers_both_lanes_and_is_never_against():
-    """Certificate 37 (rule 39): a reading away from where the request looks
-    is lowered on both lanes by its where match, which lies in (0, 1], so it
-    is never read as against; the key ``attentionFloor`` is read by no look."""
+def test_focused_look_reads_each_occurrence_at_its_bounded_salience(monkeypatch):
     from types import SimpleNamespace
-    from SentenceLooks import where_match
-    bank = SimpleNamespace(token=torch.tensor([[0, 1, 2]]), place=torch.tensor([[0, 4, 9]]))
-    match = where_match(bank, torch.tensor([[3., 1., 0.]]), torch.ones(1, 3), 3)
-    assert match[0, 0] == 1 and bool((match > 0).all()) and bool((match <= 1).all())
-    evidence = torch.tensor([[[[.8, .1], [.6, .2], [.9, 0.]]]])            # [S, B, readings, 2]
-    dimmed = evidence * match[None, :, :, None]
-    assert bool((dimmed <= evidence).all()) and bool((dimmed >= 0).all())
-    value = dimmed[..., 0] - dimmed[..., 1]
-    assert bool((torch.sign(value) == torch.sign(evidence[..., 0] - evidence[..., 1])).all())
-    root = Path(__file__).resolve().parents[1] / 'bin'
-    assert 'attentionFloor' not in (root / 'SentenceLooks.py').read_text()
+    import SentenceLooks
+    from Understanding import ConceptualField
+
+    own = torch.tensor([[.8, .5, 0.]])
+    share = torch.tensor([[.25, .9, .4]], requires_grad=True)
+    bank = SimpleNamespace(token=torch.tensor([[0, 1, 2]]))
+    model = SimpleNamespace(_concept_owner=lambda: None)
+    monkeypatch.setattr(Salience, 'salience', lambda *args, **kw: SimpleNamespace(events=share))
+
+    def read(owner, activity, bank, **kw):
+        evidence = torch.stack((activity, activity * .5), -1)[None]
+        extent = torch.tensor([[[0, 1], [1, 2], [2, 3]]])
+        field = ConceptualField(torch.tensor([0]), evidence, extent, extent, None)
+        return field, SimpleNamespace(events=evidence), None, None, None, None
+
+    monkeypatch.setattr(SentenceLooks, 'read_look', read)
+    field, activity, _, _ = SentenceLooks.mapped_look(model, bank, None, own)
+    torch.testing.assert_close(activity, torch.tensor([[.25, .5, 0.]]))
+    torch.testing.assert_close(field.evidence[0, 0], torch.tensor([[.25, .125], [.5, .25], [0., 0.]]))
+    field.evidence.sum().backward()
+    torch.testing.assert_close(share.grad, torch.tensor([[1.5, 0., 0.]]))
 
 
 def test_43_a_word_read_at_for_one_and_against_a_trace_is_interpreted():
