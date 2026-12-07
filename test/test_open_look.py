@@ -13,12 +13,14 @@ from symbol_fixtures import entry_grads, weigh, wire_percepts, write_place
 
 def _order_zero(cs, *entries):
     """The order-zero Sigma with each concept of ``entries`` ``(concept,
-    percept, weight)`` wired by hand to its percept alone, its diagonal (as
-    a concept brought by it holds it), at ``weight``."""
+    percept, weight)`` wired by hand to its percept alone, at ``weight``.
+    Order zero is built without pivots: the concept reads its percept at a
+    place of its list, and no place is a diagonal."""
     sigma = cs.install_order_zero()
     for row, percept, weight in entries:
         wire_percepts(cs, row, percept)
-        assert sigma.diagonal(row) == row * sigma.K
+        assert sigma.pivotless and sigma.diagonal(row) is None
+        assert sigma.find(row, percept) is not None
         write_place(sigma, row, percept, weight)
     return sigma
 
