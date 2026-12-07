@@ -229,8 +229,9 @@ def _identified_pixels(model, field, place, levels):
 def _given_back(model, field):
     """Recover pixel and thing intensities from the field, with their place masks.
 
-    Each centroid is weighted by its percept's reconstructed presence at
-    the reading. Pixels and things use the same inverse as the text read.
+    Identify discrete pixel codes against the order-zero field. Ambiguous
+    readings retain graded transpose support. A reading containing only a
+    thing's concepts supplies the parts at that thing's learned extent.
     """
     from Layers import clamp_activation
     from Salience import reverse
@@ -250,6 +251,22 @@ def _given_back(model, field):
     # A reading with no concept evidence gives back no percept, including
     # where a delayed input contributed to the preceding forward pass.
     degree = degree * found.ne(0).any(dim=(0, 3))
+    if things:
+        # A thing concept also responds weakly at isolated pixel readings.
+        # Its learned parts can be placed only at a matching whole extent
+        # (thing_back checks this). They do not identify individual pixels.
+        origins = [owner.concept_of_basic_percept(t) for t in things]
+        own = {r for r in origins if r is not None
+               and all(p in basic.things for p in owner.concept_percepts(r))}
+        if own:
+            active = concepts.ne(0).any(-1)
+            count = active.sum(0)
+            composite = (count > 0) & (active[sorted(own)].sum(0) == count)
+            place = place & ~composite
+            presence = torch.stack([(concepts[r, ..., 0] > concepts[r, ..., 1]) if r in own
+                                    else torch.zeros_like(composite) for r in origins]).to(degree)
+            groups = torch.where(composite, presence, degree[len(rows):])
+            degree = torch.cat((degree[:len(rows)], groups))
     value = basic.felt(rows).to(found) if rows else found.new_zeros(0)
     candidates = degree[:len(rows)] * value[:, None, None]
     back = torch.cat((found.new_zeros(1, B, E), candidates)).amax(0) * place
