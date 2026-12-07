@@ -1895,24 +1895,47 @@ selection by distance (`ConceptStore.select`); `architecture.wiringDim`,
 `wiringPeriod`, `wiringNegatives`, `sigmaSelector`; the wiring's loss
 (`Models._wiring_loss`); MTM's nomination of a row.
 
-**Not decided** (Claude's list, 2026-12-07; each changes what is built):
+**Admission is an entry of the weight matrix.** There is no gate beside the
+weight: "admission is just non-sparsity in the weight matrix for the
+incoming row. all missing entires are assumed zero." A row's candidates are
+"all of the preceding nodes (i.e. the domain of symbols is the concepts of
+the previous order, etc)". So a row is all-connected in what it may read and
+sparse in what it stores; an entry that is not stored is a weight of zero,
+and a member is dismissed when its weight is learned to zero. Claude's
+reading, not Alec's word: a replayed association names both of its ends, so
+the entry it trains is known, and no dense matrix need be stored or searched.
 
-- Whether a member's admission neuron is the same number as its weight in
-  the Sigma or the Pi, a row holding its eight largest, or a gate of its own
-  trained beside the weight. With two numbers the two can disagree again.
-- What is consolidated for a word read alone, which stores no is-a or has-a.
-  The echo tests teach a concept to put back its own percept; if a sentence
-  no longer trains weights, that weight is taught only by what the pass
-  replays for such a reading.
+**Trust bounds the weight.** "The weight is not the trust value; but the
+learning cannot cause a weight magnitude which is greater than the trust."
+Direct experience is certain, so what it teaches is bounded by one.
+
+**A word alone is not taught.** "We don't get 'a word alone' as anything
+explicitly taught. explicit teachings are relations over existing words.
+Words are admitted and dismissed by the sigma and pi. If we get a definition,
+the word needs to exist; that can be created directly if necessary, since it
+means nothing; it is purely uncertain. The meaning of that word, as defined
+by is-a, would have to be trained based on trust (or direct experience,
+which is certain)". A word made for a definition begins with no meaning, as
+every weight begins at the small random start (ignorance).
+
+**When a row is made.** With no nomination, a percept's row is made by its
+admission entries: "The fully-connected admission neurons do that,
+implicitly, perhaps when trained by memory consolidation (LTM replay)."
+
+**Entries a row.** The percepts' Pi holds sixteen entries a row
+(`BasicPercepts.ENTRIES_PER_ROW`), the symbols' Pi and a Sigma eight; that
+stands (Alec, 2026-12-07).
+
+**Not decided** (Claude's list, 2026-12-07):
+
 - Which relation admits into which layer. Alec gave is-a as an operation over
   Sigma. That has-a admits into a Pi is Claude's reading, not his word.
-- What makes an association verified, and whether its weight in the pass is
-  the authority that [Concept and relation trust](#concept-and-relation-trust)
-  already defines (the least of its endpoints' trusts times its stored value).
-- What a row's candidates are, which sets the size of its admission set.
-- The percepts' Pi holds sixteen entries a row today
-  (`BasicPercepts.ENTRIES_PER_ROW`); the symbols' Pi and a Sigma hold eight.
-- When a percept's row is made, with no nomination.
+- What makes an association verified, apart from its trust bounding the
+  weight it may teach.
+- Whether reading a word counts as direct experience of its percept, taught
+  at a trust of one as it is read. The echo tests
+  (`test/test_item17_echo.py`) teach a word alone to be put back; if reading
+  is not direct experience they test what is no longer taught.
 
 #### The first layer: basic percepts and the concepts of order zero
 
