@@ -8,6 +8,9 @@
 > starts. When a spec or plan leaves residue, that residue is a line here or
 > it is lost. Reconcile this file at every landing, before the commit.
 
+> **Known bugs go under "Open issues" (Alec, 2026-12-07).** Every known bug is added there when
+> it is found, by whoever finds it, and its line is removed when the bug is eradicated.
+
 ## Open issues
 
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
