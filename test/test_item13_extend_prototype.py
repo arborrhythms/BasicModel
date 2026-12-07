@@ -359,3 +359,48 @@ def test_fresh_points_descend_the_real_hierarchy_with_separate_bindings(monkeypa
     torch.testing.assert_close(field.where, where)
     lanes(9101)[0, 0].backward()
     assert points.grad[0, 0, 0] > 0 and not points.grad[0, 1].any()
+
+
+def test_point_orders_in_a_batch_match_individual_extension(monkeypatch):
+    from FieldProjection import extend
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import readable, weigh
+    space = _cs(nS=64, order=2)
+    member = _mint_row(space, 0, 9101)
+    kind = _mint_row(space, 1, 9201)
+    readable(space, member, kind)
+    weigh(space, space.add_concept_edge(kind, member), 1.)
+    codes = torch.zeros(space.nVectors, 2)
+    codes[member, 0] = codes[kind, 1] = 1.
+    monkeypatch.setattr(space.similarity_codebook, 'lookup_rows', lambda rows: codes[rows])
+    points = torch.tensor([[.8, -.4], [.3, -.7]])
+    orders = torch.tensor([0, 1])
+    field = extend(space, points, order=orders)
+    assert field.evidence.shape[1:] == (2, 1, 2)
+    for stream, point in enumerate(points):
+        single = extend(space, point, order=orders[stream])
+        torch.testing.assert_close(field.evidence[:, stream], single.evidence[:, 0])
+    together = extend(space, points[None], order=orders)
+    torch.testing.assert_close(together.evidence[:, 0], field.evidence[:, :, 0])
+
+
+def test_extension_of_a_node_uses_its_identity_for_both_directions(monkeypatch):
+    from FieldProjection import extend, parts, wholes
+    from test_cs_sparse_weights import _cs, _mint_row
+    from symbol_fixtures import readable, weigh
+    space = _cs(nS=64, order=2)
+    member = _mint_row(space, 0, 9101)
+    kind = _mint_row(space, 1, 9201)
+    other = _mint_row(space, 1, 9202)
+    readable(space, member, kind, other)
+    weigh(space, space.add_concept_edge(kind, member), 1.)
+
+    def unexpected(*args):
+        raise AssertionError('an identified node needs no point match')
+
+    monkeypatch.setattr(space.similarity_codebook, 'lookup_rows', unexpected)
+    below, above = extend(space, 9201, with_wholes=True)
+    torch.testing.assert_close(below.evidence, parts(space, 9201).evidence)
+    torch.testing.assert_close(above.evidence, wholes(space, 9201).evidence)
+    assert below.evidence[below.concept_ids == 9101].amax() == 1
+    assert below.evidence[below.concept_ids == 9202].amax() == 0

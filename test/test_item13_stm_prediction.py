@@ -9,7 +9,7 @@ from OperatorStores import OperatorStores, BINARY
 from SymbolField import SymbolField
 
 
-def test_bound_roles_drive_forecast_even_with_identical_pooled_field():
+def test_bound_roles_drive_forecast_even_with_identical_pooled_field(monkeypatch):
     from test_basicmodel import _populate_test_config
     _populate_test_config()
     with torch.random.fork_rng(devices=[]):
@@ -47,7 +47,11 @@ def test_bound_roles_drive_forecast_even_with_identical_pooled_field():
     released[Tree.BUFFER] = tree[Tree.BUFFER].clone()
     released[Tree.BUFFER][torch.arange(len(root)), verb] = 0.
     predictor.process_state = focus
-    predictor.anticipate(released, language=language)
+    with monkeypatch.context() as patch:
+        def duplicate(_):
+            raise AssertionError('reading an unchanged focus projected the verb twice')
+        patch.setattr(owner.word_predictor, 'illuminate', duplicate)
+        predictor.anticipate(released, language=language)
     torch.testing.assert_close(predictor.pending[1][:, :2], logits[:, :2])
     released[Tree.BUFFER][torch.arange(len(root)), subject] = torch.eye(4)[1]
     predictor.anticipate(released, language=language)
@@ -122,3 +126,322 @@ def test_learned_lamp_change_reads_the_bound_noun_after_the_verb(monkeypatch):
                                 lambda verb: verb.new_full((len(verb), 24), constant))
             fixed = predict(held)
             torch.testing.assert_close(fixed[3:], fixed[:3])
+
+
+def test_pending_gate_survives_operand_arrival_and_phrase_closure():
+    from OperatorStores import UNARY
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(4, 4, 4, hidden_dim=8)
+    owner.set_symbol_bank(torch.eye(4))
+    field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(
+        operations=['pending', 'compound'], _operation_symbols=torch.tensor([9, 10])))
+    active = torch.tensor([True])
+    tree = Tree.empty(1, 5, 4, percepts=1)
+    tree, _ = Tree.deposit(tree, torch.eye(4)[:1], active, order=0)
+    stores = OperatorStores()
+    stores.open(tree)
+    stores.write(torch.eye(4)[:1], UNARY, present=active, operator=torch.tensor([9]), arity=1)
+    tree = stores.close()
+    opening = field.focus_process(tree, language)
+    assert not opening.bound.any() and opening.root.item() >= 0
+    tree, _ = Tree.deposit(tree, torch.eye(4)[1:2], active, order=0)
+    # The slot can release the presented word. Only the earlier gate survives.
+    tree[Tree.BUFFER][0, opening.verb.item()] = 0
+    binding = field.focus_process(tree, language, previous=opening, written=active)
+    assert binding.bound.all() and binding.addressed.all()
+    assert binding.units is opening.units
+    stores.open(tree)
+    stores.write(torch.zeros(1, 4), BINARY, present=active, operator=torch.tensor([10]))
+    kept = field.focus_process(stores.close(), language, previous=binding, written=active)
+    assert kept.bound.all() and kept.units is opening.units
+    torch.testing.assert_close(kept.subject, binding.subject)
+
+
+def test_geometric_part_and_whole_restrict_the_first_operands_domain():
+    from Extension import ConceptSet, Context
+    from Language import PartLayer, WholeLayer
+    from symbol_fixtures import readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    owner = _cs(nS=64, order=2)
+    bulb, spare, lamp, lantern = [_mint_row(owner, order, cid) for order, cid in
+                                  ((0, 9101), (0, 9102), (1, 9201), (1, 9202))]
+    readable(owner, bulb, spare, lamp, lantern)
+    weigh(owner, owner.add_concept_edge(lamp, bulb), 1.)
+    weigh(owner, owner.add_concept_edge(lantern, spare), 1.)
+    weigh(owner, owner.add_concept_edge(lamp, spare), 0.)
+    weigh(owner, owner.add_concept_edge(lantern, bulb), 0.)
+    context = Context(owner=owner)
+    bulbs = ConceptSet(torch.tensor([9101, 9102]), torch.tensor([[.5, .1], [.7, 0.]], requires_grad=True))
+    lamps = ConceptSet(torch.tensor([9201, 9202]), torch.tensor([[1., 0.], [0., 0.]]))
+    part = PartLayer().compose_extend(bulbs, lamps, context=context)
+    torch.testing.assert_close(part.ids, bulbs.ids)
+    torch.testing.assert_close(part.values, torch.tensor([[.5, .1], [0., 0.]]))
+    part.values[0, 0].backward()
+    assert bulbs.values.grad[0, 0] == 1
+    bulb_alone = ConceptSet(bulbs.ids[:1], bulbs.values[:1].detach())
+    candidates = ConceptSet(lamps.ids, torch.tensor([[1., 0.], [1., 0.]]))
+    whole = WholeLayer().compose_extend(candidates, bulb_alone, context=context)
+    torch.testing.assert_close(whole.ids, candidates.ids)
+    assert 0 < whole.values[0, 0] <= .5 and whole.values[1, 0] == 0
+    _, witness = PartLayer().generate_extend(part, bulbs, lamps, context=context)
+    assert witness.values[0, 0] > 0 and witness.values[1, 0] == 0
+
+
+def test_pending_predictor_uses_both_lanes_of_a_reduced_stm_operand(monkeypatch):
+    from OperatorStores import UNARY
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(4, 4, 4, hidden_dim=8)
+    owner.set_symbol_bank(torch.eye(4), orders=torch.tensor([0, 1, 0, 0]))
+    predictor = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(
+        operations=['pending', 'union', 'intersection'], _operation_symbols=torch.tensor([8, 9, 10])))
+    active = torch.tensor([True, True])
+    tree = Tree.empty(2, 8, 4, percepts=1)
+    stores = OperatorStores()
+
+    def write(tree, kind, symbol):
+        stores.open(tree)
+        stores.write(torch.zeros(2, 4), kind, present=active, operator=symbol)
+        return stores.close()
+
+    tree, _ = Tree.deposit(tree, torch.eye(4)[2].expand(2, -1), active, order=0)
+    tree = write(tree, UNARY, torch.tensor([8, 8]))
+    opening = predictor.focus_process(tree, language)
+    prior = opening
+    slots = []
+    for key in (0, 1):
+        tree, slot = Tree.deposit(tree, torch.eye(4)[key].expand(2, -1), active, order=key)
+        slots.append(slot)
+        prior = predictor.focus_process(tree, language, previous=prior, written=active)
+        assert prior.units is opening.units
+    tree = write(tree, BINARY, torch.tensor([9, 10]))
+    predictor.process_state = prior
+    sample = torch.arange(2)
+    lanes = tree[Tree.BUFFER].new_zeros(*tree[Tree.BUFFER].shape[:2], 2)
+    lanes[sample, slots[0]] = torch.tensor([.8, .2])
+    lanes[sample, slots[1]] = torch.tensor([.6, .4])
+    predictor.source_lanes = lanes
+    seen = []
+    def capture(module, args):
+        seen.append(args[2].clone())
+    with owner.word_predictor.register_forward_pre_hook(capture):
+        predictor.anticipate(tree, language=language)
+    torch.testing.assert_close(seen[0][:, :2], torch.tensor([[[.8, 0.], [.6, 0.]],
+                                                            [[0., .2], [0., .4]]]))
+    assert not seen[0][:, 2:].any()
+    with torch.no_grad():
+        owner.word_predictor.participant_update.fill_(1.)
+        kept = predictor.focus_process(tree, language, previous=prior)
+        predictor.anticipate(tree, language=language, application=kept._replace(units=torch.zeros_like(kept.units)))
+        dark = predictor.pending[1]
+        predictor.anticipate(tree, language=language, application=kept._replace(units=torch.ones_like(kept.units)))
+        delta = predictor.pending[1] - dark
+    assert (delta[:, :2] > 0).all()
+    torch.testing.assert_close(delta[:, 2:], torch.zeros_like(delta[:, 2:]))
+
+
+def test_unnamed_point_is_refined_at_its_order_before_it_descends(monkeypatch):
+    from Extension import ConceptSet, Context
+    from FieldProjection import at_order
+    from Language import PartLayer
+    from symbol_fixtures import readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    space = _cs(nS=64, order=2)
+    member, kind = [_mint_row(space, order, cid) for order, cid in ((0, 901), (1, 902))]
+    readable(space, member, kind)
+    weigh(space, space.add_concept_edge(kind, member), 1.)
+    keys = torch.zeros(space.nVectors, 2)
+    keys[member, 0] = keys[kind, 1] = 1.
+    monkeypatch.setattr(space.similarity_codebook, 'lookup_rows', lambda rows: keys[rows])
+    point = torch.tensor([.2, .7], requires_grad=True)
+    native = at_order(space, point, order=1)
+    region = ConceptSet(native.concept_ids, native.evidence[:, 0, 0])
+    candidate = ConceptSet(torch.tensor([901]), torch.tensor([[1., 0.]]))
+    assert region.aligned(candidate.ids).sum() == 0
+    result = PartLayer().compose_extend(candidate, region, context=Context(owner=space))
+    torch.testing.assert_close(result.values, torch.tensor([[.7, 0.]]))
+    result.values.sum().backward()
+    assert point.grad[1] > 0
+
+
+def test_book_relations_return_their_witness_fields():
+    from Extension import ConceptSet, Context
+    from Language import GRAMMAR_LAYER_CLASSES
+    from symbol_fixtures import readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    from WhereRegistry import WhereRegistry
+    owner = _cs(nS=64, order=2)
+    atoms = [_mint_row(owner, 0, n) for n in (101, 102, 103)]
+    kinds = [_mint_row(owner, 1, n) for n in (201, 202)]
+    readable(owner, *atoms, *kinds)
+    for kind, weights in zip(kinds, ((1., 1., 0.), (0., 1., 1.))):
+        for atom, weight in zip(atoms, weights):
+            weigh(owner, owner.add_concept_edge(kind, atom), weight)
+
+    def leaf(n):
+        return ConceptSet(torch.tensor([n]), torch.tensor([[1., 0.]]))
+
+    def witnesses(name, x, y):
+        result = GRAMMAR_LAYER_CLASSES[name]().compose_extend(leaf(x), leaf(y), context=Context(owner=owner))
+        return set(result.ids[result.values[:, 0] > 0].tolist())
+
+    assert witnesses('overlap', 201, 202) == {102}
+    assert witnesses('overlap', 101, 101) == {101}
+    assert not witnesses('overlap', 101, 102)
+    assert witnesses('underlap', 101, 102) == {201}
+    assert not witnesses('underlap', 101, 103)
+    assert witnesses('complement', 101, 201) == {102}
+    assert not witnesses('complement', 201, 201)
+    assert not witnesses('complement', 103, 201)
+    both = ConceptSet(torch.tensor([101]), torch.ones(1, 2))
+    residual = GRAMMAR_LAYER_CLASSES['complement']().compose_extend(both, leaf(201), context=Context(owner=owner))
+    torch.testing.assert_close(residual.aligned(both.ids), both.values)
+    assert witnesses('connected', 201, 202) == {102}
+    registry = WhereRegistry([('image', (4, 4))])
+    owner.where_registry = registry
+    from BasicPercepts import PlaceRows
+    places = PlaceRows(16)
+    for number, (cell, atom) in enumerate(zip((0, 1, 5), atoms)):
+        wires = registry.encode('image', torch.tensor(cell))
+        places.append(number, wires, 1 - wires)
+        owner._concept_allocator.brought[number] = atom
+    object.__setattr__(owner, '_basic_percepts', SimpleNamespace(place_rows=places))
+    assert witnesses('connected', 101, 102) == {101, 102}
+    assert witnesses('connected', 102, 101) == {101, 102}
+    assert not witnesses('connected', 101, 103)  # corner only
+
+
+def test_modified_verb_keeps_conditioned_process_until_noun_arrives():
+    from OperatorStores import UNARY
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(4, 4, 4, hidden_dim=4)
+    owner.set_symbol_bank(torch.eye(4))
+    net = owner.word_predictor
+    with torch.no_grad():
+        net.context[0].weight.zero_()
+        net.context[0].weight[:, :4].copy_(torch.tensor([[1., 0., 1., 0.],
+            [0., 1., 1., 0.], [0., 0., 1., 0.], [1., 1., 0., 0.]]))
+        net.context[0].bias.fill_(-.5)
+        net.context[2].weight.zero_()
+        net.participant_update.zero_()
+        net.context[2].weight[2, 3] = 1.
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(
+        operations=['pending', 'compound'], _operation_symbols=torch.tensor([8, 9])))
+    field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    active = torch.ones(2, dtype=torch.bool)
+    tree = Tree.empty(2, 12, 4, percepts=1)
+    stores = OperatorStores()
+
+    def write(tree, kind, op):
+        stores.open(tree)
+        stores.write(torch.zeros(2, 4), kind, present=active, operator=torch.full((2,), op))
+        return stores.close()
+
+    adv, verb, noun = torch.eye(4)[:2], torch.eye(4)[2].expand(2,-1), torch.eye(4)[3].expand(2,-1)
+    tree, _ = Tree.deposit(tree, adv, active, order=0)
+    tree = write(tree, UNARY, 8)
+    modifier = field.focus_process(tree, language)
+    tree, _ = Tree.deposit(tree, verb, active, order=0)
+    tree = write(tree, BINARY, 9)
+    tree = write(tree, UNARY, 8)
+    process = field.focus_process(tree, language, previous=modifier)
+    assert not process.bound.any()
+    torch.testing.assert_close(process.units, net.refine_process(verb, net.illuminate(adv)))
+    torch.testing.assert_close(net.refine_process(verb, torch.ones_like(process.units)), net.illuminate(verb))
+    torch.testing.assert_close(net.refine_process(verb, torch.zeros_like(process.units)), torch.zeros_like(process.units))
+    assert not torch.equal(process.units[0], process.units[1])
+    reverse = net.refine_process(adv, net.illuminate(verb))
+    assert not torch.equal(process.units, reverse)
+    torch.testing.assert_close(field.focus_process(tree, language).units, process.units)
+    # Teach opposite changes on one noun, then use the same pending
+    # process with a different noun that has never supplied a target.
+    train, _ = Tree.deposit(tree, torch.eye(4)[0].expand(2, -1), active, order=0)
+    training = field.focus_process(train, language, previous=process, written=active)
+    training = training._replace(units=training.units.detach())
+    field.anticipate(train, language=language, application=training._replace(units=0 * training.units))
+    baseline = field.pending[1][:, 0, 0].detach()
+    optimizer = torch.optim.SGD([net.participant_update], lr=.25)
+    for _ in range(25):
+        field.anticipate(train, language=language, application=training)
+        change = field.pending[1][:, 0, 0] - baseline
+        loss = (change - torch.tensor([1., -1.])).square().mean()
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+    tree, _ = Tree.deposit(tree, noun, active, order=0)
+    bound = field.focus_process(tree, language, previous=process, written=active)
+    assert bound.bound.all() and bound.units is process.units
+    field.anticipate(tree, language=language, application=bound)
+    scores = field.pending[1]
+    torch.testing.assert_close(scores[0, :3], scores[1, :3])
+    assert scores[0, 3, 0] - scores[1, 3, 0] > 1.
+    scores[0, 3, 0].backward()
+    assert net.context[2].weight.grad.abs().sum() > 0
+
+    # Explicit final read: project the forecast and deposit its M0. The
+    # scoped judgement is measured only here, with both lanes available.
+    from FieldLogic import reduce
+    from FieldProjection import key
+    from Understanding import ConceptualField
+    poles = scores.detach().sigmoid()
+    locations = torch.zeros(2, 1, 2, dtype=torch.long)
+    result = ConceptualField(torch.arange(4), poles.transpose(0, 1)[:, :, None],
+                             locations, locations, None)
+    space = SimpleNamespace(_concept_row_of=int, _row_order=lambda _: 0,
+                            similarity_codebook=SimpleNamespace(lookup_rows=lambda rows: torch.eye(4)[rows]))
+    point = key(space, result, order=0)[:, 0]
+    judged = reduce(poles[:, 3], operation='measure')
+    stored, at = Tree.deposit(tree, point, active, order=0, truth=judged)
+    torch.testing.assert_close(stored[Tree.BUFFER][torch.arange(2), at], point)
+    torch.testing.assert_close(stored[Tree.TRUTH][torch.arange(2), at], judged)
+    assert (stored[Tree.ROWS][torch.arange(2), at] < 0).all()
+
+
+def test_predictor_reads_scoped_evidence_from_stm_children():
+    from OperatorStores import UNARY
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(4, 4, 4, hidden_dim=8)
+    owner.set_symbol_bank(torch.eye(4))
+    field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    names = ['pending', 'union', 'not', 'non', 'measure']
+    marks = torch.arange(10, 15)
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(operations=names, _operation_symbols=marks))
+    active = torch.ones(1, dtype=torch.bool)
+    stores = OperatorStores()
+
+    def apply_node(tree, name):
+        stores.open(tree)
+        kind = BINARY if name == 'union' else UNARY
+        stores.write(torch.zeros(1, 4), kind, present=active, operator=marks[names.index(name)][None])
+        return stores.close()
+
+    def read(operations):
+        tree = Tree.empty(1, 12, 4, percepts=1)
+        tree, _ = Tree.deposit(tree, torch.eye(4)[2:3], active, order=0)
+        tree = apply_node(tree, 'pending')
+        lanes = torch.zeros_like(tree[Tree.TRUTH])
+        for op in operations:
+            if isinstance(op, str):
+                tree = apply_node(tree, op)
+            else:
+                tree, slot = Tree.deposit(tree, torch.eye(4)[op:op+1], active, order=0)
+                lanes[0, slot] = torch.tensor([.8, .5] if op == 0 else [.6, .6])
+        field.source_lanes = lanes
+        inputs = []
+        with owner.word_predictor.register_forward_pre_hook(lambda module, args: inputs.append(args[2])):
+            field.anticipate(tree, language=language)
+        assert not inputs[0][0, 2:].any()
+        return inputs[0][0, :2]
+
+    torch.testing.assert_close(read([0, 'not']), torch.tensor([[.5, .8], [0., 0.]]))
+    torch.testing.assert_close(read([0, 'non']), torch.zeros(2, 2))
+    torch.testing.assert_close(read([0, 'measure']), torch.tensor([[.5, 0.], [0., 0.]]))
+    torch.testing.assert_close(read([1, 'not']), torch.tensor([[0., 0.], [.6, .6]]))
+    torch.testing.assert_close(read([1, 'measure']), torch.zeros(2, 2))
+    torch.testing.assert_close(read([0, 1, 'union', 'not']), torch.tensor([[0., .8], [0., .6]]))
+    torch.testing.assert_close(read([0, 'not', 1, 'union']), torch.tensor([[.5, 0.], [.6, 0.]]))

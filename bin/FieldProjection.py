@@ -90,7 +90,7 @@ def inventory(owner):
                   if owner.concept_id_at_row(row) is not None)
 
 
-def close(owner, rows, evidence, percepts=None):
+def close(owner, rows, evidence, percepts=None, *, geometric=False):
     """Read each definition once in dependency order. A signed entry
     routes its source lanes onto the concept's for and against piles.
     A basic percept contributes presence on its for lane alone."""
@@ -117,10 +117,12 @@ def close(owner, rows, evidence, percepts=None):
                   common.detach().index_select(0, indices).ne(0).any(-1)).tolist()
         for (row, column, index), enabled in zip(entries, active, strict=True):
             if enabled and behind is not None and behind(column) is not None:
-                delayed[row].append((behind(column), index))
+                if not geometric:
+                    delayed[row].append((behind(column), index))
             elif enabled:
                 sources = None if store.thing_of_column(column) is None else store.column_rows(column)
-                definitions[row].append((sources, index))
+                if sources is not None or not geometric:
+                    definitions[row].append((sources, index))
     # Each basic percept's place among the lanes given.
     percept_at = {} if percepts is None else {int(p): i for i, p in enumerate(percepts[1])}
     done, pending = {}, set(positions)
@@ -192,6 +194,11 @@ def close(owner, rows, evidence, percepts=None):
                     else:
                         total = total + signed_lanes(w * presence).sum(0)
                 read = signed_lanes(torch.tanh(total)) if reduced else store.negation.from_sums(total)
+                if geometric and operands:
+                    # A learned bias/floor may light an unobserved concept
+                    # during cognition. A restriction follows a witnessed path.
+                    support = pairs.ne(0).any(-1).any(0)
+                    read = torch.where(support[..., None], read, 0.)
                 value = torch.maximum(value, read)
             done[row] = value
             pending.remove(row)
@@ -224,28 +231,40 @@ def close_bracket(owner, field, bracket):
         when=torch.cat((field.when, when[:, None]), 1))
 
 
-def stimulate(owner, point, *, order=0, where=None, when=None):
-    """Candidate coverage on each lane, then upward definition closure."""
-    return _project(owner, point, order, where, when, descending=False)
+def at_order(owner, point, *, order):
+    """The two-lane field of a new point at its own order, before projection."""
+    return _project(owner, point, order, None, None, lower=False, upper=False)
 
 
-def extend(owner, point, *, order=0, where=None, when=None):
-    """Extend each bound point down the learned hierarchy in its own reading.
-
-    The points need no identity in the inventory. Their matched seats carry
-    both evidence lanes through the native transpose, keeping the batch and
-    participant axes separate until the basic-level field is read.
-    """
-    return _project(owner, point, order, where, when, descending=True)
+def parts(owner, point, *, order=0, where=None, when=None):
+    """Illuminate constituents through the native reverse hierarchy."""
+    return _project(owner, point, order, where, when, lower=True, upper=False)
 
 
-def _project(owner, point, order, where, when, *, descending):
-    if point.ndim == 2:
+def wholes(owner, point, *, order=0, where=None, when=None):
+    """Illuminate containing concepts through forward definition closure."""
+    return _project(owner, point, order, where, when, lower=False, upper=True)
+
+
+stimulate = wholes
+
+
+def extend(owner, point, *, order=0, where=None, when=None, with_wholes=False):
+    """Read parts, or (parts, wholes) from a single match of the bound point."""
+    return _project(owner, point, order, where, when, lower=True, upper=with_wholes)
+
+
+def _point_seed(owner, rows, point, order):
+    requested = torch.as_tensor(order, device=point.device, dtype=torch.long)
+    if point.ndim == 1:
+        point = point[None, None]
+    elif point.ndim == 2:
         point = point[:, None]
+        if requested.ndim == 1:
+            requested = requested[:, None]
     if point.ndim != 3:
         raise ValueError('point projection expects batch by reading by code')
-    rows = inventory(owner)
-    requested = torch.as_tensor(order, device=point.device, dtype=torch.long)
+    requested = torch.broadcast_to(requested, point.shape[:2])
     native = requested.new_tensor([owner._row_order(row) for row in rows])
     # A point is compared with the codes of the orders it is read at only.
     compared = torch.isin(native, requested.flatten().unique()).nonzero().flatten()
@@ -265,16 +284,34 @@ def _project(owner, point, order, where, when, *, descending):
         if collections:
             direct = torch.stack([collections.get(row, direct[i]) for i, row in enumerate(rows)])
     direct = direct * (native[:, None, None] == requested)[..., None]
-    if descending:
-        evidence = direct
+    return direct, requested, collections
+
+
+def _project(owner, point, order, where, when, *, lower, upper):
+    rows = inventory(owner)
+    if isinstance(point, int):
+        # An identified concept illuminates its own seat; two nodes may have
+        # identical codes and different connections.
+        row = owner._concept_row_of(point)
+        if row not in rows:
+            raise KeyError(f'unknown concept identity {point}')
+        direct = owner.similarity_codebook.W.new_zeros(len(rows), 1, 1, 2)
+        direct[rows.index(row), 0, 0, 0] = 1
+        requested = torch.tensor([[owner._row_order(row)]], device=direct.device)
+        collections = {}
+    else:
+        direct, requested, collections = _point_seed(owner, rows, point, order)
+    if lower:
+        below = direct
         if rows and bool((requested > 0).any()):
             addresses = requested.new_tensor(rows)
-            evidence = owner.cs_reverse_presence(direct, inventory_rows=addresses)
-    else:
-        evidence = close(owner, rows, direct)
-    B, E = point.shape[:2]
+            descended = owner.cs_reverse_presence(direct, inventory_rows=addresses)
+            below = torch.where((requested > 0)[None, ..., None], descended, direct)
+    if upper:
+        above = close(owner, rows, direct)
+    B, E = direct.shape[1:3]
     if where is None:
-        where = torch.zeros(B, E, 2, device=point.device, dtype=torch.long)
+        where = torch.zeros(B, E, 2, device=direct.device, dtype=torch.long)
     if when is None:
         when = torch.zeros_like(where)
     # Raised seats can carry the same concept as its original seat. They
@@ -284,13 +321,22 @@ def _project(owner, point, order, where, when, *, descending):
     groups = {}
     for index, name in enumerate(names):
         groups.setdefault(name, []).append(index)
-    if len(names) != len(groups):
-        native_collection = {owner.concept_id_at_row(row): i for i, row in enumerate(rows)
-                             if row in collections}
-        evidence = torch.stack([evidence[native_collection[name]] if name in native_collection
-                                else evidence[indices].amax(0) for name, indices in groups.items()])
-    ids = torch.tensor(list(groups), device=point.device, dtype=torch.long)
-    return ConceptualField(ids, evidence, where, when, None)
+    ids = torch.tensor(list(groups), device=direct.device, dtype=torch.long)
+
+    def publish(evidence):
+        if len(names) != len(groups):
+            native_collection = {owner.concept_id_at_row(row): i for i, row in enumerate(rows)
+                                 if row in collections}
+            evidence = torch.stack([evidence[native_collection[name]] if name in native_collection
+                                    else evidence[indices].amax(0) for name, indices in groups.items()])
+        return ConceptualField(ids, evidence, where, when, None)
+
+    if lower and upper:
+        return publish(below), publish(above)
+    if not lower and not upper:
+        return publish(direct)
+    return publish(below if lower else above)
+
 
 
 def orders(owner, field, *, stream=None):

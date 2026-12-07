@@ -108,7 +108,8 @@ def test_ask_preserves_the_complete_open_question_and_schedules_same_controller(
     torch.testing.assert_close(calls[0].roles,question.roles)
     torch.testing.assert_close(result['value'].roles,question.roles)
     assert result['result_kind']=='subgoal'
-    empty=_signature('ask','argin1').invoke(_context(_cs()),question)
+    store = STM0(16, percept_width=0, capacity=16, relation_capacity=32)
+    empty=_signature('ask','argin1').invoke(_context(_cs(), store=store),question)
     assert empty['frames']==() and empty['support_true']==empty['support_false']==0.
 
 

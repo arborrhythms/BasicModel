@@ -22,20 +22,18 @@ def test_86_marker_preserves_form_and_has_an_exact_selected_inverse(paired):
         assert torch.equal(candidate.compose(value), value)
         # No case view or whole-form centroid is consulted by this operation.
         with torch.no_grad():
-            for stage in candidate.stack.stages:
-                stage.pi.raw.zero_()
-                stage.pi.raw[:, 0, 0] = 1.
-                stage.sigma.weight.zero_()
-                stage.sigma.weight[0, 0] = 1.
-            final = candidate.stack.stages[-1].sigma.weight
-            # One signed shift for each meaning coordinate: .25 raised less .05 lowered.
-            final[0, :] = .25 - .05
+            sigma = candidate.stack.stages[-1].sigma
+            if hasattr(sigma, 'svd'):
+                final = sigma.d if sigma.nonneg else sigma.svd.raw_sigma
+            else:
+                final = sigma.weight
+            final.fill_(.2)
         actual = candidate.compose_from_grammar_context((value,), context=context)
         assert torch.equal(actual[..., :4], value[..., :4])
         assert not torch.equal(actual[..., 4:], value[..., 4:])
         torch.testing.assert_close(candidate.generate(actual), value, rtol=0, atol=1e-6)
         actual.sum().backward()
-        assert candidate.stack.stages[-1].sigma.weight.grad.abs().sum() > 0
+        assert final.grad.abs().sum() > 0
 
 
 def test_86_compose_and_generate_choose_each_kernel(tmp_path, monkeypatch):

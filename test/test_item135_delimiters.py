@@ -49,3 +49,21 @@ def test_positional_checkpoints_restore_the_flags_of_the_named_operators(tmp_pat
                 assert bool(language.runs(name)) == (name in chosen if name in names else before[name])
     finally:
         model.End()
+
+
+def test_each_delimiter_can_supply_its_own_context():
+    from types import SimpleNamespace
+    from Language import LanguageSpace
+    count = 16
+    state = SimpleNamespace(delimiter_binding=torch.nn.Embedding(256, count),
+                            delimiter_effect=torch.eye(count),
+                            _delimiter_indices=torch.arange(count),
+                            rule_available=torch.zeros(count, dtype=torch.bool))
+    previous = torch.full((2, count), -1.)
+    for index in range(count):
+        state.rule_available.zero_()
+        state.rule_available[index] = True
+        result = LanguageSpace.read_delimiter(state, previous, torch.tensor([65, 66]),
+                                              torch.tensor([True, False]))
+        torch.testing.assert_close(result[0], state.delimiter_effect[index])
+        torch.testing.assert_close(result[1], previous[1])

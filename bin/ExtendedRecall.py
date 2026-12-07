@@ -1,7 +1,7 @@
 """Recall by an operator tree's extension, and two distinct truth readings."""
 from dataclasses import replace
 import torch
-from Extension import ConceptSet, Context, Node, combine
+from Extension import ConceptSet, Context, MEREOLOGICAL, Node, combine
 
 
 def matches(store, forest, *, start=None, stop=None):
@@ -32,7 +32,9 @@ def matches(store, forest, *, start=None, stop=None):
     def visit(node):
         if node.context.open:
             return ConceptSet(indices,values.new_zeros(len(indices),2),True)
-        if node.operator is None:
+        if node.operator is None or (node.context.name or node.operator.rule_name) in MEREOLOGICAL:
+            # Projected concept identities are the recall cue. Episodic row
+            # addresses themselves have no position in the concept hierarchy.
             return operand(node.field)
         return node.operator.compose_extend(*(visit(child) for child in node.children),
             context=replace(node.context,rows=True))

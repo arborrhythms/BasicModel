@@ -1,5 +1,5 @@
 """The generate walk's emitted terminals become an independently located field."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import torch
 from Understanding import ConceptualField
 
@@ -124,13 +124,15 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     selected = bank.rows.gather(1, chosen)
     active = (torch.arange(W, device=words.device)[None] < counts[:, None]) & bank.terminal_valid.any(-1)[:, None]
     selected = torch.where(active, selected, -1)
-    from FieldProjection import extend, stimulate
+    from FieldProjection import extend
     orders = selected.new_zeros(B, W)
     for b, terminals in enumerate(references):
         for w, reference in enumerate(terminals[:W]):
             if reference is not None:
                 orders[b,w] = max(0, owner._concept_source_order(reference))
-    field = stimulate(owner, words, order=orders)
+    emitted = torch.arange(W, device=words.device)[None] < counts[:, None]
+    emitted_points = words * emitted[..., None]
+    extension_field, field = extend(owner, emitted_points, order=orders, with_wholes=True)
     scalar = torch.zeros_like(active)
     if hasattr(owner, 'basic_percepts'):
         from ScalarPercepts import bare
@@ -221,8 +223,9 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         tick = model.present()
         when = selected.new_tensor((tick, tick + 1))[None, None]
     when = when.to(device=words.device).expand(B, W, 2)
-    emitted = torch.arange(W, device=words.device)[None] < counts[:, None]
-    field = stimulate(owner, words * emitted[...,None], order=orders, where=where, when=when)
+    # Spelling supplies the coordinates. The emitted points and their
+    # conceptual activations are the ones already read during recognition.
+    field = replace(field, where=where, when=when)
     # A terminal has selected one spelling. Re-stimulating its word code and
     # expanding its types would add sibling words to that spelling. Read the
     # selected lexical identity's own percepts through the common inverse;
@@ -235,7 +238,7 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
     # A spelling identifies a word; it cannot replace the generated point's
     # live meaning in the percept reconstruction cost. Both reads use the
     # same native inverse, with no further answer derivation or grammar walk.
-    extension_field = extend(owner, words * emitted[..., None], order=orders, where=where, when=when)
+    extension_field = replace(extension_field, where=where, when=when)
     reconstruction = stored_field(owner, extension_field)
     width = bank.meaning_start or bank.percept_width or D
     has_spelling = words[..., :width].detach().ne(0).any(-1) | scalar
@@ -257,10 +260,9 @@ def generated(model, words, counts, truncated, bank, trace, *, when=None, refere
         surface_spoken = named if spoken is None else torch.cat((spoken, named), 1)
         evidence = evidence.masked_fill(anchored[None, ..., None], 0.)
     realization = ConceptualField(ids, evidence, where, when, None, wires, surface_spoken)
-    from dataclasses import replace as with_wires
-    reconstruction = with_wires(reconstruction, said=spoken)
+    reconstruction = replace(reconstruction, said=spoken)
     if wires is not None:
-        reconstruction = with_wires(reconstruction, wires=wires)
+        reconstruction = replace(reconstruction, wires=wires)
     if depths is None:
         raise ValueError('an emitted field requires the native generate walk root count')
     emitted_references = tuple(tuple(said[b][w] if said[b][w] is not None else

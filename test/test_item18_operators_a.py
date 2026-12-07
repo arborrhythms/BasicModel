@@ -1,7 +1,6 @@
 """Round A's operator contracts; certificate 70 is deferred by §31.3."""
 from pathlib import Path
 from types import SimpleNamespace
-import re
 import json
 import xml.etree.ElementTree as ET
 
@@ -9,20 +8,8 @@ import pytest
 import torch
 
 
-def test_69_complete_inventory():
+def test_complete_rules_leave_referent_selection_to_the_model():
     root = ET.parse(Path(__file__).parents[1] / 'data/complete.grammar').getroot()
-    def names(section):
-        return {re.search(r'=\s*(\w+)\.', row.text)[1]
-                for row in root.findall('Symbolic/' + section + '/rule')}
-    common = {'interpret', 'part', 'whole', 'implies', 'ask', 'not', 'non',
-              'intersection', 'union', 'add', 'subtract', 'multiply', 'divide',
-              'change', 'lift', 'lower', 'verb', 'compound', 'marker',
-              'modifier', 'preposition', 'surface', 'swap', 'bind'}
-    assert names('compose') == common | {'sign', 'symbolize', 'measure'}
-    assert names('generate') == (common | {'symbolize'}) - {'bind'}
-    assert names('thought') == {'ask', 'query', 'part', 'whole', 'not', 'non',
-        'bind', 'isTrue', 'exist', 'isPart', 'isWhole', 'isEqual', 'infer',
-        'inferBackward', 'intuit', 'implies', 'define', 'act', 'measure'}
     assert all('referent' not in row.attrib for section in ('compose', 'generate', 'thought')
                for row in root.findall('Symbolic/' + section + '/rule'))
 

@@ -252,6 +252,9 @@ class ActivationPredictor(nn.Module):
         self.context = nn.Sequential(nn.Linear(self.now_start + 4, hidden), nn.Tanh(),
                                      nn.Linear(hidden, 2 * self.width))
         self.local = nn.Linear(4, 2)
+        # One two-lane map for every addressed participant. Its four
+        # coefficients are read from the process units selected by the cue.
+        self.participant_update = nn.Parameter(torch.zeros(hidden, 4))
 
     def illuminate(self, operator):
         """The process units selected by one operator-only round."""
@@ -260,8 +263,15 @@ class ActivationPredictor(nn.Module):
         soft = drive.sigmoid()
         return (drive > 0).to(drive) + (soft - soft.detach())
 
+    def refine_process(self, cue, eligible):
+        """A modifier's retained process field conditions the next operator cue."""
+        # Project the change from full illumination through the predictor's
+        # existing readout. A fully open field leaves the lexical cue intact.
+        feedback = torch.nn.functional.linear(eligible - 1., self.context[2].weight[:self.width])
+        return eligible * self.illuminate(cue + feedback)
+
     def forward(self, keys, context, activation=None, now=None, key_orders=None,
-                key_age=None, age_start=None, *, bound=None, illumination=None):
+                key_age=None, age_start=None, *, bound=None, illumination=None, addressed=None, participant_seats=None):
         """``keys`` are the bank as it is held, made once a sentence. Where
         ``key_age`` is given, it stands for the four coordinates of each key
         from ``age_start`` (their stamps in the bank), so that only those are
@@ -313,6 +323,7 @@ class ActivationPredictor(nn.Module):
             now = now[:, None].expand(-1, count, -1)
         if now.shape != (keys.shape[0], count, 4):
             raise ValueError('activation predictor age requires four coordinates per stream and order')
+        update = None
         if bound is None:
             query = self.context(torch.cat((context, field.flatten(-2), now), -1))
         else:
@@ -326,7 +337,17 @@ class ActivationPredictor(nn.Module):
             zero = torch.where(bound[:, None], operand, context[:, 0])
             context = torch.cat((zero[:, None], context[:, 1:]), 1)
             units = self.context[1](self.context[0](torch.cat((context, field.flatten(-2), now), -1)))
-            first = torch.where(bound[:, None], units[:, 0] * illumination, units[:, 0])
+            dense = bound
+            if addressed is not None:
+                # Where the operand resolves in the basic symbol field, carry
+                # the noun-only forecast and apply the verb at those seats.
+                # Unresolved points still use the dense geometric forecast.
+                if participant_seats is None:
+                    participant_seats = (key_orders == 0)[None]
+                resolved = addressed & bound & ((activation != 0).any(-1) & participant_seats).any(-1)
+                update = (illumination @ self.participant_update).reshape(-1, 2, 2) * resolved[:, None, None]
+                dense = bound & ~resolved
+            first = torch.where(dense[:, None], units[:, 0] * illumination, units[:, 0])
             query = self.context[2](torch.cat((first[:, None], units[:, 1:]), 1))
         query = query.reshape(keys.shape[0], count, 2, self.width)
         scores = []
@@ -343,6 +364,9 @@ class ActivationPredictor(nn.Module):
             similarity = every[:, torch.arange(len(orders), device=orders.device), orders.clamp(0, count-1)]
             similarity = similarity * ((orders >= 0) & (orders < count))[None, :, None]
             local = self.local(torch.cat((activation[:, start:start + 1024], similarity), -1))
+            if update is not None:
+                delta = activation[:, start:start + 1024] @ update
+                local = local + delta * participant_seats[:, start:start + 1024, None]
             scores.append(local)
         return torch.cat(scores, 1) if scores else keys.new_zeros(keys.shape[0], 0, 2) + query.sum() * 0.
 

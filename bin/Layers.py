@@ -15029,8 +15029,11 @@ class SymbolExpectation(Layer):
         old = [key for key in state_dict if key.startswith(prefix + 'predictor.')
                or key.startswith(prefix + 'word_predictor.')
                or key.startswith(prefix + 'cast.')
-               or (key.startswith(head) and not key.startswith((head+'context.', head+'local.')))]
+               or (key.startswith(head) and not key.startswith((head+'context.', head+'local.', head+'participant_update')))]
         if not old:
+            if head+'local.weight' in state_dict:
+                state_dict.setdefault(head+'participant_update',
+                                      torch.zeros_like(self._inter_predictor.participant_update))
             return False
         for key in old:
             del state_dict[key]

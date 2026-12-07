@@ -192,8 +192,8 @@ the field is the extension of that concept, which is its parts and wholes
 the model's idea together with its field.
 
 **Underlap.** In the book two things underlap when some larger whole
-contains both. The model's `underlap` marks two things that have no mutual
-parthood.
+contains both. The grammar's `underlap` returns the shared wholes. The older
+numerical `Ops.underlap` scores absence of mutual parthood.
 
 **Apoha.** A note in the book credits the theory of apoha, on which a
 concept appears by the exclusion of what it is not, to Vasubandhu (chapter

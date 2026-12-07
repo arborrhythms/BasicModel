@@ -164,6 +164,12 @@ contract above (`bin/Layers.py`).
 
 ---
 
+## Witnesses in the language grammar
+
+The field operators implement equations 3.7–3.10 and 3.16 in [The Whole Part](background/theWholePart.epub). Their results are fields of witnesses. A common part witnesses overlap, including self-overlap. A common containing concept witnesses underlap, including two disjoint parts of the same whole. The relative complement reads the residual on the represented basic constituents of the enclosing whole. At Boolean membership it excludes all constituents of the part. For graded membership it subtracts support down to zero. A part outside the supplied whole yields no witness. Connected includes overlap and face adjacency between grounded unit cells within a single spatial registry domain. A shared face must have positive dimension. Text positions and corner contact alone supply no such witness.
+
+The older numerical score API retains the conventions in the table below.
+
 ## The Full Suite
 
 Every member of the suite is expressible through `part`. Each `Basis`/`Space`

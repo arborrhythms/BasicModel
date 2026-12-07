@@ -11,10 +11,80 @@ class ProcessFocus(NamedTuple):
     subject: torch.Tensor
     verb: torch.Tensor
     root: torch.Tensor
+    addressed: torch.Tensor
+
+
+def reduced_operand(owner, tree, language, application, lanes):
+    """Evaluate a bound field subtree before the predictor's tensor round."""
+    from Extension import ConceptSet, DERIVED_RELATIONS, apply, scope_evidence
+    from FieldLogic import TRUTH_ACTION
+    from Expectation import match_symbols
+    from FieldProjection import at_order
+    from Memory import STMChunks as Tree
+    speech = language.parts_of_speech
+    names = [name for name in ('union', 'intersection', 'part', 'whole', *DERIVED_RELATIONS, *TRUTH_ACTION) if name in speech.operations]
+    if not names:
+        return None
+    symbols = speech._operation_symbols[[speech.operations.index(name) for name in names]]
+    rows = torch.arange(len(application.subject), device=application.subject.device)
+    operators = tree[Tree.OPERATOR]
+    root = application.subject
+    has_child = tree[Tree.CHILDREN][rows, root, 0] >= 0
+    selected = application.bound & has_child & (operators[rows, root] >= 0)
+    selected = selected & torch.isin(operators[rows, root], symbols.to(operators.device))
+    if not bool(selected.any()):
+        return None
+    lookup = {symbol: name for symbol, name in zip(symbols.tolist(), names) if symbol >= 0}
+    ids = owner._bank_ids
+    keys = owner._bank_keys.to(tree[Tree.BUFFER])
+    owner_ref = getattr(owner._ltm_store, '_concept_owner', None)
+    space = None if owner_ref is None else owner_ref()
+    fields = keys.new_zeros(len(rows), len(ids), 2)
+    for row in selected.nonzero().flatten().tolist():
+        # The tree is bounded and acyclic. Read the selected operator first,
+        # then return each completed child to the operation that owns it.
+        work = [(int(root[row]), False)]
+        operands = []
+        while work:
+            slot, returning = work.pop()
+            name = lookup.get(int(operators[row, slot]))
+            left, right = tree[Tree.CHILDREN][row, slot].tolist()
+            if name in TRUTH_ACTION and left >= 0 and right < 0:
+                if returning:
+                    operands.append(scope_evidence(operands.pop(), name))
+                else:
+                    work.extend(((slot, True), (left, False)))
+                continue
+            if name is not None and name not in TRUTH_ACTION and left >= 0 and right >= 0:
+                if returning:
+                    second, first = operands.pop(), operands.pop()
+                    held = apply(None, first, operation=name, owner=space)
+                    operands.append(apply(held, second, operation=name, owner=space))
+                else:
+                    work.extend(((slot, True), (right, False), (left, False)))
+                continue
+            value = tree[Tree.BUFFER][row, slot].reshape(1, 1, -1)
+            address = tree[Tree.ROWS][row, slot].reshape(1, 1)
+            order = tree[Tree.ORDERS][row, slot].reshape(1, 1)
+            index, matched = match_symbols(keys[None], value, identities=address,
+                bank_ids=owner._bank_addresses, key_orders=owner._bank_orders, value_orders=order)
+            poles = lanes[row, slot]
+            if bool(matched.all()) and bool(value.any()):
+                leaf = ConceptSet(ids[index.flatten()], poles[None])
+            elif space is not None and int(address) < 0 and int(order) >= 0 and bool(value.any()):
+                field = at_order(space, value, order=order)
+                evidence = field.evidence[:, 0, 0]
+                leaf = ConceptSet(field.concept_ids, torch.maximum(
+                    evidence * poles[0], evidence.flip(-1) * poles[1]))
+            else:
+                leaf = ConceptSet(ids[:0], poles.new_empty(0, 2))
+            operands.append(leaf)
+        fields[row] = operands.pop().aligned(ids)
+    return selected, fields
 
 
 def _anticipate_core(owner, source_lanes, values, orders, identities,
-                     bank_keys=None, bank_addresses=None, bank_orders=None, application=None):
+                     bank_keys=None, bank_addresses=None, bank_orders=None, application=None, reduced=None):
     """Predict next-step bank activations without mutating host trial state."""
     if bank_keys is None:
         bank_keys = owner._bank_keys
@@ -29,6 +99,7 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
         identities=identities, bank_ids=bank_addresses,
         key_orders=bank_orders, value_orders=orders)
     bound = None
+    participant_seats = None
     forecast_source = source
     if application is not None:
         illumination, bound, subject = application.units, application.bound, application.subject
@@ -40,12 +111,33 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
         noun = symbol_activations(keys, values[at][:, None], occupied[at][:, None],
             source_lanes[at][:, None], identities=identities[at][:, None],
             bank_ids=bank_addresses, key_orders=bank_orders, value_orders=orders[at][:, None])
-        forecast_source = torch.where((bound[:, None] & (bank_orders == 0))[..., None], noun, source)
+        basic = (bank_orders == 0)[None]
+        seat_scope = basic
         operand = torch.cat((torch.zeros_like(values[at]), values[at]), -1)
         zero = torch.where(bound[:, None], operand, context[:, 0])
         context = torch.cat((zero[:, None], context[:, 1:]), 1)
+        if reduced is not None:
+            selected, fields = reduced
+            noun = torch.where(selected[:, None, None], fields, noun)
+            seat_scope = basic | selected[:, None]
+            participant_seats = seat_scope
+            # Make a geometric key per order. The two evidence lanes at
+            # every participant seat remain separate in the predictor input.
+            orders_here = torch.arange(context.shape[1], device=keys.device)[:, None] == bank_orders
+            mass = fields.amax(-1)[:, None] * orders_here
+            total = mass.sum(-1, keepdim=True)
+            centroid = (mass @ keys) / torch.where(total > 0, total, 1.)
+            field_context = torch.cat((torch.zeros_like(centroid), centroid), -1)
+            context = torch.where(selected[:, None, None], field_context, context)
+            empty = ~fields.ne(0).any((1, 2))
+            illumination = torch.where((selected & empty)[:, None], 0., illumination)
+        forecast_source = torch.where((bound[:, None] & seat_scope)[..., None], noun, source)
     inputs = owner._prediction_inputs((keys, context, forecast_source), orders=bank_orders)
-    logits = owner._inter_predictor(*inputs, bound=bound, illumination=illumination) if bound is not None else owner._inter_predictor(*inputs)
+    if application is None:
+        logits = owner._inter_predictor(*inputs)
+    else:
+        logits = owner._inter_predictor(*inputs, bound=bound, illumination=illumination,
+                                        addressed=application.addressed, participant_seats=participant_seats)
     return keys, logits, context, source, occupied
 
 
@@ -121,31 +213,82 @@ class SymbolField:
         operands = prediction_operands(language, state)
         if operands is None:
             return None
-        verb, bound, subject = operands
+        verb, bound, subject, root, addressed = operands
         rows = torch.arange(len(verb), device=verb.device)
-        from Memory import STMChunks
-        root = STMChunks.at(state)
         reuse = None
         if previous:
-            reuse = (bound & previous.bound & (subject == previous.subject)
-                    & (verb == previous.verb) & (root == previous.root))
+            same_cue = (root >= 0) & (verb == previous.verb) & (root == previous.root)
+            binding = bound & ~previous.bound
+            reuse = same_cue & (binding | (bound & previous.bound & (subject == previous.subject))
+                                | (~bound & ~previous.bound))
             if written is not None:
-                reuse = reuse & ~written
-        cue = state[0][rows, verb].detach()
-        store = self.owner._ltm_store
-        start = None if store is None else store.when_start
-        if start is not None:
-            from RowTime import how_far_back, present_stamp
-            age = how_far_back(present_stamp(store).to(cue), cue[..., start:start+4])
-            cue = torch.cat((cue[..., :start], age, cue[..., start+4:]), -1)
+                from Memory import STMChunks
+                # Writes after an open marker belong to its operand or
+                # enclosing phrase. Its cue survives those writes.
+                continuation = same_cue & addressed & previous.addressed & (root != STMChunks.at(state))
+                reuse = (reuse & (~written | binding)) | continuation
+        if reuse is not None and not torch.compiler.is_compiling() and verb.device.type == 'cpu':
+            if bool(reuse.all()):
+                return ProcessFocus(previous.units, bound, subject, verb, root, addressed)
+        def cue_value(cue, marked):
+            store = self.owner._ltm_store
+            start = None if store is None else store.when_start
+            if start is not None:
+                from RowTime import how_far_back, present_stamp
+                age = how_far_back(present_stamp(store).to(cue), cue[..., start:start+4])
+                from architecture import WHERE_WIRES
+                # A marked operator selects a reusable process by its content.
+                # Its spelling's position and timestamp belong to the occurrence;
+                # an operand still carries its complete spatial and temporal state.
+                where = start - WHERE_WIRES
+                content = torch.cat((cue[..., :where], torch.zeros_like(cue[..., where:start+4]),
+                                     cue[..., start+4:]), -1)
+                relative = torch.cat((cue[..., :start], age, cue[..., start+4:]), -1)
+                cue = torch.where(marked[:, None], torch.nn.functional.normalize(content), relative)
+            return cue
+
+        cue = cue_value(state[0][rows, verb].detach(), addressed)
         if reuse is not None:
             # A tree rotation may expose a different clause on some streams.
             # Only those streams may supply fresh VP evidence to this round.
             cue = torch.where(reuse[:, None], 0., cue)
         units = self.owner.word_predictor.illuminate(cue)
+        # A pending cue can itself be a completed modifier application.
+        # Unfold only that left spine, in modifier-first order. Each stage
+        # returns process units that can condition the next cue.
+        speech = language.parts_of_speech
+        if 'pending' in speech.operations and 'compound' in speech.operations:
+            from Memory import STMChunks
+            marks = speech._operation_symbols
+            pending = marks[speech.operations.index('pending')]
+            compound = marks[speech.operations.index('compound')]
+            operators, children = state[STMChunks.OPERATOR], state[STMChunks.CHILDREN]
+            fresh = addressed if reuse is None else addressed & ~reuse
+            nested = fresh & (compound >= 0) & (pending >= 0) & (operators[rows, verb] == compound)
+            for row in nested.nonzero().flatten().tolist():
+                slot = int(verb[row])
+                arguments = []
+                inherited = None
+                while operators[row, slot] == compound:
+                    left, right = children[row, slot].tolist()
+                    if min(left, right) < 0 or operators[row, left] != pending:
+                        break
+                    arguments.append(right)
+                    slot = int(children[row, left, 0])
+                    if previous and int(previous.root[row]) == left and int(previous.verb[row]) == slot:
+                        inherited = previous.units[row:row+1]
+                        break
+                if arguments:
+                    def present(at):
+                        return cue_value(state[0][row:row+1, at].detach(), addressed[row:row+1])
+                    predictor = self.owner.word_predictor
+                    gate = predictor.illuminate(present(slot)) if inherited is None else inherited
+                    for argument in reversed(arguments):
+                        gate = predictor.refine_process(present(argument), gate)
+                    units = units.index_copy(0, rows[row:row+1], gate)
         if reuse is not None:
             units = torch.where(reuse[:, None], previous.units, units)
-        return ProcessFocus(units, bound, subject, verb, root)
+        return ProcessFocus(units, bound, subject, verb, root, addressed)
 
     def anticipate(self, state, *, language=None, application=None):
         if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):
@@ -167,8 +310,10 @@ class SymbolField:
         fn = regions['symbol_field_anticipate'] if regions else _anticipate_core
         if language is not None and application is None:
             application = self.focus_process(state, language, previous=self.process_state)
+        reduced = (reduced_operand(self.owner, state, language, application, lanes)
+                   if language is not None and application is not None else None)
         keys, logits, context, source, occupied = fn(
-            self.owner, lanes, values, state[2], state[4], bk, ba, bo, application)
+            self.owner, lanes, values, state[2], state[4], bk, ba, bo, application, reduced)
         self.pending = keys, logits, context, source
         self.before = (values.detach().clone(), occupied.detach().clone(),
                        state[4].detach().clone(), state[2].detach().clone())

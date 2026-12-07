@@ -203,12 +203,13 @@ def test_relative_detection_reads_rule_declarations_after_renaming():
     assert grammar._relative_rule_id_set()==expected
 
 
-def test_verb_declares_first_operand_as_head():
+def test_retired_rules_have_no_active_face_in_complete_grammar():
     from Language import Grammar
-    grammar=Grammar();grammar.load_from_grammar_file('complete.grammar')
-    verb=next(rule for rule in grammar.rules_upward if rule.method_name == 'verb')
-    assert verb.head_role == 1
-    assert verb.clause_form == 'VP'
+    grammar = Grammar()
+    grammar.load_from_grammar_file('complete.grammar')
+    retired = {'verb', 'change', 'modifier', 'preposition', 'isTrue', 'isPart', 'isWhole', 'isEqual'}
+    assert retired.isdisjoint(rule.method_name for rule in grammar.rules)
+    assert retired.isdisjoint(op.semantic_id for op in grammar.thought_operations)
 
 
 def test_verb_head_does_not_erase_its_object_in_the_clause_journal(monkeypatch):
@@ -217,11 +218,14 @@ def test_verb_head_does_not_erase_its_object_in_the_clause_journal(monkeypatch):
     from ClauseJournal import finish_clause
     from Understanding import Reading
     from types import SimpleNamespace
-    grammar=Grammar();grammar.load_from_grammar_file('complete.grammar')
+    grammar = Grammar()
+    grammar.configure({'compose': {'rule': [
+        {'_': 'S = change.forward(NP, VP)', 'clause': 'S'},
+        {'_': 'VP = verb.forward(V, NP)', 'clause': 'VP', 'head': 'argin1'}]}})
     monkeypatch.setattr(Language, 'TheGrammar', grammar)
     by_name={rule.method_name:rule for rule in grammar.rules_upward}
-    # Exercise the required head even against the old unheaded declaration.
-    verb=by_name['verb']._replace(head_role=1)
+    verb = by_name['verb']
+    assert verb.head_role == 1 and verb.clause_form == 'VP'
     owner=SimpleNamespace(_compose_binary_rules=(verb, by_name['change']), _compose_unary_rules=())
     leaves=torch.eye(4)[:3]
     vp=leaves[1] + .25*leaves[2]
@@ -268,7 +272,7 @@ def test_definition_question_uses_a_declared_formula_identity_without_an_invento
     assert not any('conceptual-definition:define' in name for name in cs._frozen_named)
 
 
-def test_run_loop_inventory_matches_complete_grammar_and_chooser():
+def test_model_loop_inventory_matches_complete_grammar_and_chooser():
     import re
     from pathlib import Path
     from xml.etree import ElementTree
@@ -276,7 +280,7 @@ def test_run_loop_inventory_matches_complete_grammar_and_chooser():
 
     root = Path(__file__).resolve().parents[1]
     grammar = ElementTree.parse(root / 'data/complete.grammar')
-    doc = (root / 'doc/RunLoop.md').read_text()
+    doc = (root / 'doc/ModelLoop.md').read_text()
     table = {}
     for line in doc.splitlines():
         if line.startswith('| '):
@@ -295,5 +299,73 @@ def test_run_loop_inventory_matches_complete_grammar_and_chooser():
     controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.RETAIN_OPERATOR}
     delimiters = {f'Delimiter{i}' for i in range(1, 17)}
     assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}
-    assert {op.text for op in grammar.findall('.//compose/operator')} == set(LanguageSpace.LOOK_OPERATORS) | delimiters
+    assert {op.text for op in grammar.findall('.//compose/operator')} == controls | delimiters
     assert [op.text for op in grammar.findall('.//generate/operator')] == ['act']
+
+
+@pytest.mark.parametrize('name,arity', [('stop', 1), ('boundary', 2), ('uniform', 2)])
+def test_percept_cover_rule_has_directional_operands(name, arity):
+    from Language import Grammar
+    grammar = Grammar()
+    grammar.load_from_grammar_file('complete.grammar')
+    synthesis, = [rule for rule in grammar.ps_rules_upward if rule.method_name == name]
+    analysis, = [rule for rule in grammar.ps_rules_downward if rule.method_name == name]
+    assert synthesis.arity == arity and synthesis.lhs == 'U'
+    assert analysis.arity == 1 and analysis.lhs.split(',') == ['U'] * arity
+
+
+def test_synthesis_analysis_recomposes_the_percept():
+    from Language import SynthesizeLayer
+    layer = SynthesizeLayer()
+    first, second = torch.tensor([[.2, .4]]), torch.tensor([[.3, .1]])
+    whole = layer(first, second)
+    torch.testing.assert_close(whole, first + second)
+    torch.testing.assert_close(layer(*layer.analyze(whole)), whole)
+
+
+def test_sign_keeps_the_lexical_carrier():
+    from Interpret import SignLayer
+    word = torch.tensor([[.2, .8, .4]])
+    assert SignLayer()(word) is word
+
+
+def test_measure_cancels_shared_evidence_in_scope():
+    from Language import MeasureLayer
+    pairs = torch.tensor([[.8, .5], [.5, .8], [1., 1.]])
+    torch.testing.assert_close(MeasureLayer(representation='poles')(pairs),
+                               torch.tensor([[.5, 0.], [0., .5], [0., 0.]]))
+
+
+def test_model_loop_contracts_cover_every_active_name_and_link_a_test():
+    import ast
+    import re
+    from pathlib import Path
+    from xml.etree import ElementTree
+
+    root = Path(__file__).resolve().parents[1]
+    grammar = ElementTree.parse(root / 'data/complete.grammar')
+    expected = {r.text.partition('=')[2].strip().partition('.')[0] for r in grammar.iter('rule')}
+    expected.update(op.text for op in grammar.iter('operator'))
+    document = (root / 'doc/ModelLoop.md').read_text()
+    contract = document.split('| Accepted spelling |', 1)[1].split('\n\n', 1)[0]
+    covered = []
+    for row in contract.splitlines()[2:]:
+        names, definition, link = row.strip('|').split('|')
+        names = re.findall(r'`([^`]+)`', names)
+        if names == ['Delimiter1–Delimiter16']:
+            names = [f'Delimiter{i}' for i in range(1, 17)]
+        covered.extend(names)
+        assert definition.strip(), names
+        match = re.fullmatch(r'\s*\[(test_\w+)\]\(\.\./(test/test_\w+\.py)\)\s*', link)
+        assert match, names
+        function, filename = match.groups()
+        assert function in {node.name for node in ast.parse((root / filename).read_text()).body
+                            if isinstance(node, ast.FunctionDef)}, link
+    assert sorted(covered) == sorted(expected)
+
+
+def test_part_and_converse_keep_the_encompassing_chart_operand():
+    from Language import PartLayer, WholeLayer
+    part, whole = torch.eye(2).unbind()
+    torch.testing.assert_close(PartLayer()(part, whole), whole)
+    torch.testing.assert_close(WholeLayer()(whole, part), whole)
