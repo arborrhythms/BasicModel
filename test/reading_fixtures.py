@@ -593,15 +593,17 @@ def take_no_rule(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of the looks
     and their words alone: ``attend`` while a word is left, the ``push`` of
     each unit a look takes at the round after it, then ``done``; no compose
-    rule is taken."""
+    rule is taken, at any round a replayed path leaves free either."""
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
 
     def round_choice(key, can_attend, **options):
-        if options.get('replay_action') is None:
-            push = pushing(chooser, options, can_attend)
-            options['replay_action'] = torch.where(push, push_action(chooser, options),
-                                                   torch.where(can_attend, 0, 1))
+        push = pushing(chooser, options, can_attend)
+        supplied = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
+        # A trial that replays a path names some rounds and leaves the rest
+        # free (``-1``): the free ones are supplied too.
+        given = options.get('replay_action')
+        options['replay_action'] = supplied if given is None else torch.where(given < 0, supplied, given)
         return choose_look(key, can_attend, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)

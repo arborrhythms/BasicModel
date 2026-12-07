@@ -54,9 +54,10 @@ def test_derivation_inverse_recovers_composed_children_and_depends_on_the_root()
 def test_native_training_keeps_one_word_per_read(tmp_path,monkeypatch):
     from test_native_attention_field import _model
     model = _model(tmp_path,monkeypatch)
-    # The rounds are supplied (a look while a word is left, each push, then
-    # done); which word a look takes is the model's own.
-    from reading_fixtures import take_no_rule
+    # The reading and its rounds are supplied: the words in the text's
+    # order, a look while a word is left, each push, then done.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
     take_no_rule(model, monkeypatch)
     try:
         before = model._stm_reducer().chooser.tool_embedding.detach().clone()
@@ -74,8 +75,7 @@ def test_native_training_keeps_one_word_per_read(tmp_path,monkeypatch):
         for b in range(2):
             # The words are units 0 and 2: the delimiter between them is unit 1.
             assert sorted(int(read['index']) for read in field['trials'][0]['reads'] if bool(read['rows'][b])) == [0, 2]
-        # Each read is of the rows that took that word at that look; with no
-        # order named, the two rows may take different words at one look.
+        # Each read is of the rows that took that word at that look.
         assert all(read['rows'].any() for read in field['trials'][0]['reads'])
         owned = model._last_understanding.input_reconstruction
         assert torch.isfinite(owned.percepts).all()
