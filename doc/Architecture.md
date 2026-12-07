@@ -2022,9 +2022,11 @@ unknown and 1 is certain), we can't learn that is true beyond a 0.5 level
 is where the teaching stops: "we might just be able to learn it as a training
 limit, since we can't read it from the weight. So 'say this until you
 believe it at 0.5 level' is determined by a query 'do you believe part(a,b)'
-that yields a 0.5 or greater." The pass replays a relation until the model's
-own answer to that query reaches the relation's trust, and no further. No
-weight carries a bound.
+that yields a 0.5 or greater." That query is a measure, not an answer the
+network gives: "Membership degree is not a question put to the network: 'do
+you believe part(a, b)' is a measure of ||part(a,b)|| / ||a||". The pass
+replays a relation until that ratio reaches the relation's trust, and no
+further. No weight carries a bound.
 
 **The embedding is what the Sigma and the Pi teach.** The location of a
 concept is not trained by a pass of its own: "the embedding (the location of
@@ -2045,21 +2047,42 @@ across orders." Checked against the code on 2026-12-07:
 - A composition of monotone maps is monotone, so across orders the claim
   holds wherever neither of those two is in the path.
 
+**One matrix for the Sigma and the Pi.** The Sigma: "the sigma should not
+have that 'common' property or pivots. It should just be a regular LDU,
+who's membership is determined when a candidate is accepted, and on which
+forgetting may occur." The Pi: "Pi have a pass-through for concepts, so that
+all concepts are exposed as symbols also (making percepts + symbols the
+complete field that we wanted). But their matrix should be the same as for
+sigma; positive, the same candidate pool, and the same forgetting strategy
+(let's abstract what a put it on layer if possible)." So at every order,
+order zero included, a Sigma and a Pi hold the same kind of matrix: an LDU
+of entries at zero or above, a member entering when a candidate is accepted
+and leaving by forgetting. What the two share (the matrix, the candidate
+pool, forgetting) is to be one thing on `Layer`, which each uses.
+
+As built this is not so, and each difference goes with the change (checked
+2026-12-07):
+
+- Order zero's Sigma is built without pivots and with `common`
+  (`SelectedSigma(..., pivotless=True)`, `ConceptualSpace.install_order_zero`,
+  since `077c6932c0`); the Sigmas above hold a concept's own thing as a
+  diagonal at one or above.
+- The percepts' Pi is the product of a percept's members with no learned
+  matrix of its own kind (`SparsePiLayer3`); the symbols' Pi is an LDU with
+  its principal at one (`SparsePiLDU`).
+
 **Not decided** (Claude's list, 2026-12-07):
 
-- Whether order zero's Sigma stays unlike the Sigmas above it. Above order
-  zero a Sigma is an LDU with a pivot: a concept's own thing is its diagonal,
-  held at one or above, and the way back is the exact solve. Order zero is
-  built without pivots (`SelectedSigma(..., pivotless=True)`,
-  `ConceptualSpace.install_order_zero`, since `077c6932c0`, 2026-12-04): a
-  concept's own percept begins small as every other read, and each place is
-  read as its value less the row's `common`, "evidence common to both output
-  piles". The two Pis differ as well: the percepts' Pi is the product of a
-  percept's members with no learned diagonal (`SparsePiLayer3`), the
-  symbols' Pi an LDU with its principal at one (`SparsePiLDU`). The section
-  above says "one structure at every order", and Alec, 2026-12-07: "This
-  would seem to indicate that order zero pi is significantly different than
-  high-order pi, and I don't understand why that is the case".
+- What "a regular LDU" with no pivots holds on its diagonal. In the code a
+  pivot is a concept's own thing as its diagonal, held at one or above so
+  that the way back is the exact solve ("one held at nothing would leave no
+  way back", `SelectedSigma`). Claude's reading, for Alec to correct: the
+  diagonal stays, as the LDU's own scale for each row, learned and held
+  above zero, and it is no longer a read of the concept's own thing at one;
+  the concept's own thing is a member like any other.
+- Which norm `||part(a,b)|| / ||a||` is taken in, and of what: Claude's
+  reading is the field of `a` projected onto `b` over the field of `a`
+  (`FieldProjection`, where item 1.3 projects geometric parthood).
 
 #### The first layer: basic percepts and the concepts of order zero
 
