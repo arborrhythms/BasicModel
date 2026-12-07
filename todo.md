@@ -8,6 +8,9 @@
 > starts. When a spec or plan leaves residue, that residue is a line here or
 > it is lost. Reconcile this file at every landing, before the commit.
 
+> **Known bugs go under "Open issues" (Alec, 2026-12-07).** Every known bug is added there when
+> it is found, by whoever finds it, and its line is removed when the bug is eradicated.
+
 ## Open issues
 
 Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
@@ -25,12 +28,25 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   tolerance is not to be loosened.
 - **Alias `push` for `retain`.** `rulesAvailable` in `bin/Language.py` still maps `push` to
   `retain` after the rename (`9d27e6104a`); no legacy names are kept.
-- **The order-zero start and the lessons.** A brought concept's own percept begins at the random
-  start (ignorance: Alec, 2026-12-07), and the short lessons do not raise it far enough for a word
-  to come back through its own concept. Failing for it: `test_item17_echo.py` (6),
-  `test_reading_curriculum.py::test_curriculum_gate_counts_one_word_only_for_active_rows`, and one
-  each in `test_final_generation.py`, `test_joint_objectives.py`, `test_item17_reading_memory.py`
-  and `test_objective_ownership.py`. Claude's (item 1.4), in progress.
+- **Order zero's periodic selection undoes what a lesson taught.** Every `wiringPeriod` (1024)
+  optimizer steps `OrderZeroWiring.select` gives each row its stated inputs and then the inputs
+  nearest it in the wiring space, whatever weights the row has learned. Measured in
+  `test_item17_echo.py::test_echo_a_word_read_whole_by_a_model_that_reads` taught for 56 rounds:
+  at step 1024, of 348 reads over 45 rows 140 were dropped, the largest learned weights among
+  them (0.17, against a start near 0.02), and 152 began anew; the words echoed fell from 17 of 19
+  to 4. With that step turned off the fall at step 1024 does not happen. Decided (Alec,
+  2026-12-07): the wiring space is removed and members are admitted by a consolidation pass
+  ([Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07));
+  not built, and its open points are listed there. The line leaves when that lands.
+- **The grammar-free echo cells do not converge.** `test_echo_a_word_read_whole_by_a_model_that_reads`
+  and `test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` reach 16 to 18 of 19 and
+  stay there (192 rounds), beside the falls above; a second fall near step 550 (round 29) is not
+  traced, and happens with both periodic wiring steps turned off in turn.
+- **The order-zero start and the short lessons.** A brought concept's own percept begins at the
+  random start (ignorance: Alec, 2026-12-07). Tests that passed with a start near one and failed
+  without, not yet rerun since: `test_reading_curriculum.py::test_curriculum_gate_counts_one_word_only_for_active_rows`,
+  and one each in `test_final_generation.py`, `test_joint_objectives.py`,
+  `test_item17_reading_memory.py` and `test_objective_ownership.py`. Claude's (item 1.4).
 - **Failures not traced** (count failing in each file; they fail with either start):
   `test_item16_things.py` (1), `test_item17_word_said_back.py` (1-2), `test_item17_symbols.py` (3),
   `test_item18_expect.py::test_81`, `test_item18_finish.py` (3-4), `test_item135_look_history.py`
