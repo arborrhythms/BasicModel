@@ -8946,9 +8946,6 @@ class BasicModel(BaseModel):
                 _oz.entry_pairs()
                 _oz._compact_layout(device)
                 _space._oz_keyed_rows(device)
-            wiring = getattr(_space, 'order_zero_wiring', None)
-            if wiring is not None:
-                wiring._compiled_stated = wiring._stated()
             _alloc = getattr(_space, '_concept_allocator', None)
             if _alloc is not None and hasattr(_space, 'nVectors'):
                 from FieldProjection import seated_names
@@ -9123,11 +9120,6 @@ class BasicModel(BaseModel):
                             self.__dict__.pop('_deferred_native_commits', None)
                             self.__dict__.pop('_deferred_growth_commits', None)
                             self.__dict__.pop('_deferred_meter_requires', None)
-                            if _compiling_exec:
-                                for space in self.conceptualSpaces:
-                                    wiring = getattr(space, 'order_zero_wiring', None)
-                                    if wiring is not None:
-                                        wiring.__dict__.pop('_compiled_stated', None)
                             self._compiled_ref_banks = None
                             self._compiled_ref_types_host = None
                             self._forward_host_prepared = False
@@ -10807,21 +10799,13 @@ class BasicModel(BaseModel):
                                weight=self.symbol_field_loss_weight, category='expectation')
 
     def _wiring_loss(self, errors):
-        """The wiring space's loss of order zero
-        (:meth:`Layers.OrderZeroWiring.wiring_loss`) and of each concept
+        """The wiring space's loss of each concept
         store (:meth:`Layers.ConceptStore.wiring_loss`): skip-gram with negative
         sampling over the symbols and concepts read together since the last
         loss and the stated pairs. It moves only the wiring's positions,
         which the reconstruction's objective owns."""
         seen = set()
         for k, cs in enumerate(getattr(self, 'conceptualSpaces', ())):
-            wiring = cs.__dict__.get('_modules', {}).get('order_zero_wiring')
-            if wiring is not None and id(wiring) not in seen:
-                seen.add(id(wiring))
-                loss = wiring.wiring_loss()
-                if loss is not None:
-                    errors.add(f"wiring_order_zero.{k}", loss, weight=1., space="ConceptualSpace",
-                               category="reg", objective="reconstruction")
             alloc = getattr(cs, '_concept_allocator', None)
             store = None if alloc is None else alloc._layers.get(0)
             if store is None or id(store) in seen:

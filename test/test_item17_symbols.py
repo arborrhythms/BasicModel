@@ -197,11 +197,10 @@ def test_51d_the_gradient_brings_in_the_not_value():
     read, whose weight grows; every number stays at or above zero. A pair read
     for and read against are each other's opposite, so it settles between,
     the two readings each other's opposite."""
-    from Layers import OrderZeroWiring
     sigma = SelectedSigma(2, 1, 2)
-    wiring = OrderZeroWiring(sigma, lambda: torch.ones(2, dtype=torch.bool), lambda: [0])
-    wiring.state(0, 1, own=True)
-    wiring.state(0, 0)
+    sigma.enable_stated()
+    sigma.state_input(0, 1, own=True)
+    sigma.state_input(0, 0)
     lanes = torch.tensor([[[1., 0.], [0., 1.]], [[0., 0.], [0., 0.]]])  # 0 read for, read against
     target = torch.tensor([0., 1.])
     read = lambda: sigma(_signed(lanes), [0, 1], [0])[0]
@@ -215,7 +214,7 @@ def test_51d_the_gradient_brings_in_the_not_value():
         ((read() - target) ** 2).mean().backward()
         optimizer.step()
         if step % 32 == 31:
-            wiring.select(optimizer=optimizer)
+            sigma.select_stated(optimizer=optimizer)
     after = entry()
     print(dict(before=before, after=after))
     assert after['entry'] < 0 and after['negated'] and bool((sigma.value >= 0).all())

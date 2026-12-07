@@ -6946,7 +6946,104 @@ class SelectedSigma(Layer):
         self._pile_unique_symbols = None
         self._pile_pairs_cpu = None
         self._back_lanes_cache = None
+        self._stated_enabled = False
+        self.reading = False
+        self.statement_drops = 0
+        self._pending_rows = set()
+        self._pending_drops = []
         self._place()
+
+    # --- stated-input admission (order zero) --------------------------------
+
+    def enable_stated(self):
+        """Enable direct stated-input admission without wiring or nearest-neighbor selection."""
+        if self._stated_enabled:
+            return self
+        self.register_buffer(
+            'stated',
+            torch.full((self.nOutput, self.K), -1, dtype=torch.long, device=self.table.device),
+        )
+        self._stated_enabled = True
+        self.reading = False
+        self.statement_drops = 0
+        self._pending_rows = set()
+        self._pending_drops = []
+        return self
+
+    @torch.no_grad()
+    def state_input(self, row, inp, optimizer=None, *, own=False) -> bool:
+        """Admit ``inp`` into ``row``'s stated list (first when ``own=True``) and write it."""
+        if not self._stated_enabled:
+            self.enable_stated()
+        row, inp = int(row), int(inp)
+        stated_cpu = self._cpu_buf('stated').clone()
+        held = stated_cpu[row].tolist()
+        if inp in held:
+            return True
+        if -1 not in held:
+            self.statement_drops += 1
+            return False
+        held.remove(-1)
+        live = [s for s in held if s >= 0]
+        order = [inp, *live] if own else [*live, inp]
+        held = order + [-1] * (self.K - len(order))
+        new_row = torch.tensor(held, dtype=torch.long)
+        stated_cpu[row] = new_row
+        self.stated[row] = new_row.to(self.stated.device)
+        self._record_cpu_buf('stated', stated_cpu)
+        self.select_stated([row], optimizer)
+        return True
+
+    @torch.no_grad()
+    def drop_input(self, row, inp) -> int:
+        """Remove ``inp`` from ``row``'s stated inputs and zero its Sigma read."""
+        if not self._stated_enabled:
+            return 0
+        row, inp = int(row), int(inp)
+        stated_cpu = self._cpu_buf('stated').clone()
+        stated_cpu[row][stated_cpu[row] == inp] = -1
+        held = self.stated[row]
+        held[held == inp] = -1
+        self._record_cpu_buf('stated', stated_cpu)
+        if self.reading:
+            self._pending_drops.append((row, inp))
+            return 0
+        return self.remove(row, inp)
+
+    @torch.no_grad()
+    def select_stated(self, rows=None, optimizer=None) -> None:
+        """Write each row's stated inputs alone (no unstated nearest-neighbor selection)."""
+        if not self._stated_enabled:
+            return
+        stated_cpu = self._cpu_buf('stated')
+        if self.reading:
+            target = (stated_cpu >= 0).any(1).nonzero().flatten().tolist() if rows is None else (int(r) for r in rows)
+            self._pending_rows.update(target)
+            return
+        if rows is None:
+            rows = (stated_cpu >= 0).any(1).nonzero().flatten().tolist()
+        rows = sorted({int(r) for r in rows if 0 <= int(r) < self.nOutput and int(r) not in self.frozen_rows})
+        if not rows:
+            return
+        for lo in range(0, len(rows), self.CHUNK):
+            mine = rows[lo:lo + self.CHUNK]
+            table = stated_cpu.index_select(0, torch.tensor(mine, dtype=torch.long))
+            self.release_zeros(mine)
+            self.select(mine, self.draw_sides(mine, table), optimizer)
+
+    @torch.no_grad()
+    def admit_pending(self, optimizer=None) -> None:
+        """Close sentence reading and apply deferred drops and stated admissions."""
+        if not self._stated_enabled:
+            self.reading = False
+            return
+        self.reading = False
+        drops, self._pending_drops = self._pending_drops, []
+        for row, inp in drops:
+            self.remove(row, inp)
+        rows, self._pending_rows = self._pending_rows, set()
+        if rows:
+            self.select_stated(rows, optimizer)
 
     # --- starts, factors and the slots ----------------------------------------
 
@@ -7788,8 +7885,12 @@ class SelectedSigma(Layer):
         if self.pivotless and bool((state_dict[prefix + 'held'] >= 0).any()):
             # Keep an older factored checkpoint's pivots and its learned map.
             self.pivotless = False
+        if getattr(self, '_stated_enabled', False) and prefix + 'stated' not in state_dict:
+            state_dict = dict(state_dict)
+            state_dict[prefix + 'stated'] = self.stated.detach().clone()
         super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
                                       missing_keys, unexpected_keys, error_msgs)
+        self.__dict__.get('_cpu_buf_cache', {}).pop('stated', None)
         self._place()
 
     @torch.no_grad()
@@ -8988,228 +9089,6 @@ class WiringSelector:
         moved = (best > 0) & ~pinned & (chosen >= 0) & (chosen != owners)
         owners.copy_(torch.where(moved, chosen, owners))
         return moved
-
-
-class OrderZeroWiring(nn.Module):
-    """The wiring of order zero: which inputs each concept of order zero
-    reads, ``sigmaInputs`` at most, chosen through a :class:`WiringSpace` as
-    the orders above choose theirs (:meth:`ConceptStore.select`). The inputs
-    are the basic percepts' rows and, with the unit delay, each row one step
-    back; each is its own symbol, so there are no owners to assign. A
-    concept's own basic percept (the one that brought it) is stated, first
-    in its list, and is its slot's diagonal; the rest of its list is the
-    admitted inputs nearest it in the wiring space, after the inputs a
-    statement gave it (:meth:`state`). The positions are
-    learned by the wiring's loss over the reads (:meth:`_observe`), and
-    every ``wiringPeriod`` optimizer steps that move them every list is
-    selected again: an input that leaves a list and is not replaced holds
-    nothing there, its weight at zero (:meth:`SelectedSigma.select`)."""
-
-    #: Rows whose lists are selected at once.
-    CHUNK = 1 << 12
-
-    def __init__(self, sigma, admitted, rows):
-        super().__init__()
-        # The Sigma is its owner's module, not this one's.
-        object.__setattr__(self, 'sigma', sigma)
-        self.K = int(sigma.K)
-        # ``admitted()``: whether each input may be read ``[nInput]``;
-        # ``rows()``: the rows that hold a concept.
-        self._admitted, self._rows = admitted, rows
-        self.wiring = WiringSpace(sigma.nInput, sigma.nOutput, int(TheXMLConfig.get('architecture.wiringDim')),
-                                  int(TheXMLConfig.get('architecture.wiringNegatives')))
-        self.selector = WiringSelector(str(TheXMLConfig.get('architecture.sigmaSelector')))
-        self.wiring_period = int(TheXMLConfig.get('architecture.wiringPeriod'))
-        self._wiring_steps = 0
-        # Each concept's stated inputs (``-1``: none): its own basic percept
-        # first, then those a statement gave it.
-        self.register_buffer('stated', torch.full((sigma.nOutput, self.K), -1, dtype=torch.long))
-        #: Statements refused: a full list of stated inputs.
-        self.statement_drops = 0
-        #: Whether a sentence's read is open: no list changes until its end
-        #: (:meth:`admit_pending`), so no concept gains or loses an input
-        #: between a read and its backward pass.
-        self.reading = False
-        self._pending_rows, self._pending_period, self._pending_drops = set(), False, []
-        sigma._observer = self._observe
-        _register_wiring(self)
-
-    def _stated(self):
-        rows, slots = (self.stated >= 0).nonzero(as_tuple=True)
-        return rows, self.stated[rows, slots]
-
-    def _cpu_buf(self, name):
-        buf = getattr(self, name)
-        cache = self.__dict__.setdefault('_cpu_buf_cache', {})
-        can_cache = not torch.compiler.is_compiling() and not buf.is_inference()
-        entry = cache.get(name)
-        if can_cache and entry is not None and entry[0] is buf and entry[1] == buf._version:
-            return entry[2]
-        cpu_t = buf.detach() if buf.device.type == 'cpu' else buf.detach().to('cpu')
-        if can_cache:
-            cache[name] = (buf, buf._version, cpu_t)
-        return cpu_t
-
-    def _record_cpu_buf(self, name, cpu_t):
-        buf = getattr(self, name)
-        if not torch.compiler.is_compiling() and not buf.is_inference():
-            self.__dict__.setdefault('_cpu_buf_cache', {})[name] = (buf, buf._version, cpu_t)
-
-    def _stated(self):
-        """The stated pairs ``(concepts [M], inputs [M])`` on the device."""
-        rows, syms = (self._cpu_buf('stated') >= 0).nonzero(as_tuple=True)
-        stated_cpu = self._cpu_buf('stated')
-        dev = self.stated.device
-        return rows.to(dev), stated_cpu[rows, syms].to(dev)
-
-    @torch.no_grad()
-    def state(self, row, input, optimizer=None, *, own=False):
-        """A stated input of concept ``row``: ``input`` among its stated
-        inputs, first where it is the concept's ``own`` (so that its slot
-        holds it as its diagonal), else after those stated before it; its
-        list is selected at once. A row states at most ``sigmaInputs``
-        inputs: past that the statement is refused and counted
-        (``statement_drops``). Returns whether it is stated."""
-        row, input = int(row), int(input)
-        stated_cpu = self._cpu_buf('stated').clone()
-        held = stated_cpu[row].tolist()
-        if input in held:
-            return True
-        if -1 not in held:
-            self.statement_drops += 1
-            return False
-        held.remove(-1)
-        live = [s for s in held if s >= 0]
-        order = [input, *live] if own else [*live, input]
-        held = order + [-1] * (self.K - len(order))
-        new_row = torch.tensor(held, dtype=torch.long)
-        stated_cpu[row] = new_row
-        self.stated[row] = new_row.to(self.stated.device)
-        self._record_cpu_buf('stated', stated_cpu)
-        self.select([row], optimizer)
-        return True
-
-    @torch.no_grad()
-    def drop(self, row, input):
-        """Concept ``row`` no longer reads ``input``: it leaves the stated
-        inputs, and its place holds nothing, its weight at zero (at the
-        sentence's end where a read is open). Returns how many places no
-        longer read it (none yet where it waits)."""
-        row, input = int(row), int(input)
-        stated_cpu = self._cpu_buf('stated').clone()
-        row_cpu = stated_cpu[row]
-        row_cpu[row_cpu == input] = -1
-        held = self.stated[row]
-        held[held == input] = -1
-        self._record_cpu_buf('stated', stated_cpu)
-        if self.reading:
-            self._pending_drops.append((row, input))
-            return 0
-        return self.sigma.remove(row, input)
-
-    @torch.no_grad()
-    def select(self, rows=None, optimizer=None):
-        """Each of ``rows``' list (where not given, every row that holds a
-        concept or states an input and is not frozen): its stated inputs,
-        then the admitted inputs nearest it (:meth:`WiringSelector.select`,
-        whose inputs are one order below the concepts). Where a sentence's
-        read is open the rows wait for its end (:meth:`admit_pending`)."""
-        sigma = self.sigma
-        if self.reading:
-            self._pending_rows.update(self._rows() if rows is None else (int(r) for r in rows))
-            return
-        stated_cpu = self._cpu_buf('stated')
-        if rows is None:
-            held = set(int(r) for r in self._rows()) | set((stated_cpu >= 0).any(1).nonzero().flatten().tolist())
-            rows = [r for r in held if r not in sigma.frozen_rows]
-        rows = sorted({int(r) for r in rows if 0 <= int(r) < sigma.nOutput})
-        if not rows:
-            return
-        symbols = self.wiring.symbols.detach()
-        concepts = self.wiring.concepts.detach()
-        admitted = self._admitted()
-        if admitted.device.type == 'cpu':
-            admitted_cpu = admitted.detach()
-        else:
-            cache = self.__dict__.get('_admitted_cpu_cache')
-            if cache is not None and cache[0] is admitted and cache[1] == admitted._version:
-                admitted_cpu = cache[2]
-            else:
-                admitted_cpu = admitted.detach().to('cpu')
-                self.__dict__['_admitted_cpu_cache'] = (admitted, admitted._version, admitted_cpu)
-        orders = torch.where(admitted_cpu, 0, -1)
-        sigma.release_zeros(rows)
-        for lo in range(0, len(rows), self.CHUNK):
-            mine = rows[lo:lo + self.CHUNK]
-            at = torch.tensor(mine, dtype=torch.long, device=symbols.device)
-            at_cpu = torch.tensor(mine, dtype=torch.long)
-            table = self.selector.select(concepts.index_select(0, at), symbols,
-                                         torch.ones(len(mine), dtype=torch.long, device=symbols.device),
-                                         orders, stated_cpu.index_select(0, at_cpu), self.K)
-            sigma.select(mine, sigma.draw_sides(mine, table), optimizer)
-
-    @torch.no_grad()
-    def step_wiring(self, optimizer=None):
-        """One optimizer step that moved the positions; every
-        ``wiringPeriod`` of them every list is selected again, at the end of
-        the sentence where a read is open."""
-        self._wiring_steps += 1
-        if self.wiring_period > 0 and self._wiring_steps % self.wiring_period == 0:
-            if self.reading:
-                self._pending_period = True
-            else:
-                self.select(optimizer=optimizer)
-
-    @torch.no_grad()
-    def admit_pending(self, optimizer=None):
-        """The sentence's end: the read is closed, and the drops and the
-        selections that waited for it are made."""
-        self.reading = False
-        drops, self._pending_drops = self._pending_drops, []
-        for row, input in drops:
-            self.sigma.remove(row, input)
-        rows, self._pending_rows = self._pending_rows, set()
-        period, self._pending_period = self._pending_period, False
-        if period:
-            self.select(optimizer=optimizer)
-        elif rows:
-            self.select(rows, optimizer)
-
-    @torch.no_grad()
-    def _observe(self, sigma, values, symbols, rows, sums):
-        """A read that keeps a gradient: each stream's concepts read, by the
-        size of their sums, paired with the admitted inputs of the largest
-        values in that stream, each pair weighed by the product of the two
-        sizes; kept for the wiring's loss."""
-        rows = torch.as_tensor(rows, dtype=torch.long, device=sums.device)
-        if rows.ndim == 1:
-            rows = rows[:, None]
-        B = rows.shape[1]
-        sizes = sums.detach().abs().reshape(*rows.shape, -1).sum(-1)                      # [R, B]
-        if callable(values):
-            inputs = values().to(sums.device)
-        else:
-            inputs = values.detach().abs().reshape(sigma.nInput, B, -1).sum(-1)           # [nInput, B]
-        inputs = torch.where(self._admitted().to(inputs.device)[:, None], inputs, 0.)
-        live = (rows >= 0) & (rows < sigma.nOutput)
-        sizes = torch.where(live, sizes, 0.)
-        R = rows.shape[0]
-        M = min(self.wiring.READ_SYMBOLS, sigma.nInput)
-        top, held = inputs.topk(M, dim=0)                                                 # [M, B]
-        weight = sizes[..., None] * top.T[None].to(sizes)
-        concepts = rows.clamp(0, sigma.nOutput - 1)[..., None].expand(R, B, M)
-        self.wiring.observe(concepts.reshape(-1), held.T[None].expand(R, B, M).reshape(-1), weight.reshape(-1))
-
-    def wiring_loss(self):
-        """The wiring space's loss over the reads kept since the last and
-        the stated pairs (:meth:`WiringSpace.loss`)."""
-        stated = getattr(self, '_compiled_stated', None) if torch.compiler.is_compiling() else None
-        return self.wiring.loss(self._stated() if stated is None else stated)
-
-    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
-        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
-        self.__dict__.pop('_cpu_buf_cache', None)
-        self.sigma._changed()
 
 
 class SigmaPiLayer(Layer):

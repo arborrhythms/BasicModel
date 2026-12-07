@@ -14,11 +14,11 @@ def definitions(owner):
     result = {row: [] for row in rows if row is not None}
     if not result:
         return {}
-    wiring = owner.__dict__.get('_modules', {}).get('order_zero_wiring')
-    if wiring is None:
+    oz = owner.__dict__.get('_modules', {}).get('order_zero')
+    if oz is None or not hasattr(oz, 'stated'):
         return {}
     for row, percept, weight in owner.order_zero_reads():
-        if row in result and bool((wiring.stated[row] == percept).any()):
+        if row in result and bool((oz.stated[row] == percept).any()):
             result[row].append((percept, weight))
     return {row: edges for row, edges in result.items() if edges}
 

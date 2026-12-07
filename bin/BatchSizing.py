@@ -510,9 +510,6 @@ def calibrate_model_batch_size(
                     store.evidence.copy_(ev_snap)
                 if hasattr(store, "wiring") and hasattr(store.wiring, "_reads"):
                     store.wiring._reads.clear()
-            ozw = getattr(cs, "order_zero_wiring", None)
-            if ozw is not None and hasattr(ozw, "wiring") and hasattr(ozw.wiring, "_reads"):
-                ozw.wiring._reads.clear()
             if hasattr(cs, "_cs_open_field"):
                 object.__setattr__(cs, "_cs_open_field", None)
 

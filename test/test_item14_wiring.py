@@ -9,7 +9,7 @@ random start; its way back is the LDU's own and exact where every slot has
 its concept. A kept index keeps its number, a new one begins anew; the
 positions are learned by skip-gram with negative sampling; a checkpoint
 keeps the positions, the tables, the numbers, the slots and the ladders.
-Order zero is wired the same way (:class:`Layers.OrderZeroWiring`): each
+Order zero holds only its admitted/stated inputs (:meth:`Layers.SelectedSigma.enable_stated`): each
 concept reads at most ``sigmaInputs`` basic percepts, its own first; order
 zero holds no pivot, so its own begins at the random start as every other.
 
@@ -39,7 +39,7 @@ proposed again on a side drawn anew (:meth:`Layers.SelectedSigma.draw_sides`,
 import pytest
 import torch
 
-from Layers import ConceptStore, Layer, NotLayer, OrderZeroWiring, SelectedSigma, WiringSelector, WiringSpace, signed_lanes
+from Layers import ConceptStore, Layer, NotLayer, SelectedSigma, WiringSelector, WiringSpace, signed_lanes
 from symbol_fixtures import readable, store_columns, wire_percepts, write_place
 from test_cs_sparse_weights import _cs, _mint_row
 
@@ -267,11 +267,10 @@ def test_the_way_back_with_two_concepts_that_share_a_row():
     assert float(back[5]) == 0.
 
 
-def test_order_zero_is_wired_like_every_order():
-    """The order-zero Sigma holds ``sigmaInputs`` places for each concept,
-    not one for each basic percept; a concept brought by a percept reads it
-    first, and then the admitted percepts nearest it in the
-    order-zero wiring space; a percept not admitted is never read."""
+def test_a_row_of_order_zero_reads_only_what_was_admitted():
+    """Order zero holds only what was admitted: bringing a concept admits its own
+    percept (plus delayed input when ``percept_delay`` is on) with zero unstated
+    nearest neighbors; stating or dropping a percept updates only that row."""
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
@@ -280,49 +279,42 @@ def test_order_zero_is_wired_like_every_order():
     assert sigma.K == store_K(cs) and sigma.capacity == sigma.nOutput * sigma.K
     assert cs.bring_concept(percepts[3], x)
     read = sigma.inputs_read(x)
-    print(read)
-    # Order zero is built without pivots: the percept that brought the
-    # concept is first in its list and no place is a diagonal.
-    assert read[0] == percepts[3] and sigma.diagonal(x) is None and len(read) == sigma.K
-    admitted = cs._order_zero_admitted()
-    assert all(bool(admitted[i]) for i in read)
-    assert 0. <= float(sigma.weights()[x, 0]) < 1.
-    assert all(abs(w) < .5 for w in sigma.weights()[x, 1:].tolist())
+    expected = [percepts[3], cs.delayed_input(percepts[3])] if cs.percept_delay else [percepts[3]]
+    assert read == expected
+    assert sigma.diagonal(x) is None
+    assert cs.add_concept_feature(x, 'bp', percepts[7])
+    assert sigma.inputs_read(x) == expected + [percepts[7]]
+    assert all(p not in sigma.inputs_read(x) for k, p in enumerate(percepts) if k not in (3, 7))
+    assert sigma.drop_input(x, percepts[7]) == 1
+    assert percepts[7] not in sigma.inputs_read(x)
+    assert sigma.find(x, percepts[7]) is None
 
 
 def store_K(cs):
     return cs._concept_allocator.layer(0).K
 
 
-def test_order_zero_selects_again_every_wiring_period_and_a_dropped_input_reads_nothing():
-    """Every ``wiringPeriod`` optimizer steps that move the order-zero
-    positions, each list is selected again: the stated inputs stay first
-    (the concept's own row, and with the unit delay that row one step
-    back), the rest follow the positions. An input dropped and not replaced holds
-    nothing, its weight at zero."""
+def test_a_learned_read_at_order_zero_keeps_its_slot_and_weight_across_steps():
+    """No periodic re-selection runs on order zero: an admitted read keeps its
+    place and weight unchanged through any number of optimizer steps."""
     cs = _cs(nS=64, order=2)
     x = _mint_row(cs, 0, 9001)
     basic = cs.basic_percepts
-    percepts = [basic.promote(basic.reserve((7 + k,), ())) for k in range(12)]
+    p, q = (basic.promote(basic.reserve((7 + k,), ())) for k in range(2))
     sigma = cs.install_order_zero()
-    wiring = cs.order_zero_wiring
-    cs.bring_concept(percepts[0], x)
+    assert cs.bring_concept(p, x) and sigma.state_input(x, q)
+    place = sigma.find(x, q)
+    read_before = sigma.inputs_read(x)
+    optimizer = torch.optim.Adam([sigma.value, sigma.common], lr=2. ** -5)
     with torch.no_grad():
-        where = torch.full((sigma.nInput, wiring.wiring.dim), 100.)
-        where[percepts, 0] = torch.arange(len(percepts), dtype=torch.float32)
-        wiring.wiring.symbols.copy_(where)
-        wiring.wiring.concepts[x] = torch.tensor([11.2, 0., 0., 0.])
-    optimizer = torch.optim.SGD(wiring.wiring.parameters(), lr=0.)
-    for _ in range(wiring.wiring_period):
+        sigma.value.view(-1)[place] = .25
+    for _ in range(2049):
+        optimizer.zero_grad()
+        sigma.value.sum().mul(0.).backward()
         optimizer.step()
-    read = sigma.inputs_read(x)
-    print(read)
-    own = [percepts[0], cs.delayed_input(percepts[0])] if cs.percept_delay else [percepts[0]]
-    assert read == (own + [percepts[k] for k in range(11, 0, -1)])[:sigma.K]
-    gone = read[-1]
-    assert wiring.drop(x, gone) == 1
-    assert sigma.find(x, gone) is None and float(sigma.value.view(sigma.nOutput, sigma.K)[x, -1]) == 0.
-    assert gone not in sigma.inputs_read(x)
+    assert sigma.inputs_read(x) == read_before
+    assert sigma.find(x, q) == place
+    assert float(sigma.value.detach().view(-1)[place]) == pytest.approx(.25)
 
 
 def _kind():
@@ -806,9 +798,10 @@ def _xor_taught(scale, steps=2048):
     P, T = _xor_percepts()
     sigma = SelectedSigma(4, 1, 4)
     sigma.negation.scale = float(scale)
-    wiring = OrderZeroWiring(sigma, lambda: torch.ones(4, dtype=torch.bool), lambda: [0])
-    wiring.state(0, 0, own=True)
-    sigma.select([0], torch.tensor([[0, 1, 2, 3]]))
+    sigma.enable_stated()
+    sigma.state_input(0, 0, own=True)
+    for inp in (1, 2, 3):
+        sigma.state_input(0, inp)
     optimizer = torch.optim.Adam([sigma.value], lr=2 ** -5)
     for step in range(steps):
         y = sigma(P, torch.arange(4), [0])[0]
@@ -818,7 +811,7 @@ def _xor_taught(scale, steps=2048):
         optimizer.step()
         if step % 64 == 63:
             # The boundary: a read at zero is let go and proposed again.
-            wiring.select(optimizer=optimizer)
+            sigma.select_stated(optimizer=optimizer)
     return sigma, sigma(P, torch.arange(4), [0])[0].detach()
 
 
@@ -1223,8 +1216,6 @@ def test_a_not_value_at_order_zero_lowers_a_concept_below_nothing():
         taught = field(torch.rand(len(percepts), 8))
         (taught[..., 0] - taught[..., 1] + 1.).square().sum().backward()
         optimizer.step()
-        if step % 8 == 7:
-            cs.order_zero_wiring.select(optimizer=optimizer)
     read = field(torch.rand(len(percepts), 64)).detach()
     print(dict(least_weight=float(sigma.value.min()), least_value=float(read[..., 0].min())))
     assert float(sigma.value.min()) >= 0. and float(sigma.w().min()) < 0.
