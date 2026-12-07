@@ -441,8 +441,9 @@ Standing rules:
      longer one, where both are present at the perceptual level and present inside the attention
      that writes to somatosensory cortex, will give rise to two activations. thats good; it is
      the job of concepts to sort out what it wants." Nothing at the look chooses and the where
-     match is not normalised. To do: `test_32a` and `test_32b` of `test/test_item17_looks.py`,
-     now expected failures, are rewritten to expect both activations.
+     match is not normalised. `test_32a` of `test/test_item17_looks.py` now asserts both
+     positive activations without `xfail` and passes; `test_32b` stays `xfail` awaiting item 1.35
+     #1 removing `OrderZero`'s `common` / wiring negative drift.
    - *3. One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
      look; among other words the model learns `done` first; the answer's place varies and is
      scored by the what/where error already built; a look pays C(O), and taking no operator
