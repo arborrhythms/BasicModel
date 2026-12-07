@@ -7088,10 +7088,15 @@ class SelectedSigma(Layer):
     @torch.no_grad()
     def pairs(self):
         """Every entry, ``(output, input, W)`` in the table's order."""
-        flat = self._owner_table_cpu().reshape(-1).tolist()
-        weights = self.weights().detach().cpu().reshape(-1).tolist()
-        K = self.K
-        return tuple((e // K, i, w) for e, (i, w) in enumerate(zip(flat, weights)) if i >= 0)
+        owner_flat = self._owner_table_cpu().reshape(-1)
+        nz = (owner_flat >= 0).nonzero().flatten()
+        if not nz.numel():
+            return ()
+        w_flat = self.weights().detach().reshape(-1)
+        w_live = w_flat.index_select(0, nz.to(w_flat.device)).cpu().tolist()
+        i_live = owner_flat.index_select(0, nz).tolist()
+        r_live = (nz // self.K).tolist()
+        return tuple(zip(r_live, i_live, w_live))
 
     def inputs_read(self, row):
         """The inputs output ``row`` reads, in its list's order."""
@@ -7949,18 +7954,18 @@ class SelectedSigma(Layer):
         nz_tensor = (place_kind_cpu != self.NONE).nonzero().flatten()
         direct, lower, upper, diagonal, pairs = [], [], [], [], []
         if nz_tensor.shape[0]:
-            nz = nz_tensor.tolist()
-            symbols = (self._cpu_buf('table').reshape(-1).index_select(0, nz_tensor) % self.nSymbols).tolist()
-            kinds = place_kind_cpu.index_select(0, nz_tensor).tolist()
-            source = self._cpu_buf('place_source').index_select(0, nz_tensor).tolist()
-            target = self._cpu_buf('place_target').index_select(0, nz_tensor).tolist()
+            sym_t = self._cpu_buf('table').reshape(-1).index_select(0, nz_tensor) % self.nSymbols
+            kind_t = place_kind_cpu.index_select(0, nz_tensor)
+            src_t = self._cpu_buf('place_source').index_select(0, nz_tensor)
+            tgt_t = self._cpu_buf('place_target').index_select(0, nz_tensor)
+            rows_cpu = torch.stack((nz_tensor, sym_t, kind_t, src_t, tgt_t), dim=1).tolist()
             leaving = {}
-            for i, sym, kind, src in zip(nz, symbols, kinds, source):
+            for i, sym, kind, src, _tgt in rows_cpu:
                 direct.append(i)
                 pairs.append((sym, i // self.K))
                 if kind == self.UPPER:
                     leaving.setdefault(src, []).append(i)
-            for i, sym, kind, tgt in zip(nz, symbols, kinds, target):
+            for i, sym, kind, _src, tgt in rows_cpu:
                 if kind == self.LOWER:
                     for j in leaving.get(tgt, ()):
                         lower.append(i)
@@ -7974,9 +7979,14 @@ class SelectedSigma(Layer):
         counts = torch.bincount(unique[:, 1], minlength=self.nOutput)
         start = torch.cat((counts.new_zeros(1), counts.cumsum(0)))
         most = int(counts.max()) if len(unique) else 0
-        self._pile_indices = tuple(
-            torch.tensor(x, device=device, dtype=torch.long) for x in (direct, lower, upper, diagonal)
-        ) + (unique.to(device), group.to(device), start.to(device), order.to(device), most)
+        lengths = (len(direct), len(lower), len(upper), len(diagonal))
+        packed_cpu = torch.tensor(direct + lower + upper + diagonal, dtype=torch.long)
+        packed_dev = packed_cpu.to(device)
+        direct_t, lower_t, upper_t, diagonal_t = packed_dev.split(lengths)
+        self._pile_indices = (
+            direct_t, lower_t, upper_t, diagonal_t,
+            unique.to(device), group.to(device), start.to(device), order.to(device), most,
+        )
         self._pile_pairs_cpu = unique
         unique_syms, sym_at = (unique[:, 0].unique(return_inverse=True)
                                if len(unique) else (unique[:, 0], unique[:, 0]))

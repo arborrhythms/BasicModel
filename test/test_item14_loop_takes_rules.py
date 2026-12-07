@@ -317,7 +317,6 @@ def test_a_model_without_native_support_reads_through_the_one_loop(monkeypatch):
     install(model, cut)
     TheData.load('xor')
     model.eval()
-    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     native, calls, paths = [], [], []
     bricks = type(model)._run_sentence_word_bricks
 

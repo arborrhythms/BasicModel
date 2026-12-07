@@ -915,9 +915,8 @@ class SparsePi4(SparsePiLDU):
         device = self.value.device
         dtype = self.value.dtype
         scale = 0.25 / math.sqrt(max(1, self.nInput))
-        with torch.random.fork_rng(devices=[]):
-            w = torch.randn(k, self.nInput, dtype=dtype) * scale
-        self.scout_weight = nn.Parameter(w.to(device=device))
+        w = torch.randn(k, self.nInput, device=device, dtype=dtype) * scale
+        self.scout_weight = nn.Parameter(w)
         self.register_buffer("_scout_activity", torch.zeros(k, device=device, dtype=dtype), persistent=False)
 
     def forward_scouts(self, x: torch.Tensor) -> torch.Tensor:
@@ -943,11 +942,11 @@ class SparsePi4(SparsePiLDU):
         scale = 0.25 / math.sqrt(max(1, self.nInput))
         for s in range(self.n_scouts):
             w = self.scout_weight.detach()[s]
-            abs_w = w.abs()
-            total = float(abs_w.sum())
+            pos_w = w.clamp_min(0.0)
+            total = float(w.abs().sum())
             if total <= 0.0:
                 continue
-            top_vals, top_idx = torch.topk(abs_w, k)
+            top_vals, top_idx = torch.topk(pos_w, k)
             if float(top_vals[0]) < min_weight:
                 continue
             if float(top_vals.sum()) / max(total, 1e-12) < min_concentration:
@@ -961,16 +960,17 @@ class SparsePi4(SparsePiLDU):
                 if mag < min_weight:
                     continue
                 val = float(w[inp])
+                if val < min_weight:
+                    continue
                 if (row, inp) not in self._entry_of:
                     is_isolated = inp not in self._in_slot and row not in self._out_slot
-                    promote_w = max(1.0, abs(val)) if is_isolated else abs(val)
+                    promote_w = max(1.0, val) if is_isolated else val
                     self.add(row, inp, promote_w, negated=False)
                     added.append((inp, val))
             if added:
                 promoted.append((row, added))
-                with torch.random.fork_rng(devices=[]):
-                    fresh = torch.randn(self.nInput, dtype=w.dtype) * scale
-                self.scout_weight.data[s].copy_(fresh.to(self.scout_weight.device))
+                fresh = torch.randn(self.nInput, device=self.scout_weight.device, dtype=w.dtype) * scale
+                self.scout_weight.data[s].copy_(fresh)
                 self._scout_activity[s] = 0.0
         return promoted
 
@@ -1185,9 +1185,8 @@ class SparseSigma4(SelectedSigma):
         device = self.value.device
         dtype = self.value.dtype
         scale = 0.25 / math.sqrt(max(1, self.nInput))
-        with torch.random.fork_rng(devices=[]):
-            w = torch.randn(k, self.nInput, dtype=dtype) * scale
-        self.scout_weight = nn.Parameter(w.to(device=device))
+        w = torch.randn(k, self.nInput, device=device, dtype=dtype) * scale
+        self.scout_weight = nn.Parameter(w)
         self.register_buffer("_scout_activity", torch.zeros(k, device=device, dtype=dtype), persistent=False)
 
     def forward_scouts(self, x: torch.Tensor) -> torch.Tensor:
@@ -1242,9 +1241,8 @@ class SparseSigma4(SelectedSigma):
                 added.append((read_id, val))
             if added:
                 promoted.append((row, added))
-                with torch.random.fork_rng(devices=[]):
-                    fresh = torch.randn(self.nInput, dtype=w.dtype) * scale
-                self.scout_weight.data[s].copy_(fresh.to(self.scout_weight.device))
+                fresh = torch.randn(self.nInput, device=self.scout_weight.device, dtype=w.dtype) * scale
+                self.scout_weight.data[s].copy_(fresh)
                 self._scout_activity[s] = 0.0
         return promoted
 

@@ -143,7 +143,13 @@ def above(owner, concepts, *, charted=False, previous=None):
         c_cols = torch.where(mask, changed_cols, store.bias_column())
         c_vals = torch.where(mask_cols, changed_vals, 0.)
         # The change of each active column's value given to its lanes.
-        held_sub = store.column_lanes_of(c_cols, values, None)
+        # Reuse `lanes_sub` for columns present in `act_uniq_owners` so `held_sub`
+        # shares the exact autograd path with `stand` (avoiding float32 cancellation).
+        if cols.shape[0]:
+            pos = torch.searchsorted(cols, c_cols).clamp_max(cols.shape[0] - 1)
+            held_sub = lanes_sub.index_select(0, pos)
+        else:
+            held_sub = store.column_lanes_of(c_cols, values, None)
         given_sub = (held_sub + c_vals).clamp_min(0.)
         # The symbols' Pi undone in the log domain, from each active symbol's
         # lanes as they stand to the lanes given.

@@ -238,3 +238,32 @@ def test_ltm_read_only_during_sentence_and_flushed_at_reset():
         idx = staged.append_idea(p1, trust=0.5)
         assert idx == 0 and len(staged) == 1
         assert len(store.pending_writes) == 0
+
+    # Deferred retain_idea_batch + written_complete replays retained rows cleanly on flush.
+    staged.row_names[0] = 77
+    staged.referent[0] = 88
+    rows_arg = torch.tensor([0], dtype=torch.long)
+    names_arg = staged.row_names[rows_arg]
+    refs_arg = staged.referent[rows_arg]
+    called_rows = []
+    orig_wc = MemoryActivity.written_complete
+
+    def track_wc(target_store, rows):
+        if target_store is store and not store.writes_deferred:
+            called_rows.append(list(rows))
+        return orig_wc(target_store, rows)
+
+    orig_mod_wc = MemoryActivity.written_complete
+    MemoryActivity.written_complete = track_wc
+    try:
+        with store.read_only_sentence():
+            retained = store.retain_idea_batch([(staged, rows_arg, names_arg, refs_arg)], written=True)
+            assert len(retained) == 0
+            orig_mod_wc(store, retained)
+            assert len(store) == 2
+        flushed = store.flush_pending_writes()
+        assert flushed == 2
+        assert len(store) == 3
+        assert called_rows == [[2]]
+    finally:
+        MemoryActivity.written_complete = orig_mod_wc

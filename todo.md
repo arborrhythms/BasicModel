@@ -23,9 +23,6 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
 - **`test_item18_trust.py`: 4 failed, 1 error.** The evidence of a read is sometimes exactly
   `(0.0, 0.0)`, cause not traced; `test_51[True]` raises `OverflowError: LTM0 construction
   capacity exhausted`. Not the order-zero start: they fail with a brought concept begun near one too.
-- **`test_item12_optimization.py::test_step5_compact_back_rows_and_salience_above_parity`.**
-  `Salience.above` differs from its dense reference by 2.5e-4 in one value of 64. Item 1.2's; the
-  tolerance is not to be loosened.
 - **Order zero's periodic selection undoes what a lesson taught.** Every `wiringPeriod` (1024)
   optimizer steps `OrderZeroWiring.select` gives each row its stated inputs and then the inputs
   nearest it in the wiring space, whatever weights the row has learned. Measured in
@@ -52,7 +49,6 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   `test_item14_positive_evidence.py` (1), `test_operators_round2c.py` (1-2),
   `test_prepared_answer_boundary.py` (1-2), `test_operators_round4a.py` (1),
   `test_output_synthesis.py` (3), `test_trial_policy_ownership.py` (2),
-  `test_sentence_fullgraph_regions.py` (1: "HOP: Unsafe side effect" in `torch.while_loop`),
   `test_item17_looks.py::test_15`.
 - **Found in the review of item 1.3's landing** (`23a195b7d3..347cb35aee`, merged 2026-12-07; the
   whole review is [here](doc/plans/2026-12-07-item1-3-code-review.md); CPU, eager):
@@ -78,37 +74,23 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   `test_item17_fragments.py`.
 - **Found in the review of item 1.2's landing** (`0023f45beb..d48fbd9beb`, reviewed 2026-12-07 on
   CPU, eager; the compiled path and MPS were not reviewed):
-  - **`architecture.learnedLegality` is in no config file** and defaults to on
-    (`bin/Language.py`, `LanguageSpace.__init__`): absent from `data/model.xml`, `data/model.xsd`
-    and `doc/Params.md`. Beside it `illegal_operator_cost` is a quarter of `operatorCost` read
-    raw, so it is charged with `minimalWFF` off, where `operator_cost` is zero.
-  - **Existing tests turn the new default off.** `test/reading_fixtures.py` (three fixtures) and
-    `test/test_item14_loop_takes_rules.py` (two tests) set `learned_legality` false, so the
-    rule-offering tests no longer run the model as it is configured.
-  - **Fixed seeds added:** `test/test_learned_legality.py:77,121`, `test/test_sparse_scouts.py:35,75`,
-    and `test/test_explore_prefix_skip.py:137`, which reseeds inside the explore path's round; a
-    late departure (round 63) gave a different sampled action with resume on than full replay.
-  - **The identity cursor can give out an id STM still holds.** `ChunkJournal.fresh_identity` with
-    `cursor` returns `free_ids[cursor]` without reading the state's identities, and the cursor is
-    zeroed at each sentence's start while STM carries over. Shown on a hand-made state (16 where
-    the scan gives 17); whether a carried identity is always marked used first is not traced. The
-    scan branch has no caller left in `bin/`.
-  - **Scouts are drawn identical and are called by nothing.** `enable_scouts` and `check_promote`
-    (`bin/SigmaPi4.py`) draw inside `torch.random.fork_rng`, so two layers' scouts are equal;
-    `SparsePi4.check_promote` promotes a weight of -0.9 as +1; `forward_scouts`, `check_promote`,
-    `MediumTermMemory.demote_check`, `MTMTrialOverlay` and `STMChunks.parse_table_empty` have no
-    caller in `bin/`.
-  - **Deferred LTM writes return nothing to their caller** under `read_only_sentence`
-    (`bin/Memory.py`): a caller that uses the returned rows, as
-    `ReadingMemory`'s `written_complete(durable, durable.retain_idea_batch(...))` does, would act on
-    empty rows. No model run queued a write in the files run, so the path is untested.
-  - **`--speed-only` does nothing** (`bin/Assessment.py`: `store_true` with a default of true).
-  - **`test_mental_age.py::test_counting_above_the_input_bound_reports_the_unavailable_presentation`**
-    fails (`'16 units'` expected, the message says `16 occurrences`); not bisected.
+  - **Existing tests turn `learned_legality` off or assume untaught masking.**
+    `test/reading_fixtures.py` (three fixtures) and `test/test_item14_loop_takes_rules.py`
+    (`_read_through(every_rule=True)`) set `learned_legality` false so scripted rule-offering
+    runs work, while untaught-model tests that expect the chooser to attend or pick only
+    applicable rules without training (`test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams`,
+    `test_item14_one_step.py`, `test_grammar_object_leaves.py`,
+    `test_selected_relation_meaning.py::test_forward_anchor_capture_survives_text_and_grammar_changes`,
+    and `test_item17_rules_available.py::test_one_rule_available_is_the_only_rule_on_either_menu`)
+    spin on inapplicable ops or unmasked logits under `learnedLegality=true`.
+  - **Scouts and staged Stage 3 helpers are not yet wired into `bin/`.** `forward_scouts`,
+    `check_promote`, `MediumTermMemory.demote_check`, `MTMTrialOverlay` and
+    `STMChunks.parse_table_empty` have no caller in `bin/` yet (deferred to next architectural
+    integration).
 - **Observed in item 1.2's integration** (CPU on ArborStudio, 2026-12-07; moved here from a
   section of its own):
   - **`test/test_form_subspaces.py::test_native_lesson_certificate`**: Fails at `assert any(look['active'][0] and look['extent'][0, [0, 2]].sum() == 1 for look in looks)` on an untaught reader (reproduces even when bypassing `MereologicalCodes` caching and `LTM0.read_only_sentence()`).
-  - **`test/test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams`**: Pre-existing failure on memory-clock restoration check.
+  - **`test/test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams`**: Fails at `assert contextual['context_meanings']` on an untaught reader under `learnedLegality=true` (passes with `learned_legality=False`).
   - **`test/test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop`**: Pre-existing upstream failure (`OccurrenceCredit` constructed inside `torch.no_grad()`, corresponding to `test_item135_look_history.py (1)` under `Open issues`).
 
 ## Countdown to the full training session

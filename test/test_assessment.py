@@ -278,3 +278,34 @@ def test_known_probe_and_format_table_include_speed(monkeypatch):
     assert report['speed']['sentences_per_second'] > 0.0
     table = probe.format_table(report)
     assert 'sentences/s' in table
+
+
+def test_speed_only_cli_flag_defaults_false_and_suppresses_age(monkeypatch):
+    from types import SimpleNamespace
+    import Assessment
+    import Models
+    import util
+    import data
+
+    age_calls = []
+    speed_calls = []
+
+    class _DummyModel:
+        def End(self):
+            pass
+
+    monkeypatch.setattr(util, 'init_config', lambda **kwargs: None)
+    monkeypatch.setattr(data, 'Data', lambda: SimpleNamespace())
+    monkeypatch.setattr(Models.BaseModel, 'from_config', classmethod(lambda cls, *a, **kw: (_DummyModel(), None)))
+    monkeypatch.setattr(Assessment, 'measure_speed', lambda model, **kw: speed_calls.append(1) or {
+        'sentences': 1, 'warmup': 0, 'seconds': 0.1, 'sentences_per_second': 10.0,
+    })
+    monkeypatch.setattr(Assessment, 'assess_age', lambda model, **kw: age_calls.append(1) or {
+        'age': 1.0, 'speed': None,
+    })
+
+    Assessment.main(['--age'])
+    assert len(speed_calls) == 1 and len(age_calls) == 1
+
+    Assessment.main(['--age', '--speed-only'])
+    assert len(speed_calls) == 2 and len(age_calls) == 1

@@ -753,7 +753,8 @@ def main(argv=None):
     parser.add_argument('--checkpoint', type=Path, default=None)
     parser.add_argument('--warmup', type=int, default=1)
     parser.add_argument('--sentences', type=int, default=None)
-    parser.add_argument('--speed-only', action='store_true', default=True)
+    parser.add_argument('--speed-only', action='store_true', default=False,
+                        help='Run speed probe only, skipping age-chart assessment.')
     parser.add_argument('--age', action='store_true', help='Also run full age-chart assessment.')
     args = parser.parse_args(argv)
     cfg_path = str(args.model.resolve())
@@ -767,7 +768,7 @@ def main(argv=None):
         ]
         speed = measure_speed(model, sentences=probes, warmup=args.warmup)
         print('speed:', format_speed(speed))
-        if args.age:
+        if args.age and not args.speed_only:
             report = assess_age(model, all_rows=False)
             print('age:', report['age'], 'chart_speed:', format_speed(report.get('speed')))
     finally:
