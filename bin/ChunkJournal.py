@@ -141,8 +141,14 @@ def fresh_identity(state, records, free_ids, *, trial_base=None, trial_limit=Non
     if trial_base is not None:
         # One maximum over provenance replaces a quadratic candidate matrix
         # for journal-local names. Pool candidates remain bounded by mtmCapacity.
-        latest = torch.maximum(ids.amax(-1),
-            records[:,:,(2,3,4,6,12,24)].flatten(1).amax(-1))
+        if records.shape[1] > 0:
+            rec_max = torch.cat(
+                (records[..., 2:5], records[..., 6:7], records[..., 12:13], records[..., 24:25]),
+                dim=-1,
+            ).flatten(1).amax(-1)
+            latest = torch.maximum(ids.amax(-1), rec_max)
+        else:
+            latest = ids.amax(-1)
         fallback = (latest+1).clamp_min(trial_base)
         fallback = torch.where(fallback < trial_limit,fallback,-1)
     return torch.where(available.any(-1),candidate,fallback)
