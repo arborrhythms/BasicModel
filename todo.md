@@ -8,6 +8,110 @@
 > starts. When a spec or plan leaves residue, that residue is a line here or
 > it is lost. Reconcile this file at every landing, before the commit.
 
+> **Known bugs go under "Open issues" (Alec, 2026-12-07).** Every known bug is added there when
+> it is found, by whoever finds it, and its line is removed when the bug is eradicated.
+
+## Open issues
+
+Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each was measured on
+`main` at `7e6677062f` on CPU. A line leaves when its regression test passes on `main`.
+
+- **Swap of the root node.** Reconstruction after a `swap` of the root fails: a value outside the
+  cube reaches the inner surface inverse. `ParseForest`'s operands show the swapped tree while the
+  node values are not recomputed. `test_item55_mechanisms.py::test_surface_inverses` takes one swap
+  a row and avoids the case; a test of the root swap is owed with the fix.
+- **`test_item18_trust.py`: 4 failed, 1 error.** The evidence of a read is sometimes exactly
+  `(0.0, 0.0)`, cause not traced; `test_51[True]` raises `OverflowError: LTM0 construction
+  capacity exhausted`. Not the order-zero start: they fail with a brought concept begun near one too.
+- **`test_item12_optimization.py::test_step5_compact_back_rows_and_salience_above_parity`.**
+  `Salience.above` differs from its dense reference by 2.5e-4 in one value of 64. Item 1.2's; the
+  tolerance is not to be loosened.
+- **Alias `push` for `retain`.** `rulesAvailable` in `bin/Language.py` still maps `push` to
+  `retain` after the rename (`9d27e6104a`); no legacy names are kept.
+- **Order zero's periodic selection undoes what a lesson taught.** Every `wiringPeriod` (1024)
+  optimizer steps `OrderZeroWiring.select` gives each row its stated inputs and then the inputs
+  nearest it in the wiring space, whatever weights the row has learned. Measured in
+  `test_item17_echo.py::test_echo_a_word_read_whole_by_a_model_that_reads` taught for 56 rounds:
+  at step 1024, of 348 reads over 45 rows 140 were dropped, the largest learned weights among
+  them (0.17, against a start near 0.02), and 152 began anew; the words echoed fell from 17 of 19
+  to 4. With that step turned off the fall at step 1024 does not happen. Decided (Alec,
+  2026-12-07): the wiring space is removed and members are admitted by a consolidation pass
+  ([Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07));
+  not built, and its open points are listed there. The line leaves when that lands.
+- **The grammar-free echo cells do not converge.** `test_echo_a_word_read_whole_by_a_model_that_reads`
+  and `test_echo_a_word_and_its_mark_read_whole_by_a_model_that_reads` reach 16 to 18 of 19 and
+  stay there (192 rounds), beside the falls above; a second fall near step 550 (round 29) is not
+  traced, and happens with both periodic wiring steps turned off in turn.
+- **The order-zero start and the short lessons.** A brought concept's own percept begins at the
+  random start (ignorance: Alec, 2026-12-07). Tests that passed with a start near one and failed
+  without, not yet rerun since: `test_reading_curriculum.py::test_curriculum_gate_counts_one_word_only_for_active_rows`,
+  and one each in `test_final_generation.py`, `test_joint_objectives.py`,
+  `test_item17_reading_memory.py` and `test_objective_ownership.py`. Claude's (item 1.4).
+- **Failures not traced** (count failing in each file; they fail with either start):
+  `test_item16_things.py` (1), `test_item17_word_said_back.py` (1-2), `test_item17_symbols.py` (3),
+  `test_item18_expect.py::test_81`, `test_item18_finish.py` (3-4), `test_item135_look_history.py`
+  (1), `test_percept_collection_binding.py` (1), `test_derived_concept_codes.py` (1),
+  `test_item14_positive_evidence.py` (1), `test_operators_round2c.py` (1-2),
+  `test_prepared_answer_boundary.py` (1-2), `test_operators_round4a.py` (1),
+  `test_output_synthesis.py` (3), `test_trial_policy_ownership.py` (2),
+  `test_sentence_fullgraph_regions.py` (1: "HOP: Unsafe side effect" in `torch.while_loop`),
+  `test_item17_looks.py::test_15`.
+- **Found in the review of item 1.3's landing** (`23a195b7d3..347cb35aee`, merged 2026-12-07; the
+  whole review is [here](doc/plans/2026-12-07-item1-3-code-review.md); CPU, eager):
+  - **Learned legality breaks item 1.3's pending operator tests.**
+    `test_item13_pending_utterance.py` (3) passes on `item1-3` and fails on `main`; with
+    `learned_legality` off it passes. An interaction of items 1.2 and 1.3.
+  - **The tests of the eight retired rules are left failing:** 38 failures in thirteen files run
+    (3 before), among them `test_clause_acceptance` (8), `test_predicate_identity` (6),
+    `test_grammatical_query_vps` (5), `test_reference_participants` (4); 127 test files name a
+    retired rule.
+  - **No test pins the grammar's inventory** since `test_item18_operators_a.py` lost its three
+    sets of rule names.
+  - **Host reads and Python loops in the round** (`bin/SymbolField.py`: `focus_process`,
+    `reduced_operand`; `Extension.project_reference` over the whole inventory); not run compiled.
+  - **Residue of the retired rules:** the `change` branch of `TreeRead.prediction_operands`, the
+    lists of `bin/Extension.py`, twelve `Retired:` comments in `data/complete.grammar`; and the
+    alias `stimulate = wholes` in `bin/FieldProjection.py`.
+  - **Failing on `item1-3`'s own tip:**
+    `test_item135_delimiters.py::test_positional_checkpoints_restore_the_flags_of_the_named_operators`,
+    `test_item18_operators_a.py::test_73`, `test_thought_operation_catalog.py` (1),
+    `test_item18_marker.py::test_86` (`'Sigma4' object has no attribute 'weight'`),
+    `test_sentence_identity.py` (2), `test_item18_extend.py::test_39[6]`.
+- **Found in the review of item 1.2's landing** (`0023f45beb..d48fbd9beb`, reviewed 2026-12-07 on
+  CPU, eager; the compiled path and MPS were not reviewed):
+  - **`architecture.learnedLegality` is in no config file** and defaults to on
+    (`bin/Language.py`, `LanguageSpace.__init__`): absent from `data/model.xml`, `data/model.xsd`
+    and `doc/Params.md`. Beside it `illegal_operator_cost` is a quarter of `operatorCost` read
+    raw, so it is charged with `minimalWFF` off, where `operator_cost` is zero.
+  - **Existing tests turn the new default off.** `test/reading_fixtures.py` (three fixtures) and
+    `test/test_item14_loop_takes_rules.py` (two tests) set `learned_legality` false, so the
+    rule-offering tests no longer run the model as it is configured.
+  - **Fixed seeds added:** `test/test_learned_legality.py:77,121`, `test/test_sparse_scouts.py:35,75`,
+    and `test/test_explore_prefix_skip.py:137`, which reseeds inside the explore path's round; a
+    late departure (round 63) gave a different sampled action with resume on than full replay.
+  - **The identity cursor can give out an id STM still holds.** `ChunkJournal.fresh_identity` with
+    `cursor` returns `free_ids[cursor]` without reading the state's identities, and the cursor is
+    zeroed at each sentence's start while STM carries over. Shown on a hand-made state (16 where
+    the scan gives 17); whether a carried identity is always marked used first is not traced. The
+    scan branch has no caller left in `bin/`.
+  - **Scouts are drawn identical and are called by nothing.** `enable_scouts` and `check_promote`
+    (`bin/SigmaPi4.py`) draw inside `torch.random.fork_rng`, so two layers' scouts are equal;
+    `SparsePi4.check_promote` promotes a weight of -0.9 as +1; `forward_scouts`, `check_promote`,
+    `MediumTermMemory.demote_check`, `MTMTrialOverlay` and `STMChunks.parse_table_empty` have no
+    caller in `bin/`.
+  - **Deferred LTM writes return nothing to their caller** under `read_only_sentence`
+    (`bin/Memory.py`): a caller that uses the returned rows, as
+    `ReadingMemory`'s `written_complete(durable, durable.retain_idea_batch(...))` does, would act on
+    empty rows. No model run queued a write in the files run, so the path is untested.
+  - **`--speed-only` does nothing** (`bin/Assessment.py`: `store_true` with a default of true).
+  - **`test_mental_age.py::test_counting_above_the_input_bound_reports_the_unavailable_presentation`**
+    fails (`'16 units'` expected, the message says `16 occurrences`); not bisected.
+- **Observed in item 1.2's integration** (CPU on ArborStudio, 2026-12-07; moved here from a
+  section of its own):
+  - **`test/test_form_subspaces.py::test_native_lesson_certificate`**: Fails at `assert any(look['active'][0] and look['extent'][0, [0, 2]].sum() == 1 for look in looks)` on an untaught reader (reproduces even when bypassing `MereologicalCodes` caching and `LTM0.read_only_sentence()`).
+  - **`test/test_assessment.py::test_probe_restores_memory_clocks_parameters_and_random_streams`**: Pre-existing failure on memory-clock restoration check.
+  - **`test/test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop`**: Pre-existing upstream failure (`OccurrenceCredit` constructed inside `torch.no_grad()`, corresponding to `test_item135_look_history.py (1)` under `Open issues`).
+
 ## Countdown to the full training session
 
 Items count **down**: the next item to do has the highest number and **item 0 is the full training
@@ -23,6 +127,12 @@ Standing rules:
   2026-09-21). Exception (Alec, 2026-11-09): Codex builds item 0.5 while Claude builds item 1. Items
   1.4 and 1.5 are code-reviewed before they are combined (Alec, 2026-11-26); item 1.5's work is
   now under items 1.4 and 1.2 (Alec, 2026-11-28).
+- **Access by symbol or percept (Alec, 2026-12-07).** What is outside the conceptual space reaches a
+  concept by its symbol or its percept, each of which has a `.where`, never by the concept:
+  "conceptual accesses outside of CS happen by corresponding symbol or percept"
+  ([Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07)).
+  `test/test_item135_symbol_access.py` counts the accesses by concept that remain, file by file;
+  a count may fall and none may rise.
 - **Tests until the long run (Alec, 2026-11-18).** "We need to run only targetted test from now on
   during the point build rounds (e.g. 1.x), and the complete sweep only at the item numbers (e.g.
   1.0). No Run_Slow until after all architecture is baked"; corrected the same day: each item gets
@@ -306,6 +416,13 @@ Standing rules:
    before it is combined. The design and Alec's words are in the
    [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md), §9.9 to §9.17.5.18; the
    terms are in the [Glossary](doc/Glossary.md).
+   - *Members admitted by consolidation* (Alec, 2026-12-07; the spec is
+     [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07),
+     the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md)). The wiring
+     space goes from every Sigma; a weight is bounded by the trust of what taught it; a sentence
+     stores a relation and a pass over LTM after it admits and teaches the entry. Stage 1 is the
+     Sigmas and the pass, seven tasks; stage 2, not yet planned, is the Pis and the end of MTM's
+     nomination. Not built. Three questions wait on Alec at the plan's end.
    - *A short word read inside a longer one* (moved from item 1.4; Alec, 2026-12-02: "if reading
      a unit involves a grammar operation, it should figure into the loss. If it is not, we
      should not be able to call it repeatedly", then "Mark expected failures, move to 1.35").
@@ -321,6 +438,11 @@ Standing rules:
      `test_32b` teaches in sentences that hold none of the longer words, so no loss can charge
      the reading inside one. Proposed, not ruled: charge the reading taken by the gap between
      what was asked and what came back, with the longer words in the teaching sentences.
+   - *The embedding is not trained by a pass of its own* (Alec, 2026-12-07: "the embedding (the
+     location of concepts) is taxonomically and similarity trained (since sigma and pi,
+     respectively)";
+     [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07)).
+     The entry below is the earlier design, which this replaces.
    - *The embedding* (plan §9.17.5.18, "embedding, tied concepts, ladders"): the topography of
      conceptual space trained from the activation over concepts, "such that concepts that fire
      together, collocate", in the open pass after the priming and before the expectation round;

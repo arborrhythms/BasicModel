@@ -64,6 +64,8 @@ def test_assessment_uses_the_returned_answer_and_preserves_the_model(tmp_path, m
                             for row in report['rows'] for index, case in enumerate(row.get('cases', ()))
                             if 'returned' in case]
         assert report['rows'] and report['rows'][0]['cases']
+        assert report['speed'] is not None
+        assert report['speed']['sentences'] > 0 and report['speed']['sentences_per_second'] > 0.0
         levels = {row['age'] for row in report['rows']}
         earned = max((level for level in levels if all(row['status'] == 'passed'
                       for row in report['rows'] if row['age'] <= level)), default=0.)
@@ -116,6 +118,7 @@ def test_xor_assessment_uses_the_same_models_four_returned_answers():
         mse = float((actual - torch.tensor([0., 1., 1., 0.])).square().mean())
         assert xor['status'] == ('passed' if mse < .20 else 'failed')
         assert report['age'] == 0.
+        assert report['speed'] is None
     finally:
         model.End()
 

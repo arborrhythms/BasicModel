@@ -237,3 +237,44 @@ def test_probe_restores_an_enclosing_trial_activity_journal(tmp_path, monkeypatc
     finally:
         model.End()
         model.symbolSpace.soft_reset()
+
+
+def test_measure_speed_reports_sentences_per_second_and_preserves_model(tmp_path, monkeypatch, eager_reading):
+    from Assessment import format_speed, measure_speed
+    from test_compiled_word_chunk import _tiny_canonical_model
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1)
+    model._tensor_peer_while_eager = True
+    try:
+        model.understand(model.inputSpace.prepInput(['alpha beta']))
+        model.End()
+        model.train()
+        before = snapshot(model)
+        speed = measure_speed(model, sentences=('alpha beta', 'beta alpha'), warmup=1)
+        assert speed['sentences'] == 2
+        assert speed['warmup'] == 1
+        assert speed['seconds'] > 0.0
+        assert speed['sentences_per_second'] == pytest.approx(2.0 / speed['seconds'])
+        assert 'sentences/s' in format_speed(speed)
+        assert format_speed(None) == 'unavailable'
+        equal(snapshot(model), before)
+    finally:
+        model.End()
+        model.symbolSpace.soft_reset()
+
+
+def test_known_probe_and_format_table_include_speed(monkeypatch):
+    import AssessmentProbe as probe
+
+    def read(model, text, **kwargs):
+        word = dict(form=text, position=0, known=True, attention='interpreted', trusted=True, objects=[text])
+        return dict(text=text, words=[word], forest=[0], trees=[dict(position=0, word=text)],
+                    missing=[], meaning=None, context_meanings=[], answer=text, evidence_kind=None)
+
+    monkeypatch.setattr(probe, 'read_sentence', read)
+    vocabulary = dict(word='a', words=[str(i) for i in range(20)], name='a', verb='b')
+    report = probe.known_probe(None, vocabulary, source='fixture')
+    assert report['speed'] is not None
+    assert report['speed']['sentences'] == 3 + 3 * 20 + 1 + 1
+    assert report['speed']['sentences_per_second'] > 0.0
+    table = probe.format_table(report)
+    assert 'sentences/s' in table

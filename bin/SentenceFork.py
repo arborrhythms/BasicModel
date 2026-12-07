@@ -53,7 +53,7 @@ class SentenceFork:
         # Only the operation values, relation flags, and case journal are local
         # to the one round.
         width = 1
-        case = lang[31:]
+        case = lang[32:]
         if case:
             case = (*case[:3], case[3][:, :width], case[4][:, :width], case[5])
         row = self.selected

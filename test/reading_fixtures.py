@@ -508,10 +508,40 @@ def take_named_rules(model, monkeypatch, names):
     at the round after its look; then, of the unary rules ``names``, the
     first in that order the round is offered, round after round while one
     is; then the next look; with no word left, ``done``."""
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
     unary = [rule.method_name for rule in model.languageSpace._compose_unary_rules]
     columns = [chooser.r_reduce + unary.index(name) for name in names]
+
+    def round_choice(key, can_attend, **options):
+        rules = options.get('rules')
+        if options.get('replay_action') is None:
+            looks = 2 + len(chooser.fragment_kinds)
+            push = pushing(chooser, options, can_attend)
+            action = torch.where(can_attend, 0, 1)
+            if rules is not None:
+                for column in reversed(columns):
+                    action = torch.where(rules[:, column], looks + column, action)
+            options['replay_action'] = torch.where(push, push_action(chooser, options), action)
+        return choose_look(key, can_attend, **options)
+
+    monkeypatch.setattr(chooser, 'choose_look', round_choice)
+
+
+def take_binary_rules(model, monkeypatch, operation=None):
+    """Supply the loop's operator at every round, for tests of a completed
+    binary tree: the ``push`` of each unit at the round after its look;
+    then a binary rule wherever the round is offered one (``operation``
+    where named, else the first offered that makes a node of two: not
+    ``swap``, not ``bind``); then the next look; with no word left and no
+    such rule offered, ``done``. No unary rule is taken."""
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
+    chooser = model._stm_reducer()
+    choose_look = chooser.choose_look
+    binary = [rule.method_name for rule in model.languageSpace._compose_binary_rules]
+    columns = [column for column, name in enumerate(binary)
+               if (name == operation if operation is not None else name not in ('swap', 'bind'))]
 
     def round_choice(key, can_attend, **options):
         rules = options.get('rules')
@@ -535,6 +565,7 @@ def take_offered_rules(model, monkeypatch):
     then the next look; with no word left one rule more where one is
     offered, then ``done``. Returns the rounds' offers as they are made,
     ``[B, C]`` each."""
+    monkeypatch.setattr(model.languageSpace, 'learned_legality', False)
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
     held, offers = {}, []
@@ -565,15 +596,17 @@ def take_no_rule(model, monkeypatch):
     """Supply the loop's operator at every round, for tests of the looks
     and their words alone: ``attend`` while a word is left, the ``push`` of
     each unit a look takes at the round after it, then ``done``; no compose
-    rule is taken."""
+    rule is taken, at any round a replayed path leaves free either."""
     chooser = model._stm_reducer()
     choose_look = chooser.choose_look
 
     def round_choice(key, can_attend, **options):
-        if options.get('replay_action') is None:
-            push = pushing(chooser, options, can_attend)
-            options['replay_action'] = torch.where(push, push_action(chooser, options),
-                                                   torch.where(can_attend, 0, 1))
+        push = pushing(chooser, options, can_attend)
+        supplied = torch.where(push, push_action(chooser, options), torch.where(can_attend, 0, 1))
+        # A trial that replays a path names some rounds and leaves the rest
+        # free (``-1``): the free ones are supplied too.
+        given = options.get('replay_action')
+        options['replay_action'] = supplied if given is None else torch.where(given < 0, supplied, given)
         return choose_look(key, can_attend, **options)
 
     monkeypatch.setattr(chooser, 'choose_look', round_choice)

@@ -58,8 +58,25 @@ def accessed(store, rows):
         apply({None: {(store,int(row)): ReadEffect(1) for row in rows}})
 
 
+def _ltm_write_owner_for(store):
+    from Memory import LTM0, StagedIdeas
+    if not getattr(store, '_writes_deferred', False):
+        return None, False
+    if isinstance(store, LTM0) and not isinstance(store, StagedIdeas):
+        return store, False
+    owner_ref = store.__dict__.get('_ltm_write_owner')
+    owner = None if owner_ref is None else owner_ref()
+    if owner is not None and not isinstance(owner, StagedIdeas):
+        return owner, True
+    return None, False
+
+
 @torch.no_grad()
 def decay(store, rows):
+    ltm_owner, is_parts = _ltm_write_owner_for(store)
+    if ltm_owner is not None:
+        ltm_owner.queue_write('activity', 'decay', rows, is_parts=is_parts)
+        return
     rows = torch.as_tensor(rows, device=store.activity.device, dtype=torch.long).reshape(-1)
     values = store.activity[rows]
     store.activity[rows] = torch.where(values == 1, values, values * store.activity_config.decay)
@@ -113,8 +130,37 @@ def select(states, winners):
 
 
 @torch.no_grad()
-def apply(journal):
+def _apply_store_effects(store, counts, *, encounters=None, promotions=None):
     from Memory import LTM0
+    rows = list(counts)
+    effects = list(counts.values())
+    at = torch.tensor(rows, device=store.activity.device, dtype=torch.long)
+    current = store.activity.index_select(0, at)
+    written = torch.tensor([effect.written for effect in effects], device=at.device)
+    increments = torch.tensor([effect.count * store.activity_config.step for effect in effects],
+                              dtype=torch.float64, device='cpu')
+    if at.device.type == 'mps':
+        from MetalNumerics import activity_update
+        updated = activity_update(current.float(), increments.view(torch.long).to(at.device)).to(current.dtype)
+    else:
+        updated = torch.fmin(current.double() + increments.to(at.device),
+                             current.new_ones((), dtype=torch.float64)).to(current.dtype)
+    add = torch.tensor([bool(effect.count) or not effect.written for effect in effects], device=at.device)
+    store.activity.index_copy_(0, at, torch.where(add, updated, current))
+    if isinstance(store, LTM0) and store.owner() is not None:
+        keep = ((current != 1.) | written).tolist()
+        for just_written in (False, True):
+            group = [row for row, effect, retained in zip(rows, effects, keep, strict=True)
+                     if retained and effect.written == just_written]
+            if group:
+                if promotions is not None and encounters is not None:
+                    promotions.append((encounters[store, group[0]], store, just_written, group))
+                else:
+                    _promote(store, group, written_now=just_written)
+
+
+@torch.no_grad()
+def apply(journal):
     stores = {}
     encounters = {}
     for reads in journal.values():
@@ -127,28 +173,11 @@ def apply(journal):
     # keep their original first encounter across stores.
     promotions = []
     for store, counts in stores.items():
-        rows = list(counts)
-        effects = list(counts.values())
-        at = torch.tensor(rows, device=store.activity.device, dtype=torch.long)
-        current = store.activity.index_select(0, at)
-        written = torch.tensor([effect.written for effect in effects], device=at.device)
-        increments = torch.tensor([effect.count * store.activity_config.step for effect in effects],
-                                  dtype=torch.float64, device='cpu')
-        if at.device.type == 'mps':
-            from MetalNumerics import activity_update
-            updated = activity_update(current.float(), increments.view(torch.long).to(at.device)).to(current.dtype)
-        else:
-            updated = torch.fmin(current.double() + increments.to(at.device),
-                                 current.new_ones((), dtype=torch.float64)).to(current.dtype)
-        add = torch.tensor([bool(effect.count) or not effect.written for effect in effects], device=at.device)
-        store.activity.index_copy_(0, at, torch.where(add, updated, current))
-        if isinstance(store, LTM0) and store.owner() is not None:
-            keep = ((current != 1.) | written).tolist()
-            for just_written in (False, True):
-                group = [row for row, effect, retained in zip(rows, effects, keep, strict=True)
-                         if retained and effect.written == just_written]
-                if group:
-                    promotions.append((encounters[store, group[0]], store, just_written, group))
+        ltm_owner, is_parts = _ltm_write_owner_for(store)
+        if ltm_owner is not None:
+            ltm_owner.queue_write('activity', 'apply_effects', dict(counts), is_parts=is_parts)
+            continue
+        _apply_store_effects(store, counts, encounters=encounters, promotions=promotions)
     for _, store, written_now, rows in sorted(promotions, key=lambda group: group[0]):
         _promote(store, rows, written_now=written_now)
 
@@ -163,6 +192,10 @@ def _promote(store, rows, *, written_now=False):
 def written_complete(store, rows):
     journal = _reads
     if journal is None:
+        ltm_owner, is_parts = _ltm_write_owner_for(store)
+        if ltm_owner is not None:
+            ltm_owner.queue_write('activity', 'written_complete', rows, is_parts=is_parts)
+            return
         _promote(store, rows, written_now=True)
     else:
         for row in rows:

@@ -113,38 +113,85 @@ def read_identity(state, identities, timelines):
     return chunks.gather(state[0], indices), match.any(-1), indices
 
 
-def fresh_identity(state, records, free_ids, *, trial_base=None, trial_limit=None):
-    """Reserve a free pool id in this fork's chunks/journal, never in MTM."""
-    used = (state[chunks.IDENTITY][..., None] == free_ids).any(1)
-    # A journal can refer to an evicted introduction, so its id cannot be
-    # reused within the same open reading. All six integer event fields are
-    # checked; false conflicts with predicate symbols only withhold a seat.
-    used |= (records[..., 2:8, None] == free_ids).any(1).any(1)
-    used |= (records[:, :, (12,24), None] == free_ids).any(1).any(1)
-    available = (free_ids >= 0) & ~used
+def fresh_identity(state, records, free_ids, *, trial_base=None, trial_limit=None,
+                   cursor=None, free_count=None):
+    """Reserve a free pool id in this fork's chunks/journal, never in MTM.
+
+    When ``cursor`` is given alongside packed non-negative ``free_ids`` (from
+    :meth:`MediumTermMemory.pack_free_transient_ids`), resolution is an O(1)
+    gather over the cursor with arithmetic fallback into ``[trial_base,
+    trial_limit)``, eliminating the per-call sort/searchsorted scan of
+    ``records``.
+    """
+    ids = state[chunks.IDENTITY]
+    B = ids.shape[0]
+    free_2d = free_ids if free_ids.ndim == 2 else free_ids.unsqueeze(0).expand(B, -1)
+    C = free_2d.shape[1]
+    if cursor is not None:
+        cur = cursor.reshape(B).to(device=free_2d.device, dtype=torch.long)
+        if C == 0:
+            candidate = torch.full((B,), -1, dtype=free_2d.dtype, device=free_2d.device)
+            has_pool = torch.zeros(B, dtype=torch.bool, device=free_2d.device)
+        else:
+            candidate = free_2d.gather(1, cur.clamp(0, C - 1)[:, None])[:, 0]
+            has_pool = (cur >= 0) & (cur < C) & (candidate >= 0)
+        if trial_base is None:
+            return torch.where(has_pool, candidate, -1)
+        n_free = (free_2d >= 0).sum(-1) if free_count is None else free_count
+        overflow = trial_base + (cur - n_free).clamp_min(0)
+        if trial_limit is not None:
+            overflow = torch.where(overflow < trial_limit, overflow, -1)
+        return torch.where(has_pool, candidate, overflow)
+    if C == 0:
+        used = torch.zeros_like(free_2d, dtype=torch.bool)
+    else:
+        # A journal can refer to an evicted introduction, so its id cannot be
+        # reused within the same open reading. All six integer event fields are
+        # checked; false conflicts with predicate symbols only withhold a seat.
+        all_used = torch.cat(
+            (ids, records[..., 2:8].flatten(1), records[..., 12], records[..., 24]),
+            dim=1,
+        )
+        if all_used.shape[1] == 0:
+            used = torch.zeros_like(free_2d, dtype=torch.bool)
+        else:
+            sorted_used, _ = all_used.to(free_2d.dtype).sort(dim=-1)
+            pos = torch.searchsorted(sorted_used, free_2d.contiguous()).clamp_max(sorted_used.shape[1] - 1)
+            used = sorted_used.gather(1, pos) == free_2d
+    available = (free_2d >= 0) & ~used
     index = available.long().argmax(-1)
-    candidate = free_ids.expand(used.shape[0],-1).gather(1,index[:,None])[:,0]
+    candidate = free_2d.gather(1, index[:, None])[:, 0]
     fallback = torch.full_like(candidate,-1)
     if trial_base is not None:
         # One maximum over provenance replaces a quadratic candidate matrix
         # for journal-local names. Pool candidates remain bounded by mtmCapacity.
-        latest = torch.maximum(state[chunks.IDENTITY].amax(-1),
-            records[:,:,(2,3,4,6,12,24)].flatten(1).amax(-1))
+        if records.shape[1] > 0:
+            rec_max = torch.cat(
+                (records[..., 2:5], records[..., 6:7], records[..., 12:13], records[..., 24:25]),
+                dim=-1,
+            ).flatten(1).amax(-1)
+            latest = torch.maximum(ids.amax(-1), rec_max)
+        else:
+            latest = ids.amax(-1)
         fallback = (latest+1).clamp_min(trial_base)
         fallback = torch.where(fallback < trial_limit,fallback,-1)
     return torch.where(available.any(-1),candidate,fallback)
 
 
 def _push_core(state, scope, gate, word, index, resolved, free_ids, records,
-               pending_ids, has_pending, trial_base, trial_limit, lexical_word, has_lexical):
+               pending_ids, has_pending, trial_base, trial_limit, lexical_word, has_lexical,
+               id_cursor, free_count, has_cursor):
     """Pure-tensor core of ChunkJournal.push for whole-region compilation."""
     physical = chunks.at(state)
     order = chunks.gather(state[chunks.ORDERS], physical.clamp_min(0)[:, None])[:, 0]
     pending = (torch.zeros_like(word, dtype=torch.bool) if not has_pending else
                (word[:, None] == pending_ids[None]).any(-1) & word.ge(0))
     named = gate.reshape(-1).bool() & ((order == 1) | pending)
-    identity = fresh_identity(state, records, free_ids, trial_base=trial_base, trial_limit=trial_limit)
+    identity = fresh_identity(
+        state, records, free_ids, trial_base=trial_base, trial_limit=trial_limit,
+        cursor=id_cursor if has_cursor else None, free_count=free_count if has_cursor else None)
     torch._assert_async((~named | (identity >= 0)).all(), 'open reading exhausted its constructed transient id pool')
+    next_cursor = id_cursor + (named & ~pending).long() if has_cursor else id_cursor
     identity = torch.where(pending, word, torch.where(named, identity, -1))
     resolved = resolved & ~pending
     if has_lexical:
@@ -161,20 +208,27 @@ def _push_core(state, scope, gate, word, index, resolved, free_ids, records,
                          (UNLOWERED, order)):
         member[:, field - 2] = value
     metadata = torch.cat((member[:, None], scope[:, 1:, 2:]), 1)
-    return tuple(result), torch.cat((scope[:, :, :2], torch.where(gate[:, None, None], metadata, scope[:, :, 2:])), -1)
+    new_scope = torch.cat((scope[:, :, :2], torch.where(gate[:, None, None], metadata, scope[:, :, 2:])), -1)
+    return tuple(result), new_scope, next_cursor
 
 
-def push(state, scope, gate, *, word, index, resolved, free_ids, records, trial_base=None, trial_limit=None, pending_ids=None, lexical_word=None, _regions=None):
+def push(state, scope, gate, *, word, index, resolved, free_ids, records, trial_base=None, trial_limit=None,
+         pending_ids=None, lexical_word=None, id_cursor=None, free_count=None, _regions=None):
     """Give a shifted individual a trial identity without admitting a concept."""
     has_pending = pending_ids is not None
     pending_t = word.new_full((0,), -1) if pending_ids is None else pending_ids
     has_lexical = lexical_word is not None
     lexical_t = torch.full_like(word, -1) if lexical_word is None else lexical_word
+    has_cursor = id_cursor is not None
+    cursor_t = torch.zeros(len(word), dtype=torch.long, device=word.device) if not has_cursor else id_cursor
+    count_v = 0 if free_count is None else free_count
     fn = (_regions['chunk_journal_push']
           if _regions is not None and not torch.compiler.is_compiling()
           else _push_core)
-    return fn(state, scope, gate, word, index.reshape(-1) if torch.is_tensor(index) else torch.full_like(word, int(index)),
-              resolved, free_ids, records, pending_t, has_pending, trial_base, trial_limit, lexical_t, has_lexical)
+    out = fn(state, scope, gate, word, index.reshape(-1) if torch.is_tensor(index) else torch.full_like(word, int(index)),
+             resolved, free_ids, records, pending_t, has_pending, trial_base, trial_limit, lexical_t, has_lexical,
+             cursor_t, count_v, has_cursor)
+    return out if has_cursor else out[:2]
 
 
 class ChunkJournal(nn.Module):
@@ -303,7 +357,7 @@ class ChunkJournal(nn.Module):
                     column, free_ids, pending_ids,
                     binary_tbl, unary_tbl,
                     cs_binary, cs_unary, cs_binary_det, cs_unary_det, cs_unary_interp, cs_binary_same_ref,
-                    percept_band, trial_base, trial_limit):
+                    percept_band, trial_base, trial_limit, id_cursor, free_count, has_cursor):
         """Pure-tensor core of ChunkJournal.apply for whole-region compilation."""
         batch, size = scope.shape[:2]
         rule = torch.where((kind == 1)[:, None],
@@ -324,10 +378,14 @@ class ChunkJournal(nn.Module):
         blank[:, IDENTITY] = -1
         parent = torch.where(((kind == 2) | (rule[:, 0] > 0))[:, None], head, blank)
         chosen = chosen_identity if has_identity else torch.full_like(left[:, IDENTITY], -1)
-        fresh = fresh_identity(state, records, free_ids, trial_base=trial_base, trial_limit=trial_limit)
+        fresh = fresh_identity(
+            state, records, free_ids, trial_base=trial_base, trial_limit=trial_limit,
+            cursor=id_cursor if has_cursor else None, free_count=free_count if has_cursor else None)
         identity = torch.where(bind & (chosen > 0), chosen,
                     torch.where(bind & (head[:, IDENTITY] >= 0), head[:, IDENTITY], fresh))
         opening = bind | determined
+        used_fresh = opening & ~(bind & ((chosen > 0) | (head[:, IDENTITY] >= 0)))
+        next_cursor = id_cursor + used_fresh.long() if has_cursor else id_cursor
         torch._assert_async((~opening | (identity >= 0)).all(), 'open reading exhausted its constructed transient id pool')
         parent = parent.clone()
         parent[:, IDENTITY] = torch.where(opening, identity, parent[:, IDENTITY])
@@ -459,9 +517,10 @@ class ChunkJournal(nn.Module):
         metadata = torch.where(pair[:, None, None], folded, rewritten)
         swapped = torch.cat((scope[:, 1:2, 2:], scope[:, :1, 2:], scope[:, 2:, 2:]), 1)
         metadata = torch.where((applied & (kind == 3))[:, None, None], swapped, metadata)
-        return state, torch.cat((base, metadata), -1), records, ended
+        return state, torch.cat((base, metadata), -1), records, ended, next_cursor
 
-    def apply(self, state, scope, selected, operands, references, records, values, *, column, free_ids, clause_scope, _regions=None):
+    def apply(self, state, scope, selected, operands, references, records, values, *, column, free_ids, clause_scope,
+              id_cursor=None, free_count=None, _regions=None):
         """Apply one kept operation inside a trial and journal its transaction."""
         device = scope.device
         regions = self.__dict__.get('_compiled_regions') if _regions is None else _regions
@@ -474,6 +533,9 @@ class ChunkJournal(nn.Module):
         empty_w = torch.zeros_like(references)
         empty_r = references.new_full((len(selected.local_op), 2, 3), -1)
         empty_b = references.new_full((len(selected.local_op), 3), -1)
+        has_cursor = id_cursor is not None
+        cursor_t = torch.zeros(len(selected.local_op), dtype=torch.long, device=device) if not has_cursor else id_cursor
+        count_v = 0 if free_count is None else free_count
         result = fn(
             state, scope,
             selected.applied, selected.valid, selected.kind, selected.local_op,
@@ -498,10 +560,14 @@ class ChunkJournal(nn.Module):
             ClauseScope._table(clause_scope.unary_interpret, device),
             ClauseScope._table(clause_scope.binary_same_reference, device),
             self.percept_band, self.trial_base, self.trial_limit,
+            cursor_t, count_v, has_cursor,
         )
         # The rule's node is its operator (the core applies the rule with a
         # choice of its own, which names none).
-        return (chunks.name_operator(result[0], selected), *result[1:])
+        stm_out = chunks.name_operator(result[0], selected)
+        if has_cursor:
+            return (stm_out, result[1], result[2], result[3], result[4])
+        return (stm_out, result[1], result[2], result[3])
 
 
 def leaf_orders(scope,records,*,batch,positions,orders):

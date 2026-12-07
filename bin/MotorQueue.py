@@ -11,7 +11,9 @@ class MotorBuffer(NamedTuple):
 
     @classmethod
     def empty(cls, columns):
-        count = columns[0].new_zeros(columns[0].shape[0])
+        # A count, whatever the type of the rows it counts: it is carried by
+        # the loop and must leave a round with the type it entered with.
+        count = columns[0].new_zeros(columns[0].shape[0], dtype=torch.long)
         return cls(tuple(value[:, 0] for value in columns), columns, count)
 
     def available(self):

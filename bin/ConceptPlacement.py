@@ -9,7 +9,7 @@ def _draw(identity, shape):
 
 
 def seed(identity, like):
-    return normalize(_draw(identity, like.shape).abs().to(like), dim=-1)
+    return normalize(_draw(identity, like.shape).abs(), dim=-1).to(like)
 
 
 def reserved_seeds(identities, like):
@@ -17,9 +17,7 @@ def reserved_seeds(identities, like):
     if not len(identities):
         return like.new_empty((0, *like.shape))
     draws = torch.stack([_draw(identity, like.shape) for identity in identities])
-    # Metal uses a different reduction for a matrix norm. Keep the scalar
-    # allocator's reduction shape so reserved and ordinary rows are identical.
-    return torch.stack([normalize(row, dim=-1) for row in draws.abs().to(like).unbind()])
+    return normalize(draws.abs(), dim=-1).to(like)
 
 
 def positions(owner):

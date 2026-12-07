@@ -9,13 +9,15 @@ import torch
 
 
 @pytest.mark.usefixtures('taught_models')
+@pytest.mark.usefixtures('taught_models')
 def test_open_read_covers_exact_native_input(tmp_path,monkeypatch,eager_reading):
     import ModelAttention
     from test_packed_reconstruction_parity import build_model
     model=build_model(tmp_path,word_capacity=8)
     # The words a sentence admits are the chooser's draw; they are supplied.
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model,monkeypatch)
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)
+    take_no_rule(model,monkeypatch)
     texts=['the wug sat','the wug flew'];seen=[]
     original=ModelAttention.read_code_field
     def read(codes,valid):
@@ -54,8 +56,10 @@ def test_checkpoint_has_no_pending_attention_queue(tmp_path,monkeypatch,eager_re
     assert not any('mode_schedule' in key for key in state['state_dict'])
     target=tmp_path/'target';target.mkdir();restored=build_model(target,word_capacity=8)
     assert restored.load_weights(checkpoint,strict=True,require_match=True)
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(restored,monkeypatch)  # the admitted words are a draw
+    # The admitted words are a draw: the reading and its pushes are supplied.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(restored,'_attention_supplied_reading',SourceOrder(),raising=False)
+    take_no_rule(restored,monkeypatch)
     assert not hasattr(restored,'mode_schedule')
     with torch.no_grad():restored(restored.inputSpace.prepInput(['the wug flew']))
     assert int(restored._attention_words.accepted.sum())==3
@@ -68,8 +72,10 @@ def test_failed_open_read_leaves_the_input_and_teacher_address(tmp_path,monkeypa
     from test_item18_expect import LADDER_READING
     # Repeated non or null consumed the rounds needed for the next word.
     model=build_model(tmp_path,word_capacity=8,rules=LADDER_READING)
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model,monkeypatch)  # the admitted words are a draw
+    # The admitted words are a draw: the reading and its pushes are supplied.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)
+    take_no_rule(model,monkeypatch)
     raw=model.inputSpace.prepInput(['the wug sat']);saved=raw.clone()
     model.teacher.stage_batch_sources('validation',[0])
     def fail(*args,**kwargs):raise RuntimeError('open failed')
@@ -89,8 +95,10 @@ def test_input_encoder_bytes_and_sentence_boundaries(tmp_path,monkeypatch,eager_
     from test_item18_expect import LADDER_READING
     # Repeated non or null consumed the rounds needed for the next word.
     model=build_model(tmp_path,word_capacity=16,rules=LADDER_READING)
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model,monkeypatch)  # the admitted words are a draw
+    # The admitted words are a draw: the reading and its pushes are supplied.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model,'_attention_supplied_reading',SourceOrder(),raising=False)
+    take_no_rule(model,monkeypatch)
     texts=['abc1 cat','dog 01']
     raw=model.inputSpace.prepInput(texts)
     with torch.no_grad():model(raw)

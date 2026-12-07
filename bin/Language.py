@@ -6690,7 +6690,11 @@ def operator_ceiling():
     it); the ``done`` that ends the loop; and the output's trips
     (``generateBudget``)."""
     rounds = int(TheXMLConfig.get('architecture.attentionBudget', default=64) or 0)
-    words = int(TheXMLConfig.get('architecture.occurrenceCapacity'))
+    words = TheXMLConfig.get('architecture.occurrenceCapacity', default=None)
+    if words in (None, ''):
+        # The bound is declared, never defaulted (Models: the same refusal).
+        raise ValueError('<occurrenceCapacity> must declare the sentence occurrence bound')
+    words = int(words)
     trips = int(TheXMLConfig.get('architecture.generateBudget', default=32))
     return max(rounds, words) + 1 + trips
 
@@ -6799,6 +6803,7 @@ def _hash_coeffs(width: int, device: torch.device):
 
 
 class OperationSelectionLayer(nn.Module):
+    LOOP_CONTEXT_DIM = 8
     """One global categorical choice over operations at all live locations.
 
     The slab width and round budget are static. Only the occupied depth changes;
@@ -6888,7 +6893,17 @@ class OperationSelectionLayer(nn.Module):
         # after draws differently.
         with torch.random.fork_rng(devices=[]):
             self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
+            self.loop_context_proj = nn.Linear(self.LOOP_CONTEXT_DIM, self.d_model, bias=False)
+            nn.init.zeros_(self.loop_context_proj.weight)
         self._active_only_rules = None
+
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
+                              missing_keys, unexpected_keys, error_msgs):
+        key = prefix + 'loop_context_proj.weight'
+        if key not in state_dict:
+            state_dict[key] = self.loop_context_proj.weight.detach().clone()
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict,
+                                      missing_keys, unexpected_keys, error_msgs)
 
     def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None,
                        tree_columns=None):
@@ -7234,7 +7249,8 @@ class OperationSelectionLayer(nn.Module):
         return bool(self.fragment_kinds) if owner is None else owner.fragments_run()
 
     def choose_look(self, key, can_attend, *, replay_action=None, masked_action=None, delimiter_context=None,
-                    prefix=None, rules=None, done_open=None, push_open=None, tree_open=None):
+                    prefix=None, rules=None, done_open=None, push_open=None, tree_open=None,
+                    loop_context=None, learned_legality=False, open_rows=None):
         """The compose loop's operator at one round: ``attend`` (action 0,
         one look), ``done`` (action 1, the sentence closes) or a fragment
         (action ``2 + k`` for :attr:`fragment_kinds` ``[k]``, one look whose
@@ -7293,7 +7309,9 @@ class OperationSelectionLayer(nn.Module):
         ``rule_kind`` (1 binary, 2 unary, 0 none) and ``rule_local`` (its
         place among its kind's rules)."""
         runs_attend, runs_done = self.operator_runs('attend'), self.operator_runs('done')
-        attend_legal = can_attend if runs_attend is None else can_attend & runs_attend
+        row_open = can_attend if not learned_legality else (
+            torch.ones_like(can_attend) if open_rows is None else open_rows.to(can_attend.device))
+        attend_legal = row_open if runs_attend is None else row_open & runs_attend
         done_legal = torch.ones_like(can_attend) if runs_done is None else runs_done.expand_as(can_attend)
         if done_open is not None:
             done_legal = done_legal | done_open
@@ -7303,15 +7321,19 @@ class OperationSelectionLayer(nn.Module):
         # The grammar sees the observed stack as given. Its learned
         # delimiter context receives credit from the following choice.
         key = key.detach() if delimiter_context is None else key.detach() + delimiter_context
+        if loop_context is not None:
+            key = key + self.loop_context_proj(loop_context.detach().to(key))
         menu = self.menu_scores(key, prefix)
         scores = menu.index_select(-1, self._look_menu_columns)
         legal = torch.cat((torch.stack((attend_legal, done_legal), -1),
-                           can_attend[:, None] & fragments_run[None]), -1)
+                           row_open[:, None] & fragments_run[None]), -1)
         looks = legal.shape[-1]
         done_only = self._done_only
         if rules is not None:
             scores = torch.cat((scores, menu.index_select(-1, self._rule_menu_columns)), -1)
             rules = rules.to(legal.device)
+            if learned_legality and open_rows is not None:
+                rules = rules & row_open[:, None]
             if replay_action is not None:
                 # A rule the path replays was offered on the path it replays.
                 columns = torch.arange(rules.shape[-1], device=legal.device)
@@ -7321,7 +7343,8 @@ class OperationSelectionLayer(nn.Module):
         if push_open is not None and self._push_menu_column.numel():
             scores = torch.cat((scores, menu.index_select(-1, self._push_menu_column)), -1)
             runs_push = self.operator_runs('retain')
-            push_legal = push_open if runs_push is None else push_open & runs_push
+            push_source = row_open if learned_legality else push_open
+            push_legal = push_source if runs_push is None else push_source & runs_push
             if replay_action is not None:
                 # A push the path replays was offered on the path it replays.
                 push_legal = push_legal | (replay_action == pushes)
@@ -7329,13 +7352,20 @@ class OperationSelectionLayer(nn.Module):
         trees = legal.shape[-1]
         if tree_open is not None and self._tree_menu_columns.numel():
             scores = torch.cat((scores, menu.index_select(-1, self._tree_menu_columns)), -1)
-            tree_legal = tree_open.to(legal.device)
+            if learned_legality:
+                tree_runs = (owner.tree_runs().to(legal.device) if owner is not None
+                             else torch.ones(tree_open.shape[-1], dtype=torch.bool, device=legal.device))
+                tree_legal = row_open[:, None] & tree_runs[None]
+            else:
+                tree_legal = tree_open.to(legal.device)
             if replay_action is not None:
                 # A tree operator the path replays was offered on the path it replays.
                 columns = torch.arange(tree_legal.shape[-1], device=legal.device)
                 tree_legal = tree_legal | (columns[None] == (replay_action - trees)[:, None])
             legal = torch.cat((legal, tree_legal), -1)
         done_only = torch.arange(legal.shape[-1], device=legal.device) == 1
+        if learned_legality:
+            legal = torch.where(row_open[:, None], legal, done_only)
         # With none legal, done closes the sentence.
         legal = torch.where(legal.any(-1, keepdim=True), legal, done_only)
         logits = scores.masked_fill(~legal, -torch.inf)
@@ -7722,6 +7752,7 @@ class OperationSelectionLayer(nn.Module):
             possible = (torch.isfinite(binary_scores).flatten(1).any(-1)
                         | torch.isfinite(unary_scores).flatten(1).any(-1))
             stop = stop.masked_fill(demanded & possible, -torch.inf)
+            stop = torch.where(demanded & ~possible, torch.zeros_like(stop), stop)
         logits = torch.cat((binary_scores.reshape(B, -1),
                             unary_scores.reshape(B, -1), stop[:, None]), -1)
         # Credit always uses the model's own distribution over legal actions.
@@ -11904,6 +11935,8 @@ class LanguageSpace(nn.Module):
     def __init__(self, symbol_space, stm=None):
         super().__init__()
         self.operator_cost = charged_operator_cost()
+        self.learned_legality = bool(TheXMLConfig.get('architecture.learnedLegality', default=True))
+        self.illegal_operator_cost = 0.25 * float(TheXMLConfig.get('architecture.operatorCost', default=1.))
         self.not_trying_cost = configured_not_trying_cost()
         self.reduction_cost = configured_reduction_cost()
         object.__setattr__(self, "_symbol_space", symbol_space)
@@ -12366,12 +12399,34 @@ class LanguageSpace(nn.Module):
         the vine."""
         excluded = None
         operations = getattr(self.language_layer, 'operation_layer', None)
+        compiling = torch.compiler.is_compiling()
         if previous_unary is not None and operations is not None and operations.r_apply:
             inverse = operations._unary_inverse_pairs[previous_unary.clamp_min(0)] & (previous_unary >= 0)[:, None]
-            columns = F.one_hot(self._unary_menu_columns, len(self.rule_names)).to(inverse.device)
+            unary_cols = self._unary_menu_columns
+            if compiling:
+                columns = F.one_hot(unary_cols, len(self.rule_names)).to(inverse.device)
+            else:
+                oh_key = (id(unary_cols), getattr(unary_cols, '_version', None), len(self.rule_names), inverse.device)
+                oh_cached = self.__dict__.get('_unary_menu_onehot_cache')
+                if oh_cached is not None and oh_cached[0] == oh_key:
+                    columns = oh_cached[2]
+                else:
+                    columns = F.one_hot(unary_cols, len(self.rule_names)).to(inverse.device)
+                    self.__dict__['_unary_menu_onehot_cache'] = (oh_key, unary_cols, columns)
             excluded = (inverse.long() @ columns.long()) > 0
         needs = operator_needs(self._operator_needs, state, words_left, pending=pending, excluded=excluded, motor=motor)
-        return needs & self.rule_available.to(needs.device)
+        avail = self.rule_available
+        if compiling:
+            avail_dev = avail.to(needs.device)
+        else:
+            av_key = (id(avail), getattr(avail, '_version', None), needs.device)
+            av_cached = self.__dict__.get('_rule_available_dev_cache')
+            if av_cached is not None and av_cached[0] == av_key:
+                avail_dev = av_cached[2]
+            else:
+                avail_dev = avail.to(needs.device)
+                self.__dict__['_rule_available_dev_cache'] = (av_key, avail, avail_dev)
+        return needs & avail_dev
 
     def operator_concept(self, kind, local):
         """``[B]``: the concept of the compose rule taken, by its kind (1
@@ -12714,6 +12769,41 @@ class LanguageSpace(nn.Module):
         ones), which the loop's round offers, and last whether it could
         stop."""
         from Memory import STMChunks
+        if legality and not torch.compiler.is_compiling():
+            layer = self.language_layer.operation_layer
+            state_tensors = tuple(t for i, t in enumerate(state)
+                                  if (len(state) <= STMChunks.READ or i != STMChunks.READ) and torch.is_tensor(t))
+            state_sig = tuple((id(t), getattr(t, '_version', None)) for t in state_tensors)
+            raw_bank = self._reference_bank if reference_scope is not None else None
+            _present_fn = getattr(self._symbol_space.conceptualSpace._model, 'present_code', None)
+            present_code = _present_fn() if callable(_present_fn) else None
+            bank_sig = (None if raw_bank is None else (
+                id(raw_bank), id(raw_bank.values), getattr(raw_bank.values, '_version', None),
+                id(raw_bank.query), getattr(raw_bank.query, '_version', None),
+            ))
+            binds = (any(getattr(rule, 'method_name', None) == 'bind' for rule in self._compose_binary_rules)
+                     if reference_scope is not None else False)
+            prep_key = (
+                state_sig,
+                id(reference_scope), None if reference_scope is None else getattr(reference_scope, '_version', None),
+                id(previous_unary), None if previous_unary is None else getattr(previous_unary, '_version', None),
+                id(present_code), None if present_code is None else getattr(present_code, '_version', None),
+                bank_sig,
+                binds,
+            )
+            cached = self.__dict__.get('_legality_prep_cache')
+            if cached is not None and cached[0] == prep_key:
+                window, window_depth, depth, references, prev_unary_g, swap_ready = cached[2]
+                B = window.shape[0]
+                limit = slots if torch.is_tensor(slots) and slots.device == window.device else torch.as_tensor(slots, device=window.device)
+                stop_slots = torch.where(depth <= limit, window.shape[1], 0)
+                out = layer.rule_legality(
+                    window, depth=window_depth, slots=stop_slots,
+                    allowance=slots if allowance is None else allowance,
+                    rounds_left=rounds_left, load_depth=depth, closing=closing,
+                    reference_data=references, previous_unary=prev_unary_g, swap_ready=swap_ready)
+                gate = row_gate.reshape(B, 1).to(device=out.device, dtype=torch.bool)
+                return torch.cat((out[:, :-1] & gate, out[:, -1:]), -1)
         original = state
         # The source band is retained in STM. Grammar reads its age in this
         # presentation, so shifting the whole clock cannot choose a rule.
@@ -12727,7 +12817,7 @@ class LanguageSpace(nn.Module):
         window_depth = depth.clamp(0, n)
         source = (window_depth[:, None] - 1 - torch.arange(n, device=buffer.device)[None, :]).clamp_min(0)
         window_live = torch.arange(n, device=buffer.device)[None] < window_depth[:, None]
-        window_active = window_live & row_gate.reshape(B, 1)
+        window_active = window_live if legality else (window_live & row_gate.reshape(B, 1))
         from ReferenceContext import OrderReference
         from ChunkJournal import TIMELINE
         window_timelines = (torch.zeros_like(source, dtype=torch.bool) if reference_scope is None or reference_scope.shape[-1] <= TIMELINE
@@ -12746,7 +12836,7 @@ class LanguageSpace(nn.Module):
             magnitudes = torch.where(state[4] >= 0, state[5].abs(), buffer.ne(0).any(-1).to(buffer))
             window_activations = magnitudes.gather(1, source)
         # STOP tests the whole sentence/STM depth, not the two-slot window.
-        limit = torch.as_tensor(slots, device=buffer.device)
+        limit = slots if torch.is_tensor(slots) and slots.device == buffer.device else torch.as_tensor(slots, device=buffer.device)
         stop_slots = torch.where(depth <= limit, n, 0)
         # A STOP departure cannot improve already exact leaf read-back. This
         # uses the same primed bank as reconstruction and the leaves' source
@@ -12833,7 +12923,15 @@ class LanguageSpace(nn.Module):
                                           active=window_active)
         if legality:
             layer = self.language_layer.operation_layer
-            return layer.rule_legality(
+            prev_unary_g = None if previous_unary is None else previous_unary.gather(1, source)
+            swap_ready = (STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1)
+            if not torch.compiler.is_compiling():
+                self.__dict__['_legality_prep_cache'] = (
+                    prep_key,
+                    (state_tensors, reference_scope, previous_unary, raw_bank, present_code),
+                    (window, window_depth, depth, references, prev_unary_g, swap_ready),
+                )
+            out = layer.rule_legality(
                 window,
                 depth=window_depth,
                 slots=stop_slots,
@@ -12842,8 +12940,10 @@ class LanguageSpace(nn.Module):
                 load_depth=depth,
                 closing=closing,
                 reference_data=references,
-                previous_unary=(None if previous_unary is None else previous_unary.gather(1, source)),
-                swap_ready=(STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1))
+                previous_unary=prev_unary_g,
+                swap_ready=swap_ready)
+            gate = row_gate.reshape(B, 1).to(device=out.device, dtype=torch.bool)
+            return torch.cat((out[:, :-1] & gate, out[:, -1:]), -1)
         structural_context = self._structural_context(phase='compose', input_stream=buffer)
         if structural_context is not None and case_state is not None:
             from dataclasses import replace
@@ -14616,6 +14716,11 @@ class SymbolSpace(Space):
                 object.__setattr__(self, attribute, torch.where(selected, fill, value))
 
     def Reset(self, batch=None, hard=True):
+        store = getattr(self, 'ltm_store', None)
+        if store is not None and hasattr(store, 'flush_pending_writes'):
+            from Memory import StagedIdeas
+            if not isinstance(store, StagedIdeas):
+                store.flush_pending_writes()
         if hard:
             self._clear_word_references(batch)
         return self.subspace.Reset(batch=batch, hard=hard)

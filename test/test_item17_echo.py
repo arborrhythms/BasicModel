@@ -309,6 +309,11 @@ def test_the_state_is_enough_for_two_words(tmp_path, monkeypatch):
     from test_item18_expect import CANONICAL_READING
     model = echo_model(tmp_path, monkeypatch, rules=CANONICAL_READING)
     use_eager_reading(monkeypatch)
+    # The reading and its rounds are supplied, since the model is untaught:
+    # the words in the text's order, each pushed, and a rule where offered.
+    from reading_fixtures import SourceOrder, take_offered_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_offered_rules(model, monkeypatch)
     try:
         nominate(model, one + two + lesson)
         data = model.inputSpace.data

@@ -54,6 +54,11 @@ def test_derivation_inverse_recovers_composed_children_and_depends_on_the_root()
 def test_native_training_keeps_one_word_per_read(tmp_path,monkeypatch):
     from test_native_attention_field import _model
     model = _model(tmp_path,monkeypatch)
+    # The reading and its rounds are supplied: the words in the text's
+    # order, a look while a word is left, each push, then done.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_no_rule(model, monkeypatch)
     try:
         before = model._stm_reducer().chooser.tool_embedding.detach().clone()
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
@@ -70,8 +75,7 @@ def test_native_training_keeps_one_word_per_read(tmp_path,monkeypatch):
         for b in range(2):
             # The words are units 0 and 2: the delimiter between them is unit 1.
             assert sorted(int(read['index']) for read in field['trials'][0]['reads'] if bool(read['rows'][b])) == [0, 2]
-        # Each read is of the rows that took that word at that look; with no
-        # order named, the two rows may take different words at one look.
+        # Each read is of the rows that took that word at that look.
         assert all(read['rows'].any() for read in field['trials'][0]['reads'])
         owned = model._last_understanding.input_reconstruction
         assert torch.isfinite(owned.percepts).all()
@@ -134,8 +138,11 @@ def test_native_four_word_inverse_follows_composed_children_without_free_decoder
     from test_reverse_traversal import _select_completed_binary_path
     from attention_field_gates import words_from_leaves
     model = _model(tmp_path,monkeypatch)
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # The reading and its rounds are supplied: the words in the text's
+    # order, each pushed, and a binary rule wherever one is offered.
+    from reading_fixtures import SourceOrder, take_binary_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_binary_rules(model, monkeypatch)
     _select_completed_binary_path(model)
     try:
         texts=['red blue green gold','gold green blue red']
@@ -206,8 +213,11 @@ def test_curriculum_gate_counts_one_word_only_for_active_rows(tmp_path,monkeypat
     from attention_curriculum_gates import present
     # Repeated lift prevented the second word from reaching the field.
     model = _model(tmp_path, monkeypatch, rules='attend push symbolize interpret surface')
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # The reading and its rounds are supplied: the words in the text's
+    # order, each pushed, and a binary rule wherever one is offered.
+    from reading_fixtures import SourceOrder, take_binary_rules
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_binary_rules(model, monkeypatch)
     _select_completed_binary_path(model)
     try:
         # MTM nominates a form on recurrence (sigma-pi §21, rule 20).
@@ -226,8 +236,10 @@ def test_order_lesson_gate_reports_list_inverse_separately(tmp_path,monkeypatch)
     from test_native_attention_field import _model
     import attention_curriculum_gates as curriculum
     model=_model(tmp_path,monkeypatch)
-    from reading_fixtures import read_in_source_order
-    read_in_source_order(model, monkeypatch)
+    # The reading and its rounds are supplied; no rule is taken.
+    from reading_fixtures import SourceOrder, take_no_rule
+    monkeypatch.setattr(model, '_attention_supplied_reading', SourceOrder(), raising=False)
+    take_no_rule(model, monkeypatch)
     # Corrupt only the reported list decoder, not the native reads or cost.
     monkeypatch.setattr(curriculum,'words_from_field',
         lambda surface,where,orders:[['<unrecovered>']*len(order) for order in orders])

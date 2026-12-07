@@ -12,6 +12,8 @@ def definitions(owner):
     rows = {owner._concept_row_of(cid): cid for cid, kinds in alloc.symbol_types.items()
             if 'percept_collection' in kinds and cid not in alloc.retired}
     result = {row: [] for row in rows if row is not None}
+    if not result:
+        return {}
     wiring = owner.__dict__.get('_modules', {}).get('order_zero_wiring')
     if wiring is None:
         return {}

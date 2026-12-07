@@ -51,3 +51,19 @@ def test_drop_discards_the_head_without_overwriting_the_action_buffer():
     assert motor.count.item() == 0
     assert all(torch.equal(a, b) for a, b in zip(motor.prepared, pattern(2)))
     assert motor.step(no, no, drop=yes).count.item() == 0
+
+
+def test_the_count_keeps_its_type_across_a_step_whatever_the_rows_type():
+    """The tree holds its percept rows as 32-bit integers; the queue's
+    count is carried by the compose loop, whose compiled form refuses a
+    state that leaves a round with another type than it entered with."""
+    ids = torch.full((2, 2, 1), -1, dtype=torch.int32)
+    zeros = torch.zeros(2, 2, 1)
+    motor = MotorBuffer.empty((ids, zeros, zeros))
+    both = torch.tensor([True, True])
+    assert motor.count.dtype == torch.long
+    pattern = torch.ones(2, 1, dtype=torch.int32), torch.ones(2, 1), torch.ones(2, 1)
+    stepped = motor.prepare(pattern, both).step(both, ~both)
+    assert stepped.count.dtype == motor.count.dtype and stepped.count.tolist() == [1, 1]
+    for before, after in zip((*motor.prepared, *motor.queued), (*stepped.prepared, *stepped.queued)):
+        assert before.dtype == after.dtype

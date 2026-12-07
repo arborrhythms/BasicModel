@@ -83,6 +83,9 @@ def query(store, cue, *, stream=0, max_records, work=None, references=(), exclud
     """Rank retained episodes by content and native address, then read the
     highest-scoring eligible rows under the caller's record budget."""
     from ExtendedRecall import field_forest, matches as extend_matches
+    if store is None:
+        # No store retains an episode: nothing is recalled.
+        return dict(value=(),records_scanned=0,incomplete=())
     forest = field_forest(cue,stream) if isinstance(cue,ConceptualField) else cue
     from architecture import WHERE_WIRES
     bands = []

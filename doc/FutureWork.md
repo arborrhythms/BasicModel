@@ -2846,3 +2846,22 @@ blocks, every block full: on the CPU the blocks are 1.4 to 2.5 times faster
 would become writes into a tensor, and the way back. He left it for future
 work on this evidence; the measurement that would reopen it is the share of a
 training step spent placing entries on the host with admission on.
+
+## The luminosity check of memory consolidation (Alec, 2026-12-07)
+
+The consolidation pass that admits members
+([Architecture](Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07))
+is to replay only verified associations: "We should run a luminousity check
+and reject contradictory evidence." The measure and the wording of a
+contradiction exist for supplied truths (`TruthLayer.luminosity`,
+`TruthLayer.consistency`, `TruthLayer.suggest_clarifications`); as a step of
+the pass it is not built, and the pass may land with the step stubbed.
+
+Relaying a contradiction to the user for their clarification is not built
+end to end. BasicModel's server returns the worded contradictions in its
+response (`clarifications`, `bin/serve.py`). WikiOracle reads that field
+nowhere, and its own detector is a placeholder that returns nothing
+(`detect_dissonance`, WikiOracle's `bin/truth.py`), with a
+`dissonance_enabled` setting beside it. What is owed: WikiOracle reads
+`clarifications` from the response and shows them to the user, and the
+user's answer returns as a truth at their trust.

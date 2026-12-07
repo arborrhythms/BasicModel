@@ -509,6 +509,8 @@ def run(config, output, local_root, epochs, resume=None, resume_course=None):
                 return 'unmet'
             reading = assess_age(model,all_rows=False)
             record['age'] = reading['age']
+            if reading.get('speed') is not None:
+                record['speed'] = reading['speed']
             if name in boundaries or reading['age'] != previous_age:
                 from vocabulary_reference import compare
                 record['vocabulary_reference'] = compare(model, reading['age'])
