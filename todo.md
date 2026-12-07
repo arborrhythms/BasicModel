@@ -66,8 +66,16 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   - The positional checkpoint and Sigma4 marker tests pass. Recalled naming consumes
     three generation steps per addressed operand (symbolize, interpret, terminal
     emission). The budget test checks both the last insufficient and first sufficient allowance.
+  - **Residue of the retired rules, still present at `297336ca20`:** the `change` branch of
+    `TreeRead.prediction_operands` (`bin/TreeRead.py`) and twelve `Retired:` comments in
+    `data/complete.grammar`.
   - The eight retired operators stay inactive in `complete.grammar`. Other grammars
     retain their declared implementations. The upper field projection is named `wholes`.
+- **Tests that pass on one run and fail on the next** (CPU, same tree, 2026-12-07; no cause
+  traced): `test_item18_perceptual_scalar.py` (0 to 2 of 10, a different test each time),
+  `test_item14_tree_evaluation.py::test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it`
+  ("the lesson took no rule"), `test_item17_looks.py::test_30_33a_35_36_42`, and one of
+  `test_item17_fragments.py`.
 - **Found in the review of item 1.2's landing** (`0023f45beb..d48fbd9beb`, reviewed 2026-12-07 on
   CPU, eager; the compiled path and MPS were not reviewed):
   - **`architecture.learnedLegality` is in no config file** and defaults to on
@@ -411,14 +419,35 @@ Standing rules:
    before it is combined. The design and Alec's words are in the
    [item 1.4 plan](doc/plans/2026-11-23-item1-4-verbs-in-the-field.md), §9.9 to §9.17.5.18; the
    terms are in the [Glossary](doc/Glossary.md).
-   - *Members admitted by consolidation* (Alec, 2026-12-07; the spec is
+   Consolidated 2026-12-07: what remains first, in the order it is to be built, then what is built.
+   - **Remaining.**
+   - *1. Members admitted by consolidation* (Alec, 2026-12-07; the spec is
      [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07),
-     the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md)). The wiring
-     space goes from every Sigma; a weight is bounded by the trust of what taught it; a sentence
-     stores a relation and a pass over LTM after it admits and teaches the entry. Stage 1 is the
-     Sigmas and the pass, seven tasks; stage 2, not yet planned, is the Pis and the end of MTM's
-     nomination. Not built. Three questions wait on Alec at the plan's end.
-   - *A short word read inside a longer one* (moved from item 1.4; Alec, 2026-12-02: "if reading
+     the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md), whose tasks
+     are to be rewritten to his answers before anything is built). Not built. As decided:
+     - One matrix for the Sigma and the Pi, on `Layer`: a regular positive `L D U` with no
+       `common` and no pivots ("It should just be a regular LDU, who's membership is determined
+       when a candidate is accepted, and on which forgetting may occur"); the Pi keeps its
+       pass-through for concepts. Built first.
+     - The wiring space goes from every Sigma and Pi (`WiringSpace`, `OrderZeroWiring`,
+       `wiringDim`, `wiringPeriod`, `wiringNegatives`, `sigmaSelector`), and the floating symbols
+       with it (`floatingSymbolsPerColumn`). Admission is a nonzero entry of the weight matrix;
+       eight members a row (sixteen in the percepts' Pi), ties to extend.
+     - Candidate nodes with full receptive fields, a pool of eight for each Sigma and Pi
+       (`architecture.candidateNodes`, Claude's judgment of the size), which compete.
+     - A sentence trains the chooser and stores its relation in LTM; a trust-weighted
+       consolidation pass over LTM after the sentence replays it, over the concept and its
+       pass-through symbol, to the candidate nodes. Replay stops when
+       `||part(a,b)|| / ||a||` reaches the relation's trust; no weight carries a bound.
+     - MTM nominates nothing. The luminosity check that rejects contradictions is a stub
+       ([FutureWork](doc/FutureWork.md)).
+     - The embedding is not trained by a pass of its own (Alec: "the embedding (the location of
+       concepts) is taxonomically and similarity trained (since sigma and pi, respectively)"), so
+       `trainEmbedding` goes (`data/model.xml`, two files of `bin/`).
+     - Open with Alec: what a pivotless `L D U` holds on its diagonal (Claude's reading: a learned
+       row scale); which norm the ratio uses; whether item 1.2's scouts are the candidate nodes.
+     - It is what the Open issues line "Order zero's periodic selection" waits on.
+   - *2. A short word read inside a longer one* (moved from item 1.4; Alec, 2026-12-02: "if reading
      a unit involves a grammar operation, it should figure into the loss. If it is not, we
      should not be able to call it repeatedly", then "Mark expected failures, move to 1.35").
      `test_32a` and `test_32b` of `test/test_item17_looks.py` are expected failures. What was
@@ -433,23 +462,31 @@ Standing rules:
      `test_32b` teaches in sentences that hold none of the longer words, so no loss can charge
      the reading inside one. Proposed, not ruled: charge the reading taken by the gap between
      what was asked and what came back, with the longer words in the teaching sentences.
-   - *The embedding is not trained by a pass of its own* (Alec, 2026-12-07: "the embedding (the
-     location of concepts) is taxonomically and similarity trained (since sigma and pi,
-     respectively)";
-     [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07)).
-     The entry below is the earlier design, which this replaces.
-   - *The embedding* (plan §9.17.5.18, "embedding, tied concepts, ladders"): the topography of
-     conceptual space trained from the activation over concepts, "such that concepts that fire
-     together, collocate", in the open pass after the priming and before the expectation round;
-     concepts' vectors only. They are kept apart by pulling random vectors toward a concept's
-     antipode ([Lexicon](doc/Lexicon.md), podes and antipodes). `trainEmbedding` is the setting.
-   - *The image's way back graded*. Alec removed the symbol cut in §9.17.5.18. Concept weight regularization supplies sparsity.
-   - *One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
+   - *3. One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
      look; among other words the model learns `done` first; the answer's place varies and is
      scored by the what/where error already built; a look pays C(O), and taking no operator
      pays MAX_N); the compose loop's while loop as the only path; the sixteen `Delimiter`
      operators. Built: the assessment raising the later operators, `name` and several outputs in
      the generate grammar, the cost of not trying.
+     Still to do: the lesson itself, which does not yet converge (Open issues, "The grammar-free
+     echo cells do not converge"), with the output now made by `dequeue` and `act`
+     ([ModelLoop](doc/ModelLoop.md#system1-operations)); `test_item135_sentence_loop.py` fails 4
+     of 7 on `main` at `7c52450d40`, not traced.
+   - *4. Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
+     settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
+     percepts; the links between neighbouring levels are its part structure.
+     Status not confirmed: no test of the settings is named here.
+   - *Passed to item 1.3.* The rule that states an entry at the moment of a statement remains for item 1.3.
+     Item 1.3 removed the second salience weighting in `SentenceLooks.mapped_look`. A focused
+     look reads each occurrence at its bounded salience. An explicit location request still
+     scores the returned evidence at its requested place.
+   - **Built.**
+   - *The loop's operators* (Alec, 2026-12-07): `attend`, `enqueue`, `dequeue`, `act`, `next`,
+     `done` and the sixteen delimiters; `dequeue` generates the oldest STM entry down the reverse
+     path to the basic percepts (`572b84e38b`).
+   - *The image's way back graded*: closed. Alec removed the symbol cut in §9.17.5.18; concept
+     weight regularization supplies sparsity.
+   - *One loop, as built.*
      The native memory reader runs in `torch.while_loop`. The sentence reader carries each
      stream's grammar choices through `done`, including the probabilities used for training.
      Narrowed looks use their own inventory rows. MTM takes the candidate IDs from the field
@@ -470,9 +507,6 @@ Standing rules:
      pass, and checks that the captured compose graph contains the loop operator.
      Explicit whole-forward capture stages one sentence per stream. The eager backend
      runs individual steps.
-   - *Two kinds of input and two of output* (item 1.4's step 2): text and intensity, with
-     settings for which are enabled. The intensity codebook begins as 0, ignoto, 1 and gains
-     percepts; the links between neighbouring levels are its part structure.
    - *Two contraries on every concept, and a switch for Not()* (Alec, 2026-12-01: "lets move
      to this in 1.35, and make sure that we have a switch for Not() that turns the model into
      a classical-logic model"; his words
@@ -506,10 +540,6 @@ Standing rules:
      is squashed before the two are compared; the model as built compares inside the sum and
      learns exclusive-or exactly. Settled: the reduction above makes the comparison of the
      sums from the two squashed lanes, at every order, so the bound does not apply to it.
-   - The rule that states an entry at the moment of a statement remains for item 1.3.
-     Item 1.3 removed the second salience weighting in `SentenceLooks.mapped_look`. A focused
-     look reads each occurrence at its bounded salience. An explicit location request still
-     scores the returned evidence at its requested place.
 - **1.3. A shared `extend()`** (built after item 1.2; [the proposal](doc/extend_proposal.md), Alec, 2026-11-28: "Three
    major items need attention before a complete run: 1.3 doc/extend_proposal.md; 1.2 more
    compilation and optimization work; 1.1 more work on the synthetic/multimodal math corpus").
