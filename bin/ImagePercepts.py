@@ -46,6 +46,7 @@ def perceive(model, bank, values):
     basic = owner.basic_percepts
     observed = bank.token >= 0
     percepts = basic.perceive_intensities(values, observed)
+    model.inputSpace._scene_value_reading = (percepts, bank.where[:, :percepts.shape[1], 0])
     # Admission can turn an unknown intensity into a particular percept.
     what = basic.intensity_what(values) * observed[..., None]
     bank = replace(bank, table=torch.cat((what, bank.table[..., basic.width:]), -1))

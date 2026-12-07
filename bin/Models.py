@@ -9448,6 +9448,17 @@ class BasicModel(BaseModel):
             row_sources[row] = ("thought" if checked.result_kind == "truth"
                                 else "thought-" + checked.result_kind)
             selected_answer_applied = True
+        if fields and not explicit_output and not once:
+            from GroundedSequence import observed, answer as grounding
+            for row, cue in enumerate(observed(self)):
+                if row in selected_rows or row_sources[row] not in ('identity', 'perception'):
+                    continue
+                meaning = grounding(self, cue, answer, row)
+                if meaning is not None:
+                    answer_meanings[row] = (meaning,)
+                    selected_answer_rows[row] = meaning.roles
+                    row_sources[row] = 'grounded'
+                    selected_answer_applied = True
         if selected_answer_applied:
             slots = max(int(item.shape[0]) for item in selected_answer_rows)
             answer = torch.stack(tuple(F.pad(item, (0, 0, 0, slots - item.shape[0]))
@@ -10163,7 +10174,7 @@ class BasicModel(BaseModel):
         return list({id(p): p for p in params}.values())
 
     def generate(self, idea, *, structure, occupied, infix_rows, walk_options, prepared, when=None,
-                 references=(), work=None, places=None, delimiters=None):
+                 references=(), work=None, places=None, delimiters=None, naming_rows=None):
         """System 2 emits terminals; the occurrence writer supplies order zero.
         ``places``: by row, ``(start, reference)`` of each terminal put
         out, in order, where the walk was given it (a reconstruction
@@ -10236,7 +10247,7 @@ class BasicModel(BaseModel):
                 verb_groups=None if bank is None else bank.verb_groups,
                 initial_depth=occupied.long().sum(-1),
                 initial_references=stack_references, return_references=True,
-                reference_orders=reference_orders, reference_names=reference_names,
+                reference_orders=reference_orders, reference_names=reference_names, naming_rows=naming_rows,
                 require_symbols=(not self._aligned_serial_word_mode()
                     or (bank is not None and bank.meaning_start is not None
                         and bank.meaning_start < bank.codes.shape[-1])),
@@ -10380,7 +10391,9 @@ class BasicModel(BaseModel):
                 from SentenceField import read_runs
                 delimiters = (None if structure is None else
                               read_runs(self, self._kept_field_at_done(structure.sentence)))
-                generated = self.generate(idea, structure=structure, occupied=occupied,
+                naming_rows = (occupied.new_tensor([source == 'grounded' for source in derivation.row_sources])
+                               if 'grounded' in derivation.row_sources else None)
+                generated = self.generate(idea, structure=structure, occupied=occupied, naming_rows=naming_rows,
                     infix_rows=tuple(bool(items) for items in derivation.answer_meanings),
                     walk_options=_walk_options, prepared=derivation.generation, references=references,
                     delimiters=delimiters)
@@ -10766,7 +10779,8 @@ class BasicModel(BaseModel):
                            space="PartSpace", category="reg", objective=owner)
 
     def _transition_loss(self, errors):
-        if self.idea_transitions and self.symbol_field_loss_weight > 0:
+        if self.symbol_field_loss_weight > 0 and (self.idea_transitions or
+                getattr(self.inputSpace, 'scene_shape', None) and self._concept_owner()._promotion_enabled):
             from SymbolField import replay_transitions
             predictor = getattr(self.symbolSpace, 'expectation', None)
             if predictor is not None:
@@ -13760,7 +13774,7 @@ class BasicModel(BaseModel):
                               initial_references=None, return_references=False, reference_orders=None,
                               constituents=None, constituent_valid=None, constituent_families=None,
                               terminal_valid=None, whole_bank=None, structural_context=False,verb_groups=None,
-                              forecast_bank=None, reference_names=None):
+                              forecast_bank=None, reference_names=None, naming_rows=None):
         """The shared conceptual decoder. No compose actions enter this walk.
 
         Hard generate choices determine the stack topology. Reconstruction
@@ -13938,6 +13952,14 @@ class BasicModel(BaseModel):
                         form_residual=torch.where(naming, 0., menu.form_residual),
                         meaning_residual=torch.where(naming[..., None], 0., menu.meaning_residual))
                 options,others,legal=menu.left,menu.right,menu.admissible
+                if naming_rows is not None:
+                    # This operand resolves one observed identity. Its possible
+                    # productions are its symbol, its word, and terminal emission.
+                    productions = torch.arange(stop + 1, device=event.device)
+                    lexical = productions == stop
+                    if name_action is not None:
+                        lexical = lexical | (productions == name_action) | (productions == symbolize_action)
+                    legal = legal & (~naming_rows[:, None] | lexical)
                 # A row not searched has no menu: nothing on it is legal.
                 legal = legal & ~followed[:, None]
             logits=language.generate_policy_logits(parent,menu.features)
@@ -15026,7 +15048,11 @@ class BasicModel(BaseModel):
             self._optimizer = call['optimizer']
         with self._sentence_run(training=call['train'], optimizer=call['optimizer'],
                 split=call['split'], source_rows=call['source_rows'], trial_mode=call['trial_mode']):
-            return self._run_batch_once(**call)
+            result = self._run_batch_once(**call)
+            if result[0] is not None and not call['exploration_trial'] and call['trial_mode'] != 'predict':
+                from GroundedSequence import keep
+                keep(self, training=call['train'])
+            return result
 
     def _run_batch_once(self, train=True, batchNum=0, batchSize=10, split="train",
                  optimizer=None, batch_override=None, progress=None,

@@ -133,11 +133,13 @@ build up a khorlo of isness." (*Khorlo*, Tibetan *'khor lo*; Alec: "better trans
 whirlpool".) The word leads to the object and the object back to the word,
 each by a learned transition, and the two close a small whirlpool.
 
-A test that waits on this (agreed 2026-12-01):
-`test/test_item14_meta_concept.py::test_b_alternation_makes_the_word_and_the_intensity_read_each_other`
-expects a word and an intensity to come to read each other through
-alternation. The alternation lesson is this item's, so the test belongs to
-item 1.3 and fails until it is built.
+The ordinary alternation lesson is tested in
+[stage B](../../test/test_item14_meta_concept.py). Reciprocal transitions
+between observed M0 occurrences support a word–object tie. The
+[two-name test](../../test/test_item13_reciprocal_naming.py) exercises the same
+links during predictor replay and probes each direction after a stream reset.
+The current rule for publishing the columns is described in the
+[naming lesson](2026-11-28-item1-3-operation-mux-spec.md#first-production-lesson-written-as-tests).
 
 What this item removes (Alec, 2026-12-01): "We are moving all explicit
 network operations to implicit learning and test-design"; "leave the current

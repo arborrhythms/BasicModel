@@ -9174,6 +9174,7 @@ class InputSpace(Space):
         # for a row with no image, otherwise its pixels ``(x, y, z, value)``
         # with the value its steps over 255 (an empty image is empty).
         self._scenes = None
+        self._scene_value_reading = None
         # Per-sentence layout masks installed by ``_finalize_sentence_word_layout``
         # (one complete sentence per batch row).
         self._sentence_end_mask = None
@@ -9258,6 +9259,7 @@ class InputSpace(Space):
         """
         self._scalar_values = None
         self._scenes = None
+        self._scene_value_reading = None
         if isinstance(inputBatch,list) and inputBatch and isinstance(inputBatch[0],dict):
             unknown = sorted({key for item in inputBatch for key in item} - {'text', 'scalar', 'scene'})
             if unknown:

@@ -1704,7 +1704,8 @@ class Memory(MemoryStore, nn.Module):
             link behind."""
             transitions = self.parts.__dict__.get('_transition_rows')
             last = self.__dict__.get('_transitions_last')
-            if not transitions and not last:
+            openings = self.__dict__.get('_percept_openings')
+            if not transitions and not last and not openings:
                 return
             names = self.row_names[:len(self)]
             gone = set(names.tolist()) - set(names.index_select(0, keep).tolist())
@@ -1713,6 +1714,9 @@ class Memory(MemoryStore, nn.Module):
                         if any(kind == OCCURRENCE and value in gone for kind, value in pair)}
                 if drop:
                     self.parts.retain([row for row in self.parts.indices().tolist() if row not in drop])
+            if openings:
+                for stream in [i for i, opening in openings.items() if opening[-1] in gone]:
+                    del openings[stream]
             if last:
                 for stream in [stream for stream, name in last.items() if name in gone]:
                     del last[stream]
@@ -4987,12 +4991,13 @@ class LTM0(Memory, Memory.Ideas):
 
     def end_transitions(self, stream=None):
         """Begin a new chain in ``stream``, or in every stream when None."""
-        last = self.__dict__.get('_transitions_last')
-        if last:
-            if stream is None:
-                last.clear()
-            else:
-                last.pop(stream, None)
+        for key in ('_transitions_last', '_percept_openings'):
+            last = self.__dict__.get(key)
+            if last:
+                if stream is None:
+                    last.clear()
+                else:
+                    last.pop(stream, None)
 
     def _idea_description(self, index, reference):
         value = super()._idea_description(index, reference)

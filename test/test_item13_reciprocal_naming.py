@@ -1,0 +1,107 @@
+"""Two ordinary naming lessons in independent streams, replayed from LTM."""
+import pytest
+import torch
+
+from ModelAttention import stage_symbol_bank
+from Output import intensity
+from SymbolField import replay_transitions
+from reading_fixtures import use_eager_reading
+from test_item14_meta_concept import answered
+from test_item16_naming import naming_model, value_of, word_of
+from test_item16_scene_field import known, present
+from test_item17_echo import answer_text
+
+
+@torch.random.fork_rng(devices=[])
+def test_two_names_survive_stream_reset_and_replay(tmp_path, monkeypatch):
+    torch.manual_seed(13)
+    model = naming_model(tmp_path, monkeypatch, concept_rows=96, ltm_capacity=256)
+    use_eager_reading(monkeypatch)
+    names, levels = ('two', 'five'), (50, 125)
+    words = [dict(text=name, scene=None) for name in names]
+    pixels = [dict(text='', scene=[[3, 2, 0, level]]) for level in levels]
+    try:
+        known(model, words)
+        known(model, pixels)
+        owner = model._concept_owner()
+        ids = [word_of(model, name) for name in names]
+        objects = [value_of(model, level) for level in levels]
+        assert None not in ids + objects
+        assert all(owner.interpret.referent(word) is None for word in ids)
+        for _ in range(owner.concept_mint_count + 1):
+            present(model, words)
+            present(model, pixels)
+        model.dispatch_per_row_reset([True, True])
+        store = model.symbolSpace.ltm_store
+        assert not store.__dict__.get('_percept_openings')
+        pairs = set()
+        for left, right in store.parts.reference_pairs(sorted(store.parts.transition_rows())).values():
+            a, b = store.index_of_row(left[1]), store.index_of_row(right[1])
+            pairs.add((store.referent_of(a)[1], store.referent_of(b)[1]))
+        assert pairs == set(zip(ids, objects)) | set(zip(objects, ids))
+        # Promote one actual teaching episode through the ordinary activity
+        # mechanism. Its M0 referent changes, its observed extension survives.
+        from MemoryActivity import accessed
+        witness = int(store.episodic_concepts[a, 0])
+        assert witness in ids + objects
+        for _ in range(12):
+            accessed(store, a)
+            if store.referent_of(a) != ('sym', witness):
+                break
+        assert store.referent_of(a) != ('sym', witness)
+        assert int(store.episodic_concepts[a, 0]) == witness
+        predictor = model.symbolSpace.expectation
+        stage_symbol_bank(model, predictor)
+        initial = replay_transitions(predictor, store, len(store.parts))
+        assert initial is not None and float(initial.detach()) > 0.
+        optimizer = torch.optim.Adam(predictor.parameters(), lr=.015)
+        for _ in range(16):
+            optimizer.zero_grad()
+            loss = replay_transitions(predictor, store, len(store.parts))
+            loss.backward()
+            optimizer.step()
+        assert float(replay_transitions(predictor, store, len(store.parts)).detach()) < float(initial.detach())
+        optimizer = model.getOptimizer()
+        for i, name in enumerate(names):
+            assert owner.interpret.referent(ids[i]) == objects[i]
+            assert owner.word_concept_of_object(objects[i]) == ids[i]
+            # Swap the grader's answers. Each response must follow the cue alone.
+            with torch.no_grad():
+                pred = answered(model, monkeypatch, pixels[i], names[1-i], train=False, optimizer=optimizer)
+                assert answer_text(pred) == name
+                answered(model, monkeypatch, words[i], torch.tensor([[levels[1-i] / 255.]]),
+                         train=False, optimizer=optimizer)
+                value = intensity(model, model._last_answer_construction).item()
+                assert value == pytest.approx(levels[i] / 255., abs=.5 / 255.)
+    finally:
+        model.End()
+
+
+def test_direction_and_competing_successors_control_consolidation():
+    from types import SimpleNamespace
+    from GroundedSequence import consolidate, record
+    from architecture import WHEN_WIRES, WHERE_WIRES
+    from part_fixtures import native_store
+
+    width = WHERE_WIRES + WHEN_WIRES + 4
+    points = torch.eye(width)[:3]
+    store, (word, obj, foil) = native_store(width, capacity=32, points=points, percept_width=width)
+    published = []
+    reader = SimpleNamespace(_word_definition_ids=lambda: {word}, concept_mint_count=2,
+        definitions=SimpleNamespace(objects=lambda _: ()),
+        interpret=SimpleNamespace(define=lambda a, b: published.append((a, b))))
+    by_id = dict(zip((word, obj, foil), points))
+    def observe(source, target):
+        ends = [record(store, by_id[cid], cid, torch.zeros(4)) for cid in (source, target)]
+        store.parts.add_transition(*ends)
+        consolidate(reader, store, source, target)
+
+    for _ in range(2):
+        observe(word, foil)
+        observe(word, obj)
+    assert not published
+    observe(obj, word)
+    observe(obj, word)
+    assert not published  # Two possible successors still have equal support.
+    observe(word, obj)
+    assert published == [(word, obj)]
