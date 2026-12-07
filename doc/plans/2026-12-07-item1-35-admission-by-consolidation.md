@@ -280,4 +280,12 @@ The spec's later paragraphs ("Candidate nodes", "Replay teaches over the concept
 - **Standing order:** new code of this item reaches a concept by its symbol or percept; `test/test_item135_symbol_access.py` counts what remains.
 - **One matrix** (Alec, 2026-12-07): the Sigma loses `common` and its pivots and is "a regular LDU"; the Pi's matrix is the same, positive, with the same candidate pool and the same forgetting; what they share goes on `Layer`. This is a task before Task 1: one class for the positive LDU with its candidates and its forgetting, used by order zero's Sigma, the Sigmas above, the symbols' Pi and the percepts' Pi. `SelectedSigma.pivotless`, `common`, `SparsePiLayer3` and the separate Pi classes go.
 - **The replay's stop** is the measure `||part(a,b)|| / ||a||` reaching the relation's trust, not a query answered by the network.
-
+- **Later answers (Alec, 2026-12-07), in the spec under "Decided after the list of open points":**
+  the one matrix is an SVD, not an `L D U` ("Convert to SVD ... we need sparse, positive, and
+  candidate entries. this should be 1.35 work"), so the task before Task 1 begins with a toy
+  that settles how a sparse positive matrix with candidate entries is held in orthogonal
+  factors; the ratio is the sum of activity; the candidate nodes are item 1.2's scouts, renamed
+  candidates and repaired; a zeroed entry leaves at the pass and a full row ties to extend; a
+  short word inside a longer one gives two activations and nothing at the look chooses, so
+  `test_32a` and `test_32b` of `test/test_item17_looks.py` are rewritten to expect both; item
+  1.35 owns the pass. No question of this plan is left open with Alec.

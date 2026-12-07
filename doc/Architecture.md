@@ -2078,19 +2078,40 @@ As built this is not so, and each difference goes with the change (checked
   matrix of its own kind (`SparsePiLayer3`); the symbols' Pi is an LDU with
   its principal at one (`SparsePiLDU`).
 
-**Not decided** (Claude's list, 2026-12-07):
+**Decided after the list of open points (Alec, 2026-12-07).**
 
-- What "a regular LDU" with no pivots holds on its diagonal. In the code a
-  pivot is a concept's own thing as its diagonal, held at one or above so
-  that the way back is the exact solve ("one held at nothing would leave no
-  way back", `SelectedSigma`). Claude's reading, for Alec to correct: the
-  diagonal stays, as the LDU's own scale for each row, learned and held
-  above zero, and it is no longer a read of the concept's own thing at one;
-  the concept's own thing is a member like any other.
-- Which norm `||part(a,b)|| / ||a||` is taken in. What it is taken of is
-  given by [the model loop](ModelLoop.md#binary-operations-on-concepts):
-  `part(a,b)` is "the portion of `a` under `b`. Full parthood means the
-  restriction retains all of `a`", so the ratio is one at full parthood.
+- *The one matrix is an SVD.* "we should already have converted LDU for sigma
+  and pi to be SVD", and, shown what is on `main`: "Convert to SVD. This will
+  require work to make SparseSigma4 and SparsePi4 use SVD, since we need
+  sparse, positive, and candidate entries. this should be 1.35 work". As it
+  stands on `main`: production builds `SparseSigma4` and `SparsePi4`
+  (`bin/SigmaPi4.py`, `architecture.sigmaPiVersion` 4), which keep the `L D U`
+  factors, `common` and, above order zero, the pivots, and go back by
+  solve-free conjugate-gradient steps (`cgls_solve_free`); the SVD
+  (`OrthogonalSVDLinear`, orthogonal factors whose pseudoinverse is one
+  transposed pass) serves only signed dense transforms. So "a regular LDU" in
+  the paragraphs above reads "an SVD", and the question of what a pivotless
+  diagonal holds does not arise: the middle factor is the singular values.
+  Not designed, and the first task of the build: orthogonal factors are dense
+  and signed, and the matrix must stay sparse, positive and open to candidate
+  entries. A toy decides the form before the classes change.
+- *The norm.* `||part(a,b)|| / ||a||` is taken as the sum of activity: the
+  share of `a`'s activity that lies under `b`, one at full parthood.
+- *Candidates.* "we are calling them candidates, not scouts or drones. it
+  sounds nicer. repair and reuse." Item 1.2's scouts are the candidate nodes,
+  renamed, with their three defects repaired (drawn alike, a negative weight
+  promoted as positive, optimizer state not carried).
+- *Forgetting.* An entry whose weight has come to zero leaves at the next
+  consolidation pass. A full row does not evict a live member: a candidate
+  admitted to it ties a new concept or symbol to extend.
+- *A short word inside a longer one.* "a short word inside a longer one, where
+  both are present at the perceptual level and present inside the attention
+  that writes to somatosensory cortex, will give rise to two activations. thats
+  good; it is the job of concepts to sort out what it wants." Nothing at the
+  look chooses between them and the where match is not normalised.
+- *Who builds the pass.* Item 1.35 owns the consolidation pass, the replay of
+  relations and this forgetting; item 1.3 keeps sequence learning, run through
+  the same pass.
 
 #### The first layer: basic percepts and the concepts of order zero
 

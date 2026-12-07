@@ -425,44 +425,43 @@ Standing rules:
      [Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07),
      the plan [stage 1](doc/plans/2026-12-07-item1-35-admission-by-consolidation.md), whose tasks
      are to be rewritten to his answers before anything is built). Not built. As decided:
-     - One matrix for the Sigma and the Pi, on `Layer`: a regular positive `L D U` with no
-       `common` and no pivots ("It should just be a regular LDU, who's membership is determined
-       when a candidate is accepted, and on which forgetting may occur"); the Pi keeps its
-       pass-through for concepts. Built first. Item 1.35 owns this matrix (Alec, 2026-12-07:
+     - One matrix for the Sigma and the Pi, on `Layer`, with no `common` and no pivots, its
+       membership "determined when a candidate is accepted, and on which forgetting may occur";
+       the Pi keeps its pass-through for concepts. It is an SVD (Alec, 2026-12-07: "Convert to
+       SVD. This will require work to make SparseSigma4 and SparsePi4 use SVD, since we need
+       sparse, positive, and candidate entries. this should be 1.35 work"). On `main` those two
+       classes are still `L D U` with a conjugate-gradient way back, and the SVD class serves
+       only signed dense transforms. Built first, beginning with a toy that settles how a sparse
+       positive matrix with candidate entries is held in orthogonal factors. Item 1.35 owns this matrix (Alec, 2026-12-07:
        "1.35 owns it"); item 1.3's entries on the Sigma and the Pi below are built here.
      - The wiring space goes from every Sigma and Pi (`WiringSpace`, `OrderZeroWiring`,
        `wiringDim`, `wiringPeriod`, `wiringNegatives`, `sigmaSelector`), and the floating symbols
        with it (`floatingSymbolsPerColumn`). Admission is a nonzero entry of the weight matrix;
        eight members a row (sixteen in the percepts' Pi), ties to extend.
-     - Candidate nodes with full receptive fields, a pool of eight for each Sigma and Pi
-       (`architecture.candidateNodes`, Claude's judgment of the size), which compete.
+     - Candidates with full receptive fields, a pool of eight for each Sigma and Pi
+       (`architecture.candidateNodes`, Claude's judgment of the size), which compete. They are
+       item 1.2's scouts, renamed and repaired ("we are calling them candidates, not scouts or
+       drones. it sounds nicer. repair and reuse.").
+     - Forgetting: an entry whose weight has come to zero leaves at the next pass; a full row
+       evicts nothing and ties to extend.
      - A sentence trains the chooser and stores its relation in LTM; a trust-weighted
        consolidation pass over LTM after the sentence replays it, over the concept and its
        pass-through symbol, to the candidate nodes. Replay stops when
-       `||part(a,b)|| / ||a||` reaches the relation's trust; no weight carries a bound.
+       `||part(a,b)|| / ||a||`, taken as the sum of activity, reaches the relation's trust; no
+       weight carries a bound. Item 1.35 owns the pass; item 1.3's sequence learning runs
+       through it.
      - MTM nominates nothing. The luminosity check that rejects contradictions is a stub
        ([FutureWork](doc/FutureWork.md)).
      - The embedding is not trained by a pass of its own (Alec: "the embedding (the location of
        concepts) is taxonomically and similarity trained (since sigma and pi, respectively)"), so
        `trainEmbedding` goes (`data/model.xml`, two files of `bin/`).
-     - Open with Alec: what a pivotless `L D U` holds on its diagonal (Claude's reading: a learned
-       row scale); which norm the ratio uses; whether item 1.2's scouts are the candidate nodes.
      - It is what the Open issues line "Order zero's periodic selection" waits on.
-   - *2. A short word read inside a longer one* (moved from item 1.4; Alec, 2026-12-02: "if reading
-     a unit involves a grammar operation, it should figure into the loss. If it is not, we
-     should not be able to call it repeatedly", then "Mark expected failures, move to 1.35").
-     `test_32a` and `test_32b` of `test/test_item17_looks.py` are expected failures. What was
-     found: the reading is made within one look, a token is taken at most once in a sentence,
-     and a look pays no cost (`Language.choose_look`); a cost on looks charges the short word's
-     own token and its place inside the longer word the same, one look each, so it cannot make
-     teaching prefer either. What decides the reading is the where match, which adds up every
-     known form nested in a reading (`SentenceLooks.where_match`), so a longer word holding a
-     short one counts about twice; he has ruled that the where match is not a score and left
-     its normalisation open. Whether a short word lights a longer one at all is fixed by codes
-     read without a gradient (`is` does not light `This`, `the` lights `there`; not traced).
-     `test_32b` teaches in sentences that hold none of the longer words, so no loss can charge
-     the reading inside one. Proposed, not ruled: charge the reading taken by the gap between
-     what was asked and what came back, with the longer words in the teaching sentences.
+   - *2. A short word read inside a longer one.* Ruled (Alec, 2026-12-07): "a short word inside a
+     longer one, where both are present at the perceptual level and present inside the attention
+     that writes to somatosensory cortex, will give rise to two activations. thats good; it is
+     the job of concepts to sort out what it wants." Nothing at the look chooses and the where
+     match is not normalised. To do: `test_32a` and `test_32b` of `test/test_item17_looks.py`,
+     now expected failures, are rewritten to expect both activations.
    - *3. One loop, the remainder* (item 1.4's step 1): the lesson (a word alone is said back with no
      look; among other words the model learns `done` first; the answer's place varies and is
      scored by the what/where error already built; a look pays C(O), and taking no operator
@@ -641,6 +640,17 @@ Standing rules:
      in a book at Y=2". As built every range is a line or box of whole numbers on x at y = 0,
      the part rows, the whole rows and the STM slots among them, and symbols, concepts, MTM
      and LTM have no place.
+     **The inner stores (Alec, 2026-12-07):** "Percepts and symbols placed on Z axis, input text
+     on X. STM is illumination of that space, so does not need a seperate representation.
+     Memories are content addressible (MTM is a cache for LTM) and LTM is .when addressible
+     also, so I think neither need an explicit .where , let me know if that breaks any
+     queries." Checked against `bin/WhereRegistry.py`: text is on x and the parts, the wholes
+     and the symbols are on z already. To remove: the ranges `mtm` and `ltm`, which no code and
+     no test reads; the range `concepts`, read by one test (`test_item17_symbols.py:478`); and
+     the range `conceptual` of the STM slots, read by `ConceptualSpace.where`
+     (`bin/Spaces.py`) and `test/test_coordinate_registry.py`. No query breaks: `query` matches
+     the `.where` and `.when` of what an episode holds, which each record keeps, and an STM
+     leaf is found by the `.where` of the word it holds (`STMChunks.locate`).
      **Verified on the integrated model:** words and scene pixels share an occurrence bank
      and a fixation aperture. A word and a pixel each return their own interval and clock
      tick; a missing fixation returns no evidence. A focused look applies bounded salience
@@ -747,8 +757,9 @@ Standing rules:
      with the training built it removes what states an entry by rule at the moment of a
      statement (`define`'s mutual reading, a stated kind, the tied concept for a full list) and
      `SentenceLooks.where_match`. Consolidation, as the training of cognition from LTM, and
-     simple forgetting are this item's too, and it is likely to be split in two for two LLMs
-     (Alec, 2026-12-01). To specify.
+     simple forgetting were this item's too; the consolidation pass, the replay of relations and
+     forgetting are now item 1.35's (Alec, 2026-12-07), and this item keeps the sequences, run
+     through that pass. To specify.
 - **1.2. More compilation and optimization work** (Alec, 2026-11-28). Before item 1, whose exit is
    the measurement; built before item 1.3 (Alec, 2026-12-03) and leaves alone the code that
    item 1.3 removes. Default test/training target: `B=8` with `MODEL_COMPILE=inductor` on
