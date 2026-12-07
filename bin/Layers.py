@@ -5167,14 +5167,17 @@ class PiLayer3(Layer):
 
     ``free=True``: each ``W_k`` is any non-negative ``nInput x nOutput``
     matrix, the magnitude of its raw parameter, with no diagonal law and no
-    bias. It has no way back. A row with no weight reads one, the empty
-    product.
+    bias; ``reverse`` solves the log-domain least-squares preimage via
+    solve-free :func:`SigmaPi4.cgls_solve_free` (retaining ``pinv`` strictly
+    under ``naive=True``). Square mode uses :class:`ContractiveInvertibleLinearLayer`
+    with solve-free :func:`unit_triangular_inverse`. A row with no weight reads
+    one, the empty product.
     """
 
     def __init__(self, nInput, nOutput, *, lanes=2, free=False, scale=None,
                  naive=False, stable=True, d_max=None):
         super().__init__(nInput, nOutput)
-        self.lanes, self.free = int(lanes), bool(free)
+        self.lanes, self.free, self.naive = int(lanes), bool(free), bool(naive)
         if self.free:
             scale = 1.0 / nInput if scale is None else float(scale)
             self.raw = nn.Parameter(
@@ -5212,11 +5215,25 @@ class PiLayer3(Layer):
         return rows[..., 0, :] - rows[..., 1, :]
 
     def reverse(self, z):
-        """The exact way back of each lane, as :meth:`PiLayer2.reverse`."""
-        if self.free:
-            raise RuntimeError('a free PiLayer3 has no way back')
+        """Log-domain inverse / pseudoinverse of each lane without ``torch.linalg`` solves."""
         z = z.clamp(torch.finfo(z.dtype).tiny, 1.0)
         logs = torch.log(z)
+        if self.free:
+            W = self.raw.abs()
+            if getattr(self, 'naive', False):
+                x_lanes = torch.stack(
+                    [logs[..., k, :] @ torch.linalg.pinv(W[k]) for k in range(self.lanes)],
+                    dim=-2,
+                )
+            else:
+                from SigmaPi4 import cgls_solve_free
+                x_lanes = cgls_solve_free(
+                    lambda v: torch.einsum('...ki,kio->...ko', v, W),
+                    lambda u: torch.einsum('...ko,kio->...ki', u, W),
+                    logs,
+                    steps=min(128, max(32, 2 * min(self.nInput, self.nOutput))),
+                )
+            return torch.exp(x_lanes).clamp(0.0, 1.0)
         return torch.stack(
             [torch.exp(layer.reverse(logs[..., k, :])).clamp(0.0, 1.0)
              for k, layer in enumerate(self.lane_layers)], -2)

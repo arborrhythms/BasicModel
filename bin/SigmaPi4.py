@@ -41,6 +41,7 @@ from Layers import (
     meronomy_d_max_stable,
     signed_lanes,
     unit_apply,
+    unit_triangular_inverse,
 )
 
 
@@ -415,9 +416,11 @@ class Pi4(Layer):
       over all ``2 * nInput -> 2 * nOutput`` lanes when ``cross_lanes=True``),
       supporting BOTH square and rectangular dimensions. When ``contractive=True``,
       ``D >= 1`` and ``bias <= 0`` enforce ``pi4(m) <= m`` (identities at ``1``,
-      absorbers at ``0``). ``reverse`` runs factor-only :func:`cgls_solve_free`
-      with zero triangular solves (or exact ``solve_triangular`` / ``pinv`` under
-      ``naive=True``).
+      absorbers at ``0``). For square LDU factors, ``reverse`` computes the
+      exact 1-pass solve-free inverse via :func:`Layers.unit_triangular_inverse`;
+      for rectangular or ``free=True`` factors it runs factor-only
+      :func:`cgls_solve_free` with zero triangular solves (retaining
+      ``solve_triangular`` / ``pinv`` strictly under ``naive=True``).
     """
 
     def __init__(self, nInput: int, nOutput: int, *, lanes: int = 2,
@@ -591,12 +594,18 @@ class Pi4(Layer):
                     dim=1,
                 )
         else:
-            x_flat = cgls_solve_free(
-                lambda v: self._apply_ldu_group(v, L, d, U),
-                lambda u: self._adjoint_ldu_group(u, L, d, U),
-                rhs,
-                steps=self.cgls_steps,
-            )
+            if self._m_in == self._m_out:
+                U_inv = unit_triangular_inverse(U, upper=True)
+                L_inv = unit_triangular_inverse(L, upper=False)
+                z_u = torch.einsum("bgi,gio->bgo", rhs, U_inv) / d.unsqueeze(0)
+                x_flat = torch.einsum("bgi,gio->bgo", z_u, L_inv)
+            else:
+                x_flat = cgls_solve_free(
+                    lambda v: self._apply_ldu_group(v, L, d, U),
+                    lambda u: self._adjoint_ldu_group(u, L, d, U),
+                    rhs,
+                    steps=self.cgls_steps,
+                )
         out = torch.exp(x_flat.reshape(*lead, self.lanes, self.nInput)).clamp(0.0, 1.0)
         return self._from_lane_second_last(out)
 
@@ -621,7 +630,8 @@ class Sigma4(Layer):
       Exact 1-pass solve-free pseudoinverse in ``reverse``.
     * ``nonneg=True``: factored non-negative LDU over ``2 * nInput -> 2 * nOutput``
       holding all four unsigned routes ``(w_ff, w_fa, w_af, w_aa) >= 0``,
-      inverted via factor-only :func:`cgls_solve_free`.
+      inverted in 1 pass via :func:`Layers.unit_triangular_inverse` when square
+      and non-singular (or factor-only :func:`cgls_solve_free` otherwise).
     """
 
     def __init__(self, nInput: int, nOutput: int, *, nonlinear: bool = True,
@@ -743,6 +753,10 @@ class Sigma4(Layer):
                 eye = torch.eye(self._in2, device=a.device, dtype=a.dtype)
                 W = self._nonneg_forward_linear(eye, L, d, U)
                 in_flat = a @ torch.linalg.pinv(W)
+            elif self._in2 == self._out2 and not self.zero:
+                U_inv = unit_triangular_inverse(U, upper=True)
+                L_inv = unit_triangular_inverse(L, upper=False)
+                in_flat = ((a @ U_inv) / d) @ L_inv
             else:
                 in_flat = cgls_solve_free(
                     lambda v: self._nonneg_forward_linear(v, L, d, U),

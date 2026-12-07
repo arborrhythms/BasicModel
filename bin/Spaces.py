@@ -4328,7 +4328,8 @@ class ProjectionBasis(Basis):
         self.codebookSize = int(nVectors)
         self.layer = InvertibleLinearLayer(
             nInput=int(nDim), nOutput=int(nVectors),
-            naive=True, stable=True)
+            naive=bool(TheXMLConfig.get('architecture.naive', default=False)),
+            stable=True)
         return self
 
     def _W_norm_and_scales(self):

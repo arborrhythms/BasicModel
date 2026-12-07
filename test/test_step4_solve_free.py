@@ -367,6 +367,166 @@ def test_layers_language_ic_pe_spaces_extend_solve_free(monkeypatch):
     torch.testing.assert_close(p_rec, p, rtol=1e-4, atol=1e-4)
 
 
+def test_pi4_and_sigma4_exact_triangular_ldu_inverse(monkeypatch):
+    import Layers
+    from SigmaPi4 import Pi4, Sigma4
+
+    torch.manual_seed(46)
+
+    def forbid_all(m):
+        _forbid_all_linalg_solves(m)
+        m.setattr(
+            Layers,
+            "unit_solve",
+            lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("forbidden Layers.unit_solve called")),
+        )
+
+    for cross_lanes in (False, True):
+        for dtype, tol in ((torch.float64, 1e-11), (torch.float32, 1e-5)):
+            pi = Pi4(7, 7, lane_dim=-2, free=False, contractive=True, cross_lanes=cross_lanes, naive=False).to(dtype)
+            with torch.no_grad():
+                for p in pi.parameters():
+                    p.add_(torch.randn_like(p) * 0.2)
+            pi_ref = Pi4(7, 7, lane_dim=-2, free=False, contractive=True, cross_lanes=cross_lanes, naive=True).to(dtype)
+            pi_ref.load_state_dict(pi.state_dict())
+
+            m = torch.rand(4, 2, 7, dtype=dtype) * 0.7 + 0.15
+            z = pi(m)
+            rec_ref = pi_ref.reverse(z)
+
+            with monkeypatch.context() as ctx:
+                forbid_all(ctx)
+                m_req = m.detach().clone().requires_grad_(True)
+                z_live = pi(m_req)
+                rec = pi.reverse(z_live)
+                torch.testing.assert_close(rec, rec_ref, rtol=tol, atol=tol)
+                torch.testing.assert_close(rec, m, rtol=tol, atol=tol)
+                rec.sum().backward()
+                assert m_req.grad is not None and torch.isfinite(m_req.grad).all()
+                for p in pi.parameters():
+                    assert p.grad is not None and torch.isfinite(p.grad).all()
+
+            if dtype == torch.float32:
+                compiled_rev = torch.compile(lambda inp: pi.reverse(inp), backend="eager", fullgraph=True)
+                with monkeypatch.context() as ctx:
+                    forbid_all(ctx)
+                    torch.testing.assert_close(compiled_rev(z), rec_ref, rtol=tol, atol=tol)
+
+    # Square nonneg Sigma4 exact 1-pass LDU inverse
+    sig = Sigma4(5, 5, nonlinear=False, lane_dim=-1, nonneg=True, hasBias=True, naive=False).double()
+    with torch.no_grad():
+        sig.raw_L.add_(torch.randn_like(sig.raw_L) * 0.2)
+        sig.raw_U.add_(torch.randn_like(sig.raw_U) * 0.2)
+        sig.bias.normal_(0.0, 0.1)
+    sig_ref = Sigma4(5, 5, nonlinear=False, lane_dim=-1, nonneg=True, hasBias=True, naive=True).double()
+    sig_ref.load_state_dict(sig.state_dict())
+
+    x = torch.rand(3, 5, 2, dtype=torch.float64) * 0.8 + 0.1
+    y = sig(x)
+    x_ref = sig_ref.reverse(y)
+    with monkeypatch.context() as ctx:
+        forbid_all(ctx)
+        x_req = x.detach().clone().requires_grad_(True)
+        x_rec = sig.reverse(sig(x_req))
+        torch.testing.assert_close(x_rec, x_ref, rtol=1e-11, atol=1e-11)
+        torch.testing.assert_close(x_rec, x, rtol=1e-11, atol=1e-11)
+        x_rec.sum().backward()
+        assert x_req.grad is not None and torch.isfinite(x_req.grad).all()
+
+
+def test_pi_layer_family_and_projection_basis_solve_free(monkeypatch):
+    from Layers import PiLayer2, PiLayer3, SigmaLayer2
+    from Spaces import ProjectionBasis
+
+    torch.manual_seed(47)
+
+    # 1. Square contractive PiLayer3, PiLayer2, SigmaLayer2
+    pi3_ldu = PiLayer3(6, 6, free=False, naive=False).double()
+    with torch.no_grad():
+        for layer in pi3_ldu.lane_layers:
+            for p in (layer.raw_L, layer.raw_U, layer.d, layer.biasWeight):
+                p.add_(torch.randn_like(p) * 0.2)
+    pi3_ldu_ref = PiLayer3(6, 6, free=False, naive=True).double()
+    pi3_ldu_ref.load_state_dict(pi3_ldu.state_dict())
+    m_sq = torch.rand(4, 2, 6, dtype=torch.float64) * 0.7 + 0.15
+    z_sq = pi3_ldu(m_sq)
+    rec_ldu_ref = pi3_ldu_ref.reverse(z_sq)
+
+    pi2 = PiLayer2(6, 6, naive=False).double()
+    with torch.no_grad():
+        for p in pi2.parameters():
+            p.add_(torch.randn_like(p) * 0.2)
+    pi2_ref = PiLayer2(6, 6, naive=True).double()
+    pi2_ref.load_state_dict(pi2.state_dict())
+    m2 = torch.rand(4, 6, dtype=torch.float64) * 0.7 + 0.15
+    rec_pi2_ref = pi2_ref.reverse(pi2(m2))
+    sig2 = SigmaLayer2(kernel=pi2).double()
+    sig2_ref = SigmaLayer2(kernel=pi2_ref).double()
+    rec_sig2_ref = sig2_ref.reverse(sig2(m2))
+
+    # 2. Free PiLayer3 (square, overdetermined, underdetermined)
+    free_cases = []
+    for n_in, n_out in ((6, 6), (5, 8), (8, 5)):
+        pi_free = PiLayer3(n_in, n_out, free=True, naive=False).double()
+        with torch.no_grad():
+            pi_free.raw.copy_(torch.rand_like(pi_free.raw) * 0.3 + (torch.eye(n_in, n_out, dtype=torch.float64) if n_in == n_out else 0.0))
+        pi_free_ref = PiLayer3(n_in, n_out, free=True, naive=True).double()
+        pi_free_ref.load_state_dict(pi_free.state_dict())
+        mf = torch.rand(3, 2, n_in, dtype=torch.float64) * 0.7 + 0.15
+        zf = pi_free(mf)
+        ref_f = pi_free_ref.reverse(zf)
+        free_cases.append((n_in, n_out, pi_free, mf, zf, ref_f))
+
+    # 3. ProjectionBasis (default naive=False unless XML config sets architecture.naive=true)
+    pb_sq = ProjectionBasis().create(8, 8, 8)
+    assert pb_sq.layer.naive is False
+    with torch.no_grad():
+        for p in pb_sq.layer.parameters():
+            p.add_(torch.randn_like(p) * 0.15)
+    pb_sq_ref = ProjectionBasis().create(8, 8, 8)
+    pb_sq_ref.layer.load_state_dict(pb_sq.layer.state_dict())
+    pb_sq_ref.layer.naive = True
+    x_pb = torch.randn(4, 8)
+    y_pb = x_pb @ pb_sq.getW().T
+    inv_pb_ref = pb_sq_ref._apply_inverse(y_pb)
+
+    pb_rect = ProjectionBasis().create(6, 10, 6)
+    assert pb_rect.layer.naive is False
+    with torch.no_grad():
+        for p in pb_rect.layer.parameters():
+            p.add_(torch.randn_like(p) * 0.15)
+    pb_rect_ref = ProjectionBasis().create(6, 10, 6)
+    pb_rect_ref.layer.load_state_dict(pb_rect.layer.state_dict())
+    pb_rect_ref.layer.naive = True
+    xr = torch.randn(4, 6)
+    yr = xr @ pb_rect.getW().T
+    inv_rect_ref = pb_rect_ref._apply_inverse(yr)
+
+    _forbid_all_linalg_solves(monkeypatch)
+
+    torch.testing.assert_close(pi3_ldu.reverse(z_sq), rec_ldu_ref, rtol=1e-11, atol=1e-11)
+    torch.testing.assert_close(pi2.reverse(pi2(m2)), rec_pi2_ref, rtol=1e-11, atol=1e-11)
+    torch.testing.assert_close(sig2.reverse(sig2(m2)), rec_sig2_ref, rtol=1e-11, atol=1e-11)
+
+    for n_in, n_out, pi_free, mf, zf, ref_f in free_cases:
+        mf_req = mf.detach().clone().requires_grad_(True)
+        rec = pi_free.reverse(pi_free(mf_req))
+        torch.testing.assert_close(rec, ref_f, rtol=1e-8, atol=1e-8)
+        if n_out >= n_in:
+            torch.testing.assert_close(rec, mf, rtol=1e-8, atol=1e-8)
+        rec.sum().backward()
+        assert mf_req.grad is not None and torch.isfinite(mf_req.grad).all()
+        assert pi_free.raw.grad is not None and torch.isfinite(pi_free.raw.grad).all()
+
+    inv_pb = pb_sq._apply_inverse(y_pb)
+    torch.testing.assert_close(inv_pb, inv_pb_ref, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(inv_pb, x_pb, rtol=1e-4, atol=1e-4)
+
+    inv_rect = pb_rect._apply_inverse(yr)
+    torch.testing.assert_close(inv_rect, inv_rect_ref, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(inv_rect, xr, rtol=1e-4, atol=1e-4)
+
+
 def _node_mentions_naive(node: ast.AST) -> bool:
     for child in ast.walk(node):
         if isinstance(child, ast.Name) and child.id == "naive":
