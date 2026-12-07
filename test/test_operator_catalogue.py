@@ -266,3 +266,34 @@ def test_definition_question_uses_a_declared_formula_identity_without_an_invento
     assert registry.clause_reference('define') == registry.clause_reference('part')
     assert registry.signature_for(question).operation.semantic_id == 'define'
     assert not any('conceptual-definition:define' in name for name in cs._frozen_named)
+
+
+def test_run_loop_inventory_matches_complete_grammar_and_chooser():
+    import re
+    from pathlib import Path
+    from xml.etree import ElementTree
+    from Language import LanguageSpace
+
+    root = Path(__file__).resolve().parents[1]
+    grammar = ElementTree.parse(root / 'data/complete.grammar')
+    doc = (root / 'doc/RunLoop.md').read_text()
+    table = {}
+    for line in doc.splitlines():
+        if line.startswith('| '):
+            label, operators = line.strip('|').split('|')[:2]
+            table[label.strip()] = set(re.findall(r'`([^`]+)`', operators))
+
+    def rules(phase):
+        return {rule.text.partition('=')[2].strip().partition('.')[0]
+                for rule in grammar.findall(f'.//{phase}/rule')}
+
+    shared = table['Compose and generate']
+    assert rules('Synthesize') == rules('Analyze') == table['Percept synthesis and analysis']
+    assert rules('generate') == shared
+    assert rules('compose') == shared | table['Additional compose rules']
+    assert rules('thought') == table['Thought at a completed boundary']
+    controls = set(LanguageSpace.TREE_OPERATORS + LanguageSpace.LOOK_OPERATORS) | {LanguageSpace.RETAIN_OPERATOR}
+    delimiters = {f'Delimiter{i}' for i in range(1, 17)}
+    assert table['Loop controls'] == controls | {'Delimiter1', 'Delimiter16'}
+    assert {op.text for op in grammar.findall('.//compose/operator')} == set(LanguageSpace.LOOK_OPERATORS) | delimiters
+    assert [op.text for op in grammar.findall('.//generate/operator')] == ['act']
