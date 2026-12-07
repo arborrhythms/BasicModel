@@ -4603,6 +4603,17 @@ class NullLayer(GrammarLayer):
 
 
 
+class PendingLayer(NullLayer):
+    """Keep a reference to the operator cue on STM until its operand arrives."""
+    rule_name = 'pending'
+    predicate_identity = None
+
+    def forward(self, cue):
+        return cue
+
+    compose = forward
+
+
 class _ThoughtUnaryNoopLayer(NullLayer):
     """A structural carrier for a boundary-only unary thought operation.
 
@@ -4793,6 +4804,7 @@ GRAMMAR_LAYER_CLASSES = {
     'generic':      GenericLayer,
     'implies':      ImpliesLayer,
     'null':         NullLayer,
+    'pending':      PendingLayer,
     # false/swap/copy/area/luminosity/isaPart parked in bin/Legacy.py
     # (2026-07-17): documented-dormant, no live grammar dispatches them.
     # Revive by moving the class back to Layers.py and re-adding it here.

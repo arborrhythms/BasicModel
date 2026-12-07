@@ -78,18 +78,47 @@ def application_prefix(language, tree):
 
 
 def prediction_operands(language, tree):
-    """Read the VP and participant of the current complete change node."""
+    """Return the cue, binding, operand and owning application seat per stream."""
     speech = language.parts_of_speech
-    if 'change' not in speech.operations or not speech._operation_symbols.numel():
+    if 'pending' not in speech.operations and 'change' not in speech.operations:
         return None
-    symbol = speech._operation_symbols[speech.operations.index('change')]
-    root = STMChunks.at(tree)
-    row = torch.arange(len(root), device=root.device)
-    slot = root.clamp_min(0)
-    subject, verb = tree[STMChunks.CHILDREN][row, slot].unbind(-1)
-    bound = ((root >= 0) & (symbol >= 0) & (tree[STMChunks.OPERATOR][row, slot] == symbol)
-             & (subject >= 0) & (verb >= 0))
-    return verb.clamp_min(0), bound, subject.clamp_min(0)
+    symbols = speech._operation_symbols
+    if not symbols.numel():
+        return None
+    end = STMChunks.at(tree)
+    rows = torch.arange(len(end), device=end.device)
+    ops, children = tree[STMChunks.OPERATOR], tree[STMChunks.CHILDREN]
+
+    def marked(slot, name):
+        symbol = symbols[speech.operations.index(name)]
+        return (slot >= 0) & (symbol >= 0) & (ops[rows, slot.clamp_min(0)] == symbol)
+
+    anchor = torch.full_like(end, -1)
+    cue, operand = anchor, anchor
+    addressed = torch.zeros_like(end, dtype=torch.bool)
+    if 'pending' in speech.operations:
+        before = STMChunks.at(tree, 1)
+        opening = marked(end, 'pending')
+        taking = marked(before, 'pending') & ~opening
+        anchor = torch.where(opening, end, torch.where(taking, before, -1))
+        operand = torch.where(taking, end, -1)
+        if 'compound' in speech.operations:
+            # Once the two vine entries have been joined, the same references
+            # live under the phrase. A compound without a pending child is inert.
+            left, right = children[rows, end.clamp_min(0)].unbind(-1)
+            kept = marked(end, 'compound') & marked(left, 'pending') & (right >= 0)
+            anchor = torch.where(kept, left, anchor)
+            operand = torch.where(kept, right, operand)
+        cue = torch.where(anchor >= 0, children[rows, anchor.clamp_min(0), 0], -1)
+        addressed = anchor >= 0
+    if 'change' in speech.operations:
+        legacy = marked(end, 'change')
+        left, right = children[rows, end.clamp_min(0)].unbind(-1)
+        anchor = torch.where(legacy, end, anchor)
+        cue = torch.where(legacy, right, cue)
+        operand = torch.where(legacy, left, operand)
+        addressed = addressed & ~legacy
+    return cue.clamp_min(0), (cue >= 0) & (operand >= 0), operand.clamp_min(0), anchor, addressed
 
 
 def node_rows(language, tree):

@@ -44,11 +44,13 @@ The complete grammar declares operations by phase. The STM chooser also supplies
 | --- | --- |
 | Percept synthesis and analysis | `stop`, `boundary`, `uniform`, `synthesize` |
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
-| Additional compose rules | `sign`, `bind`, `measure` |
+| Additional compose rules | `sign`, `bind`, `measure`, `pending` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure` |
 | Loop controls | `attend`, `retain`, `enqueue`, `dequeue`, `next`, `drop`, `act`, `done`, and the grammar's sixteen delimiter choices (`Delimiter1` through `Delimiter16`) |
 
-The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` describe the proposed timing of presentation and pumping. The chooser reads STM in prefix order. The tested predictor path recognizes an explicitly declared `change` node, carries its VP selection across the round, and reads its subject on the next forecast. With that production retired, the complete grammar needs a general pending-application path before it can reproduce this experiment from an utterance.
+The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` describe the proposed timing of presentation and pumping. The chooser reads STM in prefix order. The tested predictor path recognizes an explicitly declared `change` node, carries its VP selection across the round, and reads its subject on the next forecast. The complete grammar uses the unary `pending` rule to mark an operator subtree. The predictor retains its illumination across the next round. When an operand follows it on the STM vine, the predictor reads that operand through the retained units. A compound can retain the pending subtree and operand as its two children. For a bound order-zero symbol, the selected units specify a shared two-lane update at the operand’s active seats. A point without an addressed seat uses the gated geometric forecast.
+
+The [utterance test](../test/test_item13_pending_utterance.py) teaches the grammar choices and lamp outcomes on three written commands. It reads the fourth, *dim lantern*, with the learned chooser and checks both lights. The lesson supplies word boundaries and attention in text order.
 
 ### System1 Operations
 These operations control what the model attends to, retains, releases, or sends to action. A row can take them in different orders and repeat a look while ambiguity remains.

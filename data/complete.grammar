@@ -182,6 +182,8 @@
            VP eigenmodifier; lift composes the sentence at its subject order;
            lower = DET: mint, bind an address, or retain the kind. -->
       <!-- Retired: <rule clause="S">change_argout1 = change.forward(change_argin1, change_argin2)</rule> -->
+      <!-- Mark the operator subtree. Its next completed STM sibling supplies the operand. -->
+      <rule head="argin1">pending_argout1 = pending.forward(pending_argin1)</rule>
       <rule>lift_argout1 = lift.forward(lift_argin1)</rule>
       <rule>add_argout1 = add.forward(add_argin1, add_argin2)</rule>
       <rule>subtract_argout1 = subtract.forward(subtract_argin1, subtract_argin2)</rule>

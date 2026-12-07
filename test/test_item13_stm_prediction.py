@@ -126,3 +126,34 @@ def test_learned_lamp_change_reads_the_bound_noun_after_the_verb(monkeypatch):
                                 lambda verb: verb.new_full((len(verb), 24), constant))
             fixed = predict(held)
             torch.testing.assert_close(fixed[3:], fixed[:3])
+
+
+def test_pending_gate_survives_operand_arrival_and_phrase_closure():
+    from OperatorStores import UNARY
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(4, 4, 4, hidden_dim=8)
+    owner.set_symbol_bank(torch.eye(4))
+    field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(
+        operations=['pending', 'compound'], _operation_symbols=torch.tensor([9, 10])))
+    active = torch.tensor([True])
+    tree = Tree.empty(1, 5, 4, percepts=1)
+    tree, _ = Tree.deposit(tree, torch.eye(4)[:1], active, order=0)
+    stores = OperatorStores()
+    stores.open(tree)
+    stores.write(torch.eye(4)[:1], UNARY, present=active, operator=torch.tensor([9]), arity=1)
+    tree = stores.close()
+    opening = field.focus_process(tree, language)
+    assert not opening.bound.any() and opening.root.item() >= 0
+    tree, _ = Tree.deposit(tree, torch.eye(4)[1:2], active, order=0)
+    # The slot can release the presented word. Only the earlier gate survives.
+    tree[Tree.BUFFER][0, opening.verb.item()] = 0
+    binding = field.focus_process(tree, language, previous=opening, written=active)
+    assert binding.bound.all() and binding.addressed.all()
+    assert binding.units is opening.units
+    stores.open(tree)
+    stores.write(torch.zeros(1, 4), BINARY, present=active, operator=torch.tensor([10]))
+    kept = field.focus_process(stores.close(), language, previous=binding)
+    assert kept.bound.all() and kept.units is opening.units
+    torch.testing.assert_close(kept.subject, binding.subject)

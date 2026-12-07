@@ -11,6 +11,7 @@ class ProcessFocus(NamedTuple):
     subject: torch.Tensor
     verb: torch.Tensor
     root: torch.Tensor
+    addressed: torch.Tensor
 
 
 def _anticipate_core(owner, source_lanes, values, orders, identities,
@@ -45,7 +46,11 @@ def _anticipate_core(owner, source_lanes, values, orders, identities,
         zero = torch.where(bound[:, None], operand, context[:, 0])
         context = torch.cat((zero[:, None], context[:, 1:]), 1)
     inputs = owner._prediction_inputs((keys, context, forecast_source), orders=bank_orders)
-    logits = owner._inter_predictor(*inputs, bound=bound, illumination=illumination) if bound is not None else owner._inter_predictor(*inputs)
+    if application is None:
+        logits = owner._inter_predictor(*inputs)
+    else:
+        logits = owner._inter_predictor(*inputs, bound=bound, illumination=illumination,
+                                        addressed=application.addressed)
     return keys, logits, context, source, occupied
 
 
@@ -121,28 +126,34 @@ class SymbolField:
         operands = prediction_operands(language, state)
         if operands is None:
             return None
-        verb, bound, subject = operands
+        verb, bound, subject, root, addressed = operands
         rows = torch.arange(len(verb), device=verb.device)
-        from Memory import STMChunks
-        root = STMChunks.at(state)
         reuse = None
         if previous:
-            reuse = (bound & previous.bound & (subject == previous.subject)
-                    & (verb == previous.verb) & (root == previous.root))
+            same_cue = (root >= 0) & (verb == previous.verb) & (root == previous.root)
+            binding = bound & ~previous.bound
+            reuse = same_cue & (binding | (bound & previous.bound & (subject == previous.subject))
+                                | (~bound & ~previous.bound))
             if written is not None:
-                reuse = reuse & ~written
+                reuse = reuse & (~written | binding)
         if reuse is not None and not torch.compiler.is_compiling() and verb.device.type == 'cpu':
-            # Reading the same STM references again costs no cognitive round.
-            # A CPU chooser can skip the cue gather and projection altogether.
             if bool(reuse.all()):
-                return previous
+                return ProcessFocus(previous.units, bound, subject, verb, root, addressed)
         cue = state[0][rows, verb].detach()
         store = self.owner._ltm_store
         start = None if store is None else store.when_start
         if start is not None:
             from RowTime import how_far_back, present_stamp
             age = how_far_back(present_stamp(store).to(cue), cue[..., start:start+4])
-            cue = torch.cat((cue[..., :start], age, cue[..., start+4:]), -1)
+            from architecture import WHERE_WIRES
+            # A marked operator selects a reusable process by its content.
+            # Its spelling's position and timestamp belong to the occurrence;
+            # an operand still carries its complete spatial and temporal state.
+            where = start - WHERE_WIRES
+            content = torch.cat((cue[..., :where], torch.zeros_like(cue[..., where:start+4]),
+                                 cue[..., start+4:]), -1)
+            relative = torch.cat((cue[..., :start], age, cue[..., start+4:]), -1)
+            cue = torch.where(addressed[:, None], torch.nn.functional.normalize(content), relative)
         if reuse is not None:
             # A tree rotation may expose a different clause on some streams.
             # Only those streams may supply fresh VP evidence to this round.
@@ -150,7 +161,7 @@ class SymbolField:
         units = self.owner.word_predictor.illuminate(cue)
         if reuse is not None:
             units = torch.where(reuse[:, None], previous.units, units)
-        return ProcessFocus(units, bound, subject, verb, root)
+        return ProcessFocus(units, bound, subject, verb, root, addressed)
 
     def anticipate(self, state, *, language=None, application=None):
         if self.owner is None or not self.owner.expectation_enabled or not len(self.owner._bank_keys):

@@ -1,0 +1,148 @@
+"""Learn a pending application from demonstrations, then run fresh utterances."""
+from contextlib import contextmanager
+
+import torch
+
+from nomination_fixtures import recurrent_interpretation
+from reading_fixtures import SourceOrder, push_action, pushing
+from taught_cut import install, taught_cut
+from test_compiled_word_chunk import _tiny_canonical_model
+from test_item18_expect import read
+
+
+@contextmanager
+def grammar_lesson(chooser, pending_column, monkeypatch):
+    """Demonstrate retain/operator/operand choices; collect the real chooser inputs."""
+    examples = []
+    opened = set()
+    ordinary = chooser.choose_look
+
+    def demonstrate(key, can_attend, **options):
+        if options.get('replay_action') is not None:
+            return ordinary(key, can_attend, **options)
+        retain = pushing(chooser, options, can_attend)
+        action = torch.where(can_attend, 0, 1)
+        rules = options.get('rules')
+        if rules is not None and not opened and rules[:, pending_column].all() and not retain.any():
+            action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + pending_column)
+            opened.add('operator')
+        options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
+        choice = ordinary(key, can_attend, **options)
+        if rules is not None and choice['eligible'].any():
+            columns = torch.cat((chooser._look_menu_columns, chooser._rule_menu_columns,
+                                 chooser._push_menu_column, chooser._tree_menu_columns))
+            delimiter = options.get('delimiter_context')
+            examples.append((key if delimiter is None else key + delimiter, options['prefix'],
+                             columns, choice['logits'].isfinite(), choice['action']))
+        return choice
+
+    with monkeypatch.context() as patch:
+        patch.setattr(chooser, 'choose_look', demonstrate)
+        yield opened.clear
+
+    keys, prefixes, columns, legal, actions = zip(*examples)
+    keys, legal, actions = map(torch.cat, (keys, legal, actions))
+    prefix = {name: torch.cat([row[name] for row in prefixes]) for name in prefixes[0]}
+    opt = torch.optim.Adam(chooser.chooser.parameters(), lr=.005)
+    for _ in range(300):
+        logits = chooser.menu_scores(keys, prefix).index_select(-1, columns[0])
+        loss = torch.nn.functional.cross_entropy(logits.masked_fill(~legal, -torch.inf), actions)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        if loss.item() < .01:
+            break
+
+
+def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkeypatch, eager_reading):
+    # This lesson supplies successive looks in text order, the taught word
+    # cut, and three demonstrations. All grammar operations compete at evaluation.
+    model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, input_width=32,
+        word_buckets='8', concept_rows=128, concept_meaning_width=4, grammar='complete.grammar',
+        language_overrides={'rulesAvailable': '*'},
+        training_overrides={'reconstructionPlacement': 'eager'})
+    model._tensor_peer_while_eager = True
+    install(model, taught_cut())
+    model.eval()
+    model._attention_supplied_reading = SourceOrder()
+    owner = model._concept_owner()
+    for name in ('brighten', 'dim', 'lamp', 'lantern'):
+        recurrent_interpretation(owner, model.perceptualSpace.percept_store.spell_out(name.encode()),
+                                 model.wholeSpace.property_rows_for_bytes(name), key=name)
+    addresses = [owner._concept_row_of(owner.interpret.word_for_form(name))
+                 for name in ('lamp', 'lantern')]
+    chooser = model._stm_reducer()
+    language = model.languageSpace
+    assert {'change', 'verb'}.isdisjoint(language.parts_of_speech.operations)
+    column = chooser.r_reduce + [r.method_name for r in language._compose_unary_rules].index('pending')
+    expectation = model.symbolSpace.expectation
+    predictor = expectation.word_predictor
+    captures, cues = [], []
+    illuminate = predictor.illuminate
+
+    def record_cue(value):
+        units = illuminate(value)
+        cues.append((value.detach().clone(), units.detach().clone()))
+        return units
+
+    def record_forecast(module, args, kwargs, output):
+        if kwargs.get('addressed') is None or not kwargs['addressed'].all():
+            return
+        if not kwargs['bound'].all():
+            return
+        gate = kwargs['illumination']
+        cue = next(value for value, units in reversed(cues) if torch.equal(units, gate))
+        seats = torch.stack([(expectation._bank_addresses == address).nonzero().flatten()[0]
+                             for address in addresses])
+        inputs = tuple(x.detach().clone() if torch.is_tensor(x) else x for x in args)
+        captures.append((cue, inputs, seats, output[:, seats].detach().sigmoid()))
+
+    def utter(text):
+        model.dispatch_per_row_reset([True])
+        captures.clear()
+        cues.clear()
+        with torch.no_grad():
+            read(model, text)
+        assert captures, f'No pending application processed the operand in {text!r}'
+        return captures[-1]
+
+    commands = ('brighten lamp', 'dim lamp', 'brighten lantern', 'dim lantern')
+    expected = torch.tensor([[[.75, .25], [.5, .5]], [[.25, .75], [.5, .5]],
+                             [[.5, .5], [.75, .25]], [[.5, .5], [.25, .75]]])
+    try:
+        with monkeypatch.context() as patch, predictor.register_forward_hook(record_forecast, with_kwargs=True):
+            patch.setattr(predictor, 'illuminate', record_cue)
+            with grammar_lesson(chooser, column, monkeypatch) as begin:
+                train = []
+                for order in ((0, 1, 2), (2, 1, 0), (1, 2, 0), (0, 2, 1), (1, 0, 2)):
+                    examples = {}
+                    for index in order:
+                        begin()
+                        examples[index] = utter(commands[index])
+                    train.append([examples[i] for i in range(3)])
+
+        opt = torch.optim.Adam(predictor.parameters(), lr=.01)
+        bound = torch.tensor([True])
+        for step in range(800):
+            logits = [predictor(*inputs, illumination=illuminate(cue), bound=bound, addressed=bound)[:, seats]
+                      for cue, inputs, seats, _ in train[step % len(train)]]
+            loss = (torch.cat(logits).sigmoid() - expected[:3]).square().mean()
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+
+        with monkeypatch.context() as patch, predictor.register_forward_hook(record_forecast, with_kwargs=True):
+            patch.setattr(predictor, 'illuminate', record_cue)
+            result = torch.cat([utter(command)[3] for command in commands])
+            print('Fresh utterance, two lanes for lamp and lantern:', result.tolist())
+            torch.testing.assert_close(result, expected, atol=.065, rtol=0)
+            for forced in (0., 1.):
+                def fixed(value):
+                    units = torch.full_like(illuminate(value), forced)
+                    cues.append((value, units))
+                    return units
+                patch.setattr(predictor, 'illuminate', fixed)
+                bright, dim = [utter(command)[3] for command in commands[:2]]
+                torch.testing.assert_close(bright, dim, atol=.065, rtol=0)
+    finally:
+        model.End()
