@@ -114,13 +114,16 @@ def test_episode_columns_compact_keep_prior_entries_and_load_empty_entries():
 
 def test_content_query_retains_entries_in_requesting_stm_and_preserves_perception(tmp_path, monkeypatch):
     from test_item20_round7_time import native
-    from reading_fixtures import read_in_source_order
+    from reading_fixtures import read_in_source_order, take_named_rules
     from Queries import ThoughtLTMCapability
     from QueryWork import QueryWorkBudget
     from SentenceField import knowing
     # The one-word fixture repeated non for 31 rounds before the query.
     model = native(tmp_path, monkeypatch, rules='attend enqueue symbolize interpret')
+    from taught_cut import install, taught_cut
+    install(model, taught_cut())
     read_in_source_order(model, monkeypatch)
+    take_named_rules(model, monkeypatch, ('interpret',))
     owner, store = model._concept_owner(), model.symbolSpace.ltm_store
     committed = {}
     written_times = {}
