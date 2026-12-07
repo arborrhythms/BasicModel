@@ -16161,6 +16161,7 @@ class BasicModel(BaseModel):
             # unregistered tensors from BasicModel.__dict__.
             for _scratch_key in (
                 "_sentence_fields", "_sentence_understandings", "_sentence_open_fields",
+                "_sentence_opening_costs",
                 "_sentence_episodes", "_input_reconstructions",
                 "_sentence_reconstructions", "_sentence_look_fields", "_sentence_done_fields",
                 "_sentence_departure", "_sentence_trial_costs", "_sentence_winners",
@@ -22723,7 +22724,7 @@ class BasicModel(BaseModel):
                 from FragmentRead import leaf_positions
                 self._sentence_fragment_leaves = leaf_positions(self, look_trials, selected)
                 chosen = self._commit_sentence(chosen, sid, present, observations, selected)
-                opening_cost = self._sentence_opening_costs.pop(int(sid), None)
+                opening_cost = self.__dict__.get('_sentence_opening_costs', {}).pop(int(sid), None)
                 if opening_cost is not None:
                     loss, observed = opening_cost
                     close_errors.error('expectation.opening_symbols', loss, math.log(2),

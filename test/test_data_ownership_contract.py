@@ -60,7 +60,7 @@ OWNER_RATCHET_LIMITS = {
     "ConceptualSpace": (10, 2),
     "SymbolSpace": (1, 0),
     "ShortTermMemory": (1, 1),
-    "MediumTermMemory": (5, 0),
+    "MediumTermMemory": (0, 0),
     "LTM0": (1, 0),
 }
 MAX_AST_CROSS_OWNER_PRIVATE_WRITES = 225
@@ -359,6 +359,8 @@ def test_memory_hierarchy_and_m0_m1_representations():
         STM1,
         STMChunks,
         StagedIdeas,
+        WHERE_WIRES,
+        _StreamClockTensorMap,
     )
     import copy
     import util
@@ -379,8 +381,17 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert set(STMChunks.M0_FIELDS).isdisjoint(set(STMChunks.M1_FIELDS))
     assert (STMChunks.OCCURRENCE, STMChunks.SYMBOL, STMChunks.RELATION) == (OCCURRENCE, SYMBOL, RELATION) == (1, 2, 3)
 
-    # Phase 3: MediumTermMemory token/name/pending/sighting/placement ledgers via MTM0/MTM1.
+    # Phase 3: MediumTermMemory token/name/pending/sighting/placement primary MTM0/MTM1 ledgers.
     mtm = MediumTermMemory(8, n_vectors=16)
+    assert not hasattr(mtm, "_ledger_dirty") and not hasattr(mtm, "_sync_mtm_ledgers")
+    assert not isinstance(mtm.entries, dict) and not isinstance(mtm.names, dict)
+    assert not isinstance(mtm.pending, dict) and not isinstance(mtm.sightings, dict)
+    assert not isinstance(mtm._placement_contexts, dict)
+    assert mtm.m0_tokens is mtm._token_ideas
+    assert mtm.m0_placements is mtm._placement_ideas
+    assert mtm.m1_tokens is mtm._token_relations
+    assert mtm.m1_pending is mtm._pending_relations
+    assert mtm.m1_sightings is mtm._sighting_relations
     assert isinstance(mtm.m0_tokens, MTM0) and isinstance(mtm.m0_tokens, Memory.Ideas)
     assert isinstance(mtm.m0_placements, MTM0)
     assert isinstance(mtm.m1_tokens, Memory.Relations)
@@ -405,9 +416,18 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert mtm.sight(42, 9) == 1
     assert len(mtm.m1_sightings) == 1
     assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 1)) is not None
+    mtm.sightings[42].add(10)
+    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 2)) is not None
+    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 1)) is None
+    mtm.sightings[42].discard(9)
+    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 1)) is not None
     mtm.record_placement_context(0, object(), 13)
     assert len(mtm.m0_placements) == 1
     assert mtm.m0_placements.row_name(0) == 0
+    del mtm._placement_contexts[0]
+    assert len(mtm.m0_placements) == 0
+    mtm.record_placement_context(0, object(), 13)
+    assert len(mtm.m0_placements) == 1
 
     copied_entries = copy.deepcopy(mtm.entries)
     assert type(copied_entries) is dict and tok in copied_entries
@@ -419,6 +439,12 @@ def test_memory_hierarchy_and_m0_m1_representations():
     mtm.restore(saved_state)
     assert len(mtm.m0_tokens) == 1
     assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
+
+    ltm = LTM0(WHERE_WIRES + 4, capacity=8, relation_capacity=16)
+    ltm.append_idea(torch.zeros(WHERE_WIRES + 4), evidence=(1.0, 0.0))
+    ltm.keep_transitions(0, ltm.row_names[:0])
+    assert isinstance(ltm._transitions_last, _StreamClockTensorMap)
+    assert torch.is_tensor(ltm._transitions_last._values) and torch.is_tensor(ltm._transitions_last._present)
 
     # Phase 4: ShortTermMemory lossless (STM0, STM1) projection from STMChunks.
     stm = ShortTermMemory(batch=1, capacity=4, concept_dim=6, nodes=8).to("cpu")
@@ -505,6 +531,54 @@ def test_doc_spans_single_owner_and_transient_reset():
             "_last_thought_comparison", "_last_answer_target",
         ):
             assert name not in model.__dict__
+    finally:
+        default_dev, dev_str, backend, mode = saved
+        torch.set_default_device(default_dev)
+        util.init_device(dev_str)
+        util.init_compile_backend(backend)
+        util.init_compile_mode(mode)
+
+
+def test_tree_eval_kernels_cache_and_eager_live_caps():
+    from Models import BaseModel
+    from data import Data
+    import TreeEvaluation
+    import util
+
+    saved = (torch.get_default_device(), str(util.TheDevice.get()), util.TheCompileBackend, util.TheCompileMode)
+    util.init_device("cpu")
+    util.init_compile_backend("none")
+    util.init_config()
+    try:
+        model, _ = BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
+        lang = model.languageSpace
+        first = TreeEvaluation.kernels(lang)
+        cached = lang.__dict__.get("_tree_eval_kernels_cache")
+        assert isinstance(cached, tuple) and TreeEvaluation.kernels(lang) == first
+        assert lang.__dict__.get("_tree_eval_kernels_cache") is cached
+
+        # In-place symbol update must invalidate the cached kernel table.
+        symbols = lang.parts_of_speech._operation_symbols
+        orig = symbols.clone()
+        try:
+            with torch.no_grad():
+                symbols.fill_(-1)
+            assert TreeEvaluation.kernels(lang) == []
+        finally:
+            with torch.no_grad():
+                symbols.copy_(orig)
+        assert TreeEvaluation.kernels(lang) == first
+
+        cs = model._concept_owner()
+        cs.eval()
+        active = torch.ones((1, 2), dtype=torch.bool)
+        rows_t = torch.tensor([0], dtype=torch.long)
+        blocks = cs._order_caps()[: max(2, int(cs._symbolic_order)) + 1]
+        explicit_caps = tuple(max(min(blocks[0], int(cs.outputShape[0])), 2) if i == 0 else min(b, 4) for i, b in enumerate(blocks))
+        caps, rows, ids = cs._bind_attended_concepts(active, rows_t, live_caps=explicit_caps)
+        assert caps == explicit_caps
+        assert rows.shape == (sum(explicit_caps), 2)
+        assert ids.shape == (sum(explicit_caps), 2)
     finally:
         default_dev, dev_str, backend, mode = saved
         torch.set_default_device(default_dev)

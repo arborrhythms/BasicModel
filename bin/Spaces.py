@@ -15840,7 +15840,7 @@ class ConceptualSpace(Space):
         reached[sum(blocks):] = False
         rows, caps = field_seats(
             reached, blocks, min(blocks[0], int(self.outputShape[0])),
-            live_caps=(blocks if live_caps is None else live_caps) if torch.compiler.is_compiling() else None)
+            live_caps=(blocks if live_caps is None else live_caps) if torch.compiler.is_compiling() else live_caps)
         ids = names[torch.where(rows >= 0, rows, S)]
         # The symbols' members, read by every order's way up, made on the
         # host before a forward compiled whole reads them.

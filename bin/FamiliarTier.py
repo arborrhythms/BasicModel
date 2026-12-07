@@ -523,7 +523,7 @@ def open_sentence(model, sid, present, *, device_rows=False, return_evidence=Fal
             opening_symbol_reading(owner, owner._concept_delay_previous),
             opening_symbol_reading(owner, owner._concept_delay_opening), present)
         if cost is not None:
-            model._sentence_opening_costs[int(sid)] = cost
+            model.__dict__.setdefault('_sentence_opening_costs', {})[int(sid)] = cost
     if getattr(owner, '_mereology_raise', False) and owner._percept_field is not None:
         owner._refinement_field = owner.refinement_field(owner._percept_field)
     regions = getattr(model, '_compiled_sentence_regions', None)
