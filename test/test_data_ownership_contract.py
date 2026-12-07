@@ -174,6 +174,9 @@ def test_data_ownership_contract_audit_and_ratchet():
         assert Memory.Ideas is IdeaRows and Memory.Relations is LTM1
         assert model.ltm.m0 is model.ltm
         assert model.ltm.m1 is model.ltm.parts
+        assert model.mtm.m0 is model.mtm._cache
+        assert model.mtm.m1 is model.mtm.m0.parts
+        assert isinstance(model.mtm.m0, Memory.Ideas) and isinstance(model.mtm.m1, Memory.Relations)
         assert model.stm.m0 is model.stm._thought_stores
         assert isinstance(model.stm.m1, tuple)
         assert all(isinstance(x, Memory) for x in (model.stm, model.mtm, model.ltm))
@@ -344,6 +347,11 @@ def test_basicmodel_diagnostics_opt_out_keeps_credit():
 
 def test_memory_hierarchy_and_m0_m1_representations():
     from Memory import (
+        LINK_IDENTITY,
+        LINK_PENDING,
+        LINK_PERCEPT,
+        LINK_RETRIEVED,
+        LINK_SYMBOL,
         OCCURRENCE,
         RELATION,
         SYMBOL,
@@ -354,6 +362,7 @@ def test_memory_hierarchy_and_m0_m1_representations():
         Memory,
         MTM0,
         MTM1,
+        MTMLinks,
         ShortTermMemory,
         STM0,
         STM1,
@@ -371,6 +380,7 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert issubclass(LTM0, Memory)
     assert Memory.Ideas is IdeaRows and Memory.Relations is LTM1
     assert issubclass(MTM0, Memory.Ideas) and issubclass(MTM1, Memory.Relations)
+    assert issubclass(MTMLinks, Memory.Relations)
     assert ShortTermMemory.memory_tier == "stm"
     assert MediumTermMemory.memory_tier == "mtm"
     assert LTM0.memory_tier == "ltm"
@@ -381,70 +391,122 @@ def test_memory_hierarchy_and_m0_m1_representations():
     assert set(STMChunks.M0_FIELDS).isdisjoint(set(STMChunks.M1_FIELDS))
     assert (STMChunks.OCCURRENCE, STMChunks.SYMBOL, STMChunks.RELATION) == (OCCURRENCE, SYMBOL, RELATION) == (1, 2, 3)
 
-    # Phase 3: MediumTermMemory token/name/pending/sighting/placement primary MTM0/MTM1 ledgers.
-    mtm = MediumTermMemory(8, n_vectors=16)
+    # Phase 3: MediumTermMemory as a unified (M0, M1) link-predominant LTM cache.
+    mtm = MediumTermMemory(8, horizon=2, n_vectors=16)
     assert not hasattr(mtm, "_ledger_dirty") and not hasattr(mtm, "_sync_mtm_ledgers")
     assert not isinstance(mtm.entries, dict) and not isinstance(mtm.names, dict)
     assert not isinstance(mtm.pending, dict) and not isinstance(mtm.sightings, dict)
     assert not isinstance(mtm._placement_contexts, dict)
-    assert mtm.m0_tokens is mtm._token_ideas
-    assert mtm.m0_placements is mtm._placement_ideas
-    assert mtm.m1_tokens is mtm._token_relations
-    assert mtm.m1_pending is mtm._pending_relations
-    assert mtm.m1_sightings is mtm._sighting_relations
-    assert isinstance(mtm.m0_tokens, MTM0) and isinstance(mtm.m0_tokens, Memory.Ideas)
-    assert isinstance(mtm.m0_placements, MTM0)
-    assert isinstance(mtm.m1_tokens, Memory.Relations)
-    assert isinstance(mtm.m1_pending, Memory.Relations)
-    assert isinstance(mtm.m1_sightings, Memory.Relations)
+    assert mtm.m0 is mtm._cache
+    assert mtm.m1 is mtm.m0.parts
+    assert isinstance(mtm.m0, MTM0) and isinstance(mtm.m0, Memory.Ideas)
+    assert isinstance(mtm.m1, MTMLinks) and isinstance(mtm.m1, Memory.Relations)
+
+    # 1. Identities for bind(): open, promote, and pending open-reference links.
     occ = ("ltm", "stm-v1", 0)
     tok = mtm.open(occ, kind=5, when=1, value=torch.ones(4, device="cpu"))
     tid = mtm.entries[tok].transient
     assert tid is not None
-    assert len(mtm.m0_tokens) == 1
-    assert mtm.m1_tokens.find((SYMBOL, int(tid)), (SYMBOL, 5)) is not None
-    assert mtm.m1_tokens.find((OCCURRENCE, 0), (SYMBOL, int(tid))) is not None
+    assert len(mtm.m0) == 1
+    assert mtm.m1.has_link((SYMBOL, int(tid)), (SYMBOL, 5), LINK_IDENTITY)
+    assert mtm.m1.has_link((OCCURRENCE, 0), (SYMBOL, int(tid)), LINK_IDENTITY)
 
     mtm.promote(tok, 7)
-    assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
-    assert mtm.m1_tokens.find((SYMBOL, int(tid)), (SYMBOL, 5)) is None
-    assert mtm.m1_tokens.find((OCCURRENCE, 0), (SYMBOL, 7)) is not None
+    assert mtm.m1.has_link((SYMBOL, 7), (SYMBOL, 5), LINK_IDENTITY)
+    assert not mtm.m1.has_link((SYMBOL, int(tid)), (SYMBOL, 5), LINK_IDENTITY)
+    assert mtm.m1.has_link((OCCURRENCE, 0), (SYMBOL, 7), LINK_IDENTITY)
 
     from Meaning import ConceptualMeaning
     mtm.hold_pending(occ, ConceptualMeaning.from_description(torch.ones(4, device="cpu"), role_refs=(occ, None, None), bindings={'_open_references': (('referent', 0),)}))
-    assert len(mtm.m1_pending) == 1
+    assert mtm.m1.count_of(LINK_PENDING) == 1
+
+    # 2. LTM entries retrieved with query(): pure M1 LINK_RETRIEVED edges without M0 growth.
+    m0_before = len(mtm.m0)
+    assert mtm.cache_retrieved(("ltm", "name-v1", 3), stream=0)
+    assert mtm.cache_retrieved(("sym", 11), stream=0)
+    assert len(mtm.m0) == m0_before
+    assert set(mtm.retrieved(stream=0)) == {("ltm", "name-v1", 3), ("sym", 11)}
+    assert mtm.m1.count_of(LINK_RETRIEVED) == 2
+    assert mtm.m1.has_link((OCCURRENCE, 3), (SYMBOL, 1), LINK_RETRIEVED)
+    assert mtm.m1.has_link((SYMBOL, 11), (SYMBOL, 1), LINK_RETRIEVED)
+    mtm.forget(("ltm", "name-v1", 3))
+    assert set(mtm.retrieved(stream=0)) == {("sym", 11)}
+    assert mtm.m1.count_of(LINK_RETRIEVED) == 1
+
+    # 3. Links to percepts and symbols: ('bp', idx), sightings, and placements.
+    bp_tok = mtm.open(("bp", 4), kind=5, when=2, value=torch.ones(4, device="cpu"))
+    bp_tid = mtm.entries[bp_tok].transient
+    assert mtm.m1.has_link((OCCURRENCE, 4), (SYMBOL, int(bp_tid)), LINK_PERCEPT)
+    mtm.forget(("bp", 4))
+    assert mtm.m1.count_of(LINK_PERCEPT) == 0
+
+    m0_before = len(mtm.m0)
     assert mtm.sight(42, 9) == 1
-    assert len(mtm.m1_sightings) == 1
-    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 1)) is not None
+    assert len(mtm.m0) == m0_before
+    assert mtm.m1.has_link((SYMBOL, 42), (SYMBOL, 1), LINK_SYMBOL)
     mtm.sightings[42].add(10)
-    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 2)) is not None
-    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 1)) is None
+    assert mtm.m1.has_link((SYMBOL, 42), (SYMBOL, 2), LINK_SYMBOL)
+    assert not mtm.m1.has_link((SYMBOL, 42), (SYMBOL, 1), LINK_SYMBOL)
     mtm.sightings[42].discard(9)
-    assert mtm.m1_sightings.find((SYMBOL, 42), (SYMBOL, 1)) is not None
+    assert mtm.m1.has_link((SYMBOL, 42), (SYMBOL, 1), LINK_SYMBOL)
     mtm.record_placement_context(0, object(), 13)
-    assert len(mtm.m0_placements) == 1
-    assert mtm.m0_placements.row_name(0) == 0
+    assert len(mtm.m0) == m0_before
+    assert mtm.m1.has_link((OCCURRENCE, 0), (SYMBOL, 13), LINK_SYMBOL)
     del mtm._placement_contexts[0]
-    assert len(mtm.m0_placements) == 0
+    assert not mtm.m1.has_link((OCCURRENCE, 0), (SYMBOL, 13), LINK_SYMBOL)
     mtm.record_placement_context(0, object(), 13)
-    assert len(mtm.m0_placements) == 1
+    assert mtm.m1.has_link((OCCURRENCE, 0), (SYMBOL, 13), LINK_SYMBOL)
 
     copied_entries = copy.deepcopy(mtm.entries)
     assert type(copied_entries) is dict and tok in copied_entries
-
-    saved_state = mtm.state()
-    mtm.forget(occ)
-    assert len(mtm.m0_tokens) == 0
-    assert len(mtm.m1_tokens) == 0
-    mtm.restore(saved_state)
-    assert len(mtm.m0_tokens) == 1
-    assert mtm.m1_tokens.find((SYMBOL, 7), (SYMBOL, 5)) is not None
 
     ltm = LTM0(WHERE_WIRES + 4, capacity=8, relation_capacity=16)
     ltm.append_idea(torch.zeros(WHERE_WIRES + 4), evidence=(1.0, 0.0))
     ltm.keep_transitions(0, ltm.row_names[:0])
     assert isinstance(ltm._transitions_last, _StreamClockTensorMap)
     assert torch.is_tensor(ltm._transitions_last._values) and torch.is_tensor(ltm._transitions_last._present)
+
+    # Verify close() expires stale LINK_RETRIEVED links after horizon closes.
+    for _ in range(mtm.horizon + 2):
+        mtm.close(ltm, stream=0)
+    assert mtm.m1.count_of(LINK_RETRIEVED) == 0
+
+    # Verify forget/restore keep unified (M0, M1) consistent.
+    mtm.forget(occ)
+    mtm.pending.clear()
+    mtm.sightings.clear()
+    mtm._placement_contexts.clear()
+    tok = mtm.open(occ, kind=5, when=1, value=torch.ones(4, device="cpu"))
+    mtm.promote(tok, 7)
+    saved_state = mtm.state()
+    mtm.forget(occ)
+    assert len(mtm.m0) == 0
+    assert len(mtm.m1) == 0
+    mtm.restore(saved_state)
+    assert len(mtm.m0) == 1
+    assert mtm.m1.has_link((SYMBOL, 7), (SYMBOL, 5), LINK_IDENTITY)
+
+    # Verify real LTM0.recall_identities populates LINK_RETRIEVED on owner.mtm.m1.
+    from Models import BaseModel
+    from QueryWork import QueryWorkBudget
+    from data import Data
+    saved_env = (torch.get_default_device(), str(util.TheDevice.get()), util.TheCompileBackend, util.TheCompileMode)
+    util.init_device("cpu")
+    util.init_compile_backend("none")
+    try:
+        m_recall, _ = BaseModel.from_config(str(ROOT / "data/XOR_grammar.xml"), data=Data())
+        owner_recall = m_recall._concept_owner()
+        r_idx = m_recall.ltm.append_idea(torch.zeros(m_recall.ltm.nDim), evidence=(1.0, 0.0))
+        rec_frame = m_recall.ltm.row(r_idx)
+        m_recall.ltm.recall_identities([rec_frame], work=QueryWorkBudget(16), stream=0)
+        assert owner_recall.mtm.m1.count_of(LINK_RETRIEVED) == 1
+        assert rec_frame["occurrence"] in owner_recall.mtm.retrieved(stream=0)
+    finally:
+        d_dev, d_str, d_be, d_m = saved_env
+        torch.set_default_device(d_dev)
+        util.init_device(d_str)
+        util.init_compile_backend(d_be)
+        util.init_compile_mode(d_m)
 
     # Phase 4: ShortTermMemory lossless (STM0, STM1) projection from STMChunks.
     stm = ShortTermMemory(batch=1, capacity=4, concept_dim=6, nodes=8).to("cpu")

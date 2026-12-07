@@ -3543,6 +3543,55 @@ class _AccessClockTensorMap(collections.abc.MutableMapping):
         return {k: v.copy() for k, v in self._rows.items()}
 
 
+LINK_IDENTITY  = 1 << 0
+LINK_PENDING   = 1 << 1
+LINK_RETRIEVED = 1 << 2
+LINK_PERCEPT   = 1 << 3
+LINK_SYMBOL    = 1 << 4
+
+
+class MTMLinks(Memory.Relations):
+    """Canonical M1 relation store for MTM identity, retrieved, percept, and symbol links."""
+
+    def __init__(self, capacity=256):
+        super().__init__(capacity)
+        self.register_buffer('link_kinds', torch.zeros(self.capacity, dtype=torch.int8), persistent=False)
+        self._kind_counts = {}
+        self._name_records = {}
+        self._names_by_token = {}
+        self._pending_meta = {}
+        self._used_occ_ids = set()
+        self._sighting_meta = {}
+        self._used_key_ids = set()
+        self._placement_meta = {}
+        self._used_place_ids = set()
+        self._retrieved_meta = {}
+
+    @torch.no_grad()
+    def retain(self, indices):
+        indices_t = torch.as_tensor(indices, dtype=torch.long, device=self.refs.device)
+        super().retain(indices_t)
+        if not indices_t.numel():
+            self.link_kinds.zero_()
+            self._kind_counts.clear()
+            return
+        self.link_kinds.masked_fill_(self.ref_kinds[:, 0] == 0, 0)
+
+    def has_link(self, left, right, kind_bit=None):
+        row = self.find(left, right)
+        if row is None:
+            return False
+        if kind_bit is None:
+            return True
+        return bool(int(self.link_kinds[row]) & int(kind_bit))
+
+    def rows_of(self, kind_bit):
+        return ((self.link_kinds & int(kind_bit)) != 0).nonzero().flatten()
+
+    def count_of(self, kind_bit):
+        return int(((self.link_kinds & int(kind_bit)) != 0).sum())
+
+
 def _init_mtm0_ledger(ideas):
     ideas._slot_keys = [None] * ideas.capacity
     ideas._slot_values = [None] * ideas.capacity
@@ -3550,34 +3599,17 @@ def _init_mtm0_ledger(ideas):
     return ideas
 
 
-def _init_token_rel_ledger(rel):
-    rel._edge_counts = {}
-    rel._name_records = {}
-    rel._names_by_token = {}
-    return rel
-
-
-def _init_pending_rel_ledger(rel):
-    rel._pending_meta = {}
-    rel._used_occ_ids = set()
-    return rel
-
-
-def _init_sighting_rel_ledger(rel):
-    rel._sighting_meta = {}
-    rel._used_key_ids = set()
-    return rel
-
-
 def _grow_mtm0(ideas, min_capacity):
-    """Allocate a larger CPU/host MTM0 store preserving occupied rows and ledger metadata."""
+    """Allocate a larger CPU/host MTM0 store preserving occupied rows and the shared M1 parts."""
     new_cap = max(int(min_capacity), 2 * ideas.capacity, 1)
+    parts = ideas.parts
     grown = MTM0(
         ideas.nDim,
         new_cap,
         percept_width=0,
-        relation_capacity=max(8, ideas.parts.capacity),
+        relation_capacity=2,
     ).to(device=ideas.slots.device, dtype=ideas.slots.dtype)
+    object.__setattr__(grown, 'parts', parts)
     _init_mtm0_ledger(grown)
     n = len(ideas)
     with torch.no_grad():
@@ -3595,14 +3627,14 @@ def _grow_mtm0(ideas, min_capacity):
     return grown
 
 
-def _grow_relations(rel, min_capacity):
-    """Allocate a larger Memory.Relations ledger preserving handles and ledger metadata."""
+def _grow_links(rel, min_capacity):
+    """Allocate a larger MTMLinks ledger preserving handles, kinds, and ledger metadata."""
     new_cap = max(int(min_capacity), 2 * rel.capacity, 2)
-    grown = Memory.Relations(new_cap).to(device=rel.refs.device, dtype=rel.truth_plus.dtype)
+    grown = MTMLinks(new_cap).to(device=rel.refs.device, dtype=rel.truth_plus.dtype)
     old_cap = rel.capacity
     n = len(rel)
     with torch.no_grad():
-        for col in ('refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity'):
+        for col in ('refs', 'ref_kinds', 'truth_plus', 'truth_minus', 'activity', 'link_kinds'):
             getattr(grown, col)[:old_cap].copy_(getattr(rel, col))
         if n:
             grown.relation_order[:n].copy_(rel.relation_order[:n])
@@ -3610,25 +3642,65 @@ def _grow_relations(rel, min_capacity):
     grown.clear_caches()
     grown._index()
     grown._sort()
-    for attr in ('_edge_counts', '_name_records', '_names_by_token',
-                 '_pending_meta', '_used_occ_ids', '_sighting_meta', '_used_key_ids'):
+    for attr in ('_kind_counts', '_name_records', '_names_by_token',
+                 '_pending_meta', '_used_occ_ids', '_sighting_meta', '_used_key_ids',
+                 '_placement_meta', '_used_place_ids', '_retrieved_meta'):
         if attr in rel.__dict__:
             grown.__dict__[attr] = rel.__dict__[attr]
     return grown
 
 
-def _rel_add_grown(pool, attr_name, left, right, *, ref_kinds=None, truth_plus=1.0):
-    rel = pool.__dict__[attr_name]
-    if len(rel) + 2 >= rel.capacity:
-        rel = _grow_relations(rel, max(rel.capacity * 2, len(rel) * 2 + 16))
-        object.__setattr__(pool, attr_name, rel)
-    try:
-        return rel.add(left, right, ref_kinds=ref_kinds or (left[0], right[0]), truth_plus=truth_plus)
-    except OverflowError:
-        # _reserved_handle can hold symbol-numbered handles; grow past collisions.
-        rel = _grow_relations(rel, max(rel.capacity * 2, len(rel) * 2 + 16))
-        object.__setattr__(pool, attr_name, rel)
-        return rel.add(left, right, ref_kinds=ref_kinds or (left[0], right[0]), truth_plus=truth_plus)
+def _cache_inc_link(pool, left, right, kind_bit, *, truth_plus=1.0):
+    cache = pool.__dict__['_cache']
+    rel = cache.parts
+    bit = int(kind_bit)
+    key = (left, right, bit)
+    counts = rel._kind_counts
+    prev = counts.get(key, 0)
+    counts[key] = prev + 1
+    if prev == 0:
+        if len(rel) + 2 >= rel.capacity:
+            rel = _grow_links(rel, max(rel.capacity * 2, len(rel) * 2 + 16))
+            object.__setattr__(cache, 'parts', rel)
+        try:
+            row = rel.add(left, right, ref_kinds=(left[0], right[0]), truth_plus=truth_plus)
+        except OverflowError:
+            # _reserved_handle can hold symbol-numbered handles; grow past collisions.
+            rel = _grow_links(rel, max(rel.capacity * 2, len(rel) * 2 + 16))
+            object.__setattr__(cache, 'parts', rel)
+            row = rel.add(left, right, ref_kinds=(left[0], right[0]), truth_plus=truth_plus)
+        rel.link_kinds[row] = int(rel.link_kinds[row]) | bit
+
+
+def _cache_dec_link(pool, left, right, kind_bit):
+    rel = pool.__dict__['_cache'].parts
+    bit = int(kind_bit)
+    key = (left, right, bit)
+    counts = rel._kind_counts
+    prev = counts.get(key, 0)
+    if prev <= 1:
+        if key in counts:
+            del counts[key]
+            row = rel.find(left, right)
+            if row is not None:
+                remaining = int(rel.link_kinds[row]) & ~bit
+                rel.link_kinds[row] = remaining
+                if remaining == 0:
+                    rel.remove(left, right)
+    else:
+        counts[key] = prev - 1
+
+
+def _cache_clear_kind(pool, kind_bit):
+    rel = pool.__dict__['_cache'].parts
+    bit = int(kind_bit)
+    counts = rel._kind_counts
+    for key in [k for k in counts if k[2] == bit]:
+        del counts[key]
+    rel.link_kinds &= ~bit
+    keep = (rel.ref_kinds[:, 0].ne(0) & rel.link_kinds.ne(0)).nonzero().flatten()
+    if len(keep) < len(rel):
+        rel.retain(keep)
 
 
 def _token_anchor(entry):
@@ -3641,20 +3713,42 @@ def _token_anchor(entry):
     return anchor_id if 0 < anchor_id != NULL_CONCEPT else None
 
 
-def _token_m1_edges(entry):
-    anchor_id = _token_anchor(entry)
-    if anchor_id is None:
+def _token_typed_links(key, entry):
+    if entry is None:
         return ()
-    edges = []
-    if entry.kind is not None:
-        kind_id = int(entry.kind)
-        if 0 < kind_id != NULL_CONCEPT:
-            edges.append(((SYMBOL, anchor_id), (SYMBOL, kind_id)))
-    if entry.transient is not None and entry.symbol is not None:
-        sym_id = int(entry.symbol)
-        if 0 < sym_id != NULL_CONCEPT:
-            edges.append(((SYMBOL, anchor_id), (SYMBOL, sym_id)))
-    return tuple(edges)
+    anchor_id = _token_anchor(entry)
+    links = []
+    if anchor_id is not None:
+        if entry.kind is not None:
+            kind_id = int(entry.kind)
+            if 0 < kind_id != NULL_CONCEPT:
+                links.append(((SYMBOL, anchor_id), (SYMBOL, kind_id), LINK_IDENTITY))
+        if entry.transient is not None and entry.symbol is not None:
+            sym_id = int(entry.symbol)
+            if 0 < sym_id != NULL_CONCEPT:
+                links.append(((SYMBOL, anchor_id), (SYMBOL, sym_id), LINK_IDENTITY))
+    members = entry.refinement.get('members', ())
+    bp_sources = [key, *entry.occurrences]
+    for member in members:
+        if isinstance(member, (tuple, list)) and len(member) == 2:
+            bp_sources.extend((member[0], member[1]))
+    for item in bp_sources:
+        if (isinstance(item, tuple) and len(item) == 2 and item[0] == 'bp'
+                and isinstance(item[1], int) and not isinstance(item[1], bool) and item[1] >= 0):
+            bp_idx = int(item[1])
+            target = anchor_id if anchor_id is not None else (bp_idx + 1)
+            links.append(((OCCURRENCE, bp_idx), (SYMBOL, target), LINK_PERCEPT))
+    if anchor_id is not None:
+        sym_sources = list(entry.occurrences)
+        for member in members:
+            if isinstance(member, (tuple, list)) and len(member) == 2:
+                sym_sources.append(member[0])
+        for item in sym_sources:
+            if (isinstance(item, tuple) and len(item) == 2 and item[0] == 'sym'
+                    and isinstance(item[1], int) and not isinstance(item[1], bool)
+                    and 0 < item[1] != NULL_CONCEPT):
+                links.append(((SYMBOL, int(item[1])), (SYMBOL, anchor_id), LINK_SYMBOL))
+    return tuple(dict.fromkeys(links))
 
 
 def _occ_m1_id(occ_addr):
@@ -3665,38 +3759,19 @@ def _occ_m1_id(occ_addr):
     return None
 
 
-def _rel_inc_edge(pool, left, right):
-    rel = pool.__dict__['_token_relations']
-    counts = rel._edge_counts
-    pair = (left, right)
-    prev = counts.get(pair, 0)
-    counts[pair] = prev + 1
-    if prev == 0:
-        _rel_add_grown(pool, '_token_relations', left, right, ref_kinds=(left[0], right[0]), truth_plus=1.0)
-
-
-def _rel_dec_edge(pool, left, right):
-    rel = pool.__dict__['_token_relations']
-    counts = rel._edge_counts
-    pair = (left, right)
-    prev = counts.get(pair, 0)
-    if prev <= 1:
-        if pair in counts:
-            del counts[pair]
-            rel.remove(left, right)
-    else:
-        counts[pair] = prev - 1
-
-
 class _TokenLedgerView(collections.abc.MutableMapping):
-    """MutableMapping view of MTM entries backed directly by MTM0 and Memory.Relations."""
+    """MutableMapping view of MTM entries backed directly by (MTM0, MTMLinks)."""
 
     def __init__(self, pool):
         self._pool = pool
 
     @property
     def _ideas(self):
-        return self._pool.__dict__['_token_ideas']
+        return self._pool.__dict__['_cache']
+
+    @property
+    def _rel(self):
+        return self._pool.__dict__['_cache'].parts
 
     @torch.no_grad()
     def _write_row(self, ideas, row_i, entry):
@@ -3747,7 +3822,7 @@ class _TokenLedgerView(collections.abc.MutableMapping):
             n = len(ideas)
             if n >= ideas.capacity:
                 ideas = _grow_mtm0(ideas, max(ideas.capacity * 2, n + 1))
-                object.__setattr__(pool, '_token_ideas', ideas)
+                object.__setattr__(pool, '_cache', ideas)
             row_i = n
             ideas._write_count(n + 1)
             ideas._slot_keys[row_i] = key
@@ -3756,24 +3831,24 @@ class _TokenLedgerView(collections.abc.MutableMapping):
         else:
             old_entry = ideas._slot_values[row_i]
         self._write_row(ideas, row_i, entry)
-        old_edges = set(_token_m1_edges(old_entry))
-        new_edges = set(_token_m1_edges(entry))
-        for left, right in old_edges - new_edges:
-            _rel_dec_edge(pool, left, right)
-        for left, right in new_edges - old_edges:
-            _rel_inc_edge(pool, left, right)
+        old_links = set(_token_typed_links(key, old_entry))
+        new_links = set(_token_typed_links(key, entry))
+        for left, right, bit in old_links - new_links:
+            _cache_dec_link(pool, left, right, bit)
+        for left, right, bit in new_links - old_links:
+            _cache_inc_link(pool, left, right, bit, truth_plus=1.0)
         old_anchor = _token_anchor(old_entry)
         new_anchor = _token_anchor(entry)
         if old_anchor != new_anchor:
-            rel = pool.__dict__['_token_relations']
+            rel = self._rel
             for occ_addr in rel._names_by_token.get(key, ()):
                 occ_id = _occ_m1_id(occ_addr)
                 if occ_id is None:
                     continue
                 if old_anchor is not None:
-                    _rel_dec_edge(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor))
+                    _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor), LINK_IDENTITY)
                 if new_anchor is not None:
-                    _rel_inc_edge(pool, (OCCURRENCE, occ_id), (SYMBOL, new_anchor))
+                    _cache_inc_link(pool, (OCCURRENCE, occ_id), (SYMBOL, new_anchor), LINK_IDENTITY, truth_plus=1.0)
 
     def __delitem__(self, key):
         pool = self._pool
@@ -3804,15 +3879,15 @@ class _TokenLedgerView(collections.abc.MutableMapping):
             ideas._slot_values[tail] = None
             ideas._write_count(tail)
         ideas.clear_caches()
-        for left, right in _token_m1_edges(old_entry):
-            _rel_dec_edge(pool, left, right)
+        for left, right, bit in _token_typed_links(key, old_entry):
+            _cache_dec_link(pool, left, right, bit)
         old_anchor = _token_anchor(old_entry)
         if old_anchor is not None:
-            rel = pool.__dict__['_token_relations']
+            rel = self._rel
             for occ_addr in rel._names_by_token.get(key, ()):
                 occ_id = _occ_m1_id(occ_addr)
                 if occ_id is not None:
-                    _rel_dec_edge(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor))
+                    _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor), LINK_IDENTITY)
 
     def pop(self, key, default=_MISSING):
         if key not in self._ideas.token_rows:
@@ -3829,20 +3904,31 @@ class _TokenLedgerView(collections.abc.MutableMapping):
     def replace(self, mapping):
         pool = self._pool
         ideas = self._ideas
+        rel = self._rel
+        old_n = len(ideas)
+        old_items = [(ideas._slot_keys[i], ideas._slot_values[i]) for i in range(old_n) if ideas._slot_keys[i] is not None]
+        for old_k, old_entry in old_items:
+            for left, right, bit in _token_typed_links(old_k, old_entry):
+                _cache_dec_link(pool, left, right, bit)
+            old_anchor = _token_anchor(old_entry)
+            if old_anchor is not None:
+                for occ_addr in rel._names_by_token.get(old_k, ()):
+                    occ_id = _occ_m1_id(occ_addr)
+                    if occ_id is not None:
+                        _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor), LINK_IDENTITY)
         items = list(dict(mapping).items()) if mapping else []
+        with torch.no_grad():
+            for col in ('slots', 'trust', 'activity', 'row_names'):
+                getattr(ideas, col).zero_()
+            ideas.referent[:, 0] = 0
+            ideas.referent[:, 1] = -1
+            ideas._write_count(0)
         if len(items) > ideas.capacity:
-            ideas.reset()
             ideas = _grow_mtm0(ideas, max(len(items), ideas.capacity))
-            object.__setattr__(pool, '_token_ideas', ideas)
-        elif len(ideas):
-            ideas.reset()
+            object.__setattr__(pool, '_cache', ideas)
         ideas._slot_keys = [None] * ideas.capacity
         ideas._slot_values = [None] * ideas.capacity
         ideas.token_rows = {}
-        rel = pool.__dict__['_token_relations']
-        if len(rel):
-            rel.retain(())
-        rel._edge_counts.clear()
         with torch.no_grad():
             for row_i, (key, entry) in enumerate(items):
                 ideas._slot_keys[row_i] = key
@@ -3850,14 +3936,14 @@ class _TokenLedgerView(collections.abc.MutableMapping):
                 self._write_row(ideas, row_i, entry)
             ideas._write_count(len(items))
         ideas.clear_caches()
-        for _key, entry in items:
-            for left, right in _token_m1_edges(entry):
-                _rel_inc_edge(pool, left, right)
-        for occ_addr, name_obj in rel._name_records.items():
+        for key, entry in items:
+            for left, right, bit in _token_typed_links(key, entry):
+                _cache_inc_link(pool, left, right, bit, truth_plus=1.0)
+        for occ_addr, name_obj in self._rel._name_records.items():
             occ_id = _occ_m1_id(occ_addr)
             anchor = _token_anchor(self.get(name_obj.token))
             if occ_id is not None and anchor is not None:
-                _rel_inc_edge(pool, (OCCURRENCE, occ_id), (SYMBOL, anchor))
+                _cache_inc_link(pool, (OCCURRENCE, occ_id), (SYMBOL, anchor), LINK_IDENTITY, truth_plus=1.0)
 
     def copy(self):
         return dict(self.items())
@@ -3872,14 +3958,14 @@ class _TokenLedgerView(collections.abc.MutableMapping):
 
 
 class _NameLedgerView(collections.abc.MutableMapping):
-    """MutableMapping view of MTM names backed directly by Memory.Relations."""
+    """MutableMapping view of MTM names backed directly by MTMLinks."""
 
     def __init__(self, pool):
         self._pool = pool
 
     @property
     def _rel(self):
-        return self._pool.__dict__['_token_relations']
+        return self._pool.__dict__['_cache'].parts
 
     def __getitem__(self, occ_addr):
         return self._rel._name_records[occ_addr]
@@ -3905,7 +3991,7 @@ class _NameLedgerView(collections.abc.MutableMapping):
             if occ_id is not None:
                 old_anchor = _token_anchor(pool._entries_view.get(old_name.token))
                 if old_anchor is not None:
-                    _rel_dec_edge(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor))
+                    _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor), LINK_IDENTITY)
             bucket = rel._names_by_token.get(old_name.token)
             if bucket is not None:
                 bucket.discard(occ_addr)
@@ -3916,7 +4002,7 @@ class _NameLedgerView(collections.abc.MutableMapping):
         if occ_id is not None:
             new_anchor = _token_anchor(pool._entries_view.get(name_obj.token))
             if new_anchor is not None:
-                _rel_inc_edge(pool, (OCCURRENCE, occ_id), (SYMBOL, new_anchor))
+                _cache_inc_link(pool, (OCCURRENCE, occ_id), (SYMBOL, new_anchor), LINK_IDENTITY, truth_plus=1.0)
 
     def __delitem__(self, occ_addr):
         pool = self._pool
@@ -3926,7 +4012,7 @@ class _NameLedgerView(collections.abc.MutableMapping):
         if occ_id is not None:
             old_anchor = _token_anchor(pool._entries_view.get(old_name.token))
             if old_anchor is not None:
-                _rel_dec_edge(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor))
+                _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor), LINK_IDENTITY)
         bucket = rel._names_by_token.get(old_name.token)
         if bucket is not None:
             bucket.discard(occ_addr)
@@ -3955,7 +4041,7 @@ class _NameLedgerView(collections.abc.MutableMapping):
             if occ_id is not None:
                 old_anchor = _token_anchor(pool._entries_view.get(old_name.token))
                 if old_anchor is not None:
-                    _rel_dec_edge(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor))
+                    _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, old_anchor), LINK_IDENTITY)
         rel._name_records.clear()
         rel._names_by_token.clear()
         if mapping:
@@ -3975,14 +4061,14 @@ class _NameLedgerView(collections.abc.MutableMapping):
 
 
 class _PendingLedgerView(collections.abc.MutableMapping):
-    """MutableMapping view of MTM pending grammar backed directly by Memory.Relations."""
+    """MutableMapping view of MTM pending grammar backed directly by MTMLinks."""
 
     def __init__(self, pool):
         self._pool = pool
 
     @property
     def _rel(self):
-        return self._pool.__dict__['_pending_relations']
+        return self._pool.__dict__['_cache'].parts
 
     def __getitem__(self, ref):
         _, step, meaning = self._rel._pending_meta[ref]
@@ -4008,7 +4094,7 @@ class _PendingLedgerView(collections.abc.MutableMapping):
         old = rel._pending_meta.get(ref)
         if old is not None:
             old_occ_id, old_step, _ = old
-            rel.remove((OCCURRENCE, old_occ_id), (SYMBOL, max(1, int(old_step) + 1)))
+            _cache_dec_link(pool, (OCCURRENCE, old_occ_id), (SYMBOL, max(1, int(old_step) + 1)), LINK_PENDING)
             rel._used_occ_ids.discard(old_occ_id)
         pref_id = _occ_m1_id(ref)
         if pref_id is not None and pref_id not in rel._used_occ_ids:
@@ -4016,15 +4102,15 @@ class _PendingLedgerView(collections.abc.MutableMapping):
         else:
             occ_id = max(rel._used_occ_ids, default=-1) + 1
         rel._used_occ_ids.add(occ_id)
-        _rel_add_grown(pool, '_pending_relations', (OCCURRENCE, occ_id),
-                       (SYMBOL, max(1, int(step) + 1)), ref_kinds=(OCCURRENCE, SYMBOL), truth_plus=1.0)
-        rel._pending_meta[ref] = (occ_id, step, meaning)
+        _cache_inc_link(pool, (OCCURRENCE, occ_id), (SYMBOL, max(1, int(step) + 1)), LINK_PENDING, truth_plus=1.0)
+        self._rel._pending_meta[ref] = (occ_id, step, meaning)
 
     def __delitem__(self, ref):
+        pool = self._pool
         rel = self._rel
         occ_id, step, _ = rel._pending_meta.pop(ref)
         rel._used_occ_ids.discard(occ_id)
-        rel.remove((OCCURRENCE, occ_id), (SYMBOL, max(1, int(step) + 1)))
+        _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, max(1, int(step) + 1)), LINK_PENDING)
 
     def pop(self, ref, default=_MISSING):
         rec = self._rel._pending_meta.get(ref)
@@ -4040,9 +4126,9 @@ class _PendingLedgerView(collections.abc.MutableMapping):
         self.replace(())
 
     def replace(self, mapping):
+        pool = self._pool
         rel = self._rel
-        if len(rel):
-            rel.retain(())
+        _cache_clear_kind(pool, LINK_PENDING)
         rel._pending_meta.clear()
         rel._used_occ_ids.clear()
         if mapping:
@@ -4062,22 +4148,21 @@ class _PendingLedgerView(collections.abc.MutableMapping):
 
 
 def _sync_sighting_edge(pool, key):
-    rel = pool.__dict__['_sighting_relations']
+    rel = pool.__dict__['_cache'].parts
     rec = rel._sighting_meta[key]
     key_id, readings, written = rec
     new_count = len(readings)
     if new_count == written:
         return
     if written > 0:
-        rel.remove((SYMBOL, key_id), (SYMBOL, written))
+        _cache_dec_link(pool, (SYMBOL, key_id), (SYMBOL, written), LINK_SYMBOL)
     if new_count > 0:
-        _rel_add_grown(pool, '_sighting_relations', (SYMBOL, key_id), (SYMBOL, new_count),
-                       ref_kinds=(SYMBOL, SYMBOL), truth_plus=1.0)
+        _cache_inc_link(pool, (SYMBOL, key_id), (SYMBOL, new_count), LINK_SYMBOL, truth_plus=1.0)
     rec[2] = new_count
 
 
 class _SightingSetView(collections.abc.MutableSet):
-    """MutableSet view over MTM sightings entry keeping Memory.Relations synced."""
+    """MutableSet view over MTM sightings entry keeping MTMLinks synced."""
 
     def __init__(self, pool, key):
         self._pool = pool
@@ -4085,7 +4170,7 @@ class _SightingSetView(collections.abc.MutableSet):
 
     @property
     def _readings(self):
-        return self._pool.__dict__['_sighting_relations']._sighting_meta[self._key][1]
+        return self._pool.__dict__['_cache'].parts._sighting_meta[self._key][1]
 
     def __contains__(self, item):
         return item in self._readings
@@ -4138,14 +4223,14 @@ class _SightingSetView(collections.abc.MutableSet):
 
 
 class _SightingLedgerView(collections.abc.MutableMapping):
-    """MutableMapping view of MTM sightings backed directly by Memory.Relations."""
+    """MutableMapping view of MTM sightings backed directly by MTMLinks."""
 
     def __init__(self, pool):
         self._pool = pool
 
     @property
     def _rel(self):
-        return self._pool.__dict__['_sighting_relations']
+        return self._pool.__dict__['_cache'].parts
 
     def __getitem__(self, key):
         if key not in self._rel._sighting_meta:
@@ -4192,7 +4277,7 @@ class _SightingLedgerView(collections.abc.MutableMapping):
         key_id, _, written = rel._sighting_meta.pop(key)
         rel._used_key_ids.discard(key_id)
         if written > 0:
-            rel.remove((SYMBOL, key_id), (SYMBOL, written))
+            _cache_dec_link(self._pool, (SYMBOL, key_id), (SYMBOL, written), LINK_SYMBOL)
 
     def pop(self, key, default=_MISSING):
         rec = self._rel._sighting_meta.get(key)
@@ -4209,8 +4294,9 @@ class _SightingLedgerView(collections.abc.MutableMapping):
 
     def replace(self, mapping):
         rel = self._rel
-        if len(rel):
-            rel.retain(())
+        for key_id, _, written in list(rel._sighting_meta.values()):
+            if written > 0:
+                _cache_dec_link(self._pool, (SYMBOL, key_id), (SYMBOL, written), LINK_SYMBOL)
         rel._sighting_meta.clear()
         rel._used_key_ids.clear()
         if mapping:
@@ -4230,104 +4316,64 @@ class _SightingLedgerView(collections.abc.MutableMapping):
 
 
 class _PlacementLedgerView(collections.abc.MutableMapping):
-    """MutableMapping view of MTM placement contexts backed directly by MTM0."""
+    """MutableMapping view of MTM placement contexts backed directly by MTMLinks."""
 
     def __init__(self, pool):
         self._pool = pool
 
     @property
-    def _ideas(self):
-        return self._pool.__dict__['_placement_ideas']
-
-    @torch.no_grad()
-    def _write_row(self, p_ideas, row_i, batch_idx, value):
-        _ctx, pkey = value
-        p_ideas.slots[row_i].zero_()
-        p_ideas.trust[row_i] = 1.0
-        p_ideas.activity[row_i] = 1.0
-        p_ideas.row_names[row_i] = (
-            int(batch_idx) if (isinstance(batch_idx, int) and not isinstance(batch_idx, bool) and batch_idx >= 0) else row_i
-        )
-        if isinstance(pkey, int) and not isinstance(pkey, bool) and 0 < pkey != NULL_CONCEPT:
-            p_ideas.referent[row_i, 0] = SYMBOL
-            p_ideas.referent[row_i, 1] = int(pkey)
-        else:
-            p_ideas.referent[row_i, 0] = 0
-            p_ideas.referent[row_i, 1] = -1
-        p_ideas._slot_values[row_i] = value
-        p_ideas.clear_caches()
+    def _rel(self):
+        return self._pool.__dict__['_cache'].parts
 
     def __getitem__(self, batch_idx):
-        p_ideas = self._ideas
-        row_i = p_ideas.token_rows.get(batch_idx)
-        if row_i is None:
-            raise KeyError(batch_idx)
-        return p_ideas._slot_values[row_i]
+        return self._rel._placement_meta[batch_idx][2]
 
     def get(self, batch_idx, default=None):
-        p_ideas = self._ideas
-        row_i = p_ideas.token_rows.get(batch_idx)
-        return default if row_i is None else p_ideas._slot_values[row_i]
+        rec = self._rel._placement_meta.get(batch_idx)
+        return default if rec is None else rec[2]
 
     def __contains__(self, batch_idx):
-        return batch_idx in self._ideas.token_rows
+        return batch_idx in self._rel._placement_meta
 
     def __len__(self):
-        return len(self._ideas)
+        return len(self._rel._placement_meta)
 
     def __iter__(self):
-        p_ideas = self._ideas
-        return iter(list(p_ideas._slot_keys[:len(p_ideas)]))
+        return iter(list(self._rel._placement_meta))
 
     def __setitem__(self, batch_idx, value):
         pool = self._pool
-        p_ideas = self._ideas
-        row_i = p_ideas.token_rows.get(batch_idx)
-        if row_i is None:
-            n = len(p_ideas)
-            if n >= p_ideas.capacity:
-                p_ideas = _grow_mtm0(p_ideas, max(p_ideas.capacity * 2, n + 1))
-                object.__setattr__(pool, '_placement_ideas', p_ideas)
-            row_i = n
-            p_ideas._write_count(n + 1)
-            p_ideas._slot_keys[row_i] = batch_idx
-            p_ideas.token_rows[batch_idx] = row_i
-        self._write_row(p_ideas, row_i, batch_idx, value)
+        rel = self._rel
+        _ctx, pkey = value
+        old = rel._placement_meta.get(batch_idx)
+        if old is not None:
+            old_occ_id, old_sym_id, _ = old
+            _cache_dec_link(pool, (OCCURRENCE, old_occ_id), (SYMBOL, old_sym_id), LINK_SYMBOL)
+            rel._used_place_ids.discard(old_occ_id)
+        if (isinstance(batch_idx, int) and not isinstance(batch_idx, bool)
+                and batch_idx >= 0 and int(batch_idx) not in rel._used_place_ids):
+            occ_id = int(batch_idx)
+        else:
+            occ_id = max(rel._used_place_ids, default=-1) + 1
+        sym_id = int(pkey) if (isinstance(pkey, int) and not isinstance(pkey, bool) and 0 < pkey != NULL_CONCEPT) else 1
+        rel._used_place_ids.add(occ_id)
+        _cache_inc_link(pool, (OCCURRENCE, occ_id), (SYMBOL, sym_id), LINK_SYMBOL, truth_plus=1.0)
+        self._rel._placement_meta[batch_idx] = (occ_id, sym_id, value)
 
     def __delitem__(self, batch_idx):
-        p_ideas = self._ideas
-        row_i = p_ideas.token_rows.pop(batch_idx)
-        n = len(p_ideas)
-        tail = n - 1
-        with torch.no_grad():
-            if row_i < tail:
-                p_ideas.slots[row_i:tail].copy_(p_ideas.slots[row_i + 1:n].clone())
-                p_ideas.trust[row_i:tail].copy_(p_ideas.trust[row_i + 1:n].clone())
-                p_ideas.activity[row_i:tail].copy_(p_ideas.activity[row_i + 1:n].clone())
-                p_ideas.referent[row_i:tail].copy_(p_ideas.referent[row_i + 1:n].clone())
-                p_ideas.row_names[row_i:tail].copy_(p_ideas.row_names[row_i + 1:n].clone())
-                for dst in range(row_i, tail):
-                    moved_key = p_ideas._slot_keys[dst + 1]
-                    p_ideas._slot_keys[dst] = moved_key
-                    p_ideas._slot_values[dst] = p_ideas._slot_values[dst + 1]
-                    p_ideas.token_rows[moved_key] = dst
-            p_ideas.slots[tail].zero_()
-            p_ideas.trust[tail] = 0.0
-            p_ideas.activity[tail] = 0.0
-            p_ideas.referent[tail, 0] = 0
-            p_ideas.referent[tail, 1] = -1
-            p_ideas.row_names[tail] = 0
-            p_ideas._slot_keys[tail] = None
-            p_ideas._slot_values[tail] = None
-            p_ideas._write_count(tail)
-        p_ideas.clear_caches()
+        pool = self._pool
+        rel = self._rel
+        occ_id, sym_id, _ = rel._placement_meta.pop(batch_idx)
+        rel._used_place_ids.discard(occ_id)
+        _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, sym_id), LINK_SYMBOL)
 
     def pop(self, batch_idx, default=_MISSING):
-        if batch_idx not in self._ideas.token_rows:
+        rec = self._rel._placement_meta.get(batch_idx)
+        if rec is None:
             if default is _MISSING:
                 raise KeyError(batch_idx)
             return default
-        val = self[batch_idx]
+        val = rec[2]
         del self[batch_idx]
         return val
 
@@ -4336,30 +4382,20 @@ class _PlacementLedgerView(collections.abc.MutableMapping):
 
     def replace(self, mapping):
         pool = self._pool
-        p_ideas = self._ideas
-        items = list(dict(mapping).items()) if mapping else []
-        if len(items) > p_ideas.capacity:
-            p_ideas.reset()
-            p_ideas = _grow_mtm0(p_ideas, max(len(items), p_ideas.capacity))
-            object.__setattr__(pool, '_placement_ideas', p_ideas)
-        elif len(p_ideas):
-            p_ideas.reset()
-        p_ideas._slot_keys = [None] * p_ideas.capacity
-        p_ideas._slot_values = [None] * p_ideas.capacity
-        p_ideas.token_rows = {}
-        with torch.no_grad():
-            for row_i, (batch_idx, value) in enumerate(items):
-                p_ideas._slot_keys[row_i] = batch_idx
-                p_ideas.token_rows[batch_idx] = row_i
-                self._write_row(p_ideas, row_i, batch_idx, value)
-            p_ideas._write_count(len(items))
-        p_ideas.clear_caches()
+        rel = self._rel
+        for occ_id, sym_id, _ in list(rel._placement_meta.values()):
+            _cache_dec_link(pool, (OCCURRENCE, occ_id), (SYMBOL, sym_id), LINK_SYMBOL)
+        rel._placement_meta.clear()
+        rel._used_place_ids.clear()
+        if mapping:
+            for batch_idx, value in dict(mapping).items():
+                self[batch_idx] = value
 
     def copy(self):
-        return dict(self.items())
+        return {k: rec[2] for k, rec in self._rel._placement_meta.items()}
 
     def __deepcopy__(self, memo):
-        return copy.deepcopy(dict(self), memo)
+        return copy.deepcopy(self.copy(), memo)
 
     def __eq__(self, other):
         if not isinstance(other, collections.abc.Mapping):
@@ -4402,11 +4438,9 @@ class MediumTermMemory(Memory):
         # their owner expires or acquires a durable symbol.
         self.register_buffer('transient_ids', torch.arange(int(n_vectors), int(n_vectors)+self.capacity, dtype=torch.long, device='cpu'), persistent=False)
         self.register_buffer('transient_used', torch.zeros(self.capacity, dtype=torch.bool, device='cpu'), persistent=False)
-        object.__setattr__(self, '_token_ideas', _init_mtm0_ledger(MTM0(max(1, WHERE_WIRES), self.capacity, percept_width=0, relation_capacity=max(64, 4 * self.capacity))))
-        object.__setattr__(self, '_token_relations', _init_token_rel_ledger(Memory.Relations(max(64, 4 * self.capacity))))
-        object.__setattr__(self, '_pending_relations', _init_pending_rel_ledger(Memory.Relations(max(64, 2 * self.capacity))))
-        object.__setattr__(self, '_sighting_relations', _init_sighting_rel_ledger(Memory.Relations(max(64, 4 * self.capacity))))
-        object.__setattr__(self, '_placement_ideas', _init_mtm0_ledger(MTM0(max(1, WHERE_WIRES), max(16, self.capacity), percept_width=0, relation_capacity=8)))
+        object.__setattr__(self, '_cache', _init_mtm0_ledger(
+            MTM0(max(1, WHERE_WIRES), self.capacity, percept_width=0,
+                 relation_capacity=max(128, 8 * self.capacity), relation_type=MTMLinks)))
         self._entries_view = _TokenLedgerView(self)
         self._names_view = _NameLedgerView(self)
         self._pending_view = _PendingLedgerView(self)
@@ -4471,35 +4505,80 @@ class MediumTermMemory(Memory):
 
     @property
     def m0(self):
-        return self.__dict__.get('_staged_ideas')
-
-    @property
-    def m0_tokens(self):
-        return self.__dict__.get('_token_ideas')
-
-    @property
-    def m0_placements(self):
-        return self.__dict__.get('_placement_ideas')
+        return self.__dict__.get('_cache')
 
     @property
     def m1(self):
+        cache = self.__dict__.get('_cache')
+        return None if cache is None else cache.parts
+
+    @property
+    def staged(self):
+        return self.__dict__.get('_staged_ideas')
+
+    @property
+    def relations(self):
         return self.__dict__.get('_candidate_relations')
 
     @property
     def m1_pairs(self):
         return self.__dict__.get('_candidate_pairs')
 
-    @property
-    def m1_tokens(self):
-        return self.__dict__.get('_token_relations')
+    def cache_retrieved(self, reference, *, stream=None):
+        """Cache a retrieved LTM occurrence or relation as a LINK_RETRIEVED edge in M1."""
+        if not isinstance(reference, tuple):
+            return False
+        if (len(reference) == 3 and reference[0] == 'ltm' and isinstance(reference[1], str)
+                and isinstance(reference[2], int) and not isinstance(reference[2], bool) and reference[2] >= 0):
+            left = (OCCURRENCE, int(reference[2]))
+        elif (len(reference) == 2 and reference[0] == 'sym'
+              and isinstance(reference[1], int) and not isinstance(reference[1], bool)
+              and 0 < reference[1] != NULL_CONCEPT):
+            left = (SYMBOL, int(reference[1]))
+        else:
+            return False
+        stream_key = None if stream is None else int(stream)
+        stream_id = 1 if stream_key is None else stream_key + 1
+        right = (SYMBOL, stream_id)
+        tick = self.closes.get(stream_key, 0) + 1
+        rel = self.__dict__['_cache'].parts
+        cache_key = (stream_key, reference)
+        if cache_key in rel._retrieved_meta:
+            old_left, old_right, _ = rel._retrieved_meta[cache_key]
+            rel._retrieved_meta[cache_key] = (old_left, old_right, tick)
+            return True
+        if len(rel._retrieved_meta) >= self.capacity:
+            oldest_key = min(rel._retrieved_meta, key=lambda k: rel._retrieved_meta[k][2])
+            old_left, old_right, _ = rel._retrieved_meta.pop(oldest_key)
+            _cache_dec_link(self, old_left, old_right, LINK_RETRIEVED)
+        _cache_inc_link(self, left, right, LINK_RETRIEVED, truth_plus=1.0)
+        self.__dict__['_cache'].parts._retrieved_meta[cache_key] = (left, right, tick)
+        return True
 
-    @property
-    def m1_pending(self):
-        return self.__dict__.get('_pending_relations')
+    def retrieved(self, stream=None):
+        """Return cached retrieved LTM references (all streams or one stream)."""
+        stream_key = None if stream is None else int(stream)
+        rel = self.__dict__['_cache'].parts
+        return tuple(ref for (s, ref) in rel._retrieved_meta if stream is None or s == stream_key)
 
-    @property
-    def m1_sightings(self):
-        return self.__dict__.get('_sighting_relations')
+    def evict_retrieved(self, reference):
+        """Remove any LINK_RETRIEVED cache entries naming ``reference``."""
+        rel = self.__dict__['_cache'].parts
+        for cache_key in [k for k in rel._retrieved_meta if k[1] == reference]:
+            left, right, _ = rel._retrieved_meta.pop(cache_key)
+            _cache_dec_link(self, left, right, LINK_RETRIEVED)
+
+    def clear_retrieved(self, stream=None):
+        """Clear LINK_RETRIEVED entries across all streams or one stream."""
+        rel = self.__dict__['_cache'].parts
+        if stream is None:
+            _cache_clear_kind(self, LINK_RETRIEVED)
+            rel._retrieved_meta.clear()
+            return
+        stream_key = int(stream)
+        for cache_key in [k for k in rel._retrieved_meta if k[0] == stream_key]:
+            left, right, _ = rel._retrieved_meta.pop(cache_key)
+            _cache_dec_link(self, left, right, LINK_RETRIEVED)
 
     @property
     def pair_relations(self):
@@ -5196,6 +5275,7 @@ class MediumTermMemory(Memory):
             self.entries[token] = replace(entry, occurrences=uses, refinement=refinement, timelines=tuple(
                 Timeline(tuple(event for event in timeline.events if event.occurrence != occurrence))
                 for timeline in entry.timelines))
+        self.evict_retrieved(occurrence)
 
     def merge(self, token, into, *, when):
         """Join a pending object without moving the antecedent's existing uses."""
@@ -5281,6 +5361,11 @@ class MediumTermMemory(Memory):
             if readings != entry.readings:
                 self.entries[key] = replace(entry, readings=readings,
                     count=len(readings) if entry.order is not None else entry.count)
+        rel = self.__dict__['_cache'].parts
+        for cache_key in [k for k, rec in rel._retrieved_meta.items()
+                          if k[0] == stream and count - rec[2] > self.horizon]:
+            left, right, _ = rel._retrieved_meta.pop(cache_key)
+            _cache_dec_link(self, left, right, LINK_RETRIEVED)
 
         self._close_staged_ideas(store)
 
@@ -5347,6 +5432,7 @@ class MediumTermMemory(Memory):
             self.closes, self.accesses = {}, {}
             self.transient_used.zero_()
             self.candidate_counter = 0
+            self.clear_retrieved()
             return
         if not isinstance(state, dict) or state.get('version') not in (8, 9, 10, 11, 12, 13, 14):
             raise ValueError('unsupported MTM transient pool version')
@@ -5500,6 +5586,7 @@ class MediumTermMemory(Memory):
                   if state['version'] == 14 else None)
         object.__setattr__(self, '_staged_ideas', staged)
         self.transient_used.copy_(used.cpu())
+        self.clear_retrieved()
         self.entries, self.names = entries, names
         self.pending = copy.deepcopy(state.get('pending', {}))
         self.pending_step = int(state.get('pending_step', 0))
