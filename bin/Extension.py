@@ -24,7 +24,7 @@ class ConceptSet:
             return self.values.new_zeros(len(ids), 2)
         order = self.ids.argsort()
         source = self.ids[order]
-        positions = torch.searchsorted(source, ids).clamp_max(len(source)-1)
+        positions = torch.searchsorted(source, ids.contiguous()).clamp_max(len(source)-1)
         return self.values[order[positions]] * source[positions].eq(ids)[:, None]
 
     def withheld(self):
@@ -65,34 +65,122 @@ def combine(operands, operation):
     return ConceptSet(ids, reduce(values, operation=operation, dim=1))
 
 
-MEREOLOGICAL = frozenset(('part', 'whole'))
+DERIVED_RELATIONS = ('overlap', 'underlap', 'complement', 'connected')
+MEREOLOGICAL = frozenset(('part', 'whole', *DERIVED_RELATIONS))
 
 
-def restrict(owner, candidate, reference, operation):
-    """Intersect a candidate with constituents or containers of the reference."""
-    from FieldProjection import close, inventory
-    if candidate.missing or reference.missing:
-        return ConceptSet(candidate.ids, torch.zeros_like(candidate.values), True)
-    if owner is None:
-        raise ValueError(f'{operation} requires the conceptual hierarchy')
-    rows = inventory(owner)
-    if not rows:
-        return candidate.withheld()
+def project_reference(owner, reference, rows, *, downward):
+    """Read one input's constituent or containing witnesses on the shared inventory."""
+    from FieldProjection import close
     names = reference.ids.new_tensor([owner.concept_id_at_row(row) for row in rows])
     # Raised copies participate in projection. Each identity seeds its native seat once.
     native = names.new_tensor([owner._concept_row_of(name) for name in names.tolist()])
     addresses = names.new_tensor(rows)
     seed = reference.aligned(names) * (native == addresses)[:, None]
-    if operation == 'part':
-        projected = owner.cs_reverse_presence(seed[:, None, None], inventory_rows=addresses)
+    if downward:
+        # Every case is eligible in an existential witness search. An
+        # unconditioned imagination would pick just one strongest case.
+        request = seed[:, None, None]
+        projected = owner.cs_reverse_presence(request, observed=torch.ones_like(request),
+                                              inventory_rows=addresses)
     else:
         projected = close(owner, rows, seed[:, None, None], geometric=True)
     ids, inverse = names.unique(sorted=True, return_inverse=True)
     evidence = seed.new_zeros(len(ids), 2).scatter_reduce(
         0, inverse[:, None].expand_as(seed), projected[:, 0, 0], 'amax', include_self=False)
-    restriction = ConceptSet(ids, evidence).aligned(candidate.ids)
-    return ConceptSet(candidate.ids, reduce(torch.stack((candidate.values, restriction), 1),
-                                            operation='intersection', dim=1))
+    return ConceptSet(ids, evidence)
+
+
+def boundary_witnesses(owner, left, right):
+    """Shared faces of grounded unit cells in a registered spatial domain."""
+    empty = ConceptSet(left.ids[:0], left.values[:0])
+    basic = getattr(owner, 'basic_percepts', None)
+    registry = getattr(owner, 'where_registry', None)
+    if basic is None or registry is None or not len(basic.place_rows):
+        return empty
+    # A place percept whose two wires locate one cell grounds its concept.
+    # Text positions and other one-dimensional domains have point boundaries.
+    active = set(left.ids[(left.values.ne(0) | right.values.ne(0)).any(-1)].tolist())
+    cells = []
+    for percept, (plus, minus) in basic.place_rows.items():
+        row = owner._concept_allocator.brought.get(percept)
+        if row is None or not torch.allclose(plus + minus, torch.ones_like(plus)):
+            continue
+        name = owner.concept_id_at_row(row)
+        if name not in active:
+            continue
+        address = int(registry.decode(plus))
+        for domain, (lo, hi) in registry.slices.items():
+            if lo <= address < hi and sum(n > 1 for n in registry.boxes[domain][1]) >= 2:
+                place = tuple(registry.place(plus.new_tensor(address, dtype=torch.long)).tolist())
+                cells.append((domain, place, name))
+                break
+    # Manhattan-adjacent cells share a codimension-one face. Index by
+    # location so disconnected sets do not acquire a bounding-box bridge.
+    by_place = {}
+    for domain, place, name in cells:
+        by_place.setdefault((domain, place), []).append(name)
+    edges = []
+    for domain, place, name in cells:
+        for axis in range(len(place)):
+            neighbor = list(place)
+            neighbor[axis] += 1
+            for other in by_place.get((domain, tuple(neighbor)), ()):
+                edges.extend(((name, other), (other, name)))
+    if not edges:
+        return empty
+    ends = left.ids.new_tensor(edges)
+    first, second = left.aligned(ends[:, 0]), right.aligned(ends[:, 1])
+    witnessed = first.ne(0).any(-1) & second.ne(0).any(-1)
+    ends = ends[witnessed]
+    if not len(ends):
+        return empty
+    contacts = reduce(torch.stack((first[witnessed], second[witnessed]), 1),
+                      operation='intersection', dim=1)
+    ids, positions = ends.flatten().unique(sorted=True, return_inverse=True)
+    values = contacts.repeat_interleave(2, dim=0)
+    lanes = [values.new_zeros(len(ids)).scatter_reduce(
+        0, positions, values[:, lane], fold, include_self=False)
+        for lane, fold in enumerate(('amax', 'amin'))]
+    return ConceptSet(ids, torch.stack(lanes, -1))
+
+
+def restrict(owner, candidate, reference, operation):
+    if candidate.missing or reference.missing:
+        return ConceptSet(candidate.ids, torch.zeros_like(candidate.values), True)
+    if owner is None:
+        raise ValueError(f'{operation} requires the conceptual hierarchy')
+    from FieldProjection import inventory
+    rows = inventory(owner)
+    if not rows:
+        return candidate.withheld()
+    downward = operation not in ('whole', 'underlap')
+    rhs = project_reference(owner, reference, rows, downward=downward)
+    if operation in ('part', 'whole'):
+        values = torch.stack((candidate.values, rhs.aligned(candidate.ids)), 1)
+        return ConceptSet(candidate.ids, reduce(values, operation='intersection', dim=1))
+    lhs = project_reference(owner, candidate, rows, downward=downward)
+    if operation == 'complement':
+        # A relative difference is read on the basic constituents. Keeping
+        # the enclosing whole itself would reintroduce every removed part.
+        basic = lhs.ids.new_tensor([owner._row_order(owner._concept_row_of(i)) == 0
+                                    for i in lhs.ids.tolist()], dtype=torch.bool)
+        x, y = lhs.values[basic], rhs.values[basic]
+        outside = (x[:, 0] > y[:, 0]).any()
+        retained = torch.maximum((y[:, 0] - x[:, 0]).clamp_min(0), torch.minimum(y[:, 0], x[:, 1]))
+        residual = torch.stack((retained,
+                                torch.maximum(y[:, 1], torch.minimum(y[:, 0], x[:, 0]))), -1)
+        return ConceptSet(lhs.ids[basic], torch.where(outside, 0., residual))
+    common = combine((lhs, rhs), 'intersection')
+    if operation == 'connected':
+        boundary = boundary_witnesses(owner, lhs, rhs)
+        if len(boundary.ids):
+            positions = torch.searchsorted(common.ids, boundary.ids)
+            overlap = common.values[positions]
+            joined = reduce(torch.stack((overlap, boundary.values), 1), operation='union', dim=1)
+            joined = torch.where(overlap.ne(0).any(-1, keepdim=True), joined, boundary.values)
+            return ConceptSet(common.ids, common.values.index_copy(0, positions, joined))
+    return common
 
 
 def apply(field, operand, *, operation, owner=None):
@@ -259,6 +347,9 @@ def generate(operator, parent, operands, context=None):
     """Return each operand's part of the parent's already composed extension."""
     context = Context() if context is None else context
     name = context.name or operator.rule_name
+    if name in DERIVED_RELATIONS:
+        # The compose-only rule retains the two actual STM children.
+        return tuple(operands)
     if name in MEREOLOGICAL:
         converse = 'whole' if name == 'part' else 'part'
         return parent, restrict(context.owner, operands[1], parent, converse)

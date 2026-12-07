@@ -16,12 +16,12 @@ class ProcessFocus(NamedTuple):
 
 def reduced_operand(owner, tree, language, application, lanes):
     """Evaluate a bound field subtree before the predictor's tensor round."""
-    from Extension import ConceptSet, apply
+    from Extension import ConceptSet, DERIVED_RELATIONS, apply
     from Expectation import match_symbols
     from FieldProjection import at_order
     from Memory import STMChunks as Tree
     speech = language.parts_of_speech
-    names = [name for name in ('union', 'intersection', 'part', 'whole') if name in speech.operations]
+    names = [name for name in ('union', 'intersection', 'part', 'whole', *DERIVED_RELATIONS) if name in speech.operations]
     if not names:
         return None
     symbols = speech._operation_symbols[[speech.operations.index(name) for name in names]]
@@ -223,26 +223,62 @@ class SymbolField:
         if reuse is not None and not torch.compiler.is_compiling() and verb.device.type == 'cpu':
             if bool(reuse.all()):
                 return ProcessFocus(previous.units, bound, subject, verb, root, addressed)
-        cue = state[0][rows, verb].detach()
-        store = self.owner._ltm_store
-        start = None if store is None else store.when_start
-        if start is not None:
-            from RowTime import how_far_back, present_stamp
-            age = how_far_back(present_stamp(store).to(cue), cue[..., start:start+4])
-            from architecture import WHERE_WIRES
-            # A marked operator selects a reusable process by its content.
-            # Its spelling's position and timestamp belong to the occurrence;
-            # an operand still carries its complete spatial and temporal state.
-            where = start - WHERE_WIRES
-            content = torch.cat((cue[..., :where], torch.zeros_like(cue[..., where:start+4]),
-                                 cue[..., start+4:]), -1)
-            relative = torch.cat((cue[..., :start], age, cue[..., start+4:]), -1)
-            cue = torch.where(addressed[:, None], torch.nn.functional.normalize(content), relative)
+        def cue_value(cue, marked):
+            store = self.owner._ltm_store
+            start = None if store is None else store.when_start
+            if start is not None:
+                from RowTime import how_far_back, present_stamp
+                age = how_far_back(present_stamp(store).to(cue), cue[..., start:start+4])
+                from architecture import WHERE_WIRES
+                # A marked operator selects a reusable process by its content.
+                # Its spelling's position and timestamp belong to the occurrence;
+                # an operand still carries its complete spatial and temporal state.
+                where = start - WHERE_WIRES
+                content = torch.cat((cue[..., :where], torch.zeros_like(cue[..., where:start+4]),
+                                     cue[..., start+4:]), -1)
+                relative = torch.cat((cue[..., :start], age, cue[..., start+4:]), -1)
+                cue = torch.where(marked[:, None], torch.nn.functional.normalize(content), relative)
+            return cue
+
+        cue = cue_value(state[0][rows, verb].detach(), addressed)
         if reuse is not None:
             # A tree rotation may expose a different clause on some streams.
             # Only those streams may supply fresh VP evidence to this round.
             cue = torch.where(reuse[:, None], 0., cue)
         units = self.owner.word_predictor.illuminate(cue)
+        # A pending cue can itself be a completed modifier application.
+        # Unfold only that left spine, in modifier-first order. Each stage
+        # returns process units that can condition the next cue.
+        speech = language.parts_of_speech
+        if 'pending' in speech.operations and 'compound' in speech.operations:
+            from Memory import STMChunks
+            marks = speech._operation_symbols
+            pending = marks[speech.operations.index('pending')]
+            compound = marks[speech.operations.index('compound')]
+            operators, children = state[STMChunks.OPERATOR], state[STMChunks.CHILDREN]
+            fresh = addressed if reuse is None else addressed & ~reuse
+            nested = fresh & (compound >= 0) & (pending >= 0) & (operators[rows, verb] == compound)
+            for row in nested.nonzero().flatten().tolist():
+                slot = int(verb[row])
+                arguments = []
+                inherited = None
+                while operators[row, slot] == compound:
+                    left, right = children[row, slot].tolist()
+                    if min(left, right) < 0 or operators[row, left] != pending:
+                        break
+                    arguments.append(right)
+                    slot = int(children[row, left, 0])
+                    if previous and int(previous.root[row]) == left and int(previous.verb[row]) == slot:
+                        inherited = previous.units[row:row+1]
+                        break
+                if arguments:
+                    def present(at):
+                        return cue_value(state[0][row:row+1, at].detach(), addressed[row:row+1])
+                    predictor = self.owner.word_predictor
+                    gate = predictor.illuminate(present(slot)) if inherited is None else inherited
+                    for argument in reversed(arguments):
+                        gate = predictor.refine_process(present(argument), gate)
+                    units = units.index_copy(0, rows[row:row+1], gate)
         if reuse is not None:
             units = torch.where(reuse[:, None], previous.units, units)
         return ProcessFocus(units, bound, subject, verb, root, addressed)

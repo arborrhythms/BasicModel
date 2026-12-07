@@ -34,6 +34,10 @@ A binary field operation such as `union` takes two `apply` calls within the same
 
 Each completed `cognize()` advances mental time once. It pumps CS and SS using the input already delivered by `attend()`. PS handles input and subsequent requests for another look. The bottom-up pass reads the held activity across orders. Its top-down pass projects the resulting state back to the basic level, where the prediction is available for the next thought. The two passes share one round boundary. A predicted bright lamp can therefore be present in thought before any percept confirms it. Every graph pump supplies its own unit delay.
 
+A modifier applied to a process returns the selected predictor units. STM can mark the completed modifier–verb phrase as pending again. Its operand round then uses those units to transform the noun. The initial process field has every unit eligible. The spatial noun and temporal process have different roles even when the same application rule visits both. [Nested application test](../test/test_item13_stm_prediction.py)
+
+An M0 can hold a point read from the resulting activity without a named symbol. Selecting a point and measuring a two-lane truth are distinct reads. A point alone cannot in general reconstruct all its witnesses. Erasmus can postpone measurement until the whole scoped expression has contributed its evidence. Reading the result of an action also requires the corresponding effect to have run.
+
 ### Grammar and runtime names
 
 A CS point or a concept identity can be extended directly. An identity lights its own seat even when another concept has the same code. `extend(..., with_wholes=True)` returns both directions from one starting field. `FieldProjection.extend` reads the point at its order on both evidence lanes. At higher orders it calls `cs_reverse_presence` to descend to the basic level. At order zero the matched field is already at that boundary. A point can be newly composed and have no stored symbol identity.
@@ -44,7 +48,7 @@ The complete grammar declares operations by phase. The STM chooser also supplies
 | --- | --- |
 | Percept synthesis and analysis | `stop`, `boundary`, `uniform`, `synthesize` |
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `compound`, `surface`, `swap`, `marker` |
-| Additional compose rules | `sign`, `bind`, `measure`, `pending` |
+| Additional compose rules | `overlap`, `underlap`, `complement`, `connected`, `sign`, `bind`, `measure`, `pending` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `exist`, `define`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure` |
 | Loop controls | `attend`, `retain`, `enqueue`, `dequeue`, `next`, `drop`, `act`, `done`, and the grammar's sixteen delimiter choices (`Delimiter1` through `Delimiter16`) |
 
@@ -71,6 +75,7 @@ The table defines the contract for each accepted dispatch spelling. The test col
 | `symbolize`, `interpret` | Apply Π forward to the concept to find its symbol, then inverse from the symbol to its denoted concept. Preserve the reference across the two applications. | [test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word](../test/test_item14_symbolize.py) |
 | `intersection`, `union`, `not`, `non` | Apply the scoped field operation to its child references and retain both evidence lanes. The lattice pair takes two applications. Negation exchanges the lanes and non clears both. | [test_35_operator_sets_use_the_common_two_lane_logic](../test/test_item18_extend.py) |
 | `part`, `whole` | Bind the two formal roles in order. The chart carries the encompassing operand, the second argument of part and the first of whole. At a thought boundary read the relation. On conceptual fields the first argument supplies the candidate seats. Project the second downward for part or upward for whole and intersect on those seats. | [test_geometric_part_and_whole_restrict_the_first_operands_domain](../test/test_item13_stm_prediction.py) |
+| `overlap`, `underlap`, `complement`, `connected` | Return witnesses on CS seats. Overlap reads common parts and underlap common wholes. Complement takes the part first and its enclosing whole second. Connected admits shared parts and positive-dimensional shared boundary faces of grounded spatial cells. | [test_book_relations_return_their_witness_fields](../test/test_item13_stm_prediction.py) |
 | `implies` | Keep antecedent and consequent as ordered roles. Compose the conditional without firing its consequent during parsing. | [test_closing_part_and_implies_never_ask_thought_authorization](../test/test_sentence_identity.py) |
 | `ask` | Keep the question and its open roles. At the thought boundary schedule the question on the controller. | [test_ask_preserves_the_complete_open_question_and_schedules_same_controller](../test/test_query_executors.py) |
 | `lift`, `lower` | Apply the order change to the operand and preserve the direction when returning its result to the parent. | [test_72_lift_and_lower_have_opposite_orders_and_kernels](../test/test_item18_operators_a.py) |
@@ -156,10 +161,6 @@ These operations work on the meaning and grammatical structure of the material t
 
 ### Future Work
   - **Cognitive feedback to PS.** The present PS grammar provides synthesis and analysis faces. The proposed feedback lets cognition request a finer look at the properties of this occurrence (`analyze`) or chunk its parts into a larger percept (`synthesize`). Conflict on both lanes and repeated absence on both lanes are candidate inputs to the learned request. Evaluate on held-out readings at matched accuracy, counting PS work, extra looks and elapsed time.
-  - **`overlap`** —
-  - **`underlap`** —
-  - **`complement`** —
-  - **`connected`** —
   - **`internaIdentity`** —
   - **`externalIdentity`** —
   - **`isomorphicIdentity`** —

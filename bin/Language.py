@@ -4451,6 +4451,39 @@ class AssertPartLayer(PartLayer):
     predicate_identity = 'assertPart'
 
 
+class WitnessFieldLayer(GrammarLayer):
+    """A structural chart key with two child links. Extension reads the witnesses."""
+    arity = 2
+    space_role = 'CS'
+    field_only = field_eligible = True
+    lossy = True
+    meaning_rule = 'sum'
+
+    def __init__(self):
+        super().__init__(0, 0)
+
+    def forward(self, left, right):
+        return self.compose_blocks(lambda a, b: (a + b) * .5, left, right)
+
+    compose = forward
+
+
+class OverlapLayer(WitnessFieldLayer):
+    rule_name = 'overlap'
+
+
+class UnderlapLayer(WitnessFieldLayer):
+    rule_name = 'underlap'
+
+
+class ComplementLayer(WitnessFieldLayer):
+    rule_name = 'complement'
+
+
+class ConnectedLayer(WitnessFieldLayer):
+    rule_name = 'connected'
+
+
 class WholeLayer(PartLayer):
     """``S -> whole(S, S)`` -- the CONVERSE of ``part``.
 
@@ -4799,6 +4832,8 @@ GRAMMAR_LAYER_CLASSES = {
     'equal':        EqualLayer,
     'part':         PartLayer,
     'whole':        WholeLayer,
+    'overlap': OverlapLayer, 'underlap': UnderlapLayer,
+    'complement': ComplementLayer, 'connected': ConnectedLayer,
     'assertPart':   AssertPartLayer,
     'ask':          AskLayer,
     'generic':      GenericLayer,
@@ -10902,7 +10937,7 @@ class SymbolSubSpace(SubSpace):
             rule_name = rule.method_name
             # Binary field expressions need an STM node with both child links.
             # Unary attention folds stay on the perceptual field menu.
-            binary_field = arity == 2 and rule_name in ('union', 'intersection')
+            binary_field = arity == 2 and getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)
             if (not rule_name or (rule.mandatory and rule_name != 'interpret')
                     or (getattr(GRAMMAR_LAYER_CLASSES.get(rule_name), 'field_only', False)
                         and not binary_field)):

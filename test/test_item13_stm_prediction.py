@@ -265,3 +265,137 @@ def test_unnamed_point_is_refined_at_its_order_before_it_descends(monkeypatch):
     torch.testing.assert_close(result.values, torch.tensor([[.7, 0.]]))
     result.values.sum().backward()
     assert point.grad[1] > 0
+
+
+def test_book_relations_return_their_witness_fields():
+    from Extension import ConceptSet, Context
+    from Language import GRAMMAR_LAYER_CLASSES
+    from symbol_fixtures import readable, weigh
+    from test_cs_sparse_weights import _cs, _mint_row
+    from WhereRegistry import WhereRegistry
+    owner = _cs(nS=64, order=2)
+    atoms = [_mint_row(owner, 0, n) for n in (101, 102, 103)]
+    kinds = [_mint_row(owner, 1, n) for n in (201, 202)]
+    readable(owner, *atoms, *kinds)
+    for kind, weights in zip(kinds, ((1., 1., 0.), (0., 1., 1.))):
+        for atom, weight in zip(atoms, weights):
+            weigh(owner, owner.add_concept_edge(kind, atom), weight)
+
+    def leaf(n):
+        return ConceptSet(torch.tensor([n]), torch.tensor([[1., 0.]]))
+
+    def witnesses(name, x, y):
+        result = GRAMMAR_LAYER_CLASSES[name]().compose_extend(leaf(x), leaf(y), context=Context(owner=owner))
+        return set(result.ids[result.values[:, 0] > 0].tolist())
+
+    assert witnesses('overlap', 201, 202) == {102}
+    assert witnesses('overlap', 101, 101) == {101}
+    assert not witnesses('overlap', 101, 102)
+    assert witnesses('underlap', 101, 102) == {201}
+    assert not witnesses('underlap', 101, 103)
+    assert witnesses('complement', 101, 201) == {102}
+    assert not witnesses('complement', 201, 201)
+    assert not witnesses('complement', 103, 201)
+    both = ConceptSet(torch.tensor([101]), torch.ones(1, 2))
+    residual = GRAMMAR_LAYER_CLASSES['complement']().compose_extend(both, leaf(201), context=Context(owner=owner))
+    torch.testing.assert_close(residual.aligned(both.ids), both.values)
+    assert witnesses('connected', 201, 202) == {102}
+    registry = WhereRegistry([('image', (4, 4))])
+    owner.where_registry = registry
+    from BasicPercepts import PlaceRows
+    places = PlaceRows(16)
+    for number, (cell, atom) in enumerate(zip((0, 1, 5), atoms)):
+        wires = registry.encode('image', torch.tensor(cell))
+        places.append(number, wires, 1 - wires)
+        owner._concept_allocator.brought[number] = atom
+    object.__setattr__(owner, '_basic_percepts', SimpleNamespace(place_rows=places))
+    assert witnesses('connected', 101, 102) == {101, 102}
+    assert witnesses('connected', 102, 101) == {101, 102}
+    assert not witnesses('connected', 101, 103)  # corner only
+
+
+def test_modified_verb_keeps_conditioned_process_until_noun_arrives():
+    from OperatorStores import UNARY
+    from test_basicmodel import _populate_test_config
+    _populate_test_config()
+    owner = SymbolExpectation(4, 4, 4, hidden_dim=4)
+    owner.set_symbol_bank(torch.eye(4))
+    net = owner.word_predictor
+    with torch.no_grad():
+        net.context[0].weight.zero_()
+        net.context[0].weight[:, :4].copy_(torch.tensor([[1., 0., 1., 0.],
+            [0., 1., 1., 0.], [0., 0., 1., 0.], [1., 1., 0., 0.]]))
+        net.context[0].bias.fill_(-.5)
+        net.context[2].weight.zero_()
+        net.participant_update.zero_()
+        net.context[2].weight[2, 3] = 1.
+    language = SimpleNamespace(parts_of_speech=SimpleNamespace(
+        operations=['pending', 'compound'], _operation_symbols=torch.tensor([8, 9])))
+    field = SymbolField(owner, strength=1., epsilon=1e-6, saturation='clip')
+    active = torch.ones(2, dtype=torch.bool)
+    tree = Tree.empty(2, 12, 4, percepts=1)
+    stores = OperatorStores()
+
+    def write(tree, kind, op):
+        stores.open(tree)
+        stores.write(torch.zeros(2, 4), kind, present=active, operator=torch.full((2,), op))
+        return stores.close()
+
+    adv, verb, noun = torch.eye(4)[:2], torch.eye(4)[2].expand(2,-1), torch.eye(4)[3].expand(2,-1)
+    tree, _ = Tree.deposit(tree, adv, active, order=0)
+    tree = write(tree, UNARY, 8)
+    modifier = field.focus_process(tree, language)
+    tree, _ = Tree.deposit(tree, verb, active, order=0)
+    tree = write(tree, BINARY, 9)
+    tree = write(tree, UNARY, 8)
+    process = field.focus_process(tree, language, previous=modifier)
+    assert not process.bound.any()
+    torch.testing.assert_close(process.units, net.refine_process(verb, net.illuminate(adv)))
+    torch.testing.assert_close(net.refine_process(verb, torch.ones_like(process.units)), net.illuminate(verb))
+    torch.testing.assert_close(net.refine_process(verb, torch.zeros_like(process.units)), torch.zeros_like(process.units))
+    assert not torch.equal(process.units[0], process.units[1])
+    reverse = net.refine_process(adv, net.illuminate(verb))
+    assert not torch.equal(process.units, reverse)
+    torch.testing.assert_close(field.focus_process(tree, language).units, process.units)
+    # Teach opposite changes on one noun, then use the same pending
+    # process with a different noun that has never supplied a target.
+    train, _ = Tree.deposit(tree, torch.eye(4)[0].expand(2, -1), active, order=0)
+    training = field.focus_process(train, language, previous=process, written=active)
+    training = training._replace(units=training.units.detach())
+    field.anticipate(train, language=language, application=training._replace(units=0 * training.units))
+    baseline = field.pending[1][:, 0, 0].detach()
+    optimizer = torch.optim.SGD([net.participant_update], lr=.25)
+    for _ in range(25):
+        field.anticipate(train, language=language, application=training)
+        change = field.pending[1][:, 0, 0] - baseline
+        loss = (change - torch.tensor([1., -1.])).square().mean()
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+    tree, _ = Tree.deposit(tree, noun, active, order=0)
+    bound = field.focus_process(tree, language, previous=process, written=active)
+    assert bound.bound.all() and bound.units is process.units
+    field.anticipate(tree, language=language, application=bound)
+    scores = field.pending[1]
+    torch.testing.assert_close(scores[0, :3], scores[1, :3])
+    assert scores[0, 3, 0] - scores[1, 3, 0] > 1.
+    scores[0, 3, 0].backward()
+    assert net.context[2].weight.grad.abs().sum() > 0
+
+    # Explicit final read: project the forecast and deposit its M0. The
+    # scoped judgement is measured only here, with both lanes available.
+    from FieldLogic import reduce
+    from FieldProjection import key
+    from Understanding import ConceptualField
+    poles = scores.detach().sigmoid()
+    locations = torch.zeros(2, 1, 2, dtype=torch.long)
+    result = ConceptualField(torch.arange(4), poles.transpose(0, 1)[:, :, None],
+                             locations, locations, None)
+    space = SimpleNamespace(_concept_row_of=int, _row_order=lambda _: 0,
+                            similarity_codebook=SimpleNamespace(lookup_rows=lambda rows: torch.eye(4)[rows]))
+    point = key(space, result, order=0)[:, 0]
+    judged = reduce(poles[:, 3], operation='measure')
+    stored, at = Tree.deposit(tree, point, active, order=0, truth=judged)
+    torch.testing.assert_close(stored[Tree.BUFFER][torch.arange(2), at], point)
+    torch.testing.assert_close(stored[Tree.TRUTH][torch.arange(2), at], judged)
+    assert (stored[Tree.ROWS][torch.arange(2), at] < 0).all()

@@ -241,6 +241,13 @@ class ActivationPredictor(nn.Module):
         soft = drive.sigmoid()
         return (drive > 0).to(drive) + (soft - soft.detach())
 
+    def refine_process(self, cue, eligible):
+        """A modifier's retained process field conditions the next operator cue."""
+        # Project the change from full illumination through the predictor's
+        # existing readout. A fully open field leaves the lexical cue intact.
+        feedback = torch.nn.functional.linear(eligible - 1., self.context[2].weight[:self.width])
+        return eligible * self.illuminate(cue + feedback)
+
     def forward(self, keys, context, activation=None, now=None, key_orders=None,
                 key_age=None, age_start=None, *, bound=None, illumination=None, addressed=None, participant_seats=None):
         """``keys`` are the bank as it is held, made once a sentence. Where

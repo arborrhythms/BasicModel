@@ -74,7 +74,8 @@ def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkey
     chooser = model._stm_reducer()
     language = model.languageSpace
     assert {'change', 'verb'}.isdisjoint(language.parts_of_speech.operations)
-    assert {'union', 'intersection', 'part', 'whole'} <= {
+    assert {'union', 'intersection', 'part', 'whole',
+            'overlap', 'underlap', 'complement', 'connected'} <= {
         rule.method_name for rule in language._compose_binary_rules}
     column = chooser.r_reduce + [r.method_name for r in language._compose_unary_rules].index('pending')
     expectation = model.symbolSpace.expectation
@@ -150,8 +151,8 @@ def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkey
         model.End()
 
 
-def test_written_command_can_bind_a_demonstrated_union(monkeypatch, tmp_path, eager_reading):
-    import SymbolField
+@contextmanager
+def written_command_model(monkeypatch, tmp_path, words):
     model = _tiny_canonical_model(tmp_path, monkeypatch, batch_size=1, input_width=32,
         word_buckets='8', concept_rows=128, concept_meaning_width=4, grammar='complete.grammar',
         language_overrides={'rulesAvailable': '*'}, training_overrides={'reconstructionPlacement': 'eager'})
@@ -161,10 +162,19 @@ def test_written_command_can_bind_a_demonstrated_union(monkeypatch, tmp_path, ea
         model.eval()
         model._attention_supplied_reading = SourceOrder()
         space = model._concept_owner()
-        words = ('brighten', 'lamp', 'lantern')
         for name in words:
             recurrent_interpretation(space, model.perceptualSpace.percept_store.spell_out(name.encode()),
                                      model.wholeSpace.property_rows_for_bytes(name), key=name)
+        yield model
+    finally:
+        model.End()
+
+
+def test_written_command_can_bind_a_demonstrated_union(monkeypatch, tmp_path, eager_reading):
+    import SymbolField
+    words = ('brighten', 'lamp', 'lantern')
+    with written_command_model(monkeypatch, tmp_path, words) as model:
+        space = model._concept_owner()
         chooser, language = model._stm_reducer(), model.languageSpace
         choose = chooser.choose_look
         pending = chooser.r_reduce + [r.method_name for r in language._compose_unary_rules].index('pending')
@@ -197,5 +207,52 @@ def test_written_command_can_bind_a_demonstrated_union(monkeypatch, tmp_path, ea
             read(model, 'brighten lamp lantern')
         assert scheduled == [pending, union]
         assert seen and not seen[-1][0].any() and (seen[-1][1:, 0] > 0).all(), seen
-    finally:
-        model.End()
+
+
+def test_written_modifier_returns_a_process_for_the_final_noun(monkeypatch, tmp_path, eager_reading):
+    from Memory import STMChunks as Tree
+    from SymbolField import SymbolField
+    words = ('slowly', 'brighten', 'lamp')
+    with written_command_model(monkeypatch, tmp_path, words) as model:
+        chooser, language = model._stm_reducer(), model.languageSpace
+        binary = [rule.method_name for rule in language._compose_binary_rules]
+        unary = [rule.method_name for rule in language._compose_unary_rules]
+        pending = chooser.r_reduce + unary.index('pending')
+        compound = binary.index('compound')
+        schedule = [pending, compound, pending]
+        taken = []
+        choose = chooser.choose_look
+        def demonstrate(key, can_attend, **options):
+            if options.get('replay_action') is None:
+                retain = pushing(chooser, options, can_attend)
+                rules = options.get('rules')
+                action = torch.where(can_attend, 0, 1)
+                if len(taken) < len(schedule) and rules is not None and not retain.any():
+                    target = schedule[len(taken)]
+                    if rules[:, target].all():
+                        action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + target)
+                        taken.append(target)
+                options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
+            return choose(key, can_attend, **options)
+
+        seen = []
+        focus = SymbolField.focus_process
+        def observe(field, tree, language, **kwargs):
+            result = focus(field, tree, language, **kwargs)
+            if result and bool(result.bound[0]):
+                node = int(result.verb[0])
+                left, right = tree[Tree.CHILDREN][0, node].tolist()
+                if min(left, right) >= 0:
+                    adv = int(tree[Tree.CHILDREN][0, left, 0])
+                    if adv >= 0:
+                        slots = [adv, right, int(result.subject[0])]
+                        seen.append(tree[Tree.ROWS][0, slots].tolist())
+            return result
+        monkeypatch.setattr(chooser, 'choose_look', demonstrate)
+        monkeypatch.setattr(SymbolField, 'focus_process', observe)
+        with torch.no_grad():
+            read(model, ' '.join(words))
+        space = model._concept_owner()
+        expected = [space._concept_row_of(space.interpret.word_for_form(word)) for word in words]
+        assert taken == schedule
+        assert expected in seen
