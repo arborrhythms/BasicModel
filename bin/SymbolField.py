@@ -290,7 +290,7 @@ def replay_transitions(owner, store, batch_size):
     if not links or batch_size < 1:
         return None
     if len(links) > batch_size:
-        links = [links[i] for i in torch.randperm(len(links))[:batch_size].tolist()]
+        links = [links[i] for i in torch.randperm(len(links), device='cpu')[:batch_size].tolist()]
     pairs = []
     predecessors = []
     for left, right in store.parts.reference_pairs(links).values():
@@ -302,7 +302,7 @@ def replay_transitions(owner, store, batch_size):
             # Several histories can lead to the same occurrence. Sample one per
             # replay, retaining the original sampling weight of the outgoing link.
             if len(prior) > 1:
-                prior = [prior[torch.randint(len(prior), ()).item()]]
+                prior = [prior[torch.randint(len(prior), (), device='cpu').item()]]
             predecessors.append(prior[0] if prior else -1)
             pairs.append((before, after))
     if not pairs:
@@ -327,7 +327,7 @@ def replay_transitions(owner, store, batch_size):
     point = store.slots[before].detach().to(bank)
     forecast = owner.predict_sequence(source, 1,
         fallback=point if point.shape[-1] == owner.concept_dim else None,
-        stamp=store.time.index_select(0, before), previous=previous)[:, 0]
+        stamp=store.time.index_select(0, before).to(bank.device), previous=previous)[:, 0]
     valid = target.ne(0).any(dim=(1, 2))
     if point.shape[-1] != owner.concept_dim:
         valid = valid & source.ne(0).any(dim=(1, 2))

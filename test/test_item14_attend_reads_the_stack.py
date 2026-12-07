@@ -108,13 +108,13 @@ def test_a_the_request_at_the_next_look_reads_the_stack_the_last_look_left(tmp_p
             read(model, text)
             # One open look, before any round: no read and no choice yet.
             assert opened == [dict(reads=0, choices=0)], opened
-            # The tensor body evaluates the request on every executed round,
-            # including a push or a required reduction; only attend uses it.
-            # The terminal done choice never enters the body.
+            # The eager loop skips request evaluation on non-look rounds
+            # (push or compose rule); every look round reads a request once.
             looks = [c for c in choices if bool(c['rows'].any())]
             executed = [c for c in choices if bool((c['rows'] | c['push'] | (c['rule'] >= 0)).any())]
             assert len(looks) >= 2
-            assert [c['reads'] for c in executed] == list(range(len(reads)))
+            assert [c['reads'] for c in looks] == list(range(len(reads)))
+            assert len(reads) == len(looks)
             assert len(choices) == len(executed) + 1
             assert all(entry['stack'] is not None for entry in reads)
             # The stack read at each look is the last one an arrival or a

@@ -6529,6 +6529,10 @@ class SelectedSigma(Layer):
         self._topology = 0
         self._host = None
         self._compact = None
+        self._pile_indices = None
+        self._pile_unique_symbols = None
+        self._pile_pairs_cpu = None
+        self._back_lanes_cache = None
         self._place()
 
     # --- starts, factors and the slots ----------------------------------------
@@ -6557,7 +6561,7 @@ class SelectedSigma(Layer):
         if unsigned:
             return v
         if self.pivotless:
-            v = v - weight_read(self.common[:, 0], 0., 1.)
+            v = torch.where(self.place_negated, v, v - weight_read(self.common[:, 0], 0., 1.))
         return v * self.negation.factor(self.place_negated, v)
 
     def symbol_list(self):
@@ -6681,6 +6685,9 @@ class SelectedSigma(Layer):
         self.depth_lower = self._depth(self.LOWER)
         self._products = None
         self._pile_indices = None
+        self._pile_unique_symbols = None
+        self._pile_pairs_cpu = None
+        self._back_lanes_cache = None
         if self.pivotless or not self.negation.scale:
             self._pile_layout()
         self._changed()
@@ -6821,6 +6828,9 @@ class SelectedSigma(Layer):
                 self.__dict__['_cpu_buf_cache'] = rebuilt
         self._products = None
         self._pile_indices = None
+        self._pile_unique_symbols = None
+        self._pile_pairs_cpu = None
+        self._back_lanes_cache = None
         if self.pivotless or not self.negation.scale:
             self._pile_layout()
         self._changed()
@@ -7391,9 +7401,10 @@ class SelectedSigma(Layer):
         floor = ((self.place_kind.to(value.device).index_select(0, places) == self.DIAGONAL).to(value)
                  if CLAMPS['weights'] == 'forward' else 0.)
         v = weight_read(value, floor)
+        negated = self.place_negated.index_select(0, places)
         if self.pivotless:
-            v = v - weight_read(self.common[:, 0].index_select(0, places), 0., 1.)
-        v = v * self.negation.factor(self.place_negated.index_select(0, places), v)
+            v = torch.where(negated, v, v - weight_read(self.common[:, 0].index_select(0, places), 0., 1.))
+        v = v * self.negation.factor(negated, v)
         return v if dtype is None else v.to(dtype)
 
     def _contrary_at(self, places):
@@ -7856,7 +7867,49 @@ class SelectedSigma(Layer):
         self._pile_indices = tuple(
             torch.tensor(x, device=device, dtype=torch.long) for x in (direct, lower, upper, diagonal)
         ) + (unique.to(device), group.to(device), start.to(device), order.to(device), most)
+        self._pile_pairs_cpu = unique
+        unique_syms, sym_at = (unique[:, 0].unique(return_inverse=True)
+                               if len(unique) else (unique[:, 0], unique[:, 0]))
+        self._pile_unique_symbols = (unique_syms.to(device), sym_at.to(device))
+        self._back_lanes_cache = None
         return self._pile_indices
+
+    def _back_lanes_layout(self, device):
+        """Cached CPU-precomputed deduplicated lane routing tables for :meth:`back_lanes`."""
+        self._pile_layout()
+        owners_key = None
+        if self.floating:
+            owners_fn = getattr(self, 'owners', None)
+            args = getattr(owners_fn, 'args', ())
+            if (getattr(owners_fn, 'func', None) is getattr and len(args) == 2
+                    and args[1] == 'owners' and hasattr(args[0], 'owners')):
+                o_buf = getattr(args[0], 'owners')
+                owners_key = (id(o_buf), getattr(o_buf, '_version', None))
+            elif callable(owners_fn):
+                o = owners_fn()
+                owners_key = (id(o), getattr(o, '_version', None)) if torch.is_tensor(o) else None
+        key = (self._topology, id(self._pile_indices), owners_key, device)
+        cached = None if torch.compiler.is_compiling() else self._back_lanes_cache
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        pairs_cpu = self._pile_pairs_cpu
+        if not len(pairs_cpu):
+            empty = torch.zeros(0, dtype=torch.long, device=device)
+            empty_b = torch.zeros(0, dtype=torch.bool, device=device)
+            packed = (empty_b, empty, empty, empty, empty, 0)
+        else:
+            owners_cpu = self._owners_cpu() if self.floating else torch.arange(self.nSymbols, dtype=torch.long)
+            pair_owners = owners_cpu[pairs_cpu[:, 0]]
+            valid_cpu = pair_owners >= 0
+            edges_cpu, edge_cpu = torch.stack((pair_owners.clamp_min(0), pairs_cpu[:, 1]), -1).unique(
+                dim=0, return_inverse=True)
+            cols_cpu, row_cpu = edges_cpu.unbind(-1)
+            unique_cols_cpu, compact_cpu = cols_cpu.unique(return_inverse=True)
+            packed = (valid_cpu.to(device), edge_cpu.to(device), row_cpu.to(device),
+                      unique_cols_cpu.to(device), compact_cpu.to(device), int(len(edges_cpu)))
+        if not torch.compiler.is_compiling():
+            self._back_lanes_cache = (key, packed)
+        return packed
 
     def contrary_adjustment(self):
         coordinates = weight_read(self.contrary, 0.)
@@ -7880,7 +7933,8 @@ class SelectedSigma(Layer):
             # At order zero the two parameters are the presence-to-for
             # and presence-to-against weights. Their minimum is evidence
             # shared by both piles, and their difference is the signed read.
-            shared = torch.minimum(weight_read(self.value, 0.), overlap[:, 0])
+            shared = torch.where(self.place_negated, overlap[:, 0],
+                                 torch.minimum(weight_read(self.value, 0.), overlap[:, 0]))
             overlap = torch.stack((shared, overlap[:, 1]), -1)
         joined = overlap.new_zeros(len(pairs), 2).index_add(0, group[:len(direct)], overlap[direct])
         return signed_lanes(self._pile_coefficients()) + joined[..., None]
@@ -7909,19 +7963,16 @@ class SelectedSigma(Layer):
         Multiple floating symbols with the same owner read the same input.
         Combine their weights before computing the squared row norm.
         """
-        pairs = self._pile_layout()[4]
+        valid, edge, row, cols, compact, n_edges = self._back_lanes_layout(sums.device)
+        if n_edges == 0:
+            return cols, sums.new_zeros(0, *sums.shape[1:])
         routes = self._pile_routes().to(sums)  # [pair, input lane, output lane]
-        owners = self._symbol_owners(sums.device)[pairs[:, 0]]
-        valid = owners >= 0
         routes = torch.where(valid[:, None, None], routes, 0.)
-        edges, edge = torch.stack((owners.clamp_min(0), pairs[:, 1]), -1).unique(dim=0, return_inverse=True)
-        weights = routes.new_zeros(len(edges), 2, 2).index_add(0, edge, routes)
-        cols, row = edges.unbind(-1)
+        weights = routes.new_zeros(n_edges, 2, 2).index_add(0, edge, routes)
         norm = sums.new_zeros(self.nOutput, 2).index_add(0, row, weights.square().sum(1))
         dense = sums.new_zeros(self.nOutput, *sums.shape[1:]).index_copy(0, active_rows, sums)
         normalized = dense.reshape(self.nOutput, -1, 2) / torch.where(norm > 0, norm, 1.)[:, None]
         demand = torch.einsum('ebo,eio->ebi', normalized[row], weights)
-        cols, compact = cols.unique(return_inverse=True)
         result = demand.new_zeros(len(cols), *demand.shape[1:]).index_add(0, compact, demand)
         return cols, result.reshape(len(cols), *sums.shape[1:])
 
@@ -7941,8 +7992,10 @@ class SelectedSigma(Layer):
         routes = self._pile_routes()[:, 0].to(sums)
         if measured:
             routes = (routes[:, 0] - routes[:, 1])[:, None]
-        symbols, rows = pairs.unbind(-1)
-        symbols, at = symbols.unique(return_inverse=True)
+        rows = pairs[:, 1]
+        symbols, at = self._pile_unique_symbols
+        if symbols.device != sums.device:
+            symbols, at = symbols.to(sums.device), at.to(sums.device)
         routes = routes[:, None, :]
         target = sums.reshape(self.nOutput, -1, routes.shape[-1])
         if known is not None and len(known[0]):

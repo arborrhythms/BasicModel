@@ -136,15 +136,17 @@ def test_1_2_3_words_join_before_the_walk_finishes(leave_first, monkeypatch):
         taken = history.action[:path._round_count, 0].tolist()
         pushes = history.push[:path._round_count, 0].tolist()
         looks = taken.count(0)
-        assert len(calls) == len(taken) - 1
+        # The look runs only at a round that attends: the push and the
+        # rule rounds between them do not evaluate it.
+        assert len(calls) == looks
         assert looks == len(words) + 2 + (1 if leave_first else 0)
         assert sum(pushes) == len(words)
         assert all(taken[turn - 1] == 0 for turn, push in enumerate(pushes) if push)
         assert path.source_orders() == ([0, 2, 4],)
-        last_look = max(turn for turn, action in enumerate(taken) if action == 0)
-        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[last_look]
+        assert next(i for i,event in enumerate(events) if event[0]=='word') < calls[-1]
         readings = model._sentence_look_fields[0][0]
-        assert len(readings) == len(calls)+1
+        # One entry for the open look and one for each round of the turn.
+        assert len(readings) == len(taken)
         placed = model._last_sentence_field['trials'][0]['admission'].bool()
         assert int(placed.sum()) == len(words)
     finally:
