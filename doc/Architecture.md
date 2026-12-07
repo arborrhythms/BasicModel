@@ -1973,6 +1973,17 @@ candidate nodes a concept reads its columns through its Sigma alone: the
 floating symbols, which point at a column so that the wiring could move
 them, have no use left (Claude's reading).
 
+The candidates of a layer compete: "Candidate rows (several) might be
+adversarial, which would allow a winner to have a field of expertise. Please
+use your judgment on the size of the pool." Claude's judgment: eight
+candidate nodes for each Sigma and each Pi, at every order
+(`architecture.candidateNodes`), and at each replay only the candidate that
+answers most takes the step, so each comes to answer for a region of the
+level below. Eight dense rows over the level below cost as many numbers as
+the layer's own sparse entries where it has as many rows as inputs (eight
+times the inputs, against the rows times eight), so the pool at most doubles
+a layer.
+
 **Replay teaches over the concept and its symbol.** "M0s are currently
 concepts. If we want to teach is-a and has-a, we will need to teach over the
 concept and the pass-through symbol." A has-a is an entry of the kind's
@@ -1981,21 +1992,39 @@ concept. Every row of the concept store has its symbol, symbol `r` being row
 `r` and a pass-through of it at one (`bin/Symbols.py`), so one row number
 names the concept and its symbol.
 
-**One reference, not two.** "I have some concern of referencing both
-concepts and percepts/symbols from outside of cognition itself; it double
-the amount of references, and in most cases they can be treated identically.
-Since in symbolic or perceptual form we get .where and .when explicitly,
-there might be some advantage to handling percepts instead of ever handling
-concepts directly." Not decided. What the code holds today: a basic percept
-has its place and time; a symbol above order zero "holds no code, place or
-time" (`bin/Symbols.py`), its row number locating it.
+**One reference, by the symbol or the percept** (standing order, Alec,
+2026-12-07). "I have some concern of referencing both concepts and
+percepts/symbols from outside of cognition itself; it double the amount of
+references, and in most cases they can be treated identically." What is
+outside the conceptual space reaches a concept by its symbol or its percept
+and never by the concept: "symbols need a where, otherwise attention could
+not select them by location; our subjective field must be able to be
+managed, as by the four foundations of mindfulness. So let's make a standing
+order and write a test to ensure that conceptual accesses outside of CS
+happen by corresponding symbol or percept (which should all have .where, the
+.when having come from their constituents, but the .where describing the
+location of the subjective activation of the symbol itself, rather than what
+it references)." As built: every symbol has its place in the where
+registry's `symbols` range, one for each row of the concept store, on the
+subjective axis (`install_where_registry`, `bin/WhereRegistry.py`); that a
+symbol "holds no code, place or time" (`bin/Symbols.py`) is said of what it
+references, not of where it is. `test/test_item135_symbol_access.py` holds
+the order: every symbol and basic percept has a place, and the uses of
+`_concept_row_of` outside the conceptual space's modules, 150 or so in some
+forty files on the day of the order, are counted file by file and may only
+fall.
 
 **The bound is on the trust.** "The bound is on the trust. So we can learn
 2+2 is 4, and if we learn it on our own, we can have certainty. If we learn
 it from someone else telling us who we trust at 0.5, then (assuming 0 is
 unknown and 1 is certain), we can't learn that is true beyond a 0.5 level
-(by training on their statement)." What the weight must satisfy to be read as
-that 0-to-1 degree is under "Not decided".
+(by training on their statement)." The degree is not read from a weight; it
+is where the teaching stops: "we might just be able to learn it as a training
+limit, since we can't read it from the weight. So 'say this until you
+believe it at 0.5 level' is determined by a query 'do you believe part(a,b)'
+that yields a 0.5 or greater." The pass replays a relation until the model's
+own answer to that query reaches the relation's trust, and no further. No
+weight carries a bound.
 
 **The embedding is what the Sigma and the Pi teach.** The location of a
 concept is not trained by a pass of its own: "the embedding (the location of
@@ -2018,19 +2047,19 @@ across orders." Checked against the code on 2026-12-07:
 
 **Not decided** (Claude's list, 2026-12-07):
 
-- What a weight must satisfy to be read as the 0-to-1 degree of a membership.
-  Claude's answer, for Alec to rule on: the number read must be the effective
-  weight (`SelectedSigma.w`: above order zero the stored factor times its
-  LDU scale and products, at order zero the value less `common`); it must lie
-  from zero to one; the member's value must be one when it is fully present;
-  and it is the degree only for the member alone, since a concept reads
-  `tanh` of the sum, which is not the weight (a weight of one reads 0.76) and
-  does not add across members. So either the degree is read from the matrix,
-  as thought reads `parts` and `wholes`, and the weight is bounded by the
-  trust; or the degree is what the concept reads of the member alone, and the
-  weight is bounded by `atanh` of the trust, with no bound at certainty.
-- Whether what is outside cognition refers to percepts and symbols only
-  ("One reference, not two", above).
+- Whether order zero's Sigma stays unlike the Sigmas above it. Above order
+  zero a Sigma is an LDU with a pivot: a concept's own thing is its diagonal,
+  held at one or above, and the way back is the exact solve. Order zero is
+  built without pivots (`SelectedSigma(..., pivotless=True)`,
+  `ConceptualSpace.install_order_zero`, since `077c6932c0`, 2026-12-04): a
+  concept's own percept begins small as every other read, and each place is
+  read as its value less the row's `common`, "evidence common to both output
+  piles". The two Pis differ as well: the percepts' Pi is the product of a
+  percept's members with no learned diagonal (`SparsePiLayer3`), the
+  symbols' Pi an LDU with its principal at one (`SparsePiLDU`). The section
+  above says "one structure at every order", and Alec, 2026-12-07: "This
+  would seem to indicate that order zero pi is significantly different than
+  high-order pi, and I don't understand why that is the case".
 
 #### The first layer: basic percepts and the concepts of order zero
 

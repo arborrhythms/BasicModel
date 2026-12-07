@@ -275,4 +275,7 @@ The spec's later paragraphs ("Candidate nodes", "Replay teaches over the concept
 - **Stage 2 is the same mechanism** on the Pis' candidate nodes, so the two stages may be one.
 - **Task 4** waits on the rule for reading a weight as a degree (the spec's "Not decided").
 - **Question 2 is answered:** the embedding trained from activation is not built. **Question 3 is answered:** candidate nodes nominate. **Question 4:** that the scouts are the candidate nodes is Claude's reading, to confirm.
+- **Task 4 is withdrawn** (Alec, 2026-12-07): no weight carries a bound. The pass replays a relation until the model's answer to "do you believe part(a, b)" reaches the relation's trust, and stops. Task 6's loop ends on that query (`Queries.evidence`, `bin/Queries.py`), not on a count of repeats, and `consolidationRepeats` is the most replays one relation may take in a pass.
+- **The pool** is eight candidate nodes for each Sigma and each Pi (`architecture.candidateNodes`), competing: at a replay the candidate that answers most takes the step.
+- **Standing order:** new code of this item reaches a concept by its symbol or percept; `test/test_item135_symbol_access.py` counts what remains.
 

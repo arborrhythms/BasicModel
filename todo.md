@@ -106,6 +106,12 @@ Standing rules:
   2026-09-21). Exception (Alec, 2026-11-09): Codex builds item 0.5 while Claude builds item 1. Items
   1.4 and 1.5 are code-reviewed before they are combined (Alec, 2026-11-26); item 1.5's work is
   now under items 1.4 and 1.2 (Alec, 2026-11-28).
+- **Access by symbol or percept (Alec, 2026-12-07).** What is outside the conceptual space reaches a
+  concept by its symbol or its percept, each of which has a `.where`, never by the concept:
+  "conceptual accesses outside of CS happen by corresponding symbol or percept"
+  ([Architecture](doc/Architecture.md#decided-in-direction-members-are-admitted-by-consolidation-alec-2026-12-07)).
+  `test/test_item135_symbol_access.py` counts the accesses by concept that remain, file by file;
+  a count may fall and none may rise.
 - **Tests until the long run (Alec, 2026-11-18).** "We need to run only targetted test from now on
   during the point build rounds (e.g. 1.x), and the complete sweep only at the item numbers (e.g.
   1.0). No Run_Slow until after all architecture is baked"; corrected the same day: each item gets
