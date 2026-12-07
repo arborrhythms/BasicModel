@@ -203,12 +203,13 @@ def test_relative_detection_reads_rule_declarations_after_renaming():
     assert grammar._relative_rule_id_set()==expected
 
 
-def test_verb_declares_first_operand_as_head():
+def test_retired_rules_have_no_active_face_in_complete_grammar():
     from Language import Grammar
-    grammar=Grammar();grammar.load_from_grammar_file('complete.grammar')
-    verb=next(rule for rule in grammar.rules_upward if rule.method_name == 'verb')
-    assert verb.head_role == 1
-    assert verb.clause_form == 'VP'
+    grammar = Grammar()
+    grammar.load_from_grammar_file('complete.grammar')
+    retired = {'verb', 'change', 'modifier', 'preposition', 'isTrue', 'isPart', 'isWhole', 'isEqual'}
+    assert retired.isdisjoint(rule.method_name for rule in grammar.rules)
+    assert retired.isdisjoint(op.semantic_id for op in grammar.thought_operations)
 
 
 def test_verb_head_does_not_erase_its_object_in_the_clause_journal(monkeypatch):
@@ -217,11 +218,14 @@ def test_verb_head_does_not_erase_its_object_in_the_clause_journal(monkeypatch):
     from ClauseJournal import finish_clause
     from Understanding import Reading
     from types import SimpleNamespace
-    grammar=Grammar();grammar.load_from_grammar_file('complete.grammar')
+    grammar = Grammar()
+    grammar.configure({'compose': {'rule': [
+        {'_': 'S = change.forward(NP, VP)', 'clause': 'S'},
+        {'_': 'VP = verb.forward(V, NP)', 'clause': 'VP', 'head': 'argin1'}]}})
     monkeypatch.setattr(Language, 'TheGrammar', grammar)
     by_name={rule.method_name:rule for rule in grammar.rules_upward}
-    # Exercise the required head even against the old unheaded declaration.
-    verb=by_name['verb']._replace(head_role=1)
+    verb = by_name['verb']
+    assert verb.head_role == 1 and verb.clause_form == 'VP'
     owner=SimpleNamespace(_compose_binary_rules=(verb, by_name['change']), _compose_unary_rules=())
     leaves=torch.eye(4)[:3]
     vp=leaves[1] + .25*leaves[2]

@@ -23,7 +23,7 @@
   Naming: op_argin[n] = input role n, op_argout1 = output. forward: inputs->output;
   reverse: output->inputs. POS membership is LEARNED from participation.
 
-  POS <-> operator <-> math:
+  Historical POS-to-operator design (the uncommented rules below govern execution):
     NP   = noun = a RESTRICTION of U ("everything"): proper -> POINT (type e);
            abstract -> REGION (type e->t) via pi (intension) / sigma (extension);
            nouns intersect like ADJ (Boolean meet).
@@ -181,22 +181,22 @@
       <!-- Composition / projection. verb = VP spectral operator; modifier =
            VP eigenmodifier; lift composes the sentence at its subject order;
            lower = DET: mint, bind an address, or retain the kind. -->
-      <rule clause="S">change_argout1 = change.forward(change_argin1, change_argin2)</rule>
+      <!-- Retired: <rule clause="S">change_argout1 = change.forward(change_argin1, change_argin2)</rule> -->
       <rule>lift_argout1 = lift.forward(lift_argin1)</rule>
       <rule>add_argout1 = add.forward(add_argin1, add_argin2)</rule>
       <rule>subtract_argout1 = subtract.forward(subtract_argin1, subtract_argin2)</rule>
       <rule>multiply_argout1 = multiply.forward(multiply_argin1, multiply_argin2)</rule>
       <rule>divide_argout1 = divide.forward(divide_argin1, divide_argin2)</rule>
-      <rule clause="VP">verb_argout1 = verb.forward(verb_argin1, verb_argin2)</rule>
+      <!-- Retired: <rule clause="VP">verb_argout1 = verb.forward(verb_argin1, verb_argin2)</rule> -->
       <rule>compound_argout1 = compound.forward(compound_argin1, compound_argin2)</rule>
-      <rule>modifier_argout1 = modifier.forward(modifier_argin1, modifier_argin2)</rule>
+      <!-- Retired: <rule>modifier_argout1 = modifier.forward(modifier_argin1, modifier_argin2)</rule> -->
       <!-- §27.1: <rule reference="argin2" head="argin2">lower_argout1 = lower.forward(lower_argin1, lower_argin2)</rule> -->
       <!-- §27.1: <rule implementation="lower" reference="argin2" head="argin2">definite_argout1 = definite.forward(definite_argin1, definite_argin2)</rule> -->
       <!-- §27.1: <rule implementation="lower" reference="argin2" head="argin2">universal_argout1 = universal.forward(universal_argin1, universal_argin2)</rule> -->
       <!-- §27.1: <rule implementation="lower" reference="argin2" head="argin2">some_argout1 = some.forward(some_argin1, some_argin2)</rule> -->
 
       <!-- Preposition (PP): refines the NP or VP via a .where relation. -->
-      <rule>preposition_argout1 = preposition.forward(preposition_argin1, preposition_argin2)</rule>
+      <!-- Retired: <rule>preposition_argout1 = preposition.forward(preposition_argin1, preposition_argin2)</rule> -->
 
       <!-- A selected surface attachment preserves its complete right-hand
            meaning while retaining both operands in the numerical carrier.
@@ -224,12 +224,12 @@
       <rule>not_argout1 = not.thought(not_argin1)</rule>
       <rule>non_argout1 = non.thought(non_argin1)</rule>
       <rule>bind_argout1 = bind.thought(bind_argin1)</rule>
-      <rule>isTrue_argout1 = isTrue.thought(isTrue_argin1)</rule>
+      <!-- Retired: <rule>isTrue_argout1 = isTrue.thought(isTrue_argin1)</rule> -->
       <rule>exist_argout1 = exist.thought(exist_argin1)</rule>
-      <rule>isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)</rule>
-      <rule family="isPart" permutation="argin2,argin1">isWhole_argout1 = isWhole.thought(isWhole_argin1, isWhole_argin2)</rule>
+      <!-- Retired: <rule>isPart_argout1 = isPart.thought(isPart_argin1, isPart_argin2)</rule> -->
+      <!-- Retired: <rule family="isPart" permutation="argin2,argin1">isWhole_argout1 = isWhole.thought(isWhole_argin1, isWhole_argin2)</rule> -->
       <rule predicate="operation:define">define_argout1 = define.thought(define_argin1, define_argin2)</rule>
-      <rule>isEqual_argout1 = isEqual.thought(isEqual_argin1, isEqual_argin2)</rule>
+      <!-- Retired: <rule>isEqual_argout1 = isEqual.thought(isEqual_argin1, isEqual_argin2)</rule> -->
       <rule>infer_argout1 = infer.thought(infer_argin1, infer_argin2)</rule>
       <rule family="infer" permutation="argin2,argin1">inferBackward_argout1 = inferBackward.thought(inferBackward_argin1, inferBackward_argin2)</rule>
       <rule>intuit_argout1 = intuit.thought(intuit_argin1)</rule>
@@ -265,22 +265,22 @@
       <!-- §27.1: <rule>sum_argin1, sum_argin2 = sum.reverse(sum_argout1)</rule> -->
       <!-- §27.1: <rule>product_argin1, product_argin2 = product.reverse(product_argout1)</rule> -->
 
-      <rule>change_argin1, change_argin2 = change.reverse(change_argout1)</rule>
+      <!-- Retired: <rule>change_argin1, change_argin2 = change.reverse(change_argout1)</rule> -->
       <rule>lift_argin1 = lift.reverse(lift_argout1)</rule>
       <rule>add_argin1, add_argin2 = add.reverse(add_argout1)</rule>
       <rule>subtract_argin1, subtract_argin2 = subtract.reverse(subtract_argout1)</rule>
       <rule>multiply_argin1, multiply_argin2 = multiply.reverse(multiply_argout1)</rule>
       <rule>divide_argin1, divide_argin2 = divide.reverse(divide_argout1)</rule>
-      <rule>verb_argin1, verb_argin2 = verb.reverse(verb_argout1)</rule>
+      <!-- Retired: <rule>verb_argin1, verb_argin2 = verb.reverse(verb_argout1)</rule> -->
       <rule>compound_argin1, compound_argin2 = compound.reverse(compound_argout1)</rule>
       <rule>marker_argin1 = marker.reverse(marker_argout1)</rule>
-      <rule>modifier_argin1, modifier_argin2 = modifier.reverse(modifier_argout1)</rule>
+      <!-- Retired: <rule>modifier_argin1, modifier_argin2 = modifier.reverse(modifier_argout1)</rule> -->
       <!-- §27.1: <rule>lower_argin1, lower_argin2 = lower.reverse(lower_argout1)</rule> -->
       <!-- §27.1: <rule implementation="lower">definite_argin1, definite_argin2 = definite.reverse(definite_argout1)</rule> -->
       <!-- §27.1: <rule implementation="lower">universal_argin1, universal_argin2 = universal.reverse(universal_argout1)</rule> -->
       <!-- §27.1: <rule implementation="lower">some_argin1, some_argin2 = some.reverse(some_argout1)</rule> -->
 
-      <rule>preposition_argin1, preposition_argin2 = preposition.reverse(preposition_argout1)</rule>
+      <!-- Retired: <rule>preposition_argin1, preposition_argin2 = preposition.reverse(preposition_argout1)</rule> -->
 
       <rule>surface_argin1, surface_argin2 = surface.reverse(surface_argout1)</rule>
       <rule>swap_argin1, swap_argin2 = swap.reverse(swap_argout1, swap_argout2)</rule>
