@@ -22081,6 +22081,10 @@ class BasicModel(BaseModel):
                         **({} if occupation is None else dict(word_occupation=occupation)),
                         **({} if fork is None else dict(fork_context=fork)),
                         **({} if round_log is None else dict(round_log=round_log)), **rounds)
+                    # Commit the resulting clause's VP for the next cognitive round.
+                    # A legality probe returns above and cannot advance this state.
+                    symbol_field.process_state = symbol_field.focus_process(current_stm, self.languageSpace,
+                        previous=symbol_field.process_state, written=payload[7].reshape(B).bool()) or ()
                     if field is not None:
                         # An arrival with no round still places its word; the
                         # close with none has nothing left to follow.
@@ -22099,7 +22103,7 @@ class BasicModel(BaseModel):
                         lanes=None if field is None else STMChunks.by_node(current_stm, field.slot_lanes().clamp(0, 1)))
                     observe_compounds(current_stm, payload[7].reshape(B), field, compound_field, fork)
                     return (current_stm, current_lang, current_feedback), (latches[1], current_feedback)
-                def round_scratch(compounds, source_lanes, fork_state):
+                def round_scratch(compounds, symbol_state, fork_state):
                     # The candidate field and the symbol field one call of the
                     # loop's body reads and writes, on the loop's operands.
                     use_scratch = fork_state is None and not torch.compiler.is_compiling()
@@ -22125,7 +22129,7 @@ class BasicModel(BaseModel):
                         round_compounds.codes, round_compounds.valid = (value.clone() for value in compounds)
                         round_symbols = SymbolField(symbol_field.owner, strength=symbol_field.strength,
                             epsilon=symbol_field.epsilon, saturation=symbol_field.saturation, _regions=symbol_field._regions)
-                    round_symbols.source_lanes = source_lanes
+                    round_symbols.source_lanes, round_symbols.process_state = symbol_state
                     return use_scratch, round_compounds, round_symbols
 
                 def null_payload(rows):
@@ -22137,7 +22141,7 @@ class BasicModel(BaseModel):
                         torch.zeros(B,device=words.device,dtype=torch.long),words.new_zeros(B,D),
                         rows[:,None],torch.zeros_like(rows[:,None]),*empty_feedback,words.new_zeros(B,2))
 
-                def packed_round(only_rule, rows, closing, word, column, turns_left, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
+                def packed_round(only_rule, rows, closing, word, column, turns_left, sub, sym, path, latches, percept, field_state, compounds, symbol_state, fork_state=None):
                     """One round of the grammar for the rule the loop's round
                     took (``only_rule``: its kind and its place among its
                     kind's rules) in ``rows``, at the loop's round ``column``
@@ -22145,7 +22149,7 @@ class BasicModel(BaseModel):
                     word ``word``, or where ``closing`` (no word is left to
                     the row) at the sentence's close. No word arrives."""
                     round_field = None if field is None else field.at_round(field_state)
-                    use_scratch, round_compounds, round_symbols = round_scratch(compounds, source_lanes, fork_state)
+                    use_scratch, round_compounds, round_symbols = round_scratch(compounds, symbol_state, fork_state)
                     current_fork = fork if fork_state is None else fork.at_round(fork_state, round_compounds)
                     # A closing round stands at the row's last source word,
                     # where the sentence's close writes its end.
@@ -22164,20 +22168,20 @@ class BasicModel(BaseModel):
                                                   taken=(only_rule, column, turns_left))
                     advanced = (sub, sym, path, latches, percept,
                             () if round_field is None else round_field.packed_state(sub[3:9] if native_support else ()),
-                            (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
+                            (round_compounds.codes, round_compounds.valid), (round_symbols.source_lanes, round_symbols.process_state))
                     if fork_state is not None:
                         saved = ((current_fork.joined, current_fork.taken) if current_fork.explore else
                                  (current_fork.count, tuple(current_fork.reservoir)))
                         advanced = (*advanced, saved)
                     return advanced
 
-                def packed_legal(rows, closing, word, column, turns_left, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
+                def packed_legal(rows, closing, word, column, turns_left, sub, sym, path, latches, percept, field_state, compounds, symbol_state, fork_state=None):
                     """``[B, C + 1]`` bool: the compose rules the grammar
                     could take in each of ``rows`` at the loop's round
                     ``column`` (as :func:`packed_round` names it), the binary
                     rules and then the unary ones, and last whether the round
                     could stop. Nothing is chosen or written."""
-                    _, round_compounds, round_symbols = round_scratch(compounds, source_lanes, fork_state)
+                    _, round_compounds, round_symbols = round_scratch(compounds, symbol_state, fork_state)
                     current_fork = fork if fork_state is None else fork.at_round(fork_state, round_compounds)
                     last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
                     at_word, at_closing = (
@@ -22189,7 +22193,7 @@ class BasicModel(BaseModel):
                             (True, rows & closing, last)))
                     return torch.where(closing[:, None], at_closing, at_word) & rows[:, None]
 
-                def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
+                def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches, percept, field_state, compounds, symbol_state, fork_state=None):
                     ar = torch.arange(B, device=words.device)
                     safe = word.clamp(0, W - 1)
                     index = safe
@@ -22210,7 +22214,7 @@ class BasicModel(BaseModel):
                     round_field = None if field is None else field.at_round(field_state)
                     if round_field is not None:
                         round_field.arrive(index, payload, native, rows, reading=reading)
-                    use_scratch, round_compounds, round_symbols = round_scratch(compounds, source_lanes, fork_state)
+                    use_scratch, round_compounds, round_symbols = round_scratch(compounds, symbol_state, fork_state)
                     current_fork = fork if fork_state is None else fork.at_round(fork_state, round_compounds)
                     path, latches = word_step(path, latches, index, payload, reading=reading, field=round_field, fork=current_fork,
                                                   symbol_field=round_symbols, compound_field=round_compounds,
@@ -22218,7 +22222,7 @@ class BasicModel(BaseModel):
                                                   round_log=(round_log_ref if use_scratch else None))
                     advanced = (sub, sym, path, latches, percept,
                             () if round_field is None else round_field.packed_state(native),
-                            (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
+                            (round_compounds.codes, round_compounds.valid), (round_symbols.source_lanes, round_symbols.process_state))
                     if fork_state is not None:
                         saved = ((current_fork.joined, current_fork.taken) if current_fork.explore else
                                  (current_fork.count, tuple(current_fork.reservoir)))
@@ -22241,7 +22245,8 @@ class BasicModel(BaseModel):
                                      if fork is None and not torch.compiler.is_compiling()
                                      else compound_field.snapshot())
                     initial_sub = sub if shared_sources is None else (*sub, shared_sources)
-                    return initial_sub, sym, path, latches, percept, field_state, compound_snap, lanes
+                    focus = symbol_field.focus_process(path[0], self.languageSpace) or ()
+                    return initial_sub, sym, path, latches, percept, field_state, compound_snap, (lanes, focus)
 
                 def open_compose_loop():
                     from ModelAttention import percept_bank_rows
@@ -22261,7 +22266,8 @@ class BasicModel(BaseModel):
                     if len(advanced) == 9:
                         fork.use_loop_state(advanced[-1])
                         advanced = advanced[:-1]
-                    sub, sym, path, latches, percept, field_state, compounds, symbol_field.source_lanes = advanced
+                    sub, sym, path, latches, percept, field_state, compounds, symbol_state = advanced
+                    symbol_field.source_lanes, symbol_field.process_state = symbol_state
                     if shared_sources is not None:
                         shared_sources = sub[-1]
                         sub = sub[:-1]

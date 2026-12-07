@@ -39,8 +39,27 @@ def test_bound_roles_drive_forecast_even_with_identical_pooled_field():
     torch.testing.assert_close(logits[:, 2:], neutral[:, 2:])
     for swap in (1, 2):
         assert (logits[0, :2] - logits[swap, :2]).abs().max() > 1e-6
+    # Release the VP cue after its own round. Keeping its selected units is
+    # sufficient to forecast from the noun, and a later noun still matters.
+    focus = predictor.focus_process(tree, language)
+    subject, verb = tree[Tree.CHILDREN][torch.arange(len(root)), root].unbind(-1)
+    released = list(tree)
+    released[Tree.BUFFER] = tree[Tree.BUFFER].clone()
+    released[Tree.BUFFER][torch.arange(len(root)), verb] = 0.
+    predictor.process_state = focus
+    predictor.anticipate(released, language=language)
+    torch.testing.assert_close(predictor.pending[1][:, :2], logits[:, :2])
+    released[Tree.BUFFER][torch.arange(len(root)), subject] = torch.eye(4)[1]
+    predictor.anticipate(released, language=language)
+    assert (predictor.pending[1][0, :2] - logits[0, :2]).abs().max() > 1e-6
     logits[:, :2].sum().backward()
     assert owner.word_predictor.context[0].weight.grad.abs().sum() > 0
+    # A rewrite can reuse the same addresses. Refresh just the written stream.
+    written = torch.arange(len(root)) == 0
+    updated = predictor.focus_process(released, language, previous=focus, written=written)
+    fresh = predictor.focus_process(released, language)
+    torch.testing.assert_close(updated.units[0], fresh.units[0])
+    torch.testing.assert_close(updated.units[1:], focus.units[1:])
     # Losing an operand reverts only that stream to its ordinary forecast.
     tree[Tree.CHILDREN][0, root[0], 0] = -1
     predictor.anticipate(tree, language=language)
@@ -89,6 +108,13 @@ def test_learned_lamp_change_reads_the_bound_noun_after_the_verb(monkeypatch):
         optimizer.step()
     with torch.no_grad():
         result = predict(held)
+        field.process_state = field.focus_process(held, language)
+        released = list(held)
+        released[Tree.BUFFER] = held[Tree.BUFFER].clone()
+        streams = torch.arange(len(result))
+        released[Tree.BUFFER][streams, field.process_state.verb] = 0.
+        torch.testing.assert_close(predict(released), result)
+        field.process_state = ()
         assert (result - expected).abs().mean((0, 2)).max() < .05
         assert (result[3:, 0, 0] - result[:3, 0, 0]).mean() > .3
         for constant in (0., 1.):

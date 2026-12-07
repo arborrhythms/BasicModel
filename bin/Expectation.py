@@ -239,7 +239,7 @@ class ActivationPredictor(nn.Module):
         return (drive > 0).to(drive) + (soft - soft.detach())
 
     def forward(self, keys, context, activation=None, now=None, key_orders=None,
-                key_age=None, age_start=None, *, bound=None):
+                key_age=None, age_start=None, *, bound=None, illumination=None):
         """``keys`` are the bank as it is held, made once a sentence. Where
         ``key_age`` is given, it stands for the four coordinates of each key
         from ``age_start`` (their stamps in the bank), so that only those are
@@ -297,8 +297,9 @@ class ActivationPredictor(nn.Module):
             # Root of an application: the VP arrives first, with all
             # hidden units eligible. Retain its selection through the NP
             # round. The VP has no second route through the operand seats.
-            verb, participant = context[:, 0].chunk(2, -1)
-            illumination = self.illuminate(verb)
+            participant = context[:, 0, self.width:]
+            if illumination is None:
+                illumination = self.illuminate(context[:, 0, :self.width])
             operand = torch.cat((torch.zeros_like(participant), participant), -1)
             zero = torch.where(bound[:, None], operand, context[:, 0])
             context = torch.cat((zero[:, None], context[:, 1:]), 1)
