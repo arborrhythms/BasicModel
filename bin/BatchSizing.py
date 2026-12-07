@@ -354,8 +354,6 @@ def calibrate_model_batch_size(
     saved_cs = []
     for cs in cs_list:
         alloc = getattr(cs, "_concept_allocator", None)
-        store = alloc.layer(0) if alloc is not None and hasattr(alloc, "layer") else None
-        ev_snap = store.evidence.clone() if store is not None and hasattr(store, "evidence") else None
         stm_ms = getattr(getattr(cs, "stm", None), "model_state", None)
         when_time_snap = stm_ms.when_time.detach().clone() if stm_ms is not None and hasattr(stm_ms, "when_time") and torch.is_tensor(stm_ms.when_time) else None
         when_code_snap = stm_ms.when_code.detach().clone() if stm_ms is not None and hasattr(stm_ms, "when_code") and torch.is_tensor(stm_ms.when_code) else None
@@ -375,8 +373,6 @@ def calibrate_model_batch_size(
             dict(cs.mtm.closes),
             {k: dict(v) for k, v in cs.mtm.accesses.items()},
             tuple(cs.mtm.m1._retrieved_meta.keys()),
-            store,
-            ev_snap,
             stm_ms,
             when_time_snap,
             when_code_snap,
@@ -482,7 +478,7 @@ def calibrate_model_batch_size(
         for buf, snap in saved_pe_buffers:
             buf.copy_(snap)
         for (cs, cmc, ac, mmc, sightings, entries, names, pending, pending_step,
-             place_ctx, cand_cnt, trans_used, closes, accesses, retrieved_refs, store, ev_snap,
+             place_ctx, cand_cnt, trans_used, closes, accesses, retrieved_refs,
              stm_ms, when_time_snap, when_code_snap) in saved_cs:
             cs.concept_mint_count = cmc
             cs.admission_count = ac
@@ -505,11 +501,6 @@ def calibrate_model_batch_size(
                     stm_ms.when_time.copy_(when_time_snap)
                 if when_code_snap is not None:
                     stm_ms.when_code.copy_(when_code_snap)
-            if store is not None:
-                if ev_snap is not None:
-                    store.evidence.copy_(ev_snap)
-                if hasattr(store, "wiring") and hasattr(store.wiring, "_reads"):
-                    store.wiring._reads.clear()
             if hasattr(cs, "_cs_open_field"):
                 object.__setattr__(cs, "_cs_open_field", None)
 

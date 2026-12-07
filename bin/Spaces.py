@@ -13184,6 +13184,8 @@ class ConceptualSpace(Space):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        if any(k.endswith(('wiring.symbols', 'wiring.concepts')) or 'order_zero_wiring.' in k for k in state_dict):
+            raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         retired = (prefix + 'intuit_stack.',)
         if self.intuit_map is None:
             retired += (prefix + 'intuit_map.',)
@@ -16238,7 +16240,7 @@ class ConceptualSpace(Space):
                 base.append(parameter)
                 seen.add(id(parameter))
         for ly in (getattr(self, "_sparse_fam", None) or {}).values():
-            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary, sigma.common)), *ly.wiring.parameters())
+            held = () if ly is None else (*(p for sigma in ly.orders for p in (sigma.value, sigma.contrary, sigma.common)),)
             for value in held:
                 if id(value) not in seen:
                     seen.add(id(value))
@@ -16271,7 +16273,7 @@ class ConceptualSpace(Space):
             matrix._optimizer = optimizer
             # The symbols' Pi, a module of the store, learns its weights too.
             pi = matrix._modules.get('symbol_pi')
-            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary, sigma.common)), *matrix.wiring.parameters(),
+            for value in (*(p for sigma in matrix.orders for p in (sigma.value, sigma.contrary, sigma.common)),
                           None if pi is None else pi.value):
                 if value is not None and id(value) not in owned:
                     # getOptimizer places CS feature parameters in its first

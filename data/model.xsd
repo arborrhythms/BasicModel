@@ -196,12 +196,6 @@
           <xs:enumeration value="0"/><xs:enumeration value="1"/>
         </xs:restriction></xs:simpleType>
       </xs:element>
-      <!-- The floating symbols for each column of the concept store. -->
-      <xs:element name="floatingSymbolsPerColumn" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="wiringDim" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="wiringPeriod" type="xs:positiveInteger" minOccurs="0"/>
-      <xs:element name="wiringNegatives" type="xs:nonNegativeInteger" minOccurs="0"/>
-      <xs:element name="sigmaSelector" type="sigmaSelectorEnum" minOccurs="0"/>
       <xs:element name="piNeighbours" type="xs:positiveInteger" minOccurs="0"/>
       <!-- How a bounded weight is kept: clamped where read, or projected after each step. -->
       <xs:element name="clampWeights" type="clampWeightsEnum" minOccurs="0"/>
@@ -612,11 +606,6 @@
     </xs:restriction>
   </xs:simpleType>
 
-  <xs:simpleType name="sigmaSelectorEnum">
-    <xs:restriction base="xs:string">
-      <xs:enumeration value="nearest"/>
-    </xs:restriction>
-  </xs:simpleType>
   <xs:simpleType name="clampWeightsEnum">
     <xs:restriction base="xs:string">
       <xs:enumeration value="forward"/>

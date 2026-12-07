@@ -308,20 +308,9 @@
          absolute distance of each weight from where it began, added to the
          objective that owns it. 0 adds nothing. -->
     <basicFullL1>0</basicFullL1>
-    <!-- Each concept above order zero reads at most sigmaInputs floating
-         symbols. At one symbol per column each owner is fixed and the wiring
-         is one-to-one. Legacy configurations can allocate multiple symbols per column of the
-         concept store, each taking the value of the column it points at
-         (its owner), of the order just below the concept's: its stated
-         symbols first, then the nearest in the wiring space, a space of wiringDim
-         numbers with a position for each floating symbol and for each
-         concept row. The positions are learned by skip-gram with negative
-         sampling (wiringNegatives random symbols for each pair read
-         together). Every wiringPeriod optimizer steps each symbol not
-         stated takes the owner among its sigmaInputs nearest that was
-         active with its readers, and the lists are selected again (also
-         when a pair is stated), by the algorithm sigmaSelector names. Each
-         unit of the Pi of nearest centres keeps piNeighbours centres. -->
+    <!-- Each concept above order zero reads at most sigmaInputs admitted
+         symbols (1-to-1 with columns; full rows extend onto tied concepts).
+         Each unit of the Pi of nearest centres keeps piNeighbours centres. -->
     <sigmaInputs>8</sigmaInputs>
     <!-- Dense candidate pool per Sigma/Pi layer competing to admit new sparse entries. -->
     <candidateNodes>8</candidateNodes>
@@ -336,11 +325,6 @@
     <perceptsFromIgnoto>true</perceptsFromIgnoto>
     <personality>Basic</personality>
     <prematureMeasuring>1</prematureMeasuring>
-    <floatingSymbolsPerColumn>1</floatingSymbolsPerColumn>
-    <wiringDim>4</wiringDim>
-    <wiringPeriod>1024</wiringPeriod>
-    <wiringNegatives>4</wiringNegatives>
-    <sigmaSelector>nearest</sigmaSelector>
     <piNeighbours>32</piNeighbours>
     <!-- How a bounded weight is kept in its range: forward clamps it where
          it is read; project reads it as stored and puts it back inside its

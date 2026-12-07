@@ -165,14 +165,11 @@ def test_square_wiring_keeps_one_symbol_for_each_column_across_statements():
     from test_basicmodel import _populate_test_config
     _populate_test_config()
     store = ConceptStore(4, 4, blocks=(2, 2))
-    assert store.square_wiring
     before = torch.arange(store.nInput)
     torch.testing.assert_close(store.owners, before)
     store.state(2, 0)
     store.state(3, 0)
     assert store.stated[2, 0] == store.stated[3, 0]
-    store.refresh_candidates()
-    assert not store.reassign_owners().any()
     torch.testing.assert_close(store.owners, before)
 
 

@@ -981,11 +981,6 @@ first cut. A subsequent property split learns which child holds that byte.
 The explicit false setting restores the taught character classes used by
 older fixtures.
 
-`architecture.floatingSymbolsPerColumn` defaults to one. Each symbol reads
-one fixed column, and many concepts can select the same symbol. A larger
-configured count preserves the learned floating-owner scheme for models
-trained at that width.
-
 `architecture.ideaTransitions` (false) records the sequence links of item 1.4
 (Alec, 2026-11-27: "the idea store has a graph of transitions which is not
 yet mined"): true, each idea kept in the idea store (`LTM0`) at a sentence's

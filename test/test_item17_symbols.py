@@ -744,7 +744,7 @@ def test_71_a_restore_makes_the_symbols_of_the_rungs_and_tied_concepts_from_the_
     of its named concepts alone, it makes each rung's and each tied
     concept's symbol too, a pass-through of that row, and the columns read
     as they did."""
-    from test_item14_wiring import _square, _concept, _full_class, _read_up
+    from test_item135_admission import _square, _concept, _full_class, _read_up
     store = _square()
     members = [_concept(store, 0, 100 + k) for k in range(9)]
     A = _full_class(store, members)
@@ -773,9 +773,7 @@ def _store_things(owner):
 
 
 def _stated_things(owner, row):
-    """What ``row`` states. With one symbol for each column
-    (``architecture.floatingSymbolsPerColumn``) its list also selects the
-    symbols nearest it, which it does not state."""
+    """What ``row`` states."""
     store = owner._concept_allocator.layer(0)
     return [store.thing_of_column(column) for column in store.stated_columns(row)]
 
@@ -1064,42 +1062,6 @@ def test_the_read_above_order_zero_goes_through_each_orders_sigma(monkeypatch):
     cs._concept_rung_presence(_member_lanes(cs, inventory, word, (.7, .2)), 1, 2,
                               inventory_rows=torch.tensor(inventory))
     assert seen == [sigma for sigma in store.orders if sigma.nnz] and len(seen) >= 1
-
-
-def test_cert_23d_above_order_zero_a_symbol_read_by_a_weight_below_zero_reads_its_pair_denied(monkeypatch):
-    """Certificate 23 (d): above order zero a kind reads a symbol's pair as
-    one signed value, for less against, by a signed weight: at -1 (written
-    by hand) it is denied, and a kind of presence and one of absence over
-    one owner (each through a floating symbol of its own) are each other's
-    opposite. The floating-owner scheme
-    (``architecture.floatingSymbolsPerColumn`` above one) gives each kind
-    its own symbol; at one, the default, the two kinds would read one
-    symbol, whose slot one of them holds."""
-    import test_cs_sparse_weights
-    populate = test_cs_sparse_weights._populate_test_config
-
-    def floating(*args, **kwargs):
-        from util import TheXMLConfig
-        result = populate(*args, **kwargs)
-        TheXMLConfig.set('architecture.floatingSymbolsPerColumn', 4)
-        return result
-    monkeypatch.setattr(test_cs_sparse_weights, '_populate_test_config', floating)
-    cs, store, ids, rows = _small_space()
-    word, cats, dogs, green, _ = rows
-    weigh(cs, cs.add_concept_edge(cats, word), 1., negated=True)
-    weigh(cs, cs.add_concept_edge(dogs, word), 1.)
-    # Each reads only what it states.
-    only_stated(store, cats, dogs)
-    assert cs.concept_weights(cats) == [(word, -1.)] and cs.concept_weights(dogs) == [(word, 1.)]
-    denied = {(concept, input) for _, concept, input, _ in store.denials()}
-    assert all((store._rows[at], store._cols[at]) in denied for at in cs.concept_entries(cats, word))
-    assert not any((store._rows[at], store._cols[at]) in denied for at in cs.concept_entries(dogs, word))
-    inventory = [word, cats, dogs]
-    read = cs._concept_rung_presence(_member_lanes(cs, inventory, word, (.7, .2)), 1, 3,
-                                     inventory_rows=torch.tensor(inventory))[:, 0, 0]
-    print(f'\ncertificate 23 (d): member (.7, .2): absence {read[0].tolist()}, presence {read[1].tolist()}')
-    torch.testing.assert_close(read[0], torch.tensor([0., math.tanh(.5)]))
-    torch.testing.assert_close(read[0], read[1].flip(-1))
 
 
 def test_cert_6_the_symbols_leg_carries_each_symbols_two_lanes_and_no_code():

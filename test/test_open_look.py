@@ -173,22 +173,6 @@ def test_a_request_on_a_concept_above_order_zero_returns_the_rows_it_reads():
     torch.testing.assert_close(rows[1, 0, 0], torch.tensor(0.))
 
 
-def test_a_read_above_order_zero_teaches_the_wiring():
-    """The read above order zero goes through each order's own Sigma; a
-    read that keeps a gradient is kept for the wiring's loss, whose
-    gradient moves the wiring's positions."""
-    cs, (x, y, A), _ = _read_kind()
-    store = cs._concept_allocator.layer(0)
-    store.wiring_loss()
-    opening = torch.zeros(cs._order_caps()[0], 1, 1, 2)
-    opening[x, 0, 0, 0], opening[y, 0, 0, 0] = .3, .6
-    cs.cs_forward_content(opening.requires_grad_())
-    assert store.wiring._reads
-    loss = store.wiring_loss()
-    loss.backward()
-    assert float(store.wiring.symbols.grad.abs().sum()) > 0 and float(store.wiring.concepts.grad.abs().sum()) > 0
-
-
 def test_the_open_look_leaves_a_place_a_slot_and_a_trace_and_every_word_readable(tmp_path, monkeypatch):
     """On a sentence, each path's look zero is the open look: ``attend``
     with attention fully open, its request every concept at one and no

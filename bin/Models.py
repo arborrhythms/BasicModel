@@ -10798,24 +10798,6 @@ class BasicModel(BaseModel):
                     errors.add('expectation.ltm_transitions', replay,
                                weight=self.symbol_field_loss_weight, category='expectation')
 
-    def _wiring_loss(self, errors):
-        """The wiring space's loss of each concept
-        store (:meth:`Layers.ConceptStore.wiring_loss`): skip-gram with negative
-        sampling over the symbols and concepts read together since the last
-        loss and the stated pairs. It moves only the wiring's positions,
-        which the reconstruction's objective owns."""
-        seen = set()
-        for k, cs in enumerate(getattr(self, 'conceptualSpaces', ())):
-            alloc = getattr(cs, '_concept_allocator', None)
-            store = None if alloc is None else alloc._layers.get(0)
-            if store is None or id(store) in seen:
-                continue
-            seen.add(id(store))
-            loss = store.wiring_loss()
-            if loss is not None:
-                errors.add(f"wiring.{k}", loss, weight=1., space="ConceptualSpace",
-                           category="reg", objective="reconstruction")
-
     def _primary_loss(self, loss_out, loss_in=None, sbow=None):
         """Compose the established task and reconstruction objective."""
         return self.loss.total(loss_out, loss_in, sbow)
@@ -14578,6 +14560,8 @@ class BasicModel(BaseModel):
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
                               missing_keys, unexpected_keys, error_msgs):
+        if any(k.endswith(('wiring.symbols', 'wiring.concepts')) or 'order_zero_wiring.' in k for k in state_dict):
+            raise ValueError('this checkpoint contains a wiring space and predates item 1.35')
         key = prefix + 'when_time'
         if getattr(self, 'when_time', None) is not None:
             self.conceptualSpace.stm.model_state.last_where = None
@@ -15757,7 +15741,6 @@ class BasicModel(BaseModel):
             if train and self.basic_full_l1 and not self._single_sentence_steps:
                 self._first_pi_l1(self.errors)
             if train and not self._single_sentence_steps:
-                self._wiring_loss(self.errors)
                 self._transition_loss(self.errors)
             if lossRev is not None:
                 if gradient_objectives is not None:
@@ -22815,7 +22798,6 @@ class BasicModel(BaseModel):
                     from ObjectiveOwnership import registry_costs
                     if self.basic_full_l1:
                         self._first_pi_l1(close_errors)
-                    self._wiring_loss(close_errors)
                     self._transition_loss(close_errors)
                     combine(single_costs, registry_costs(close_errors))
                     self._single_sentence_objectives = single_costs
