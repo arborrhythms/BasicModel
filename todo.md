@@ -56,15 +56,11 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   `test_output_synthesis.py` (3), `test_trial_policy_ownership.py` (2),
   `test_sentence_fullgraph_regions.py` (1: "HOP: Unsafe side effect" in `torch.while_loop`),
   `test_item17_looks.py::test_15`.
-
-## Known Issues
-
-Errors observed during `item1-2` integration and verification (CPU on `ArborStudio.local`):
-
-- **`test/test_form_subspaces.py::test_native_lesson_certificate`**: Fails at `assert any(look['active'][0] and look['extent'][0, [0, 2]].sum() == 1 for look in looks)` on an untaught reader (reproduces even when bypassing `MereologicalCodes` caching and `LTM0.read_only_sentence()`).
-- **`test/test_assessment.py::test_probe_restores_memory_clocks`**: Pre-existing failure on memory-clock restoration check.
-- **`test/test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop`**: Pre-existing upstream failure (`OccurrenceCredit` constructed inside `torch.no_grad()`, corresponding to `test_item135_look_history.py (1)` under `Open issues`).
-- **`test/test_item17_looks.py::test_15_*`**: Pre-existing failure (corresponding to `test_item17_looks.py::test_15` under `Open issues`).
+- **Observed in item 1.2's integration** (CPU on ArborStudio, 2026-12-07; moved here from a
+  section of its own):
+  - **`test/test_form_subspaces.py::test_native_lesson_certificate`**: Fails at `assert any(look['active'][0] and look['extent'][0, [0, 2]].sum() == 1 for look in looks)` on an untaught reader (reproduces even when bypassing `MereologicalCodes` caching and `LTM0.read_only_sentence()`).
+  - **`test/test_assessment.py::test_probe_restores_memory_clocks`**: Pre-existing failure on memory-clock restoration check.
+  - **`test/test_item135_look_history.py::test_memory_reader_commits_the_words_selected_inside_the_tensor_loop`**: Pre-existing upstream failure (`OccurrenceCredit` constructed inside `torch.no_grad()`, corresponding to `test_item135_look_history.py (1)` under `Open issues`).
 
 ## Countdown to the full training session
 
