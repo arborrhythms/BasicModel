@@ -6780,6 +6780,7 @@ class OperationSelectionLayer(nn.Module):
         # after draws differently.
         with torch.random.fork_rng(devices=[]):
             self.symbol_projection = nn.Linear(2 * self.d_model, self.d_model, bias=False)
+        self._active_only_rules = None
 
     def configure_menu(self, rows, look_columns, generate_rows=None, rule_columns=None, push_column=None):
         """The menu's rows of the chooser's table (``rows`` ``[R]``), the menu
@@ -7294,6 +7295,83 @@ class OperationSelectionLayer(nn.Module):
         """The uncapped expectation prior in each candidate's own order."""
         return prime.bias(candidates[..., :self.d_model], orders)
 
+    def rule_legality(self, x, *, depth=None, slots=1, allowance=None,
+                      rounds_left=None, load_depth=None, reference_data=None,
+                      previous_unary=None, closing=False, swap_ready=None):
+        """``[B, C + 1]`` bool: the compose rules open at the end of the vine
+        (without evaluating operators or scorer weights), and whether STOP is legal."""
+        B, N, _ = x.shape
+        if N < 1:
+            raise ValueError("compose needs a nonempty static slab")
+        device = x.device
+        depth = torch.full((B,), N, dtype=torch.long, device=device) if depth is None else depth
+        positions = torch.arange(N, device=device)[None, :]
+        live = positions < depth[:, None]
+        binary_ops = (tuple(range(self.r_reduce)) if reference_data is None
+                      else reference_data.get('binary_ops', tuple(range(self.r_reduce))))
+        unary_ops = (tuple(range(self.r_apply)) if reference_data is None
+                     else reference_data.get('unary_ops', tuple(range(self.r_apply))))
+        bi = self.variant_rules(self._binary_rule_index, binary_ops)
+        ui = self.variant_rules(self._unary_rule_index, unary_ops)
+        r_reduce, r_apply = len(binary_ops), len(unary_ops)
+        swaps = self._pair_rewrite_rules.index_select(0, bi)
+        binds = self._bind_rules.index_select(0, bi) & (reference_data is not None)
+        deadline = torch.zeros_like(depth, dtype=torch.bool)
+        needs_reduction = torch.zeros_like(depth, dtype=torch.bool)
+        if rounds_left is not None:
+            load = depth if load_depth is None else load_depth
+            limit = slots if allowance is None else allowance
+            limit_v = limit.to(device) if torch.is_tensor(limit) else limit
+            rounds_v = rounds_left.to(device) if torch.is_tensor(rounds_left) else rounds_left
+            required = (load - limit_v).clamp_min(0)
+            needs_reduction = required > 0
+            deadline = required >= rounds_v
+        binary_ok = torch.ones((B, max(0, N - 1), r_reduce), dtype=torch.bool, device=device)
+        unary_ok = torch.ones((B, N, r_apply), dtype=torch.bool, device=device)
+        if reference_data is None:
+            binary_ok = binary_ok & ~self._needs_cases[None, None]
+            unary_ok = unary_ok & ~self._reference_leaf.index_select(0, ui)[None, None]
+        else:
+            binary_ok = binary_ok & reference_data['binary_valid']
+            unary_ok = unary_ok & reference_data['unary_valid']
+        owner = getattr(self, '_rule_owner', None)
+        if owner is not None and len(owner._compose_binary_rules) == self.r_reduce \
+                and len(owner._compose_unary_rules) == self.r_apply:
+            binary_ok = binary_ok & owner.available_rules('compose_binary').index_select(0, bi)[None, None]
+            unary_ok = unary_ok & owner.available_rules('compose_unary').index_select(0, ui)[None, None]
+        ready = (torch.zeros_like(depth, dtype=torch.bool) if swap_ready is None
+                 else swap_ready.reshape(-1).to(device=device, dtype=torch.bool))
+        end_pair = live[:, 1:] & (positions[:, :-1] == depth[:, None] - 2)
+        occupied = torch.where(binds[None, None], live.any(-1)[:, None, None], end_pair[..., None])
+        occupied = torch.where(swaps[None, None], (ready[:, None] & (positions[:, :-1] == 0))[..., None], occupied)
+        binary_ok = binary_ok & occupied & ~(binds[None, None] & deadline[:, None, None])
+        if rounds_left is not None and (torch.is_tensor(closing) or closing):
+            closing_mask = closing.to(device=device, dtype=torch.bool) if torch.is_tensor(closing) else True
+            slots_eq_3 = (slots.to(device) == 3) if torch.is_tensor(slots) else (slots == 3)
+            stranded = closing_mask & (load == 3) & slots_eq_3 & (rounds_v == 1)
+            binary_ok = binary_ok & ~(stranded[:, None, None] & (~swaps & ~binds)[None, None])
+        swap_legal = ~deadline[:, None].expand(-1, max(0, N - 1))
+        if previous_unary is not None:
+            import UnaryHistory
+            previous_rule = UnaryHistory.last(previous_unary)
+            swap_legal = swap_legal & ~((previous_rule[:, :-1] == -2) & (previous_rule[:, 1:] == -2))
+        binary_ok = binary_ok & ~(swaps[None, None] & ~swap_legal[..., None])
+        end = live & (positions == depth[:, None] - 1)
+        unary_ok = unary_ok & end[..., None] & ~deadline[:, None, None]
+        if previous_unary is not None and self.r_apply:
+            excluded = self._unary_inverse_pairs[previous_rule.clamp(0, self.r_apply - 1)]
+            excluded = excluded & (previous_rule >= 0)[..., None]
+            excluded = excluded.index_select(-1, ui)
+            unary_ok = unary_ok & ~excluded
+        limit_stop = slots.to(device) if torch.is_tensor(slots) else slots
+        stop_ok = ~((depth > limit_stop) | needs_reduction | deadline)
+        open_binary = binary_ok.any(1).long()
+        open_unary = unary_ok.any(1).long()
+        return torch.cat((
+            open_binary.new_zeros(B, self.r_reduce).index_add(1, bi.to(device), open_binary) > 0,
+            open_unary.new_zeros(B, self.r_apply).index_add(1, ui.to(device), open_unary) > 0,
+            stop_ok[:, None]), -1)
+
     def forward(self, x, *, depth=None, slots=1, active=None, sample=False,
                 masked_action=None, replay_action=None, what_ctx=None, op_prior=None, occupation=None,
                 grammar_context=None, allowance=None,
@@ -7708,12 +7786,16 @@ class OperationSelectionLayer(nn.Module):
         """Candidate operators consume their own resolved operands."""
         operations = (tuple(range(self.r_reduce)) if reference_data is None
                       else reference_data.get('binary_ops', tuple(range(self.r_reduce))))
-        if x.shape[1] < 2 or not operations:
+        active_only = None if torch.compiler.is_compiling() else getattr(self, '_active_only_rules', None)
+        active_bin = None if active_only is None else active_only[0]
+        if x.shape[1] < 2 or not operations or (active_bin is not None and not active_bin):
             return x.new_zeros(x.shape[0], max(0, x.shape[1] - 1), len(operations), x.shape[-1])
         if reference_data is not None and len(set(operations)) < len(operations):
             B, P, R, D = reference_data['left'].shape
             result = x.new_zeros(B, P, R, D)
             for local in dict.fromkeys(operations):
+                if active_bin is not None and local not in active_bin:
+                    continue
                 columns = self._variant_columns(operations, local, x.device)
                 count = len(columns)
                 implementation = getattr(self.ops[local], 'gl', self.ops[local])
@@ -7743,6 +7825,9 @@ class OperationSelectionLayer(nn.Module):
             return result
         result = []
         for i, local in enumerate(operations):
+            if active_bin is not None and local not in active_bin:
+                result.append(x.new_zeros(x.shape[0], x.shape[1] - 1, x.shape[-1]))
+                continue
             op = self.ops[local]
             left = x[:, :-1] if reference_data is None else reference_data['left'][:, :, i]
             right = x[:, 1:] if reference_data is None else reference_data['right'][:, :, i]
@@ -7801,13 +7886,17 @@ class OperationSelectionLayer(nn.Module):
         """[B, N, R_apply, D] each unary op applied to every position."""
         operations = (tuple(range(self.r_apply)) if reference_data is None
                       else reference_data.get('unary_ops', tuple(range(self.r_apply))))
-        if not operations:
+        active_only = None if torch.compiler.is_compiling() else getattr(self, '_active_only_rules', None)
+        active_un = None if active_only is None else active_only[1]
+        if not operations or (active_un is not None and not active_un):
             B, N, D = x.shape
-            return x.new_zeros(B, N, 0, D)
+            return x.new_zeros(B, N, len(operations), D)
         if reference_data is not None and len(set(operations)) < len(operations):
             B, N, R, D = reference_data['unary'].shape
             result = x.new_zeros(B,N,R,D)
             for local in dict.fromkeys(operations):
+                if active_un is not None and local not in active_un:
+                    continue
                 columns = self._variant_columns(operations, local, x.device)
                 implementation = getattr(self.unary_ops[local], 'gl', self.unary_ops[local])
                 if grammar_context is not None and getattr(implementation, 'case_head_role', 0):
@@ -7822,9 +7911,12 @@ class OperationSelectionLayer(nn.Module):
                 values = self._apply_op(self.unary_ops[local],values,grammar_context=grammar_context)
                 result = result.index_copy(2,columns,values.reshape(B,N,len(columns),D))
             return result
-        per_op = [self._apply_op(self.unary_ops[local], x if reference_data is None else reference_data['unary'][:, :, i],
-                                 grammar_context=grammar_context)
-                  for i, local in enumerate(operations)]
+        per_op = [
+            (x.new_zeros(x.shape[0], x.shape[1], x.shape[-1])
+             if active_un is not None and local not in active_un
+             else self._apply_op(self.unary_ops[local], x if reference_data is None else reference_data['unary'][:, :, i],
+                                 grammar_context=grammar_context))
+            for i, local in enumerate(operations)]
         return torch.stack(per_op, dim=2)
 
 
@@ -12466,7 +12558,7 @@ class LanguageSpace(nn.Module):
         # cube value is a present working identity, not a unit direction:
         # its Euclidean length is not an activation probability.
         window_activations = None
-        if len(state) >= 6:
+        if not legality and len(state) >= 6:
             magnitudes = torch.where(state[4] >= 0, state[5].abs(), buffer.ne(0).any(-1).to(buffer))
             window_activations = magnitudes.gather(1, source)
         # STOP tests the whole sentence/STM depth, not the two-slot window.
@@ -12476,7 +12568,7 @@ class LanguageSpace(nn.Module):
         # uses the same primed bank as reconstruction and the leaves' source
         # identities, without cost evaluation, targets, or another random draw.
         stop_exact = None
-        bank = getattr(self, '_compose_primed_bank', None)
+        bank = None if legality else getattr(self, '_compose_primed_bank', None)
         if bank is not None:
             from SentenceUnderstanding import readback_scores
             bank_live = ~(bank.valid & bank.byte_valid.any(-1))
@@ -12549,6 +12641,19 @@ class LanguageSpace(nn.Module):
                                                 reference_scope[..., 0].bitwise_and(1) != 0, live_positions,
                                                 reference_scope[..., 0].bitwise_and(16) != 0),
                                           active=window_active)
+        if legality:
+            layer = self.language_layer.operation_layer
+            return layer.rule_legality(
+                window,
+                depth=window_depth,
+                slots=stop_slots,
+                allowance=slots if allowance is None else allowance,
+                rounds_left=rounds_left,
+                load_depth=depth,
+                closing=closing,
+                reference_data=references,
+                previous_unary=(None if previous_unary is None else previous_unary.gather(1, source)),
+                swap_ready=(STMChunks.held(chunks) & (chunks[STMChunks.CHILDREN][..., 1] >= 0)).any(-1))
         structural_context = self._structural_context(phase='compose', input_stream=buffer)
         if structural_context is not None and case_state is not None:
             from dataclasses import replace

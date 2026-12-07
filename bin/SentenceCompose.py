@@ -15,7 +15,7 @@ def compile_word_brick(function, *, initial_phase=None):
                            backend=backend, fullgraph=True, dynamic=False)
 
 
-def cached_word_sources(fold, cache, positions, active):
+def cached_word_sources(fold, cache, positions, active, *, assume_missing=False):
     """Read the live part and whole folds at each stream's source position."""
     seen, *banks = cache
     streams = torch.arange(len(active), device=positions.device)
@@ -25,7 +25,7 @@ def cached_word_sources(fold, cache, positions, active):
     if torch.compiler.is_compiling():
         fresh = torch.cond(missing.any(), lambda: fold(positions),
                            lambda: tuple(value.clone() for value in cached))
-    elif bool(missing.any()):
+    elif assume_missing or bool(missing.any()):
         fresh = fold(positions)
     else:
         return cached, cache

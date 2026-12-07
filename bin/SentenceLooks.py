@@ -690,10 +690,17 @@ class Looks:
             # A round is run while a row makes a look, takes a rule or pushes.
             return (rounds[3] | (rounds[4] >= 0) | rounds[5]).any()
 
+        def _write_receipt(turn, column, value):
+            if (not capturing and not column.requires_grad and not value.requires_grad
+                    and column.dtype == value.dtype):
+                return column.index_copy_(0, turn, value[None])
+            return column.index_copy(0, turn, value[None])
+
         def body(*tensors):
             return _body(tensors)
 
-        def _body(tensors, *, has_word_rule=True, has_close_rule=True):
+        def _body(tensors, *, has_look=True, has_push=True, has_word_rule=True, has_close_rule=True,
+                  word_active_ops=None, close_active_ops=None):
             scheduled, inputs, reading, grammar, receipts, previous_prediction, slots, buffer = unpack(tensors)
             rounds, left, kind, rows, rule, pushing = scheduled
             state = object.__new__(SentenceReading)
@@ -704,39 +711,64 @@ class Looks:
             turn = state.taken.reshape(1)
             # A row that pushes puts the unit its last look took on the
             # tree. It makes no look at this round.
-            own, buffer, grammar, receipt, pushing, word, pushed = self._push(
-                state, inputs, buffer, pushing, grammar, arrive)
-            inputs = inputs._replace(own=own)
-            receipts = tree_map(lambda column, value: column.index_copy(0, turn, value[None]), receipts, receipt)
-            before_look = inputs
-            _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows),
-                                                 dict(pushed, pushed=pushing, word=word),
-                                                 in_place=not capturing)
-            _, unit, fragment, percepts, activity, rows, index, prediction = result
-            # A row that made no look at this round (it pushed or took a
-            # rule) reads at its next look what its last look left: its
-            # field, its trace and its place stand.
-            def stands(name):
-                old, new = getattr(before_look, name), getattr(inputs, name)
-                if not (torch.is_tensor(old) and torch.is_tensor(new) and old.shape == new.shape):
-                    return new
-                return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
-            inputs = inputs._replace(**{name: stands(name) for name in (
-                'own', 'memory', 'observed', 'current', 'delimiter_context', 'where')})
-            if prediction is not None:
-                prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
-            # A look replaces the row's buffer: the unit it took (none where
-            # it found none or read a delimiter) and what it returned.
-            held = buffer.fragment
-            if held is not None and fragment is not None:
-                held = {name: torch.where(rows.reshape(-1, *([1] * (value.ndim - 1))), fragment[name].to(value), value)
-                        for name, value in held.items()}
-            buffer = LookBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
-                                torch.where(rows[:, None], percepts, buffer.percepts),
-                                torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held)
+            if has_push:
+                own, buffer, grammar, receipt, pushing, word, pushed = self._push(
+                    state, inputs, buffer, pushing, grammar, arrive)
+                inputs = inputs._replace(own=own)
+                receipts = tree_map(lambda col, val: _write_receipt(turn, col, val), receipts, receipt)
+            elif has_look:
+                word = torch.full_like(self.present, -1, dtype=torch.long)
+                pushed = (dict(fragment_kind=word, fragment=torch.zeros_like(state.known))
+                          if s.fragments else {})
+            if has_look:
+                before_look = inputs
+                _, inputs, result = self._step_round(state, rounds, inputs, grammar[2][0], (left, kind, rows),
+                                                     dict(pushed, pushed=pushing, word=word),
+                                                     in_place=not capturing)
+                _, unit, fragment, percepts, activity, rows, index, prediction = result
+                # A row that made no look at this round (it pushed or took a
+                # rule) reads at its next look what its last look left: its
+                # field, its trace and its place stand.
+                def stands(name):
+                    old, new = getattr(before_look, name), getattr(inputs, name)
+                    if not (torch.is_tensor(old) and torch.is_tensor(new) and old.shape == new.shape):
+                        return new
+                    return torch.where(rows.reshape(-1, *([1] * (new.ndim - 1))), new, old)
+                inputs = inputs._replace(**{name: stands(name) for name in (
+                    'own', 'memory', 'observed', 'current', 'delimiter_context', 'where')})
+                if prediction is not None:
+                    prediction = torch.where(rows[:, None, None], prediction, previous_prediction)
+                # A look replaces the row's buffer: the unit it took (none where
+                # it found none or read a delimiter) and what it returned.
+                held = buffer.fragment
+                if held is not None and fragment is not None:
+                    held = {name: torch.where(rows.reshape(-1, *([1] * (value.ndim - 1))), fragment[name].to(value), value)
+                            for name, value in held.items()}
+                buffer = LookBuffer(torch.where(rows, torch.where(unit, index, -1), buffer.unit),
+                                    torch.where(rows[:, None], percepts, buffer.percepts),
+                                    torch.where(rows[:, None], activity.to(buffer.activity), buffer.activity), held)
+            else:
+                B_rows = len(rows)
+                history = inputs.history
+                neg_one = history.occurrences.actions.new_full((B_rows,), -1)
+                no_alt = torch.zeros_like(rows)
+                zero_prob = history.occurrences.probabilities.new_zeros(B_rows)
+                occurrences = history.occurrences.append(neg_one, no_alt, zero_prob, zero_prob)
+                decisions = history.decisions
+                if has_push:
+                    push_record = dict(pushed, pushed=pushing, word=word)
+                    written = STMLookHistory._write(
+                        decisions, push_record, turn, state.history.actions.shape[1],
+                        in_place=not capturing)
+                    decisions = {**decisions, **written}
+                inputs = inputs._replace(history=history._replace(occurrences=occurrences, decisions=decisions))
+                state.history = occurrences
+                state.taken = state.taken + 1
+                prediction = previous_prediction
             # A word that arrived is the row's current word.
             word_at, closed = slots
-            word_at = torch.where(pushing, word, word_at)
+            if has_push:
+                word_at = torch.where(pushing, word, word_at)
             if has_word_rule or has_close_rule:
                 # A row that took a rule runs one round of the grammar, written
                 # at this round's column: at its current word while a word is
@@ -750,7 +782,8 @@ class Looks:
                              torch.where(took, torch.where(binary, rule, rule - chooser.r_reduce), 0))
                 # ``rounds`` stands after this round's choice.
                 column = (rounds.turn - 1).expand(len(took))
-                self._round_branch_hint = None if capturing else (has_word_rule, has_close_rule)
+                self._round_branch_hint = (None if capturing else
+                                           (has_word_rule, has_close_rule, word_active_ops, close_active_ops))
                 try:
                     advanced = take_round(only_rule, took, closing, word_at, column,
                                           (state.limit - column).expand(len(took)), *grammar)
@@ -778,13 +811,38 @@ class Looks:
             # Eager runs the same body round after round; the native loop
             # would trace the body even here, and nothing a round calls could
             # be watched as it runs.
-            while bool(condition(*result)):
+            r_reduce = int(walk.chooser.r_reduce)
+            while True:
                 scheduled, _, reading, _, _, _, _, _ = unpack(result)
-                took = scheduled[4] >= 0
+                rows_r, rule_r, push_r = scheduled[3], scheduled[4], scheduled[5]
+                took = rule_r >= 0
                 closing = took & ~(s.live & ~reading[0]).any(-1)
-                has_word_rule, has_close_rule = torch.stack((
-                    (took & ~closing).any(), (took & closing).any())).tolist()
-                result = _body(result, has_word_rule=bool(has_word_rule), has_close_rule=bool(has_close_rule))
+                word_rule_mask = took & ~closing
+                close_rule_mask = took & closing
+                flags = torch.cat((
+                    rows_r.any().long().reshape(1),
+                    push_r.any().long().reshape(1),
+                    word_rule_mask.any().long().reshape(1),
+                    close_rule_mask.any().long().reshape(1),
+                    torch.where(word_rule_mask, rule_r, -1),
+                    torch.where(close_rule_mask, rule_r, -1),
+                )).tolist()
+                has_look, has_push, has_word_rule, has_close_rule = (
+                    bool(flags[0]), bool(flags[1]), bool(flags[2]), bool(flags[3]))
+                if not (has_look or has_push or has_word_rule or has_close_rule):
+                    break
+                B_loop = len(rule_r)
+                word_rules = flags[4:4 + B_loop]
+                close_rules = flags[4 + B_loop:4 + 2 * B_loop]
+                word_active_ops = ((frozenset(r for r in word_rules if 0 <= r < r_reduce),
+                                    frozenset(r - r_reduce for r in word_rules if r >= r_reduce))
+                                   if has_word_rule else None)
+                close_active_ops = ((frozenset(r for r in close_rules if 0 <= r < r_reduce),
+                                     frozenset(r - r_reduce for r in close_rules if r >= r_reduce))
+                                    if has_close_rule else None)
+                result = _body(result, has_look=has_look, has_push=has_push,
+                               has_word_rule=has_word_rule, has_close_rule=has_close_rule,
+                               word_active_ops=word_active_ops, close_active_ops=close_active_ops)
                 rounds_run += 1
         scheduled, self._look_inputs, reading, grammar, receipts, prediction, _, _ = unpack(result)
         self._compose_rounds = scheduled[0]

@@ -2636,9 +2636,11 @@ class BaseModel(Mereology, nn.Module):
         # under basicFullMatrices so are the first Pi's entries on the what
         # columns and the where rows' weights over the where field.
         for cs in getattr(self, 'conceptualSpaces', ()):
-            sigma = getattr(getattr(cs, 'order_zero', None), 'value', None)
+            oz = getattr(cs, 'order_zero', None)
+            sigma = getattr(oz, 'value', None)
+            sigma_common = getattr(oz, 'common', None) if getattr(oz, 'pivotless', False) else None
             entries = getattr(getattr(cs, 'basic_percepts', None), 'entries', None)
-            for held in (sigma, getattr(entries, 'what_entries', None), getattr(entries, 'field_entries', None)):
+            for held in (sigma, sigma_common, getattr(entries, 'what_entries', None), getattr(entries, 'field_entries', None)):
                 if held is not None and id(held) in available:
                     output.add(id(held))
         # Text readout can register the percept vocabulary as a convenience
@@ -22027,15 +22029,10 @@ class BasicModel(BaseModel):
                     # nothing: it returns the rules a round there could take.
                     current_stm, current_lang, _ = path
                     if legal is not None:
-                        symbol_field.anticipate(current_stm)
-                        symbol_read = symbol_field.read(
-                            incoming_ids=torch.where(payload[4] >= 0, payload[4], payload[2]).reshape(B),
-                            incoming_lanes=payload[11], incoming_rows=payload[8].reshape(B))
                         return compose_word(
                             payload, index, None, current_lang, current_stm, at_close=closing,
-                            symbol_read=symbol_read, legal=True,
+                            symbol_read=None, legal=True, deposit=False,
                             round_column=legal[0], turns_left=legal[1], round_closes=closing,
-                            **({} if closing else dict(deposit=False)),
                             **({} if fork is None else dict(fork_context=fork)))
                     # This candidate was reduced and promoted exactly once.
                     # Its hard support selects that payload, not another pass
@@ -22140,17 +22137,37 @@ class BasicModel(BaseModel):
                     # where the sentence's close writes its end.
                     last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
                     hint = None if looks is None else getattr(looks, '_round_branch_hint', None)
-                    run_word, run_close = (True, True) if hint is None else hint
-                    for at_close, gate, index, run_branch in (
-                            (False, rows & ~closing, word.clamp(0, W - 1), run_word),
-                            (True, rows & closing, last, run_close)):
+                    if hint is None:
+                        run_word, run_close, word_ops, close_ops = True, True, None, None
+                    elif len(hint) == 2:
+                        run_word, run_close = hint
+                        word_ops = close_ops = None
+                    else:
+                        run_word, run_close, word_ops, close_ops = hint
+                    op_layer = self.languageSpace.language_layer.operation_layer
+                    for at_close, gate, index, run_branch, active_ops in (
+                            (False, rows & ~closing, word.clamp(0, W - 1), run_word, word_ops),
+                            (True, rows & closing, last, run_close, close_ops)):
                         if not run_branch:
                             continue
-                        path, latches = word_step(path, latches, index, null_payload(gate), closing=at_close,
-                                                  field=round_field, fork=current_fork,
-                                                  symbol_field=round_symbols, compound_field=round_compounds,
-                                                  round_log=(round_log_ref if use_scratch else None),
-                                                  taken=(only_rule, column, turns_left))
+                        if not torch.compiler.is_compiling() and active_ops is not None:
+                            op_layer._active_only_rules = active_ops
+                            try:
+                                path, latches = word_step(
+                                    path, latches, index, null_payload(gate), closing=at_close,
+                                    field=round_field, fork=current_fork,
+                                    symbol_field=round_symbols, compound_field=round_compounds,
+                                    round_log=(round_log_ref if use_scratch else None),
+                                    taken=(only_rule, column, turns_left))
+                            finally:
+                                op_layer._active_only_rules = None
+                        else:
+                            path, latches = word_step(
+                                path, latches, index, null_payload(gate), closing=at_close,
+                                field=round_field, fork=current_fork,
+                                symbol_field=round_symbols, compound_field=round_compounds,
+                                round_log=(round_log_ref if use_scratch else None),
+                                taken=(only_rule, column, turns_left))
                     advanced = (sub, sym, path, latches, percept,
                             () if round_field is None else round_field.packed_state(sub[3:9] if native_support else ()),
                             (round_compounds.codes, round_compounds.valid), round_symbols.source_lanes)
@@ -22169,14 +22186,11 @@ class BasicModel(BaseModel):
                     _, round_compounds, round_symbols = round_scratch(compounds, source_lanes, fork_state)
                     current_fork = fork if fork_state is None else fork.at_round(fork_state, round_compounds)
                     last = torch.where(active, torch.arange(W, device=words.device), -1).amax(-1).clamp(0, W - 1)
-                    at_word, at_closing = (
-                        word_step(path, latches, index, null_payload(gate), closing=at_close, field=None,
-                                  fork=current_fork, symbol_field=round_symbols, compound_field=round_compounds,
-                                  legal=(column, turns_left))
-                        for at_close, gate, index in (
-                            (False, rows & ~closing, word.clamp(0, W - 1)),
-                            (True, rows & closing, last)))
-                    return torch.where(closing[:, None], at_closing, at_word) & rows[:, None]
+                    index = torch.where(closing, last, word.clamp(0, W - 1))
+                    could = word_step(path, latches, index, null_payload(rows), closing=closing, field=None,
+                                      fork=current_fork, symbol_field=round_symbols, compound_field=round_compounds,
+                                      legal=(column, turns_left))
+                    return could & rows[:, None]
 
                 def packed_arrival(word, rows, reading, fragment, sub, sym, path, latches, percept, field_state, compounds, source_lanes, fork_state=None):
                     ar = torch.arange(B, device=words.device)
@@ -22186,7 +22200,8 @@ class BasicModel(BaseModel):
                     if shared_sources is None:
                         payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub)
                     else:
-                        sources, updated = cached_word_sources(word_sources, sub[-1], safe, rows)
+                        sources, updated = cached_word_sources(word_sources, sub[-1], safe, rows,
+                                                               assume_missing=(exploit is None))
                         payload, sub = perceive(words[ar, safe][:, None], rows[:, None], index, None, sub[:-1],
                                                 sources=sources)
                         sub = (*sub, updated)
@@ -23329,6 +23344,29 @@ class BasicModel(BaseModel):
                 commit = commit & fork.joined[:, None]
             if torch.is_tensor(grammar_leaf_mask) and not sentence_transactions:
                 commit = commit & _gather_word(grammar_leaf_mask, index).reshape_as(commit)
+            if legal and not deposit:
+                from Memory import STMChunks
+                rows_in = row_gate.reshape(B)
+                before, _, _ = STMChunks.refresh(current_stm, STMChunks.stack_indices(current_stm)[:, :2],
+                                                 rows_in[:, None], witness=True)
+                clause_state = current_cs_lang[17]
+                cap_t = torch.full_like(before[1], capacity)
+                if torch.is_tensor(at_close):
+                    closing_mask = at_close.reshape(B).to(device=before[1].device, dtype=torch.bool)
+                    room = torch.where(closing_mask, scope.slots(clause_state, before[1]), cap_t)
+                    closing_arg = closing_mask
+                else:
+                    at_closing = at_close is True
+                    room = scope.slots(clause_state, before[1]) if at_closing else cap_t
+                    closing_arg = at_closing
+                round_turns = (None if turns_left is None else
+                               torch.as_tensor(turns_left, device=words.device).reshape(-1).expand(B))
+                return choose_operation(
+                    before, rows_in, slots=room, sample=False, allowance=room,
+                    rounds_left=round_turns, closing=closing_arg,
+                    reference_scope=clause_state if sentence_transactions else None,
+                    previous_unary=current_cs_lang[22],
+                    policy_grad=False, symbol_read=None, legality=True)
 
             # With every node of the tree held the word is dropped: it is not
             # placed, and nothing of it is written.
@@ -23739,15 +23777,23 @@ class BasicModel(BaseModel):
             if legal:
                 # What the round at this slot could take, read as the round
                 # would read it; nothing is chosen and nothing written.
-                at_closing = at_close is True
-                rows_in = intermediate_end if at_closing else round_active
                 before, _, _ = STMChunks.refresh(final_stm, STMChunks.stack_indices(final_stm)[:, :2],
-                                                 rows_in[:, None], witness=True)
-                room = scope.slots(clause_state, before[1]) if at_closing else torch.full_like(before[1], capacity)
+                                                 round_active[:, None], witness=True)
+                cap_t = torch.full_like(before[1], capacity)
+                if torch.is_tensor(at_close):
+                    closing_mask = at_close.reshape(B).to(device=before[1].device, dtype=torch.bool)
+                    rows_in = torch.where(closing_mask, intermediate_end, round_active)
+                    room = torch.where(closing_mask, scope.slots(clause_state, before[1]), cap_t)
+                    closing_arg = closing_mask
+                else:
+                    at_closing = at_close is True
+                    rows_in = intermediate_end if at_closing else round_active
+                    room = scope.slots(clause_state, before[1]) if at_closing else cap_t
+                    closing_arg = at_closing
                 return choose_operation(
                     before, rows_in, slots=room, sample=False, allowance=room,
                     rounds_left=round_turns,
-                    **({'closing': True} if at_closing else {}),
+                    closing=closing_arg,
                     op_prior=self._chunk_structural_prior(wholes, B, before[0]),
                     reference_scope=clause_state if sentence_transactions else None,
                     form_spans=wholes,
