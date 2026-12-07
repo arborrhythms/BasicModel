@@ -66,8 +66,16 @@ Defects found and not solved, for any branch that can (Alec, 2026-12-07). Each w
   - The positional checkpoint and Sigma4 marker tests pass. Recalled naming consumes
     three generation steps per addressed operand (symbolize, interpret, terminal
     emission). The budget test checks both the last insufficient and first sufficient allowance.
+  - **Residue of the retired rules, still present at `297336ca20`:** the `change` branch of
+    `TreeRead.prediction_operands` (`bin/TreeRead.py`) and twelve `Retired:` comments in
+    `data/complete.grammar`.
   - The eight retired operators stay inactive in `complete.grammar`. Other grammars
     retain their declared implementations. The upper field projection is named `wholes`.
+- **Tests that pass on one run and fail on the next** (CPU, same tree, 2026-12-07; no cause
+  traced): `test_item18_perceptual_scalar.py` (0 to 2 of 10, a different test each time),
+  `test_item14_tree_evaluation.py::test_a_sentence_read_by_the_model_is_computed_as_its_rules_stored_it`
+  ("the lesson took no rule"), `test_item17_looks.py::test_30_33a_35_36_42`, and one of
+  `test_item17_fragments.py`.
 - **Found in the review of item 1.2's landing** (`0023f45beb..d48fbd9beb`, reviewed 2026-12-07 on
   CPU, eager; the compiled path and MPS were not reviewed):
   - **`architecture.learnedLegality` is in no config file** and defaults to on
