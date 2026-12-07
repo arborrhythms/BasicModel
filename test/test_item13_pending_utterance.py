@@ -1,6 +1,7 @@
 """Learn a pending application from demonstrations, then run fresh utterances."""
 from contextlib import contextmanager
 
+import pytest
 import torch
 
 from nomination_fixtures import recurrent_interpretation
@@ -66,6 +67,23 @@ def grammar_lesson(chooser, pending_column, monkeypatch):
         opt.step()
         if loss.item() < .01:
             break
+
+
+def present_noun(owner, units, point, lanes, identity=None):
+    """One basic-level noun round. Its only recurrent input is the process field."""
+    from Expectation import symbol_activations
+    keys = owner._bank_keys.to(point)[None].expand(len(point), -1, -1)
+    active = torch.ones(len(point), 1, dtype=torch.bool, device=point.device)
+    # A token may carry its own lexical identity. Only the process units
+    # cross the round boundary. The symbol field determines the active seats.
+    activation = symbol_activations(keys, point[:, None], active, lanes[:, None],
+        identities=identity, bank_ids=owner._bank_addresses, key_orders=owner._bank_orders,
+        value_orders=torch.zeros_like(active, dtype=torch.long))
+    context = point.new_zeros(len(point), owner._bank_order_count, 2 * point.shape[-1])
+    context[:, 0, point.shape[-1]:] = point
+    inputs = owner._prediction_inputs((keys, context, activation))
+    return owner.word_predictor(*inputs, illumination=units, bound=active[:, 0],
+                                addressed=active[:, 0]).sigmoid()
 
 
 def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkeypatch, eager_reading):
@@ -153,8 +171,17 @@ def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkey
             patch.setattr(predictor, 'illuminate', record_cue)
             from Memory import STMChunks as Tree
             from SymbolField import SymbolField
-            supplied, results = [], []
+            supplied, results, open_units = [], [], []
             anticipate = SymbolField.anticipate
+
+            original_focus = SymbolField.focus_process
+            def record_open(field, state, language, **options):
+                focus = original_focus(field, state, language, **options)
+                if focus and focus.addressed.all() and not focus.bound.any():
+                    open_units.append(focus.units.detach().clone())
+                return focus
+
+            patch.setattr(SymbolField, 'focus_process', record_open)
 
             def capture_tree(field, state, **options):
                 previous_count = len(captures)
@@ -164,8 +191,9 @@ def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkey
                                      None if field.source_lanes is None else field.source_lanes.clone()))
 
             patch.setattr(SymbolField, 'anticipate', capture_tree)
-            for command in commands:
+            for command_index, command in enumerate(commands):
                 supplied.clear()
+                open_units.clear()
                 _, _, seats, result = utter(command)
                 tree, lanes = supplied[-1]
                 probe = SymbolField(expectation, strength=0., epsilon=1e-6, saturation='clip')
@@ -183,6 +211,31 @@ def test_complete_grammar_forecasts_lamps_from_written_commands(tmp_path, monkey
                 assert not cleared.bound.any() and (cleared.root < 0).all()
                 anticipate(probe, empty, language=language, application=cleared)
                 assert not probe.read().observed.any()
+                assert open_units, 'the verb must select its units before the noun arrives'
+                units = open_units[-1]
+                torch.testing.assert_close(units, focus.units)
+                # Keep the verb round fixed and independently present either noun,
+                # even the one absent from this utterance. The cleared tree is unused.
+                from TreeRead import application_prefix
+                prefix = application_prefix(language, tree)[0]
+                leaves = [slot for slot in prefix.tolist() if slot >= 0 and
+                          (tree[Tree.CHILDREN][0, slot] < 0).all()]
+                slot = leaves[-1]
+                token = tree[Tree.BUFFER][:, slot]
+                identity = tree[Tree.ROWS][:, slot:slot + 1]
+                noun_index = command_index // 2
+                assert identity.item() == addresses[noun_index]
+                evidence = token.new_tensor([[1., 0.]]) if lanes is None else lanes[:, slot]
+                with torch.no_grad():
+                    replay = present_noun(expectation, units, token, evidence, identity)
+                torch.testing.assert_close(replay[:, seats], result, atol=.065, rtol=0)
+                verb_index = command_index % 2
+                for noun_index, seat in enumerate(seats):
+                    point = expectation._bank_keys[seat:seat + 1]
+                    with torch.no_grad():
+                        forecast = present_noun(expectation, units, point, point.new_tensor([[1., 0.]]))
+                    torch.testing.assert_close(forecast[:, seats], expected[2 * noun_index + verb_index][None],
+                                               atol=.065, rtol=0)
                 results.append(result)
             result = torch.cat(results)
             print('Fresh utterance, two lanes for lamp and lantern:', result.tolist())
@@ -257,32 +310,38 @@ def test_written_command_can_bind_a_demonstrated_union(monkeypatch, tmp_path, ea
         assert seen and not seen[-1][0].any() and (seen[-1][1:, 0] > 0).all(), seen
 
 
+def demonstrate_curried_syntax(chooser, language, monkeypatch):
+    binary = [rule.method_name for rule in language._compose_binary_rules]
+    unary = [rule.method_name for rule in language._compose_unary_rules]
+    pending = chooser.r_reduce + unary.index('pending')
+    compound = binary.index('compound')
+    schedule = [pending, compound, pending]
+    taken = []
+    choose = chooser.choose_look
+    def demonstrate(key, can_attend, **options):
+        if options.get('replay_action') is None:
+            retain = pushing(chooser, options, can_attend)
+            rules = options.get('rules')
+            action = torch.where(can_attend, 0, 1)
+            if len(taken) < len(schedule) and rules is not None and not retain.any():
+                target = schedule[len(taken)]
+                if can_demonstrate(options, target, 2 if target == compound else 1):
+                    action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + target)
+                    taken.append(target)
+            options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
+        return choose(key, can_attend, **options)
+
+    monkeypatch.setattr(chooser, 'choose_look', demonstrate)
+    return schedule, taken
+
+
 def test_written_modifier_returns_a_process_for_the_final_noun(monkeypatch, tmp_path, eager_reading):
     from Memory import STMChunks as Tree
     from SymbolField import SymbolField
     words = ('slowly', 'brighten', 'lamp')
     with written_command_model(monkeypatch, tmp_path, words) as model:
         chooser, language = model._stm_reducer(), model.languageSpace
-        binary = [rule.method_name for rule in language._compose_binary_rules]
-        unary = [rule.method_name for rule in language._compose_unary_rules]
-        pending = chooser.r_reduce + unary.index('pending')
-        compound = binary.index('compound')
-        schedule = [pending, compound, pending]
-        taken = []
-        choose = chooser.choose_look
-        def demonstrate(key, can_attend, **options):
-            if options.get('replay_action') is None:
-                retain = pushing(chooser, options, can_attend)
-                rules = options.get('rules')
-                action = torch.where(can_attend, 0, 1)
-                if len(taken) < len(schedule) and rules is not None and not retain.any():
-                    target = schedule[len(taken)]
-                    if can_demonstrate(options, target, 2 if target == compound else 1):
-                        action = torch.full_like(action, 2 + len(chooser.fragment_kinds) + target)
-                        taken.append(target)
-                options['replay_action'] = torch.where(retain, push_action(chooser, options), action)
-            return choose(key, can_attend, **options)
-
+        schedule, taken = demonstrate_curried_syntax(chooser, language, monkeypatch)
         seen = []
         focus = SymbolField.focus_process
         def observe(field, tree, language, **kwargs):
@@ -296,7 +355,6 @@ def test_written_modifier_returns_a_process_for_the_final_noun(monkeypatch, tmp_
                         slots = [adv, right, int(result.subject[0])]
                         seen.append(tree[Tree.ROWS][0, slots].tolist())
             return result
-        monkeypatch.setattr(chooser, 'choose_look', demonstrate)
         monkeypatch.setattr(SymbolField, 'focus_process', observe)
         with torch.no_grad():
             read(model, ' '.join(words))
@@ -304,3 +362,81 @@ def test_written_modifier_returns_a_process_for_the_final_noun(monkeypatch, tmp_
         expected = [space._concept_row_of(space.interpret.word_for_form(word)) for word in words]
         assert taken == schedule
         assert expected in seen
+
+
+@pytest.mark.parametrize("seed", [19, 23, 41])
+def test_transitive_forecast_follows_written_participant_order(monkeypatch, tmp_path, eager_reading, seed):
+    # Prefix presentation: touch, object, subject. Teach object-dependent
+    # evidence changes on the subject and hold out both swapped test clauses.
+    torch.manual_seed(seed)
+    names = ('lamp', 'lantern', 'torch')
+    with written_command_model(monkeypatch, tmp_path, ('touch', *names)) as model:
+        chooser = model._stm_reducer()
+        schedule, taken = demonstrate_curried_syntax(chooser, model.languageSpace, monkeypatch)
+        owner = model.symbolSpace.expectation
+        predictor = owner.word_predictor
+        space = model._concept_owner()
+        addresses = [space._concept_row_of(space.interpret.word_for_form(name)) for name in names]
+        samples, cues, refinements = [], [], []
+        illuminate, refine = predictor.illuminate, predictor.refine_process
+
+        def capture_cue(point):
+            units = illuminate(point)
+            cues.append((point.detach(), units.detach()))
+            return units
+
+        def capture_refinement(point, units):
+            base = next(p for p, u in reversed(cues) if torch.equal(units, u))
+            result = refine(point, units)
+            refinements.append((base, point.detach(), result.detach()))
+            return result
+
+        monkeypatch.setattr(predictor, 'illuminate', capture_cue)
+        monkeypatch.setattr(predictor, 'refine_process', capture_refinement)
+
+        def observe(module, args, kwargs, logits):
+            if kwargs.get('addressed') is None or not (kwargs['addressed'] & kwargs['bound']).all():
+                return
+            seats = torch.stack([(owner._bank_addresses == a).nonzero().flatten()[0] for a in addresses])
+            samples.append((args, kwargs.copy(), seats, logits[:, seats].detach().sigmoid()))
+
+        def read_pair(obj, subject):
+            model.dispatch_per_row_reset([True])
+            taken.clear()
+            samples.clear()
+            cues.clear()
+            refinements.clear()
+            with torch.no_grad(), predictor.register_forward_hook(observe, with_kwargs=True):
+                read(model, f'touch {names[obj]} {names[subject]}')
+            assert taken == schedule and samples
+            args, kwargs, seats, result = samples[-1]
+            assert kwargs['participant_seats'][0, seats].tolist() == [i == subject for i in range(3)]
+            base, point = next((v, p) for v, p, u in reversed(refinements)
+                               if torch.equal(u, kwargs['illumination']))
+            return base, point, args, kwargs, seats, result
+
+        def target(obj, subject):
+            result = torch.full((1, 3, 2), .5)
+            result[0, subject] = torch.tensor((.75, .25) if obj == 0 else (.25, .75))
+            return result
+
+        # Each object occurs with two subjects. Neither test clause is trained.
+        training = [(read_pair(o, s), target(o, s)) for o, s in ((0, 0), (0, 2), (1, 1), (1, 2))]
+        # Replay the learner's own verb and object inputs, so the loss can
+        # train the conditioning step as well as the final subject readout.
+        optimizer = torch.optim.Adam(predictor.parameters(), lr=.005)
+        with monkeypatch.context() as training_patch:
+            training_patch.setattr(predictor, 'illuminate', illuminate)
+            training_patch.setattr(predictor, 'refine_process', refine)
+            for _ in range(650):
+                predictions = []
+                for (verb, obj, args, kwargs, seats, _), _target in training:
+                    units = refine(obj, illuminate(verb))
+                    predictions.append(predictor(*args, **dict(kwargs, illumination=units))[:, seats].sigmoid())
+                loss = (torch.cat(predictions) - torch.cat([t for _, t in training])).square().mean()
+                optimizer.zero_grad()
+                loss.backward()
+                optimizer.step()
+        for obj, subject in ((0, 1), (1, 0)):
+            *_, result = read_pair(obj, subject)
+            torch.testing.assert_close(result, target(obj, subject), rtol=0, atol=.065)

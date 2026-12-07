@@ -269,7 +269,11 @@ class ActivationPredictor(nn.Module):
         """A modifier's retained process field conditions the next operator cue."""
         # Project the change from full illumination through the predictor's
         # existing readout. A fully open field leaves the lexical cue intact.
-        feedback = torch.nn.functional.linear(eligible - 1., self.context[2].weight[:self.width])
+        cut = eligible - 1.
+        feedback = torch.nn.functional.linear(cut, self.context[2].weight[:self.width])
+        # A wide cut can project many inactive units into one lexical point.
+        # Keep that feedback on the scale of a single normalized cue.
+        feedback = feedback / cut.norm(dim=-1, keepdim=True).clamp_min(1.)
         return eligible * self.illuminate(cue + feedback)
 
     def forward(self, keys, context, activation=None, now=None, key_orders=None,

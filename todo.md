@@ -568,8 +568,11 @@ Standing rules:
      changing the verb or the selected participant and reading the predicted symbols from
      the field. The lamp regression now compares all four forecasts from complete-grammar
      utterances and their supplied STM trees, then clears the binding. A separate journal
-     regression checks both participant orders in a curried transitive clause. Learned
-     transitive forecasts from held-out utterances remain to be tested.
+     regression checks both participant orders in a curried transitive clause. With the curried parse demonstrated, the predictor learns opposite effects from
+     two objects and transfers them to the subjects of both held-out swapped utterances.
+     For basic nouns, preorder replay also tests changing the presented noun with the verb
+     units fixed and no STM operand address. Open: repeat that ablation with a reduced NP
+     and test independently learned transitive syntax.
      Use item 1.2’s solve-free verb factorization for the inversion comparison.
    - **To consider before implementation: verbs as operations**, moved from item 1.4 (Alec,
      2026-11-29: "The 'verbs as operations' part of this item should move to 1.3, as its work may
