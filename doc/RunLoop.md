@@ -42,7 +42,7 @@ The complete grammar declares operations by phase. The STM chooser also supplies
 | Compose and generate | `intersection`, `union`, `symbolize`, `interpret`, `part`, `whole`, `implies`, `ask`, `not`, `non`, `change`, `lift`, `lower`, `add`, `subtract`, `multiply`, `divide`, `verb`, `compound`, `modifier`, `preposition`, `surface`, `swap`, `marker` |
 | Additional compose rules | `sign`, `bind`, `measure` |
 | Thought at a completed boundary | `ask`, `query`, `part`, `whole`, `not`, `non`, `bind`, `isTrue`, `exist`, `isPart`, `isWhole`, `define`, `isEqual`, `infer`, `inferBackward`, `intuit`, `implies`, `act`, `measure` |
-| Loop controls | `attend`, `retain`, `enqueue`, `dequeue`, `next`, `drop`, `act`, `done`, and the grammar's delimiter choices |
+| Loop controls | `attend`, `retain`, `enqueue`, `dequeue`, `next`, `drop`, `act`, `done`, and the grammar's sixteen delimiter choices (`Delimiter1` through `Delimiter16`) |
 
 The specification calls the evidence exchange `negate` (grammar `not`) and the clearing of both lanes `ignore` (grammar `non`). A generated `non` needs its witness to recover the discarded evidence. The traversal names `think` and `cognize` describe the proposed timing of presentation and pumping. The current chooser reads STM in prefix order, and the symbol predictor can evaluate a completed `change` node. The sentence loop carries the VP’s selected units and the bound STM slots across its round boundary. On the next forecast the subject passes through those units. A legality probe reads this state without advancing it. Executing every nested presentation and pump from that prefix is still open.
 
@@ -91,7 +91,7 @@ These operations work on the meaning and grammatical structure of the material t
 
 ### Unary operations on concepts
   - **`negate`** — Negate a reading by exchanging its evidence for and against. A reading with evidence on both sides still has evidence on both sides after negation.
-  - **`measure`** — Decide a truth value by combining (or collapsing) its evidence for and against. This eliminates contradiction (both).
+  - **`measure`** — Collapse the operand’s evidence pair in compose or at a thought boundary. For support `p` and opposition `n`, the signed result is `(p − n) / (1 − p·n)`. Equal poles, including two saturated poles, give zero. Positive results occupy the for lane and negative results occupy the against lane by magnitude. For example, `(.8, .5)` becomes `(.5, 0)`. Measurement discards shared evidence, so the grammar provides no generate inverse.
   - **`ignore`** — Withhold affirmation and denial of the operand. The marked operand remains available as a witness even though its two evidence values are cleared.
   - **`lift`** — Raise an operand by one conceptual order. The raised value can fill a grammatical role at that higher order.
   - **`lower`** — Take an operand down one conceptual order. The complete grammar calls this unary operation `lower` and selects the implementation named `lower_unary`.
@@ -120,7 +120,7 @@ These dispatch names remain active in the phases listed above.
   - **`isPart`** — Check recorded relations and the learned taxonomy for evidence that one referent is part of another. When one role is open, the model can retrieve a candidate and the link that supports it.
   - **`isWhole`** — Check whether one referent is a whole containing the other. This uses the same evidence search as `isPart` with the roles exchanged.
   - **`isEqual`** — Retrieve stored evidence that two referents are equal. The result can carry evidence for and against the asserted identity.
-  - **`verb`** — alias for infer()
-  - **`change`** — alias for verb()
-  - **`modifier`** — Was adverb, disappears when we realize that ADV = VP, so ADV(VP)(NP). also note ADJ = N . 
+  - **`verb`** — Compose the verb with its object to form a VP. The verb conditions the object. Generating the object from that VP uses the verb as a witness.
+  - **`change`** — Compose the subject with the VP to form a sentence. The VP conditions the subject. In the order-zero forecast the VP selects the predictor units that read the subject.
+  - **`modifier`** — The modifier adjusts the gain on its head. Its supplied modifier operand lets generation recover the head. The proposal to learn adverbs as VP operators would generalize this operation.
   - **`preposition`** — Form a phrase around the preposition’s object. The operation carries the object’s meaning and modifies its spatial relation.

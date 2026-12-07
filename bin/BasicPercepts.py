@@ -25,6 +25,22 @@ def extent_members(spans, apertures):
     return live & (start >= lo) & (end <= hi), live & (start <= lo) & (end >= hi)
 
 
+def fixation_aperture(bank, look, fixation):
+    """Locate a fixation in the common occurrence table and select the extents it contains or lies in."""
+    pages = torch.arange(len(fixation), device=fixation.device)
+    row = fixation.clamp_min(0)
+    span = bank.span[pages, row]
+    live = (fixation >= 0) & (span[:, 1] > span[:, 0])
+    where = torch.where(live[:, None], span, -1)[:, None]
+    tick = torch.where(live, bank.time[pages, row], -1)
+    when = torch.stack((tick, tick + (tick >= 0)), -1)[:, None]
+    band = when_of(bank.table[pages, row], bank.width)[..., 0]
+    band = torch.where(live[:, None], band, 0.)[:, None]
+    inside, around = extent_members(look.span, where)
+    scope = (inside | around) & look.filled[:, None]
+    return where, when, band, scope, torch.where(scope[:, 0], 0, -1)
+
+
 def scoped_max(values, scope):
     """Pool located values [R,B,O,2] over each aperture without an R×B×K×O allocation."""
     if not scope.shape[1]:
@@ -2388,17 +2404,11 @@ class BasicPercepts(nn.Module):
                     wide.events.shape[0], -1, -1, 2)) * look.filled[None, ..., None]
                 if fixation is None:
                     where, when, band = bank.where, bank.when, bank.when_band
+                    inside, around = extent_members(look.span, where)
+                    scope = (inside | around) & look.filled[:, None]
+                    token = look.token
                 else:
-                    page = torch.arange(len(fixation), device=fixation.device)
-                    chosen = fixation.clamp_min(0)
-                    where = torch.where(fixation[:, None] >= 0, bank.span[page, chosen], -1)[:, None]
-                    tick = torch.where(fixation >= 0, bank.time[page, chosen], -1)
-                    when = torch.stack((tick, tick + (tick >= 0)), -1)[:, None]
-                    band = when_of(bank.table[page, chosen], bank.width)[..., 0]
-                    band = torch.where(fixation[:, None] >= 0, band, 0.)[:, None]
-                inside, around = extent_members(look.span, where)
-                scope = (inside | around) & look.filled[:, None]
-                token = look.token if fixation is None else torch.where(scope[:, 0], 0, -1)
+                    where, when, band, scope, token = fixation_aperture(bank, look, fixation)
                 return PerceptField(bank.row_keys, scoped_max(events, scope), events, look.span,
                     where, when, None, band, None, None, token, look.index, True, row_tensor=bank.row_ids)
             sentence = self.read_bank(text_bank, None if activity is None else activity[:, :O_text])
@@ -2484,18 +2494,7 @@ class BasicPercepts(nn.Module):
             scope = None if activity is None else reading_scope(bank, where.shape[1]).gather(
                 2, look.index[:, None].expand(-1, where.shape[1], -1)) & look.filled[:, None]
         else:
-            # One row of the muxed table supplies both the chosen location
-            # and its time. The aperture may start within a larger percept.
-            page = torch.arange(len(fixation), device=fixation.device)
-            row = fixation.clamp_min(0)
-            where = torch.where(fixation[:, None] >= 0, bank.span[page, row], -1)[:, None]
-            tick = torch.where(fixation >= 0, bank.time[page, row], -1)
-            when = torch.stack((tick, tick + (tick >= 0)), -1)[:, None]
-            band = when_of(bank.table[page, row], bank.width)[..., 0]
-            band = torch.where(fixation[:, None] >= 0, band, 0.)[:, None]
-            inside, around = extent_members(look.span, where)
-            scope = (inside | around) & look.filled[:, None]
-            token = torch.where(scope[:, 0], 0, -1)
+            where, when, band, scope, token = fixation_aperture(bank, look, fixation)
         K = where.shape[1]
 
         def by_reading(x):

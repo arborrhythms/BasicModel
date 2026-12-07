@@ -317,64 +317,39 @@ def test_concept_placement_embed_opening_under_bfloat16_autocast():
 
 
 def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
-    from dataclasses import dataclass
     import SentenceLooks
+    from Understanding import ConceptualField
+    from PerceptField import PerceptField
 
-    @dataclass
-    class DummyField:
-        values: torch.Tensor
-        events: torch.Tensor
-        boundaries: torch.Tensor | None = None
-        # The retained percepts' own places (``PerceptField.spans``) and the
-        # order they are held in (none: the bank's).
-        spans: torch.Tensor | None = None
-        index: torch.Tensor | None = None
-
-        @property
-        def evidence(self):
-            return self.events
-
-        def scaled_at_locations(self, strength):
-            return self
-
-    def make_inputs(device):
-        B, E, V, K = 1, 2, 4, 2
-        values = torch.randn(B, E, V, device=device, requires_grad=True)
-        events = torch.randn(B, E, K, device=device, requires_grad=True)
-        boundaries = torch.randn(B, E, 2, device=device, requires_grad=True)
-        live_pf = DummyField(values, events, boundaries,
-                             spans=torch.tensor([[[0, 1], [1, 2]]], device=device))
-        out_field = DummyField(values * 1.1, events * 0.9, boundaries)
-        bank = SimpleNamespace(
-            known=torch.ones(B, E, K, dtype=torch.bool, device=device),
-            token=torch.zeros(B, E, dtype=torch.long, device=device),
-        )
-        model = SimpleNamespace(request_read=SimpleNamespace(rows=1))
-        request = torch.zeros(2, 1, 1, device=device)
-        own = torch.randn(B, E, K, device=device, requires_grad=True)
-        concepts = torch.zeros(B, 1, K, dtype=torch.long, device=device)
-        known = torch.ones(B, 1, K, dtype=torch.bool, device=device)
-        eligible = torch.ones(B, 1, K, dtype=torch.bool, device=device)
-        activity = torch.rand(B, E, device=device) + 0.1
-        return model, bank, request, own, concepts, known, eligible, out_field, live_pf, activity
-
-    model, bank, request, own, concepts, known, eligible, out_field, live_pf, activity = make_inputs(torch.device("cpu"))
-    reading = (None, live_pf, (None, torch.zeros(1, device="cpu")))
-    with patch("SentenceLooks.mapped_look", return_value=(out_field, activity, torch.zeros_like(activity), reading)), \
-         patch("SentenceLooks.extent_of", return_value=torch.ones(1, 1, 2, dtype=torch.bool, device="cpu")), \
-         patch("SentenceLooks.word_activity", return_value=out_field.events[:, :1, :] * 0.5), \
-         patch("RequestRead.spatial_match", return_value=torch.zeros(1, 1, 2, device="cpu")):
-        field, extent, scores, act, lit, percept_out, trace_step = SentenceLooks.narrow(
-            model, bank, request, own, concepts, known, eligible, field=out_field
-        )
-    assert not percept_out.values.requires_grad
-    assert not percept_out.events.requires_grad
-    assert not percept_out.boundaries.requires_grad
-    assert scores.requires_grad
-    loss = scores.sum() + field.values.sum()
-    loss.backward()
-    assert torch.isfinite(live_pf.values.grad).all()
-    assert torch.isfinite(live_pf.events.grad).all()
+    # Two word choices followed by an observed pixel and padding.
+    spans = torch.tensor([[[0, 1], [1, 2], [8, 9], [0, 0]]])
+    bank = SimpleNamespace(where=spans, span=spans, scope=None, token=torch.arange(4)[None])
+    values = torch.rand(1, 1, 4, 2, requires_grad=True)
+    events = torch.rand_like(values, requires_grad=True)
+    boundaries = torch.rand_like(values, requires_grad=True)
+    observed = PerceptField((('bp', 0),), values, events, spans, spans, spans, boundaries=boundaries)
+    field = ConceptualField(torch.tensor([0]), values * 1.1, spans, spans, None)
+    own = torch.tensor([[1., 1., 1., 0.]])
+    reading = (field, observed, (None, torch.tensor([0])))
+    model = SimpleNamespace(request_read=SimpleNamespace(rows=1))
+    request = torch.zeros(2, 1, 1)
+    concepts = torch.zeros(1, 2, dtype=torch.long)
+    eligible = torch.ones_like(concepts, dtype=torch.bool)
+    prior = torch.tensor([[-180., -181., -179., 20.]], requires_grad=True)
+    with patch('SentenceLooks.mapped_look', return_value=(field, own, None, reading)), \
+         patch('SentenceLooks.word_activity', return_value=events[0, :, :2, 0]), \
+         patch('RequestRead.spatial_match', side_effect=lambda b, d, readings=None: prior[:, :readings]):
+        narrowed, extent, scores, _, _, percept_out, _ = SentenceLooks.narrow(
+            model, bank, request, own, concepts, eligible, eligible)
+    assert extent.tolist() == [[True, True]]
+    torch.testing.assert_close(scores, events[0, :, :2, 0] + prior[:, :2])
+    torch.testing.assert_close(narrowed.evidence[:, :, 2], field.evidence[:, :, 2])
+    assert not narrowed.evidence[:, :, 3].any()
+    assert all(not value.requires_grad for value in (percept_out.values, percept_out.events, percept_out.boundaries))
+    (scores.sum() + narrowed.evidence.sum()).backward()
+    assert values.grad[:, :, 2].abs().sum() > 0 and not values.grad[:, :, 3].any()
+    assert events.grad[:, :, :2].abs().sum() > 0
+    assert prior.grad.isfinite().all() and prior.grad[0, 3] == 0
 
     if torch.backends.mps.is_available():
         from torch._dynamo.utils import counters
@@ -392,12 +367,9 @@ def test_sentence_looks_narrow_detaches_reading_and_mps_compiled_finite():
                 # Mirrors narrow's masked-log-weight scaling + detached auxiliary return under Inductor.
                 scores_t = (prior + events).masked_fill(~eligible_t, -torch.inf)
                 valid_sup = scores_t.isfinite()
-                has_sup = valid_sup.any(1, keepdim=True)
-                safe_prior = torch.where(valid_sup, prior, 0.0)
-                floor = safe_prior.detach().amin(1, keepdim=True) - 1.0
-                best = torch.where(valid_sup, prior, floor).amax(1, keepdim=True)
-                best_safe = torch.where(has_sup, best, 0.0)
-                strength = torch.where(valid_sup, (safe_prior - best_safe).exp(), 0.0)
+                located = prior.masked_fill(~valid_sup, -torch.inf)
+                best = torch.where(valid_sup.any(1, keepdim=True), located.amax(1, keepdim=True), 0.)
+                strength = (located - best).exp()
                 scaled = values * strength[..., None]
                 return scaled, scores_t, values.detach()
 
@@ -1627,6 +1599,16 @@ def test_step5_unified_percept_bank_holds_text_and_scene(tmp_path, monkeypatch):
         torch.testing.assert_close(narrow.where, bank.span[:, O_text:O_text+1])
         torch.testing.assert_close(narrow.values[:, 0, 0], wide.events[:, 0, O_text])
         assert narrow.values[..., 0].amax() > 0
+        # The same aperture reads the clock of the chosen word or pixel.
+        word = (bank.span[0, :O_text, 1] > bank.span[0, :O_text, 0]).nonzero()[0, 0]
+        for index in (word, focus[0]):
+            selected = basic.read_bank(bank, fixation=index.reshape(1))
+            tick = bank.time[0, index]
+            torch.testing.assert_close(selected.when[0, 0], torch.stack((tick, tick + 1)))
+            torch.testing.assert_close(selected.where[0, 0], bank.span[0, index])
+        absent = basic.read_bank(bank, fixation=torch.full_like(focus, -1))
+        assert (absent.where == -1).all() and (absent.when == -1).all()
+        assert not absent.values.any() and not absent.when_band.any()
         assert place_axes(bank)[0][0][:, O_text:].abs().any()
         torch.testing.assert_close(model.where_registry.decode(look_place(bank, at_pixel)),
                                    bank.span[:, O_text, 0])

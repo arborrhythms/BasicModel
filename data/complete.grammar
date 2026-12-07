@@ -10,9 +10,8 @@
     - symbolize / interpret: symbolize finds the symbol that holds a concept;
       interpret, above it, finds the other concept the symbol holds. The
       same two take a word to its object and an object to its word.
-    - exist: its compose/inverse face represents the unary grammatical
-      relation. Only a selected completed question executes the boundary LTM
-      evidence lookup, preserving the entire conceptual description.
+    - exist: the thought face looks up evidence in LTM at a completed
+      boundary and preserves the conceptual description.
     - Thought-capable VPs have one grammar-derived relation/domain identity,
       pure structural faces, and checked boundary executors. Thought is inactive
       during parse, reconstruction and generation; this does not erase its
@@ -42,17 +41,19 @@
 
   Builtins NOT grammar-dispatched: sigma / pi (the invertible LDU natural folds
     under lift/lower).
-  Dormant/legacy (registered, not in this algebra): true, false, swap, copy,
+  Dormant/legacy (registered, not in this algebra): true, false, copy,
     area, luminosity, isaPart.
 
   Invertibility (measured, test/_faithfulness_*.py): exact -> lift, not,
-    non, exist-wrapper, sigma, pi, sum (the arithmetic mean; product
+    sigma, pi, sum (the arithmetic mean; product
     is its lossy multiplicative dual), chunk (the structural PartSpace sum,
     2026-07-05: exact residual), + intersection/union/conjunction/disjunction
     WITH a codebook basis (recommender); content-exact / marker-lossy ->
     preposition; NO faithful inverse (fail-loud, Gate-S1 inventory) -> the
     no-basis lattice tails; marker-headed operators have unary faces. `equal` and `part` are
     pure grammatical relation faces with separately checked thought execution.
+    non requires its operand witness for generation. measure collapses the
+    two evidence lanes and has compose and thought faces only.
 -->
 <grammar name="complete">
 
@@ -206,8 +207,7 @@
     </compose>
 
     <!-- Explicit boundary allow-list. Structural declarations alone never
-         authorize thought; negation and ordinary lattice/grammar operators
-         remain structural-only in this model. The `.thought` spelling is
+         authorize thought. The declared not and non faces also run here. The `.thought` spelling is
          declarative: executors run only at a completed-row boundary. -->
 <thought>
       <rule>ask_argout1 = ask.thought(ask_argin1)</rule>
