@@ -54,3 +54,32 @@ A replay of the perceptual boundary updates separated the two words after 96 pai
 The full teacher passed the word boundary and both held-out punctuation checks on ArborStudio. Building and publishing the two tensors took **768.77 s**. This cold build was timed separately from the warm six-file run.
 
 The successful build used 192 presentations. Two new Python processes then called `taught_cut()` with the builder replaced by an assertion that would fail on a miss. They loaded the same key in 0.067 s and 0.062 s, including hash computation and deserialization, excluding interpreter and module startup. Both returned CPU tensors shaped `(265,)` and `(9, 256)`. These measurements isolate fixture lookup from the six-file suite's other work.
+
+## Six files on ArborStudio with the varied lesson
+
+Both runs used two pytest workers, file-level scheduling and two numerical threads. The uncached run retaught per process. The warm run started with the file from the successful cold build.
+
+| Cache | Wall seconds | Cases | Outcomes |
+|---|---:|---:|---|
+| Off | 3,011.09 | 40 | 12 failure, 27 passed, 1 skipped |
+| Warm | 1,004.60 | 40 | 11 failure, 27 passed, 2 skipped |
+
+The uncached-to-warm wall-time ratio was **3.00×**.
+
+Outcomes differed for the following cases. One unseeded comparison cannot attribute a difference to sharing a build.
+
+- `test.test_item17_looks::test_32a_untaught_a_request_for_a_short_word_lights_the_longer_run` — failure uncached, skipped warm.
+
+Cases that failed in both runs
+
+- `test.test_item14_interpret_uncompiled::test_interpret_makes_its_node_in_the_loop_and_is_computed_at_done` (failure)
+- `test.test_item14_symbolize::test_interpret_sits_above_symbolize_and_symbolize_above_a_word` (failure)
+- `test.test_item14_symbolize::test_the_same_two_take_a_word_to_its_object_and_an_object_to_its_word` (failure)
+- `test.test_item14_tree_operators::test_a_row_that_never_acts_has_its_whole_tree_painted_at_the_close` (failure)
+- `test.test_item14_tree_operators::test_act_taken_by_a_round_paints_the_root_alone` (failure)
+- `test.test_item14_tree_operators::test_act_then_next_then_act_paints_two_entries_in_turn` (failure)
+- `test.test_item14_tree_operators::test_drop_taken_by_a_round_removes_the_root` (failure)
+- `test.test_item17_looks::test_15_what_the_request_learns_of_the_what_and_a_word_present_by_degree` (failure)
+- `test.test_item17_looks::test_40_a_literal_enters_only_under_a_rule_that_takes_it` (failure)
+- `test.test_item17_looks::test_41_a_sentence_whose_trees_do_not_reduce_is_written_as_silence` (failure)
+- `test.test_item18_expect::test_81_expectation_restores_the_omitted_native_word` (failure)
